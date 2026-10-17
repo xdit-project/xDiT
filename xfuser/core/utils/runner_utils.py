@@ -621,6 +621,15 @@ def load_dataset_prompts(dataset_path: str) -> list[str]:
     return prompts
 
 
+def negative_prompt_per_prompt(prompt: str | list[str], negative_prompt: str | list[str] | None):
+    """Repeat a single negative prompt for pipelines that want one per prompt. An empty one becomes None."""
+    if not negative_prompt:
+        return None
+    if isinstance(prompt, list) and isinstance(negative_prompt, str):
+        return [negative_prompt] * len(prompt)
+    return negative_prompt
+
+
 def rsetattr(obj: object, attr: str, value: object) -> None:
     """Recursive setattr to set nested attributes"""
     pre, _, post = attr.rpartition(".")

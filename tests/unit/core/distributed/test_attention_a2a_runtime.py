@@ -512,3 +512,36 @@ def test_input_side_stream_disabled_returns_none(monkeypatch):
     monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_SIDESTREAM", False)
     monkeypatch.setattr(fused_a2a_integration, "_INPUT_SIDE_STREAMS", {})
     assert fused_a2a_integration._input_side_stream(SimpleNamespace(type="cuda")) is None
+
+
+@pytest.mark.parametrize("group_rank", [0, 1])
+def test_mori_takes_its_unique_id_from_the_ulysses_groups_first_rank(monkeypatch, group_rank):
+    """With CFG parallelism the second half's Ulysses group does not hold global rank 0."""
+    shmem = SimpleNamespace(
+        MORI_SHMEM_INIT_WITH_UNIQUEID=7,
+        shmem_get_unique_id=mock.Mock(return_value=b"id"),
+        shmem_init_attr=mock.Mock(),
+    )
+    monkeypatch.setitem(sys.modules, "mori", SimpleNamespace(shmem=shmem))
+    monkeypatch.setitem(sys.modules, "mori.shmem", shmem)
+    broadcasts = []
+
+    def broadcast_object_list(objects, src, group):
+        broadcasts.append(src)
+        objects[0] = b"id"
+
+    dist = fused_a2a_integration.dist
+    monkeypatch.setattr(dist, "new_group", lambda **kwargs: "mori group")
+    monkeypatch.setattr(torch._C._distributed_c10d, "_register_process_group", lambda name, group: None)
+    monkeypatch.setattr(dist, "get_rank", lambda group: group_rank)
+    monkeypatch.setattr(dist, "get_world_size", lambda group: 4)
+    monkeypatch.setattr(dist, "get_global_rank", lambda group, rank: 4 + rank)
+    monkeypatch.setattr(dist, "broadcast_object_list", broadcast_object_list)
+    monkeypatch.setattr(fused_a2a_integration, "_MORI_GROUP_KEY", None)
+    monkeypatch.setattr(fused_a2a_integration, "_MORI_CPU_GROUP", None)
+
+    fused_a2a_integration._init_mori(object(), (4, 5, 6, 7))
+
+    assert broadcasts == [4]
+    assert shmem.shmem_get_unique_id.called == (group_rank == 0)
+    shmem.shmem_init_attr.assert_called_once_with(7, group_rank, 4, b"id")

@@ -8,6 +8,7 @@ from diffusers.models.modeling_outputs import Transformer2DModelOutput
 
 from xfuser.model_executor.layers.usp import (
     USP,
+    _ft_c_output_all_to_all,
     attention,
     usp_fused_a2a_input_k,
     usp_fused_a2a_input_q,
@@ -18,6 +19,7 @@ from xfuser.core.distributed.attention_a2a import (
     fused_a2a_pad_multiple,
     get_fused_a2a_hadamard_placement,
     get_fused_a2a_mode,
+    get_fused_a2a_profile,
     use_fused_a2a_interleave,
     use_fused_a2a_output,
 )
@@ -46,6 +48,9 @@ from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
 )
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.core.attention.requirements import device_arch
+from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
+from xfuser.model_executor.layers.monokernel import MONOKERNEL_HADAMARD, monokernel_profiles, rope_tables
+from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
 env_info = PACKAGES_CHECKER.get_packages_info()
 
@@ -213,6 +218,49 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         pending = None
         interleave = use_fused_a2a_interleave() and not attn.fused_projections
 
+        qkv = getattr(attn, "to_qkv", None)
+        mono_gemm = None
+        if isinstance(qkv, xFuserAiterInt8Linear) and hasattr(qkv, "weight_int8"):
+            mono_gemm = "int8"
+        elif isinstance(qkv, xFuserMXFP6Linear) and hasattr(qkv, "weight_packed_host"):
+            mono_gemm = "a6w6"
+        if (
+            getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False)
+            and mono_gemm is not None
+            and hadamard_placement in MONOKERNEL_HADAMARD
+            and get_fused_a2a_profile() in monokernel_profiles()
+        ):
+            # One launch: the fused Q/K/V projection with Wan's Q/K prep (RMSNorm across all
+            # heads, interleaved RoPE, the projection's bias and the profile's Q/K Hadamard),
+            # the scale exchange, the profile's quantization and the input hop; then the
+            # packed MHA.
+            if mono_gemm == "a6w6":
+                weight, weight_scale = qkv.weight_packed_host, qkv.weight_scale_host
+            else:
+                weight, weight_scale = qkv.weight_int8, qkv.weight_scale
+            tables = self.attention_kwargs.get("rope_tables")
+            if tables is None:
+                tables = rope_tables(rotary_emb[0], rotary_emb[1], qkv.out_features // (3 * attn.heads))
+            eps = attn.norm_q.eps if attn.norm_q.eps is not None else torch.finfo(torch.float32).eps
+            output = torch.ops.xfuser.monokernel_attention(
+                hidden_states.reshape(-1, qkv.in_features).contiguous(),
+                weight,
+                weight_scale,
+                qkv.bias,
+                [attn.norm_q.weight, attn.norm_k.weight],
+                tables,
+                attn.heads,
+                "rms_across_heads",
+                "interleaved",
+                hadamard_placement == "preprocess",
+                eps,
+                valid_kv_len,
+                get_fused_a2a_profile(),
+                mono_gemm,
+            )
+            output = _ft_c_output_all_to_all(output.transpose(1, 2)).transpose(1, 2)
+            return self._finish_attention(attn, output, activation_dtype)
+
         if interleave:
             # Submit each role on the transport stream while the next
             # projection is still running on the compute stream.
@@ -265,7 +313,8 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             if hadamard_placement == "epilogue":
                 query = wan_flydsl_hadamard(query)
                 key = wan_flydsl_hadamard(key)
-            value = value.unflatten(2, (attn.heads, -1))
+            # A fused Q/K/V projection leaves V a strided slice; the input hop reads whole rows.
+            value = value.unflatten(2, (attn.heads, -1)).contiguous()
 
         if use_fused_a2a_output():
             hidden_states = usp_attention_a2a_projected(
@@ -556,6 +605,8 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         # carries no SP pad.
         self._self_attn_kwargs = attention_kwargs if attention_kwargs is not None else {}
         self._self_attn_kwargs.setdefault("valid_kv_len", None)
+        # The monokernel's RoPE tables, built once per forward.
+        self._self_attn_kwargs.setdefault("rope_tables", None)
         for block in self.blocks:
             block.attn1.processor = xFuserWanAttnProcessor(attention_kwargs=self._self_attn_kwargs)
             block.attn2.processor = xFuserWanAttnProcessor(
@@ -706,6 +757,9 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         freqs_cos = get_rotary_emb_chunk(freqs_cos, pad_amount)
         freqs_sin = get_rotary_emb_chunk(freqs_sin, pad_amount)
         rotary_emb = (freqs_cos, freqs_sin)
+        if attention_a2a_padding and getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False):
+            # Every block's monokernel reads the same tables.
+            self._self_attn_kwargs["rope_tables"] = rope_tables(freqs_cos, freqs_sin, self.config.attention_head_dim)
 
         # 4. Transformer blocks
         if torch.is_grad_enabled() and self.gradient_checkpointing:

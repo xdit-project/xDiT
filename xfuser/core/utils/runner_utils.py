@@ -494,15 +494,36 @@ def _replace_linear_leaves(
     return replaced
 
 
+def fuse_wan_self_attention_qkv(model: torch.nn.Module) -> None:
+    """Give every Wan self-attention in ``model`` one Q/K/V projection, ``to_qkv``.
+
+    The separate projections are removed, so they are neither quantized nor kept.
+    """
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    for module in model.modules():
+        if isinstance(module, WanAttention) and not module.is_cross_attention and not module.fused_projections:
+            module.fuse_projections()
+            del module.to_q, module.to_k, module.to_v
+
+
 def quantize_linear_layers_to_aiter_int8(
     model: torch.nn.Module,
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     device: torch.device | str | None = None,
+    fuse_qkv: bool = False,
 ) -> int:
-    """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear."""
+    """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear.
+
+    ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, which the
+    pre-attention monokernel runs as one.
+    """
     from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
 
     from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
+
+    if fuse_qkv:
+        fuse_wan_self_attention_qkv(model)
 
     def select(module: torch.nn.Linear, name: str) -> bool:
         return (
@@ -629,17 +650,22 @@ def quantize_linear_layers_to_fp6(
     filter_fn: Callable[[torch.nn.Module, str], bool] | None = None,
     device: torch.device | None = None,
     offload_to_cpu: bool = False,
+    fuse_qkv: bool = False,
 ) -> int:
     """Replace selected ``nn.Linear`` leaves with AITER MXFP6 linears.
 
     The source module remains fully intact until the packed replacement is
     installed. ``device`` is the transient packing/final device;
     ``offload_to_cpu`` evicts each converted leaf immediately after packing.
+    ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, and also
+    packs each fused projection for the pre-attention monokernel's A6W6 host.
     Returns the number of leaves replaced.
     """
 
     from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
+    if fuse_qkv:
+        fuse_wan_self_attention_qkv(model)
     replaced = 0
     for name, module in list(model.named_children()):
         full_name = f"{parent_name}.{name}" if parent_name else name
@@ -655,6 +681,7 @@ def quantize_linear_layers_to_fp6(
                 bias=module.bias is not None,
                 device="meta",
                 dtype=weight.dtype,
+                host_layout=fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0,
             )
             fp6_layer.train(module.training)
             fp6_layer.load_and_quantize_weights(weight, bias, device=device)
@@ -669,6 +696,7 @@ def quantize_linear_layers_to_fp6(
                 filter_fn=filter_fn,
                 device=device,
                 offload_to_cpu=offload_to_cpu,
+                fuse_qkv=fuse_qkv,
             )
     return replaced
 

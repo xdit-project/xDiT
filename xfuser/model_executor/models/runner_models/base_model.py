@@ -267,6 +267,7 @@ class ModelCapabilities:
     use_fp8_comms: bool = False
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
+    pre_attention_monokernel: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False

@@ -231,6 +231,18 @@ def _add_attention_a2a_args(parser) -> None:
             "the input takes the regular all-to-all and only the output hop runs."
         ),
     )
+    parser.add_argument(
+        "--pre_attention_monokernel",
+        action="store_true",
+        help=(
+            "Run Wan2.2 T2V's self-attention input through AITER's pre-attention "
+            "monokernel: one kernel for the fused Q/K/V projection, the Q/K prep, the "
+            "quantization into the Attention A2A profile and the Ulysses all-to-all. "
+            "Implies --attention_a2a auto unless a profile is given. It runs where "
+            "--gemm_quantization makes the Q/K/V GEMMs INT8 or MXFP6; other layers keep "
+            "the Attention A2A path."
+        ),
+    )
 
 
 def _add_spd_args(parser) -> None:
@@ -362,6 +374,7 @@ class xFuserArgs:
     attention_a2a: str = "none"
     attention_a2a_hadamard: str = "auto"
     attention_a2a_output: str = "none"
+    pre_attention_monokernel: bool = False
     # Ulysses all-to-all transport (xfuser/model_executor/layers/usp_sdma.py). The head-group
     # count is None when not given (2 with --ulysses_a2a sdma), so an explicit one is checked.
     ulysses_a2a: str = "default"
@@ -587,6 +600,9 @@ class xFuserArgs:
                 raise ValueError("--use_fp8_comms does not support Attention2D")
 
     def _resolve_attention_a2a(self) -> None:
+        # The monokernel writes the packed buffers of the active Attention A2A profile.
+        if self.pre_attention_monokernel and self.attention_a2a == "none":
+            self.attention_a2a = "auto"
         config = AttentionA2AConfig(
             profile=self.attention_a2a,
             hadamard=self.attention_a2a_hadamard,
@@ -2117,6 +2133,7 @@ class xFuserArgs:
                 hadamard=self.attention_a2a_hadamard,
                 output=self.attention_a2a_output,
             ),
+            pre_attention_monokernel=self.pre_attention_monokernel,
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
                 head_groups=self.ulysses_sdma_head_groups,

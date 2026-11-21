@@ -12,6 +12,7 @@ path and measure your workload before changing the transport.
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
+| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
 use the default HCCL all-to-all. The AITER transport options above stay unavailable
@@ -241,6 +242,25 @@ hops and a step whose backend has none takes the output hop alone.
 `--attention_a2a none --attention_a2a_output mori` runs the output hop alone for
 every step. Either way the batch size 1, Ulysses-only, intranode and
 no-FP8-communication requirements above still apply.
+
+## Pre-attention monokernel
+
+On Wan2.2 T2V, `--pre_attention_monokernel` runs each self-attention's input as one
+AITER kernel: the fused Q/K/V projection, the Q/K RMSNorm, RoPE and Hadamard, the
+quantization into the Attention A2A profile, and the input exchange. The attention
+that follows reads the same packed buffers as with Attention A2A.
+
+```bash
+xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
+    --ulysses_degree 8 --attention_backend aiter_fp8 \
+    --gemm_quantization fp6 --pre_attention_monokernel --use_torch_compile
+```
+
+`--pre_attention_monokernel` implies `--attention_a2a auto` unless a profile is given,
+and has the same requirements. It also needs INT8 or MXFP6 Q/K/V GEMMs: the runner
+fuses each self-attention's Q/K/V projections into one GEMM when it quantizes the
+weights to `int8` or `fp6`. With a `low=...,high=...` profile it runs only where the
+format is one of those two. Layers it cannot serve keep the Attention A2A path.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

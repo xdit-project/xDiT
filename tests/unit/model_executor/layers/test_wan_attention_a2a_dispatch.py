@@ -138,3 +138,86 @@ def test_wan_a2a_does_not_fall_back_without_flydsl_preprocessing():
             None,
             (torch.empty(1), torch.empty(1)),
         )
+
+
+class _Projection:
+    """A fused Q/K/V projection of 2 heads of 128."""
+
+    in_features, out_features = 16, 768
+
+    def __init__(self):
+        self.bias = torch.zeros(self.out_features)
+
+
+class _Int8Projection(_Projection):
+    """On AITER's INT8 GEMM."""
+
+    def __init__(self):
+        super().__init__()
+        self.weight_int8 = torch.zeros(1, dtype=torch.int8)
+        self.weight_scale = torch.ones(self.out_features)
+
+
+class _HostProjection(_Projection):
+    """Packed for the A6W6 monokernel host."""
+
+    def __init__(self):
+        super().__init__()
+        self.weight_packed_host = torch.zeros(1, dtype=torch.uint8)
+        self.weight_scale_host = torch.zeros(1, dtype=torch.uint8)
+
+
+def _monokernel_layer(monkeypatch, projection, pre_attention):
+    """A fused Wan self-attention under Attention A2A, with --pre_attention_monokernel set or not."""
+    monkeypatch.setattr(transformer_wan, "xFuserAiterInt8Linear", _Int8Projection)
+    monkeypatch.setattr(transformer_wan, "xFuserMXFP6Linear", _HostProjection)
+    monkeypatch.setattr(transformer_wan, "has_flydsl", lambda: True)
+    monkeypatch.setattr(transformer_wan, "get_ulysses_parallel_world_size", lambda: 8)
+    monkeypatch.setattr(transformer_wan, "get_ring_parallel_world_size", lambda: 1)
+    runtime_config = SimpleNamespace(use_sparseattn_head_balance=False, pre_attention_monokernel=pre_attention)
+    monkeypatch.setattr(transformer_wan, "get_runtime_state", lambda: SimpleNamespace(runtime_config=runtime_config))
+    monkeypatch.setattr(transformer_wan, "get_fused_a2a_hadamard_placement", lambda: "preprocess")
+    monkeypatch.setattr(transformer_wan, "get_fused_a2a_profile", lambda: "e4m3-e4m3")
+    monkeypatch.setattr(transformer_wan, "monokernel_profiles", lambda: ("e4m3-e4m3",))
+    monkeypatch.setattr(transformer_wan, "use_fused_a2a_interleave", lambda: False)
+    norm = SimpleNamespace(eps=1e-6, weight=torch.ones(256))
+    return SimpleNamespace(
+        add_k_proj=None, fused_projections=True, heads=2, to_qkv=projection, norm_q=norm, norm_k=norm
+    )
+
+
+_ROTARY = (torch.ones(1, 4, 1, 128), torch.zeros(1, 4, 1, 128))
+
+
+@pytest.mark.parametrize(("projection", "gemm"), [(_Int8Projection, "int8"), (_HostProjection, "a6w6")])
+def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, projection, gemm):
+    attn = _monokernel_layer(monkeypatch, projection(), pre_attention=True)
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    calls = []
+
+    def monokernel_attention(*args):
+        calls.append(args)
+        return torch.zeros(1, 32, 1, 128)
+
+    monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention", monokernel_attention)
+    monkeypatch.setattr(transformer_wan, "_ft_c_output_all_to_all", lambda output: output)
+    monkeypatch.setattr(processor, "_finish_attention", lambda attn, output, dtype: output)
+
+    processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
+
+    (args,) = calls
+    assert args[0].shape == (4, 16)
+    assert args[4][0] is attn.norm_q.weight and args[4][1] is attn.norm_k.weight
+    assert args[5].shape == (4, 128)
+    assert args[6:11] == (2, "rms_across_heads", "interleaved", True, 1e-6)
+    assert args[-2:] == ("e4m3-e4m3", gemm)
+
+
+def test_wan_self_attention_keeps_the_a2a_path_without_monokernel(monkeypatch):
+    attn = _monokernel_layer(monkeypatch, _HostProjection(), pre_attention=False)
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention", mock.Mock(side_effect=AssertionError))
+    monkeypatch.setattr(processor, "_get_qkv_projections", mock.Mock(side_effect=RuntimeError("A2A path")))
+
+    with pytest.raises(RuntimeError, match="A2A path"):
+        processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)

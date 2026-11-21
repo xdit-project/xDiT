@@ -1,0 +1,213 @@
+"""Self-attention input through AITER's pre-attention monokernel (``--pre_attention_monokernel``).
+
+With a fused AITER INT8 or MXFP6 Q/K/V projection and Attention A2A active, one persistent
+launch per call runs the projection with the model's Q/K prep, quantizes into the Attention
+A2A profile and sends the Ulysses all-to-all from inside the kernel
+(``PreAttentionMonokernel``, on its INT8 or A6W6 host GEMM). The packed MHA then reads the
+received buffers as it reads Attention A2A's.
+
+A model supplies its Q/K prep as the fields of AITER's ``PrepSpec`` (norm, RoPE, Hadamard
+and eps), its projection's bias, Q's and K's column vectors in the spec's order (such as the
+norm weights), and the spec's per-token tables side by side (``rope_tables``).
+"""
+
+import functools
+from typing import List, Optional
+
+import torch
+
+from xfuser.logger import init_logger
+
+logger = init_logger(__name__)
+
+# Q/K Hadamard placements the GEMM epilogue reproduces; others take the Attention A2A path.
+MONOKERNEL_HADAMARD = ("preprocess", "none")
+HEAD_DIM = 128
+# The session's call counter is host state, so Inductor runs the op between CUDA graph
+# partitions instead of capturing it.
+_HOST_STATE = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_unsafe") else ()
+_SESSIONS = {}
+_COLUMNS = {}
+
+
+@functools.cache
+def monokernel_profiles() -> tuple[str, ...]:
+    """The Attention A2A profiles the installed AITER's monokernel writes; none without it."""
+    try:
+        from aiter.ops.flydsl.attention_a2a_profiles import ATTENTION_A2A_PROFILES
+        from aiter.ops.flydsl.pre_attention_monokernel import PreAttentionMonokernel  # noqa: F401
+    except ImportError:
+        return ()
+    return tuple(ATTENTION_A2A_PROFILES)
+
+
+def require_pre_attention_monokernel() -> None:
+    if not monokernel_profiles():
+        raise RuntimeError(
+            "--pre_attention_monokernel needs AITER's pre-attention monokernel "
+            "(aiter.ops.flydsl.pre_attention_monokernel)"
+        )
+
+
+def rope_tables(freqs_cos: torch.Tensor, freqs_sin: torch.Tensor, head_dim: int):
+    """Wan's interleaved cos/sin as the tables of AITER's interleaved ``RoPE``: per token, one
+    FP32 value per rotation pair of cos, then of sin, [rows, head_dim]."""
+    cos = freqs_cos.reshape(-1, head_dim)[:, 0::2]
+    sin = freqs_sin.reshape(-1, head_dim)[:, 1::2]
+    return torch.cat((cos, sin), dim=1).float().contiguous()
+
+
+def _session(rows, in_features, heads, prep, profile, valid_kv_len, gemm):
+    key = (rows, in_features, heads, prep, profile, valid_kv_len, gemm)
+    session = _SESSIONS.get(key)
+    if session is None:
+        from aiter.ops.flydsl.pre_attention_monokernel import PreAttentionMonokernel
+
+        from xfuser.core.distributed import (
+            get_ulysses_parallel_group,
+            get_ulysses_parallel_rank,
+            get_ulysses_parallel_world_size,
+        )
+
+        session = PreAttentionMonokernel(
+            rank=get_ulysses_parallel_rank(),
+            world_size=get_ulysses_parallel_world_size(),
+            rows=rows,
+            K=in_features,
+            heads=heads,
+            profile=profile,
+            group=get_ulysses_parallel_group(),
+            prep=prep,
+            valid_kv_len=valid_kv_len,
+            gemm=gemm,
+        )
+        _SESSIONS[key] = session
+        logger.info(
+            "monokernel session: %s host, %d rows per rank, %d heads, K %d, profile %s, prep %s",
+            gemm,
+            rows,
+            heads,
+            in_features,
+            profile,
+            prep,
+        )
+    return session
+
+
+def _columns(prep, weight_scale, bias, columns, heads, gemm):
+    """The fused Q/K/V weight's column operand, as ``PrepSpec.pack_columns`` packs it: the
+    INT8 column scales (none for the A6W6 host, whose MFMA applies the block scales), the
+    biases, then the prep's column vectors, Q's and K's from ``columns`` (Q's, then K's, each
+    in the spec's order) and ones for V. The parameters live as long as the model, so their
+    addresses name the module."""
+    tensors = (weight_scale, bias, *columns)
+    key = (prep, gemm) + tuple(None if t is None else t.data_ptr() for t in tensors)
+    packed = _COLUMNS.get(key)
+    if packed is None:
+        names = prep.columns
+        if len(columns) != 2 * len(names):
+            raise ValueError(f"the prep's column vectors {names} need Q's and K's, got {len(columns)} tensors")
+        roles = [dict(zip(names, columns[r * len(names) : (r + 1) * len(names)])) for r in range(2)]
+        scales = None if gemm == "a6w6" else weight_scale
+        packed = prep.pack_columns(scales, bias, roles, heads, n=3 * heads * HEAD_DIM)
+        _COLUMNS[key] = packed
+    return packed
+
+
+def _quantize(x_2d: torch.Tensor, gemm: str):
+    """The activations as the host GEMM takes them: INT8 with row scales, or MXFP6 packed."""
+    if gemm == "a6w6":
+        from aiter.ops.gemm_op_a6w6 import quant_mxfp6_gemm
+
+        return quant_mxfp6_gemm(x_2d)
+    from xfuser.model_executor.layers.aiter_int8_linear import _quantize_rows_int8
+
+    return _quantize_rows_int8(x_2d)
+
+
+@torch.library.custom_op("xfuser::monokernel_attention", mutates_args=(), tags=_HOST_STATE)
+def monokernel_attention(
+    x_2d: torch.Tensor,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    bias: Optional[torch.Tensor],
+    columns: List[torch.Tensor],
+    tables: Optional[torch.Tensor],
+    heads: int,
+    norm: str,
+    rope: str,
+    hadamard: bool,
+    eps: float,
+    valid_kv_len: Optional[int],
+    profile: str,
+    gemm: str,
+) -> torch.Tensor:
+    """The monokernel, then the packed MHA: [1, S_global, heads / world, 128] BF16.
+
+    ``x_2d`` is the BF16 input [rows, in_features]. ``norm``, ``rope``, ``hadamard`` and
+    ``eps`` are the fields of AITER's ``PrepSpec``, which also takes the bias when ``bias``
+    is given. ``columns`` holds Q's and K's column vectors in the spec's order, ``tables``
+    the spec's tables side by side, FP32 [rows, table width]. ``gemm``: "int8" takes the
+    INT8 weight with its row scales (``xFuserAiterInt8Linear``); "a6w6" takes the weight
+    packed in the A6W6 host's row order (``xFuserMXFP6Linear.weight_packed_host``,
+    ``weight_scale_host``).
+    """
+    from aiter.ops.flydsl.pre_attention_monokernel import PrepSpec
+
+    from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
+        packed_output_views,
+        trim_aiter_mha_v4_a2a_padding,
+    )
+    from xfuser.core.distributed import attention_a2a, get_ulysses_parallel_world_size
+    from xfuser.core.distributed.attention_a2a import get_fused_a2a_codecs, launch_attention_a2a_packed
+
+    world = get_ulysses_parallel_world_size()
+    rows, in_features = x_2d.shape
+    codecs = get_fused_a2a_codecs()
+    prep = PrepSpec(norm=norm, rope=rope, bias=bias is not None, hadamard=hadamard, eps=eps)
+    # Direct K/V profiles receive K and V trimmed to valid_kv_len, as AITER's push sends them.
+    direct = attention_a2a._select_direct_valid_kv_len(attention_a2a._ATTENTION_A2A_CONFIG, valid_kv_len, rows, world)
+    session = _session(rows, in_features, heads, prep, profile, direct, gemm)
+    packed = _columns(prep, weight_scale, bias, columns, heads, gemm)
+    x_quantized, x_scale = _quantize(x_2d, gemm)
+    results = session(
+        x_quantized,
+        x_scale.reshape(-1),
+        weight,
+        packed,
+        None if tables is None else tables.reshape(-1),
+        weight_scale=weight_scale if gemm == "a6w6" else None,
+    )
+    shape = (1, world * rows, heads // world, HEAD_DIM)
+    (query, key, value), scales = packed_output_views(
+        tuple(result.payload for result in results),
+        tuple(result.scale for result in results),
+        shape,
+        codecs,
+        valid_kv_len=direct,
+    )
+    key, value, scales = trim_aiter_mha_v4_a2a_padding(key, value, scales, valid_kv_len, codecs, profile)
+    return launch_attention_a2a_packed(query, key, value, *scales, profile, HEAD_DIM**-0.5).contiguous()
+
+
+@monokernel_attention.register_fake
+def _(
+    x_2d,
+    weight,
+    weight_scale,
+    bias,
+    columns,
+    tables,
+    heads,
+    norm,
+    rope,
+    hadamard,
+    eps,
+    valid_kv_len,
+    profile,
+    gemm,
+):
+    from xfuser.core.distributed import get_ulysses_parallel_world_size
+
+    world = get_ulysses_parallel_world_size()
+    return x_2d.new_empty((1, world * x_2d.shape[0], heads // world, HEAD_DIM), dtype=torch.bfloat16)

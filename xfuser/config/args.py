@@ -278,6 +278,7 @@ class xFuserArgs:
     parallel_vae_halo: str = "auto"
     # use_profiler: bool = False
     use_torch_compile: bool = False
+    inductor_autotune_reductions: bool = False
     use_onediff: bool = False
     use_spd: bool = False
     spd_scales: Tuple[float, ...] = (0.75, 1.0)
@@ -1253,6 +1254,15 @@ class xFuserArgs:
             "--use_torch_compile",
             action="store_true",
             help="Compile supported model components with torch.compile, including supported parallel configurations.",
+        )
+        parser.add_argument(
+            "--inductor_autotune_reductions",
+            action="store_true",
+            help=(
+                "Let Inductor benchmark the block sizes of each reduction at its first launch. "
+                "By default it takes one heuristic configuration per reduction, so repeated runs "
+                "produce identical outputs."
+            ),
         )
         parser.add_argument(
             "--attention_backend",

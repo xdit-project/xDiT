@@ -123,6 +123,7 @@ enable a setting and their `--no-...` spellings disable it.
 | Syntax | Parser default | Description |
 | --- | --- | --- |
 | <a id="-use_torch_compile"></a><a id="--use_torch_compile"></a>`--use_torch_compile` | `False` | Compile supported model components with torch.compile, including supported parallel configurations. |
+| <a id="-inductor_autotune_reductions"></a><a id="--inductor_autotune_reductions"></a>`--inductor_autotune_reductions` | `False` | Let Inductor benchmark the block sizes of each reduction at its first launch. By default it takes one heuristic configuration per reduction, so repeated runs produce identical outputs. |
 | <a id="-gemm_quantization"></a><a id="--gemm_quantization"></a>`--gemm_quantization` `VALUE` | `None` | Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=&lt;format&gt; pair. |
 | <a id="-gemm_config"></a><a id="--gemm_config"></a>`--gemm_config` `VALUE` | `None` | Optional YAML file with advanced GEMM target or schedule settings. |
 | <a id="-use_int8_gemms"></a><a id="--use_int8_gemms"></a>`--use_int8_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization int8 for supported transformer targets. |

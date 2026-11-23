@@ -116,7 +116,7 @@ def test_ideogram4_marks_the_prompt_exact_for_a_block_selecting_backend():
     model = _tiny_ideogram4()
     seen = []
 
-    def attend(query, key, value, attention_kwargs=None):
+    def attend(query, key, value, attention_kwargs=None, **_):
         seen.append(attention_kwargs)
         return torch.nn.functional.scaled_dot_product_attention(query, key, value)
 

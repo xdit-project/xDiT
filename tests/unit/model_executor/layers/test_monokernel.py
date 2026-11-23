@@ -324,6 +324,43 @@ def test_session_runs_on_xdits_ulysses_group(monkeypatch):
     assert monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6") is not session
 
 
+def test_post_attention_runs_on_xdits_ulysses_group(monkeypatch):
+    from xfuser.core import distributed
+    from xfuser.core.distributed.sdma import post_attn
+
+    group, used = object(), []
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: group)
+    monkeypatch.setattr(monokernel, "_attention_inputs", lambda *args: (None, None, None, (None,) * 3, 8))
+
+    def post_attention(attend, rows, heads_local, weight, weight_scale, bias, pg, *residual_gate):
+        used.append(pg)
+        return torch.zeros(1, rows, bias.numel(), dtype=torch.bfloat16)
+
+    monkeypatch.setattr(post_attn, "post_attention", post_attention)
+    t = torch.zeros(4)
+    torch.ops.xfuser.monokernel_attention_projected(
+        torch.zeros(256, 8),
+        t,
+        t,
+        t,
+        [t],
+        None,
+        16,
+        "rms_across_heads",
+        "interleaved",
+        False,
+        1e-6,
+        None,
+        "e4m3-e4m3",
+        "a6w6",
+        t,
+        t,
+        torch.zeros(8),
+    )
+
+    assert used == [group]
+
+
 def test_rope_tables_keep_one_value_per_rotation_pair():
     cos = torch.arange(16, dtype=torch.float32).reshape(1, 2, 1, 8)
     sin = -cos

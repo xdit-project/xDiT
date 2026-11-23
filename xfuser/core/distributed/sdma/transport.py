@@ -612,9 +612,15 @@ class Call:
             raise RuntimeError(f"data copy {-rc - 1000} of an earlier call on slot {self.slot} never landed")
         _check(rc, "sx_arm")
 
-    def send(self, route: "Plan", src: torch.Tensor, stream: torch.cuda.Stream, last: bool = False) -> None:
+    def send(
+        self, route: "Plan", src: torch.Tensor, stream: torch.cuda.Stream, last: bool = False, flag_src: int = 0
+    ) -> None:
+        """``flag_src`` (host-issued sends): the device address of the Int32 the route's flag writes
+        copy, for flags that carry a value; by default they copy the value 1."""
         lib = load()
         if not self._g.host_issued:
+            if flag_src:
+                raise ValueError("flag_src needs host-issued sends")
             if self._closing:
                 raise ValueError("a send after the call's last send")
             if torch.cuda.is_current_stream_capturing():
@@ -634,7 +640,8 @@ class Call:
             raise ValueError(f"at most {_TRIGGERS} sends per call")
         k = self._sends
         # Queued before the trigger is released, so the host issues them while the stream finishes.
-        _check(lib.sx_plan_issue(self.slot, k, route.id, src.data_ptr(), self._g.one.data_ptr()), "sx_plan_issue")
+        flag_src = flag_src or self._g.one.data_ptr()
+        _check(lib.sx_plan_issue(self.slot, k, route.id, src.data_ptr(), flag_src), "sx_plan_issue")
         _check(lib.sx_release(self.slot, k, ctypes.c_void_p(stream.cuda_stream)), "sx_release")
         self._sends += 1
 

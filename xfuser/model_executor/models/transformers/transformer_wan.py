@@ -56,6 +56,7 @@ from xfuser.core.attention.requirements import device_arch
 from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
 from xfuser.model_executor.layers.monokernel import (
     MONOKERNEL_HADAMARD,
+    POST_ATTN_MONO,
     ROWS_MULTIPLE,
     monokernel_profiles,
     require_monokernel,
@@ -302,6 +303,29 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             tables = self.attention_kwargs.get("rope_tables")
             if tables is None:
                 tables = rope_tables(rotary_emb[0], rotary_emb[1], qkv.out_features // (3 * attn.heads))
+            if POST_ATTN_MONO and hasattr(attn.to_out[0], "weight_packed_host"):
+                # The post-attention monokernel: the output exchange and the output projection, bias included.
+                out = attn.to_out[0]
+                hidden_states = torch.ops.xfuser.monokernel_attention_projected(
+                    hidden_states.reshape(-1, qkv.in_features).contiguous(),
+                    weight,
+                    weight_scale,
+                    qkv.bias,
+                    [attn.norm_q.weight, attn.norm_k.weight],
+                    tables,
+                    attn.heads,
+                    "rms_across_heads",
+                    "interleaved",
+                    hadamard_placement == "preprocess",
+                    eps,
+                    valid_kv_len,
+                    profile,
+                    mono_gemm,
+                    out.weight_packed_host,
+                    out.weight_scale_host,
+                    out.bias,
+                )
+                return attn.to_out[1](hidden_states.to(activation_dtype))
             output = torch.ops.xfuser.monokernel_attention(
                 hidden_states.reshape(-1, qkv.in_features).contiguous(),
                 weight,

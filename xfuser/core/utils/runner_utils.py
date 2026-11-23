@@ -644,6 +644,14 @@ def _layer_uses_fp8_override(
     return False
 
 
+def _post_attn_projection(full_name: str, fuse_qkv: bool) -> bool:
+    """XDIT_POST_ATTN_MONO=1 with the monokernel's fused Q/K/V: a self-attention's output projection is also packed
+    in the A6W6 host's layout, for the post-attention monokernel."""
+    import os
+
+    return fuse_qkv and os.environ.get("XDIT_POST_ATTN_MONO", "0") == "1" and full_name.endswith("attn1.to_out.0")
+
+
 def quantize_linear_layers_to_fp6(
     model: torch.nn.Module,
     parent_name: str = "",
@@ -681,7 +689,8 @@ def quantize_linear_layers_to_fp6(
                 bias=module.bias is not None,
                 device="meta",
                 dtype=weight.dtype,
-                host_layout=fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0,
+                host_layout=(fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0)
+                or _post_attn_projection(full_name, fuse_qkv),
             )
             fp6_layer.train(module.training)
             fp6_layer.load_and_quantize_weights(weight, bias, device=device)

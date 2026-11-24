@@ -115,12 +115,13 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
         return self._unfused_forward(hidden_states, encoder_hidden_states, temb, rotary_emb)
     from xfuser.model_executor.layers.fused_ffn import fused_ffn_prequantized
 
-    shift_msa, scale_msa, gate_msa, c_shift_msa, c_scale_msa, c_gate_msa = (
-        self.scale_shift_table + temb.float()
-    ).chunk(6, dim=1)
+    # The six AdaLN vectors in one kernel, each consumer taking a contiguous [D] row.
+    shift_msa, scale_msa, gate_msa, c_shift_msa, c_scale_msa, c_gate_msa = torch.ops.xfuser.adaln_modulation(
+        self.scale_shift_table, temb
+    ).unbind(0)
 
     def flat(t):
-        return t.reshape(-1)  # [1, 1, D] -> [D]
+        return t.reshape(-1)
 
     ones = torch.ones_like(flat(gate_msa))
     zeros = torch.zeros_like(ones)

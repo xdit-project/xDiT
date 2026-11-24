@@ -17,7 +17,7 @@ heads_local``.
 One input buffer per rank, written by the peers in place: a peer sends call n + 1's chunk only after its own attention
 for n + 1, which needs this rank's pre-attention monokernel for n + 1, which runs on this rank's stream after its
 projection for n. Flags are monotonic (the call number), so nothing resets them. A call's quantized output (the
-copies' source) is held for two calls.
+copies' source, and the GEMM's own slice, read in place) is held for two calls.
 """
 
 import os
@@ -58,8 +58,10 @@ class _PostAttn:
         )
         assert packed.numel() == self.chunk and scale.numel() == self.chunk_scale, "unexpected quant_mxfp6_gemm layout"
         tag = f"{rows}x{heads_local}"
-        self.a = g.buffer(f"post_attn_a_{tag}", self.W * self.chunk)
-        self.a_scale = g.buffer(f"post_attn_s_{tag}", self.W * self.chunk_scale)
+        # One buffer, codes then scales: the local quantize output has the same layout, so the GEMM reads this
+        # rank's own slice from it in place (a_self_delta) rather than from a copy here.
+        self.codes = self.W * self.chunk
+        self.ab = g.buffer(f"post_attn_ab_{tag}", self.codes + self.W * self.chunk_scale)
         self.flags = g._buffer(f"post_attn_flags_{tag}", self.W * 4, uncached=True)
         self.values = torch.arange(1 << 20, dtype=torch.int32, device="cuda")
         self.calls = 0
@@ -74,6 +76,7 @@ class _PostAttn:
                 k_wait=self.W,
                 k_wait_all=_WAIT_ALL,
                 residual_gate=gated,
+                a_self_delta=True,
             )
             for gated in (False, True)
         }
@@ -81,13 +84,19 @@ class _PostAttn:
         # Per peer p: its rows of this rank's output (codes, then scales, the flag behind them) to slice me.
         self.data = transport.Plan(
             g,
-            [[(p * self.chunk, self.a.peer_bases[i] + me * self.chunk, self.chunk)] for i, p in enumerate(g.peers)],
+            [[(p * self.chunk, self.ab.peer_bases[i] + me * self.chunk, self.chunk)] for i, p in enumerate(g.peers)],
             None,
         )
         self.scales = transport.Plan(
             g,
             [
-                [(p * self.chunk_scale, self.a_scale.peer_bases[i] + me * self.chunk_scale, self.chunk_scale)]
+                [
+                    (
+                        p * self.chunk_scale,
+                        self.ab.peer_bases[i] + self.codes + me * self.chunk_scale,
+                        self.chunk_scale,
+                    )
+                ]
                 for i, p in enumerate(g.peers)
             ],
             [self.flags.peer_bases[i] + me * 4 for i in range(len(g.peers))],
@@ -95,25 +104,24 @@ class _PostAttn:
         self._columns = {}
 
     def __call__(self, attend, weight, weight_scale, bias, residual=None, gate=None):
-        import aiter
         import flydsl.expr as fx
         from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
+        from aiter.ops.gemm_op_a6w6 import quant_mxfp6_gemm_hip_out
 
         self.calls += 1
         n = self.calls
         me, rows, W = self.me, self.rows, self.W
         stream = torch.cuda.current_stream()
         o = attend(0, self.hl)  # [1, W * rows, hl, 128]
-        packed, scale = aiter.quant_mxfp6_gemm(o.view(W * rows, self.hl * 128))
-        packed, scale = packed.view(-1), scale.view(-1)
+        local = torch.empty(self.ab.local.numel(), dtype=torch.uint8, device=o.device)
+        packed, scale = local[: self.codes], local[self.codes :]
+        quant_mxfp6_gemm_hip_out(o.view(W * rows, self.hl * 128), packed, scale)
         call = self.g.begin()
         call.send(self.data, packed, stream)
         call.send(self.scales, scale, stream, flag_src=self.values[n : n + 1].data_ptr())
         call.end(stream)
-        c, cs = self.chunk, self.chunk_scale
-        self.a.local[me * c : (me + 1) * c].copy_(packed[me * c : (me + 1) * c])
-        self.a_scale.local[me * cs : (me + 1) * cs].copy_(scale[me * cs : (me + 1) * cs])
-        self.held = (self.held + [(packed, scale)])[-2:]
+        self.held = (self.held + [local])[-2:]
+        self_delta = local.data_ptr() - self.ab.local.data_ptr()
         key = bias.data_ptr()
         columns = self._columns.get(key)
         if columns is None:  # the parameters live as long as the model
@@ -129,10 +137,10 @@ class _PostAttn:
             extra = (residual.data_ptr(), gate.data_ptr())
         _run_compiled(
             self.kernels[gated],
-            self.a.local,
+            self.ab.local[: self.codes],
             weight.view(-1),
             out.view(-1),
-            self.a_scale.local,
+            self.ab.local[self.codes :],
             weight_scale.view(-1),
             columns,
             dummy,
@@ -141,6 +149,7 @@ class _PostAttn:
             n,
             me,
             *extra,
+            self_delta,
             rows,
             self.n,
             fx.Stream(stream),

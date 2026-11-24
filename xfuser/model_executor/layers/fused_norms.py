@@ -122,3 +122,16 @@ def _(res, mul, add, eps, add_one=False):
     d = res.shape[-1]
     packed, scale = mxfp6_gemm_pack_size(res.numel() // d, d)
     return res.new_empty(packed, dtype=torch.uint8), res.new_empty(scale, dtype=torch.uint8)
+
+
+@torch.library.custom_op("xfuser::adaln_modulation", mutates_args=())
+def adaln_modulation(table: torch.Tensor, temb: torch.Tensor) -> torch.Tensor:
+    """``table + temb`` in FP32, [6, D]: a Wan block's six AdaLN vectors in one kernel. Left to Inductor, the sum
+    is recomputed in a separate small kernel for every fused op that takes one of the vectors; as one opaque op,
+    each consumer gets a contiguous row of it."""
+    return torch.add(table, temb).float().reshape(table.shape[-2], table.shape[-1])
+
+
+@adaln_modulation.register_fake
+def _(table, temb):
+    return table.new_empty((table.shape[-2], table.shape[-1]), dtype=torch.float32)

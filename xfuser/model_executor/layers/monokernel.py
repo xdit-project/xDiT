@@ -392,10 +392,12 @@ def monokernel_attention_projected(
     out_bias: torch.Tensor,
     x_packed: Optional[torch.Tensor] = None,
     x_packed_scale: Optional[torch.Tensor] = None,
+    out_residual: Optional[torch.Tensor] = None,
+    out_gate: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """XDIT_POST_ATTN_MONO=1: ``monokernel_attention``, then the post-attention monokernel: the output exchange and
     the output projection (``xFuserMXFP6Linear.weight_packed_host``, ``weight_scale_host``, its bias):
-    [1, rows, out_features] BF16."""
+    [1, rows, out_features] BF16; with ``out_residual`` and ``out_gate``, ``bf16(out_residual + out_gate * out)``."""
     from xfuser.core.distributed import get_ulysses_parallel_group
     from xfuser.core.distributed.attention_a2a import launch_attention_a2a_packed
     from xfuser.core.distributed.sdma.post_attn import post_attention
@@ -433,7 +435,15 @@ def monokernel_attention_projected(
         ).contiguous()
 
     return post_attention(
-        attend, x_2d.shape[0], heads // world, out_weight, out_weight_scale, out_bias, get_ulysses_parallel_group()
+        attend,
+        x_2d.shape[0],
+        heads // world,
+        out_weight,
+        out_weight_scale,
+        out_bias,
+        get_ulysses_parallel_group(),
+        out_residual,
+        out_gate,
     )
 
 
@@ -458,5 +468,7 @@ def _(
     out_bias,
     x_packed=None,
     x_packed_scale=None,
+    out_residual=None,
+    out_gate=None,
 ):
     return x_2d.new_empty((1, x_2d.shape[0], out_bias.numel()), dtype=torch.bfloat16)

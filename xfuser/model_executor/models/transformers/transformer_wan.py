@@ -106,8 +106,10 @@ def _norm_affine(norm, mul, add):
 def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary_emb):
     """WanTransformerBlock.forward with its residual + LayerNorm sites straight into the next
     GEMM's MXFP6 A (XDIT_FUSED_NORMS=1): norm1 + modulation into the pre-attention
-    monokernel, gate + residual + norm2 into the cross-attention Q projection, residual +
-    norm3 + modulation into the fused FFN (``layers/fused_norms.py``)."""
+    monokernel, norm2 into the cross-attention Q projection, residual + norm3 + modulation
+    into the fused FFN (``layers/fused_norms.py``). The two gated residuals run in GEMM
+    epilogues: the output projection's (with the post-attention monokernel; otherwise in
+    torch) and FFN down's."""
     if temb.ndim == 4 or hidden_states.shape[0] != 1 or isinstance(self.norm2, torch.nn.Identity):
         return self._unfused_forward(hidden_states, encoder_hidden_states, temb, rotary_emb)
     from xfuser.model_executor.layers.fused_ffn import fused_ffn_prequantized
@@ -125,13 +127,20 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
     # 1. Self-attention: norm1 + modulation -> the monokernel's MXFP6 input.
     mul, add = _norm_affine(self.norm1, 1 + flat(scale_msa), flat(shift_msa))
     a1 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm1.eps)
-    attn_output = self.attn1.processor(self.attn1, hidden_states, None, None, rotary_emb, prequantized=a1)
-
-    # 2. Cross-attention: gate + residual + norm2 -> the Q projection's MXFP6 input.
-    mul, add = _norm_affine(self.norm2, ones, zeros)
-    hidden_states, a2, s2 = torch.ops.xfuser.residual_norm_quant(
-        attn_output, hidden_states, flat(gate_msa), mul, add, self.norm2.eps
+    # The gated residual comes back with the output (in the post-attention monokernel's epilogue).
+    hidden_states = self.attn1.processor(
+        self.attn1,
+        hidden_states,
+        None,
+        None,
+        rotary_emb,
+        prequantized=a1,
+        residual_gate=(hidden_states, flat(gate_msa)),
     )
+
+    # 2. Cross-attention: norm2 -> the Q projection's MXFP6 input.
+    mul, add = _norm_affine(self.norm2, ones, zeros)
+    a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm2.eps)
     attn_output = self.attn2.processor(
         self.attn2, hidden_states, encoder_hidden_states, None, None, prequantized=(a2, s2)
     )
@@ -141,8 +150,8 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
     hidden_states, a3, s3 = torch.ops.xfuser.residual_norm_quant(
         attn_output, hidden_states, ones, mul, add, self.norm3.eps
     )
-    ff_output = fused_ffn_prequantized(self.ffn, a3, s3, hidden_states)
-    return (hidden_states.float() + ff_output.float() * c_gate_msa).type_as(hidden_states)
+    # The FFN's gated residual runs in FFN down's epilogue.
+    return fused_ffn_prequantized(self.ffn, a3, s3, hidden_states, residual=hidden_states, gate=flat(c_gate_msa))
 
 
 @xFuserAttentionProcessorRegister.register(WanAttnProcessor)
@@ -215,9 +224,12 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         attention_mask: Optional[torch.Tensor] = None,
         rotary_emb: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
         prequantized: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        residual_gate: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
         """``prequantized`` (XDIT_FUSED_NORMS): the projection input as ``quant_mxfp6_gemm``
-        packs it; ``hidden_states`` then only gives the shape."""
+        packs it; ``hidden_states`` then only gives the shape. ``residual_gate`` ``(res,
+        gate)`` (self-attention on the monokernel only): returns ``bf16(res + gate * out)``,
+        in the post-attention monokernel's epilogue when it runs."""
         if get_fused_a2a_mode() > 0 and not self.is_cross_attention:
             return self._call_attention_a2a(
                 attn,
@@ -225,6 +237,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 encoder_hidden_states,
                 rotary_emb,
                 prequantized,
+                residual_gate,
             )
         if not self.is_cross_attention and getattr(
             get_runtime_state().runtime_config, "pre_attention_monokernel", False
@@ -233,6 +246,8 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 "--pre_attention_monokernel needs Attention A2A's input hop on every self-attention step, "
                 f"which attention backend {get_runtime_state().attention_backend} does not take"
             )
+        if residual_gate is not None:
+            raise RuntimeError("residual_gate is for the monokernel's self-attention")
         return self._call_standard(
             attn,
             hidden_states,
@@ -318,6 +333,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         encoder_hidden_states: Optional[torch.Tensor],
         rotary_emb: Optional[tuple[torch.Tensor, torch.Tensor]],
         prequantized: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        residual_gate: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
         if self.attention_function is not USP:
             raise RuntimeError("Attention A2A requires USP")
@@ -402,6 +418,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                     out.bias,
                     x_packed,
                     x_packed_scale,
+                    *(residual_gate if residual_gate is not None else (None, None)),
                 )
                 return attn.to_out[1](hidden_states.to(activation_dtype))
             output = torch.ops.xfuser.monokernel_attention(
@@ -429,9 +446,14 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                     codec=output_codec,
                     logical_shape=(*hidden_states.shape[:-1], qkv.out_features // 3),
                 )
-                return attn.to_out[1](hidden_states)
-            output = _ft_c_output_all_to_all(output.transpose(1, 2)).transpose(1, 2)
-            return self._finish_attention(attn, output, activation_dtype)
+                output = attn.to_out[1](hidden_states)
+            else:
+                output = _ft_c_output_all_to_all(output.transpose(1, 2)).transpose(1, 2)
+                output = self._finish_attention(attn, output, activation_dtype)
+            if residual_gate is not None:
+                res, gate = residual_gate
+                output = (res.float() + output * gate).type_as(res)
+            return output
 
         if prequantized is not None:
             raise RuntimeError("a prequantized input needs the A6W6 monokernel path (XDIT_FUSED_NORMS)")

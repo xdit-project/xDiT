@@ -60,14 +60,18 @@ class _PostAttn:
         self.values = torch.arange(1 << 20, dtype=torch.int32, device="cuda")
         self.calls = 0
         self.held = []
-        self.kernel = compile_a6w6_host_4w(
-            K=self.W * heads_local * 128,
-            num_cu=get_cu_num(),
-            bias=True,
-            a_tile_strides=(row_tiles, mb * row_tiles),
-            a_slice_tiles=heads_local,
-            k_wait=self.W,
-        )
+        self.kernels = {
+            gated: compile_a6w6_host_4w(
+                K=self.W * heads_local * 128,
+                num_cu=get_cu_num(),
+                bias=True,
+                a_tile_strides=(row_tiles, mb * row_tiles),
+                a_slice_tiles=heads_local,
+                k_wait=self.W,
+                residual_gate=gated,
+            )
+            for gated in (False, True)
+        }
         me = self.me
         # Per peer p: its rows of this rank's output (codes, then scales, the flag behind them) to slice me.
         self.data = transport.Plan(
@@ -85,7 +89,7 @@ class _PostAttn:
         )
         self._columns = {}
 
-    def __call__(self, attend, weight, weight_scale, bias):
+    def __call__(self, attend, weight, weight_scale, bias, residual=None, gate=None):
         import aiter
         import flydsl.expr as fx
         from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
@@ -111,8 +115,15 @@ class _PostAttn:
             columns = self._columns[key] = bias.float().contiguous()
         out = torch.empty((rows, self.n), dtype=torch.bfloat16, device="cuda")
         dummy = columns[:1]
+        gated = residual is not None
+        extra = ()
+        if gated:
+            # out = bf16(residual + gate * bf16(projection)): the block's gated residual.
+            residual = residual.reshape(rows, self.n).contiguous()
+            gate = gate.float().reshape(-1).contiguous()
+            extra = (residual.data_ptr(), gate.data_ptr())
         _run_compiled(
-            self.kernel,
+            self.kernels[gated],
             self.a.local,
             weight.view(-1),
             out.view(-1),
@@ -124,11 +135,12 @@ class _PostAttn:
             self.flags.ptr,
             n,
             me,
+            *extra,
             rows,
             self.n,
             fx.Stream(stream),
         )
-        if _CHECK:
+        if _CHECK and not gated:
             self._check(out, o, weight, weight_scale, columns)
         return out.view(1, rows, self.n)
 
@@ -169,12 +181,13 @@ class _PostAttn:
             print(f"post_attn check rank {self.me} call {self.calls}: {wrong} differ from plain GEMM", flush=True)
 
 
-def post_attention(attend, rows, heads_local, weight, weight_scale, bias, group):
+def post_attention(attend, rows, heads_local, weight, weight_scale, bias, group, residual=None, gate=None):
     """The local heads' attention, exchanged and projected as it lands: [1, rows, out_features] BF16 (bias
     included). ``attend(h0, h1)`` returns the output of local heads [h0, h1) as [1, W * rows, h1 - h0, 128] BF16;
-    ``weight``/``weight_scale`` are the projection's in the A6W6 host's row order."""
+    ``weight``/``weight_scale`` are the projection's in the A6W6 host's row order. With
+    ``residual`` ([rows, out] BF16) and ``gate`` ([out] FP32): ``bf16(residual + gate * out)``."""
     key = (tuple(dist.get_process_group_ranks(group)), rows, heads_local, bias.numel())
     state = _STATE.get(key)
     if state is None:
         state = _STATE[key] = _PostAttn(group, rows, heads_local, bias.numel())
-    return state(attend, weight, weight_scale, bias)
+    return state(attend, weight, weight_scale, bias, residual, gate)

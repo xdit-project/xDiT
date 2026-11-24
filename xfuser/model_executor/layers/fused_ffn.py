@@ -8,6 +8,7 @@ quantize between them. Both projections are packed in the host's row order
 """
 
 import os
+from typing import Optional
 
 import torch
 
@@ -60,7 +61,7 @@ def fused_ffn_a6w6(
     )
 
 
-def _ffn(a, a_scale, m, k, w_up, s_up, b_up, w_down, s_down, b_down):
+def _ffn(a, a_scale, m, k, w_up, s_up, b_up, w_down, s_down, b_down, residual=None, gate=None):
     import aiter
     import flydsl.expr as fx
     from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
@@ -92,20 +93,41 @@ def _ffn(a, a_scale, m, k, w_up, s_up, b_up, w_down, s_down, b_down):
         stream,
     )
     out = torch.empty((m, n), dtype=torch.bfloat16, device=x.device)
-    _run_compiled(
-        _kernel(hidden),
-        h.view(-1),
-        w_down.view(-1),
-        out.view(-1),
-        h_scale.view(-1),
-        s_down.view(-1),
-        _columns(b_down),
-        dummy,
-        dummy,
-        m,
-        n,
-        stream,
-    )
+    if residual is None:
+        _run_compiled(
+            _kernel(hidden),
+            h.view(-1),
+            w_down.view(-1),
+            out.view(-1),
+            h_scale.view(-1),
+            s_down.view(-1),
+            _columns(b_down),
+            dummy,
+            dummy,
+            m,
+            n,
+            stream,
+        )
+    else:
+        # out = bf16(residual + gate * bf16(FFN)): the block's gated residual in the epilogue.
+        residual = residual.contiguous()
+        gate = gate.float().reshape(-1).contiguous()
+        _run_compiled(
+            _kernel(hidden, residual_gate=True),
+            h.view(-1),
+            w_down.view(-1),
+            out.view(-1),
+            h_scale.view(-1),
+            s_down.view(-1),
+            _columns(b_down),
+            dummy,
+            dummy,
+            residual.data_ptr(),
+            gate.data_ptr(),
+            m,
+            n,
+            stream,
+        )
     return out
 
 
@@ -143,13 +165,16 @@ def fused_ffn_a6w6_prequantized(
     w_down: torch.Tensor,
     s_down: torch.Tensor,
     b_down: torch.Tensor,
+    residual: Optional[torch.Tensor] = None,
+    gate: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """``fused_ffn_a6w6`` on an input already packed as ``quant_mxfp6_gemm`` packs it: [rows, out]."""
-    return _ffn(a, a_scale, rows, _in_features(w_up, b_up), w_up, s_up, b_up, w_down, s_down, b_down)
+    """``fused_ffn_a6w6`` on an input already packed as ``quant_mxfp6_gemm`` packs it: [rows, out];
+    with ``residual`` and ``gate``, ``bf16(residual + gate * FFN)``."""
+    return _ffn(a, a_scale, rows, _in_features(w_up, b_up), w_up, s_up, b_up, w_down, s_down, b_down, residual, gate)
 
 
 @fused_ffn_a6w6_prequantized.register_fake
-def _(a, a_scale, rows, w_up, s_up, b_up, w_down, s_down, b_down):
+def _(a, a_scale, rows, w_up, s_up, b_up, w_down, s_down, b_down, residual=None, gate=None):
     return a.new_empty((rows, b_down.numel()), dtype=torch.bfloat16)
 
 
@@ -159,8 +184,9 @@ def _in_features(w_up, b_up):
     return (tiles - 2) * 128
 
 
-def fused_ffn_prequantized(ffn, a, a_scale, like):
-    """The FFN on its input already packed (XDIT_FUSED_NORMS): shaped like ``like``."""
+def fused_ffn_prequantized(ffn, a, a_scale, like, residual=None, gate=None):
+    """The FFN on its input already packed (XDIT_FUSED_NORMS): shaped like ``like``; with
+    ``residual`` and ``gate`` (a [D] FP32 vector), ``bf16(residual + gate * FFN)``."""
     up, down = ffn.net[0].proj, ffn.net[2]
     if not (hasattr(up, "weight_packed_host") and hasattr(down, "weight_packed_host")):
         raise RuntimeError("XDIT_FUSED_NORMS needs the FFN in the A6W6 host layout (XDIT_FUSED_FFN=1)")
@@ -175,5 +201,7 @@ def fused_ffn_prequantized(ffn, a, a_scale, like):
         down.weight_packed_host,
         down.weight_scale_host,
         down.bias,
+        None if residual is None else residual.reshape(rows, -1),
+        gate,
     )
     return out.view(*like.shape[:-1], -1)

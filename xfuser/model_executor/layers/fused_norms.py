@@ -129,7 +129,9 @@ def adaln_modulation(table: torch.Tensor, temb: torch.Tensor) -> torch.Tensor:
     """``table + temb`` in FP32, [6, D]: a Wan block's six AdaLN vectors in one kernel. Left to Inductor, the sum
     is recomputed in a separate small kernel for every fused op that takes one of the vectors; as one opaque op,
     each consumer gets a contiguous row of it."""
-    return torch.add(table, temb).float().reshape(table.shape[-2], table.shape[-1])
+    # temb to FP32 first: a mixed-dtype add takes PyTorch's templated path, which launches two work-groups for these
+    # 30k elements (~76 us); the same-dtype add is a few us. Same values (the cast is exact).
+    return torch.add(table.float(), temb.float()).reshape(table.shape[-2], table.shape[-1])
 
 
 @adaln_modulation.register_fake

@@ -77,7 +77,10 @@ def cross_kv_cached(encoder_hidden_states: torch.Tensor, module_id: int) -> tupl
             same = all(torch.equal(a.view(torch.int16), b.view(torch.int16)) for a, b in zip(fresh, got))
             if not same:
                 STATS["mismatches"] += 1
-                print(f"cross_kv_cache MISMATCH module {module_id} hit {STATS['hits']}", flush=True)
+                rel = max(float((a.float() - b.float()).norm() / b.float().norm()) for a, b in zip(fresh, got))
+                STATS["max_rel"] = max(STATS.get("max_rel", 0.0), rel)
+                if STATS["mismatches"] <= 5:
+                    print(f"cross_kv_cache MISMATCH module {module_id} hit {STATS['hits']} rel {rel:.2e}", flush=True)
             if STATS["hits"] % 400 == 0:
                 print(f"cross_kv_cache check: {STATS}", flush=True)
     # Copies: the caller's graph owns its outputs.

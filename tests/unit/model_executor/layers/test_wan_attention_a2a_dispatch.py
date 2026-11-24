@@ -222,7 +222,7 @@ def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, proj
 
     monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention", monokernel_attention)
     monkeypatch.setattr(transformer_wan, "_ft_c_output_all_to_all", lambda output: output)
-    monkeypatch.setattr(processor, "_finish_attention", lambda attn, output, dtype: output)
+    monkeypatch.setattr(processor, "_finish_attention", lambda attn, output, dtype, *_: output)
 
     processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
 

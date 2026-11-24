@@ -645,11 +645,19 @@ def _layer_uses_fp8_override(
 
 
 def _post_attn_projection(full_name: str, fuse_qkv: bool) -> bool:
-    """XDIT_POST_ATTN_MONO=1 with the monokernel's fused Q/K/V: a self-attention's output projection is also packed
-    in the A6W6 host's layout, for the post-attention monokernel."""
+    """With the monokernel's fused Q/K/V, the projections that run on the A6W6 host and so are also packed in its
+    layout: a self-attention's output projection with XDIT_POST_ATTN_MONO=1 (the post-attention monokernel), and a
+    cross-attention's Q and output projections with XDIT_FUSED_NORMS=1."""
     import os
 
-    return fuse_qkv and os.environ.get("XDIT_POST_ATTN_MONO", "0") == "1" and full_name.endswith("attn1.to_out.0")
+    if not fuse_qkv:
+        return False
+    if os.environ.get("XDIT_POST_ATTN_MONO", "0") == "1" and full_name.endswith("attn1.to_out.0"):
+        return True
+    # XDIT_FUSED_NORMS: the cross-attention projections run on the host GEMM (bias, residual in the epilogue).
+    return os.environ.get("XDIT_FUSED_NORMS", "0") == "1" and (
+        full_name.endswith("attn2.to_q") or full_name.endswith("attn2.to_out.0")
+    )
 
 
 def quantize_linear_layers_to_fp6(

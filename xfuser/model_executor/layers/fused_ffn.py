@@ -205,3 +205,85 @@ def fused_ffn_prequantized(ffn, a, a_scale, like, residual=None, gate=None):
         gate,
     )
     return out.view(*like.shape[:-1], -1)
+
+
+@torch.library.custom_op("xfuser::a6w6_host_linear", mutates_args=())
+def a6w6_host_linear(
+    a: torch.Tensor,
+    a_scale: torch.Tensor,
+    rows: int,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    bias: torch.Tensor,
+    residual: Optional[torch.Tensor] = None,
+    gate: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """A projection on its input packed as ``quant_mxfp6_gemm`` packs it, on the A6W6 host with the bias in
+    the epilogue (weight in the host's row order): [rows, out]; with ``residual`` ([rows, out] BF16) and
+    ``gate`` ([out] FP32), ``bf16(residual + gate * out)``."""
+    import flydsl.expr as fx
+    from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
+
+    n = bias.numel()
+    k = _in_features(weight, bias)
+    out = torch.empty((rows, n), dtype=torch.bfloat16, device=a.device)
+    stream = fx.Stream(torch.cuda.current_stream())
+    dummy = _columns(bias)[:1]
+    if residual is None:
+        _run_compiled(
+            _kernel(k),
+            a.view(-1),
+            weight.view(-1),
+            out.view(-1),
+            a_scale.view(-1),
+            weight_scale.view(-1),
+            _columns(bias),
+            dummy,
+            dummy,
+            rows,
+            n,
+            stream,
+        )
+    else:
+        residual = residual.reshape(rows, n).contiguous()
+        # Without a gate the host's epilogue skips the gate loads (gate_ones).
+        gate = None if gate is None else gate.float().reshape(-1).contiguous()
+        _run_compiled(
+            _kernel(k, residual_gate=True, gate_ones=gate is None),
+            a.view(-1),
+            weight.view(-1),
+            out.view(-1),
+            a_scale.view(-1),
+            weight_scale.view(-1),
+            _columns(bias),
+            dummy,
+            dummy,
+            residual.data_ptr(),
+            0 if gate is None else gate.data_ptr(),
+            rows,
+            n,
+            stream,
+        )
+    return out
+
+
+@a6w6_host_linear.register_fake
+def _(a, a_scale, rows, weight, weight_scale, bias, residual=None, gate=None):
+    return a.new_empty((rows, bias.numel()), dtype=torch.bfloat16)
+
+
+def host_linear(linear, quantized, like, residual=None, gate=None):
+    """``linear`` (MXFP6, host layout, with bias) on its input packed as ``quantized``: shaped like ``like`` with
+    the projection's width."""
+    rows = like.numel() // like.shape[-1]
+    out = torch.ops.xfuser.a6w6_host_linear(
+        quantized[0],
+        quantized[1],
+        rows,
+        linear.weight_packed_host,
+        linear.weight_scale_host,
+        linear.bias,
+        None if residual is None else residual.reshape(rows, -1),
+        gate,
+    )
+    return out.view(*like.shape[:-1], -1)

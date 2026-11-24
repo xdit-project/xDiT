@@ -31,6 +31,10 @@ _STATE = {}
 # XDIT_POST_ATTN_CHECK=1 (debug): every call also computes the projection through an RCCL all-to-all and the plain
 # host GEMM on the same operands, and prints where they differ.
 _CHECK = os.environ.get("XDIT_POST_ATTN_CHECK", "0") == "1"
+# XDIT_POST_ATTN_WAIT_ALL=1 (default): the GEMM waits once for every slice before its first load, instead of per
+# slice in each workgroup's first block. The slowest rank sets the pace and finds every slice in already, so the
+# per-slice overlap buys nothing there, while its system-scope acquires cost ~100 us (Wan, MI355X).
+_WAIT_ALL = os.environ.get("XDIT_POST_ATTN_WAIT_ALL", "1") == "1"
 
 
 class _PostAttn:
@@ -68,6 +72,7 @@ class _PostAttn:
                 a_tile_strides=(row_tiles, mb * row_tiles),
                 a_slice_tiles=heads_local,
                 k_wait=self.W,
+                k_wait_all=_WAIT_ALL,
                 residual_gate=gated,
             )
             for gated in (False, True)

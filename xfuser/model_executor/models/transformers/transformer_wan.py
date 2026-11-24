@@ -719,6 +719,15 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         self._sp_pad = {"local_rows": 0}
         for block in self.blocks:
             block.register_forward_hook(zero_sp_pad_rows_hook(self._sp_pad))
+        from xfuser.model_executor.layers.fused_ffn import FUSED_FFN, fused_ffn_forward
+
+        if FUSED_FFN:
+            import types
+
+            for block in self.blocks:
+                ffn = block.ffn
+                ffn._unfused_forward = ffn.forward
+                ffn.forward = types.MethodType(fused_ffn_forward, ffn)
 
     def _update_vsa_attention_kwargs(self, timestep: torch.LongTensor) -> None:
         """Publish the current AITER VSA schedule values to its backend."""

@@ -670,6 +670,7 @@ def quantize_linear_layers_to_fp6(
     Returns the number of leaves replaced.
     """
 
+    from xfuser.model_executor.layers.fused_ffn import is_fused_ffn_layer
     from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
     if fuse_qkv:
@@ -690,7 +691,8 @@ def quantize_linear_layers_to_fp6(
                 device="meta",
                 dtype=weight.dtype,
                 host_layout=(fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0)
-                or _post_attn_projection(full_name, fuse_qkv),
+                or _post_attn_projection(full_name, fuse_qkv)
+                or is_fused_ffn_layer(full_name),
             )
             fp6_layer.train(module.training)
             fp6_layer.load_and_quantize_weights(weight, bias, device=device)

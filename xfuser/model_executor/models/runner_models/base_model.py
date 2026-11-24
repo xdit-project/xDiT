@@ -1152,8 +1152,13 @@ class xFuserModel(abc.ABC):
         return None  # torch default (auto)
 
     def _prefer_blockwise_compile(self) -> bool:
-        """Compile per block even without FSDP or caching, for forwards that sync to host outside the block loop."""
-        return False
+        """Compile per block even without FSDP or caching, for forwards that sync to host outside the block loop.
+
+        XDIT_CROSS_KV_CACHE=1 also compiles per block: the cross-attention K/V cache keys on text states the
+        transformer's own (eager) forward keeps per prompt."""
+        from xfuser.model_executor.layers.cross_kv_cache import CROSS_KV_CACHE
+
+        return CROSS_KV_CACHE or os.environ.get("XDIT_BLOCKWISE_COMPILE", "0") == "1"
 
     def _mark_cudagraph_steps(self, component: torch.nn.Module) -> None:
         """Tell CUDA Graphs where one inference step ends, so the next may reuse its buffers.
@@ -1846,6 +1851,9 @@ class xFuserModel(abc.ABC):
     def prepare_run(self, input_args: dict) -> None:
         """Prepare model state before a pipeline invocation."""
         self._vae_manager.prepare_run(self._decoding_vaes(), input_args)
+        from xfuser.model_executor.layers import cross_kv_cache
+
+        cross_kv_cache.clear()  # a generation never reuses another's text K/V
         # Warmups advance the step counter too, so each invocation starts the schedules at step 0.
         if runtime_state_is_initialized():
             get_runtime_state().reset_step_counter()

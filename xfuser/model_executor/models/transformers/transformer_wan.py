@@ -125,9 +125,15 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
     ones = torch.ones_like(flat(gate_msa))
     zeros = torch.zeros_like(ones)
 
+    def modulated_norm(norm, x, scale, shift):
+        """MXFP6 A of norm(x) * (1 + scale) + shift; the kernel adds the 1 when the norm has no affine."""
+        if getattr(norm, "weight", None) is None:
+            return torch.ops.xfuser.norm_quant(x, flat(scale), flat(shift), norm.eps, True)
+        mul, add = _norm_affine(norm, 1 + flat(scale), flat(shift))
+        return torch.ops.xfuser.norm_quant(x, mul, add, norm.eps)
+
     # 1. Self-attention: norm1 + modulation -> the monokernel's MXFP6 input.
-    mul, add = _norm_affine(self.norm1, 1 + flat(scale_msa), flat(shift_msa))
-    a1 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm1.eps)
+    a1 = modulated_norm(self.norm1, hidden_states, scale_msa, shift_msa)
     # The gated residual comes back with the output (in the post-attention monokernel's epilogue).
     hidden_states = self.attn1.processor(
         self.attn1,
@@ -140,8 +146,11 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
     )
 
     # 2. Cross-attention: norm2 -> the Q projection's MXFP6 input.
-    mul, add = _norm_affine(self.norm2, ones, zeros)
-    a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm2.eps)
+    if getattr(self.norm2, "weight", None) is not None and getattr(self.norm2, "bias", None) is not None:
+        a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, self.norm2.weight, self.norm2.bias, self.norm2.eps)
+    else:
+        mul, add = _norm_affine(self.norm2, ones, zeros)
+        a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm2.eps)
     # The residual comes back with the output (in the output projection's epilogue).
     hidden_states = self.attn2.processor(
         self.attn2,
@@ -150,12 +159,11 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
         None,
         None,
         prequantized=(a2, s2),
-        residual_gate=(hidden_states, ones),
+        residual_gate=(hidden_states, None),
     )
 
     # 3. Feed-forward: norm3 + modulation -> the fused FFN's MXFP6 input.
-    mul, add = _norm_affine(self.norm3, 1 + flat(c_scale_msa), flat(c_shift_msa))
-    a3, s3 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm3.eps)
+    a3, s3 = modulated_norm(self.norm3, hidden_states, c_scale_msa, c_shift_msa)
     # The FFN's gated residual runs in FFN down's epilogue.
     return fused_ffn_prequantized(self.ffn, a3, s3, hidden_states, residual=hidden_states, gate=flat(c_gate_msa))
 
@@ -179,6 +187,17 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         # the I2V image-context sub-call below are dense, so they don't read it.
         self.attention_kwargs = attention_kwargs if attention_kwargs is not None else {}
 
+    def _project_query(self, attn: "WanAttention", hidden_states: torch.Tensor, prequantized=None):
+        if prequantized is None:
+            return attn.to_q(hidden_states)
+        if not isinstance(attn.to_q, xFuserMXFP6Linear):
+            raise RuntimeError("a prequantized input is for the MXFP6 cross-attention Q projection")
+        if hasattr(attn.to_q, "weight_packed_host") and attn.to_q.bias is not None:
+            from xfuser.model_executor.layers.fused_ffn import host_linear
+
+            return host_linear(attn.to_q, prequantized, hidden_states)
+        return attn.to_q.forward_prequantized(prequantized[0], prequantized[1], hidden_states.shape)
+
     def _get_qkv_projections(
         self,
         attn: "WanAttention",
@@ -188,14 +207,9 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
     ):
         if prequantized is not None:
             # Cross-attention with its Q input packed (XDIT_FUSED_NORMS): K/V from the text.
-            if encoder_hidden_states is None or not isinstance(attn.to_q, xFuserMXFP6Linear):
+            if encoder_hidden_states is None:
                 raise RuntimeError("a prequantized input is for the MXFP6 cross-attention Q projection")
-            if hasattr(attn.to_q, "weight_packed_host") and attn.to_q.bias is not None:
-                from xfuser.model_executor.layers.fused_ffn import host_linear
-
-                query = host_linear(attn.to_q, prequantized, hidden_states)
-            else:
-                query = attn.to_q.forward_prequantized(prequantized[0], prequantized[1], hidden_states.shape)
+            query = self._project_query(attn, hidden_states, prequantized)
             if attn.fused_projections:
                 key, value = attn.to_kv(encoder_hidden_states).chunk(2, dim=-1)
             else:
@@ -286,6 +300,35 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             attn,
             encoder_hidden_states,
         )
+        from xfuser.model_executor.layers.cross_kv_cache import CROSS_KV_CACHE, _MODULES
+
+        if (
+            CROSS_KV_CACHE
+            and self.is_cross_attention
+            and encoder_hidden_states is not None
+            and rotary_emb is None
+            and id(attn) in _MODULES
+        ):
+            # XDIT_CROSS_KV_CACHE: the text K (normalized) and V are the same every step.
+            query = self._project_query(attn, hidden_states, prequantized)
+            key, value = torch.ops.xfuser.cross_kv_cached(encoder_hidden_states, id(attn))
+            query = attn.norm_q(query).unflatten(2, (attn.heads, -1))
+            key = key.unflatten(2, (attn.heads, -1))
+            value = value.unflatten(2, (attn.heads, -1))
+            hidden_states_img = self._call_i2v_attention(
+                attn, query, encoder_hidden_states_img, backend, activation_dtype
+            )
+            hidden_states = self.attention_function(
+                query.transpose(1, 2),
+                key.transpose(1, 2),
+                value.transpose(1, 2),
+                backend=backend,
+                attention_kwargs=self.attention_kwargs,
+                head_balance_layer=attn,
+                attn_layer=None,
+            ).transpose(1, 2)
+            return self._finish_attention(attn, hidden_states, activation_dtype, hidden_states_img, residual_gate)
+
         query, key, value = self._get_qkv_projections(attn, hidden_states, encoder_hidden_states, prequantized)
 
         # Collapse norm_q -> norm_k -> apply_rotary_emb(q) -> apply_rotary_emb(k)
@@ -545,7 +588,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             attention_a2a_enabled=True,
             attention_a2a_pending=pending,
         ).transpose(1, 2)
-        return self._finish_attention(attn, output, activation_dtype)
+        return self._finish_attention(attn, output, activation_dtype, None, residual_gate)
 
     def _attend_through_output_hop(self, attn: "WanAttention", query, key, value) -> torch.Tensor:
         """Self-attention whose output alone takes the Attention A2A hop, for a backend without an
@@ -619,7 +662,10 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         hidden_states = attn.to_out[1](hidden_states)
         if residual_gate is not None:
             res, gate = residual_gate
-            hidden_states = (res.float() + hidden_states * gate).type_as(res)
+            if gate is None:
+                hidden_states = res + hidden_states
+            else:
+                hidden_states = (res.float() + hidden_states * gate).type_as(res)
         return hidden_states
 
     def _qk_norm_rope_reference(
@@ -857,7 +903,12 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
             block.register_forward_hook(zero_sp_pad_rows_hook(self._sp_pad))
         from xfuser.model_executor.layers.fused_ffn import FUSED_FFN, fused_ffn_forward
 
+        from xfuser.model_executor.layers import cross_kv_cache
         from xfuser.model_executor.layers.fused_norms import FUSED_NORMS
+
+        if cross_kv_cache.CROSS_KV_CACHE:
+            for block in self.blocks:
+                cross_kv_cache.register(block.attn2)
 
         if FUSED_NORMS and not FUSED_FFN:
             raise RuntimeError("XDIT_FUSED_NORMS=1 needs XDIT_FUSED_FFN=1")
@@ -957,9 +1008,15 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         else:
             ts_seq_len = None
 
+        raw_encoder_hidden_states = encoder_hidden_states
         temb, timestep_proj, encoder_hidden_states, encoder_hidden_states_image = self.condition_embedder(
             timestep, encoder_hidden_states, encoder_hidden_states_image, timestep_seq_len=ts_seq_len
         )
+        from xfuser.model_executor.layers import cross_kv_cache
+
+        if cross_kv_cache.CROSS_KV_CACHE and not torch.compiler.is_compiling():
+            # One text-state tensor per prompt for the generation: its address keys the K/V cache.
+            encoder_hidden_states = cross_kv_cache.text_states(raw_encoder_hidden_states, encoder_hidden_states)
         if ts_seq_len is not None:
             # batch_size, seq_len, 6, inner_dim
             timestep_proj = timestep_proj.unflatten(2, (6, -1))

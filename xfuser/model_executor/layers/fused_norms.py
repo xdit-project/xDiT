@@ -17,14 +17,28 @@ FUSED_NORMS = os.environ.get("XDIT_FUSED_NORMS", "0") == "1"
 _KERNELS = {}
 
 
-def _kernel(d, eps, residual):
-    key = (d, eps, residual)
+def _kernel(d, eps, residual, add_one=False):
+    key = (d, eps, residual, add_one)
     k = _KERNELS.get(key)
     if k is None:
         from aiter.ops.flydsl.kernels.residual_norm_quant import compile_residual_norm_quant
 
-        k = _KERNELS[key] = compile_residual_norm_quant(d, eps, residual=residual)
+        k = _KERNELS[key] = compile_residual_norm_quant(d, eps, residual=residual, add_one=add_one)
     return k
+
+
+_F32 = {}
+
+
+def _f32(t):
+    """``t`` as contiguous FP32; a parameter's copy (BF16 norm weights) is made once and kept."""
+    if t.dtype == torch.float32:
+        return t.contiguous()
+    key = (t.data_ptr(), t.numel(), t.dtype)
+    got = _F32.get(key)
+    if got is None:
+        got = _F32[key] = t.float().contiguous()
+    return got
 
 
 def _a_buffers(rows, d, device):
@@ -34,13 +48,13 @@ def _a_buffers(rows, d, device):
     return torch.empty(packed, dtype=torch.uint8, device=device), torch.empty(scale, dtype=torch.uint8, device=device)
 
 
-def _run(x, res, gate, mul, add, res_out, a, s, rows, d, eps, residual):
+def _run(x, res, gate, mul, add, res_out, a, s, rows, d, eps, residual, add_one=False):
     import flydsl.expr as fx
     from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
 
     zero = 0
     _run_compiled(
-        _kernel(d, eps, residual),
+        _kernel(d, eps, residual, add_one),
         x.data_ptr() if x is not None else zero,
         res.data_ptr(),
         gate.data_ptr() if gate is not None else zero,
@@ -91,31 +105,18 @@ def _(x, res, gate, mul, add, eps):
 
 @torch.library.custom_op("xfuser::norm_quant", mutates_args=())
 def norm_quant(
-    res: torch.Tensor, mul: torch.Tensor, add: torch.Tensor, eps: float
+    res: torch.Tensor, mul: torch.Tensor, add: torch.Tensor, eps: float, add_one: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """MXFP6 A of ``bf16(LayerNorm(res) * mul + add)``."""
+    """MXFP6 A of ``bf16(LayerNorm(res) * m + add)``, ``m = 1 + mul`` with ``add_one`` (AdaLN's scale as is)."""
     d = res.shape[-1]
     rows = res.numel() // d
     a, s = _a_buffers(rows, d, res.device)
-    _run(
-        None,
-        res.contiguous(),
-        None,
-        mul.float().contiguous(),
-        add.float().contiguous(),
-        None,
-        a,
-        s,
-        rows,
-        d,
-        eps,
-        False,
-    )
+    _run(None, res.contiguous(), None, _f32(mul), _f32(add), None, a, s, rows, d, eps, False, add_one)
     return a, s
 
 
 @norm_quant.register_fake
-def _(res, mul, add, eps):
+def _(res, mul, add, eps, add_one=False):
     from aiter.ops.gemm_op_a6w6 import mxfp6_gemm_pack_size
 
     d = res.shape[-1]

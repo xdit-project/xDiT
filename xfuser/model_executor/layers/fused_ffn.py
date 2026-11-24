@@ -51,14 +51,22 @@ def fused_ffn_a6w6(
     b_down: torch.Tensor,
 ) -> torch.Tensor:
     import aiter
-    import flydsl.expr as fx
-    from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
 
     shape = x.shape
     x2 = x.reshape(-1, shape[-1]).contiguous()
-    m, k = x2.shape
-    hidden, n = b_up.numel(), b_down.numel()
     a, a_scale = aiter.quant_mxfp6_gemm(x2)
+    return _ffn(a, a_scale, x2.shape[0], x2.shape[1], w_up, s_up, b_up, w_down, s_down, b_down).view(
+        *shape[:-1], b_down.numel()
+    )
+
+
+def _ffn(a, a_scale, m, k, w_up, s_up, b_up, w_down, s_down, b_down):
+    import aiter
+    import flydsl.expr as fx
+    from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
+
+    hidden, n = b_up.numel(), b_down.numel()
+    x = a
     key = (m, hidden, x.device.index)
     buf = _BUFFERS.get(key)
     if buf is None:
@@ -98,7 +106,7 @@ def fused_ffn_a6w6(
         n,
         stream,
     )
-    return out.view(*shape[:-1], n)
+    return out
 
 
 @fused_ffn_a6w6.register_fake
@@ -122,3 +130,50 @@ def fused_ffn_forward(ffn, hidden_states):
         down.bias,
     )
     return out.to(hidden_states.dtype)
+
+
+@torch.library.custom_op("xfuser::fused_ffn_a6w6_prequantized", mutates_args=())
+def fused_ffn_a6w6_prequantized(
+    a: torch.Tensor,
+    a_scale: torch.Tensor,
+    rows: int,
+    w_up: torch.Tensor,
+    s_up: torch.Tensor,
+    b_up: torch.Tensor,
+    w_down: torch.Tensor,
+    s_down: torch.Tensor,
+    b_down: torch.Tensor,
+) -> torch.Tensor:
+    """``fused_ffn_a6w6`` on an input already packed as ``quant_mxfp6_gemm`` packs it: [rows, out]."""
+    return _ffn(a, a_scale, rows, _in_features(w_up, b_up), w_up, s_up, b_up, w_down, s_down, b_down)
+
+
+@fused_ffn_a6w6_prequantized.register_fake
+def _(a, a_scale, rows, w_up, s_up, b_up, w_down, s_down, b_down):
+    return a.new_empty((rows, b_down.numel()), dtype=torch.bfloat16)
+
+
+def _in_features(w_up, b_up):
+    """K of the up projection from its packed size: rows * (K / 128 + PADK) * 24576 / 256."""
+    tiles = w_up.numel() // 24576 // (b_up.numel() // 256)
+    return (tiles - 2) * 128
+
+
+def fused_ffn_prequantized(ffn, a, a_scale, like):
+    """The FFN on its input already packed (XDIT_FUSED_NORMS): shaped like ``like``."""
+    up, down = ffn.net[0].proj, ffn.net[2]
+    if not (hasattr(up, "weight_packed_host") and hasattr(down, "weight_packed_host")):
+        raise RuntimeError("XDIT_FUSED_NORMS needs the FFN in the A6W6 host layout (XDIT_FUSED_FFN=1)")
+    rows = like.numel() // like.shape[-1]
+    out = torch.ops.xfuser.fused_ffn_a6w6_prequantized(
+        a,
+        a_scale,
+        rows,
+        up.weight_packed_host,
+        up.weight_scale_host,
+        up.bias,
+        down.weight_packed_host,
+        down.weight_scale_host,
+        down.bias,
+    )
+    return out.view(*like.shape[:-1], -1)

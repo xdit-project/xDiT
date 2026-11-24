@@ -234,9 +234,27 @@ def _quantize(x_2d: torch.Tensor, gemm: str):
 
 
 def _attention_inputs(
-    x_2d, weight, weight_scale, bias, columns, tables, heads, norm, rope, hadamard, eps, valid_kv_len, profile, gemm
+    x_2d,
+    weight,
+    weight_scale,
+    bias,
+    columns,
+    tables,
+    heads,
+    norm,
+    rope,
+    hadamard,
+    eps,
+    valid_kv_len,
+    profile,
+    gemm,
+    x_packed=None,
+    x_packed_scale=None,
 ):
-    """The monokernel launch and the packed MHA's views of what it sent: (query, key, value, scales, world)."""
+    """The monokernel launch and the packed MHA's views of what it sent: (query, key, value, scales, world).
+
+    ``x_packed``/``x_packed_scale``: the input already packed as the host GEMM takes it (MXFP6, as
+    ``quant_mxfp6_gemm`` packs it); ``x_2d`` then gives only the shape."""
     from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
         packed_output_views,
         trim_aiter_mha_v4_a2a_padding,
@@ -251,7 +269,10 @@ def _attention_inputs(
     direct = _direct_valid_kv_len(valid_kv_len, rows, world)
     session = _session(rows, in_features, heads, prep, profile, direct, gemm)
     packed = _columns(prep, weight_scale, bias, columns, heads, gemm)
-    x_quantized, x_scale = _quantize(x_2d, gemm)
+    if x_packed is None:
+        x_quantized, x_scale = _quantize(x_2d, gemm)
+    else:
+        x_quantized, x_scale = x_packed, x_packed_scale
     results = session(
         x_quantized,
         x_scale.reshape(-1),
@@ -288,6 +309,8 @@ def monokernel_attention(
     valid_kv_len: Optional[int],
     profile: str,
     gemm: str,
+    x_packed: Optional[torch.Tensor] = None,
+    x_packed_scale: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """The monokernel, then the packed MHA: [1, S_global, heads / world, 128] BF16.
 
@@ -297,12 +320,28 @@ def monokernel_attention(
     the spec's tables side by side, FP32 [rows, table width]. ``gemm``: "int8" takes the
     INT8 weight with its row scales (``xFuserAiterInt8Linear``); "a6w6" takes the weight
     packed in the A6W6 host's row order (``xFuserMXFP6Linear.weight_packed_host``,
-    ``weight_scale_host``).
+    ``weight_scale_host``). ``x_packed``/``x_packed_scale``: ``x_2d`` already packed for the
+    A6W6 host (``_attention_inputs``).
     """
     from xfuser.core.distributed.attention_a2a import launch_attention_a2a_packed
 
     query, key, value, scales, _ = _attention_inputs(
-        x_2d, weight, weight_scale, bias, columns, tables, heads, norm, rope, hadamard, eps, valid_kv_len, profile, gemm
+        x_2d,
+        weight,
+        weight_scale,
+        bias,
+        columns,
+        tables,
+        heads,
+        norm,
+        rope,
+        hadamard,
+        eps,
+        valid_kv_len,
+        profile,
+        gemm,
+        x_packed,
+        x_packed_scale,
     )
     return launch_attention_a2a_packed(query, key, value, *scales, profile, HEAD_DIM**-0.5).contiguous()
 
@@ -323,6 +362,8 @@ def _(
     valid_kv_len,
     profile,
     gemm,
+    x_packed=None,
+    x_packed_scale=None,
 ):
     from xfuser.core.distributed import get_ulysses_parallel_world_size
 
@@ -349,6 +390,8 @@ def monokernel_attention_projected(
     out_weight: torch.Tensor,
     out_weight_scale: torch.Tensor,
     out_bias: torch.Tensor,
+    x_packed: Optional[torch.Tensor] = None,
+    x_packed_scale: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """XDIT_POST_ATTN_MONO=1: ``monokernel_attention``, then the post-attention monokernel: the output exchange and
     the output projection (``xFuserMXFP6Linear.weight_packed_host``, ``weight_scale_host``, its bias):
@@ -358,7 +401,22 @@ def monokernel_attention_projected(
     from xfuser.core.distributed.sdma.post_attn import post_attention
 
     query, key, value, scales, world = _attention_inputs(
-        x_2d, weight, weight_scale, bias, columns, tables, heads, norm, rope, hadamard, eps, valid_kv_len, profile, gemm
+        x_2d,
+        weight,
+        weight_scale,
+        bias,
+        columns,
+        tables,
+        heads,
+        norm,
+        rope,
+        hadamard,
+        eps,
+        valid_kv_len,
+        profile,
+        gemm,
+        x_packed,
+        x_packed_scale,
     )
 
     def attend(h0, h1):
@@ -398,5 +456,7 @@ def _(
     out_weight,
     out_weight_scale,
     out_bias,
+    x_packed=None,
+    x_packed_scale=None,
 ):
     return x_2d.new_empty((1, x_2d.shape[0], out_bias.numel()), dtype=torch.bfloat16)

@@ -231,7 +231,7 @@ def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, proj
     assert args[4][0] is attn.norm_q.weight and args[4][1] is attn.norm_k.weight
     assert args[5].shape == (4, 128)
     assert args[6:11] == (2, "rms_across_heads", "interleaved", True, 1e-6)
-    assert args[-2:] == ("e4m3-e4m3", gemm)
+    assert args[12:] == ("e4m3-e4m3", gemm, None, None)
     ((rows, in_features, heads, norm, rope, has_bias, hadamard, eps, valid_kv_len, profile, asked, sol),) = (
         attn.refusals
     )

@@ -1016,7 +1016,7 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
 
         if cross_kv_cache.CROSS_KV_CACHE and not torch.compiler.is_compiling():
             # One text-state tensor per prompt for the generation: its address keys the K/V cache.
-            encoder_hidden_states = cross_kv_cache.text_states(raw_encoder_hidden_states, encoder_hidden_states)
+            encoder_hidden_states = cross_kv_cache.text_states(raw_encoder_hidden_states, encoder_hidden_states, self)
         if ts_seq_len is not None:
             # batch_size, seq_len, 6, inner_dim
             timestep_proj = timestep_proj.unflatten(2, (6, -1))

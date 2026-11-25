@@ -20,7 +20,7 @@ import torch.nn as nn
 from diffusers.configuration_utils import ConfigMixin, register_to_config
 from diffusers.models.modeling_utils import ModelMixin
 from einops import rearrange
-from magi_compiler.api import magi_compile
+from xfuser.model_executor.models.magi2.rocm.compile import magi_compile
 
 
 __all__ = ["TurboVAED"]

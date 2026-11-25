@@ -21,7 +21,12 @@ from typing import Optional
 import torch
 
 from xfuser.model_executor.models.magi2.common.magi2_config import Magi2Config
-from xfuser.model_executor.models.magi2.prompt_enhancement import enhance_prompt
+
+
+def enhance_prompt(prompt, image_path):
+    # Prompt enhancement calls an external LLM service; it is not vendored, so prompts pass through.
+    return prompt
+
 from xfuser.model_executor.models.magi2.utils import print_rank_0
 
 

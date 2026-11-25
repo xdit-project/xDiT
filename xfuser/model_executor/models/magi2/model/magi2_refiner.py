@@ -33,9 +33,9 @@ import torch
 import torch.nn as nn
 from einops import rearrange, repeat
 from flash_attn.layers.rotary import apply_rotary_emb
-from magi_compiler import magi_compile
-from magi_compiler.api import magi_register_custom_op
-from magi_compiler.config import CompileConfig
+from xfuser.model_executor.models.magi2.rocm.compile import magi_compile
+from xfuser.model_executor.models.magi2.rocm.compile import magi_register_custom_op
+from xfuser.model_executor.models.magi2.rocm.compile import CompileConfig
 from torch import Tensor
 from torch.nn import Parameter
 

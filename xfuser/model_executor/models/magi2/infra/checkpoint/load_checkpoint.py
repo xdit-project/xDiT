@@ -26,6 +26,40 @@ from xfuser.model_executor.models.magi2.infra.checkpoint.magi2_checkpointing imp
 from xfuser.model_executor.models.magi2.utils import env_is_true, print_rank_0
 
 
+def _to_device_staged(model: torch.nn.Module, device: torch.device, stage_bytes: int = 512 << 20):
+    """Move a CPU model to ``device`` through one reused pinned buffer.
+
+    ``Module.to`` copies each pageable tensor with its own staged transfer; with every rank of
+    a node doing that at once it ran at ~80 MB/s per GPU on MI355X. A memcpy into pinned memory
+    followed by a DMA keeps each copy at memory bandwidth.
+    """
+    stage = torch.empty(stage_bytes, dtype=torch.uint8, pin_memory=True)
+    stream = torch.cuda.current_stream(device)
+
+    def move(t: torch.Tensor) -> torch.Tensor:
+        if t.device == device:
+            return t
+        src = t.detach().contiguous().view(-1).view(torch.uint8)
+        out = torch.empty(t.shape, dtype=t.dtype, device=device)
+        dst = out.view(-1).view(torch.uint8)
+        for off in range(0, src.numel(), stage_bytes):
+            n = min(stage_bytes, src.numel() - off)
+            stream.synchronize()  # the previous DMA out of the buffer has finished
+            stage[:n].copy_(src[off : off + n])
+            dst[off : off + n].copy_(stage[:n], non_blocking=True)
+        return out
+
+    with torch.no_grad():
+        for module in model.modules():
+            for name, param in list(module.named_parameters(recurse=False)):
+                param.data = move(param.data)
+            for name, buf in list(module.named_buffers(recurse=False)):
+                if buf is not None:
+                    module._buffers[name] = move(buf)
+    stream.synchronize()
+    return model
+
+
 def load_magi2_model(config: Magi2Config) -> torch.nn.Module:
     """Load the MAGI-2 DiT model from checkpoint."""
     from xfuser.model_executor.models.magi2.model.magi2_preview import Transformer
@@ -51,7 +85,7 @@ def load_magi2_model(config: Magi2Config) -> torch.nn.Module:
         del state_dict
         gc.collect()
 
-    model = model.to(f"cuda:{torch.cuda.current_device()}")
+    model = _to_device_staged(model, torch.device(f"cuda:{torch.cuda.current_device()}"))
     model.eval()
     gc.collect()
     torch.cuda.empty_cache()

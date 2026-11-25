@@ -36,7 +36,7 @@ _SECONDS = 10.0  # the only clip length the preview model supports
 # defaults (text encoder on CPU, preview roundtrip) target 80 GB GPUs.
 _OFFLOAD_DEFAULTS = {
     "MAGI2_TEXT_ENC_OFFLOAD_MODE": "gpu",
-    "MAGI2_MAGI2_PREVIEW_OFFLOAD_MODE": "gpu",
+    "MAGI2_PREVIEW_OFFLOAD_MODE": "gpu",
     "MAGI2_VAE_OFFLOAD_MODE": "gpu",
 }
 
@@ -75,7 +75,6 @@ class xFuserMagi2PreviewModel(xFuserModel):
         output_name="magi2_preview",
         model_output_type="video",
         fps=12,
-        valid_tasks=["t2v", "i2v"],
     )
 
     def __init__(self, config: xFuserArgs) -> None:
@@ -111,8 +110,26 @@ class xFuserMagi2PreviewModel(xFuserModel):
         )
         from xfuser.model_executor.models.magi2.pipeline.pipeline import Magi2Pipeline
 
+        from xfuser.core.distributed.parallel_state import initialize_model_parallel as xdit_model_parallel
+        from xfuser.core.distributed.parallel_state import model_parallel_is_initialized
+
         cfg = self._magi2_config()
         torch.cuda.set_device(get_world_group().local_rank)
+        if not model_parallel_is_initialized():
+            # A diffusers pipeline gets these from DiTRuntimeState; this runner's runtime state is external.
+            pc = self.engine_config.parallel_config
+            xdit_model_parallel(
+                data_parallel_degree=pc.dp_degree,
+                classifier_free_guidance_degree=pc.cfg_degree,
+                sequence_parallel_degree=pc.sp_degree,
+                ulysses_degree=pc.ulysses_degree,
+                ring_degree=pc.ring_degree,
+                tensor_parallel_degree=pc.tp_degree,
+                pipeline_parallel_degree=pc.pp_degree,
+                fully_shard_degree=pc.fs_degree,
+                vae_parallel_size=pc.vae_parallel_size,
+                use_parallel_vae=pc.use_parallel_vae,
+            )
         initialize_model_parallel(
             cp_size=cfg.engine_config.cp_size,
             distributed_timeout_minutes=cfg.engine_config.distributed_timeout_minutes,
@@ -137,6 +154,9 @@ class xFuserMagi2PreviewModel(xFuserModel):
 
     def _decoding_vaes(self):
         return []
+
+    def prepare_run(self, input_args: dict) -> None:
+        pass  # no xDiT step schedules or VAE manager state to reset
 
     # ------------------------------------------------------------------ running
 

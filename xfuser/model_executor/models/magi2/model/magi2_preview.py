@@ -31,13 +31,13 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 from einops import rearrange, repeat
-from flash_attn_interface import flash_attn_3_cuda
-from magi_attn_extensions.fa3_interface_with_sink import (
+from xfuser.model_executor.models.magi2.rocm.attention import flash_attn_3_cuda
+from xfuser.model_executor.models.magi2.rocm.attention import (
     FA3VarlenFuncWithSink,
     fa3_func_with_sink,
     fa3_varlen_func_with_sink,
 )
-from magi_compiler import magi_compile, magi_register_custom_op
+from xfuser.model_executor.models.magi2.rocm.compile import magi_compile, magi_register_custom_op
 from xfuser.model_executor.models.magi2.flash_mh_moe import (
     compute_topk_probs_and_indices as _mh_moe_compute_topk,
     flash_mh_moe_fwd as _mh_moe_fwd,

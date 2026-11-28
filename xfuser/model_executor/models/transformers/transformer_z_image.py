@@ -11,7 +11,7 @@ from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from diffusers.utils import apply_lora_scale
 
 
-from xfuser.model_executor.layers.usp import USP
+from xfuser.model_executor.layers.usp import USP, USP_bshd, _has_kv_cache, _plain_ulysses_exchange
 from xfuser.model_executor.models.transformers.transformers_utils import (
     chunk_and_pad_sequence,
     gather_and_unpad,
@@ -76,6 +76,29 @@ def _scatter_pad_token(x: torch.Tensor, mask: torch.Tensor, pad_token: torch.Ten
     return x
 
 
+def _to_send_layout(x: torch.Tensor, world: int, local_heads: int) -> torch.Tensor:
+    """``[B, S/P, H, D]`` -> ``[P, S/P, B * H'/P, D]``, the send buffer ``USP_bshd`` takes.
+
+    ``H' = P * local_heads`` is ``H`` rounded up to the Ulysses degree, the added heads being zero.
+    Chunk ``p`` holds this rank's tokens for the heads rank ``p`` owns, token-major, with the batch
+    folded into the head axis: attention treats heads and batch entries alike, as independent, so
+    after the exchange a rank reads one ``[1, S, B * H'/P, D]`` tensor in place.
+    """
+    batch, local_len, heads, head_dim = x.shape
+    pad_heads = world * local_heads - heads
+    if pad_heads:
+        x = torch.cat([x, x.new_zeros(batch, local_len, pad_heads, head_dim)], dim=2)
+    x = x.reshape(batch, local_len, world, local_heads, head_dim).permute(2, 1, 0, 3, 4)
+    return x.contiguous().view(world, local_len, batch * local_heads, head_dim)
+
+
+def _from_send_layout(x: torch.Tensor, batch: int, world: int, local_heads: int, heads: int) -> torch.Tensor:
+    """``USP_bshd``'s ``[1, S/P, P * B * H'/P * D]`` output -> ``[B, S/P, H * D]``, pad heads dropped."""
+    local_len = x.shape[1]
+    x = x.reshape(local_len, world, batch, local_heads, -1).permute(2, 0, 1, 3, 4)
+    return x.reshape(batch, local_len, world * local_heads, -1)[:, :, :heads].flatten(2)
+
+
 class xFuserZSingleStreamAttnProcessor:
     """
     Processor for Z-Image single stream attention that adapts the existing Attention class to match the behavior of the
@@ -125,38 +148,53 @@ class xFuserZSingleStreamAttnProcessor:
         if attention_mask is not None and attention_mask.ndim == 2:
             attention_mask = attention_mask[:, None, None, :]
 
-        # Transpose for attention
-        query = query.transpose(1, 2)
-        key = key.transpose(1, 2)
-        value = value.transpose(1, 2)
-
         ulysses_world_size = get_ulysses_parallel_world_size()
-        pad_heads = 0
-        if ulysses_world_size > 1:
-            pad_heads = (ulysses_world_size - (query.shape[1] % ulysses_world_size)) % ulysses_world_size
+        if ulysses_world_size > 1 and _plain_ulysses_exchange() and not _has_kv_cache(attn):
+            # A bare all-to-all around the backend: send Q/K/V in the layout the backend reads in
+            # place and take its output as the next send buffer. Head-major tensors cost a copy of
+            # each of Q, K and V after the input exchange and one of the output before the output
+            # exchange. FP8 comms, SDMA, ring and PipeFusion's KV cache keep the head-major path.
+            batch, _, heads, _ = query.shape
+            local_heads = -(-heads // ulysses_world_size)
+            hidden_states = USP_bshd(
+                _to_send_layout(query, ulysses_world_size, local_heads),
+                _to_send_layout(key, ulysses_world_size, local_heads),
+                _to_send_layout(value, ulysses_world_size, local_heads),
+                self.attention_kwargs,
+            )
+            hidden_states = _from_send_layout(hidden_states, batch, ulysses_world_size, local_heads, heads)
+        else:
+            # Transpose for attention
+            query = query.transpose(1, 2)
+            key = key.transpose(1, 2)
+            value = value.transpose(1, 2)
+
+            pad_heads = 0
+            if ulysses_world_size > 1:
+                pad_heads = (ulysses_world_size - (query.shape[1] % ulysses_world_size)) % ulysses_world_size
+                if pad_heads:
+                    query = self._pad_heads(query, pad_heads)
+                    key = self._pad_heads(key, pad_heads)
+                    value = self._pad_heads(value, pad_heads)
+
+            hidden_states = USP(
+                query,
+                key,
+                value,
+                dropout_p=0.0,
+                is_causal=False,
+                attn_layer=attn,
+                attention_kwargs=self.attention_kwargs,
+            )
+
             if pad_heads:
-                query = self._pad_heads(query, pad_heads)
-                key = self._pad_heads(key, pad_heads)
-                value = self._pad_heads(value, pad_heads)
+                hidden_states = hidden_states[:, :-pad_heads, :, :]
 
-        hidden_states = USP(
-            query,
-            key,
-            value,
-            dropout_p=0.0,
-            is_causal=False,
-            attn_layer=attn,
-            attention_kwargs=self.attention_kwargs,
-        )
+            # Transpose back to original shape
+            hidden_states = hidden_states.transpose(1, 2)
 
-        if pad_heads:
-            hidden_states = hidden_states[:, :-pad_heads, :, :]
-
-        # Transpose back to original shape
-        hidden_states = hidden_states.transpose(1, 2)
-
-        # Reshape back
-        hidden_states = hidden_states.flatten(2, 3)
+            # Reshape back
+            hidden_states = hidden_states.flatten(2, 3)
         hidden_states = hidden_states.to(dtype)
 
         output = attn.to_out[0](hidden_states)

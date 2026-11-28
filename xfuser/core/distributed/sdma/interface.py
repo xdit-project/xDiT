@@ -2,7 +2,8 @@
 
 A transport moves this rank's data into its peers' buffers, one-sided, and tells each peer when
 it has: one transport per process group, created collectively. ulysses.py uses only what is
-described here; transport.py implements it with copies queued on the SDMA engines from the host.
+described here; transport.py implements it with copies on the SDMA engines, queued from the
+host or issued by a kernel on the stream.
 
 Copies and signals:
 - A copy is (source offset, destination buffer, destination offset, bytes), the source offset
@@ -54,8 +55,10 @@ class Call(Protocol):
     def wait(self, channel: int, stream: torch.cuda.Stream) -> None:
         """Make `stream` wait until every peer's latest signal on `channel` has landed."""
 
-    def end(self) -> None:
-        """Close the call; its sends and waits are all issued."""
+    def end(self, stream: torch.cuda.Stream) -> bool:
+        """Close the call; its sends and waits are all issued. True if `stream` also waits here
+        until the engines have read every source the call sent: the caller need not keep them
+        any longer."""
 
 
 class PeerTransport(Protocol):

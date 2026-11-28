@@ -169,7 +169,8 @@ def test_runner_options_select_the_transport():
         args.ulysses_sdma_head_groups,
         args.ulysses_sdma_group_streams,
         args.ulysses_sdma_overlap_qkv,
-    ) == ("sdma", 3, True, False)
+        args.ulysses_sdma_kernel_issue,
+    ) == ("sdma", 3, True, False, False)
     assert parser.parse_args(["--model", "Wan2.2-T2V"]).ulysses_a2a == "default"
 
 
@@ -183,7 +184,12 @@ def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_gr
 
 @pytest.mark.parametrize(
     "option",
-    [{"ulysses_sdma_head_groups": 2}, {"ulysses_sdma_group_streams": True}, {"ulysses_sdma_overlap_qkv": True}],
+    [
+        {"ulysses_sdma_head_groups": 2},
+        {"ulysses_sdma_group_streams": True},
+        {"ulysses_sdma_overlap_qkv": True},
+        {"ulysses_sdma_kernel_issue": True},
+    ],
 )
 def test_sdma_tuning_options_need_the_sdma_transport(option):
     from xfuser.config.args import xFuserArgs
@@ -201,12 +207,12 @@ def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     assert xFuserArgs(**common).attention_a2a == "mxfp8-e4m3"
 
 
-def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8):
+def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8, kernel_issue=False):
     """A runtime state holding only the Ulysses all-to-all options, on `world` Ulysses ranks."""
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
     from xfuser.core.distributed import runtime_state
 
-    config = UlyssesA2AConfig(mode, head_groups, overlap_qkv=overlap_qkv)
+    config = UlyssesA2AConfig(mode, head_groups, overlap_qkv=overlap_qkv, kernel_issue=kernel_issue)
     monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=SimpleNamespace(ulysses_a2a=config)))
     monkeypatch.setattr(usp_sdma, "get_ulysses_parallel_world_size", lambda: world)
     monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: None)
@@ -306,6 +312,20 @@ def test_q_k_first_modules_are_reported_with_their_one_head_group(monkeypatch, r
 def test_host_issued_copies_compile_without_cuda_graphs(monkeypatch, mode, transport, world, expected):
     _ulysses_a2a(monkeypatch, transport, 2, world=world)
     assert usp_sdma.compile_mode(mode) == expected
+
+
+@pytest.mark.parametrize("mode", ["reduce-overhead", "max-autotune", "default"])
+def test_kernel_issued_copies_keep_cuda_graphs(monkeypatch, mode):
+    _ulysses_a2a(monkeypatch, "sdma", 2, kernel_issue=True)
+    assert usp_sdma.compile_mode(mode) == mode
+    assert usp_sdma._call_ops()[0] is torch.ops.xfuser.sdma_ulysses_begin_kernel_issued
+
+
+def test_only_the_sdma_transport_issues_by_kernel(monkeypatch):
+    # The SDMA layout over the default all-to-all has no copies to issue.
+    _ulysses_a2a(monkeypatch, "packed", 2, kernel_issue=True)
+    assert not usp_sdma.kernel_issued()
+    assert usp_sdma._call_ops()[0] is torch.ops.xfuser.sdma_ulysses_begin
 
 
 def _component(grouped):

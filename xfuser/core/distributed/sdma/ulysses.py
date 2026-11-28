@@ -44,7 +44,9 @@ every Ulysses attention of the group goes through this module, and because a cha
 always means the same thing: an input channel is never an output channel. For the same
 reason a packed tensor is free to reuse once `finish` has returned (the call holds it
 until then: under torch.compile its producer's buffer may be freed as soon as `send`
-returns), and an attention output is held until the next call.
+returns), and an attention output is held until the next call, unless the transport
+waits at the end of the call until the engines have read it (`Call.end`): a call that a
+CUDA graph captured can hold nothing past its end.
 """
 
 import functools
@@ -320,25 +322,25 @@ def _out_copies(g, ex, gi, outbox, elt):
     ]
 
 
-def host_issued() -> bool:
-    """Whether the transport queues its copies from the host, so a CUDA graph would not replay them."""
-    return transport.PeerGroup.host_issued
+def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = False, kernel_issue: bool = False) -> None:
+    """Open a call on `process_group`. `kernel_issue`: the group's transport issues its sends by a
+    kernel on the stream (transport.PeerGroup) rather than from the host.
 
-
-def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = False) -> None:
-    """Open a call on `process_group`. With `rccl`, or while a CUDA graph is being captured and
-    the transport issues its copies from the host (a graph would not replay them), the call
-    exchanges the same packed tensors with RCCL."""
+    With `rccl` the call exchanges the same packed tensors with RCCL. So does a call made while a
+    CUDA graph is being captured, unless the graph can replay it: host-issued sends would not be
+    replayed, and a transport first used inside a capture would be created there."""
     state = _state(process_group)
     if state.open is not None:
         raise RuntimeError("an SDMA Ulysses call is already open on this group")
     world = dist.get_world_size(process_group)
     if exchange.world != world:
         raise ValueError(f"exchange for {exchange.world} ranks on a group of {world}")
-    if rccl or (host_issued() and torch.cuda.is_current_stream_capturing()):
+    if not rccl and torch.cuda.is_current_stream_capturing():
+        rccl = not (kernel_issue and transport.has_group(process_group))
+    if rccl:
         state.open = _Call(exchange, None)
         return
-    state.open = _Call(exchange, transport.group_for(process_group).begin())
+    state.open = _Call(exchange, transport.group_for(process_group, kernel_issue).begin())
 
 
 def send(
@@ -430,6 +432,8 @@ def finish(
     ex, P, r, b, d, G = c.exchange, g.world, g.rank, c.exchange.batch, c.exchange.head_dim, c.exchange.groups
     inbox, outbox, elt = _buffers(g, ex)
     stream = torch.cuda.current_stream()
+    # A CUDA graph capture records the capturing stream: a captured call attends on it.
+    concurrent = concurrent and not torch.cuda.is_current_stream_capturing()
     if concurrent:
         ready = torch.cuda.Event()
         ready.record(stream)
@@ -468,9 +472,6 @@ def finish(
     if concurrent:
         for gi in range(G):
             stream.wait_stream(side[gi])
-    # The previous call's outputs have been read by every peer's engines: each peer sent this
-    # call's data only after receiving them, and the waits above are behind that data.
-    state.held = held
 
     s = ex.rows[0]
     result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=inbox.local.device)
@@ -478,7 +479,10 @@ def finish(
         c.call.wait(MAX_HEAD_GROUPS + gi, stream)
         off, h = ex.head_offset(gi, 0), ex.sizes[gi][0]
         result[:, :, :, off : off + h].copy_(_outbox(outbox, ex, gi, elt).permute(1, 2, 0, 3, 4))
-    c.call.end()
+    # Unless the transport waits for the engines to have read them, the outputs are held for one
+    # call. The previous call's have been read by every peer's engines: each peer sent this
+    # call's data only after receiving them, and the waits above are behind that data.
+    state.held = [] if c.call.end(stream) else held
     return result.view(b, s, P * ex.heads[0], d)
 
 
@@ -528,6 +532,7 @@ def attention(
     reserved: Optional[Sequence[Tuple[int, int]]] = None,
     local: Optional[Sequence[Optional[torch.Tensor]]] = None,
     rccl: bool = False,
+    kernel_issue: bool = False,
 ) -> torch.Tensor:
     """Ulysses attention over `process_group`: begin, pack and send every group, finish.
 
@@ -546,7 +551,7 @@ def attention(
         reserved or [(0, 0)] * len(tensors),
         head_groups,
     )
-    begin(process_group, ex, rccl)
+    begin(process_group, ex, rccl, kernel_issue)
     for gi in range(ex.groups):
         pieces = [pieces_from_heads(x, world, ex.head_offset(gi, t), ex.sizes[gi][t]) for t, x in enumerate(tensors)]
         send(process_group, gi, pack_group(pieces))

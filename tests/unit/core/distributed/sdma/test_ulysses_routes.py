@@ -24,8 +24,9 @@ class _Call:
     def wait(self, channel, stream):
         self.log.append(("wait", channel))
 
-    def end(self):
+    def end(self, stream):
         self.log.append(("end",))
+        return False
 
 
 class _Transport:
@@ -61,7 +62,11 @@ def fake(monkeypatch):
             "dist",
             SimpleNamespace(get_world_size=lambda g: 2, get_process_group_ranks=lambda g: [0, 1]),
         )
-        monkeypatch.setattr(ulysses, "transport", SimpleNamespace(group_for=lambda g: transport, PeerGroup=_Transport))
+        monkeypatch.setattr(
+            ulysses,
+            "transport",
+            SimpleNamespace(group_for=lambda g, kernel_issue=None: transport, PeerGroup=_Transport),
+        )
         monkeypatch.setattr(torch.cuda, "current_stream", lambda *args, **kwargs: None)
         monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
         monkeypatch.setattr(ulysses, "_states", {})

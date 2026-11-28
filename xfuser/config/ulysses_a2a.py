@@ -24,6 +24,7 @@ class UlyssesA2AConfig:
     head_groups: int = 2
     group_streams: bool = False
     overlap_qkv: bool = False
+    kernel_issue: bool = False
 
     def __post_init__(self) -> None:
         if self.mode not in ULYSSES_A2A_MODES:

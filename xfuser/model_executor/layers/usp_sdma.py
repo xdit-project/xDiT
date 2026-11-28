@@ -26,6 +26,11 @@ compiles the transformer in Inductor's deterministic mode (`compile_kwargs`), so
 repeat from run to run. The ops are also tagged cudagraph_unsafe, so a model compiled with
 graphs some other way runs them between graph partitions.
 
+With --ulysses_sdma_kernel_issue a kernel on the compute stream issues the copies instead
+(sdma/transport.py). A CUDA graph then captures a call like any other kernels and replays it,
+so the transformer keeps its graphs, and the call goes through a second registration of the
+ops without the tag.
+
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, FP8 communication, the PipeFusion
 KV cache, head balancing, sparse backends, a trailing SP pad behind rear joint tensors and
@@ -88,11 +93,17 @@ def overlap_qkv() -> bool:
     return selected() and _config().overlap_qkv
 
 
+def kernel_issued() -> bool:
+    """Whether a kernel on the compute stream issues the SDMA copies (--ulysses_sdma_kernel_issue),
+    so that a CUDA graph replays them, rather than the host."""
+    return uses_sdma() and _config().kernel_issue
+
+
 def compile_mode(mode: str) -> str:
     """The torch.compile mode for a component whose Ulysses attention takes this path: without
     CUDA graphs when the transport issues its copies from the host. With graphs, Inductor runs
     the ops between graph partitions, which costs a step more than the graphs save."""
-    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or not ulysses.host_issued():
+    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or kernel_issued():
         return mode
     if get_ulysses_parallel_world_size() <= 1:
         return mode
@@ -251,7 +262,7 @@ def begin(query, rows, heads, reserved, group: dist.ProcessGroup):
     world = dist.get_world_size(group)
     config = _config()
     spec = ulysses.encode(world, query.shape[0], query.shape[3], rows, heads, reserved, config.head_groups)
-    token = torch.ops.xfuser.sdma_ulysses_begin(query, spec, group.group_name, config.mode)
+    token = _call_ops()[0](query, spec, group.group_name, config.mode)
     return token, spec, ulysses.head_split(heads, config.head_groups)
 
 
@@ -272,7 +283,7 @@ def finish(
 ):
     """Attend and exchange back; returns USP's [b, H, s, d] (a transposed view of [b, s, H, d])."""
     kwargs = attention_kwargs or {}
-    out = torch.ops.xfuser.sdma_ulysses_finish(
+    out = _call_ops()[2](
         token,
         packed,
         joint_key,
@@ -318,13 +329,14 @@ def attention(
     rows = [x.shape[2] for x in tensors]
     heads = [x.shape[1] // world for x in tensors]
     token, spec, sizes = begin(query, rows, heads, reserved, group)
+    send = _call_ops()[1]
     offsets = [0] * len(tensors)
     packed = []
     for g, group_sizes in enumerate(sizes):
         pieces = [ulysses.pieces_from_heads(x, world, offsets[t], group_sizes[t]) for t, x in enumerate(tensors)]
         offsets = [o + h for o, h in zip(offsets, group_sizes)]
         packed.append(ulysses.pack_group(pieces))
-        token = torch.ops.xfuser.sdma_ulysses_send(token, packed[-1], g, [], group.group_name)
+        token = send(token, packed[-1], g, [], group.group_name)
     return finish(
         token,
         packed,
@@ -377,16 +389,44 @@ def _group(name: str) -> dist.ProcessGroup:
 # Host-issued copies: Inductor runs these ops between CUDA graph partitions instead of capturing
 # them (where the tag exists; else a capture falls back to the default all-to-all in begin).
 _HOST_ISSUED = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_unsafe") else ()
+# A call's ops are registered twice: under their name with that tag, and under this suffix
+# without it, for copies that a kernel issues and a CUDA graph therefore replays.
+_KERNEL_ISSUED = "_kernel_issued"
 
 
-@torch.library.custom_op("xfuser::sdma_ulysses_begin", mutates_args=(), tags=_HOST_ISSUED)
+def _call_op(name: str, fake, mutates_args=()):
+    """Decorator registering a function as the call's op `name`, both ways (see _KERNEL_ISSUED)."""
+
+    def register(fn):
+        for suffix, tags in (("", _HOST_ISSUED), (_KERNEL_ISSUED, ())):
+            op = torch.library.custom_op(f"xfuser::{name}{suffix}", mutates_args=mutates_args, tags=tags)(fn)
+            op.register_fake(fake)
+        return fn
+
+    return register
+
+
+def _call_ops():
+    """A call's begin, send and finish ops for the way its copies are issued."""
+    ops = torch.ops.xfuser
+    if kernel_issued():
+        return (
+            ops.sdma_ulysses_begin_kernel_issued,
+            ops.sdma_ulysses_send_kernel_issued,
+            ops.sdma_ulysses_finish_kernel_issued,
+        )
+    return ops.sdma_ulysses_begin, ops.sdma_ulysses_send, ops.sdma_ulysses_finish
+
+
+@_call_op("sdma_ulysses_begin", lambda ref, spec, group_name, mode: ref.new_empty(0))
 def _sdma_ulysses_begin(ref: torch.Tensor, spec: List[int], group_name: str, mode: str) -> torch.Tensor:
-    ulysses.begin(_group(group_name), ulysses.Exchange.decode(spec, ref.dtype), rccl=mode == "packed")
-    return ref.new_empty(0)
-
-
-@_sdma_ulysses_begin.register_fake
-def _(ref, spec, group_name, mode):
+    # The config, not the registration, says who issues: only the tag differs between the two.
+    ulysses.begin(
+        _group(group_name),
+        ulysses.Exchange.decode(spec, ref.dtype),
+        rccl=mode == "packed",
+        kernel_issue=kernel_issued(),
+    )
     return ref.new_empty(0)
 
 
@@ -394,17 +434,14 @@ def _(ref, spec, group_name, mode):
 # the engines read it until finish has waited for the peers' outputs, and only an op that
 # uses it keeps torch.compile from recomputing it into a second buffer or reusing its memory
 # (for the next group's pack, say) once send has returned.
-@torch.library.custom_op("xfuser::sdma_ulysses_send", mutates_args=("packed",), tags=_HOST_ISSUED)
+@_call_op(
+    "sdma_ulysses_send", lambda token, packed, group, tensors, group_name: token.new_empty(0), mutates_args=("packed",)
+)
 def _sdma_ulysses_send(
     token: torch.Tensor, packed: torch.Tensor, group: int, tensors: List[int], group_name: str
 ) -> torch.Tensor:
     # `tensors` empty: the rest of the group's tensors (ulysses.send).
     ulysses.send(_group(group_name), group, packed, tensors or None)
-    return token.new_empty(0)
-
-
-@_sdma_ulysses_send.register_fake
-def _(token, packed, group, tensors, group_name):
     return token.new_empty(0)
 
 
@@ -423,7 +460,30 @@ def _(token, x, weight, bias):
     return x.new_empty(*x.shape[:-1], weight.shape[0])
 
 
-@torch.library.custom_op("xfuser::sdma_ulysses_finish", mutates_args=(), tags=_HOST_ISSUED)
+def _finish_fake(
+    token,
+    packed,
+    joint_key,
+    joint_value,
+    spec,
+    extra_names,
+    indices_k,
+    cu_seqlens_k,
+    backend,
+    dropout_p,
+    is_causal,
+    valid_kv_len,
+    max_seqlen_k,
+    kv_head_repeat,
+    concurrent,
+    group_name,
+):
+    world, batch, head_dim = spec[0], spec[1], spec[2]
+    rows, heads = spec[5], spec[6]
+    return token.new_empty(batch, rows, world * heads, head_dim)
+
+
+@_call_op("sdma_ulysses_finish", _finish_fake)
 def _sdma_ulysses_finish(
     token: torch.Tensor,
     packed: List[torch.Tensor],
@@ -462,30 +522,6 @@ def _sdma_ulysses_finish(
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
     return ulysses.finish(_group(group_name), attend, local, concurrent)
-
-
-@_sdma_ulysses_finish.register_fake
-def _(
-    token,
-    packed,
-    joint_key,
-    joint_value,
-    spec,
-    extra_names,
-    indices_k,
-    cu_seqlens_k,
-    backend,
-    dropout_p,
-    is_causal,
-    valid_kv_len,
-    max_seqlen_k,
-    kv_head_repeat,
-    concurrent,
-    group_name,
-):
-    world, batch, head_dim = spec[0], spec[1], spec[2]
-    rows, heads = spec[5], spec[6]
-    return token.new_empty(batch, rows, world * heads, head_dim)
 
 
 # --- SDMA attention processors -----------------------------------------------------------------
@@ -624,13 +660,14 @@ def qk_first_attention(
         return None
     per_rank = heads // world
     spec = ulysses.encode(world, ref.shape[0], head_dim, [ref.shape[1]] * 3, [per_rank] * 3, [(0, 0)] * 3, 1)
+    begin_op, send, _ = _call_ops()
     packed_qk = project_qk()
     # Opened on the packed Q/K: under torch.compile the call is armed once Q/K exist.
-    token = torch.ops.xfuser.sdma_ulysses_begin(packed_qk, spec, group.group_name, _config().mode)
-    token = torch.ops.xfuser.sdma_ulysses_send(token, packed_qk, 0, [0, 1], group.group_name)
+    token = begin_op(packed_qk, spec, group.group_name, _config().mode)
+    token = send(token, packed_qk, 0, [0, 1], group.group_name)
     value = project_v(token)
     packed_v = ulysses.pack_group([ulysses.pieces_from_heads(value, world, 0, per_rank)])
-    token = torch.ops.xfuser.sdma_ulysses_send(token, packed_v, 0, [2], group.group_name)
+    token = send(token, packed_v, 0, [2], group.group_name)
     return finish(
         token,
         [packed_qk, packed_v],
@@ -718,6 +755,7 @@ def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_
         [(0, 0)] * 3,
         group,
     )
+    send = _call_ops()[1]
     packed = []
     for g in range(len(sizes)):
         weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
@@ -728,7 +766,7 @@ def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_
         q, k, v = (x.unflatten(-1, (-1, head_dim)) for x in qkv.chunk(3, dim=-1))
         q, k, v = norm_rope(q, k, v)
         packed.append(ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)]))
-        token = torch.ops.xfuser.sdma_ulysses_send(token, packed[-1], g, [], group.group_name)
+        token = send(token, packed[-1], g, [], group.group_name)
     return finish(
         token,
         packed,

@@ -45,6 +45,9 @@ class _Transport:
             self.buffers[name] = _Buffer(name, nbytes)
         return self.buffers[name]
 
+    def has_buffer(self, name, nbytes):
+        return name in self.buffers and self.buffers[name].nbytes >= nbytes
+
     def route(self, key, build, signal):
         return [[(src, dst.name, offset, n) for src, dst, offset, n in peer] for peer in build()], signal
 

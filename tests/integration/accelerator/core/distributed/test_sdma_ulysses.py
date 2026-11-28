@@ -506,25 +506,29 @@ def _captured_worker(rank, world_size, init_method):
         generator = torch.Generator(device=device).manual_seed(rank)
         w = torch.randn(6 * world_size * HEAD_DIM, 256, generator=generator, device=device, dtype=torch.bfloat16)
         w = w * 0.05
-        # The second shape grows the transport's buffers; the first shape's graph, replayed again
-        # afterwards, still sends into the ones it captured, on every rank.
-        for round, (rows, group_streams) in enumerate([(384, False), (1536, False), (384, False), (384, True)]):
-            for call in range(5):
-                x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
-                expected = _usp_call(reference, x, w, "packed", 2)
-                before = len(calls)
-                previous = _configure("sdma", 2, group_streams=group_streams)
-                try:
-                    actual = graphed(x, w).clone()
-                finally:
-                    _set_config(previous)
-                # The same layout and the same compiled code either way.
-                torch.testing.assert_close(
-                    actual, expected, rtol=0, atol=0, msg=lambda m: f"round {round}, call {call}: {m}"
-                )
-                # A warm-up run and the capture issue through the transport; a replay runs no host code.
-                replayed = call >= 2 or round == 2
-                assert (len(calls) == before) == replayed, f"round {round}, call {call}: {len(calls) - before}"
+        # Each shape's first call is a warm-up run, its second the capture, the rest replays. The
+        # shapes take turns so that a graph is captured after another shape's warm-up has grown the
+        # transport's buffers (its routes are made anew inside the capture), and replayed after a
+        # third shape has grown them again (it still sends into the buffers it captured, on every
+        # rank). Last, group streams: the capture then attends on the capturing stream.
+        schedule = [384, 1536, 384, 1536, 384, 1536, 2304, 2304, 2304, 384, 1536, 2304]
+        schedule = [(rows, False) for rows in schedule] + [(384, True)] * 4
+        seen = {}
+        for step, (rows, group_streams) in enumerate(schedule):
+            x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+            expected = _usp_call(reference, x, w, "packed", 2)
+            before = len(calls)
+            previous = _configure("sdma", 2, group_streams=group_streams)
+            try:
+                actual = graphed(x, w).clone()
+            finally:
+                _set_config(previous)
+            # The same layout and the same compiled code either way.
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=lambda m: f"step {step}: {m}")
+            # A warm-up run and the capture go through the transport; a replay runs no host code.
+            replayed = seen.get((rows, group_streams), 0) >= 2
+            seen[rows, group_streams] = seen.get((rows, group_streams), 0) + 1
+            assert (len(calls) == before) == replayed, f"step {step}: {len(calls) - before} calls on the transport"
         dist.barrier()
     finally:
         transport.PeerGroup.begin = original_begin

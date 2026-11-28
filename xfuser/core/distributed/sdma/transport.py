@@ -367,6 +367,11 @@ class PeerGroup:
         """The shared buffer `name`, at least `nbytes`; collective when it must be (re)created."""
         return self._buffer(name, nbytes)
 
+    def has_buffer(self, name: str, nbytes: int) -> bool:
+        """Whether `buffer(name, nbytes)` returns without creating anything."""
+        buf = self._buffers.get(name)
+        return buf is not None and buf.nbytes >= nbytes
+
     def _buffer(self, name: str, nbytes: int, uncached: bool = False) -> SharedBuffer:
         buf = self._buffers.get(name)
         if buf is not None and buf.nbytes >= nbytes:

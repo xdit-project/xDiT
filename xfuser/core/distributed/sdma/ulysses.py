@@ -58,6 +58,9 @@ import torch
 import torch.distributed as dist
 
 from xfuser.core.distributed.sdma import interface, transport
+from xfuser.logger import init_logger
+
+logger = init_logger(__name__)
 
 # What `attend` gets: one head group's tensors, each a [b, h, rows, d] view of a bshd
 # tensor (Q, K, V, then the extras); it returns the group's attention output as
@@ -245,6 +248,8 @@ class _State:
     def __init__(self):
         self.open: Optional[_Call] = None
         self.held: List[torch.Tensor] = []
+        # The ways (over RCCL or not) CUDA graphs have captured kernel-issued calls, as logged.
+        self.captures: set = set()
 
 
 # Keyed by the group's ranks, as transport.group_for shares its buffers. A call that runs over
@@ -273,13 +278,27 @@ def _streams(device: torch.device, count: int) -> List[torch.cuda.Stream]:
     return streams
 
 
-def _buffers(g: interface.PeerTransport, ex: Exchange):
+def _buffer_bytes(ex: Exchange):
+    """The element size, and the bytes the exchange needs of the inbox and of the outbox."""
     elt = torch.empty((), dtype=ex.dtype).element_size()
-    inbox = g.buffer(
-        "ulysses_inbox", ex.inbox_offsets[-1][-1] * elt + ex.inbox_elems(ex.groups - 1, ex.tensors - 1) * elt
-    )
-    outbox = g.buffer("ulysses_outbox", ex.out_offsets[-1] * elt)
-    return inbox, outbox, elt
+    inbox = ex.inbox_offsets[-1][-1] * elt + ex.inbox_elems(ex.groups - 1, ex.tensors - 1) * elt
+    return elt, inbox, ex.out_offsets[-1] * elt
+
+
+def _buffers(g: interface.PeerTransport, ex: Exchange):
+    elt, inbox, outbox = _buffer_bytes(ex)
+    return g.buffer("ulysses_inbox", inbox), g.buffer("ulysses_outbox", outbox), elt
+
+
+def _capturable(process_group: dist.ProcessGroup, ex: Exchange) -> bool:
+    """Whether a CUDA graph can capture a call of `ex` on the group's kernel-issued transport:
+    the transport exists and its buffers hold the exchange (creating either is collective host
+    work, which a capture would not replay). A call run once outside the capture leaves both."""
+    if not transport.has_group(process_group):
+        return False
+    g = transport.group_for(process_group)
+    _, inbox, outbox = _buffer_bytes(ex)
+    return g.has_buffer("ulysses_inbox", inbox) and g.has_buffer("ulysses_outbox", outbox)
 
 
 def _in_copies(g, ex, gi, tensors, inbox, elt):
@@ -328,7 +347,7 @@ def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = Fal
 
     With `rccl` the call exchanges the same packed tensors with RCCL. So does a call made while a
     CUDA graph is being captured, unless the graph can replay it: host-issued sends would not be
-    replayed, and a transport first used inside a capture would be created there."""
+    replayed, nor would the creation of a transport or of larger buffers (`_capturable`)."""
     state = _state(process_group)
     if state.open is not None:
         raise RuntimeError("an SDMA Ulysses call is already open on this group")
@@ -336,7 +355,17 @@ def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = Fal
     if exchange.world != world:
         raise ValueError(f"exchange for {exchange.world} ranks on a group of {world}")
     if not rccl and torch.cuda.is_current_stream_capturing():
-        rccl = not (kernel_issue and transport.has_group(process_group))
+        rccl = not (kernel_issue and _capturable(process_group, exchange))
+        if kernel_issue and rccl not in state.captures:
+            state.captures.add(rccl)
+            ranks = dist.get_process_group_ranks(process_group)
+            if rccl:
+                logger.warning(
+                    f"a CUDA graph captured an SDMA Ulysses call of group ranks {ranks} before a call outside a "
+                    "capture had created its transport and buffers: that graph exchanges with RCCL"
+                )
+            else:
+                logger.info(f"CUDA graphs capture the SDMA Ulysses calls of group ranks {ranks}")
     if rccl:
         state.open = _Call(exchange, None)
         return

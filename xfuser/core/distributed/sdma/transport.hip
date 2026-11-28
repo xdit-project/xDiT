@@ -44,6 +44,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <vector>
 
 // A bounded flag wait that ran out of time, written by sx_wait_flags into host-visible memory.
@@ -219,12 +220,61 @@ struct IssueCopy {
 struct IssuePeer {
   Ring ring;
   uint64_t flag;          // the flag word a fence sets behind the copies; 0: none
-  uint32_t first, count;  // its packets in the plan's IssueCopy list
+  uint32_t first, count;  // its copies in the plan's IssueCopy list
+  uint32_t packets;       // the packets they take: a copy is cut into packets of kPacketBytes
+  uint32_t unused;
 };
 
 Ring g_rings[kMaxEngines] = {};  // by engine; no ring where `words` is null
 bool g_thunk = false;
 uint32_t g_node = 0;
+
+// Plan templates live in GPU memory that the host maps, as the rings do: the host writes one
+// with no HIP call (HIP refuses to allocate or copy while a CUDA graph is being captured),
+// and the issuing kernel reads it without crossing to the host. The memory comes in chunks
+// that are never freed (the first is taken with the rings, outside any capture); a freed
+// template's block serves the next one of its size.
+constexpr size_t kTemplateChunk = 1u << 20;
+char* g_chunk = nullptr;
+size_t g_chunk_left = 0;
+std::multimap<size_t, void*> g_template_free;
+
+bool template_chunk(size_t bytes) {
+  size_t chunk = std::max(kTemplateChunk, (bytes + 4095) & ~(size_t)4095);
+  HsaMemFlags flags;
+  memset(&flags, 0, sizeof(flags));
+  flags.ui32.NonPaged = 1;
+  flags.ui32.HostAccess = 1;
+  flags.ui32.PageSize = HSA_PAGE_SIZE_4KB;
+  flags.ui32.NoNUMABind = 1;
+  flags.ui32.Uncached = 1;
+  void* p = nullptr;
+  if (hsaKmtAllocMemory(g_node, chunk, flags, &p) != HSAKMT_STATUS_SUCCESS) return false;
+  if (hsaKmtMapMemoryToGPU(p, chunk, nullptr) != HSAKMT_STATUS_SUCCESS) {
+    hsaKmtFreeMemory(p, chunk);
+    return false;
+  }
+  g_chunk = (char*)p;
+  g_chunk_left = chunk;
+  return true;
+}
+
+void* template_take(size_t bytes) {
+  bytes = (bytes + 63) & ~(size_t)63;
+  auto reuse = g_template_free.find(bytes);
+  if (reuse != g_template_free.end()) {
+    void* p = reuse->second;
+    g_template_free.erase(reuse);
+    return p;
+  }
+  if (bytes > g_chunk_left && !template_chunk(bytes)) return nullptr;
+  void* p = g_chunk;
+  g_chunk += bytes;
+  g_chunk_left -= bytes;
+  return p;
+}
+
+void template_give(void* p, size_t bytes) { g_template_free.emplace((bytes + 63) & ~(size_t)63, p); }
 
 __device__ inline void ring_put(const Ring& r, uint64_t& at, uint32_t word) {
   __hip_atomic_store(r.words + ((at & (kRingBytes - 1)) >> 2), word, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
@@ -242,7 +292,7 @@ __global__ void issue_plan(const IssuePeer* peers, int n, const IssueCopy* copie
   for (int i = 0; i < n; ++i) {
     const IssuePeer p = peers[i];
     const uint64_t flag = i == drop ? scratch : p.flag;
-    const uint64_t need = 28ull * p.count + (flag ? 16 : 0);
+    const uint64_t need = 28ull * p.packets + (flag ? 16 : 0);
     if (need == 0) continue;
     // Packets never straddle the ring's end: zero words, which the engine skips, pad up to it.
     uint64_t base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
@@ -264,14 +314,17 @@ __global__ void issue_plan(const IssuePeer* peers, int n, const IssueCopy* copie
     for (uint64_t b = 0; b < pad; b += 4) ring_put(p.ring, at, 0);
     for (uint32_t c = 0; c < p.count; ++c) {
       const IssueCopy copy = copies[p.first + c];
-      const uint64_t src = src_base + copy.src_offset;
-      ring_put(p.ring, at, kOpCopy);  // sub-op 0: linear
-      ring_put(p.ring, at, (uint32_t)(copy.bytes - 1));
-      ring_put(p.ring, at, 0);
-      ring_put(p.ring, at, (uint32_t)src);
-      ring_put(p.ring, at, (uint32_t)(src >> 32));
-      ring_put(p.ring, at, (uint32_t)copy.dst);
-      ring_put(p.ring, at, (uint32_t)(copy.dst >> 32));
+      for (uint64_t done = 0; done < copy.bytes; done += kPacketBytes) {
+        const uint64_t src = src_base + copy.src_offset + done, dst = copy.dst + done;
+        const uint64_t bytes = copy.bytes - done < kPacketBytes ? copy.bytes - done : kPacketBytes;
+        ring_put(p.ring, at, kOpCopy);  // sub-op 0: linear
+        ring_put(p.ring, at, (uint32_t)(bytes - 1));
+        ring_put(p.ring, at, 0);
+        ring_put(p.ring, at, (uint32_t)src);
+        ring_put(p.ring, at, (uint32_t)(src >> 32));
+        ring_put(p.ring, at, (uint32_t)dst);
+        ring_put(p.ring, at, (uint32_t)(dst >> 32));
+      }
     }
     if (flag) {
       ring_put(p.ring, at, kOpFence);
@@ -307,7 +360,7 @@ int thunk_init() {
   return 0;
 }
 
-// The ring on `engine`, created on first use: host memory mapped for the GPU at the same
+// The ring on `engine`, created on first use: GPU memory that the host maps at the same
 // address, as the engine's queue; zero words are commands the engine skips.
 int ring_create(int engine) {
   if (g_rings[engine].words != nullptr) return 0;
@@ -534,35 +587,36 @@ struct Plan {
   std::vector<std::vector<PlanCopy>> peers;  // per peer, in issue order
   std::vector<uint64_t> flags;               // per peer: the flag word set behind its copies; none if empty
   int copies = 0;
-  void* issue = nullptr;  // device memory: an IssuePeer per peer, then the IssueCopy list; null if host-issued
+  void* issue = nullptr;  // GPU memory: an IssuePeer per peer, then the IssueCopy list; null if host-issued
+  size_t issue_bytes = 0;
 };
 
 std::vector<Plan> g_plans;
 
 #if XDIT_SDMA_THUNK
-// Writes the plan as the issuing kernel reads it, if every engine of the plan has a ring: its
-// copies cut into packets, and each peer's ring and flag word.
+// Writes the plan as the issuing kernel reads it, if every engine of the plan has a ring.
 int plan_template(Plan& plan) {
   std::vector<IssuePeer> peers;
   std::vector<IssueCopy> copies;
   for (size_t i = 0; i < plan.peers.size(); ++i) {
     int engine = plan.engines[i];
     if (engine < 0 || engine >= kMaxEngines || g_rings[engine].words == nullptr) return 0;
-    uint32_t first = (uint32_t)copies.size();
-    for (const PlanCopy& copy : plan.peers[i])
-      for (uint64_t done = 0; done < copy.bytes; done += kPacketBytes)
-        copies.push_back({copy.src_offset + done, copy.dst + done, std::min(kPacketBytes, copy.bytes - done)});
-    peers.push_back({g_rings[engine], plan.flags.empty() ? 0 : plan.flags[i], first, (uint32_t)copies.size() - first});
+    uint32_t first = (uint32_t)copies.size(), packets = 0;
+    for (const PlanCopy& copy : plan.peers[i]) {
+      copies.push_back({copy.src_offset, copy.dst, copy.bytes});
+      packets += (uint32_t)((copy.bytes + kPacketBytes - 1) / kPacketBytes);
+    }
+    uint64_t flag = plan.flags.empty() ? 0 : plan.flags[i];
+    peers.push_back({g_rings[engine], flag, first, (uint32_t)copies.size() - first, packets, 0});
   }
   size_t head = peers.size() * sizeof(IssuePeer), tail = copies.size() * sizeof(IssueCopy);
-  void* p = nullptr;
-  if (hipMalloc(&p, head + tail + 8) != hipSuccess) return -4;
-  if (hipMemcpy(p, peers.data(), head, hipMemcpyHostToDevice) != hipSuccess ||
-      (tail && hipMemcpy((char*)p + head, copies.data(), tail, hipMemcpyHostToDevice) != hipSuccess)) {
-    (void)hipFree(p);
-    return -5;
-  }
+  void* p = template_take(head + tail);
+  if (p == nullptr) return -4;
+  memcpy(p, peers.data(), head);
+  if (tail) memcpy((char*)p + head, copies.data(), tail);
+  __sync_synchronize();  // the host's writes to mapped GPU memory may still be buffered
   plan.issue = p;
+  plan.issue_bytes = head + tail;
   return 0;
 }
 #endif
@@ -604,7 +658,9 @@ int sx_plan_create(int n, const int* engines, const int* counts, const uint64_t*
 
 int sx_plan_free(int id) {
   if (id < 0 || id >= (int)g_plans.size()) return -1;
-  if (g_plans[id].issue != nullptr) (void)hipFree(g_plans[id].issue);
+#if XDIT_SDMA_THUNK
+  if (g_plans[id].issue != nullptr) template_give(g_plans[id].issue, g_plans[id].issue_bytes);
+#endif
   g_plans[id] = Plan{};
   return 0;
 }
@@ -647,6 +703,7 @@ int sx_kernel_issue() { return XDIT_SDMA_THUNK; }
 int sx_rings_create(const int* engines, int n) {
 #if XDIT_SDMA_THUNK
   if (int rc = thunk_init()) return rc;
+  if (g_chunk == nullptr && !template_chunk(0)) return -29;
   for (int i = 0; i < n; ++i) {
     if (engines[i] < 0 || engines[i] >= kMaxEngines || !(kKernelEngines >> engines[i] & 1)) return -28;
     if (int rc = ring_create(engines[i])) return rc;

@@ -77,6 +77,9 @@ class PeerTransport(Protocol):
     def buffer(self, name: str, nbytes: int) -> SymmetricBuffer:
         """The buffer `name`, at least `nbytes`; collective when it must be (re)created."""
 
+    def has_buffer(self, name: str, nbytes: int) -> bool:
+        """Whether `buffer(name, nbytes)` returns without creating anything."""
+
     def route(self, key: Hashable, build: Callable[[], Sequence[Sequence[Copy]]], signal: Optional[int]) -> Route:
         """The route `key`: `build()` gives each peer's copies in `peers` order, called only when
         the route is not cached or names a re-created buffer. With `signal`, a channel id, the

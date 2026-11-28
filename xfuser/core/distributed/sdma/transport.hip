@@ -17,11 +17,11 @@
 //   that a one-thread kernel releases on the compute stream, so no copy reads data the stream
 //   has not written. Each copy takes the next completion signal of the call's slot, so the
 //   slot always knows how many its call used.
-// - By a kernel (sx_plan_launch): a one-thread kernel on the compute stream writes the copy
-//   packets, and a fence packet that sets the flag word, into an SDMA queue of this process's
-//   own on the peer's engine (sx_rings_create) and rings its doorbell. The host queues
-//   nothing, so a captured graph replays the send. Built only where the KFD thunk is at hand
-//   as a static library (XDIT_SDMA_THUNK, see build.py): ROCr keeps its own to itself.
+// - By a kernel (sx_plan_launch): a kernel on the compute stream, one thread per peer, writes
+//   the copy packets, and a fence packet that sets the flag word, into an SDMA queue of this
+//   process's own on the peer's engine (sx_rings_create) and rings its doorbell. The host
+//   queues nothing, so a captured graph replays the send. Built only where the KFD thunk is
+//   at hand as a static library (XDIT_SDMA_THUNK, see build.py): ROCr keeps its own to itself.
 //
 // The compute stream waits for flags with sx_wait_flags, a one-thread kernel whose wait is
 // bounded: a flag that never lands is recorded (sx_peek_error / sx_take_error), and the stream
@@ -281,63 +281,64 @@ __device__ inline void ring_put(const Ring& r, uint64_t& at, uint32_t word) {
   at += 4;
 }
 
-// Issues a plan from the compute stream, one peer after the other: reserves room in the
-// peer's ring, writes its copy packets and the fence that sets its flag word, and hands them
-// to the engine once every earlier reservation on that ring has been (kernels on other
-// streams may issue on the same ring). The stores that hand them over release at system
-// scope, as release_trigger does, so the engine reads what the stream wrote before this
-// kernel. `drop` is the peer index whose flag goes to `scratch` instead (test hook), or -1.
-__global__ void issue_plan(const IssuePeer* peers, int n, const IssueCopy* copies, uint64_t src_base, int drop,
+// Issues a plan from the compute stream, a block of one thread per peer, so the peers are
+// issued side by side and no wave holds two threads that wait on different rings. A block
+// reserves room in its peer's ring, writes the copy packets and the fence that sets the
+// peer's flag word, and hands them to the engine once every earlier reservation on that
+// ring has been (blocks of peers that share an engine, and kernels on other streams, issue
+// on the same ring). The stores that hand them over release at system scope, as
+// release_trigger does, so the engine reads what the stream wrote before this kernel.
+// `drop` is the peer index whose flag goes to `scratch` instead (test hook), or -1.
+__global__ void issue_plan(const IssuePeer* peers, const IssueCopy* copies, uint64_t src_base, int drop,
                            uint64_t scratch) {
-  for (int i = 0; i < n; ++i) {
-    const IssuePeer p = peers[i];
-    const uint64_t flag = i == drop ? scratch : p.flag;
-    const uint64_t need = 28ull * p.packets + (flag ? 16 : 0);
-    if (need == 0) continue;
-    // Packets never straddle the ring's end: zero words, which the engine skips, pad up to it.
-    uint64_t base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-    uint64_t pad, end;
-    do {
-      uint64_t offset = base & (kRingBytes - 1);
-      pad = offset + need > kRingBytes ? kRingBytes - offset : 0;
-      end = base + pad + need;
-    } while (!__hip_atomic_compare_exchange_strong(p.ring.state, &base, end, __ATOMIC_RELAXED, __ATOMIC_RELAXED,
-                                                   __HIP_MEMORY_SCOPE_SYSTEM));
-    // The engine must have read what this overwrites, and has unless it is a ring behind.
-    if (end - __hip_atomic_load(p.ring.state + 2, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) >= kRingBytes) {
-      uint64_t read;
-      while (end - (read = __hip_atomic_load(p.ring.rptr, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) >= kRingBytes)
-        __builtin_amdgcn_s_sleep(2);
-      __hip_atomic_store(p.ring.state + 2, read, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-    }
-    uint64_t at = base;
-    for (uint64_t b = 0; b < pad; b += 4) ring_put(p.ring, at, 0);
-    for (uint32_t c = 0; c < p.count; ++c) {
-      const IssueCopy copy = copies[p.first + c];
-      for (uint64_t done = 0; done < copy.bytes; done += kPacketBytes) {
-        const uint64_t src = src_base + copy.src_offset + done, dst = copy.dst + done;
-        const uint64_t bytes = copy.bytes - done < kPacketBytes ? copy.bytes - done : kPacketBytes;
-        ring_put(p.ring, at, kOpCopy);  // sub-op 0: linear
-        ring_put(p.ring, at, (uint32_t)(bytes - 1));
-        ring_put(p.ring, at, 0);
-        ring_put(p.ring, at, (uint32_t)src);
-        ring_put(p.ring, at, (uint32_t)(src >> 32));
-        ring_put(p.ring, at, (uint32_t)dst);
-        ring_put(p.ring, at, (uint32_t)(dst >> 32));
-      }
-    }
-    if (flag) {
-      ring_put(p.ring, at, kOpFence);
-      ring_put(p.ring, at, (uint32_t)flag);
-      ring_put(p.ring, at, (uint32_t)(flag >> 32));
-      ring_put(p.ring, at, 1);
-    }
-    while (__hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) != base)
-      __builtin_amdgcn_s_sleep(1);
-    __hip_atomic_store(p.ring.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
-    __hip_atomic_store(p.ring.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
-    __hip_atomic_store(p.ring.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  const int i = blockIdx.x;
+  const IssuePeer p = peers[i];
+  const uint64_t flag = i == drop ? scratch : p.flag;
+  const uint64_t need = 28ull * p.packets + (flag ? 16 : 0);
+  if (need == 0) return;
+  // Packets never straddle the ring's end: zero words, which the engine skips, pad up to it.
+  uint64_t base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  uint64_t pad, end;
+  do {
+    uint64_t offset = base & (kRingBytes - 1);
+    pad = offset + need > kRingBytes ? kRingBytes - offset : 0;
+    end = base + pad + need;
+  } while (!__hip_atomic_compare_exchange_strong(p.ring.state, &base, end, __ATOMIC_RELAXED, __ATOMIC_RELAXED,
+                                                 __HIP_MEMORY_SCOPE_SYSTEM));
+  // The engine must have read what this overwrites, and has unless it is a ring behind.
+  if (end - __hip_atomic_load(p.ring.state + 2, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) >= kRingBytes) {
+    uint64_t read;
+    while (end - (read = __hip_atomic_load(p.ring.rptr, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) >= kRingBytes)
+      __builtin_amdgcn_s_sleep(2);
+    __hip_atomic_store(p.ring.state + 2, read, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
   }
+  uint64_t at = base;
+  for (uint64_t b = 0; b < pad; b += 4) ring_put(p.ring, at, 0);
+  for (uint32_t c = 0; c < p.count; ++c) {
+    const IssueCopy copy = copies[p.first + c];
+    for (uint64_t done = 0; done < copy.bytes; done += kPacketBytes) {
+      const uint64_t src = src_base + copy.src_offset + done, dst = copy.dst + done;
+      const uint64_t bytes = copy.bytes - done < kPacketBytes ? copy.bytes - done : kPacketBytes;
+      ring_put(p.ring, at, kOpCopy);  // sub-op 0: linear
+      ring_put(p.ring, at, (uint32_t)(bytes - 1));
+      ring_put(p.ring, at, 0);
+      ring_put(p.ring, at, (uint32_t)src);
+      ring_put(p.ring, at, (uint32_t)(src >> 32));
+      ring_put(p.ring, at, (uint32_t)dst);
+      ring_put(p.ring, at, (uint32_t)(dst >> 32));
+    }
+  }
+  if (flag) {
+    ring_put(p.ring, at, kOpFence);
+    ring_put(p.ring, at, (uint32_t)flag);
+    ring_put(p.ring, at, (uint32_t)(flag >> 32));
+    ring_put(p.ring, at, 1);
+  }
+  while (__hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) != base)
+    __builtin_amdgcn_s_sleep(1);
+  __hip_atomic_store(p.ring.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+  __hip_atomic_store(p.ring.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+  __hip_atomic_store(p.ring.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
 }
 
 // Opens the KFD thunk linked into this library and finds the local GPU's node in it.
@@ -735,7 +736,8 @@ int sx_plan_launch(int id, uint64_t src_base, hipStream_t stream) {
     g_drop_call = g_drop_issue = g_drop_index = -1;
   }
   ++g_issues;
-  hipLaunchKernelGGL(issue_plan, dim3(1), dim3(1), 0, stream, (const IssuePeer*)plan.issue, n,
+  if (n == 0) return 0;
+  hipLaunchKernelGGL(issue_plan, dim3(n), dim3(1), 0, stream, (const IssuePeer*)plan.issue,
                      (const IssueCopy*)((const char*)plan.issue + n * sizeof(IssuePeer)), src_base, drop,
                      (uint64_t)g_scratch);
   return hipGetLastError() == hipSuccess ? 0 : -1;

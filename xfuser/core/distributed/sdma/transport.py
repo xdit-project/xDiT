@@ -14,10 +14,10 @@ the per-call host work is one loop in C.
 A group issues its sends in one of two ways, fixed when it is created
 (`group_for`). From the host, the default: ROCr queues the copies, and a kernel
 on the compute stream releases the trigger they wait for. Or by a kernel
-(`kernel_issue`): a one-thread kernel on the compute stream writes the copy
-commands into SDMA queues of this process's own, one per engine, and starts
-them. Nothing is queued from the host then, so a CUDA graph that captured the
-call replays it, and a send costs no host work. At the end of such a call the
+(`kernel_issue`): a kernel on the compute stream, one thread per peer, writes
+the copy commands into SDMA queues of this process's own, one per engine, and
+starts them. Nothing is queued from the host then, so a CUDA graph that captured
+the call replays it, and a send costs no host work. At the end of such a call the
 stream waits until the engines have read everything the call sent (a word per
 peer, set behind its copies), so the call leaves nothing in use: the memory a
 graph gave it is free for what the graph runs next. That needs a library built

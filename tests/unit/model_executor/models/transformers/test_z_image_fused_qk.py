@@ -113,12 +113,8 @@ def test_processor_reads_q_and_k_from_the_fused_projection(monkeypatch):
     torch.testing.assert_close(out, attn.to_v(hidden))
 
 
-@pytest.mark.parametrize(
-    "arch, expected",
-    [("gfx950:sramecc+:xnack-", True), ("gfx942:sramecc+:xnack-", False), ("", False)],
-    ids=["gfx950", "gfx942", "no-device"],
-)
-def test_the_runner_fuses_where_it_was_measured(monkeypatch, arch, expected):
-    monkeypatch.setattr(z_image_runner, "device_arch", lambda: arch)
+@pytest.mark.parametrize("rdna4, expected", [(False, True), (True, False)], ids=["instinct", "rdna4"])
+def test_the_runner_fuses_where_it_was_measured(monkeypatch, rdna4, expected):
+    monkeypatch.setattr(z_image_runner.PACKAGES_CHECKER, "_on_rdna4", lambda: rdna4)
 
     assert z_image_runner._ZImageCompileMixin._fuses_projections(None) is expected

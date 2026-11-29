@@ -406,8 +406,8 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
     def fuse_projections_for_inference(self) -> dict[str, int]:
         """Give every attention layer one projection for Q and K, where both are plain linears.
 
-        Only Q and K: V is exchanged as it leaves its projection, and a slice of a wider one would cost a
-        copy there. The separate projections become views of the fused weight, so fusing costs no memory.
+        Only Q and K: with V in it as well the wider GEMM measured no faster. The separate projections
+        become views of the fused weight, so fusing costs no memory.
         """
         fused = 0
         for attn in z_image_attn_modules(self):

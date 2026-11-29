@@ -152,24 +152,27 @@ __global__ void release_trigger(hsa_signal_value_t* value) {
 }
 
 // Waits until all `count` words at `words` but word `skip` (the waiter's own, which no engine
-// writes) read 1 (acquire, system scope), then sets them back to 0. Once `budget` wall-clock
+// writes) read 1 (acquire, system scope), then sets them back to 0; the same for the
+// `more_count` words at `more`, if any, which report as `more_tag`. Once `budget` wall-clock
 // ticks have passed it records which words were missing; then it returns, or with `block` keeps
 // waiting, holding the stream so no work after it runs on data that never came (the host's
 // watchdog aborts the process).
 __global__ void wait_flags(int* words, int count, int skip, unsigned long long budget, SxError* err, int tag,
-                           int call, int block) {
+                           int call, int block, int* more, int more_count, int more_tag) {
   unsigned long long start = wall_clock64();
   bool recorded = false;
   while (true) {
-    unsigned long long missing = 0;
+    unsigned long long missing = 0, more_missing = 0;
     for (int i = 0; i < count; ++i)
       if (i != skip && __hip_atomic_load(words + i, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) != 1)
         missing |= 1ull << i;
-    if (!missing) break;
+    for (int i = 0; i < more_count; ++i)
+      if (__hip_atomic_load(more + i, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) != 1) more_missing |= 1ull << i;
+    if (!missing && !more_missing) break;
     if (!recorded && wall_clock64() - start > budget) {
       if (__hip_atomic_fetch_add(&err->count, 1ull, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) == 0) {
-        err->missing = missing;
-        err->tag = tag;
+        err->missing = missing ? missing : more_missing;
+        err->tag = missing ? tag : more_tag;
         err->call = call;
       }
       __threadfence_system();
@@ -179,6 +182,7 @@ __global__ void wait_flags(int* words, int count, int skip, unsigned long long b
     __builtin_amdgcn_s_sleep(2);
   }
   for (int i = 0; i < count; ++i) __hip_atomic_store(words + i, 0, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  for (int i = 0; i < more_count; ++i) __hip_atomic_store(more + i, 0, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
   __threadfence_system();
 }
 
@@ -288,13 +292,16 @@ __device__ inline void ring_put(const Ring& r, uint64_t& at, uint32_t word) {
 // ring has been (blocks of peers that share an engine, and kernels on other streams, issue
 // on the same ring). The stores that hand them over release at system scope, as
 // release_trigger does, so the engine reads what the stream wrote before this kernel.
-// `drop` is the peer index whose flag goes to `scratch` instead (test hook), or -1.
+// `drop` is the peer index whose flag goes to `scratch` instead (test hook), or -1. With
+// `own`, a block also sets this rank's word own[its peer] behind its commands: the engine
+// gets there once it has read all this rank sent to the peer.
 __global__ void issue_plan(const IssuePeer* peers, const IssueCopy* copies, uint64_t src_base, int drop,
-                           uint64_t scratch) {
+                           uint64_t scratch, uint64_t own) {
   const int i = blockIdx.x;
   const IssuePeer p = peers[i];
   const uint64_t flag = i == drop ? scratch : p.flag;
-  const uint64_t need = 28ull * p.packets + (flag ? 16 : 0);
+  const uint64_t own_flag = own ? own + 4ull * i : 0;
+  const uint64_t need = 28ull * p.packets + (flag ? 16 : 0) + (own_flag ? 16 : 0);
   if (need == 0) return;
   // Packets never straddle the ring's end: zero words, which the engine skips, pad up to it.
   uint64_t base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
@@ -332,6 +339,12 @@ __global__ void issue_plan(const IssuePeer* peers, const IssueCopy* copies, uint
     ring_put(p.ring, at, kOpFence);
     ring_put(p.ring, at, (uint32_t)flag);
     ring_put(p.ring, at, (uint32_t)(flag >> 32));
+    ring_put(p.ring, at, 1);
+  }
+  if (own_flag) {
+    ring_put(p.ring, at, kOpFence);
+    ring_put(p.ring, at, (uint32_t)own_flag);
+    ring_put(p.ring, at, (uint32_t)(own_flag >> 32));
     ring_put(p.ring, at, 1);
   }
   while (__hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) != base)
@@ -724,8 +737,9 @@ int sx_call_begin() {
 }
 
 // Enqueues on `stream` the kernel that issues plan `id`, its sources at src_base + their
-// offsets: the copies start once the stream reaches this point.
-int sx_plan_launch(int id, uint64_t src_base, hipStream_t stream) {
+// offsets: the copies start once the stream reaches this point. `own`, if not 0, is an array
+// of a word per peer of the plan: each peer's engine sets its word behind the plan's commands.
+int sx_plan_launch(int id, uint64_t src_base, hipStream_t stream, uint64_t own) {
 #if XDIT_SDMA_THUNK
   if (id < 0 || id >= (int)g_plans.size() || !g_plans[id].live) return -2;
   const Plan& plan = g_plans[id];
@@ -739,7 +753,7 @@ int sx_plan_launch(int id, uint64_t src_base, hipStream_t stream) {
   if (n == 0) return 0;
   hipLaunchKernelGGL(issue_plan, dim3(n), dim3(1), 0, stream, (const IssuePeer*)plan.issue,
                      (const IssueCopy*)((const char*)plan.issue + n * sizeof(IssuePeer)), src_base, drop,
-                     (uint64_t)g_scratch);
+                     (uint64_t)g_scratch, own);
   return hipGetLastError() == hipSuccess ? 0 : -1;
 #else
   return -20;
@@ -758,15 +772,16 @@ int sx_debug_ring_issued(int engine, uint64_t* out) {
 }
 
 // Enqueues on `stream` a wait until the `count` 32-bit flags at `words`, all but word `skip`,
-// read 1, then resets them to 0. After `seconds` a wait that is still missing flags is recorded
-// (sx_peek_error, sx_take_error); then the stream moves on, or with `block` stays held (for the
-// host to abort the process).
+// read 1, then resets them to 0; and the same for the `more_count` flags at `more`, if any,
+// whose timeout reports as `more_tag`. After `seconds` a wait that is still missing flags is
+// recorded (sx_peek_error, sx_take_error); then the stream moves on, or with `block` stays held
+// (for the host to abort the process).
 int sx_wait_flags(hipStream_t stream, uint64_t words, int count, int skip, double seconds, int tag, int call,
-                  int block) {
-  if (count > 64) return -1;
+                  int block, uint64_t more, int more_count, int more_tag) {
+  if (count > 64 || more_count > 64) return -1;
   unsigned long long budget = (unsigned long long)(seconds * (double)g_ticks_per_s);
   hipLaunchKernelGGL(wait_flags, dim3(1), dim3(1), 0, stream, (int*)words, count, skip, budget, g_error, tag, call,
-                     block);
+                     block, (int*)more, more_count, more_tag);
   return hipGetLastError() == hipSuccess ? 0 : -2;
 }
 

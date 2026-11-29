@@ -495,7 +495,8 @@ def finish(
                 out = out.contiguous()
             held.append(out)
             route = g.route((ex, "out", gi), lambda: _out_copies(g, ex, gi, outbox, elt), MAX_HEAD_GROUPS + gi)
-            c.call.send(route, out, group_stream)
+            # On side streams the groups' sends are not in order: none is known to be the last.
+            c.call.send(route, out, group_stream, last=gi == G - 1 and not concurrent)
             h, s = ex.sizes[gi][0], ex.rows[0]
             _outbox(outbox, ex, gi, elt)[r].copy_(out.view(b, P, s, h, d)[:, r])
     if concurrent:
@@ -505,7 +506,7 @@ def finish(
     s = ex.rows[0]
     result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=inbox.local.device)
     for gi in range(G):
-        c.call.wait(MAX_HEAD_GROUPS + gi, stream)
+        c.call.wait(MAX_HEAD_GROUPS + gi, stream, last=gi == G - 1)
         off, h = ex.head_offset(gi, 0), ex.sizes[gi][0]
         result[:, :, :, off : off + h].copy_(_outbox(outbox, ex, gi, elt).permute(1, 2, 0, 3, 4))
     # Unless the transport waits for the engines to have read them, the outputs are held for one

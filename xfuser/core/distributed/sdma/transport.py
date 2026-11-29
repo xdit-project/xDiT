@@ -196,9 +196,9 @@ def load():
         "sx_kernel_issue": [],
         "sx_rings_create": [ip, i],
         "sx_call_begin": [],
-        "sx_plan_launch": [i, u64, vp],
+        "sx_plan_launch": [i, u64, vp, u64],
         "sx_debug_ring_issued": [i, u64p],
-        "sx_wait_flags": [vp, u64, i, i, dbl, i, i, i],
+        "sx_wait_flags": [vp, u64, i, i, dbl, i, i, i, u64, i, i],
         "sx_take_error": [ip, ip, u64p],
         "sx_peek_error": [ip, ip, u64p],
         "sx_debug_drop_flag": [i, i, i],
@@ -536,6 +536,9 @@ class Call:
         self.id = _call
         self._sends = 0
         self._waits = 0
+        # Kernel-issued: whether the call's last send set the own-sends words going, and whether
+        # a wait has waited for them since.
+        self._closing = self._closed = False
         if not g.host_issued:
             _check(lib.sx_call_begin(), "sx_call_begin")
             return
@@ -547,16 +550,23 @@ class Call:
             raise RuntimeError(f"data copy {-rc - 1000} of an earlier call on slot {self.slot} never landed")
         _check(rc, "sx_arm")
 
-    def send(self, route: "Plan", src: torch.Tensor, stream: torch.cuda.Stream) -> None:
+    def send(self, route: "Plan", src: torch.Tensor, stream: torch.cuda.Stream, last: bool = False) -> None:
         lib = load()
         if not self._g.host_issued:
+            if self._closing:
+                raise ValueError("a send after the call's last send")
             if torch.cuda.is_current_stream_capturing():
                 # The graph replays this plan, into these buffers: they outlive their replacement.
                 route.captured = True
                 for buf in route.buffers:
                     buf.captured = True
-            _check(lib.sx_plan_launch(route.id, src.data_ptr(), ctypes.c_void_p(stream.cuda_stream)), "sx_plan_launch")
+            # The last send's kernel also sets the own-sends words going (see `end`).
+            own = self._g._own_sends if last else 0
+            _check(
+                lib.sx_plan_launch(route.id, src.data_ptr(), ctypes.c_void_p(stream.cuda_stream), own), "sx_plan_launch"
+            )
             self._sends += 1
+            self._closing = last
             return
         if self._sends >= _TRIGGERS:
             raise ValueError(f"at most {_TRIGGERS} sends per call")
@@ -566,10 +576,12 @@ class Call:
         _check(lib.sx_release(self.slot, k, ctypes.c_void_p(stream.cuda_stream)), "sx_release")
         self._sends += 1
 
-    def wait(self, channel: int, stream: torch.cuda.Stream) -> None:
+    def wait(self, channel: int, stream: torch.cuda.Stream, last: bool = False) -> None:
         g = self._g
         if g.world > MAX_FLAGS_PER_WAIT:
             raise ValueError(f"at most {MAX_FLAGS_PER_WAIT} ranks per group; got {g.world}")
+        # The call's last wait also waits for the own-sends words its last send set going.
+        closes = last and self._closing and not self._closed
         _check(
             load().sx_wait_flags(
                 ctypes.c_void_p(stream.cuda_stream),
@@ -580,22 +592,33 @@ class Call:
                 self._waits,
                 self.id,
                 int(on_timeout() == "abort"),
+                g._own_sends if closes else 0,
+                len(g.peers) if closes else 0,
+                _OWN_SENDS,
             ),
             "sx_wait_flags",
         )
         self._waits += 1
+        self._closed = self._closed or closes
 
     def end(self, stream: torch.cuda.Stream) -> bool:
         g = self._g
         if g.host_issued or not self._sends:
             return False
+        if self._closed:
+            return True
         lib, on_stream = load(), ctypes.c_void_p(stream.cuda_stream)
         # Each peer's engine sets a word behind all this call sent to the peer; the stream waits
-        # for the words, so the sources are free once it gets here.
-        _check(lib.sx_plan_launch(g._own_sends_plan.id, 0, on_stream), "sx_plan_launch (own sends)")
+        # for the words, so the sources are free once it gets here. The call's last send and
+        # wait do both when they are told they are the last; else a plan without copies and a
+        # wait of their own do.
+        if not self._closing:
+            _check(lib.sx_plan_launch(g._own_sends_plan.id, 0, on_stream, 0), "sx_plan_launch (own sends)")
         block = int(on_timeout() == "abort")
         _check(
-            lib.sx_wait_flags(on_stream, g._own_sends, len(g.peers), -1, wait_seconds(), _OWN_SENDS, self.id, block),
+            lib.sx_wait_flags(
+                on_stream, g._own_sends, len(g.peers), -1, wait_seconds(), _OWN_SENDS, self.id, block, 0, 0, 0
+            ),
             "sx_wait_flags (own sends)",
         )
         return True

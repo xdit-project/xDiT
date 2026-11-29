@@ -49,11 +49,13 @@ class Route(Protocol):
 class Call(Protocol):
     """One Ulysses call: its sends and waits, from `PeerTransport.begin` to `end`."""
 
-    def send(self, route: Route, src: torch.Tensor, stream: torch.cuda.Stream) -> None:
-        """Start `route`'s copies from `src` once `stream` reaches this point."""
+    def send(self, route: Route, src: torch.Tensor, stream: torch.cuda.Stream, last: bool = False) -> None:
+        """Start `route`'s copies from `src` once `stream` reaches this point. `last`: the call
+        sends nothing after this, on any stream."""
 
-    def wait(self, channel: int, stream: torch.cuda.Stream) -> None:
-        """Make `stream` wait until every peer's latest signal on `channel` has landed."""
+    def wait(self, channel: int, stream: torch.cuda.Stream, last: bool = False) -> None:
+        """Make `stream` wait until every peer's latest signal on `channel` has landed. `last`:
+        the call's last wait, on the stream it ends on; a transport may do `end`'s waiting here."""
 
     def end(self, stream: torch.cuda.Stream) -> bool:
         """Close the call; its sends and waits are all issued. True if `stream` also waits here

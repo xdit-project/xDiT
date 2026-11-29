@@ -41,8 +41,8 @@ The other models ran on the same machine with `--ulysses_degree 8` and no CFG pa
 MiniMax-H3 at 768x1344 was 7% faster, and 10% with `--ulysses_sdma_overlap_qkv`.
 Z-Image at 1088x1920, FLUX.2-dev at 1024x1024, and Qwen-Image and Qwen-Image-Edit at
 2048x2048 were 4% to 12% slower with `--ulysses_a2a sdma`. With
-`--ulysses_sdma_kernel_issue` as well, FLUX.2-dev was 4% faster than the default
-all-to-all, Z-Image and Qwen-Image 1% faster, and MiniMax-H3 as fast as without it.
+`--ulysses_sdma_kernel_issue` as well, FLUX.2-dev was 5% faster than the default
+all-to-all, Z-Image and Qwen-Image 1% to 2% faster, and MiniMax-H3 as fast as without it.
 On `gfx950` the FLUX.3-klein-base image is not bit-identical to the default
 all-to-all's (42 to 43 dB PSNR at 2048x2048) but repeats from run to run, with either
 option.

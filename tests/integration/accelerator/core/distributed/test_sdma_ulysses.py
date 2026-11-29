@@ -477,6 +477,7 @@ def _grouped_qkv_worker(rank, world_size, init_method):
 
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
     from xfuser.model_executor.layers.usp import USP
 
     class Processor:
@@ -509,11 +510,15 @@ def _grouped_qkv_worker(rank, world_size, init_method):
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         generator = torch.Generator(device=device).manual_seed(rank)
-        for groups in (2, 3):
+        for groups, transposed in ((2, False), (3, False), (2, True)):
+            if transposed:
+                # As the runner stores them on gfx942.
+                transpose_plain_linears(attn)
             previous = _configure("sdma", groups, overlap_qkv=True)
             try:
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_layout[0] == world_size
+                assert attn._xfuser_sdma_qkv_transposed == transposed
                 for compiled in (False, True):
                     fn = torch.compile(grouped) if compiled else grouped
                     for call in range(3):
@@ -530,7 +535,9 @@ def _grouped_qkv_worker(rank, world_size, init_method):
                             expected,
                             atol=1e-2 if compiled else 1e-5,
                             rtol=1.6e-2,
-                            msg=lambda m: f"{groups} groups, compiled {compiled}, call {call}: {m}",
+                            msg=lambda m: (
+                                f"{groups} groups, transposed {transposed}, compiled {compiled}, call {call}: {m}"
+                            ),
                         )
             finally:
                 _set_config(previous)

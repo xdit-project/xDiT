@@ -5,23 +5,23 @@
 // local GPU only, so every copy names the local GPU on both sides.
 //
 // Copies are pushes: this rank's SDMA engines write its data into peers' buffers, one engine
-// per peer, all peers at once. Behind a peer's copies, a write on the same engine sets this
-// rank's flag word at that peer (one word per sender, so no two engines write the same word):
-// an engine runs its commands in order, and the flag lands after the data.
+// per peer, all peers at once. Behind a peer's copies, a 4-byte copy on the same engine sets
+// this rank's flag word at that peer (one word per sender, so no two engines write the same
+// word): an engine runs its copies in order, and the flag lands after the data. Every copy
+// first waits for a trigger signal that a one-thread kernel releases on the compute stream,
+// so no copy reads data the stream has not written.
 //
 // A call's copies are described once, as a plan: for each peer, a list of (source offset,
 // destination address, bytes) and the flag word to set after them. A plan is issued with the
-// source base of that call, in one of two ways:
-// - From the host (sx_plan_issue): ROCr queues the copies, the flag write being a 4-byte copy,
-//   so the per-call host work is one loop in C. Every copy first waits for a trigger signal
-//   that a one-thread kernel releases on the compute stream, so no copy reads data the stream
-//   has not written. Each copy takes the next completion signal of the call's slot, so the
-//   slot always knows how many its call used.
-// - By a kernel (sx_plan_launch): a kernel on the compute stream, one thread per peer, writes
-//   the copy packets, and a fence packet that sets the flag word, into an SDMA queue of this
-//   process's own on the peer's engine (sx_rings_create) and rings its doorbell. The host
-//   queues nothing, so a captured graph replays the send. Built only where the KFD thunk is
-//   at hand as a static library (XDIT_SDMA_THUNK, see build.py): ROCr keeps its own to itself.
+// source base of that call, so the per-call host work is one loop in C. Each copy takes the next
+// completion signal of the call's slot, so the slot always knows how many its call used.
+//
+// That is a plan issued from the host (sx_plan_issue). A kernel can issue it instead
+// (sx_plan_launch): on the compute stream, one thread per peer, it writes the copy packets,
+// and a fence packet that sets the flag word, into an SDMA queue of this process's own on the
+// peer's engine (sx_rings_create) and rings its doorbell. The host queues nothing, so a
+// captured graph replays the send. Built only where the KFD thunk is at hand as a static
+// library (XDIT_SDMA_THUNK, see build.py): ROCr keeps its own to itself.
 //
 // The compute stream waits for flags with sx_wait_flags, a one-thread kernel whose wait is
 // bounded: a flag that never lands is recorded (sx_peek_error / sx_take_error), and the stream

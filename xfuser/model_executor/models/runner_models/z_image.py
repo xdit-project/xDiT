@@ -2,6 +2,7 @@ import functools
 
 import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
+from xfuser.core.attention.requirements import device_arch
 from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.cache import (
     DBCachePreset,
@@ -130,6 +131,10 @@ class _ZImageCompileMixin:
         between requests.
         """
         return ["transformer", "text_encoder"]
+
+    def _fuses_projections(self) -> bool:
+        # One GEMM for Q and K. Measured on gfx950 only.
+        return device_arch().split(":")[0] == "gfx950"
 
 
 @register_model("Tongyi-MAI/Z-Image")

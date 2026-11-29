@@ -14,9 +14,9 @@ import torch
 pytest.importorskip("diffusers.models.transformers.transformer_z_image")
 
 from xfuser.model_executor.models.transformers import transformer_z_image as z_image  # noqa: E402
+from xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl import to_send_layout  # noqa: E402
 from xfuser.model_executor.models.transformers.transformer_z_image import (  # noqa: E402
     _from_send_layout,
-    _to_send_layout,
     xFuserZSingleStreamAttnProcessor,
 )
 
@@ -51,7 +51,7 @@ def test_send_layout_gives_the_attention_of_the_whole_sequence(world, batch, loc
 
     received = []
     for x in (q, k, v):
-        sends = [_to_send_layout(x[:, r * local_len : (r + 1) * local_len], world, local_heads) for r in range(world)]
+        sends = [to_send_layout(x[:, r * local_len : (r + 1) * local_len], world) for r in range(world)]
         assert all(s.is_contiguous() and s.shape == (world, local_len, batch * local_heads, head_dim) for s in sends)
         received.append(_exchange(sends))
 
@@ -73,7 +73,7 @@ def test_send_layout_gives_the_attention_of_the_whole_sequence(world, batch, loc
 
 def test_send_layout_pads_with_zero_heads_on_the_last_rank():
     x = torch.randn(2, 3, 6, 4)
-    send = _to_send_layout(x, 4, 2).view(4, 3, 2, 2, 4)  # [P, S/P, B, H'/P, D]
+    send = to_send_layout(x, 4).view(4, 3, 2, 2, 4)  # [P, S/P, B, H'/P, D]
     assert torch.count_nonzero(send[3]) == 0  # heads 6 and 7 do not exist
     torch.testing.assert_close(send[1, :, 1], x[1, :, 2:4])
 
@@ -96,7 +96,12 @@ def _patch(monkeypatch, *, world, plain, kv_cache=False):
     monkeypatch.setattr(z_image, "get_ulysses_parallel_world_size", lambda: world)
     monkeypatch.setattr(z_image, "_plain_ulysses_exchange", lambda: plain)
     monkeypatch.setattr(z_image, "_has_kv_cache", lambda attn: kv_cache)
-    monkeypatch.setattr(z_image, "flydsl_fused_qk_norm_rope", lambda q, k, norm_q, norm_k, freqs: (q, k))
+
+    def norm_and_rope(q, k, norm_q, norm_k, freqs, send_world=1):
+        # Identity in place of the norms and RoPE; Q and K leave in the send layout when asked to.
+        return (to_send_layout(q, send_world), to_send_layout(k, send_world)) if send_world > 1 else (q, k)
+
+    monkeypatch.setattr(z_image, "flydsl_fused_qk_norm_rope", norm_and_rope)
 
 
 def test_processor_exchanges_token_major_when_the_exchange_is_plain(monkeypatch):
@@ -154,3 +159,21 @@ def test_processor_without_ulysses_is_unchanged(monkeypatch):
 
     assert seen == {"shape": (2, 6, 5, 4)}
     torch.testing.assert_close(out, attn.to_out[0](attn.to_v(hidden)))
+
+
+def test_norm_and_rope_fall_back_into_the_send_layout():
+    """Off the fused kernel's envelope (here: CPU) Q and K still leave in the layout that was asked for."""
+    from xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl import _reference, flydsl_fused_qk_norm_rope
+
+    torch.manual_seed(2)
+    query, key = torch.randn(2, 6, 6, 8), torch.randn(2, 6, 6, 8)
+    angles = torch.randn(2, 6, 4)
+    freqs = torch.polar(torch.ones_like(angles), angles)
+
+    with torch.no_grad():
+        sent = flydsl_fused_qk_norm_rope(query, key, None, None, freqs, send_world=4)
+        plain = _reference(query, key, None, None, freqs)
+
+    for got, want in zip(sent, plain):
+        assert got.shape == (4, 6, 2 * 2, 8)
+        torch.testing.assert_close(got, to_send_layout(want, 4), rtol=0, atol=0)

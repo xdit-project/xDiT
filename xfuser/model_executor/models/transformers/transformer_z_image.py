@@ -16,12 +16,15 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
     chunk_and_pad_sequence,
     gather_and_unpad,
     local_sp_pad_rows,
+    share_fused_weights,
     zero_sp_pad_rows,
     zero_sp_pad_rows_hook,
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
+from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl import (
     flydsl_fused_qk_norm_rope,
+    to_send_layout,
 )
 from xfuser.model_executor.layers.fused_gated_residual_norm_zimage import (
     fused_gated_residual_norm,
@@ -76,22 +79,6 @@ def _scatter_pad_token(x: torch.Tensor, mask: torch.Tensor, pad_token: torch.Ten
     return x
 
 
-def _to_send_layout(x: torch.Tensor, world: int, local_heads: int) -> torch.Tensor:
-    """``[B, S/P, H, D]`` -> ``[P, S/P, B * H'/P, D]``, the send buffer ``USP_bshd`` takes.
-
-    ``H' = P * local_heads`` is ``H`` rounded up to the Ulysses degree, the added heads being zero.
-    Chunk ``p`` holds this rank's tokens for the heads rank ``p`` owns, token-major, with the batch
-    folded into the head axis: attention treats heads and batch entries alike, as independent, so
-    after the exchange a rank reads one ``[1, S, B * H'/P, D]`` tensor in place.
-    """
-    batch, local_len, heads, head_dim = x.shape
-    pad_heads = world * local_heads - heads
-    if pad_heads:
-        x = torch.cat([x, x.new_zeros(batch, local_len, pad_heads, head_dim)], dim=2)
-    x = x.reshape(batch, local_len, world, local_heads, head_dim).permute(2, 1, 0, 3, 4)
-    return x.contiguous().view(world, local_len, batch * local_heads, head_dim)
-
-
 def _from_send_layout(x: torch.Tensor, batch: int, world: int, local_heads: int, heads: int) -> torch.Tensor:
     """``USP_bshd``'s ``[1, S/P, P * B * H'/P * D]`` output -> ``[B, S/P, H * D]``, pad heads dropped."""
     local_len = x.shape[1]
@@ -124,8 +111,13 @@ class xFuserZSingleStreamAttnProcessor:
         attention_mask: Optional[torch.Tensor] = None,
         freqs_cis: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        query = attn.to_q(hidden_states)
-        key = attn.to_k(hidden_states)
+        to_qk = getattr(attn, "to_qk", None)
+        if to_qk is not None:
+            # The halves are row-strided views, which the fused norm/RoPE kernel reads in place.
+            query, key = to_qk(hidden_states).chunk(2, dim=-1)
+        else:
+            query = attn.to_q(hidden_states)
+            key = attn.to_k(hidden_states)
         value = attn.to_v(hidden_states)
 
         query = query.unflatten(-1, (attn.heads, -1))
@@ -138,7 +130,17 @@ class xFuserZSingleStreamAttnProcessor:
         # unfused diffusers path (norm then complex rope) whenever the FlyDSL
         # stack is absent or the shape is out of envelope, so this call is
         # numerically interchangeable with the code it replaced.
-        query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis)
+        #
+        # A bare all-to-all around the backend exchanges Q/K/V in the layout the backend reads in
+        # place and takes its output as the next send buffer: head-major tensors cost a copy of each
+        # of Q, K and V after the input exchange and one of the output before the output exchange.
+        # Q and K are then written into their send buffers here. FP8 comms, SDMA, ring and
+        # PipeFusion's KV cache keep the head-major path.
+        ulysses_world_size = get_ulysses_parallel_world_size()
+        token_major = ulysses_world_size > 1 and _plain_ulysses_exchange() and not _has_kv_cache(attn)
+        query, key = flydsl_fused_qk_norm_rope(
+            query, key, attn.norm_q, attn.norm_k, freqs_cis, send_world=ulysses_world_size if token_major else 1
+        )
 
         # Cast to correct dtype
         dtype = query.dtype
@@ -148,20 +150,10 @@ class xFuserZSingleStreamAttnProcessor:
         if attention_mask is not None and attention_mask.ndim == 2:
             attention_mask = attention_mask[:, None, None, :]
 
-        ulysses_world_size = get_ulysses_parallel_world_size()
-        if ulysses_world_size > 1 and _plain_ulysses_exchange() and not _has_kv_cache(attn):
-            # A bare all-to-all around the backend: send Q/K/V in the layout the backend reads in
-            # place and take its output as the next send buffer. Head-major tensors cost a copy of
-            # each of Q, K and V after the input exchange and one of the output before the output
-            # exchange. FP8 comms, SDMA, ring and PipeFusion's KV cache keep the head-major path.
-            batch, _, heads, _ = query.shape
+        if token_major:
+            batch, _, heads, _ = value.shape
             local_heads = -(-heads // ulysses_world_size)
-            hidden_states = USP_bshd(
-                _to_send_layout(query, ulysses_world_size, local_heads),
-                _to_send_layout(key, ulysses_world_size, local_heads),
-                _to_send_layout(value, ulysses_world_size, local_heads),
-                self.attention_kwargs,
-            )
+            hidden_states = USP_bshd(query, key, to_send_layout(value, ulysses_world_size), self.attention_kwargs)
             hidden_states = _from_send_layout(hidden_states, batch, ulysses_world_size, local_heads, heads)
         else:
             # Transpose for attention
@@ -409,6 +401,33 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
             # resolves ``self.forward`` per call, so the hook above still runs.
             layer.forward = _fused_block_forward.__get__(layer, type(layer))
         register_fp8_comms_eligible_modules(self, z_image_attn_modules(self))
+
+    @torch.no_grad()
+    def fuse_projections_for_inference(self) -> dict[str, int]:
+        """Give every attention layer one projection for Q and K, where both are plain linears.
+
+        Only Q and K: V is exchanged as it leaves its projection, and a slice of a wider one would cost a
+        copy there. The separate projections become views of the fused weight, so fusing costs no memory.
+        """
+        fused = 0
+        for attn in z_image_attn_modules(self):
+            q, k = attn.to_q, attn.to_k
+            if hasattr(attn, "to_qk") or not (plain_linear(q) and plain_linear(k)):
+                continue
+            if q.bias is not None or k.bias is not None:
+                continue
+            to_qk = torch.nn.Linear(
+                q.in_features,
+                q.out_features + k.out_features,
+                bias=False,
+                device=q.weight.device,
+                dtype=q.weight.dtype,
+            )
+            to_qk.weight.copy_(torch.cat([q.weight, k.weight]))
+            share_fused_weights(to_qk, (q, k))
+            attn.to_qk = to_qk
+            fused += 1
+        return {"qk": fused}
 
     @apply_lora_scale("joint_attention_kwargs")
     def forward(

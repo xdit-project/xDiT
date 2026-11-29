@@ -118,10 +118,12 @@ def compile_kwargs(mode: str, module: torch.nn.Module) -> Dict[str, object]:
     mode. The per-group Q/K norm is a reduction whose block size, and so summation order, Inductor
     otherwise picks by timing, anew in every run. A component that projects all heads at once
     under the option (Q/K sent first, CPU offload) has no such kernel and compiles as without it.
-    Set per compilation: Dynamo rewrites the global flag. Older torch compiles as before."""
+    Set per compilation: Dynamo rewrites the global flag. Older torch compiles as before. So does
+    the layout over the default all-to-all with CUDA graphs; kernel-issued sends keep the graphs
+    in the options (`triton.cudagraphs`)."""
     mode = compile_mode(mode)
     grouped = any(getattr(m, "_xfuser_sdma_qkv_layout", None) is not None for m in module.modules())
-    if not grouped or mode in _WITHOUT_CUDAGRAPHS:
+    if not grouped or (mode in _WITHOUT_CUDAGRAPHS and not kernel_issued()):
         return {"mode": mode, "options": None}
     if not hasattr(torch._inductor.config, "deterministic"):
         return {"mode": mode, "options": None}

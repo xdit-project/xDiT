@@ -366,6 +366,19 @@ def test_per_group_projections_compile_in_deterministic_mode(monkeypatch, mode, 
     torch.compile(torch.nn.Identity(), **kwargs)
 
 
+def test_kernel_issued_per_group_projections_keep_cuda_graphs_in_deterministic_mode(monkeypatch):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True, kernel_issue=True)
+    kwargs = usp_sdma.compile_kwargs("reduce-overhead", _component(True))
+    assert kwargs["mode"] is None
+    assert kwargs["options"] == {**torch._inductor.list_mode_options("reduce-overhead"), "deterministic": True}
+    assert kwargs["options"]["triton.cudagraphs"]
+    torch.compile(torch.nn.Identity(), **kwargs)
+    assert usp_sdma.compile_kwargs("reduce-overhead", _component(False)) == {
+        "mode": "reduce-overhead",
+        "options": None,
+    }
+
+
 def test_prepare_marks_the_modules_whose_compilation_turns_deterministic(monkeypatch, registered):
     """The mark `compile_kwargs` reads is the one `prepare` leaves, and only where it copies weights."""
     _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)

@@ -1074,11 +1074,17 @@ class xFuserModel(abc.ABC):
         The next replay overwrites the pool, and sequential true CFG reads one call's output after the next call.
         """
         compiled = torch.compile(module, **kwargs)
-        if kwargs["mode"] in self.CUDAGRAPH_COMPILE_MODES:
+        if self._compiles_with_cudagraphs(kwargs):
             compiled.register_forward_hook(
                 lambda _module, _args, output: tree_map_only(torch.Tensor, torch.clone, output)
             )
         return compiled
+
+    def _compiles_with_cudagraphs(self, kwargs: dict) -> bool:
+        """Whether torch.compile `kwargs` record CUDA graphs: by mode, or by the options given in its place."""
+        if kwargs.get("mode") in self.CUDAGRAPH_COMPILE_MODES:
+            return True
+        return bool((kwargs.get("options") or {}).get("triton.cudagraphs"))
 
     def _get_compiled_pipe_components(self) -> List[str]:
         return ["transformer"]
@@ -1349,7 +1355,7 @@ class xFuserModel(abc.ABC):
                     )
                 setattr(self.pipe, name, self._compile_whole(module, kwargs))
                 continue
-            if kwargs["mode"] in self.CUDAGRAPH_COMPILE_MODES:
+            if self._compiles_with_cudagraphs(kwargs):
                 self._mark_cudagraph_steps(module)
 
         if capture is not None and capture.calls:

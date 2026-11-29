@@ -57,8 +57,8 @@ built into this package's directory from the current source (`python
 xfuser/core/distributed/sdma/build.py --out <this directory>`, for image builds:
 no GPU and no xfuser import needed); a library built with hipcc for this GPU on
 first use and cached. The transport runs on the GPU architectures in
-VALIDATED_ARCHS; others need XDIT_SDMA_ALLOW_UNTESTED=1. ROCm only, within one
-node.
+VALIDATED_ARCHS (kernel-issued sends on those in KERNEL_ISSUE_ARCHS); others
+need XDIT_SDMA_ALLOW_UNTESTED=1. ROCm only, within one node.
 """
 
 import ctypes
@@ -82,6 +82,8 @@ logger = init_logger(__name__)
 
 # GPU architectures the transport is validated on; others need XDIT_SDMA_ALLOW_UNTESTED=1.
 VALIDATED_ARCHS = ("gfx942", "gfx950")
+# The same for sends issued by a kernel, which writes the engines' commands itself.
+KERNEL_ISSUE_ARCHS = ("gfx950",)
 _SLOTS = 4
 _INITIAL_COPIES = 256  # signals per slot to start with; a slot grows when a call needs more
 _TRIGGERS = 32  # sends per call (kTriggers in transport.hip)
@@ -244,7 +246,6 @@ class SharedBuffer:
         # True once a CUDA graph has captured a send into it: its replays write here, and read
         # this rank's side of it, at the addresses they captured.
         self.captured = False
-        self.live = True
         ptr = ctypes.c_uint64()
         _check(lib.sx_malloc(nbytes, int(uncached), ctypes.byref(ptr)), f"sx_malloc({nbytes}, uncached={uncached})")
         self.ptr = ptr.value
@@ -297,10 +298,11 @@ class PeerGroup:
         self.rank, self.world = process_group.rank(), process_group.size()
         self.device = torch.device("cuda", torch.cuda.current_device())
         arch = _arch()
-        if arch not in VALIDATED_ARCHS and _env("XDIT_SDMA_ALLOW_UNTESTED") != "1":
+        validated = KERNEL_ISSUE_ARCHS if kernel_issue else VALIDATED_ARCHS
+        if arch not in validated and _env("XDIT_SDMA_ALLOW_UNTESTED") != "1":
             raise RuntimeError(
-                f"the SDMA transport is validated on {', '.join(VALIDATED_ARCHS)}, not {arch}; set "
-                "XDIT_SDMA_ALLOW_UNTESTED=1 to run it anyway"
+                f"the SDMA transport{' with sends issued by a kernel' if kernel_issue else ''} is validated on "
+                f"{', '.join(validated)}, not {arch}; set XDIT_SDMA_ALLOW_UNTESTED=1 to run it anyway"
             )
         rc = lib.sx_init(self.device.index, _INITIAL_COPIES, _SLOTS)
         if rc == -11:

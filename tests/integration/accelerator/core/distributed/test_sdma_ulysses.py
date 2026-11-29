@@ -608,16 +608,10 @@ def test_usp_on_sdma_matches_rccl(accelerator_ranks, kernel_issue):
     accelerator_ranks(_usp_worker, world_size=4, timeout=600, args=(kernel_issue,))
 
 
-def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
-    from types import SimpleNamespace
-
+def _grouped_model():
+    """An attention module whose Q/K/V `usp_sdma.prepare` sets up to project per head group, and
+    a norm and rotation per head, as the models' QK norm and RoPE are."""
     import torch
-    import torch.distributed as dist
-    from yunchang.globals import PROCESS_GROUP
-
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.model_executor.layers import usp_sdma
-    from xfuser.model_executor.layers.usp import USP
 
     class Processor:
         sdma_grouped_qkv = True
@@ -629,9 +623,25 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
             self.to_q, self.to_k, self.to_v = (torch.nn.Linear(dim, heads * HEAD_DIM) for _ in range(3))
 
     def norm_rope(q, k, v):
-        # Per head, as the models' QK norm and RoPE are: [b, s, h, d] with any subset of heads.
+        # [b, s, h, d] with any subset of heads.
         q, k = (x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + 1e-6).to(x.dtype) for x in (q, k))
         return q, k.flip(-1), v
+
+    return Attention, norm_rope
+
+
+def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+    from yunchang.globals import PROCESS_GROUP
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.usp import USP
+
+    Attention, norm_rope = _grouped_model()
 
     def plain(attn, x):
         q, k, v = (m(x).unflatten(-1, (-1, HEAD_DIM)) for m in (attn.to_q, attn.to_k, attn.to_v))
@@ -683,6 +693,74 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
 
 def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel_issue):
     accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue,))
+
+
+def _captured_grouped_worker(rank, world_size, init_method):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+    from yunchang.globals import PROCESS_GROUP
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+
+    Attention, norm_rope = _grouped_model()
+
+    def layer(attn, x):
+        # Two attentions, as consecutive blocks are: the second works in memory the first freed.
+        for _ in range(2):
+            out = usp_sdma.grouped_qkv_attention(
+                attn, x, norm_rope, backend=None, attention_kwargs={}, group=PROCESS_GROUP.ULYSSES_PG
+            )
+            x = x + out.transpose(1, 2).flatten(2)[..., : x.shape[-1]]
+        return x
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch._dynamo.config.recompile_limit = 64
+        _OPTIONS["kernel_issue"] = True
+        torch.manual_seed(0)  # the same weights on every rank
+        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        previous = _configure("sdma", 2, overlap_qkv=True)
+        try:
+            usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+            # As the runner compiles such a model: without Inductor's deterministic mode each
+            # compilation picks the block size of the norm's reduction by timing.
+            exact = hasattr(torch._inductor.config, "deterministic")
+            options = {"deterministic": True} if exact else {}
+            graphed = torch.compile(layer, options={**options, "triton.cudagraphs": True}, dynamic=False)
+            reference = torch.compile(layer, options=options, dynamic=False)
+            # Per shape a warm-up run, the capture, then replays, each with new data.
+            for step, rows in enumerate([192, 768] * 4):
+                x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+                _configure("packed", 2, overlap_qkv=True)
+                expected = reference(attn, x)
+                _configure("sdma", 2, overlap_qkv=True)
+                actual = graphed(attn, x).clone()
+                # The same layout and the same compiled code either way.
+                torch.testing.assert_close(
+                    actual,
+                    expected,
+                    rtol=0 if exact else 1.6e-2,
+                    atol=0 if exact else 1e-2,
+                    msg=lambda m: f"step {step}: {m}",
+                )
+        finally:
+            _set_config(previous)
+        dist.barrier()
+    finally:
+        torch.compiler.reset()
+        torch.cuda.synchronize()
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@pytest.mark.parametrize("world_size", [4, 8])
+def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, kernel_issued, world_size):
+    """Each head group's send, captured between the groups' projections, replays with them."""
+    accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900)
 
 
 def _lost_flag_worker(rank, world_size, init_method, kernel_issue):

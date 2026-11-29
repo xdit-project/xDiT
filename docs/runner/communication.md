@@ -32,7 +32,7 @@ latency against the default all-to-all:
 
 | Size | `--ulysses_a2a sdma` | with `--ulysses_sdma_overlap_qkv` | with `--ulysses_sdma_kernel_issue` | with both |
 | --- | --- | --- | --- | --- |
-| 1024x1024 | +34% (+7% with `--ulysses_sdma_head_groups 1`) | +34% | -10% | -12% |
+| 1024x1024 | +34% (+7% with `--ulysses_sdma_head_groups 1`) | +34% | -10% | -14% |
 | 1536x1536 | -5% | -10% | -12% | -16% |
 | 2048x2048 | -10% | -15% | -13% | -17% |
 | 4096x4096 | -7% | -10% | -8% | -10% |
@@ -73,9 +73,11 @@ While SDMA is selected without `--ulysses_sdma_kernel_issue`, the runner disable
 transformer CUDA graphs because host-issued copies cannot replay; other components
 can retain their graphs.
 Where `--ulysses_sdma_overlap_qkv` projects Q/K/V one head group at a time, it also
-compiles the transformer in Inductor's deterministic mode: per-group projections
-leave a reduction whose block size Inductor would otherwise pick by timing, which
-changed the image between runs. Models that send Q/K first (Wan) and runs under
+compiles the transformer in Inductor's deterministic mode and without persistent
+reductions: per-group projections leave a reduction whose block size Inductor would
+otherwise pick by timing, which changed the image between runs, and whose form it
+would pick from the resolution compiled first and then serve from its cache to every
+resolution. Models that send Q/K first (Wan) and runs under
 CPU offload project all heads at once and compile as before.
 `XDIT_SDMA_WAIT_S` sets the wait timeout in seconds (default 30).
 `XDIT_SDMA_ALLOW_UNTESTED=1` permits other GPU architectures.

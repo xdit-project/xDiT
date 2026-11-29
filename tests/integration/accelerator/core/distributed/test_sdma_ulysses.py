@@ -729,7 +729,7 @@ def _captured_grouped_worker(rank, world_size, init_method):
             # As the runner compiles such a model: without Inductor's deterministic mode each
             # compilation picks the block size of the norm's reduction by timing.
             exact = hasattr(torch._inductor.config, "deterministic")
-            options = {"deterministic": True} if exact else {}
+            options = {"deterministic": True, "triton.persistent_reductions": False} if exact else {}
             graphed = torch.compile(layer, options={**options, "triton.cudagraphs": True}, dynamic=False)
             reference = torch.compile(layer, options=options, dynamic=False)
             # Per shape a warm-up run, the capture, then replays, each with new data.

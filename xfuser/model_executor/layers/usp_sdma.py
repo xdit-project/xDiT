@@ -22,8 +22,9 @@ overlaps the projection of the next.
 The transport queues its copies from the host, so a CUDA graph would not replay them. The
 runner compiles the transformer without CUDA graphs (`compile_mode`); its other components
 keep theirs. Where --ulysses_sdma_overlap_qkv projects Q/K/V one head group at a time it also
-compiles the transformer in Inductor's deterministic mode (`compile_kwargs`), so results
-repeat from run to run. The ops are also tagged cudagraph_unsafe, so a model compiled with
+compiles the transformer in Inductor's deterministic mode without persistent reductions
+(`compile_kwargs`), so results repeat from run to run and do not depend on the resolution
+compiled first. The ops are also tagged cudagraph_unsafe, so a model compiled with
 graphs some other way runs them between graph partitions.
 
 With --ulysses_sdma_kernel_issue a kernel on the compute stream issues the copies instead
@@ -115,9 +116,13 @@ def compile_kwargs(mode: str, module: torch.nn.Module) -> Dict[str, object]:
     """torch.compile's `mode` and `options` (it takes one or the other) for `module`, a component
     whose Ulysses attention takes this path: `compile_mode`, and where `prepare` set attention
     modules up to project Q/K/V per head group, that mode's options plus Inductor's deterministic
-    mode. The per-group Q/K norm is a reduction whose block size, and so summation order, Inductor
-    otherwise picks by timing, anew in every run. A component that projects all heads at once
-    under the option (Q/K sent first, CPU offload) has no such kernel and compiles as without it.
+    mode, without persistent reductions. The per-group Q/K norm is a reduction whose block size,
+    and so summation order, Inductor otherwise picks by timing, anew in every run. It also makes
+    that kernel persistent or looped (another summation order) by the sequence length it compiles
+    first, and its cache serves that graph to every length: always looped, a resolution has one
+    image whichever was compiled first, and the kernel is no slower. A component that projects
+    all heads at once under the option (Q/K sent first, CPU offload) has no such kernel and
+    compiles as without it.
     Set per compilation: Dynamo rewrites the global flag. Older torch compiles as before. So does
     the layout over the default all-to-all with CUDA graphs; kernel-issued sends keep the graphs
     in the options (`triton.cudagraphs`)."""
@@ -127,7 +132,8 @@ def compile_kwargs(mode: str, module: torch.nn.Module) -> Dict[str, object]:
         return {"mode": mode, "options": None}
     if not hasattr(torch._inductor.config, "deterministic"):
         return {"mode": mode, "options": None}
-    return {"mode": None, "options": {**torch._inductor.list_mode_options(mode), "deterministic": True}}
+    options = {**torch._inductor.list_mode_options(mode), "deterministic": True}
+    return {"mode": None, "options": {**options, "triton.persistent_reductions": False}}
 
 
 def call_reason(

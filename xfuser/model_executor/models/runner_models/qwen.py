@@ -81,19 +81,14 @@ class _SingleFrameVAEMixin:
 
     Its decoder's causal 3D convolutions then run as 2D ones (`fold_single_frame_causal_convs`):
     decoding a 2048x2048 image on an MI350X goes from 265 ms to 163 ms. Most of the rest is the
-    mid-block attention, one head of 384 dimensions, which is zero-padded to 512 where that is
-    the faster kernel (`pad_attention_heads`): 125 ms.
+    mid-block attention, one head of 384 dimensions, which the VAE manager zero-pads to 512 where
+    that is the faster kernel (`pad_attention_heads`): 125 ms.
     """
 
     def _enable_options(self) -> None:
-        from diffusers.models.autoencoders.autoencoder_kl_qwenimage import (
-            QwenImageAttentionBlock,
-            QwenImageCausalConv3d,
-        )
+        from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
 
-        vaes = self._decoding_vaes()
-        self._vae_manager.fold_single_frame_convs(vaes, (QwenImageCausalConv3d,))
-        self._vae_manager.pad_attention_heads(vaes, (QwenImageAttentionBlock,))
+        self._vae_manager.fold_single_frame_convs(self._decoding_vaes(), (QwenImageCausalConv3d,))
         super()._enable_options()
 
 

@@ -57,6 +57,7 @@ import torch
 
 from xfuser.logger import init_logger
 from xfuser.model_executor.layers.flydsl_utils import get_device_wave_size
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
 logger = init_logger(__name__)
 
@@ -539,21 +540,6 @@ def _as_rows(t: torch.Tensor, b: int, s: int, h: int, d: int) -> Optional[torch.
     return t.reshape(b * s, h * d)
 
 
-def to_send_layout(x: torch.Tensor, world: int) -> torch.Tensor:
-    """``[B, S, H, D]`` -> ``[P, S, B * H'/P, D]``, the Ulysses send buffer ``USP_bshd`` takes.
-
-    ``H'`` is ``H`` rounded up to a multiple of ``P`` with zero heads. Chunk ``p`` holds the tokens for the heads
-    rank ``p`` owns, token-major, with the batch folded into the head axis.
-    """
-    batch, seq_len, heads, head_dim = x.shape
-    local_heads = -(-heads // world)
-    pad_heads = world * local_heads - heads
-    if pad_heads:
-        x = torch.cat([x, x.new_zeros(batch, seq_len, pad_heads, head_dim)], dim=2)
-    x = x.reshape(batch, seq_len, world, local_heads, head_dim).permute(2, 1, 0, 3, 4)
-    return x.contiguous().view(world, seq_len, batch * local_heads, head_dim)
-
-
 def flydsl_fused_qk_norm_rope(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -570,8 +556,8 @@ def flydsl_fused_qk_norm_rope(
     unfused path, falling back to :func:`_reference` whenever the fast envelope
     is not met.
 
-    ``send_world = P > 1`` returns both as Ulysses send buffers instead, see
-    :func:`to_send_layout`: the kernel writes them there directly.
+    ``send_world = P > 1`` returns both as Ulysses send buffers instead
+    (``ulysses_layout.to_send_layout``): the kernel writes them there directly.
     """
 
     def _ref():

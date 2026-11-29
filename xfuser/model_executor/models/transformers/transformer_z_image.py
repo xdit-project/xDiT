@@ -11,7 +11,8 @@ from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from diffusers.utils import apply_lora_scale
 
 
-from xfuser.model_executor.layers.usp import USP, USP_bshd, _has_kv_cache, _plain_ulysses_exchange
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
+from xfuser.model_executor.layers.usp import USP, USP_bshd, plain_ulysses_exchange
 from xfuser.model_executor.models.transformers.transformers_utils import (
     chunk_and_pad_sequence,
     gather_and_unpad,
@@ -24,7 +25,6 @@ from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_module
 from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl import (
     flydsl_fused_qk_norm_rope,
-    to_send_layout,
 )
 from xfuser.model_executor.layers.fused_gated_residual_norm_zimage import (
     fused_gated_residual_norm,
@@ -79,13 +79,6 @@ def _scatter_pad_token(x: torch.Tensor, mask: torch.Tensor, pad_token: torch.Ten
     return x
 
 
-def _from_send_layout(x: torch.Tensor, batch: int, world: int, local_heads: int, heads: int) -> torch.Tensor:
-    """``USP_bshd``'s ``[1, S/P, P * B * H'/P * D]`` output -> ``[B, S/P, H * D]``, pad heads dropped."""
-    local_len = x.shape[1]
-    x = x.reshape(local_len, world, batch, local_heads, -1).permute(2, 0, 1, 3, 4)
-    return x.reshape(batch, local_len, world * local_heads, -1)[:, :, :heads].flatten(2)
-
-
 class xFuserZSingleStreamAttnProcessor:
     """
     Processor for Z-Image single stream attention that adapts the existing Attention class to match the behavior of the
@@ -103,14 +96,9 @@ class xFuserZSingleStreamAttnProcessor:
         pad_shape[1] = pad_heads
         return torch.cat([x, x.new_zeros(pad_shape)], dim=1)
 
-    def __call__(
-        self,
-        attn: Attention,
-        hidden_states: torch.Tensor,
-        encoder_hidden_states: Optional[torch.Tensor] = None,
-        attention_mask: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+    @staticmethod
+    def _project(attn: Attention, hidden_states: torch.Tensor):
+        """Q, K and V as ``[B, S/P, H, D]``; Q and K from one projection where the runner fused them."""
         to_qk = getattr(attn, "to_qk", None)
         if to_qk is not None:
             # The halves are row-strided views, which the fused norm/RoPE kernel reads in place.
@@ -119,74 +107,76 @@ class xFuserZSingleStreamAttnProcessor:
             query = attn.to_q(hidden_states)
             key = attn.to_k(hidden_states)
         value = attn.to_v(hidden_states)
+        return tuple(x.unflatten(-1, (attn.heads, -1)) for x in (query, key, value))
 
-        query = query.unflatten(-1, (attn.heads, -1))
-        key = key.unflatten(-1, (attn.heads, -1))
-        value = value.unflatten(-1, (attn.heads, -1))
+    def _attend_token_major(self, attn: Attention, query, key, value, freqs_cis, world: int) -> torch.Tensor:
+        """A bare all-to-all around the backend: Q/K/V travel in the layout the backend reads in place.
 
-        # Apply Norms + RoPE.
-        #
-        # The wrapper selects from tensor properties alone and falls back to the
-        # unfused diffusers path (norm then complex rope) whenever the FlyDSL
-        # stack is absent or the shape is out of envelope, so this call is
-        # numerically interchangeable with the code it replaced.
-        #
-        # A bare all-to-all around the backend exchanges Q/K/V in the layout the backend reads in
-        # place and takes its output as the next send buffer: head-major tensors cost a copy of each
-        # of Q, K and V after the input exchange and one of the output before the output exchange.
-        # Q and K are then written into their send buffers here. FP8 comms, SDMA, ring and
-        # PipeFusion's KV cache keep the head-major path.
-        ulysses_world_size = get_ulysses_parallel_world_size()
-        token_major = ulysses_world_size > 1 and _plain_ulysses_exchange() and not _has_kv_cache(attn)
-        query, key = flydsl_fused_qk_norm_rope(
-            query, key, attn.norm_q, attn.norm_k, freqs_cis, send_world=ulysses_world_size if token_major else 1
-        )
+        Head-major tensors cost a copy of each of Q, K and V after the input exchange and one of the
+        output before the output exchange. The norm/RoPE kernel writes Q and K into their send buffers.
+        """
+        batch, _, heads, _ = value.shape
+        dtype = query.dtype
+        query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis, send_world=world)
+        query, key = query.to(dtype), key.to(dtype)
+        return USP_bshd(query, key, to_send_layout(value, world), self.attention_kwargs, batch=batch, heads=heads)
+
+    def _attend_head_major(self, attn: Attention, query, key, value, freqs_cis, world: int) -> torch.Tensor:
+        """Everything else goes through USP: no Ulysses, FP8 comms, SDMA, ring, PipeFusion's KV cache."""
+        query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis)
 
         # Cast to correct dtype
         dtype = query.dtype
         query, key = query.to(dtype), key.to(dtype)
 
-        # From [batch, seq_len] to [batch, 1, 1, seq_len] -> broadcast to [batch, heads, seq_len, seq_len]
-        if attention_mask is not None and attention_mask.ndim == 2:
-            attention_mask = attention_mask[:, None, None, :]
+        # Transpose for attention
+        query = query.transpose(1, 2)
+        key = key.transpose(1, 2)
+        value = value.transpose(1, 2)
 
-        if token_major:
-            batch, _, heads, _ = value.shape
-            local_heads = -(-heads // ulysses_world_size)
-            hidden_states = USP_bshd(query, key, to_send_layout(value, ulysses_world_size), self.attention_kwargs)
-            hidden_states = _from_send_layout(hidden_states, batch, ulysses_world_size, local_heads, heads)
-        else:
-            # Transpose for attention
-            query = query.transpose(1, 2)
-            key = key.transpose(1, 2)
-            value = value.transpose(1, 2)
-
-            pad_heads = 0
-            if ulysses_world_size > 1:
-                pad_heads = (ulysses_world_size - (query.shape[1] % ulysses_world_size)) % ulysses_world_size
-                if pad_heads:
-                    query = self._pad_heads(query, pad_heads)
-                    key = self._pad_heads(key, pad_heads)
-                    value = self._pad_heads(value, pad_heads)
-
-            hidden_states = USP(
-                query,
-                key,
-                value,
-                dropout_p=0.0,
-                is_causal=False,
-                attn_layer=attn,
-                attention_kwargs=self.attention_kwargs,
-            )
-
+        pad_heads = 0
+        if world > 1:
+            pad_heads = (world - (query.shape[1] % world)) % world
             if pad_heads:
-                hidden_states = hidden_states[:, :-pad_heads, :, :]
+                query = self._pad_heads(query, pad_heads)
+                key = self._pad_heads(key, pad_heads)
+                value = self._pad_heads(value, pad_heads)
 
-            # Transpose back to original shape
-            hidden_states = hidden_states.transpose(1, 2)
+        hidden_states = USP(
+            query,
+            key,
+            value,
+            dropout_p=0.0,
+            is_causal=False,
+            attn_layer=attn,
+            attention_kwargs=self.attention_kwargs,
+        )
 
-            # Reshape back
-            hidden_states = hidden_states.flatten(2, 3)
+        if pad_heads:
+            hidden_states = hidden_states[:, :-pad_heads, :, :]
+
+        # Transpose back to original shape, then reshape back
+        return hidden_states.transpose(1, 2).flatten(2, 3)
+
+    def __call__(
+        self,
+        attn: Attention,
+        hidden_states: torch.Tensor,
+        encoder_hidden_states: Optional[torch.Tensor] = None,
+        attention_mask: Optional[torch.Tensor] = None,
+        freqs_cis: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        query, key, value = self._project(attn, hidden_states)
+        dtype = query.dtype
+
+        # Norms + RoPE happen inside either path. The wrapper selects from tensor properties alone and
+        # falls back to the unfused diffusers path (norm then complex rope) whenever the FlyDSL stack is
+        # absent or the shape is out of envelope, so it is numerically interchangeable with that code.
+        world = get_ulysses_parallel_world_size()
+        if world > 1 and plain_ulysses_exchange(attn):
+            hidden_states = self._attend_token_major(attn, query, key, value, freqs_cis, world)
+        else:
+            hidden_states = self._attend_head_major(attn, query, key, value, freqs_cis, world)
         hidden_states = hidden_states.to(dtype)
 
         output = attn.to_out[0](hidden_states)

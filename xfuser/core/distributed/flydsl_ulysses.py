@@ -4,6 +4,7 @@ Lossless bf16, so the output matches RCCL bit for bit. ``unsupported_reason`` de
 qualify; the rest stay on RCCL with a one-time warning.
 """
 
+import socket
 from typing import Optional
 
 import torch
@@ -18,6 +19,8 @@ _warned = set()
 
 WORLD_SIZES = (2, 4)
 _HEAD_DIM = 128
+_ARCHS = ("gfx942", "gfx950")
+_MAX_OPS = 4
 
 _OPS = {}
 _CPU_GROUPS = {}
@@ -29,6 +32,33 @@ def selected() -> bool:
         return False
     config = getattr(get_runtime_state().runtime_config, "ulysses_a2a", None)
     return getattr(config, "mode", None) == "flydsl"
+
+
+def preflight(group: dist.ProcessGroup) -> None:
+    """Collectively check, before the model runs, that every rank of every Ulysses group can run
+    the FlyDSL all-to-all. Raises on all ranks otherwise."""
+    error = None
+    try:
+        if torch.version.hip is None:
+            raise RuntimeError("needs ROCm")
+        from aiter.ops.flydsl.attention_a2a_intranode import AttentionA2AIntraNodeOp  # noqa: F401
+
+        arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
+        if arch not in _ARCHS:
+            raise RuntimeError(f"needs {' or '.join(_ARCHS)}, found {arch}")
+    except Exception as exc:  # noqa: BLE001 - reported collectively below
+        error = f"{type(exc).__name__}: {exc}"
+    if not dist.is_initialized():
+        ranks = [(error, socket.gethostname(), (0,))]
+    else:
+        ranks = [None] * dist.get_world_size()
+        dist.all_gather_object(ranks, (error, socket.gethostname(), tuple(dist.get_process_group_ranks(group))))
+    failures = [f"rank {r}: {e}" for r, (e, _, _) in enumerate(ranks) if e is not None]
+    for members in sorted({m for _, _, m in ranks}):
+        if len({ranks[r][1] for r in members}) > 1:
+            failures.append(f"Ulysses ranks {list(members)} span several hosts")
+    if failures:
+        raise RuntimeError("--ulysses_a2a flydsl cannot run: " + "; ".join(failures))
 
 
 def unsupported_reason(
@@ -107,6 +137,9 @@ def _op(group, shape, device):
     key = (ranks, device.index, tuple(shape))
     op = _OPS.get(key)
     if op is None:
+        if len(_OPS) >= _MAX_OPS:
+            warn_fallback(f"more than {_MAX_OPS} shapes; shape {tuple(shape)} uses the default all-to-all")
+            return None
         from aiter.ops.flydsl.attention_a2a_intranode import AttentionA2AIntraNodeOp
 
         op = AttentionA2AIntraNodeOp(
@@ -166,10 +199,12 @@ def _flydsl_ulysses_qkv(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, group
     group = _group(group_name)
     if torch.cuda.is_current_stream_capturing():
         return _qkv_rccl(q, k, v, group)
+    op = _op(group, q.shape, q.device)
+    if op is None:
+        return _qkv_rccl(q, k, v, group)
     world = group.size()
     b, s, h, d = q.shape
-    inputs = [t.contiguous() for t in (q, k, v)]
-    received = _submit(_op(group, q.shape, q.device), inputs, q.device)
+    received = _submit(op, [t.contiguous() for t in (q, k, v)], q.device)
     return [buf.view(b, h // world, s * world, d).transpose(1, 2).contiguous() for buf in received]
 
 
@@ -199,7 +234,10 @@ def _flydsl_ulysses_out(o: torch.Tensor, group_name: str) -> torch.Tensor:
     if 3 * c != block:
         src = F.pad(src, (0, 0, 0, 0, 0, 3 * c - block))
     roles = src.view(1, world, 3, c, hl, d).permute(2, 0, 4, 1, 3, 5).reshape(3, 1, hl, world * c, d)
-    received = _submit(_op(group, roles.shape[1:], o.device), roles.unbind(0), o.device)
+    op = _op(group, roles.shape[1:], o.device)
+    if op is None:
+        return _out_rccl(o, group)
+    received = _submit(op, roles.unbind(0), o.device)
     chunks = [buf.view(1, c, world * hl, d)[:, : max(0, block - j * c)] for j, buf in enumerate(received)]
     return torch.cat(chunks, dim=1)
 

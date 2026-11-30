@@ -50,13 +50,12 @@ def _output(seed, device, seq, world_size):
 
 def _worker(rank, world_size, init_method):
     import torch
-    from yunchang.globals import PROCESS_GROUP
 
-    from xfuser.core.distributed import flydsl_ulysses, get_runtime_state
+    from xfuser.core.distributed import flydsl_ulysses, get_runtime_state, get_ulysses_parallel_group
     from xfuser.model_executor.layers.usp import _combined_qkv_all_to_all, _ft_c_output_all_to_all
 
     device = _setup(rank, world_size, init_method)
-    group = PROCESS_GROUP.ULYSSES_PG
+    group = get_ulysses_parallel_group()
     try:
         assert flydsl_ulysses.selected()
         # Per destination, the output exchange cuts 256 and 200 tokens into three padded chunks

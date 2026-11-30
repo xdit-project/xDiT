@@ -1662,7 +1662,7 @@ class xFuserArgs:
             help="Correct each pooled block of the AITER Sol backends with its leading RANK "
             "terms of Cov(v, k) q, on top of a second-order term on its logit, so a skipped "
             "block stands in for its keys more closely. 0 (default) keeps the block means. "
-            "Not served by aiter_mxfp6_sol.",
+            "Not served by aiter_mxfp6_sol, or on gfx942.",
         )
         parser.add_argument(
             "--sol_attn_tau",

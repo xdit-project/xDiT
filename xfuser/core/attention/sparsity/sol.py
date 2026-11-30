@@ -12,9 +12,9 @@ from typing import NamedTuple, Optional
 
 import torch
 
-# gfx950 carries a mode-2 manifest row for every recipe below. Which recipe a device serves is read
-# from aiter's manifest, per recipe.
-_SUPPORTED_ARCHS = ("gfx950",)
+# gfx950 carries a mode-2 manifest row for every recipe below, gfx942 for the BF16 and FP8 recipes.
+# Which recipe a device serves is read from aiter's manifest, per recipe.
+_SUPPORTED_ARCHS = ("gfx942", "gfx950")
 
 
 class SolAttnUnsupported(RuntimeError):
@@ -573,6 +573,10 @@ def check_sol_tilt(recipe_id, tilt_rank):
         raise SolAttnUnsupported(f"--solattn_tilt_rank must be >= 0, got {tilt_rank}")
     if tilt_rank == 0:
         return
+    if _device_arch() == "gfx942":
+        # aiter's tilt builders take float8_e4m3fn K, not gfx942's float8_e4m3fnuz, and the BF16
+        # row there returns the capped term unchanged. Refused here, not inside the compiled region.
+        raise SolAttnUnsupported("--solattn_tilt_rank is served on gfx950 only; use 0 on gfx942")
     if recipe_id not in _TILT_RECIPES:
         raise SolAttnUnsupported(
             f"--solattn_tilt_rank has no Sol-Attn '{recipe_id}' row with the pooled value tilt; "

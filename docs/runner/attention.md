@@ -36,8 +36,8 @@ SSTA means Sparse Spatio-Temporal Attention. MHA means multi-head attention.
 | AITER Sage sparse | `aiter_sparse_sage`, `aiter_sparse_sage_v2`, `aiter_sparge`, `aiter_sparge_v2` | Model SSTA or Sparge support and AITER mask APIs; no Ring. |
 | AITER MHA v4 Sparge | `aiter_bf16_sparge`, `aiter_bf16fp8_sparge`, `aiter_i8fp8_sparge`, `aiter_fp8_sparge` | Model Sparge support and AITER MHA v4 block-mask API on `gfx942`/`gfx950`; no Ring. |
 | AITER MHA v4 MX Sparge | `aiter_mxfp8_sparge`, `aiter_f8f6_sparge`, `aiter_mxfp6_sparge`, `aiter_f6f4_sparge`, `aiter_mxfp4_sparge`, `aiter_f4f4_sparge` | Same Sparge requirements, limited to `gfx950`; no Ring. |
-| AITER Sol | `aiter_bf16_sol`, `aiter_bf16fp8_sol`, `aiter_i8fp8_sol`, `aiter_fp8_sol` | Model Sol support and AITER MHA v4 Sol API on `gfx950`; no Ring. See [Sol-Attn routing](#aiter-sol-attn-routing). |
-| AITER MX Sol | `aiter_mxfp8_sol`, `aiter_f8f6_sol`, `aiter_mxfp6_sol`, `aiter_f6f6_sol`, `aiter_f6f4_sol`, `aiter_mxfp4_sol` | Same Sol requirements; no Ring. |
+| AITER Sol | `aiter_bf16_sol`, `aiter_bf16fp8_sol`, `aiter_i8fp8_sol`, `aiter_fp8_sol` | Model Sol support and AITER MHA v4 Sol API on `gfx942`/`gfx950`; no Ring. See [Sol-Attn routing](#aiter-sol-attn-routing). |
+| AITER MX Sol | `aiter_mxfp8_sol`, `aiter_f8f6_sol`, `aiter_mxfp6_sol`, `aiter_f6f6_sol`, `aiter_f6f4_sol`, `aiter_mxfp4_sol` | Same Sol requirements, limited to `gfx950`; no Ring. |
 | Flex block attention | `flex_block_attn`, `flex_block_sparge` | `flex_block_attn` package and model SSTA/Sparge support; no Ring. |
 | Sol-Attn | `sol_attn` | Optional Sol-Attn on CUDA compute capability 8.0+; supported BF16 shapes use Sol-Attn, others fall back to SDPA. No Ring. |
 | AITER VSA | `aiter_vsa` | AITER Jenga kernels and compatible model/spatial layout; no Ring. |
@@ -87,7 +87,8 @@ block then holds a compact patch of the video instead of a few frame rows.
 - `--solattn_tilt_rank` corrects each skipped block by its leading `RANK` terms
   of the key-value covariance (default `0`, off). It also adds a second-order
   term to the block's score. Every Sol backend except `aiter_mxfp6_sol` serves
-  it. Start with `2`.
+  it on `gfx950`. `gfx942` refuses it at startup, since AITER's tilt takes
+  `float8_e4m3fn` K. Start with `2`.
 - `--sparseattn_block_size` selects another tile that the recipe's row serves.
 - `--use_sparseattn_head_balance` balances the selected-block cost across
   Ulysses ranks.

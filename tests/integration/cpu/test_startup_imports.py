@@ -1,9 +1,10 @@
 """The launcher and the argument parser must load without the runtime.
 
 ``xdit --help`` and argument errors must not wait for diffusers, aiter (which
-can compile kernels when it loads), and the model registry. Each case runs in
-a fresh interpreter because an earlier test can already have loaded these
-modules into the pytest process.
+can compile kernels when it loads), and the model registry. The launcher and
+the parser also load without torch. Each case runs in a fresh interpreter
+because an earlier test can already have loaded these modules into the pytest
+process.
 """
 
 import json
@@ -15,7 +16,7 @@ import pytest
 
 pytestmark = pytest.mark.slow
 
-RUNTIME_MODULES = ("xfuser.envs", "xfuser.model_executor", "xfuser.core.distributed", "diffusers", "aiter")
+RUNTIME_MODULES = ("torch", "xfuser.envs", "xfuser.model_executor", "xfuser.core.distributed", "diffusers", "aiter")
 
 REPORT = textwrap.dedent(
     """
@@ -50,6 +51,21 @@ def test_launcher_loads_without_the_runtime():
     assert report["runtime_modules"] == []
 
 
+def test_launcher_help_loads_without_torch_and_the_runtime():
+    result, report = _run(
+        """
+        import xfuser.cli
+        try:
+            xfuser.cli.main(["--help"])
+        except SystemExit as exit:
+            report(exit.code)
+        """
+    )
+
+    assert report == {"exit_code": 0, "runtime_modules": []}
+    assert "usage: xdit" in result.stdout
+
+
 def test_runner_parser_builds_without_the_runtime():
     _, report = _run(
         """
@@ -60,3 +76,29 @@ def test_runner_parser_builds_without_the_runtime():
     )
 
     assert report["runtime_modules"] == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "exit_code", "message"),
+    [
+        (["--help"], 0, "usage:"),
+        ([], 2, "the following arguments are required: --model"),
+    ],
+    ids=["help", "missing_model"],
+)
+def test_runner_exits_on_arguments_before_it_loads_the_runtime(argv, exit_code, message):
+    result, report = _run(
+        f"""
+        import runpy
+        sys.argv = ["xfuser.runner", *{argv!r}]
+        try:
+            runpy.run_module("xfuser.runner", run_name="__main__", alter_sys=True)
+        except SystemExit as exit:
+            report(exit.code)
+        """
+    )
+
+    assert report["exit_code"] == exit_code
+    # The runner module itself can import torch, but nothing else of the runtime.
+    assert set(report["runtime_modules"]) <= {"torch"}
+    assert message in result.stdout + result.stderr

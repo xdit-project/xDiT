@@ -21,8 +21,10 @@ overlaps the projection of the next.
 
 The transport queues its copies from the host, so a CUDA graph would not replay them. The
 runner compiles the transformer without CUDA graphs (`compile_mode`); its other components
-keep theirs. The ops are also tagged cudagraph_unsafe, so a model compiled with graphs
-some other way runs them between graph partitions.
+keep theirs. Where --ulysses_sdma_overlap_qkv projects Q/K/V one head group at a time it also
+compiles the transformer in Inductor's deterministic mode (`compile_kwargs`), so results
+repeat from run to run. The ops are also tagged cudagraph_unsafe, so a model compiled with
+graphs some other way runs them between graph partitions.
 
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, FP8 communication, the PipeFusion
@@ -49,6 +51,7 @@ from xfuser.core.distributed import (
 from xfuser.core.distributed.sdma import ulysses
 from xfuser.core.utils.runner_utils import log
 from xfuser.model_executor.layers.plain_linear import plain_linear
+from xfuser.model_executor.layers.transposed_linear import TransposedLinear
 from xfuser.logger import init_logger, warn_once
 
 logger = init_logger(__name__)
@@ -96,6 +99,23 @@ def compile_mode(mode: str) -> str:
         return mode
     warn_once(logger, f"--ulysses_a2a sdma: compiling the transformer with mode {_WITHOUT_CUDAGRAPHS[mode]!r}.")
     return _WITHOUT_CUDAGRAPHS[mode]
+
+
+def compile_kwargs(mode: str, module: torch.nn.Module) -> Dict[str, object]:
+    """torch.compile's `mode` and `options` (it takes one or the other) for `module`, a component
+    whose Ulysses attention takes this path: `compile_mode`, and where `prepare` set attention
+    modules up to project Q/K/V per head group, that mode's options plus Inductor's deterministic
+    mode. The per-group Q/K norm is a reduction whose block size, and so summation order, Inductor
+    otherwise picks by timing, anew in every run. A component that projects all heads at once
+    under the option (Q/K sent first, CPU offload) has no such kernel and compiles as without it.
+    Set per compilation: Dynamo rewrites the global flag. Older torch compiles as before."""
+    mode = compile_mode(mode)
+    grouped = any(getattr(m, "_xfuser_sdma_qkv_layout", None) is not None for m in module.modules())
+    if not grouped or mode in _WITHOUT_CUDAGRAPHS:
+        return {"mode": mode, "options": None}
+    if not hasattr(torch._inductor.config, "deterministic"):
+        return {"mode": mode, "options": None}
+    return {"mode": None, "options": {**torch._inductor.list_mode_options(mode), "deterministic": True}}
 
 
 def call_reason(
@@ -548,20 +568,34 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
 _GROUPED = "_xfuser_sdma_qkv"
 
 
+def _linear_weight(module):
+    """(weight as [out, in], whether it is stored transposed), or None unless `module` is a plain
+    nn.Linear or one whose weight `transpose_plain_linears` stored transposed."""
+    if plain_linear(module):
+        return module.weight, False
+    if type(module) is TransposedLinear:
+        return module.weight.t(), True
+    return None
+
+
 def _qkv_parts(attn):
-    """(weight, bias) of Q, K and V, or None unless they are plain nn.Linear layers of one shape."""
+    """((weight, bias) of Q, K and V, whether their weights are stored transposed), or None unless
+    they are plain (or transposed) nn.Linear layers of one shape and layout."""
     if getattr(attn, "fused_projections", False) and hasattr(attn, "to_qkv"):
-        if not plain_linear(attn.to_qkv):
+        found = _linear_weight(attn.to_qkv)
+        if found is None:
             return None
-        weight, bias = attn.to_qkv.weight, attn.to_qkv.bias
+        (weight, transposed), bias = found, attn.to_qkv.bias
         n = weight.shape[0] // 3
-        return [(weight[i * n : (i + 1) * n], None if bias is None else bias[i * n : (i + 1) * n]) for i in range(3)]
+        parts = [(weight[i * n : (i + 1) * n], None if bias is None else bias[i * n : (i + 1) * n]) for i in range(3)]
+        return parts, transposed
     linears = [getattr(attn, name, None) for name in ("to_q", "to_k", "to_v")]
-    if not all(m is not None and plain_linear(m) for m in linears):
+    found = [None if m is None else _linear_weight(m) for m in linears]
+    if any(f is None for f in found) or len({f[1] for f in found}) != 1:
         return None
-    if len({m.weight.shape for m in linears}) != 1:
+    if len({w.shape for w, _ in found}) != 1:
         return None
-    return [(m.weight, m.bias) for m in linears]
+    return [(w, m.bias) for (w, _), m in zip(found, linears)], found[0][1]
 
 
 # --- Q/K sent before V is projected ------------------------------------------------------------
@@ -631,10 +665,11 @@ def qk_first_attention(
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
     """Copy the attention module's Q/K/V weight rows per head group, for `world` Ulysses ranks
     and the configured head groups; False if its projections cannot be split."""
-    parts = _qkv_parts(attn)
+    found = _qkv_parts(attn)
     heads = getattr(attn, "heads", None)
-    if parts is None or not heads or heads % world:
+    if found is None or not heads or heads % world:
         return False
+    parts, transposed = found
     head_dim = parts[0][0].shape[0] // heads
     per_rank = heads // world
     sizes = ulysses.head_split((per_rank,), _config().head_groups)
@@ -652,10 +687,13 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
             )
             weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
             bias = None if parts[0][1] is None else torch.cat([b.index_select(0, rows) for _, b in parts])
+            if transposed:
+                weight = weight.t().contiguous()
             attn.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
             attn.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
             offset += h
     attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
+    attn._xfuser_sdma_qkv_transposed = transposed
     return True
 
 
@@ -702,6 +740,8 @@ def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_
     packed = []
     for g in range(len(sizes)):
         weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
+        if getattr(attn, "_xfuser_sdma_qkv_transposed", False):
+            weight = weight.t()
         if g == 0:
             qkv = torch.nn.functional.linear(hidden_states, weight, bias)
         else:

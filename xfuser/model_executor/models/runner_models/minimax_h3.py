@@ -32,6 +32,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     ModelSettings,
     _parse_attention_backend,
     _selected_attention_backends,
+    prefer_mha_v4,
     register_model,
     xFuserModel,
 )
@@ -730,6 +731,12 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
     _enable_fasth3_vsa = False
     supported_attn_backends = _H3_ATTN_BACKENDS
 
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # Measured on the base checkpoint only; the hybrid schedule refuses a set --attention_backend.
+        if type(self) is xFuserMiniMaxH3Model and not config.use_hybrid_attn_schedule:
+            prefer_mha_v4(self.settings, "auto")
+
     def _get_runtime_state_pipeline(self):
         if self._transformer_component_name == "transformer":
             return self.pipe
@@ -976,7 +983,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         original_forward = transformer.forward
         compiled_forward = torch.compile(
             original_forward,
-            mode=self._transformer_compile_mode(mode, use_hybrid),
+            **usp_sdma.compile_kwargs(self._transformer_compile_mode(mode, use_hybrid), transformer),
             fullgraph=not use_hybrid,
         )
 

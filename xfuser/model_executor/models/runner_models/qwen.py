@@ -16,6 +16,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
     ModelSettings,
+    prefer_mha_v4,
 )
 from xfuser import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
@@ -26,6 +27,7 @@ from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     STANDARD_LOAD_ROUTES,
 )
+
 
 _QWEN_IMAGE_NUM_LAYERS = 60
 
@@ -74,13 +76,29 @@ def _load_qwen_pipefusion_pipeline(model, pipeline_cls):
     return pipe
 
 
+class _SingleFrameVAEMixin:
+    """The VAE both Qwen-Image runners share: a video VAE that only ever sees one frame here.
+
+    Its decoder's causal 3D convolutions then run as 2D ones (`fold_single_frame_causal_convs`):
+    decoding a 2048x2048 image on an MI350X goes from 265 ms to 163 ms. Most of the rest is the
+    mid-block attention, one head of 384 dimensions, which the VAE manager zero-pads to 512 where
+    that is the faster kernel (`pad_attention_heads`): 125 ms.
+    """
+
+    def _enable_options(self) -> None:
+        from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
+
+        self._vae_manager.fold_single_frame_convs(self._decoding_vaes(), (QwenImageCausalConv3d,))
+        super()._enable_options()
+
+
 @register_model("Qwen/Qwen-Image-Edit-2511")
 @register_model("Qwen/Qwen-Image-Edit-2509")
 @register_model("Qwen/Qwen-Image-Edit")
 @register_model("Qwen-Image-Edit-2511")
 @register_model("Qwen-Image-Edit-2509")
 @register_model("Qwen-Image-Edit")
-class xFuserQwenImageEditModel(xFuserModel):
+class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
 
@@ -139,6 +157,7 @@ class xFuserQwenImageEditModel(xFuserModel):
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto")
         # 2509 and 2511 are Edit Plus checkpoints: diffusers loads them with
         # QwenImageEditPlusPipeline, which conditions on a list of images.
         self._is_edit_plus = False
@@ -258,7 +277,7 @@ class xFuserQwenImageEditModel(xFuserModel):
 @register_model("Qwen/Qwen-Image")
 @register_model("Qwen-Image-2512")
 @register_model("Qwen-Image")
-class xFuserQwenImageModel(xFuserModel):
+class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
 
@@ -317,6 +336,7 @@ class xFuserQwenImageModel(xFuserModel):
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto")
         if "2512" in config.model:
             self.settings.model_name = "Qwen/Qwen-Image-2512"
             self.settings.output_name = "qwen_image_2512"
@@ -380,8 +400,12 @@ class xFuserQwenImage21Model(xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 32
 
+    features = ModelFeatures(transposes_linears=True)
+
     min_diffusers_version = "0.41.0"
     attention_head_dims = frozenset({128})
+    # Measured on the base checkpoint only; Turbo keeps the global default.
+    default_mha_v4 = True
 
     load_support = LoadSupport(
         meta_transformers=("transformer",),
@@ -419,6 +443,11 @@ class xFuserQwenImage21Model(xFuserModel):
             },
         },
     )
+
+    def _customize_settings(self, config: xFuserArgs) -> None:
+        super()._customize_settings(config)
+        if self.default_mha_v4:
+            prefer_mha_v4(self.settings, "auto")
 
     def _fuses_projections(self) -> bool:
         # RDNA4 is not measured.
@@ -541,6 +570,7 @@ class xFuserQwenImage21TurboModel(xFuserQwenImage21Model):
     """
 
     _TURBO_STEPS = 8
+    default_mha_v4 = False
 
     default_input_values = replace(xFuserQwenImage21Model.default_input_values, num_inference_steps=_TURBO_STEPS)
     settings = replace(

@@ -14,6 +14,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
     ModelSettings,
+    prefer_mha_v4,
 )
 from xfuser.envs import PACKAGES_CHECKER
 from xfuser.core.utils.runner_utils import (
@@ -56,7 +57,7 @@ class xFuserFluxModel(xFuserModel):
         supports_lora=True,
         profile_capture_phase=True,
     )
-    features = ModelFeatures(shards_modulation=True)
+    features = ModelFeatures(shards_modulation=True, transposes_linears=True)
     default_input_values = DefaultInputValues(
         height=1024,
         width=1024,
@@ -93,6 +94,12 @@ class xFuserFluxModel(xFuserModel):
             ),
         },
     )
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # PipeFusion runs FLUX.1 in FP16, which AITER_BF16 does not serve.
+        if config.pipefusion_parallel_degree <= 1:
+            prefer_mha_v4(self.settings, "auto")
 
     def _get_compile_mode(self) -> str:
         if PACKAGES_CHECKER._on_rdna4() or self.config.cache_method:
@@ -237,6 +244,10 @@ class xFuserFluxKontextModel(xFuserModel):
         },
     )
 
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto")
+
     def _get_compile_mode(self) -> str:
         # One transformer pass per step, so CUDA graphs replay safely; as for FLUX.1.
         if PACKAGES_CHECKER._on_rdna4() or self.config.cache_method:
@@ -319,6 +330,8 @@ class xFuserFlux2Model(xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 48
 
+    features = ModelFeatures(transposes_linears=True)
+
     # Flux2Pipeline and the transformer symbols the wrapper needs, including the
     # PipeFusion pipeline, all landed in 0.36.
     min_diffusers_version = "0.36.0"
@@ -390,6 +403,12 @@ class xFuserFlux2Model(xFuserModel):
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # Measured on the diffusers pipeline only, not the PipeFusion one.
+        if config.pipefusion_parallel_degree <= 1:
+            prefer_mha_v4(self.settings, "auto")
 
     def _get_compile_mode(self) -> str:
         # CUDA graphs incompatible with cross-step caching, and
@@ -536,6 +555,12 @@ class xFuserFlux2Klein9BModel(xFuserModel):
         },
         step_cache_config={"fbcache": None},
     )
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # PipeFusion runs FLUX.2-klein in FP16, which AITER_BF16 does not serve.
+        if config.pipefusion_parallel_degree <= 1:
+            prefer_mha_v4(self.settings, "auto")
 
     def _compiles_vae_decoder(self) -> bool:
         """Compile the VAE decoder alongside the transformer and the text encoder."""

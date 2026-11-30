@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import Callable, List, Optional, Tuple, Generator
+from typing import Callable, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -33,6 +33,7 @@ from xfuser.core.utils.runner_utils import (
 )
 from xfuser.model_executor.models.runner_models.image_postprocess import enable_fast_pil_postprocess
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.transposed_linear import prefers_untransposed_weights, transpose_plain_linears
 from xfuser.model_executor.pipelines.base_pipeline import xFuserPipelineBaseWrapper
 from xfuser.model_executor.models.runner_models.vae_manager import (
     VAEManager,
@@ -62,6 +63,8 @@ from xfuser.core.distributed import (
     init_distributed_environment,
 )
 from xfuser.core.attention import registry as attention_registry
+from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950
+from xfuser.core.attention.requirements import PARAM, device_arch
 from xfuser.core.attention.spec import AttentionBackendType, Sparsity
 from xfuser.core.distributed.fp8_comms import setup_fp8_comms, validate_fp8_comms_config
 from xfuser.core.distributed.attention_schedule import (
@@ -241,6 +244,7 @@ class ModelCapabilities:
     supports_lora_with_quantized_gemms: bool = False
     use_fp8_comms: bool = False
     supports_attention_a2a: bool = False
+    supports_attention_a2a_output: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False
@@ -258,6 +262,8 @@ class ModelFeatures:
 
     # The transformer wrapper has `shard_modulation()` and gains from it (see `_shard_modulation`).
     shards_modulation: bool = False
+    # The transformer gains from linear weights stored transposed where the GEMM prefers it (see `_transpose_linears`).
+    transposes_linears: bool = False
 
 
 @dataclass(frozen=True)
@@ -316,8 +322,25 @@ class ModelSettings:
     # Attention backend used when --attention_backend is omitted. Leave None to
     # keep the global default.
     default_attention_backend: Optional[str] = None
+    # --mha_v4_kv_splits that comes with default_attention_backend, unless the CLI sets a split count.
+    default_mha_v4_kv_splits: Optional[Union[str, int]] = None
     resolution_divisor: Optional[int] = None
     transformer_attr_names: List[str] = field(default_factory=lambda: ["transformer"])
+
+
+_MHA_V4_KV_SPLITS = PARAM("aiter.ops.mha_v4:mha_v4", "kv_splits")
+
+
+def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int]) -> None:
+    """Default to AITER MHA v4 BF16 with split KV where the installed AITER can run it."""
+    # AITER refuses kv_splits > 1 where it does not export the MHA v4 LSE, which is everywhere but gfx950.
+    if (
+        GFX950.satisfied()
+        and attention_registry.available(AttentionBackendType.AITER_BF16) is None
+        and _MHA_V4_KV_SPLITS.satisfied()
+    ):
+        settings.default_attention_backend = AttentionBackendType.AITER_BF16.name
+        settings.default_mha_v4_kv_splits = kv_splits
 
 
 class DiffusionOutput:
@@ -774,6 +797,10 @@ class xFuserModel(abc.ABC):
         _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
         config.attention_backend = default
         log(f"--attention_backend not set, using {self.settings.model_name} default: {default}")
+        splits = self.settings.default_mha_v4_kv_splits
+        if splits is not None and config.mha_v4_kv_splits is None:
+            config.mha_v4_kv_splits = splits
+            log(f"--mha_v4_kv_splits not set, using {self.settings.model_name} default: {splits}")
 
     def _validate_sparse_attention_families(self, config: xFuserArgs) -> None:
         """Refuse a sparse backend the model has not opted into, wherever the run selects it --
@@ -852,6 +879,8 @@ class xFuserModel(abc.ABC):
         _validate_attention_head_dims(self, config)
         if config.attention_a2a != "none" and not self.capabilities.supports_attention_a2a:
             raise ValueError(f"Model {self.settings.model_name} does not support --attention_a2a.")
+        if config.attention_a2a_output != "none" and not self.capabilities.supports_attention_a2a_output:
+            raise ValueError(f"Model {self.settings.model_name} does not support --attention_a2a_output.")
         for key in ModelCapabilities.__annotations__.keys():
             config_value = getattr(
                 config, key, None
@@ -1054,6 +1083,17 @@ class xFuserModel(abc.ABC):
     def _get_compiled_pipe_components(self) -> List[str]:
         return ["transformer"]
 
+    def _weights_whole_and_resident(self) -> bool:
+        """Whether each rank holds whole weights on its device: not sharded (FSDP, memory-efficient sharding) or offloaded."""
+        config = self.config
+        return not (
+            config.fully_shard_degree > 1
+            or config.memory_efficient_sharding
+            or config.enable_group_cpu_offload
+            or config.enable_sequential_cpu_offload
+            or config.enable_model_cpu_offload
+        )
+
     def _shard_modulation(self) -> None:
         """Share the transformer's timestep modulation out over the sequence-parallel ranks.
 
@@ -1068,11 +1108,7 @@ class xFuserModel(abc.ABC):
         if (
             size <= 1
             or config.pipefusion_parallel_degree > 1
-            or config.fully_shard_degree > 1
-            or config.memory_efficient_sharding
-            or config.enable_group_cpu_offload
-            or config.enable_sequential_cpu_offload
-            or config.enable_model_cpu_offload
+            or not self._weights_whole_and_resident()
             or config.cache_method
             or PACKAGES_CHECKER._on_rdna4()
         ):
@@ -1087,6 +1123,24 @@ class xFuserModel(abc.ABC):
                 f"each holds {share:.2f} GiB of its weights."
             )
 
+    def _transpose_linears(self) -> None:
+        """Store the transformer's plain linear weights transposed, where the GEMM prefers it.
+
+        For runners that set `transposes_linears` in their features, once the weights are placed
+        and fused. On some GPUs (`prefers_untransposed_weights`) the GEMM behind a linear is slower
+        when its weight is a transposed operand, which is what `F.linear` hands it. Stays off where
+        the weights are sharded or offloaded. A LoRA is fused into the weights at load, and a
+        module that still wraps one is not a plain linear, so it keeps its layout.
+        """
+        if not prefers_untransposed_weights() or not self._weights_whole_and_resident():
+            return
+        count = transpose_plain_linears(self.pipe.transformer)
+        if count:
+            # Hand the weights' old copies back to the device.
+            torch.cuda.empty_cache()
+            arch = device_arch().split(":")[0]
+            log(f"{type(self).__name__}: stored the weights of {count} linears transposed for {arch}.")
+
     def _fuses_projections(self) -> bool:
         """Whether the compiled components compute the projections of one input with one fused GEMM.
 
@@ -1100,18 +1154,13 @@ class xFuserModel(abc.ABC):
 
     def _fuse_projections(self) -> None:
         """Fuse the same-input projections of the compiled components, unless their weights are sharded or offloaded."""
-        config = self.config
-        if (
-            config.fully_shard_degree > 1
-            or config.memory_efficient_sharding
-            or config.enable_group_cpu_offload
-            or config.enable_sequential_cpu_offload
-            or config.enable_model_cpu_offload
-        ):
+        if not self._weights_whole_and_resident():
             return
         fused: dict[str, int] = {}
         for name in self._get_compiled_pipe_components():
-            for kind, count in getattr(self.pipe, name).fuse_projections_for_inference().items():
+            # A compiled component with nothing to fuse (a text encoder) has no such method.
+            fuse = getattr(getattr(self.pipe, name), "fuse_projections_for_inference", None)
+            for kind, count in (fuse() if fuse is not None else {}).items():
                 fused[kind] = fused.get(kind, 0) + count
         if any(fused.values()):
             # Hand the separate projections' own copies back to the device.
@@ -1278,7 +1327,7 @@ class xFuserModel(abc.ABC):
         for name, module in components.items():
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
-                kwargs = {**compile_kwargs, "mode": usp_sdma.compile_mode(compile_kwargs["mode"])}
+                kwargs = {**compile_kwargs, **usp_sdma.compile_kwargs(compile_kwargs["mode"], module)}
             blockwise = name in stages or name in sharded or name in cache_targets or self._prefer_blockwise_compile()
             if not blockwise:
                 setattr(self.pipe, name, self._compile_whole(module, kwargs))
@@ -1525,6 +1574,7 @@ class xFuserModel(abc.ABC):
             wait=self.config.profile_wait,
             warmup=self.config.profile_warmup,
             active=self.config.profile_active,
+            repeat=1,
         )
         num_repetitions = self.config.profile_wait + self.config.profile_warmup + self.config.profile_active
         with_stack = self.config.profile_with_stack
@@ -1710,6 +1760,9 @@ class xFuserModel(abc.ABC):
 
         if self.features.shards_modulation:
             self._shard_modulation()
+
+        if self.features.transposes_linears:
+            self._transpose_linears()
 
     def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
         return 1

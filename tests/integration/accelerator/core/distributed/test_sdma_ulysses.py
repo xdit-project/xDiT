@@ -271,7 +271,9 @@ def _many_releases_worker(rank, world_size, init_method, releases):
             # Both ranks fail the same release, so neither waits in a collective for the other.
             failures = torch.tensor([failure], device=device)
             dist.all_reduce(failures, op=dist.ReduceOp.MAX)
-            assert not failures.item(), f"release {release}: {['', 'a flag wait gave up', 'wrong data'][int(failures.item())]}"
+            assert not failures.item(), (
+                f"release {release}: {['', 'a flag wait gave up', 'wrong data'][int(failures.item())]}"
+            )
     finally:
         destroy_model_parallel()
         destroy_distributed_environment()

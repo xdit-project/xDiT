@@ -365,6 +365,37 @@ def test_prepare_marks_the_modules_whose_compilation_turns_deterministic(monkeyp
     }
 
 
+@pytest.mark.parametrize("fused", [False, True])
+def test_transposed_linears_project_one_head_group_at_a_time_in_their_layout(monkeypatch, fused):
+    """Weights stored transposed for the GEMM (gfx942) take the per-group path, and stay [in, out]."""
+    from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
+
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+
+    def attention(transposed):
+        torch.manual_seed(0)
+        attn = torch.nn.Module()
+        attn.heads = 16
+        if fused:
+            attn.fused_projections, attn.to_qkv = True, torch.nn.Linear(32, 96)
+        else:
+            attn.to_q, attn.to_k, attn.to_v = (torch.nn.Linear(32, 32) for _ in range(3))
+        if transposed:
+            assert transpose_plain_linears(attn)
+        assert usp_sdma._prepare_grouped_qkv(attn, 8)
+        return attn
+
+    plain, transposed = attention(False), attention(True)
+    assert not plain._xfuser_sdma_qkv_transposed and transposed._xfuser_sdma_qkv_transposed
+    for g in range(2):
+        weight = getattr(transposed, f"_xfuser_sdma_qkv_w{g}")
+        assert weight.is_contiguous() and weight.shape[0] == 32
+        torch.testing.assert_close(weight.t(), getattr(plain, f"_xfuser_sdma_qkv_w{g}"), rtol=0, atol=0)
+        torch.testing.assert_close(
+            getattr(transposed, f"_xfuser_sdma_qkv_b{g}"), getattr(plain, f"_xfuser_sdma_qkv_b{g}"), rtol=0, atol=0
+        )
+
+
 def test_a_torch_without_deterministic_mode_compiles_as_before(monkeypatch):
     _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
     monkeypatch.setattr(torch._inductor, "config", SimpleNamespace())

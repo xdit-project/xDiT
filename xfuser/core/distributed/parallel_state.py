@@ -3,11 +3,12 @@
 # https://github.com/vllm-project/vllm/blob/main/vllm/distributed/parallel_state.py
 # Copyright 2023 The vLLM team.
 # Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
+import sys
 from typing import List, Optional
 
 import torch
 import torch.distributed
-from torch.cuda import set_device, device_count
+from torch.cuda import set_device
 import xfuser.envs as envs
 from xfuser.logger import init_logger
 from .group_coordinator import (
@@ -17,13 +18,12 @@ from .group_coordinator import (
 )
 
 try:
-    import torch_musa
-    from torch_musa.core.device import set_device, device_count
+    from torch_musa.core.device import set_device
 except ModuleNotFoundError:
     pass
 
 try:
-    from torch.npu import set_device, device_count
+    from torch.npu import set_device
 except ModuleNotFoundError:
     pass
 
@@ -137,9 +137,7 @@ def is_pipeline_last_stage():
 
 # CFG
 def get_cfg_group() -> GroupCoordinator:
-    assert (
-        _CFG is not None
-    ), "classifier_free_guidance parallel group is not initialized"
+    assert _CFG is not None, "classifier_free_guidance parallel group is not initialized"
     return _CFG
 
 
@@ -189,8 +187,7 @@ def is_dp_last_group():
     """Return True if in the last data parallel group, False otherwise."""
     return (
         get_sequence_parallel_rank() == (get_sequence_parallel_world_size() - 1)
-        and get_classifier_free_guidance_rank()
-        == (get_classifier_free_guidance_world_size() - 1)
+        and get_classifier_free_guidance_rank() == (get_classifier_free_guidance_world_size() - 1)
         and get_pipeline_parallel_rank() == (get_pipeline_parallel_world_size() - 1)
     )
 
@@ -225,9 +222,7 @@ def get_vae_parallel_rank():
 # * SET
 
 
-def init_world_group(
-    ranks: List[int], local_rank: int, backend: str
-) -> GroupCoordinator:
+def init_world_group(ranks: List[int], local_rank: int, backend: str) -> GroupCoordinator:
     return GroupCoordinator(
         group_ranks=[ranks],
         local_rank=local_rank,
@@ -245,7 +240,7 @@ def init_distributed_environment(
     if backend is None:
         backend = envs.get_torch_distributed_backend()
     logger.debug(
-        "world_size=%d rank=%d local_rank=%d " "distributed_init_method=%s backend=%s",
+        "world_size=%d rank=%d local_rank=%d distributed_init_method=%s backend=%s",
         world_size,
         rank,
         local_rank,
@@ -271,8 +266,7 @@ def init_distributed_environment(
         set_device(local_rank)
     if not torch.distributed.is_initialized():
         assert distributed_init_method is not None, (
-            "distributed_init_method must be provided when initializing "
-            "distributed environment"
+            "distributed_init_method must be provided when initializing distributed environment"
         )
         # this backend is used for WORLD
         torch.distributed.init_process_group(
@@ -286,9 +280,9 @@ def init_distributed_environment(
         ranks = list(range(torch.distributed.get_world_size()))
         _WORLD = init_world_group(ranks, local_rank, backend)
     else:
-        assert (
-            _WORLD.world_size == torch.distributed.get_world_size()
-        ), "world group already initialized with a different world size"
+        assert _WORLD.world_size == torch.distributed.get_world_size(), (
+            "world group already initialized with a different world size"
+        )
 
 
 def model_parallel_is_initialized():
@@ -346,9 +340,7 @@ def init_dit_group(
     backend: str,
 ):
     global _DIT
-    _DIT = torch.distributed.new_group(
-        ranks=list(range(dit_parallel_size)), backend=backend
-    )
+    _DIT = torch.distributed.new_group(ranks=list(range(dit_parallel_size)), backend=backend)
 
 
 def get_dit_group():
@@ -574,11 +566,13 @@ def initialize_model_parallel(
 
 def destroy_model_parallel():
     """Set the groups to none and destroy them."""
+    _release_sdma()
+
     global _MODEL_REPLICA
     if _MODEL_REPLICA:
         _MODEL_REPLICA.destroy()
     _MODEL_REPLICA = None
-    
+
     global _DP
     if _DP:
         _DP.destroy()
@@ -613,6 +607,21 @@ def destroy_model_parallel():
     if _VAE:
         _VAE.destroy()
     _VAE = None
+
+
+def _release_sdma():
+    """Release the SDMA peer groups while their process groups still work.
+
+    Collective: every rank of a group calls destroy_model_parallel. If no SDMA call
+    made a peer group in this process, it does nothing: it does not load the
+    transport library and runs no collective.
+    """
+    ulysses = sys.modules.get("xfuser.core.distributed.sdma.ulysses")
+    if ulysses is not None:
+        ulysses.reset()
+    transport = sys.modules.get("xfuser.core.distributed.sdma.transport")
+    if transport is not None:
+        transport.close_all()
 
 
 def destroy_distributed_environment():

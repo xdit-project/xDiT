@@ -197,80 +197,60 @@ limitation of version 1 and how the future work removes it.
 3. **Solution.** Per-format knowledge of the pairing of data and scales, and a map from the arguments of A to the
    arguments of B.
 
-### 2.15 Calls from outside the first element
+### 2.15 Shared elements and calls from outside the first element
 
-1. **Limitation.** The counter of a called element counts every call of its object during the runner run, whatever
-   code makes the call ([../component_paths.md](../component_paths.md), section 4.4). The harness does not hook
-   pipelines, so it cannot tell which pipeline, or which call of a pipeline, made a call. There are three causes:
-   1. several pipelines of the runner model object hold the same object, for example the `transformer` of `pipe`
-      and of `second_pipe` in the LTX-2.3 runner;
-   2. the runner calls a pipeline several times in one run, for example the two stages of the distilled LTX-2.5
-      runner, or batched mode;
-   3. the runner calls a component directly, for example `self.pipe.audio_vae.decode(...)` in the LTX-2.5 runners.
+1. **Limitation.** The counter of an element counts every call (CP15 of [../requirements.md](../requirements.md))
+   of the element during the run, whatever code makes the call (CP80 item 4). A call identifier thus does not always
+   tell which pipeline call made a call. There are three causes:
+   1. **Shared elements.** Several pipelines of the runner model object hold the same object, for example the
+      `transformer` of `pipe` and of `second_pipe` in the LTX-2.3 runner
+      ([ltx.py:126-136](../../../../xfuser/model_executor/models/runner_models/ltx.py#L126-L136)). A configuration can
+      list such an element through one parent only (CP80 item 5). A later path that reaches it through another parent
+      gets UNRESOLVABLE_PATH. Another configuration with the same xDiT settings and another name can list that path.
+      Then the calls that the other pipeline makes also match the path. Their identifiers carry `:0` for the first
+      element, for example `second_pipe:0.transformer:2`, and a call number on the first element excludes them, for
+      example `second_pipe:1.transformer:2`.
+   2. **Several calls of a pipeline.** The counter of the first element tells them apart, for example `pipe:2` for the
+      second call.
+   3. **Direct calls by the runner.** The runner calls a component outside every pipeline call, for example
+      `self.pipe.audio_vae.decode(...)` in the LTX-2.5 runners
+      ([ltx.py:706-707](../../../../xfuser/model_executor/models/runner_models/ltx.py#L706-L707)). The counter of the
+      first element keeps the value of the last pipeline call, so the identifier names that pipeline call, for example
+      `pipe:1.audio_vae:0.decode:1`.
 
-   The results stay valid, because B makes the same calls with the same addresses. But the address can mislead, and
-   the user must know which code calls a listed object.
-2. **What a solution needs.** A marker of the pipeline call that runs now: an event at the start and at the end of
-   each call of a pipeline. Each hook reads the marker. With the marker, each call of a pipeline gets its own call
-   number, and a call that runs while no pipeline runs is a direct call by the runner. Python looks up `__call__`
-   on the type of the pipeline, so the harness cannot set a wrapper on one pipeline instance, as it does for the
-   methods of modules.
-3. **Ways to mark the pipeline calls.**
-   1. **Class swap.** This is the probable choice. See item 4.
-   2. **A proxy on the attribute of the runner model object.** The harness replaces, for example,
-      `runner.model.second_pipe` with an object whose `__call__` sets the marker and then calls the real pipeline.
-      The runner reads the attribute at each call, so `self.second_pipe(...)` goes through the proxy. Problems:
-      1. Calls through other references to the same pipeline do not go through the proxy. Example: the init stores
-         `self._legacy_pipe = self.pipe` for legacy wrappers
-         ([base_model.py:496](../../../../xfuser/model_executor/models/runner_models/base_model.py#L496-L496)). It
-         is not known whether code calls the pipeline through this reference.
-      2. It is a monkey patch.
-   3. **Stack inspection in each hook.** Each hook walks the Python frames up to the nearest `__call__` frame of a
-      pipeline. Problems: it depends on CPython frames, and it costs time in each hook call.
-   4. **An xDiT refactor.** One method of the runner sends every pipeline call, and the harness observes that
-      method. This is the clean solution. Problems: it needs a change in every runner model file, and a rule that
-      future runners must obey.
-4. **Class swap.**
-   1. **Mechanism.** After the init, in A and in B, the harness sets the class of each attribute that a path names
-      as a first element to a subclass of its class. The subclass wraps `__call__`: it sets the marker, calls the
-      original `__call__`, and clears the marker. Only these attributes need the swap: a call from any other code
-      then runs outside the call of the first element.
-   2. **Concerns.**
-      1. It is a hack. It depends on the assignment to `__class__`. Python permits this assignment only when the new
-         class keeps the object layout, so the subclass must not add `__slots__`.
-      2. A check of the exact type after the init, for example `type(pipe) is X`, fails after the swap. Checks with
-         `isinstance` still pass. A search of `xfuser` for `__class__` and `type(...pipe...)` found no exact check
-         that runs after the init. The diffusers code was not searched.
-      3. xDiT also swaps the classes of pipelines. A search of `xfuser` found these swaps only in load code:
-         `_load_refiner`
-         ([lingbot_video.py:224](../../../../xfuser/model_executor/models/runner_models/lingbot_video.py#L224-L224)),
-         `_build_pipe`
-         ([lingbot_video.py:319](../../../../xfuser/model_executor/models/runner_models/lingbot_video.py#L319-L319)),
-         and `from_pretrained`
-         ([pipeline_lingbot_video.py:31](../../../../xfuser/model_executor/pipelines/pipeline_lingbot_video.py#L31-L31)
-         and
-         [pipeline_ideogram4.py:484](../../../../xfuser/model_executor/pipelines/pipeline_ideogram4.py#L484-L484)).
-         Thus the swap of the harness must come after the init. A swap by xDiT after the swap of the harness removes
-         the marker.
-      4. If one pipeline calls another pipeline, the marker needs a stack and a rule that tells which pipeline call
-         owns a component call. It is not known whether an xDiT pipeline calls another pipeline.
-      5. Direct calls by the runner (item 1, cause 3) still run outside all pipeline calls. The marker does not
-         change this.
-   3. **What the implementation needs.**
-      1. Code: about 5 lines for the subclass, 1 line for the swap, and about 10 lines for a tracker of the
-         pipeline calls that run.
-      2. Changes to the rules of [../component_paths.md](../component_paths.md):
-         1. The counter of the first element counts the real calls of its pipeline, for example `pipe:1` for
-            stage 2 of the distilled LTX-2.5 runner.
-         2. A call outside the call of its first element does not count for that path. In version 1, the rule of
-            section 5.4, item 3 raises an exception for such a call, and the instance ends.
-         3. The check of overlapping entries ([../component_paths.md](../component_paths.md), section 3) treats
-            entries under different first elements as disjoint, because their cases then select different calls.
-         4. Section 4.3, item 4 ("The first element is in a call during the whole runner run") no longer applies.
-         5. A decision for direct calls by the runner: they cannot be listed, or a new first element for the runner
-            itself is added.
-      3. Tests of the harness with a fake runner that has two pipelines with a shared module, one pipeline that the
-         runner calls two times, and a direct call by the runner.
+   The identifiers stay unique, and B makes the same calls with the same identifiers. But an identifier can mislead,
+   and the user must know which code calls a listed object.
+2. **Related problem: the state of a shared element.** The LTX-2.3 runner disables the LoRA adapters of the shared
+   transformer for stage 1
+   ([ltx.py:169](../../../../xfuser/model_executor/models/runner_models/ltx.py#L169-L169)) and enables them for
+   stage 2 ([ltx.py:196](../../../../xfuser/model_executor/models/runner_models/ltx.py#L196-L196)). The replays run
+   with the state that the run left, so a replay of a stage-1 call of the transformer probably fails the fidelity check
+   (IA40). This is not verified by a run.
+3. **Solution: counters for each first element.**
+   1. An element gets one counter for each first element of the listed paths that reach it. A call counts for a path
+      only while a call of the first element of that path runs. Version 1 already intercepts the calls of the first
+      elements (CP85), so these calls can mark the pipeline call that runs.
+   2. Shared elements then need no path error, because each path counts only the calls that its first element makes.
+   3. Open points:
+      1. Nested calls of first elements, for example a pipeline that calls another pipeline, need a rule that tells
+         which first element owns a call. It is not known whether an xDiT pipeline calls another pipeline.
+      2. Direct calls by the runner: either they cannot be listed, or the runner model object becomes a first element.
+      3. A first element that is not callable (CP40 does not require a pipeline).
+   4. Requirements that change: CP70, CP80 (the counters and item 5), CP100, CP110 and CP120.
+   5. Tests of the harness with a fake runner that has two pipelines with a shared module, one pipeline that the runner
+      calls two times, and a direct call by the runner.
+4. **Rejected alternatives.**
+   1. A proxy in each attribute of the runner model object that holds a pipeline. Calls through other references to
+      the pipeline do not go through the proxy, for example
+      `self._legacy_pipe = self.pipe if isinstance(self.pipe, xFuserPipelineBaseWrapper) else None`
+      ([base_model.py:540](../../../../xfuser/model_executor/models/runner_models/base_model.py#L540-L540)).
+   2. A counter keyed by the owner object and the attribute name for an object of the object rule (CP15). Both
+      counters would count the same calls, because the interception sits on the object (CP85 items 1 and 2). The
+      identity of an element must be its interception point (CP85 item 4).
+   3. Stack inspection in each hook. It depends on CPython frames, and it costs time in each hook call.
+   4. An xDiT refactor in which one method of the runner makes every pipeline call. It needs a change in every runner
+      model file and a rule for future runners, and the interception of the first elements (CP85) gives the same
+      information.
 
 ### 2.16 Full cleanup on request
 
@@ -323,3 +303,31 @@ shape only through a new whole-model shape ([multiple_input_sets.md](multiple_in
 2. **Solution.** Configurations are often alike. In many cases, they can probably share at least the same instance
    B. This can make the runs significantly faster. An automatic grouping algorithm that does not depend on the
    model can be difficult.
+
+### 2.23 Detection of lost interceptions
+
+1. **Limitation.** Code can remove or replace an interception (CP85 of [../requirements.md](../requirements.md))
+   during the run, for example with an assignment to the attribute that holds a component, or to `__class__`. The
+   later calls of the element are then missing without a message. The case gets NOT_REACHED, or misses some calls.
+2. **Solution.** A check at the end of phase=run, before the replays, in A and in B:
+   1. Resolve each path again, and compare each object with the intercepted object (`is`).
+   2. Check that each interception is still installed:
+      1. class swap: the harness subclass is in `type(obj).__mro__`;
+      2. attribute wrapper: `vars(owner).get(name) is wrapper`;
+      3. module hooks: the hook identifiers are still in `module._forward_pre_hooks` and `module._forward_hooks`.
+         These are private attributes of torch.
+   3. A status or a warning for a lost interception is not defined yet.
+3. **Limits.** The check shows that a loss happened, but not when, and not how many calls are missing. A loss
+   followed by a restore is not visible.
+4. **Learnings.**
+   1. A call through a reference that code saved before the interception is not a call under the attribute rule
+      (CP15), so it is not a loss. Example: `original_decode = vae.decode`
+      ([vae_manager.py:171](../../../../xfuser/model_executor/models/runner_models/vae_manager.py#L171-L171)).
+   2. Code that wraps an attribute again after the interception keeps the harness wrapper in its chain, so the calls
+      still count. Example: the pattern of
+      [vae_manager.py:171-184](../../../../xfuser/model_executor/models/runner_models/vae_manager.py#L171-L184). A
+      replay must then call the value that the harness wrapper wraps (CP85 item 5).
+   3. An invocation `obj(...)` cannot pass around the module hooks or the class swap, except an explicit
+      `OriginalClass.__call__(obj, ...)`. A search of `runner_models/` for `.__call__(` found none.
+5. **Rejected alternative.** Detection at the moment of the change. It needs more class swaps, for example of the
+   owner objects, to see the assignments to their attributes.

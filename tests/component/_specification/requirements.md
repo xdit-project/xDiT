@@ -102,10 +102,8 @@ def to_json_safe(x):
         return "NaN" if math.isnan(x) else ("Infinity" if x > 0 else "-Infinity")
     if isinstance(x, dict):
         return {k: to_json_safe(v) for k, v in x.items()}
-    if isinstance(x, list):
-        return [to_json_safe(v) for v in x]
-    if isinstance(x, tuple):
-        return (to_json_safe(v) for v in x)
+    if isinstance(x, (list, tuple)):
+        return [to_json_safe(v) for v in x]  # JSON encodes tuples as lists. version 1 doesn't distinguish them
     return x
 
 line = json.dumps(to_json_safe(record), allow_nan=False)  # allow_nan=False is a guard
@@ -547,18 +545,25 @@ Neither part contains `/`, so the ID gives back the configuration name and the c
 
 **PM10.** The configuration fixture, the case fixture (TD40) and the test function implement different parts of the mapping from statuses to pytest outcomes. The rules apply in this order, and the first rule that applies gives the outcome of the case: (1) the launcher exited with a nonzero code (TD140): error; (2) PM30: skip; (3) PM20: error; (4) PM40: passed; (5) PM50: failed. IA60 and IB10 item 6 name conditions under which a case cannot pass. They do not change this order.
 
-**PM20.** **Errors.** In pytest, only setup/teardown or fixture code could emit errors. We generally turn into an error any situation where a test case doesn't have dumped data to work with: the case fixture inspects all rank log files and if it finds that no single pair of ranks of A and B reached DUMPED status for the case, it marks the case as "error". If some rank pairs reached DUMPED_A and REPLAYED_B, but others don't, the test function runs on the obtained data, but eventually necessary fails later.
+**PM20.** **Errors.** In pytest, only setup/teardown or fixture code could emit errors. We generally turn into an error any situation where a test case doesn't have dumped data to work with: the case fixture inspects all rank log files and if it finds that no single corresponding pair of ranks reached DUMPED_A and REPLAYED_B status for the case, it marks the case as "error". If some rank pairs reached DUMPED_A and REPLAYED_B, but others don't, the test function runs on the obtained data, but eventually necessary fails later.
 The configuration-(instance-)level errors are reported as case-level error.
 
 **PM30.** **Skips.** Skips in pytest can be generated from both fixtures and test functions.
 1. In a fresh run mode, a whole configuration (all cases of the configuration) can be "skipped" only if the configuration is explicitly not supported on the current hardware (not the case for harness version 1).
 2. In a rerun mode a test case is "skipped" by the case fixture when all ranks of the case have `case=<case_id> pass=true` record. If only some ranks have the record, but others don't, the test function runs on the available data, but eventually necessary fails later.
 
-**PM40.** **Passed.** Only a successfully ran test case function sets "passed" outcome. A test case is "passed" if and only if these conditions holds simultaneously:
-   1. every call on all ranks of A and B reached the following last status:
-      - instance A, which only does a fidelity check: the last call status is FIDELITY_PASSED, or FIDELITY_FAILED when the fidelity check override flag of A is set;
-      - instance B, which does a fidelity check and replay of A inputs: the call has FIDELITY_PASSED, or FIDELITY_FAILED when the fidelity check override flag that applies to B (IA50) is set, and the last call status is REPLAYED.
-   2. for all calls observed for the case/component, all outputs obtained on all ranks of A are within specified tolerances from outputs obtained from corresponding ranks of B.
+**PM40.** **Passed.** Only the test function of a case sets the "passed" outcome. A case that reaches its test function (PM10) is "passed" if and only if all conditions below hold. Otherwise PM50 applies.
+
+   1. **Records.** In each rank log of A and B, the records of the case and of its calls form only sequences that HLS17 permits.
+   2. **No case-level status.** No rank log of A or B has a case-level status record of the case (HLS17, rows 18-22).
+   3. **No partial pass record.** No rank log of A or B has a case=<case_id> pass=true record (PI30). If all rank logs have it, PM30 skips the case, and the test function does not run.
+   4. **Calls.** Each call of the case that has a record in at least one rank log of A or B has these statuses on every rank of A and on every rank of B:
+      1. in A, the last status of the call is FIDELITY_PASSED, or FIDELITY_FAILED when the fidelity check override flag of A is set (IA50, IA60);
+      2. in B, the call has FIDELITY_PASSED, or FIDELITY_FAILED when the fidelity check override flag that applies to B is set (IA50), and the last status of the call is REPLAYED.
+   
+   A call without records on a rank does not meet this condition. So a call that only A has, that only B has (IB10 item 6), or that only some ranks have, fails the case.
+   5. **Outputs.** For each call and each rank, the outputs that A captured and the outputs of the replay in B have exactly the configured names (TM20) and the same structure, and contain no NaN and no Inf (TM35).
+   6. **Values.** For each call, each rank and each output, the output of A is within the tolerances of the output of the corresponding rank of B, and a value that is not a tensor is equal to its counterpart (TM10).
 
 **PM50.** **Failed.** Every other status combination for a test case, whenever possible still runs tolerances checks, but even if the checks passes, necessary leads to a "failed" test outcome. Failure message MUST list all independent reasons that led to the failure.
 

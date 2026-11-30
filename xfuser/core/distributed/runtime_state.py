@@ -177,6 +177,9 @@ class RuntimeState(metaclass=ABCMeta):
             )
 
     def destroy_distributed_env(self):
+        from xfuser.core.distributed import flydsl_ulysses
+
+        flydsl_ulysses.shutdown()
         shutdown_attention_a2a()
         if model_parallel_is_initialized():
             destroy_model_parallel()

@@ -117,6 +117,8 @@ def _worker(rank, world_size, init_method):
                 assert error(loud_packed[1:], reference[1]) < tolerance, (where, prompt_effect)
                 unpacked = _call(model, hidden_states.repeat(2, 1, 1), loud, img_shapes)
                 assert error(unpacked[1:], reference[1]) > 0.25 * prompt_effect, (where, prompt_effect)
+                # Without packing the batch is folded into the heads; the unpadded row stays its own.
+                assert error(unpacked[:1], reference[0]) < tolerance, (where, prompt_effect)
     finally:
         for module, get_runtime_state in originals.items():
             module.get_runtime_state = get_runtime_state

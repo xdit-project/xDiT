@@ -133,7 +133,7 @@ def _token_major(monkeypatch, world):
     seen = {}
 
     def usp_bshd(query, key, value, attention_kwargs=None, batch=1, heads=None):
-        seen.update(query=query, kwargs=attention_kwargs, heads=heads)
+        seen.update(query=query, kwargs=attention_kwargs, batch=batch, heads=heads)
         return from_send_layout(query, batch, heads)
 
     def usp(query, key, value, **kwargs):
@@ -156,6 +156,7 @@ def test_a_plain_exchange_sends_the_padded_streams_token_major(monkeypatch):
 
     # 8 local tokens, 2 heads of 4 over 2 ranks: one head per destination rank.
     assert seen["query"].shape == (2, 8, 1, 4)
+    assert seen["batch"] == 1
     assert seen["heads"] == 2
     assert seen["kwargs"] is processor.attention_kwargs
     assert "usp" not in seen
@@ -163,9 +164,24 @@ def test_a_plain_exchange_sends_the_padded_streams_token_major(monkeypatch):
     torch.testing.assert_close(text, input_text)
 
 
-def test_batched_prompts_keep_the_head_major_exchange(monkeypatch):
+def test_a_plain_exchange_folds_an_unpacked_batch_into_the_heads(monkeypatch):
     seen = _token_major(monkeypatch, world=2)
-    processor = qwen.xFuserQwenDoubleStreamAttnProcessor({})
+    processor = qwen.xFuserQwenDoubleStreamAttnProcessor({"indices_k": None})
+    input_image = torch.randn(2, 4, 8)
+    input_text = torch.randn(2, 4, 8)
+    image, text = processor(_identity_attn(), hidden_states=input_image, encoder_hidden_states=input_text)
+
+    # 8 local tokens, 2 batch entries times one head per destination rank.
+    assert seen["query"].shape == (2, 8, 2, 4)
+    assert seen["batch"] == 2
+    assert "usp" not in seen
+    torch.testing.assert_close(image, input_image)
+    torch.testing.assert_close(text, input_text)
+
+
+def test_per_row_key_packing_keeps_the_head_major_exchange(monkeypatch):
+    seen = _token_major(monkeypatch, world=2)
+    processor = qwen.xFuserQwenDoubleStreamAttnProcessor({"indices_k": torch.arange(16)})
     input_image = torch.randn(2, 4, 8)
     input_text = torch.randn(2, 4, 8)
     image, text = processor(_identity_attn(), hidden_states=input_image, encoder_hidden_states=input_text)

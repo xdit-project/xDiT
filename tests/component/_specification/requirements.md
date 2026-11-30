@@ -88,11 +88,11 @@ reference data (B).
 
 **HL140.** The harness itself must have a test set, ensuring the harness adheres to the requirements. Most important tests are (not exhaustive list):
 - random rank fails fidelity check, or crashes, or hangs - the tests must ensure the harness causes correct pytest outcomes in any of these events, for all cases of the configuration.
-- all possible values for logged statuses in rank log files correctly reflected by pytest outcomes
+- whichever permutation of logged statues for cases and calls could appear in rank log files, they are correctly reflected by pytest outcomes
 
 **HL150.** Comparison of floating-point values should be guarded against `NaN`s that could make them produce wrong results. Separate checks for `NaN`s are needed where it matters; generally, there should be no `NaN`s anywhere.
 
-**HL160.** Whenever the document talks about serializing data into JSON, the JSON strict mode should be used with `NaN`s and infinities turned into predefined strings with the following or similar recursive pre-pass (and when the serialized data is read, these strings should be converted back to respective floating point values by similar code):
+**HL160.** Whenever the document talks about serializing data into JSON, the JSON strict mode should be used with `NaN`s and infinities turned into predefined strings with the following or similar recursive pre-pass (and when the serialized data is read, these strings should be converted back to respective floating point values by similar code; this assumes the strings have no separate use than to represent floating point values, so the conversion is necessary):
 
 ```py
 import json, math
@@ -102,8 +102,10 @@ def to_json_safe(x):
         return "NaN" if math.isnan(x) else ("Infinity" if x > 0 else "-Infinity")
     if isinstance(x, dict):
         return {k: to_json_safe(v) for k, v in x.items()}
-    if isinstance(x, (list, tuple)):
+    if isinstance(x, list):
         return [to_json_safe(v) for v in x]
+    if isinstance(x, tuple):
+        return (to_json_safe(v) for v in x)
     return x
 
 line = json.dumps(to_json_safe(record), allow_nan=False)  # allow_nan=False is a guard
@@ -241,7 +243,7 @@ Each entry (a component path) of the list of components defines a separate test 
 1. maximum absolute deviation (requires absolute tolerance value, default is `1e-10`) and
 2. the relative L2 deviation (requires relative tolerance value, default is `1e-10`), relative to B. Zero in the denominator gives metric value of zero if the nominator is also zero, otherwise Inf.
 
-For tensors, the cosine similarity is also computed but reported without an assertion.
+For tensors, the cosine similarity is also computed but reported without an assertion. Int, bool, string or None values compared exactly.
 
 **TM20.** Each output of each component path must be named in the configuration, and may have
 a tolerance override. An output of a component that doesn't have a set name is an error, so
@@ -342,7 +344,7 @@ are callable and what their path descendants are.
 when its counter is 3 and the counter of `b` is 2. During the run of pipelines in A or B, the harness
 writes the inputs of each selected call, random-number states and the outputs after the call returns
 to data files (it doesn't store them in memory). These data files are read later for call replays and
-checks. Only the corresponding test case function or fixture can delete these data files; also - configuration fixture preparing for a fresh run.
+checks.
 
 **CP100.** A call identifier `<call_id>` is a component path in which each tracked callable element carries its counter value at the time of the call, for example `pipe:1.transformer:3.blocks[0]:1`. The first path element, such as `pipe`, `second_pipe` or `refiner_pipe`, is tracked like every other callable element. This identifier is unique within a run (CP80 item 5), reads with the CP30 rules, and is the same in A and B when their call order is the same. An element that is callable but not called carries 0. For example, if the run never calls `vae`, the first `decode` call has the identifier `pipe:1.vae:0.decode:1`.
 
@@ -507,6 +509,8 @@ After a failure status, the rank applies RL65 item 2. It still executes the stre
 
 **RL120.** If a call on a rank of B reaches status=DUMPED, after it reaches any settled status, the rank automatically deletes data files produced by the DUMPED status.
 
+**RL130.** When a rank did all work needed, it writes `finished=true` log record which serves as a marker of a correct ending of the rank. Absence of that marker tells the launcher that the rank ended prematurely (so the rank needs either CRASHED or HANGED, depending on what happened in relations to the timeouts)
+
 ### pytest integration
 
 **PI10.** Due to a cost of running instance A and instance B, there are 2 modes of running the test suite:
@@ -541,11 +545,10 @@ Neither part contains `/`, so the ID gives back the configuration name and the c
 
 #### Mapping statuses to pytest outcomes
 
-**PM10.** The configuration fixture, the case fixture (TD40) and the test function implement different parts of the mapping from statuses to pytest outcomes. The rules apply in this order, and the first rule that applies gives the outcome of the case: (1) the launcher exited with a nonzero code (TD140): error; (2) PM20 item 1: error; (3) PM30: skip; (4) PM20 item 2: error; (5) PM40: passed; (6) PM50: failed. IA60 and IB10 item 6 name conditions under which a case cannot pass. They do not change this order.
+**PM10.** The configuration fixture, the case fixture (TD40) and the test function implement different parts of the mapping from statuses to pytest outcomes. The rules apply in this order, and the first rule that applies gives the outcome of the case: (1) the launcher exited with a nonzero code (TD140): error; (2) PM30: skip; (3) PM20: error; (4) PM40: passed; (5) PM50: failed. IA60 and IB10 item 6 name conditions under which a case cannot pass. They do not change this order.
 
-**PM20.** **Errors.** In pytest, only setup/teardown or fixture code could emit errors. We generally turn into an error any situation where a test case doesn't have dumped data to work with:
-1. the configuration fixture inspects all rank log files and if not a single case of any single rank reached DUMPED status, it raises an exception, so pytest reports all test cases of the configuration class as "error".
-2. the case fixture inspects all rank log files and if it finds that no single pair of ranks of A and B reached DUMPED status for the case, it marks the case as "error". If some rank pairs reached DUMPED_A and REPLAYED_B, but others don't, the test function runs on the obtained data, but eventually necessary fails later.
+**PM20.** **Errors.** In pytest, only setup/teardown or fixture code could emit errors. We generally turn into an error any situation where a test case doesn't have dumped data to work with: the case fixture inspects all rank log files and if it finds that no single pair of ranks of A and B reached DUMPED status for the case, it marks the case as "error". If some rank pairs reached DUMPED_A and REPLAYED_B, but others don't, the test function runs on the obtained data, but eventually necessary fails later.
+The configuration-(instance-)level errors are reported as case-level error.
 
 **PM30.** **Skips.** Skips in pytest can be generated from both fixtures and test functions.
 1. In a fresh run mode, a whole configuration (all cases of the configuration) can be "skipped" only if the configuration is explicitly not supported on the current hardware (not the case for harness version 1).
@@ -572,7 +575,7 @@ Neither part contains `/`, so the ID gives back the configuration name and the c
 
 **FD20.** `--xdit_data_dir` and `--xdit_metrics_dir` each contain one subdirectory per configuration (TD10), named exactly as the configuration (TD60, TD80). The subdirectory in `--xdit_data_dir` contains the data files (TD75) and the rank log files (RL10) of the configuration. The subdirectory in `--xdit_metrics_dir` contains the metrics files (TM60, PI20.2.2) of the configuration's cases.
 
-**FD30.** **Data files.** Tensors go into safetensors files. Structure and plain values go into JSON. Non-serializable types or data types that don't fit into the above give UNSUPPORTED for the affected call (RL60).
+**FD30.** **Data files.** Tensors go into safetensors files. Tensor memory format and layout, also inputs structure and plain values go into JSON, so the data save routine is reversible, and a paired load routine restores all the data from a file (or files if needed) in the same form as it originally existed (including non-standard strides and other layout). Non-serializable types or data types that don't fit into the above give UNSUPPORTED for the affected call (RL60).
 
 **FD40.** **Identifiers in file names.** A case identifier (CP20) or a call identifier (CP100) goes into a basename in encoded form. The encoding uses the identifier string only (it does not parse CP30), so it works for every `[key]` of an `nn.ModuleDict`:
 1. `[a-zA-Z0-9_.-]` symbols stay unchanged, except a `.` or `-` at the first position;

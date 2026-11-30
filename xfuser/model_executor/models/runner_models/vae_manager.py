@@ -87,12 +87,20 @@ def fold_single_frame_causal_convs(model: torch.nn.Module, conv_types: Tuple[typ
     return folded
 
 
-# On these GPUs torch's attention kernel serves one head of 384 dimensions at a third of the
-# throughput it reaches at 512 (measured on MI350X and MI355X: 64 ms against 22 ms for the 65,536
-# tokens of a 2048x2048 image).
-_ARCHS_PADDING_ATTENTION_HEADS = ("gfx950",)
+# On these GPUs torch's attention kernel serves one head of 384 dimensions 2.5 to 4 times slower
+# than one of 512 (65,536 tokens, the 2048x2048 Qwen-Image decode: MI350X 69 ms against 24 ms,
+# MI325X 103 ms against 41 ms).
+_ARCHS_PADDING_ATTENTION_HEADS = ("gfx942", "gfx950")
 _SLOW_HEAD_DIM = 384
 _PADDED_HEAD_DIM = 512
+
+
+def single_head_attention_blocks() -> Tuple[type, ...]:
+    """diffusers' VAE attention blocks with the layout `_padded_head_forward` reproduces."""
+    from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageAttentionBlock
+    from diffusers.models.autoencoders.autoencoder_kl_wan import WanAttentionBlock
+
+    return (QwenImageAttentionBlock, WanAttentionBlock)
 
 
 def _padded_head_forward(block, x):
@@ -117,7 +125,7 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
 
     `block_types` are the VAE's attention block classes: one head of `dim` channels computed by
     `norm`, `to_qkv` and `proj` over [batch, channels, frames, height, width], as in diffusers'
-    Qwen-Image VAE. Returns the number of attention blocks changed.
+    Qwen-Image and Wan VAEs. Returns the number of attention blocks changed.
     """
     padded = 0
     for module in model.modules():
@@ -149,7 +157,8 @@ class VAEManager:
         return vaes
 
     def enable_options(self, vaes) -> None:
-        """Apply slicing, tiling, exact plans, and decode wrappers."""
+        """Apply slicing, tiling, exact plans, decode wrappers and padded attention heads."""
+        self.pad_attention_heads(vaes)
         tiling_flag = self._tiling_flag()
         for vae in vaes:
             if self.config.enable_slicing:
@@ -184,16 +193,15 @@ class VAEManager:
             if folded:
                 log(f"{type(vae).__name__}: {folded} causal 3D decoder convolutions run as 2D on single frames.")
 
-    def pad_attention_heads(self, vaes, block_types: Tuple[type, ...]) -> None:
+    def pad_attention_heads(self, vaes) -> None:
         """Zero-pad the VAEs' attention heads where that is the faster kernel (`pad_attention_heads`).
 
-        Not where the parallel VAE owns the decoder (`_decodes_with_its_own_layers`).
+        Also under the parallel VAE: its adapter gathers the whole sequence and calls the block.
         """
         if device_arch().split(":")[0] not in _ARCHS_PADDING_ATTENTION_HEADS:
             return
+        block_types = single_head_attention_blocks()
         for vae in vaes:
-            if not self._decodes_with_its_own_layers(vae):
-                continue
             padded = pad_attention_heads(vae, block_types)
             if padded:
                 log(f"{type(vae).__name__}: {padded} attention heads zero-padded to {_PADDED_HEAD_DIM} dimensions.")

@@ -59,6 +59,7 @@ from .parallel_state import (
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_tensor_model_parallel_world_size,
+    get_ulysses_parallel_group,
     get_ulysses_parallel_world_size,
     init_distributed_environment,
     initialize_model_parallel,
@@ -160,6 +161,10 @@ class RuntimeState(metaclass=ABCMeta):
             from xfuser.model_executor.layers.monokernel import require_pre_attention_monokernel
 
             require_pre_attention_monokernel()
+        if self.runtime_config.ulysses_a2a.mode == "flydsl":
+            from xfuser.core.distributed import flydsl_ulysses
+
+            flydsl_ulysses.preflight(get_ulysses_parallel_group())
         cross_attention_backend = self._select_cross_attention_backend(config)
         self.set_cross_attention_backend(cross_attention_backend)
         self.fp8_comms = Fp8CommsState.from_config(config)

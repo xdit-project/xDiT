@@ -1,5 +1,6 @@
 """Which USP calls the FlyDSL Ulysses all-to-all takes, and how --ulysses_a2a flydsl is validated."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -133,3 +134,71 @@ def test_each_fallback_reason_is_warned_once(monkeypatch):
     for reason in ("ring attention", "ring attention", "joint tensors"):
         flydsl_ulysses.warn_fallback(reason)
     assert len(warnings) == 2 and "(ring attention)" in warnings[0]
+
+
+def test_preflight_rejects_a_build_without_rocm(monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", None)
+    with pytest.raises(RuntimeError, match="needs ROCm"):
+        flydsl_ulysses.preflight(None)
+
+
+def _gathered_preflight(monkeypatch, ranks):
+    """Run preflight as rank 0 of a world whose ranks report ``(error, host, ulysses_ranks)``."""
+    monkeypatch.setattr(torch.version, "hip", "7.0")
+    module = SimpleNamespace(AttentionA2AIntraNodeOp=object)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.attention_a2a_intranode", module)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda device: SimpleNamespace(gcnArchName="gfx950:sramecc+:xnack-")
+    )
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    dist = flydsl_ulysses.dist
+    monkeypatch.setattr(dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(dist, "get_world_size", lambda: len(ranks))
+    monkeypatch.setattr(dist, "get_process_group_ranks", lambda group: list(ranks[0][2]))
+    def gather(out, local):
+        assert local[0] is None, local
+        out[:] = ranks
+
+    monkeypatch.setattr(dist, "all_gather_object", gather)
+    flydsl_ulysses.preflight(object())
+
+
+def test_preflight_passes_ulysses_groups_on_one_host_each(monkeypatch):
+    ranks = [(None, "a", (0, 1)), (None, "a", (0, 1)), (None, "b", (2, 3)), (None, "b", (2, 3))]
+    _gathered_preflight(monkeypatch, ranks)
+
+
+@pytest.mark.parametrize(
+    ("ranks", "match"),
+    [
+        ([(None, "a", (0, 1)), (None, "b", (0, 1))], "span several hosts"),
+        ([(None, "a", (0, 1)), ("ImportError: no aiter", "a", (0, 1))], "rank 1: ImportError"),
+    ],
+)
+def test_preflight_fails_on_every_rank_when_any_rank_cannot_run(monkeypatch, ranks, match):
+    with pytest.raises(RuntimeError, match=match):
+        _gathered_preflight(monkeypatch, ranks)
+
+
+def test_shapes_past_the_op_cap_use_the_default_all_to_all(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(flydsl_ulysses, "_OPS", {i: object() for i in range(flydsl_ulysses._MAX_OPS)})
+    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", warnings.append)
+    monkeypatch.setattr(flydsl_ulysses.dist, "get_process_group_ranks", lambda group: [0, 1])
+    assert flydsl_ulysses._op(object(), (1, 8, 4, 128), torch.device("cpu")) is None
+    assert len(warnings) == 1
+
+
+@pytest.mark.parametrize(("mode", "plain"), [("default", True), ("flydsl", False)])
+def test_packed_ulysses_callers_defer_to_usp_under_flydsl(monkeypatch, mode, plain):
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+    from xfuser.core.distributed import runtime_state
+    from xfuser.model_executor.layers import usp
+
+    runtime = SimpleNamespace(runtime_config=SimpleNamespace(ulysses_a2a=UlyssesA2AConfig(mode)), fp8_comms=None)
+    monkeypatch.setattr(runtime_state, "_RUNTIME", runtime)
+    monkeypatch.setattr(usp, "get_runtime_state", lambda: runtime)
+    monkeypatch.setattr(usp, "get_ulysses_parallel_world_size", lambda: 2)
+    monkeypatch.setattr(usp, "get_ring_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(usp, "_compile_capture_bypasses_attention", lambda: False)
+    assert usp._plain_ulysses_exchange() is plain

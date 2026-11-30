@@ -154,6 +154,8 @@ if _HAS_FLYDSL:
         HAS_WQ: bool,
         HAS_WK: bool,
         ROUND_AFTER_NORM: bool,
+        SEND_WORLD: int = 1,
+        SEND_HEADS: int = 0,
     ):
         """Build + cache the @flyc.jit launcher for one config.
 
@@ -175,7 +177,10 @@ if _HAS_FLYDSL:
             FREQ_CHUNKS.append((_off, _n))
             _off += _n
 
-        _kname = f"zimage_fused_qk_norm_rope_H{H}_D{D}_v{VEC}_p{PAIRS_PER_BLOCK}_flydsl"
+        _kname = (
+            f"zimage_fused_qk_norm_rope_H{H}_D{D}_v{VEC}_p{PAIRS_PER_BLOCK}"
+            f"{f'_w{SEND_WORLD}x{SEND_HEADS}' if SEND_WORLD > 1 else ''}_flydsl"
+        )
 
         @flyc.kernel(name=_kname)
         def kernel(
@@ -190,6 +195,8 @@ if _HAS_FLYDSL:
             k_out_off: Int32,  # = T*H*D, row offset of k's output block
             q_rs: Int32,  # q_in row stride in elements (H*D if contiguous)
             k_rs: Int32,  # k_in row stride in elements
+            seq_len: Int32,  # tokens per batch entry (SEND_WORLD > 1 only)
+            n_batch: Int32,  # batch entries (SEND_WORLD > 1 only)
         ):
             fm_fast = FastMathFlags.fast
 
@@ -216,7 +223,13 @@ if _HAS_FLYDSL:
             k_off = gtok * fx.Int32(k_rs) + hoff
             # The freshly-allocated output is always contiguous, so its row
             # stride is HD regardless of the (possibly strided) inputs.
-            oq_off = gtok * HD + hoff
+            if const_expr(SEND_WORLD > 1):
+                # Ulysses send buffer [P, S, B * H'/P, D]: the head's owner first, then token, batch, head.
+                sl = fx.Int32(seq_len)
+                send_row = ((head // SEND_HEADS) * sl + gtok % sl) * fx.Int32(n_batch) + gtok // sl
+                oq_off = (send_row * SEND_HEADS + head % SEND_HEADS) * D + lane
+            else:
+                oq_off = gtok * HD + hoff
             ok_off = fx.Int32(k_out_off) + oq_off
 
             # fc_rows is B*S (Z-Image builds a per-batch table) or S (shared
@@ -313,10 +326,12 @@ if _HAS_FLYDSL:
             k_out_off: fx.Int32,
             q_rs: fx.Int32,
             k_rs: fx.Int32,
+            seq_len: fx.Int32,
+            n_batch: fx.Int32,
             n_blocks: fx.Int32,
             stream: fx.Stream = fx.Stream(None),
         ):
-            k = kernel(q_in, k_in, out, wq, wk, fc, fc_rows, pair_base, k_out_off, q_rs, k_rs)
+            k = kernel(q_in, k_in, out, wq, wk, fc, fc_rows, pair_base, k_out_off, q_rs, k_rs, seq_len, n_batch)
             # ``n_blocks`` is a runtime Int32.  Pass it to the grid raw and let
             # ``KernelLauncher.launch`` cast each dim to index (via
             # ``_to_index_value``) inside its own MLIR location/context.  Doing
@@ -347,6 +362,8 @@ if _HAS_FLYDSL:
         norm_q: bool,
         norm_k: bool,
         round_after_norm: bool,
+        send_world: int,
+        seq_len: int,
     ) -> torch.Tensor:
         """Opaque launch boundary for torch.compile.
 
@@ -382,6 +399,7 @@ if _HAS_FLYDSL:
         while ppb > 1 and n_pairs % ppb:
             ppb //= 2
         bt = ppb * lph
+        send_heads = -(-heads // send_world) if send_world > 1 else 0
 
         launcher = _build_kernel(
             H=heads,
@@ -396,13 +414,22 @@ if _HAS_FLYDSL:
             HAS_WQ=has_wq,
             HAS_WK=has_wk,
             ROUND_AFTER_NORM=round_after_norm,
+            SEND_WORLD=send_world,
+            SEND_HEADS=send_heads,
         )
 
         # One allocation for both outputs as a single [2, T, H, D] tensor -- the
         # halves are contiguous [T, H, D] views the caller splits AFTER the op
         # (custom_op forbids two returns aliasing one storage).
-        out = torch.empty((2, t_tok, heads, d), dtype=q.dtype, device=q.device)
-        flat = out.view(2 * t_tok, hd)
+        if send_world > 1:
+            # [2, P, S, B * H'/P, D]; heads past H exist only to fill the last owner's chunk and stay zero.
+            shape = (2, send_world, seq_len, (t_tok // seq_len) * send_heads, d)
+            padded = send_world * send_heads != heads
+            out = torch.zeros(shape, dtype=q.dtype, device=q.device) if padded else q.new_empty(shape)
+        else:
+            out = torch.empty((2, t_tok, heads, d), dtype=q.dtype, device=q.device)
+        flat = out.view(-1, d)
+        k_out_off = out[0].numel()
 
         # The kernel always binds wq/wk; pass a 1-elem dummy when unused (the
         # const_expr HAS_W gate DCEs the load, but the binding needs a real
@@ -434,9 +461,11 @@ if _HAS_FLYDSL:
                 fc,
                 fc.shape[0],
                 start_blk * ppb,
-                t_tok * hd,
+                k_out_off,
                 q.stride(0),
                 k.stride(0),
+                max(seq_len, 1),
+                t_tok // max(seq_len, 1),
                 n,
                 stream,
             )
@@ -444,8 +473,13 @@ if _HAS_FLYDSL:
         return out
 
     @_zimage_flydsl_qk_norm_rope_launch.register_fake
-    def _zimage_flydsl_qk_norm_rope_launch_fake(q, k, wq, wk, fc, heads, eps, norm_q, norm_k, round_after_norm):
+    def _zimage_flydsl_qk_norm_rope_launch_fake(
+        q, k, wq, wk, fc, heads, eps, norm_q, norm_k, round_after_norm, send_world, seq_len
+    ):
         t_tok, hd = q.shape
+        if send_world > 1:
+            send_heads = -(-heads // send_world)
+            return q.new_empty((2, send_world, seq_len, (t_tok // seq_len) * send_heads, hd // heads))
         return q.new_empty((2, t_tok, heads, hd // heads))
 
 
@@ -505,12 +539,28 @@ def _as_rows(t: torch.Tensor, b: int, s: int, h: int, d: int) -> Optional[torch.
     return t.reshape(b * s, h * d)
 
 
+def to_send_layout(x: torch.Tensor, world: int) -> torch.Tensor:
+    """``[B, S, H, D]`` -> ``[P, S, B * H'/P, D]``, the Ulysses send buffer ``USP_bshd`` takes.
+
+    ``H'`` is ``H`` rounded up to a multiple of ``P`` with zero heads. Chunk ``p`` holds the tokens for the heads
+    rank ``p`` owns, token-major, with the batch folded into the head axis.
+    """
+    batch, seq_len, heads, head_dim = x.shape
+    local_heads = -(-heads // world)
+    pad_heads = world * local_heads - heads
+    if pad_heads:
+        x = torch.cat([x, x.new_zeros(batch, seq_len, pad_heads, head_dim)], dim=2)
+    x = x.reshape(batch, seq_len, world, local_heads, head_dim).permute(2, 1, 0, 3, 4)
+    return x.contiguous().view(world, seq_len, batch * local_heads, head_dim)
+
+
 def flydsl_fused_qk_norm_rope(
     query: torch.Tensor,
     key: torch.Tensor,
     norm_q: Optional[torch.nn.Module],
     norm_k: Optional[torch.nn.Module],
     freqs_cis: Optional[torch.Tensor],
+    send_world: int = 1,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """RMSNorm(q)/RMSNorm(k) followed by complex/interleaved RoPE, fused.
 
@@ -519,10 +569,16 @@ def flydsl_fused_qk_norm_rope(
     complex64 table.  Returns ``(q, k)`` with the same shape and dtype as the
     unfused path, falling back to :func:`_reference` whenever the fast envelope
     is not met.
+
+    ``send_world = P > 1`` returns both as Ulysses send buffers instead, see
+    :func:`to_send_layout`: the kernel writes them there directly.
     """
-    _ref = lambda: _reference(  # noqa: E731 - local fallback shorthand
-        query, key, norm_q, norm_k, freqs_cis
-    )
+
+    def _ref():
+        q, k = _reference(query, key, norm_q, norm_k, freqs_cis)
+        if send_world > 1:
+            return to_send_layout(q.to(query.dtype), send_world), to_send_layout(k.to(query.dtype), send_world)
+        return q, k
 
     if not _HAS_FLYDSL:
         return _ref()
@@ -605,5 +661,9 @@ def flydsl_fused_qk_norm_rope(
         norm_q is not None,
         norm_k is not None,
         bool(round_after_norm),
+        send_world,
+        s,
     )
+    if send_world > 1:
+        return out[0], out[1]
     return out[0].view(b, s, h, d), out[1].view(b, s, h, d)

@@ -19,8 +19,9 @@ from xfuser.model_executor.models.runner_models.vae_manager import (
 )
 
 qwenimage_vae = pytest.importorskip("diffusers.models.autoencoders.autoencoder_kl_qwenimage")
+wan_vae = pytest.importorskip("diffusers.models.autoencoders.autoencoder_kl_wan")
 CONVS = (qwenimage_vae.QwenImageCausalConv3d,)
-BLOCKS = (qwenimage_vae.QwenImageAttentionBlock,)
+BLOCKS = vae_manager.single_head_attention_blocks()
 
 
 def _causal_conv(*args, **kwargs):
@@ -140,55 +141,69 @@ def test_qwen_image_runners_prepare_their_vae_with_the_other_options(runner):
     model._enable_cpu_offload = lambda: None
     model._vae_manager = SimpleNamespace(
         fold_single_frame_convs=lambda vaes, types: events.append(("fold", vaes, types)),
-        pad_attention_heads=lambda vaes, types: events.append(("pad", vaes, types)),
         enable_options=lambda vaes: events.append(("options", vaes)),
     )
 
     model._enable_options()
 
-    assert events == [("fold", ["vae"], CONVS), ("pad", ["vae"], BLOCKS), ("options", ["vae"])]
+    assert events == [("fold", ["vae"], CONVS), ("options", ["vae"])]
 
 
 class AttentionBlocks(nn.Module):
     def __init__(self):
         super().__init__()
         torch.manual_seed(0)
-        self.wide = qwenimage_vae.QwenImageAttentionBlock(384).double()
+        self.qwen = qwenimage_vae.QwenImageAttentionBlock(384).double()
+        self.wan = wan_vae.WanAttentionBlock(384).double()
         self.narrow = qwenimage_vae.QwenImageAttentionBlock(64).double()
 
 
 def test_a_padded_attention_head_attends_as_before():
     blocks = AttentionBlocks()
     reference = copy.deepcopy(blocks)
-    assert pad_attention_heads(blocks, BLOCKS) == 1
+    assert pad_attention_heads(blocks, BLOCKS) == 2
     assert pad_attention_heads(blocks, BLOCKS) == 0
     assert "forward" not in vars(blocks.narrow)
 
     # Two frames: the block attends within each frame.
     x = torch.randn(1, 384, 2, 5, 3, dtype=torch.float64)
-    with torch.no_grad():
-        padded, expected = blocks.wide(x), reference.wide(x)
-    assert padded.shape == expected.shape
-    torch.testing.assert_close(padded, expected, rtol=0, atol=1e-12)
+    for name in ("qwen", "wan"):
+        with torch.no_grad():
+            padded, expected = getattr(blocks, name)(x), getattr(reference, name)(x)
+        assert padded.shape == expected.shape
+        torch.testing.assert_close(padded, expected, rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize(("path", "own_layers"), DECODE_PATHS)
-def test_manager_pads_attention_heads_where_the_vae_decodes_with_its_own_layers(monkeypatch, path, own_layers):
+# The parallel VAE's attention adapter gathers the whole sequence and calls the block itself.
+@pytest.mark.parametrize("path", [path for path, _ in DECODE_PATHS])
+def test_manager_pads_attention_heads_on_every_decode_path(monkeypatch, path):
     monkeypatch.setattr(vae_manager, "device_arch", lambda: "gfx950:sramecc+:xnack-")
     blocks = AttentionBlocks()
     manager = _manager(monkeypatch, *path)
-    manager.pad_attention_heads([blocks], BLOCKS)
-    assert sum("forward" in vars(module) for module in blocks.modules()) == int(own_layers)
+    manager.pad_attention_heads([blocks])
+    assert sum("forward" in vars(module) for module in blocks.modules()) == 2
 
 
-# Measured on gfx950 only.
-@pytest.mark.parametrize("arch", ["gfx942:sramecc+:xnack-", ""])
-def test_manager_pads_attention_heads_on_gfx950_only(monkeypatch, arch):
+@pytest.mark.parametrize(
+    ("arch", "padded"),
+    [("gfx950:sramecc+:xnack-", 2), ("gfx942:sramecc+:xnack-", 2), ("gfx90a:sramecc+:xnack-", 0), ("", 0)],
+)
+def test_manager_pads_attention_heads_on_the_measured_archs_only(monkeypatch, arch, padded):
     monkeypatch.setattr(vae_manager, "device_arch", lambda: arch)
     blocks = AttentionBlocks()
     manager = _manager(monkeypatch, use_parallel_vae=False, enable_tiling=False, tile_parallel=True)
-    manager.pad_attention_heads([blocks], BLOCKS)
-    assert not any("forward" in vars(module) for module in blocks.modules())
+    manager.pad_attention_heads([blocks])
+    assert sum("forward" in vars(module) for module in blocks.modules()) == padded
+
+
+def test_manager_pads_attention_heads_with_the_other_options(monkeypatch):
+    monkeypatch.setattr(vae_manager, "device_arch", lambda: "gfx942:sramecc+:xnack-")
+    blocks = AttentionBlocks()
+    manager = _manager(monkeypatch, use_parallel_vae=False, enable_tiling=False, tile_parallel=True)
+    manager.config.enable_slicing = False
+    monkeypatch.setattr(manager, "_install_vae_decode_guard", lambda vae, shape: None)
+    manager.enable_options([blocks])
+    assert sum("forward" in vars(module) for module in blocks.modules()) == 2
 
 
 def test_qwen_image_21_keeps_its_2d_vae_as_it_is():

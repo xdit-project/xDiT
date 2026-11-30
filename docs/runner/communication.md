@@ -46,6 +46,9 @@ all-to-all, Z-Image and Qwen-Image 1% to 2% faster, and MiniMax-H3 as fast as wi
 On `gfx950` the FLUX.3-klein-base image is not bit-identical to the default
 all-to-all's (42 to 43 dB PSNR at 2048x2048) but repeats from run to run, with either
 option.
+On eight MI325X (`gfx942`), where FLUX.3-klein-base stores its linear weights
+transposed, `--ulysses_sdma_overlap_qkv` took 2048x2048 another 4% below
+`--ulysses_a2a sdma` alone (46 dB PSNR from its image, which repeats from run to run).
 
 ```bash
 xdit --model flux-3-image-klein-base --prompt "A lighthouse on a rocky coast" \

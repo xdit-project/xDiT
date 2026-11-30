@@ -57,6 +57,7 @@ from xfuser.core.distributed import (
 from xfuser.core.distributed.sdma import ulysses
 from xfuser.core.utils.runner_utils import log
 from xfuser.model_executor.layers.plain_linear import plain_linear
+from xfuser.model_executor.layers.transposed_linear import TransposedLinear
 from xfuser.logger import init_logger, warn_once
 
 logger = init_logger(__name__)
@@ -611,20 +612,34 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
 _GROUPED = "_xfuser_sdma_qkv"
 
 
+def _linear_weight(module):
+    """(weight as [out, in], whether it is stored transposed), or None unless `module` is a plain
+    nn.Linear or one whose weight `transpose_plain_linears` stored transposed."""
+    if plain_linear(module):
+        return module.weight, False
+    if type(module) is TransposedLinear:
+        return module.weight.t(), True
+    return None
+
+
 def _qkv_parts(attn):
-    """(weight, bias) of Q, K and V, or None unless they are plain nn.Linear layers of one shape."""
+    """((weight, bias) of Q, K and V, whether their weights are stored transposed), or None unless
+    they are plain (or transposed) nn.Linear layers of one shape and layout."""
     if getattr(attn, "fused_projections", False) and hasattr(attn, "to_qkv"):
-        if not plain_linear(attn.to_qkv):
+        found = _linear_weight(attn.to_qkv)
+        if found is None:
             return None
-        weight, bias = attn.to_qkv.weight, attn.to_qkv.bias
+        (weight, transposed), bias = found, attn.to_qkv.bias
         n = weight.shape[0] // 3
-        return [(weight[i * n : (i + 1) * n], None if bias is None else bias[i * n : (i + 1) * n]) for i in range(3)]
+        parts = [(weight[i * n : (i + 1) * n], None if bias is None else bias[i * n : (i + 1) * n]) for i in range(3)]
+        return parts, transposed
     linears = [getattr(attn, name, None) for name in ("to_q", "to_k", "to_v")]
-    if not all(m is not None and plain_linear(m) for m in linears):
+    found = [None if m is None else _linear_weight(m) for m in linears]
+    if any(f is None for f in found) or len({f[1] for f in found}) != 1:
         return None
-    if len({m.weight.shape for m in linears}) != 1:
+    if len({w.shape for w, _ in found}) != 1:
         return None
-    return [(m.weight, m.bias) for m in linears]
+    return [(w, m.bias) for (w, _), m in zip(found, linears)], found[0][1]
 
 
 # --- Q/K sent before V is projected ------------------------------------------------------------
@@ -695,10 +710,11 @@ def qk_first_attention(
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
     """Copy the attention module's Q/K/V weight rows per head group, for `world` Ulysses ranks
     and the configured head groups; False if its projections cannot be split."""
-    parts = _qkv_parts(attn)
+    found = _qkv_parts(attn)
     heads = getattr(attn, "heads", None)
-    if parts is None or not heads or heads % world:
+    if found is None or not heads or heads % world:
         return False
+    parts, transposed = found
     head_dim = parts[0][0].shape[0] // heads
     per_rank = heads // world
     sizes = ulysses.head_split((per_rank,), _config().head_groups)
@@ -716,10 +732,13 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
             )
             weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
             bias = None if parts[0][1] is None else torch.cat([b.index_select(0, rows) for _, b in parts])
+            if transposed:
+                weight = weight.t().contiguous()
             attn.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
             attn.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
             offset += h
     attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
+    attn._xfuser_sdma_qkv_transposed = transposed
     return True
 
 
@@ -767,6 +786,8 @@ def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_
     packed = []
     for g in range(len(sizes)):
         weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
+        if getattr(attn, "_xfuser_sdma_qkv_transposed", False):
+            weight = weight.t()
         if g == 0:
             qkv = torch.nn.functional.linear(hidden_states, weight, bias)
         else:

@@ -1164,7 +1164,9 @@ class xFuserModel(abc.ABC):
             return
         fused: dict[str, int] = {}
         for name in self._get_compiled_pipe_components():
-            for kind, count in getattr(self.pipe, name).fuse_projections_for_inference().items():
+            # A compiled component with nothing to fuse (a text encoder) has no such method.
+            fuse = getattr(getattr(self.pipe, name), "fuse_projections_for_inference", None)
+            for kind, count in (fuse() if fuse is not None else {}).items():
                 fused[kind] = fused.get(kind, 0) + count
         if any(fused.values()):
             # Hand the separate projections' own copies back to the device.

@@ -92,7 +92,7 @@ reference data (B).
 
 **HL150.** Comparison of floating-point values should be guarded against `NaN`s that could make them produce wrong results. Separate checks for `NaN`s are needed where it matters; generally, there should be no `NaN`s anywhere.
 
-**HL160.** Whenever the document talks about serializing data into JSON, the JSON strict mode should be used with `NaN`s and infinities turned into predefined strings with the following or similar recursive pre-pass:
+**HL160.** Whenever the document talks about serializing data into JSON, the JSON strict mode should be used with `NaN`s and infinities turned into predefined strings with the following or similar recursive pre-pass (and when the serialized data is read, these strings should be converted back to respective floating point values by similar code):
 
 ```py
 import json, math

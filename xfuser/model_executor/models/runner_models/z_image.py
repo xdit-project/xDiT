@@ -131,6 +131,10 @@ class _ZImageCompileMixin:
         """
         return ["transformer", "text_encoder"]
 
+    def _fuses_projections(self) -> bool:
+        # One GEMM for Q and K. RDNA4 is not measured.
+        return not PACKAGES_CHECKER._on_rdna4()
+
 
 @register_model("Tongyi-MAI/Z-Image")
 @register_model("Z-Image")

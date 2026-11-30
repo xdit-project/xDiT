@@ -612,8 +612,9 @@ def destroy_model_parallel():
 def _release_sdma():
     """Release the SDMA peer groups while their process groups still work.
 
-    Collective: every rank of a group calls destroy_model_parallel. Nothing is
-    imported when no SDMA call ran in this process.
+    Collective: every rank of a group calls destroy_model_parallel. If no SDMA call
+    made a peer group in this process, it does nothing: it does not load the
+    transport library and runs no collective.
     """
     ulysses = sys.modules.get("xfuser.core.distributed.sdma.ulysses")
     if ulysses is not None:

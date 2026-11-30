@@ -12,9 +12,9 @@ from typing import NamedTuple, Optional
 
 import torch
 
-# gfx950 carries a mode-2 manifest row for every recipe below. Which recipe a device serves is read
-# from aiter's manifest, per recipe.
-_SUPPORTED_ARCHS = ("gfx950",)
+# gfx950 carries a mode-2 manifest row for every recipe below, gfx942 for the BF16 and FP8 recipes.
+# Which recipe a device serves is read from aiter's manifest, per recipe.
+_SUPPORTED_ARCHS = ("gfx942", "gfx950")
 
 
 class SolAttnUnsupported(RuntimeError):

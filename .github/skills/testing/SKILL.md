@@ -18,3 +18,4 @@ description: Apply xDiT's test and validation policy for any code change, test c
 - Multi-GPU tests spawn their ranks from pytest. Do not launch them with torchrun.
 - Do not emulate unavailable accelerator behavior or count skipped or deselected tests as validation. State the hardware, environment, command, passed/skipped/deselected counts, and anything not run.
 - For model, pipeline, kernel, output-quality, or performance changes, identify the affected runnable example or E2E path and run it on suitable hardware; ask for access when the current system cannot provide meaningful validation.
+- When reporting results from an example, E2E, benchmark, profiling, or bug-reproduction run, include the exact command that reproduces them, such as the full `xdit ...` invocation with all arguments and environment variables. If no reproduction command is possible, state why.

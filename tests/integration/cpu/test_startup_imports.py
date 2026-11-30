@@ -11,10 +11,13 @@ import json
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.slow
+
+UNIT_CONFTEST = Path(__file__).resolve().parents[2] / "unit" / "conftest.py"
 
 RUNTIME_MODULES = ("torch", "xfuser.envs", "xfuser.model_executor", "xfuser.core.distributed", "diffusers", "aiter")
 
@@ -44,6 +47,19 @@ def test_launcher_loads_without_the_runtime():
     _, report = _run(
         """
         import xfuser.cli
+        report()
+        """
+    )
+
+    assert report["runtime_modules"] == []
+
+
+def test_unit_conftest_loads_without_the_runtime():
+    # pytest loads this conftest for every unit test. The runtime can initialize the GPU.
+    _, report = _run(
+        f"""
+        import runpy
+        runpy.run_path({str(UNIT_CONFTEST)!r})
         report()
         """
     )

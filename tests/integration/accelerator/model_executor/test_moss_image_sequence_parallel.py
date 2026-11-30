@@ -78,6 +78,10 @@ def _worker(rank, world_size, init_method, ulysses, cfg, backend, compiled, outp
         if rank == 0:
             torch.save({name: tensor.float().cpu() for name, tensor in outputs.items()}, output_path)
     finally:
+        # The CUDA graphs of reduce-overhead contain RCCL kernels that they captured, and RCCL
+        # finalizes a communicator only after these graphs are freed. Free them first, as
+        # xFuserModelRunner.cleanup() does; otherwise destroy_process_group() waits forever.
+        torch.compiler.reset()
         destroy_model_parallel()
         destroy_distributed_environment()
 
@@ -88,8 +92,6 @@ def _run(directory, ulysses, cfg, backend, compiled):
         _worker,
         directory,
         world_size=ulysses * cfg,
-        # reduce-overhead compiles the single and pair graphs on every rank, which alone takes ~15 min.
-        timeout=1800,
         args=(ulysses, cfg, backend, compiled, str(output_path)),
     )
     return torch.load(output_path)

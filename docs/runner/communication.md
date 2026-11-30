@@ -67,8 +67,11 @@ A call takes this path when Q, K and V share one shape with batch size 1, head d
 dtype bf16 and heads divisible by the Ulysses degree. Ring attention, joint tensors,
 grouped-query K/V, extra Ulysses inputs and head balancing stay on regular collectives
 with a warning. `--attention_a2a` and `--use_fp8_comms` are mutually exclusive with it.
-The exchanges are issued from the host, so a compiled transformer runs them between
-its CUDA graph partitions.
+At startup every rank checks for ROCm on `gfx942` or `gfx950`, AITER's FlyDSL attention
+all-to-all, and Ulysses groups within one host; the run stops if any check fails.
+The transport keeps receive buffers for up to four exchange shapes; further shapes use
+regular collectives with a warning. The exchanges are issued from the host, so a compiled
+transformer runs them between its CUDA graph partitions.
 
 ## FP8 communication
 

@@ -148,6 +148,12 @@ class RuntimeState(metaclass=ABCMeta):
             self.runtime_config.attention_a2a,
             self.attention_backend,
         )
+        if self.runtime_config.ulysses_a2a.mode == "flydsl":
+            from yunchang.globals import PROCESS_GROUP
+
+            from xfuser.core.distributed import flydsl_ulysses
+
+            flydsl_ulysses.preflight(PROCESS_GROUP.ULYSSES_PG)
         cross_attention_backend = self._select_cross_attention_backend(config)
         self.set_cross_attention_backend(cross_attention_backend)
         self.fp8_comms = Fp8CommsState.from_config(config)

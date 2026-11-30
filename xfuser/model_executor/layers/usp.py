@@ -363,6 +363,7 @@ def _plain_ulysses_exchange() -> bool:
         and not _compile_capture_bypasses_attention()
         and get_runtime_state().fp8_comms is None
         and not usp_sdma.selected()
+        and not flydsl_ulysses.selected()
     )
 
 

@@ -423,6 +423,10 @@ _DENSE_SIBLING_TOLERANCE = {
     "mxfp4": 2e-2,
 }
 
+# gfx942's BF16 row sits 1.3e-6 to 1.6e-6 from its dense sibling at these separations, while the
+# two stay within 3e-7 of each other against fp32: accumulation order again, at a different tile.
+_DENSE_SIBLING_TOLERANCE_ON_ARCH = {"gfx942": {"bf16": 5e-6}}
+
 
 # The rows with block-scaled Q/K lose their exact blocks at sharpness 8: their dense sibling falls to
 # about 0.33 cosine against fp32, and Sol-Attn with every block selected falls with it, while Sol-Attn
@@ -462,9 +466,9 @@ def test_every_sol_row_holds_its_dense_sibling_across_cluster_separations(recipe
     _require_sol_recipe(recipe)
     dense_backend = AttentionBackendType[DENSE_SIBLING[recipe]]
     _require(dense_backend)
-    from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
+    from xfuser.core.attention.sparsity.sol import _device_arch, sol_attn_bhsd
 
-    tolerance = _DENSE_SIBLING_TOLERANCE[recipe]
+    tolerance = _DENSE_SIBLING_TOLERANCE_ON_ARCH.get(_device_arch(), {}).get(recipe, _DENSE_SIBLING_TOLERANCE[recipe])
     query, key, value = _operands(seqlen=2048, sharpness=sharpness)
     reference = _fp32_attention(query, key, value)
     with torch.no_grad():
@@ -851,6 +855,16 @@ def _tilt_recipes():
 TILT_RECIPES = _tilt_recipes()
 
 
+def _require_tilt(recipe):
+    """Skip where this device refuses the tilt for `recipe`, per sol.py's own check."""
+    from xfuser.core.attention.sparsity.sol import SolAttnUnsupported, check_sol_tilt
+
+    try:
+        check_sol_tilt(recipe, 2)
+    except SolAttnUnsupported as refused:
+        pytest.skip(str(refused))
+
+
 def _correlated_operands(seqlen=4096, heads=2, seed=1234):
     """_operands with V partly a linear function of K: the in-block covariance the tilt models.
 
@@ -869,6 +883,8 @@ def _correlated_operands(seqlen=4096, heads=2, seed=1234):
 @pytest.mark.parametrize("options", [dict(_jensen_only=True), dict(tilt_rank=2)], ids=["capped", "tilt2"])
 def test_the_capped_term_and_the_tilt_run_on_every_row_that_has_them(recipe, tile, options):
     _require_sol_recipe(recipe)
+    if "tilt_rank" in options:
+        _require_tilt(recipe)
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
 
     block_tile = None if tile == "default" else tile
@@ -885,6 +901,7 @@ def test_the_capped_term_and_the_tilt_run_on_every_row_that_has_them(recipe, til
 def test_the_tilt_recovers_what_the_capped_term_leaves(recipe):
     """With V moving with K inside a block, a block's mean value alone misses Cov(v, k) q."""
     _require_sol_recipe(recipe)
+    _require_tilt(recipe)
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
 
     query, key, value = _correlated_operands()
@@ -909,6 +926,8 @@ def test_the_capped_term_and_the_tilt_hold_one_graph(recipe, options):
     """fullgraph=True: the cap and the tilt builders launch Triton kernels inside the forward, and
     each recipe builds its tilt through a different one."""
     _require_sol_recipe(recipe)
+    if "tilt_rank" in options:
+        _require_tilt(recipe)
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
 
     query, key, value = _correlated_operands(seqlen=1024)
@@ -930,6 +949,7 @@ def test_the_capped_term_and_the_tilt_hold_one_graph(recipe, options):
 def test_the_compiled_tilt_is_not_the_capped_term_alone(recipe):
     """A tilt whose planes 1..rank were dropped would leave only the capped term."""
     _require_sol_recipe(recipe)
+    _require_tilt(recipe)
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
 
     query, key, value = _correlated_operands()

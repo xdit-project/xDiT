@@ -94,6 +94,32 @@ def test_each_sol_recipe_passes_the_arch_gates_where_aiter_ships_its_row(arch, s
         requirements._arch_of.cache_clear()
 
 
+@pytest.mark.parametrize("arch, refused", [("gfx942:sramecc+:xnack-", True), ("gfx950:sramecc+:xnack-", False)])
+def test_the_tilt_is_refused_at_setup_on_gfx942(arch, refused):
+    """aiter's tilt takes float8_e4m3fn K, which gfx942 does not use, so a tilt request there must
+    fail in check_sol_tilt rather than inside the compiled region. Rank 0 stays allowed everywhere."""
+    from unittest import mock
+
+    from xfuser.core.attention.sparsity import sol
+
+    class _Props:
+        gcnArchName = arch
+
+    with (
+        mock.patch.object(torch.cuda, "is_available", return_value=True),
+        mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
+        mock.patch.object(torch.cuda, "current_device", return_value=0),
+        mock.patch.object(sol, "_tilt_factors", object()),
+        mock.patch.object(sol, "_jensen_cap", object()),
+    ):
+        sol.check_sol_tilt("fp8", 0)
+        if refused:
+            with pytest.raises(sol.SolAttnUnsupported, match="gfx950 only"):
+                sol.check_sol_tilt("fp8", 2)
+        else:
+            sol.check_sol_tilt("fp8", 2)
+
+
 @pytest.mark.parametrize(
     "call, dtype",
     [

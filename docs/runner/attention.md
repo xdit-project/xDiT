@@ -87,7 +87,8 @@ block then holds a compact patch of the video instead of a few frame rows.
 - `--solattn_tilt_rank` corrects each skipped block by its leading `RANK` terms
   of the key-value covariance (default `0`, off). It also adds a second-order
   term to the block's score. Every Sol backend except `aiter_mxfp6_sol` serves
-  it. Start with `2`.
+  it on `gfx950`. `gfx942` refuses it at startup, since AITER's tilt takes
+  `float8_e4m3fn` K. Start with `2`.
 - `--sparseattn_block_size` selects another tile that the recipe's row serves.
 - `--use_sparseattn_head_balance` balances the selected-block cost across
   Ulysses ranks.

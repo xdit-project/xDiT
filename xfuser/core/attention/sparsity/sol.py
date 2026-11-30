@@ -573,6 +573,10 @@ def check_sol_tilt(recipe_id, tilt_rank):
         raise SolAttnUnsupported(f"--solattn_tilt_rank must be >= 0, got {tilt_rank}")
     if tilt_rank == 0:
         return
+    if _device_arch() == "gfx942":
+        # aiter's tilt builders take float8_e4m3fn K, not gfx942's float8_e4m3fnuz, and the BF16
+        # row there returns the capped term unchanged. Refused here, not inside the compiled region.
+        raise SolAttnUnsupported("--solattn_tilt_rank is served on gfx950 only; use 0 on gfx942")
     if recipe_id not in _TILT_RECIPES:
         raise SolAttnUnsupported(
             f"--solattn_tilt_rank has no Sol-Attn '{recipe_id}' row with the pooled value tilt; "

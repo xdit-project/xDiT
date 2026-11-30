@@ -57,6 +57,7 @@ from xfuser.core.distributed.attention_a2a import (
     use_fused_a2a_packed,
 )
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.ulysses_layout import from_send_layout
 from xfuser.model_executor.layers.quantized_attention_output import (
     QuantizedAttentionOutput,
     attention_output_codec,
@@ -365,6 +366,15 @@ def _plain_ulysses_exchange() -> bool:
     )
 
 
+def plain_ulysses_exchange(attn_layer=None) -> bool:
+    """Whether ``USP_bshd`` runs the exchange itself for ``attn_layer``, rather than hand it to USP.
+
+    For callers whose USP path does more than ``USP_bshd``'s fallback passes on: FP8 comms and
+    PipeFusion's KV cache are resolved from the attention module, which ``USP_bshd`` does not take.
+    """
+    return _plain_ulysses_exchange() and not _has_kv_cache(attn_layer)
+
+
 def USP_pair(qkv_a, qkv_b, kwargs_a=None, kwargs_b=None):
     """Ulysses-only attention for two independent sequences with one input and one
     output all-to-all shared by both."""
@@ -386,16 +396,17 @@ def USP_pair(qkv_a, qkv_b, kwargs_a=None, kwargs_b=None):
     return tuple(_packed_output_all_to_all(outs))
 
 
-def USP_bshd(query, key, value, attention_kwargs=None):
-    """Ulysses attention on token-major send buffers; returns ``[1, S/P, H*D]``.
+def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Optional[int] = None):
+    """Ulysses attention on token-major send buffers; returns ``[B, S/P, H*D]``.
 
-    ``query``/``key``/``value`` are ``[P, S/P, H/P, D]``: chunk ``p`` holds this
-    rank's tokens for the heads rank ``p`` owns, e.g. as written by
-    ``flydsl_fused_qk_norm_rope(..., send_world=P)``. The input all-to-all then
-    lands as one BSHD ``[1, S, H/P, D]`` tensor the backend reads in place, and
-    the backend's BSHD output is already the output all-to-all's send buffer, so
-    the head-major transposes and copies USP pays on both sides go away. Batch 1
-    only; falls back to USP whenever the exchange is not a plain all-to-all.
+    ``query``/``key``/``value`` are ``[P, S/P, B * H'/P, D]`` (``ulysses_layout.to_send_layout``):
+    chunk ``p`` holds this rank's tokens for the heads rank ``p`` owns, e.g. as written by
+    ``flydsl_fused_qk_norm_rope(..., send_world=P)``. The input all-to-all then lands as one BSHD
+    ``[1, S, B * H'/P, D]`` tensor the backend reads in place, and the backend's BSHD output is
+    already the output all-to-all's send buffer, so the head-major transposes and copies USP pays
+    on both sides go away. ``batch`` is the number of batch entries folded into the head axis and
+    ``heads`` the head count before padding. Falls back to USP whenever the exchange is not a
+    plain all-to-all.
     """
     world, local_len, local_heads, head_dim = query.shape
     if not _plain_ulysses_exchange() or world != get_ulysses_parallel_world_size():
@@ -412,7 +423,8 @@ def USP_bshd(query, key, value, attention_kwargs=None):
             attention_kwargs=attention_kwargs,
             combine_qkv_a2a=True,
         )
-        return out.transpose(1, 2).flatten(2)
+        out = out.transpose(1, 2).reshape(local_len, world, local_heads, head_dim).transpose(0, 1)
+        return from_send_layout(out, batch, heads)
 
     def exchange_in(x):
         return _sdpa_all_to_all_single(x).view(1, world * local_len, local_heads, head_dim).transpose(1, 2)
@@ -424,8 +436,7 @@ def USP_bshd(query, key, value, attention_kwargs=None):
         query, key, value, dropout_p=0.0, is_causal=False, joint_attn_kwargs=None, attention_kwargs=attention_kwargs
     )
     out = out.transpose(1, 2).contiguous().view(world, local_len, local_heads, head_dim)
-    out = _sdpa_all_to_all_single(out)
-    return out.transpose(0, 1).reshape(1, local_len, world * local_heads * head_dim)
+    return from_send_layout(_sdpa_all_to_all_single(out), batch, heads)
 
 
 def _preprocess_joint_tensors(joint_key, joint_value):

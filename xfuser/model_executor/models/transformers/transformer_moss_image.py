@@ -24,6 +24,7 @@ from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
     prepare_neox_rope_tables,
 )
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
 
 class RMSNorm(_DiffusersRMSNorm):
@@ -83,12 +84,6 @@ def _send_layout_world(x):
     return world if world > 1 and x.shape[0] == 1 else 0
 
 
-def _to_send_layout(x, world):
-    """[1, S/P, H, D] -> [P, S/P, H/P, D], the chunk each rank receives being token-major."""
-    _, local_len, heads, head_dim = x.shape
-    return x.view(local_len, world, heads // world, head_dim).transpose(0, 1).contiguous()
-
-
 def _attention_kwargs(valid_kv_len):
     return {"valid_kv_len": valid_kv_len} if valid_kv_len else None
 
@@ -99,9 +94,9 @@ def _attend(q, k, v, rope, heads, *, shard_sequence, valid_kv_len):
     if world:
         from xfuser.model_executor.layers.usp import USP_bshd
 
-        query = _to_send_layout(_rotate(q.reshape(shape), rope).to(v.dtype), world)
-        key = _to_send_layout(_rotate(k.reshape(shape), rope).to(v.dtype), world)
-        value = _to_send_layout(v.reshape(shape), world)
+        query = to_send_layout(_rotate(q.reshape(shape), rope).to(v.dtype), world)
+        key = to_send_layout(_rotate(k.reshape(shape), rope).to(v.dtype), world)
+        value = to_send_layout(v.reshape(shape), world)
         return USP_bshd(query, key, value, _attention_kwargs(valid_kv_len))
     query = _rotate(q.reshape(shape), rope).transpose(1, 2)
     key = _rotate(k.reshape(shape), rope).transpose(1, 2)
@@ -262,7 +257,7 @@ class _Block(nn.Module):
             neox_tables=(cos_pad, sin_fold),
             send_world=world,
         )
-        value = _to_send_layout(value.unflatten(-1, (self.heads, -1)), world)
+        value = to_send_layout(value.unflatten(-1, (self.heads, -1)), world)
         return USP_bshd(query, key, value, _attention_kwargs(valid_kv_len))
 
     @torch.no_grad()

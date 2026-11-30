@@ -11,6 +11,8 @@ if not fused._HAS_FLYDSL or not torch.cuda.is_available():
 
 from diffusers.models.normalization import RMSNorm  # noqa: E402
 
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout  # noqa: E402
+
 HEAD_DIM = 128
 
 
@@ -55,7 +57,7 @@ def test_send_layout_is_the_plain_output_regrouped_per_peer(batch, seq_len, head
     for got, want in zip(sent, plain):
         assert got.shape == (world, seq_len, batch * local_heads, HEAD_DIM)
         # Only the store address changes, so the values must be bit-identical, and the pad heads zero.
-        assert torch.equal(got, fused.to_send_layout(want, world))
+        assert torch.equal(got, to_send_layout(want, world))
 
 
 def test_send_layout_under_torch_compile_matches_eager():

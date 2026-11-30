@@ -228,22 +228,39 @@ def device_bytes(ptr: int, nbytes: int, device: torch.device) -> torch.Tensor:
     return torch.as_tensor(_CudaArray(ptr, nbytes), device=device)
 
 
-# sx_malloc rounds every allocation up to this size.
-_ALLOC_GRANULE = 2 << 20
-# Uncached allocations of released buffers, (pointer, bytes), for the next uncached buffer.
-# They are not freed: after about 130 cycles of freeing uncached memory that peers had mapped
-# and allocating it again, this rank no longer saw the peers' writes to a new allocation, so
-# flag waits gave up or ended before the data arrived.
-_spare_uncached: List[Tuple[int, int]] = []
+# Uncached allocations that _device_free kept, (pointer, bytes), for the next uncached allocation.
+_kept_uncached: List[Tuple[int, int]] = []
 
 
-def _take_spare_uncached(nbytes: int) -> int:
-    """A spare uncached allocation of at least `nbytes`, or 0 if there is none."""
-    fits = [i for i, (_, size) in enumerate(_spare_uncached) if size >= nbytes]
-    if not fits:
-        return 0
-    best = min(fits, key=lambda i: _spare_uncached[i][1])
-    return _spare_uncached.pop(best)[0]
+def _device_malloc(nbytes: int, uncached: bool) -> int:
+    """`nbytes` of device memory (sx_malloc). An uncached allocation is the smallest kept one
+    that is large enough, if there is one (see _device_free)."""
+    if uncached:
+        fits = [i for i, (_, size) in enumerate(_kept_uncached) if size >= nbytes]
+        if fits:
+            return _kept_uncached.pop(min(fits, key=lambda i: _kept_uncached[i][1]))[0]
+    ptr = ctypes.c_uint64()
+    _check(load().sx_malloc(nbytes, int(uncached), ctypes.byref(ptr)), f"sx_malloc({nbytes}, uncached={uncached})")
+    return ptr.value
+
+
+def _device_free(ptr: int, nbytes: int, uncached: bool) -> None:
+    """Free `nbytes` of device memory at `ptr` from _device_malloc.
+
+    Uncached memory is not freed: it is kept for the next uncached allocation. This is a
+    workaround for https://github.com/ROCm/rocm-systems/issues/16355 on GPUs with more than one
+    XCD (seen on the MI355X). After a kernel reads uncached memory and the memory is freed, the
+    writes of that XCD to memory allocated later can stay invisible to the other XCDs and to the
+    host. An L2 writeback and invalidate does not correct this. Kernels read the flag words,
+    which are uncached, so each release of a peer group triggered it: after about 130 releases,
+    a flag wait gave up or a call read wrong data. Remove this workaround when the minimum
+    supported ROCm has a fix.
+    """
+    if uncached:
+        # sx_malloc rounds every allocation up to 2 MiB.
+        _kept_uncached.append((ptr, -(-nbytes // (2 << 20)) * (2 << 20)))
+        return
+    load().sx_free(ptr)
 
 
 class SharedBuffer:
@@ -265,11 +282,7 @@ class SharedBuffer:
         # True once a CUDA graph has captured a send into it: its replays write here, and read
         # this rank's side of it, at the addresses they captured.
         self.captured = False
-        self.ptr = _take_spare_uncached(nbytes) if uncached else 0
-        if not self.ptr:
-            ptr = ctypes.c_uint64()
-            _check(lib.sx_malloc(nbytes, int(uncached), ctypes.byref(ptr)), f"sx_malloc({nbytes}, uncached={uncached})")
-            self.ptr = ptr.value
+        self.ptr = _device_malloc(nbytes, uncached)
         _check(lib.sx_memset(self.ptr, 0, nbytes), "sx_memset")
         size = lib.sx_ipc_handle_size()
         handle = (ctypes.c_uint8 * size)()
@@ -297,13 +310,9 @@ class SharedBuffer:
 
     def free(self) -> None:
         """Free this rank's buffer; every peer must have unmapped it: a buffer freed while a peer
-        still maps it leaves later allocations that HIP cannot export. Uncached memory is kept
-        for a later uncached buffer (see _spare_uncached)."""
+        still maps it leaves later allocations that HIP cannot export."""
         self.local = None
-        if self.uncached:
-            _spare_uncached.append((self.ptr, -(-self.nbytes // _ALLOC_GRANULE) * _ALLOC_GRANULE))
-            return
-        load().sx_free(self.ptr)
+        _device_free(self.ptr, self.nbytes, self.uncached)
 
 
 class PeerGroup:
@@ -363,11 +372,9 @@ class PeerGroup:
                 )
             _check(rc, f"sx_rings_create (engines {self.engines})")
             # A word per peer that a plan without copies sets behind all that was sent to the peer.
-            words = ctypes.c_uint64()
-            _check(lib.sx_malloc(4 * n, 1, ctypes.byref(words)), "sx_malloc (own sends)")
-            _check(lib.sx_memset(words.value, 0, 4 * n), "sx_memset")
-            self._own_sends = words.value
-            self._own_sends_plan = Plan(self, [[] for _ in range(n)], [words.value + 4 * i for i in range(n)])
+            self._own_sends = _device_malloc(4 * n, uncached=True)
+            _check(lib.sx_memset(self._own_sends, 0, 4 * n), "sx_memset")
+            self._own_sends_plan = Plan(self, [[] for _ in range(n)], [self._own_sends + 4 * i for i in range(n)])
         else:
             # What a host-issued flag write copies. Not made otherwise: under CUDA graph trees a
             # tensor made in a first call would sit in the graph's memory pool.
@@ -474,7 +481,7 @@ class PeerGroup:
         self._buffers = {}
         if self._own_sends is not None:
             self._own_sends_plan.free()
-            load().sx_free(self._own_sends)
+            _device_free(self._own_sends, 4 * len(self.peers), uncached=True)
             self._own_sends = None
 
 

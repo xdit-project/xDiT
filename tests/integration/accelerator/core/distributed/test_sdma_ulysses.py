@@ -232,7 +232,7 @@ def test_sdma_exchange_after_the_parallel_state_is_set_up_again(accelerator_rank
     accelerator_ranks(_reinit_worker, world_size=2, timeout=300)
 
 
-def _many_releases_worker(rank, world_size, init_method, releases):
+def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue):
     import os
 
     import torch
@@ -253,13 +253,14 @@ def _many_releases_worker(rank, world_size, init_method, releases):
         for release in range(releases):
             # As destroy_model_parallel() does each time a long-lived process sets up again.
             transport.close_all()
-            g = transport.group_for(group)
+            g = transport.group_for(group, kernel_issue)
             inbox = g.buffer("inbox", nbytes)
             route = g.route("inbox", lambda: [[(0, inbox, 0, nbytes)]], 0)
             src = torch.full((nbytes // 8,), release * world_size + rank, dtype=torch.int64, device=device)
             call = g.begin()
-            call.send(route, src, stream)
-            call.wait(0, stream)
+            # A kernel-issued call's last send and wait also use the group's own-sends words.
+            call.send(route, src, stream, last=True)
+            call.wait(0, stream, last=True)
             received = inbox.local.view(torch.int64)
             torch.cuda.synchronize()
             peer = g.peers[0]
@@ -279,8 +280,8 @@ def _many_releases_worker(rank, world_size, init_method, releases):
         destroy_distributed_environment()
 
 
-def test_sdma_exchange_after_many_releases(accelerator_ranks):
-    accelerator_ranks(_many_releases_worker, world_size=2, timeout=300, args=(300,))
+def test_sdma_exchange_after_many_releases(accelerator_ranks, kernel_issue):
+    accelerator_ranks(_many_releases_worker, world_size=2, timeout=300, args=(300, kernel_issue))
 
 
 def test_packed_exchange_over_rccl(accelerator_ranks):

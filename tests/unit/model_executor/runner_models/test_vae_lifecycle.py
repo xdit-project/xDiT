@@ -1,3 +1,4 @@
+import copy
 from types import SimpleNamespace
 from unittest import mock
 
@@ -20,6 +21,17 @@ class TinyVAE(nn.Module):
     def decode(self, z):
         self.decoded.append(z)
         return z
+
+
+class Tiny3DVAE(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv3d(4, 4, kernel_size=3, padding=1)
+        self.decoded = []
+
+    def decode(self, z, return_dict=True):
+        self.decoded.append(z)
+        return z if return_dict else (z,)
 
 
 class Pipe:
@@ -63,6 +75,44 @@ def test_channels_last_conversion_preserves_decode_output_for_every_stage():
     for vae in (first, second):
         assert torch.equal(vae.decode(sample), sample)
         assert vae.decoded[-1].is_contiguous(memory_format=torch.channels_last)
+
+
+def test_channels_last_conversion_uses_3d_format_for_5d_latents_on_image_models():
+    # Image models such as Qwen-Image and Qwen-Image-2.1 decode 5D [B, C, 1, H, W] latents through a 3D VAE.
+    vae = Tiny3DVAE()
+    manager = VAEManager(
+        config=object(),
+        capabilities=object(),
+        settings=SimpleNamespace(model_output_type="image"),
+    )
+    manager.convert_to_channels_last([vae])
+    assert vae.conv.weight.is_contiguous(memory_format=torch.channels_last_3d)
+
+    positional = torch.randn(1, 4, 1, 8, 8)
+    keyword = torch.randn(1, 4, 1, 8, 8)
+    assert torch.equal(vae.decode(positional, return_dict=False)[0], positional)
+    assert vae.decoded[-1].is_contiguous(memory_format=torch.channels_last_3d)
+    assert torch.equal(vae.decode(z=keyword), keyword)
+    assert vae.decoded[-1].is_contiguous(memory_format=torch.channels_last_3d)
+
+
+def test_channels_last_qwen_image_vae_decodes_5d_latents():
+    qwenimage_vae = pytest.importorskip("diffusers.models.autoencoders.autoencoder_kl_qwenimage")
+    torch.manual_seed(0)
+    vae = qwenimage_vae.AutoencoderKLQwenImage(base_dim=8, z_dim=4, num_res_blocks=1).double().eval()
+    reference = copy.deepcopy(vae)
+    manager = VAEManager(
+        config=object(),
+        capabilities=object(),
+        settings=SimpleNamespace(model_output_type="image"),
+    )
+    manager.convert_to_channels_last([vae])
+
+    latents = torch.randn(1, 4, 1, 4, 4, dtype=torch.float64)
+    with torch.no_grad():
+        actual = vae.decode(latents, return_dict=False)[0]
+        expected = reference.decode(latents, return_dict=False)[0]
+    torch.testing.assert_close(actual, expected, rtol=0, atol=1e-10)
 
 
 @pytest.mark.parametrize(

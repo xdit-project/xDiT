@@ -294,22 +294,28 @@ class VAEManager:
         for vae in vaes:
             self._convert_one_vae_to_channels_last(vae)
 
+    @staticmethod
+    def _latent_to_channels_last(z):
+        if isinstance(z, torch.Tensor):
+            if z.ndim == 4:
+                return z.to(memory_format=torch.channels_last)
+            if z.ndim == 5:
+                return z.to(memory_format=torch.channels_last_3d)
+        return z
+
     def _convert_one_vae_to_channels_last(self, vae) -> None:
         if getattr(vae, "_xfuser_decode_channels_last", False):
             return
         convert_model_convs_to_channels_last(vae)
 
         original_decode = vae.decode
-        memory_format = torch.channels_last if self.settings.model_output_type == "image" else torch.channels_last_3d
 
         @functools.wraps(original_decode)
         def decode_wrapper(*args, **kwargs):
             if args:
-                args = list(args)
-                args[0] = args[0].to(memory_format=memory_format)
-                args = tuple(args)
+                args = (self._latent_to_channels_last(args[0]), *args[1:])
             elif "z" in kwargs:
-                kwargs["z"] = kwargs["z"].to(memory_format=memory_format)
+                kwargs["z"] = self._latent_to_channels_last(kwargs["z"])
             return original_decode(*args, **kwargs)
 
         vae.decode = decode_wrapper

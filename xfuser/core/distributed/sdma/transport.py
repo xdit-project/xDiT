@@ -11,6 +11,19 @@ once as a `Plan` (per peer: source offsets, destination addresses, sizes and the
 flag to set after them) and issued per call with that call's source address, so
 the per-call host work is one loop in C.
 
+A group issues its sends in one of two ways, fixed when it is created
+(`group_for`). From the host, the default: ROCr queues the copies, and a kernel
+on the compute stream releases the trigger they wait for. Or by a kernel
+(`kernel_issue`): a kernel on the compute stream, one thread per peer, writes
+the copy commands into SDMA queues of this process's own, one per engine, and
+starts them. Nothing is queued from the host then, so a CUDA graph that captured
+the call replays it, and a send costs no host work. At the end of such a call the
+stream waits until the engines have read everything the call sent (a word per
+peer, set behind its copies), so the call leaves nothing in use: the memory a
+graph gave it is free for what the graph runs next. That needs a library built
+with the KFD thunk (build.py) and engines a kernel can start; what follows on
+slots, triggers and completion signals is the host-issued way's.
+
 Buffers that peers write into (`SharedBuffer`) are allocated by the library
 with hipMalloc and mapped into every peer with HIP IPC handles, exchanged over
 the group's device process group. A signal is a flag word: channel c holds one
@@ -45,8 +58,8 @@ built into this package's directory from the current source (`python
 xfuser/core/distributed/sdma/build.py --out <this directory>`, for image builds:
 no GPU and no xfuser import needed); a library built with hipcc for this GPU on
 first use and cached. The transport runs on the GPU architectures in
-VALIDATED_ARCHS; others need XDIT_SDMA_ALLOW_UNTESTED=1. ROCm only, within one
-node.
+VALIDATED_ARCHS (kernel-issued sends on those in KERNEL_ISSUE_ARCHS); others
+need XDIT_SDMA_ALLOW_UNTESTED=1. ROCm only, within one node.
 """
 
 import ctypes
@@ -57,7 +70,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Hashable, List, Tuple
+from typing import Dict, Hashable, List, Optional, Tuple
 
 import torch
 import torch.distributed as dist
@@ -70,11 +83,17 @@ logger = init_logger(__name__)
 
 # GPU architectures the transport is validated on; others need XDIT_SDMA_ALLOW_UNTESTED=1.
 VALIDATED_ARCHS = ("gfx942", "gfx950")
+# The same for sends issued by a kernel, which writes the engines' commands itself.
+KERNEL_ISSUE_ARCHS = ("gfx950",)
 _SLOTS = 4
 _INITIAL_COPIES = 256  # signals per slot to start with; a slot grows when a call needs more
 _TRIGGERS = 32  # sends per call (kTriggers in transport.hip)
 _CHANNELS = 64
 MAX_FLAGS_PER_WAIT = 64
+# The tag of a kernel-issued call's wait for its own sends (Call.end).
+_OWN_SENDS = 1 << 16
+# The size of a kernel-issued group's command ring per engine (kRingBytes in transport.hip).
+RING_BYTES = 1 << 20
 
 _lib = None
 _lib_path = None
@@ -161,7 +180,7 @@ def load():
     ip, u64p = ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint64)
     for name, argtypes in {
         "sx_init": [i, i, i],
-        "sx_engine_plan": [i, ip, i, i, ip],
+        "sx_engine_plan": [i, ip, i, i, i, ip],
         "sx_bus_of": [i],
         "sx_malloc": [u64, i, u64p],
         "sx_free": [u64],
@@ -175,7 +194,12 @@ def load():
         "sx_plan_create": [i, ip, ip, u64p, u64p, u64p, u64p],
         "sx_plan_free": [i],
         "sx_plan_issue": [i, i, i, u64, u64],
-        "sx_wait_flags": [vp, u64, i, i, dbl, i, i, i],
+        "sx_kernel_issue": [],
+        "sx_rings_create": [ip, i],
+        "sx_call_begin": [],
+        "sx_plan_launch": [i, u64, vp, u64],
+        "sx_debug_ring_issued": [i, u64p],
+        "sx_wait_flags": [vp, u64, i, i, dbl, i, i, i, u64, i, i],
         "sx_take_error": [ip, ip, u64p],
         "sx_peek_error": [ip, ip, u64p],
         "sx_debug_drop_flag": [i, i, i],
@@ -220,6 +244,9 @@ class SharedBuffer:
         self.uncached = uncached
         # False once released: routes naming it are rebuilt.
         self.live = True
+        # True once a CUDA graph has captured a send into it: its replays write here, and read
+        # this rank's side of it, at the addresses they captured.
+        self.captured = False
         ptr = ctypes.c_uint64()
         _check(lib.sx_malloc(nbytes, int(uncached), ctypes.byref(ptr)), f"sx_malloc({nbytes}, uncached={uncached})")
         self.ptr = ptr.value
@@ -257,22 +284,26 @@ class SharedBuffer:
 
 class PeerGroup:
     """Per process group (interface.PeerTransport): the peers in push order, one SDMA engine per
-    peer, named shared buffers that grow on demand, and the routes registered on them."""
+    peer, named shared buffers that grow on demand, and the routes registered on them.
+
+    With `kernel_issue`, a kernel on the compute stream issues the sends, on rings of this
+    process's own; else the host queues them."""
 
     channels = _CHANNELS
-    # Copies are queued from the host: a CUDA graph capture would not replay them.
-    host_issued = True
 
-    def __init__(self, process_group: dist.ProcessGroup):
+    def __init__(self, process_group: dist.ProcessGroup, kernel_issue: bool = False):
         lib = load()
         self.process_group = process_group
+        # Copies queued from the host: a CUDA graph capture would not replay them.
+        self.host_issued = not kernel_issue
         self.rank, self.world = process_group.rank(), process_group.size()
         self.device = torch.device("cuda", torch.cuda.current_device())
         arch = _arch()
-        if arch not in VALIDATED_ARCHS and _env("XDIT_SDMA_ALLOW_UNTESTED") != "1":
+        validated = KERNEL_ISSUE_ARCHS if kernel_issue else VALIDATED_ARCHS
+        if arch not in validated and _env("XDIT_SDMA_ALLOW_UNTESTED") != "1":
             raise RuntimeError(
-                f"the SDMA transport is validated on {', '.join(VALIDATED_ARCHS)}, not {arch}; set "
-                "XDIT_SDMA_ALLOW_UNTESTED=1 to run it anyway"
+                f"the SDMA transport{' with sends issued by a kernel' if kernel_issue else ''} is validated on "
+                f"{', '.join(validated)}, not {arch}; set XDIT_SDMA_ALLOW_UNTESTED=1 to run it anyway"
             )
         rc = lib.sx_init(self.device.index, _INITIAL_COPIES, _SLOTS)
         if rc == -11:
@@ -289,16 +320,40 @@ class PeerGroup:
         n = len(self.peers)
         peer_bus = (ctypes.c_int * n)(*[self.buses[p] for p in self.peers])
         self.engine_arr = (ctypes.c_int * n)()
-        _check(lib.sx_engine_plan(self.device.index, peer_bus, n, 1, self.engine_arr), "sx_engine_plan")
+        _check(
+            lib.sx_engine_plan(self.device.index, peer_bus, n, 1, int(kernel_issue), self.engine_arr),
+            "sx_engine_plan",
+        )
         self.engines = list(self.engine_arr)
-        self.one = torch.ones(1, dtype=torch.int32, device=self.device)
         self._buffers: Dict[str, SharedBuffer] = {}
         self._routes: Dict[tuple, "Plan"] = {}
+        # Replaced buffers and plans that CUDA graphs still replay; kept until the group closes.
+        self._retired: list = []
+        self.one = self._own_sends = None
+        if kernel_issue:
+            rc = lib.sx_rings_create(self.engine_arr, n)
+            if rc == -20:
+                raise RuntimeError(
+                    f"{_lib_path} cannot issue SDMA sends from a kernel: it was built without the KFD thunk "
+                    "(libhsakmt.a and the DRM and NUMA libraries ROCr loads; see build.py)"
+                )
+            _check(rc, f"sx_rings_create (engines {self.engines})")
+            # A word per peer that a plan without copies sets behind all that was sent to the peer.
+            words = ctypes.c_uint64()
+            _check(lib.sx_malloc(4 * n, 1, ctypes.byref(words)), "sx_malloc (own sends)")
+            _check(lib.sx_memset(words.value, 0, 4 * n), "sx_memset")
+            self._own_sends = words.value
+            self._own_sends_plan = Plan(self, [[] for _ in range(n)], [words.value + 4 * i for i in range(n)])
+        else:
+            # What a host-issued flag write copies. Not made otherwise: under CUDA graph trees a
+            # tensor made in a first call would sit in the graph's memory pool.
+            self.one = torch.ones(1, dtype=torch.int32, device=self.device)
         # Channel c's words at each rank: [c * world, (c + 1) * world), word p is rank p's.
         self._flags = self._buffer("signals", self.channels * self.world * 4, uncached=True)
         _start_watchdog(lib)
         logger.info(
-            f"SDMA transport for group ranks {dist.get_process_group_ranks(process_group)}: engines {self.engine_plan()}"
+            f"SDMA transport for group ranks {dist.get_process_group_ranks(process_group)}: engines "
+            f"{self.engine_plan()}, sends issued {'by a kernel' if kernel_issue else 'from the host'}"
         )
 
     def engine_plan(self) -> dict:
@@ -315,11 +370,26 @@ class PeerGroup:
         """The shared buffer `name`, at least `nbytes`; collective when it must be (re)created."""
         return self._buffer(name, nbytes)
 
+    def has_buffer(self, name: str, nbytes: int) -> bool:
+        """Whether `buffer(name, nbytes)` returns without creating anything."""
+        buf = self._buffers.get(name)
+        return buf is not None and buf.nbytes >= nbytes
+
     def _buffer(self, name: str, nbytes: int, uncached: bool = False) -> SharedBuffer:
         buf = self._buffers.get(name)
         if buf is not None and buf.nbytes >= nbytes:
             return buf
-        if buf is not None:
+        if torch.cuda.is_current_stream_capturing():
+            # Creating it is collective, and a capture would record that instead of running it.
+            raise RuntimeError(
+                f"the SDMA buffer {name!r} must be created or grown ({nbytes} bytes) while a CUDA graph is being "
+                "captured; run the call once outside the capture first"
+            )
+        if buf is not None and buf.captured:
+            # Every rank captured the same calls, so every rank keeps this buffer for them.
+            buf.live = False
+            self._retired.append(buf)
+        elif buf is not None:
             self._release([buf])
         buf = SharedBuffer(self, nbytes, uncached)
         self._buffers[name] = buf
@@ -331,7 +401,9 @@ class PeerGroup:
         cached = self._routes.get((key, signal))
         if cached is not None and all(buf.live for buf in cached.buffers):
             return cached
-        if cached is not None:
+        if cached is not None and cached.captured:
+            self._retired.append(cached)
+        elif cached is not None:
             cached.free()
         copies = build()
         if len(copies) != len(self.peers):
@@ -369,34 +441,56 @@ class PeerGroup:
             buf.free()
 
     def close(self) -> None:
-        for plan in self._routes.values():
+        """Release the group's plans and buffers; no CUDA graph that captured its sends may replay."""
+        retired, self._retired = self._retired, []
+        for plan in list(self._routes.values()) + [x for x in retired if isinstance(x, Plan)]:
             plan.free()
         self._routes = {}
-        self._release(list(self._buffers.values()))
+        self._release(list(self._buffers.values()) + [x for x in retired if isinstance(x, SharedBuffer)])
         self._buffers = {}
+        if self._own_sends is not None:
+            self._own_sends_plan.free()
+            load().sx_free(self._own_sends)
+            self._own_sends = None
 
 
-def group_for(process_group: dist.ProcessGroup) -> PeerGroup:
-    """The PeerGroup of `process_group`, created (collectively) on first use."""
+def group_for(process_group: dist.ProcessGroup, kernel_issue: Optional[bool] = None) -> PeerGroup:
+    """The PeerGroup of `process_group`, created (collectively) on first use. `kernel_issue`
+    says how it issues its sends (PeerGroup; None: from the host, or as the group already
+    does): a group keeps the way it was created with."""
     g = _by_process_group.get(process_group)
-    if g is not None:
-        return g
-    key = tuple(dist.get_process_group_ranks(process_group))
-    with _init_lock:
-        if key not in _groups:
-            _groups[key] = PeerGroup(process_group)
-        _by_process_group[process_group] = _groups[key]
-        return _groups[key]
+    if g is None:
+        key = tuple(dist.get_process_group_ranks(process_group))
+        with _init_lock:
+            if key not in _groups:
+                _groups[key] = PeerGroup(process_group, bool(kernel_issue))
+            g = _by_process_group[process_group] = _groups[key]
+    if kernel_issue is not None and kernel_issue == g.host_issued:
+        raise RuntimeError(
+            f"the SDMA transport of this group issues its sends {'from the host' if g.host_issued else 'by a kernel'}"
+            " and cannot change"
+        )
+    return g
+
+
+def has_group(process_group: dist.ProcessGroup) -> bool:
+    """Whether `process_group`'s PeerGroup exists already."""
+    if process_group in _by_process_group:
+        return True
+    return tuple(dist.get_process_group_ranks(process_group)) in _groups
 
 
 def _timeout_message(count: int, tag: int, call: int, missing: int) -> str:
     words = [i for i in range(MAX_FLAGS_PER_WAIT) if missing >> i & 1]
     plans = {ranks: g.engine_plan() for ranks, g in _groups.items()}
     rank = dist.get_rank() if dist.is_initialized() else "?"
+    if tag == _OWN_SENDS:
+        waited = f"the wait for its own sends, to peers {words} in send order, which the engines never finished"
+    else:
+        waited = f"wait {tag}, flag words {words} never set (word r is group rank r's)"
     return (
-        f"rank {rank}: {count} SDMA flag wait(s) gave up after {wait_seconds():g} s. First: call {call}, wait "
-        f"{tag}, flag words {words} never set (word r is group rank r's). Peer engines per group (peer "
-        f"rank: engine): {plans}"
+        f"rank {rank}: {count} SDMA flag wait(s) gave up after {wait_seconds():g} s. First: call {call}, "
+        f"{waited}. Peer engines per group (peer rank: engine): {plans}"
     )
 
 
@@ -430,8 +524,8 @@ def raise_if_waits_gave_up() -> None:
 
 
 class Call:
-    """One call on a slot (interface.Call): each send takes the next trigger, and each wait is
-    tagged with its order in the call, for the timeout report."""
+    """One call (interface.Call): each wait is tagged with its order in the call, for the timeout
+    report. Host-issued, the call takes a slot and each send the slot's next trigger."""
 
     def __init__(self, g: PeerGroup):
         global _slot, _call
@@ -439,32 +533,56 @@ class Call:
         if on_timeout() == "raise":
             raise_if_waits_gave_up()
         self._g = g
-        self.slot, _slot = _slot, (_slot + 1) % _SLOTS
         _call += 1
         self.id = _call
+        self._sends = 0
+        self._waits = 0
+        # Kernel-issued: whether the call's last send set the own-sends words going, and whether
+        # a wait has waited for them since.
+        self._closing = self._closed = False
+        if not g.host_issued:
+            _check(lib.sx_call_begin(), "sx_call_begin")
+            return
+        self.slot, _slot = _slot, (_slot + 1) % _SLOTS
         rc = lib.sx_arm(self.slot)
         if rc <= -2000:
             raise RuntimeError(f"flag copy {-rc - 2000} of an earlier call on slot {self.slot} never landed")
         if rc <= -1000:
             raise RuntimeError(f"data copy {-rc - 1000} of an earlier call on slot {self.slot} never landed")
         _check(rc, "sx_arm")
-        self._sends = 0
-        self._waits = 0
 
-    def send(self, route: "Plan", src: torch.Tensor, stream: torch.cuda.Stream) -> None:
+    def send(self, route: "Plan", src: torch.Tensor, stream: torch.cuda.Stream, last: bool = False) -> None:
+        lib = load()
+        if not self._g.host_issued:
+            if self._closing:
+                raise ValueError("a send after the call's last send")
+            if torch.cuda.is_current_stream_capturing():
+                # The graph replays this plan, into these buffers: they outlive their replacement.
+                route.captured = True
+                for buf in route.buffers:
+                    buf.captured = True
+            # The last send's kernel also sets the own-sends words going (see `end`).
+            own = self._g._own_sends if last else 0
+            _check(
+                lib.sx_plan_launch(route.id, src.data_ptr(), ctypes.c_void_p(stream.cuda_stream), own), "sx_plan_launch"
+            )
+            self._sends += 1
+            self._closing = last
+            return
         if self._sends >= _TRIGGERS:
             raise ValueError(f"at most {_TRIGGERS} sends per call")
         k = self._sends
-        lib = load()
         # Queued before the trigger is released, so the host issues them while the stream finishes.
         _check(lib.sx_plan_issue(self.slot, k, route.id, src.data_ptr(), self._g.one.data_ptr()), "sx_plan_issue")
         _check(lib.sx_release(self.slot, k, ctypes.c_void_p(stream.cuda_stream)), "sx_release")
         self._sends += 1
 
-    def wait(self, channel: int, stream: torch.cuda.Stream) -> None:
+    def wait(self, channel: int, stream: torch.cuda.Stream, last: bool = False) -> None:
         g = self._g
         if g.world > MAX_FLAGS_PER_WAIT:
             raise ValueError(f"at most {MAX_FLAGS_PER_WAIT} ranks per group; got {g.world}")
+        # The call's last wait also waits for the own-sends words its last send set going.
+        closes = last and self._closing and not self._closed
         _check(
             load().sx_wait_flags(
                 ctypes.c_void_p(stream.cuda_stream),
@@ -475,13 +593,36 @@ class Call:
                 self._waits,
                 self.id,
                 int(on_timeout() == "abort"),
+                g._own_sends if closes else 0,
+                len(g.peers) if closes else 0,
+                _OWN_SENDS,
             ),
             "sx_wait_flags",
         )
         self._waits += 1
+        self._closed = self._closed or closes
 
-    def end(self) -> None:
-        pass
+    def end(self, stream: torch.cuda.Stream) -> bool:
+        g = self._g
+        if g.host_issued or not self._sends:
+            return False
+        if self._closed:
+            return True
+        lib, on_stream = load(), ctypes.c_void_p(stream.cuda_stream)
+        # Each peer's engine sets a word behind all this call sent to the peer; the stream waits
+        # for the words, so the sources are free once it gets here. The call's last send and
+        # wait do both when they are told they are the last; else a plan without copies and a
+        # wait of their own do.
+        if not self._closing:
+            _check(lib.sx_plan_launch(g._own_sends_plan.id, 0, on_stream, 0), "sx_plan_launch (own sends)")
+        block = int(on_timeout() == "abort")
+        _check(
+            lib.sx_wait_flags(
+                on_stream, g._own_sends, len(g.peers), -1, wait_seconds(), _OWN_SENDS, self.id, block, 0, 0, 0
+            ),
+            "sx_wait_flags (own sends)",
+        )
+        return True
 
 
 class Plan:
@@ -512,6 +653,8 @@ class Plan:
             raise RuntimeError(f"sx_plan_create failed with {self.id}")
         # The buffers the copies write into (set by PeerGroup.route).
         self.buffers: List[SharedBuffer] = []
+        # True once a CUDA graph has captured a send of it (Call.send).
+        self.captured = False
 
     def free(self) -> None:
         if self.id >= 0:
@@ -523,3 +666,14 @@ def debug_drop_flag(ahead: int, issue: int, peer_index: int) -> None:
     """Test hook: in the `ahead`-th call started from now, the `issue`-th send (from 0) loses its
     flag write to peers[peer_index]."""
     load().sx_debug_drop_flag(ahead, issue, peer_index)
+
+
+def debug_issued_bytes(process_group: dist.ProcessGroup) -> List[int]:
+    """Test hook: the bytes of commands kernels have handed to each engine of the group's
+    kernel-issued transport so far. A ring holds RING_BYTES of them."""
+    lib, issued = load(), []
+    for engine in sorted(set(group_for(process_group).engines)):
+        out = ctypes.c_uint64()
+        _check(lib.sx_debug_ring_issued(engine, ctypes.byref(out)), f"sx_debug_ring_issued({engine})")
+        issued.append(out.value)
+    return issued

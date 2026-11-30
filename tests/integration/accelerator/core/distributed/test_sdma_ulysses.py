@@ -9,6 +9,37 @@ pytestmark = [pytest.mark.multi_gpu, pytest.mark.rocm]
 # the views it read held the right data before and after.
 BACKEND = "AITER"
 HEAD_DIM = 64
+# Options every Ulysses all-to-all config of a worker carries (`_configure`); a worker whose
+# sends a kernel issues sets kernel_issue here before its first call.
+_OPTIONS = {}
+
+
+def _kernel_issue_built():
+    """Whether the transport library has, or would be built with, the kernel-issued path. Asked
+    without a GPU: the test process starts no device context."""
+    import ctypes
+    import os
+
+    from xfuser.core.distributed.sdma import build
+
+    prebuilt = os.environ.get("XDIT_SDMA_LIB")
+    if prebuilt:
+        return bool(ctypes.CDLL(prebuilt).sx_kernel_issue())
+    return bool(build.thunk_flags(build.find_hipcc()))
+
+
+@pytest.fixture(params=[False, True], ids=["host-issued", "kernel-issued"])
+def kernel_issue(request):
+    """Who issues the SDMA sends: the host, or a kernel on the stream."""
+    if request.param and not _kernel_issue_built():
+        pytest.skip("the SDMA transport library has no kernel-issued path here (no static KFD thunk)")
+    return request.param
+
+
+@pytest.fixture
+def kernel_issued():
+    if not _kernel_issue_built():
+        pytest.skip("the SDMA transport library has no kernel-issued path here (no static KFD thunk)")
 
 
 def _setup(rank, world_size, init_method, ulysses, cfg=1):
@@ -45,7 +76,7 @@ def _set_config(config):
 def _configure(mode, head_groups, **options):
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 
-    return _set_config(UlyssesA2AConfig(mode, head_groups, **options))
+    return _set_config(UlyssesA2AConfig(mode, head_groups, **{**_OPTIONS, **options}))
 
 
 def _bhsd(generator, device, batch, seq, heads):
@@ -56,12 +87,12 @@ def _bhsd(generator, device, batch, seq, heads):
     return x.transpose(1, 2)
 
 
-def exchange_mismatches(group, case, seed, rccl=False, qk_first=False):
+def exchange_mismatches(group, case, seed, rccl=False, qk_first=False, kernel_issue=False):
     """Run one exchange and count wrong elements, over every view attention sees and the output.
 
     Each rank all-gathers the inputs to know what each head group's views must hold, joint rows
     included; the stand-in for attention returns 2 * Q + 1, exact in any layout, so the output
-    of this rank must be 2 * Q + 1 for its own rows.
+    of this rank must be 2 * Q + 1 for its own rows. `kernel_issue`: a kernel issues the sends.
     """
     import torch
     import torch.distributed as dist
@@ -105,7 +136,7 @@ def exchange_mismatches(group, case, seed, rccl=False, qk_first=False):
         # Each head group in two sends: Q and K first, then the rest.
         rows = [x.shape[2] for x in tensors]
         exchange = ulysses.Exchange.make(world, batch, HEAD_DIM, q.dtype, rows, heads, reserved, groups)
-        ulysses.begin(group, exchange)
+        ulysses.begin(group, exchange, kernel_issue=kernel_issue)
         offsets = [0] * len(tensors)
         for gi, group_sizes in enumerate(sizes):
             pieces = [ulysses.pieces_from_heads(x, world, offsets[t], group_sizes[t]) for t, x in enumerate(tensors)]
@@ -114,7 +145,7 @@ def exchange_mismatches(group, case, seed, rccl=False, qk_first=False):
             ulysses.send(group, gi, ulysses.pack_group(pieces[2:]))
         out = ulysses.finish(group, attend, local, concurrent)
     else:
-        out = ulysses.attention(tensors, attend, group, groups, concurrent, reserved, local, rccl)
+        out = ulysses.attention(tensors, attend, group, groups, concurrent, reserved, local, rccl, kernel_issue)
     wrong = (out != q.transpose(1, 2) * 2 + 1).sum() + sum(counts)
     return int(wrong.item())
 
@@ -137,25 +168,28 @@ EXCHANGES = [
 ]
 
 
-def _exchange_worker(rank, world_size, init_method, cfg, rccl):
+def _exchange_worker(rank, world_size, init_method, cfg, rccl, kernel_issue=False):
     import torch.distributed as dist
     from yunchang.globals import PROCESS_GROUP
 
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+
+    def mismatches(case, seed):
+        return exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, seed, rccl, kernel_issue=kernel_issue)
 
     try:
         _setup(rank, world_size, init_method, world_size // cfg, cfg)
         for index, case in enumerate(EXCHANGES):
             # Several calls in a row, as layers make them, each with new data.
             for call in range(3):
-                wrong = exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 10 * index + call, rccl)
+                wrong = mismatches(case, 10 * index + call)
                 assert wrong == 0, f"{case}: {wrong} wrong elements"
         # Then every call a different shape, head-group count and stream setting than the one
         # before, as a model's different attention layers make them: the layout, copy plans and
         # flag words change between consecutive calls.
         for sweep in range(2):
             for index, case in enumerate(EXCHANGES):
-                wrong = exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 1000 + 100 * sweep + index, rccl)
+                wrong = mismatches(case, 1000 + 100 * sweep + index)
                 assert wrong == 0, f"interleaved {case}: {wrong} wrong elements"
         dist.barrier()
     finally:
@@ -164,20 +198,20 @@ def _exchange_worker(rank, world_size, init_method, cfg, rccl):
 
 
 @pytest.mark.parametrize("world_size", [2, 4, 8])
-def test_sdma_exchange(accelerator_ranks, world_size):
-    accelerator_ranks(_exchange_worker, world_size=world_size, timeout=600, args=(1, False))
+def test_sdma_exchange(accelerator_ranks, world_size, kernel_issue):
+    accelerator_ranks(_exchange_worker, world_size=world_size, timeout=600, args=(1, False, kernel_issue))
 
 
 @pytest.mark.parametrize("world_size", [4, 8])
-def test_sdma_exchange_under_cfg_parallel(accelerator_ranks, world_size):
-    accelerator_ranks(_exchange_worker, world_size=world_size, timeout=600, args=(2, False))
+def test_sdma_exchange_under_cfg_parallel(accelerator_ranks, world_size, kernel_issue):
+    accelerator_ranks(_exchange_worker, world_size=world_size, timeout=600, args=(2, False, kernel_issue))
 
 
 def test_packed_exchange_over_rccl(accelerator_ranks):
     accelerator_ranks(_exchange_worker, world_size=4, timeout=600, args=(1, True))
 
 
-def _split_send_worker(rank, world_size, init_method):
+def _split_send_worker(rank, world_size, init_method, kernel_issue):
     from yunchang.globals import PROCESS_GROUP
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
 
@@ -186,16 +220,48 @@ def _split_send_worker(rank, world_size, init_method):
         for call in range(12):
             case = (1, 96 if call % 3 else 1024, 96 if call % 3 else 1024, 5, 5, 0, 0, True, 1 + call % 2, False)
             for qk_first in (False, True):
-                wrong = exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, call, qk_first=qk_first)
+                wrong = exchange_mismatches(
+                    PROCESS_GROUP.ULYSSES_PG, case, call, qk_first=qk_first, kernel_issue=kernel_issue
+                )
                 assert wrong == 0, f"qk_first={qk_first}, call={call}: {wrong} wrong elements"
     finally:
         destroy_model_parallel()
         destroy_distributed_environment()
 
 
-def test_head_groups_sent_in_parts(accelerator_ranks):
+def test_head_groups_sent_in_parts(accelerator_ranks, kernel_issue):
     """Q and K sent before V, with one and two head groups, between calls sent whole."""
-    accelerator_ranks(_split_send_worker, world_size=2, timeout=300)
+    accelerator_ranks(_split_send_worker, world_size=2, timeout=300, args=(kernel_issue,))
+
+
+def _ring_wrap_worker(rank, world_size, init_method):
+    import torch.distributed as dist
+    from yunchang.globals import PROCESS_GROUP
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.core.distributed.sdma import transport
+
+    # Many head groups: many small sends per call, so the commands fill a queue quickly.
+    case = (1, 32, 32, 16, 16, 0, 0, True, 16, False)
+    try:
+        _setup(rank, world_size, init_method, world_size)
+        group = PROCESS_GROUP.ULYSSES_PG
+        call = 0
+        # Until every queue has been written twice over.
+        while call == 0 or min(transport.debug_issued_bytes(group)) < 2 * transport.RING_BYTES + 4096:
+            wrong = exchange_mismatches(group, case, call, kernel_issue=True)
+            assert wrong == 0, f"call {call}: {wrong} wrong elements"
+            call += 1
+            assert call < 20000, transport.debug_issued_bytes(group)
+        dist.barrier()
+    finally:
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_kernel_issued_sends_wrap_their_queue(accelerator_ranks, kernel_issued):
+    """The kernel writes its commands into a ring it starts over in; every call stays right."""
+    accelerator_ranks(_ring_wrap_worker, world_size=2, timeout=900)
 
 
 def _qk_first_compiled_worker(rank, world_size, init_method):
@@ -405,6 +471,79 @@ def test_compiled_with_cuda_graphs_the_ops_run_between_graphs(accelerator_ranks)
     accelerator_ranks(_cuda_graph_worker, world_size=4, timeout=900)
 
 
+def _captured_worker(rank, world_size, init_method):
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.core.distributed.sdma import transport
+    from xfuser.model_executor.layers.usp import USP
+
+    original_begin = transport.PeerGroup.begin
+    calls = []
+
+    def counted_begin(group):
+        calls.append(1)
+        return original_begin(group)
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch._dynamo.config.recompile_limit = 64
+        transport.PeerGroup.begin = counted_begin
+        _OPTIONS["kernel_issue"] = True
+
+        def layer(x, w):
+            # Two attentions, as consecutive blocks are: the second works in memory the first freed.
+            for _ in range(2):
+                q, k, v = (torch.nn.functional.linear(x, w) * (i + 1) for i in range(3))
+                q, k, v = (t.unflatten(-1, (-1, HEAD_DIM)).transpose(1, 2) for t in (q, k, v))
+                x = x + USP(q, k, v).transpose(1, 2).flatten(2)[..., : x.shape[-1]]
+            return x
+
+        # One compilation per shape, each with a CUDA graph of its own.
+        graphed = torch.compile(layer, mode="reduce-overhead", dynamic=False)
+        reference = torch.compile(layer, dynamic=False)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        w = torch.randn(6 * world_size * HEAD_DIM, 256, generator=generator, device=device, dtype=torch.bfloat16)
+        w = w * 0.05
+        # Each shape's first call is a warm-up run, its second the capture, the rest replays. The
+        # shapes take turns so that a graph is captured after another shape's warm-up has grown the
+        # transport's buffers (its routes are made anew inside the capture), and replayed after a
+        # third shape has grown them again (it still sends into the buffers it captured, on every
+        # rank). Last, group streams: the capture then attends on the capturing stream.
+        schedule = [384, 1536, 384, 1536, 384, 1536, 2304, 2304, 2304, 384, 1536, 2304]
+        schedule = [(rows, False) for rows in schedule] + [(384, True)] * 4
+        seen = {}
+        for step, (rows, group_streams) in enumerate(schedule):
+            x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+            expected = _usp_call(reference, x, w, "packed", 2)
+            before = len(calls)
+            previous = _configure("sdma", 2, group_streams=group_streams)
+            try:
+                actual = graphed(x, w).clone()
+            finally:
+                _set_config(previous)
+            # The same layout and the same compiled code either way.
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=lambda m: f"step {step}: {m}")
+            # A warm-up run and the capture go through the transport; a replay runs no host code.
+            replayed = seen.get((rows, group_streams), 0) >= 2
+            seen[rows, group_streams] = seen.get((rows, group_streams), 0) + 1
+            assert (len(calls) == before) == replayed, f"step {step}: {len(calls) - before} calls on the transport"
+        dist.barrier()
+    finally:
+        transport.PeerGroup.begin = original_begin
+        torch.compiler.reset()
+        torch.cuda.synchronize()
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@pytest.mark.parametrize("world_size", [2, 8])
+def test_kernel_issued_calls_replay_in_cuda_graphs(accelerator_ranks, kernel_issued, world_size):
+    """Compiled with CUDA graphs, the exchange is captured with the model's kernels and replayed."""
+    accelerator_ranks(_captured_worker, world_size=world_size, timeout=900)
+
+
 def _usp(q, k, v, mode, head_groups, **kwargs):
     from xfuser.model_executor.layers.usp import USP
 
@@ -415,7 +554,7 @@ def _usp(q, k, v, mode, head_groups, **kwargs):
         _set_config(previous)
 
 
-def _usp_worker(rank, world_size, init_method):
+def _usp_worker(rank, world_size, init_method, kernel_issue):
     import torch
     import torch.distributed as dist
 
@@ -423,6 +562,7 @@ def _usp_worker(rank, world_size, init_method):
 
     try:
         device = _setup(rank, world_size, init_method, world_size)
+        _OPTIONS["kernel_issue"] = kernel_issue
         generator = torch.Generator(device=device).manual_seed(rank)
         heads = 6 * world_size
         q, k, v = (_bhsd(generator, device, 1, 256, heads) for _ in range(3))
@@ -464,21 +604,14 @@ def _usp_worker(rank, world_size, init_method):
         destroy_distributed_environment()
 
 
-def test_usp_on_sdma_matches_rccl(accelerator_ranks):
-    accelerator_ranks(_usp_worker, world_size=4, timeout=600)
+def test_usp_on_sdma_matches_rccl(accelerator_ranks, kernel_issue):
+    accelerator_ranks(_usp_worker, world_size=4, timeout=600, args=(kernel_issue,))
 
 
-def _grouped_qkv_worker(rank, world_size, init_method):
-    from types import SimpleNamespace
-
+def _grouped_model():
+    """An attention module whose Q/K/V `usp_sdma.prepare` sets up to project per head group, and
+    a norm and rotation per head, as the models' QK norm and RoPE are."""
     import torch
-    import torch.distributed as dist
-    from yunchang.globals import PROCESS_GROUP
-
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.model_executor.layers import usp_sdma
-    from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
-    from xfuser.model_executor.layers.usp import USP
 
     class Processor:
         sdma_grouped_qkv = True
@@ -490,9 +623,26 @@ def _grouped_qkv_worker(rank, world_size, init_method):
             self.to_q, self.to_k, self.to_v = (torch.nn.Linear(dim, heads * HEAD_DIM) for _ in range(3))
 
     def norm_rope(q, k, v):
-        # Per head, as the models' QK norm and RoPE are: [b, s, h, d] with any subset of heads.
+        # [b, s, h, d] with any subset of heads.
         q, k = (x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + 1e-6).to(x.dtype) for x in (q, k))
         return q, k.flip(-1), v
+
+    return Attention, norm_rope
+
+
+def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+    from yunchang.globals import PROCESS_GROUP
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
+    from xfuser.model_executor.layers.usp import USP
+
+    Attention, norm_rope = _grouped_model()
 
     def plain(attn, x):
         q, k, v = (m(x).unflatten(-1, (-1, HEAD_DIM)) for m in (attn.to_q, attn.to_k, attn.to_v))
@@ -507,6 +657,7 @@ def _grouped_qkv_worker(rank, world_size, init_method):
     try:
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
+        _OPTIONS["kernel_issue"] = kernel_issue
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         generator = torch.Generator(device=device).manual_seed(rank)
@@ -547,11 +698,79 @@ def _grouped_qkv_worker(rank, world_size, init_method):
         destroy_distributed_environment()
 
 
-def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks):
-    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900)
+def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel_issue):
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue,))
 
 
-def _lost_flag_worker(rank, world_size, init_method):
+def _captured_grouped_worker(rank, world_size, init_method):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+    from yunchang.globals import PROCESS_GROUP
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+
+    Attention, norm_rope = _grouped_model()
+
+    def layer(attn, x):
+        # Two attentions, as consecutive blocks are: the second works in memory the first freed.
+        for _ in range(2):
+            out = usp_sdma.grouped_qkv_attention(
+                attn, x, norm_rope, backend=None, attention_kwargs={}, group=PROCESS_GROUP.ULYSSES_PG
+            )
+            x = x + out.transpose(1, 2).flatten(2)[..., : x.shape[-1]]
+        return x
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch._dynamo.config.recompile_limit = 64
+        _OPTIONS["kernel_issue"] = True
+        torch.manual_seed(0)  # the same weights on every rank
+        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        previous = _configure("sdma", 2, overlap_qkv=True)
+        try:
+            usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+            # As the runner compiles such a model: without Inductor's deterministic mode each
+            # compilation picks the block size of the norm's reduction by timing.
+            exact = hasattr(torch._inductor.config, "deterministic")
+            options = {"deterministic": True, "triton.persistent_reductions": False} if exact else {}
+            graphed = torch.compile(layer, options={**options, "triton.cudagraphs": True}, dynamic=False)
+            reference = torch.compile(layer, options=options, dynamic=False)
+            # Per shape a warm-up run, the capture, then replays, each with new data.
+            for step, rows in enumerate([192, 768] * 4):
+                x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+                _configure("packed", 2, overlap_qkv=True)
+                expected = reference(attn, x)
+                _configure("sdma", 2, overlap_qkv=True)
+                actual = graphed(attn, x).clone()
+                # The same layout and the same compiled code either way.
+                torch.testing.assert_close(
+                    actual,
+                    expected,
+                    rtol=0 if exact else 1.6e-2,
+                    atol=0 if exact else 1e-2,
+                    msg=lambda m: f"step {step}: {m}",
+                )
+        finally:
+            _set_config(previous)
+        dist.barrier()
+    finally:
+        torch.compiler.reset()
+        torch.cuda.synchronize()
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@pytest.mark.parametrize("world_size", [4, 8])
+def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, kernel_issued, world_size):
+    """Each head group's send, captured between the groups' projections, replays with them."""
+    accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900)
+
+
+def _lost_flag_worker(rank, world_size, init_method, kernel_issue):
     import os
 
     import torch.distributed as dist
@@ -567,13 +786,13 @@ def _lost_flag_worker(rank, world_size, init_method):
     case = (1, 64, 64, 5, 5, 0, 0, True, 1, False)
     try:
         _setup(rank, world_size, init_method, world_size)
-        exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 0)
+        exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 0, kernel_issue=kernel_issue)
         dist.barrier()
         # In rank 0's next call, its output push (the call's second issue) to its first peer,
         # rank 1, loses its flag: rank 1's wait for the outputs gives up, and no one waits on it.
         if rank == 0:
             transport.debug_drop_flag(1, 1, 0)
-        exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 1)
+        exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 1, kernel_issue=kernel_issue)
         try:
             transport.raise_if_waits_gave_up()
             message = ""
@@ -587,5 +806,5 @@ def _lost_flag_worker(rank, world_size, init_method):
         destroy_distributed_environment()
 
 
-def test_lost_flag_is_reported_by_the_rank_that_waited(accelerator_ranks):
-    accelerator_ranks(_lost_flag_worker, world_size=2, timeout=300)
+def test_lost_flag_is_reported_by_the_rank_that_waited(accelerator_ranks, kernel_issue):
+    accelerator_ranks(_lost_flag_worker, world_size=2, timeout=300, args=(kernel_issue,))

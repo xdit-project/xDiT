@@ -169,7 +169,8 @@ def test_runner_options_select_the_transport():
         args.ulysses_sdma_head_groups,
         args.ulysses_sdma_group_streams,
         args.ulysses_sdma_overlap_qkv,
-    ) == ("sdma", 3, True, False)
+        args.ulysses_sdma_kernel_issue,
+    ) == ("sdma", 3, True, False, False)
     assert parser.parse_args(["--model", "Wan2.2-T2V"]).ulysses_a2a == "default"
 
 
@@ -183,7 +184,12 @@ def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_gr
 
 @pytest.mark.parametrize(
     "option",
-    [{"ulysses_sdma_head_groups": 2}, {"ulysses_sdma_group_streams": True}, {"ulysses_sdma_overlap_qkv": True}],
+    [
+        {"ulysses_sdma_head_groups": 2},
+        {"ulysses_sdma_group_streams": True},
+        {"ulysses_sdma_overlap_qkv": True},
+        {"ulysses_sdma_kernel_issue": True},
+    ],
 )
 def test_sdma_tuning_options_need_the_sdma_transport(option):
     from xfuser.config.args import xFuserArgs
@@ -201,12 +207,12 @@ def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     assert xFuserArgs(**common).attention_a2a == "mxfp8-e4m3"
 
 
-def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8):
+def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8, kernel_issue=False):
     """A runtime state holding only the Ulysses all-to-all options, on `world` Ulysses ranks."""
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
     from xfuser.core.distributed import runtime_state
 
-    config = UlyssesA2AConfig(mode, head_groups, overlap_qkv=overlap_qkv)
+    config = UlyssesA2AConfig(mode, head_groups, overlap_qkv=overlap_qkv, kernel_issue=kernel_issue)
     monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=SimpleNamespace(ulysses_a2a=config)))
     monkeypatch.setattr(usp_sdma, "get_ulysses_parallel_world_size", lambda: world)
     monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: None)
@@ -308,6 +314,20 @@ def test_host_issued_copies_compile_without_cuda_graphs(monkeypatch, mode, trans
     assert usp_sdma.compile_mode(mode) == expected
 
 
+@pytest.mark.parametrize("mode", ["reduce-overhead", "max-autotune", "default"])
+def test_kernel_issued_copies_keep_cuda_graphs(monkeypatch, mode):
+    _ulysses_a2a(monkeypatch, "sdma", 2, kernel_issue=True)
+    assert usp_sdma.compile_mode(mode) == mode
+    assert usp_sdma._call_ops()[0] is torch.ops.xfuser.sdma_ulysses_begin_kernel_issued
+
+
+def test_only_the_sdma_transport_issues_by_kernel(monkeypatch):
+    # The SDMA layout over the default all-to-all has no copies to issue.
+    _ulysses_a2a(monkeypatch, "packed", 2, kernel_issue=True)
+    assert not usp_sdma.kernel_issued()
+    assert usp_sdma._call_ops()[0] is torch.ops.xfuser.sdma_ulysses_begin
+
+
 def _component(grouped):
     """A transformer whose one attention module `prepare` did or did not set up to project per head group."""
     component = torch.nn.Module()
@@ -315,6 +335,9 @@ def _component(grouped):
     if grouped:
         component.attn._xfuser_sdma_qkv_layout = (8, [(1,), (2,)], 128)
     return component
+
+
+_REPEATABLE = {"deterministic": True, "triton.persistent_reductions": False}
 
 
 @pytest.mark.parametrize(
@@ -333,7 +356,8 @@ def _component(grouped):
     ],
 )
 def test_per_group_projections_compile_in_deterministic_mode(monkeypatch, mode, transport, grouped, expected_mode):
-    """Per-group projections leave a reduction whose block size Inductor would pick by timing."""
+    """Per-group projections leave a reduction whose block size Inductor would pick by timing,
+    and its form (persistent or looped) by the size compiled first."""
     _ulysses_a2a(monkeypatch, transport, 2, overlap_qkv=True)
     kwargs = usp_sdma.compile_kwargs(mode, _component(grouped))
     assert kwargs["mode"] == expected_mode
@@ -341,9 +365,22 @@ def test_per_group_projections_compile_in_deterministic_mode(monkeypatch, mode, 
         assert kwargs["options"] is None
     else:
         without_graphs = usp_sdma.compile_mode(mode)
-        assert kwargs["options"] == {**torch._inductor.list_mode_options(without_graphs), "deterministic": True}
+        assert kwargs["options"] == {**torch._inductor.list_mode_options(without_graphs), **_REPEATABLE}
     # torch.compile checks the option names and takes a mode or options, not both.
     torch.compile(torch.nn.Identity(), **kwargs)
+
+
+def test_kernel_issued_per_group_projections_keep_cuda_graphs_in_deterministic_mode(monkeypatch):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True, kernel_issue=True)
+    kwargs = usp_sdma.compile_kwargs("reduce-overhead", _component(True))
+    assert kwargs["mode"] is None
+    assert kwargs["options"] == {**torch._inductor.list_mode_options("reduce-overhead"), **_REPEATABLE}
+    assert kwargs["options"]["triton.cudagraphs"]
+    torch.compile(torch.nn.Identity(), **kwargs)
+    assert usp_sdma.compile_kwargs("reduce-overhead", _component(False)) == {
+        "mode": "reduce-overhead",
+        "options": None,
+    }
 
 
 def test_prepare_marks_the_modules_whose_compilation_turns_deterministic(monkeypatch, registered):

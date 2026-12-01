@@ -56,12 +56,7 @@ def quantize_qk_to_fp4(
         do_shuffle=False,
     )
 
-    fp4 = (
-        fp4_data
-        .reshape(batch, padded_seqlen, nheads, headdim // 2)
-        .view(torch.int8)
-        .view(torch.float4_e2m1fn_x2)
-    )
+    fp4 = fp4_data.reshape(batch, padded_seqlen, nheads, headdim // 2).view(torch.int8).view(torch.float4_e2m1fn_x2)
     # Slice back to original seqlen for the kernel
     if padded_seqlen > seqlen:
         fp4 = fp4[:, :seqlen, ...].contiguous()
@@ -74,8 +69,7 @@ def quantize_qk_to_fp4(
     total_k = (nheads * sf_kph) // 4
 
     sf = (
-        sf_data
-        .reshape(total_m, total_k, 32, 4, 4)
+        sf_data.reshape(total_m, total_k, 32, 4, 4)
         .reshape(batch, rest_m, nheads, rest_k, 32, 4, 4)
         .permute(0, 2, 1, 3, 4, 5, 6)
         .contiguous()

@@ -39,7 +39,7 @@ from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
     fused_qk_norm_rope,
     fused_qk_norm_rope_packed,
     wan_flydsl_hadamard,
-    _HAS_FLYDSL,
+    _has_flydsl,
 )
 from xfuser.model_executor.layers import usp_sdma
 
@@ -144,7 +144,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         # automatically when importable (no env flag, no Triton path); the entry
         # self-falls-back to the diffusers reference for out-of-envelope shapes.
         # value carries no norm/rope -- it just needs the head split.
-        if _HAS_FLYDSL and rotary_emb is not None:
+        if _has_flydsl() and rotary_emb is not None:
             query, key = fused_qk_norm_rope(
                 query,
                 key,
@@ -193,7 +193,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             raise RuntimeError("Attention A2A requires USP")
         if encoder_hidden_states is not None or attn.add_k_proj is not None:
             raise RuntimeError("Attention A2A supports Wan self-attention only")
-        if rotary_emb is None or not _HAS_FLYDSL:
+        if rotary_emb is None or not _has_flydsl():
             raise RuntimeError("Attention A2A requires the Wan FlyDSL preprocessing path")
         if get_ulysses_parallel_world_size() <= 1 or get_ring_parallel_world_size() != 1:
             raise RuntimeError("Attention A2A requires Ulysses-only sequence parallelism")

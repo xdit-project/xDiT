@@ -46,7 +46,7 @@ def test_wan_a2a_does_not_fall_back_without_flydsl_preprocessing():
     attn = SimpleNamespace(add_k_proj=None)
 
     with (
-        mock.patch.object(transformer_wan, "_HAS_FLYDSL", False),
+        mock.patch.object(transformer_wan, "_has_flydsl", lambda: False),
         pytest.raises(RuntimeError, match="requires the Wan FlyDSL preprocessing path"),
     ):
         processor._call_attention_a2a(

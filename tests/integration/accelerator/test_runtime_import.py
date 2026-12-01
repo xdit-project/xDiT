@@ -63,15 +63,15 @@ def test_import_leaves_the_gpu_uninitialized(module):
     "module",
     [
         "xfuser.model_executor.layers.attention_processor",
-        "xfuser.model_executor.layers.usp_legacy",
         "xfuser.model_executor.models.runner_models.base_model",
-        # The transformers use the Ulysses attention.
+        # The transformers load the FlyDSL kernels and the Ulysses attention.
         "xfuser.model_executor.models.transformers.transformer_flux",
         "xfuser.model_executor.models.transformers.transformer_wan",
     ],
 )
-def test_model_executor_import_does_not_load_yunchang(module):
+def test_model_executor_import_does_not_load_aiter_or_yunchang(module):
     # The model executor still initializes the GPU: the diffusers models load
-    # torchao, which queries the device on ROCm at import, and the layer modules
-    # load AITER (#1043). yunchang loads when sequence parallelism uses it.
-    assert "yunchang" not in _import_in_fresh_interpreter(module)["loaded"]
+    # torchao through peft and transformers, and torchao queries the device on
+    # ROCm at import (#1043). AITER loads when a layer uses it, and yunchang
+    # loads when sequence parallelism uses it.
+    assert _import_in_fresh_interpreter(module)["loaded"] == []

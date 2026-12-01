@@ -27,7 +27,7 @@ from xfuser.core.distributed import (
     get_sequence_parallel_world_size,
     get_ulysses_parallel_world_size,
 )
-from xfuser.model_executor.layers.fused_qk_rope_flydsl import _HAS_FLYDSL, flydsl_fused_qk_norm_rope
+from xfuser.model_executor.layers.fused_qk_rope_flydsl import _has_flydsl, flydsl_fused_qk_norm_rope
 from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.usp import (
     _combined_qkv_all_to_all,
@@ -73,7 +73,7 @@ def _qk_norm_rope(attn, query, key, rotary_emb, key_out=None):
 
     With ``key_out`` the key is written there and returned in its place.
     """
-    if _HAS_FLYDSL:
+    if _has_flydsl():
         return flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, rotary_emb, key_out=key_out)
     cos, sin = rotary_emb
     freqs = torch.complex(cos[:, 0::2], sin[:, 0::2])

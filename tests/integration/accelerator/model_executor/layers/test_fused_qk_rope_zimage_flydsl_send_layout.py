@@ -2,16 +2,21 @@
 
 import pytest
 import torch
+from diffusers.models.normalization import RMSNorm
+
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
 pytestmark = pytest.mark.rocm
 
 fused = pytest.importorskip("xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl")
-if not fused._HAS_FLYDSL or not torch.cuda.is_available():
-    pytest.skip("requires FlyDSL on a ROCm device", allow_module_level=True)
 
-from diffusers.models.normalization import RMSNorm  # noqa: E402
 
-from xfuser.model_executor.layers.ulysses_layout import to_send_layout  # noqa: E402
+@pytest.fixture(autouse=True)
+def _require_flydsl():
+    # Check when the tests run: _has_flydsl() imports AITER, which must not occur during collection.
+    if not torch.cuda.is_available() or not fused._has_flydsl():
+        pytest.skip("requires FlyDSL on a ROCm device")
+
 
 HEAD_DIM = 128
 

@@ -55,7 +55,7 @@ def transformer(monkeypatch):
     monkeypatch.setattr(flux, "get_sp_group", lambda: SimpleNamespace(all_gather=lambda sample, dim: sample))
     monkeypatch.setattr(flux, "get_cfg_group", lambda: SimpleNamespace(all_gather=lambda sample, dim: sample))
     monkeypatch.setattr(flux, "USP", _local_usp)
-    monkeypatch.setattr(flux, "_HAS_FLYDSL", False)
+    monkeypatch.setattr(flux, "_has_flydsl", lambda: False)
     torch.manual_seed(0)
     return flux.xFuserFlux1Transformer2DWrapper(
         in_channels=8,

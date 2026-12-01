@@ -367,7 +367,7 @@ def test_send_world_rejects_layouts_it_cannot_express(batch, heads, world):
         flydsl_fused_qk_norm_rope(query, query, None, None, (cos, sin), send_world=world)
 
 
-@pytest.mark.skipif(not _module._HAS_FLYDSL, reason="the custom op is only registered with FlyDSL")
+@pytest.mark.skipif(not _module._FLYDSL_IMPORTED, reason="the custom op is only registered with FlyDSL")
 @pytest.mark.parametrize("world", [1, 4])
 def test_fake_op_matches_the_real_output_layout(world):
     """A fake/real shape mismatch is a silent miscompile under Inductor."""

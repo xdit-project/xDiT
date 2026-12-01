@@ -1,5 +1,6 @@
 """Output projections that consume a quantized attention output, with fake AITER kernels."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -50,8 +51,8 @@ def fake_mxfp4(monkeypatch):
         get_hip_quant=get_hip_quant,
         gemm_a4w4=gemm_a4w4,
     )
-    monkeypatch.setattr(mxfp4_linear, "aiter", fake, raising=False)
-    monkeypatch.setattr(mxfp4_linear, "shuffle_weight", lambda weight, layout: weight, raising=False)
+    monkeypatch.setitem(sys.modules, "aiter", fake)
+    monkeypatch.setitem(sys.modules, "aiter.ops.shuffle", SimpleNamespace(shuffle_weight=lambda weight, layout: weight))
     return fake
 
 
@@ -68,9 +69,11 @@ def fake_mxfp6(monkeypatch):
     ):
         return _fake_gemm(activation_packed, rows, out_features)
 
-    monkeypatch.setattr(mxfp6_linear, "mxfp6_gemm_pack_size", pack_size)
-    monkeypatch.setattr(mxfp6_linear, "quant_mxfp6_gemm", quantize)
-    monkeypatch.setattr(mxfp6_linear, "gemm_a6w6", gemm_a6w6)
+    monkeypatch.setitem(
+        sys.modules,
+        "aiter.ops.gemm_op_a6w6",
+        SimpleNamespace(mxfp6_gemm_pack_size=pack_size, quant_mxfp6_gemm=quantize, gemm_a6w6=gemm_a6w6),
+    )
     return quantize
 
 

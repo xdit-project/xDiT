@@ -2,21 +2,20 @@ import torch
 import torch.nn as nn
 import math
 
-try:
-    import aiter
-    from aiter.ops.shuffle import shuffle_weight
-except Exception:  # noqa: BLE001 - without a visible GPU, aiter raises RuntimeError on import
-    pass  # Error will be thrown in base_model.py, if mxfp4 gemms are enabled but AITER is not available.
 from typing import Optional
 from xfuser.config.attention_a2a_codecs import MXFP4
 from xfuser.core.distributed.runtime_state import get_runtime_state
+from xfuser.model_executor.layers.aiter_imports import require_aiter
 from xfuser.model_executor.layers.quantized_attention_output import prequantized_consumer
+
+# base_model.py reports a missing AITER before the mxfp4 GEMMs are used.
 
 
 @torch.library.custom_op("xfuser::mxfp4_gemm", mutates_args=())
 def _mxfp4_gemm(
     a: torch.Tensor, w_quant: torch.Tensor, w_scale: torch.Tensor, bias: Optional[torch.Tensor] = None
 ) -> torch.Tensor:
+    aiter = require_aiter()
     quant_func = aiter.get_hip_quant(aiter.QuantType.per_1x32)
     a_quant, a_scale = quant_func(a, shuffle=True)
     output = aiter.gemm_a4w4(a_quant, w_quant, a_scale, w_scale, bpreshuffle=True, bias=bias)
@@ -41,6 +40,7 @@ def _(
 def _mxfp4_gemm_prequantized(
     a_quant: torch.Tensor, a_scale: torch.Tensor, w_quant: torch.Tensor, w_scale: torch.Tensor
 ) -> torch.Tensor:
+    aiter = require_aiter()
     return aiter.gemm_a4w4(
         a_quant.view(aiter.dtypes.fp4x2),
         w_quant,
@@ -121,9 +121,10 @@ class xFuserMXFP4Linear(nn.Module):
                 "Call load_and_quantize_weights() or reset_parameters() first."
             )
 
+        aiter = require_aiter()
         quant_func = aiter.get_hip_quant(aiter.QuantType.per_1x32)
         weight_quant, weight_scale = quant_func(self.weight, shuffle=True)
-        weight_shuffle = shuffle_weight(weight_quant, layout=(16, 16))
+        weight_shuffle = require_aiter("aiter.ops.shuffle").shuffle_weight(weight_quant, layout=(16, 16))
 
         # FSDP only shards parameters. Keep the large packed weight non-trainable but registered
         # as a parameter; the much smaller scale remains a persistent buffer.

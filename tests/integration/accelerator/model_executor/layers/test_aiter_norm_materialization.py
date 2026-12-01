@@ -12,9 +12,11 @@ from xfuser.model_executor.layers import norms
 pytestmark = [pytest.mark.accelerator, pytest.mark.rocm]
 
 
-@pytest.mark.skipif(not norms._HAS_AITER, reason="AITER is required")
 @pytest.mark.parametrize("compiled", [False, True])
 def test_non_affine_meta_norm_matches_eager_bf16_norm(compiled):
+    # Check here: _has_aiter() imports AITER, which must not occur during collection.
+    if not norms._has_aiter():
+        pytest.skip("AITER is required")
     eager = norms._AITERRMSNorm(None, eps=1e-6, dim=128).to(device="cuda", dtype=torch.bfloat16)
     with init_empty_weights():
         replicated = norms._AITERRMSNorm(None, eps=1e-6, dim=128)

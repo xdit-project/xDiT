@@ -1,6 +1,7 @@
 """Spawned two-rank regressions: a load that fails must fail on every rank, not hang."""
 
 import queue
+import sys
 import time
 import traceback
 from types import SimpleNamespace
@@ -413,8 +414,9 @@ def _mxfp4_fsdp2_worker(rank, world_size, init_method, result_queue):
 
             return quantize
 
-        mxfp4_linear.aiter = SimpleNamespace(QuantType=quant_type, get_hip_quant=get_hip_quant)
-        mxfp4_linear.shuffle_weight = lambda weight, layout: weight
+        # The worker is its own process, so the fake AITER modules do not need a restore.
+        sys.modules["aiter"] = SimpleNamespace(QuantType=quant_type, get_hip_quant=get_hip_quant)
+        sys.modules["aiter.ops.shuffle"] = SimpleNamespace(shuffle_weight=lambda weight, layout: weight)
 
         full_precision_state = {
             name: tensor.detach().cpu().clone()

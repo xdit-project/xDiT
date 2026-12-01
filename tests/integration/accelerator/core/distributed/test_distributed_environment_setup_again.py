@@ -10,6 +10,17 @@ SETUPS = 30
 CALLS = 20
 # 120 KiB of int32 for each rank.
 ELEMENTS = 30720
+# New tensors of 1 MiB that the rank writes while the communicator is set up. The caching
+# allocator gets new 2 MiB blocks for them after empty_cache(). Without such writes, the
+# setups did not trigger the issue that destroy_distributed_environment() works around.
+FILLS = 64
+FILL_ELEMENTS = 1 << 18
+
+
+def _expected_fill(setup, index, device):
+    import torch
+
+    return torch.arange(FILL_ELEMENTS, dtype=torch.int32, device=device) + (setup * FILLS + index) * FILL_ELEMENTS
 
 
 def _setup_again_worker(rank, world_size, init_method):
@@ -25,6 +36,7 @@ def _setup_again_worker(rank, world_size, init_method):
         init_distributed_environment(
             rank=rank, world_size=world_size, local_rank=rank, distributed_init_method=f"{init_method}-{setup}"
         )
+        fills = [_expected_fill(setup, index, device) for index in range(FILLS)]
         try:
             # New tensors for each call, as a test or a request makes them.
             for call in range(CALLS):
@@ -38,6 +50,10 @@ def _setup_again_worker(rank, world_size, init_method):
             dist.barrier()
         finally:
             destroy_distributed_environment()
+        for index, fill in enumerate(fills):
+            wrong = int((fill != _expected_fill(setup, index, device)).sum().item())
+            assert wrong == 0, f"setup {setup}, tensor {index}: {wrong} wrong elements after the teardown"
+        del fills
         # Free the destroyed process groups, and with them RCCL's buffers, as a long-lived
         # process does over time. Then give the freed memory back to the device, so the next
         # setup allocates new memory.

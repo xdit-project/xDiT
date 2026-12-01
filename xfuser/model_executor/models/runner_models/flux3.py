@@ -312,7 +312,7 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
 
     def _customize_settings(self, config) -> None:
         super()._customize_settings(config)
-        prefer_mha_v4(self.settings, "auto")
+        prefer_mha_v4(self.settings, "auto", gfx942=True)
 
     def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
         # Without CFG parallel the guider calls the transformer once per branch; it turns

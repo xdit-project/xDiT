@@ -336,7 +336,7 @@ class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
-        prefer_mha_v4(self.settings, "auto")
+        prefer_mha_v4(self.settings, "auto", gfx942=True)
         if "2512" in config.model:
             self.settings.model_name = "Qwen/Qwen-Image-2512"
             self.settings.output_name = "qwen_image_2512"

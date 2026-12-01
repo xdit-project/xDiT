@@ -63,7 +63,7 @@ from xfuser.core.distributed import (
     init_distributed_environment,
 )
 from xfuser.core.attention import registry as attention_registry
-from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950
+from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950, GFX950_OR_GFX942
 from xfuser.core.attention.requirements import PARAM, device_arch
 from xfuser.core.attention.spec import AttentionBackendType, Sparsity
 from xfuser.core.distributed.fp8_comms import setup_fp8_comms, validate_fp8_comms_config
@@ -331,11 +331,14 @@ class ModelSettings:
 _MHA_V4_KV_SPLITS = PARAM("aiter.ops.mha_v4:mha_v4", "kv_splits")
 
 
-def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int]) -> None:
-    """Default to AITER MHA v4 BF16 with split KV where the installed AITER can run it."""
-    # AITER refuses kv_splits > 1 where it does not export the MHA v4 LSE, which is everywhere but gfx950.
+def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int], *, gfx942: bool = False) -> None:
+    """Default to AITER MHA v4 BF16 with split KV where the installed AITER can run it.
+
+    gfx942 is opt-in per model: there the default replaces AITER v3, which is as fast for some models.
+    """
+    # AITER refuses kv_splits > 1 where it does not export the MHA v4 LSE, which is everywhere but gfx950 and gfx942.
     if (
-        GFX950.satisfied()
+        (GFX950_OR_GFX942 if gfx942 else GFX950).satisfied()
         and attention_registry.available(AttentionBackendType.AITER_BF16) is None
         and _MHA_V4_KV_SPLITS.satisfied()
     ):
@@ -794,7 +797,14 @@ class xFuserModel(abc.ABC):
         default = self.settings.default_attention_backend
         if default is None or config.attention_backend is not None:
             return
-        _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        backend = _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        if (config.ring_degree or 1) > 1:
+            no_ring = attention_registry.get(backend).ring.unmet()
+            if no_ring is not None:
+                log(
+                    f"{self.settings.model_name} default {default} cannot run ring attention here ({no_ring}); keeping the global default"
+                )
+                return
         config.attention_backend = default
         log(f"--attention_backend not set, using {self.settings.model_name} default: {default}")
         splits = self.settings.default_mha_v4_kv_splits

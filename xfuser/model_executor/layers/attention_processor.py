@@ -1,3 +1,4 @@
+import functools
 import inspect
 from typing import Optional
 
@@ -68,17 +69,33 @@ def _joint_sp_padding_attention_kwargs(query, encoder_query):
     return {"valid_kv_len": ulysses_size * local_sequence - pad}
 
 
-def is_v100():
-    if not torch.cuda.is_available():
-        return False
-    device_name = torch.cuda.get_device_name(torch.cuda.current_device())
-    return "V100" in device_name
+_IS_V100: Optional[bool] = None
+
+
+@torch.compiler.assume_constant_result
+def is_v100() -> bool:
+    """Return True if the current device is a V100.
+
+    Query the device on the first call, not when the module loads: the query
+    initializes the GPU runtime (#1043). Dynamo calls this function outside the
+    graph and uses the result as a constant.
+    """
+    global _IS_V100
+    if _IS_V100 is None:
+        _IS_V100 = torch.cuda.is_available() and "V100" in torch.cuda.get_device_name(torch.cuda.current_device())
+    return _IS_V100
 
 
 def torch_compile_disable_if_v100(func):
-    if is_v100():
-        return torch.compiler.disable(func)
-    return func
+    compile_disabled = torch.compiler.disable(func)
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        if is_v100():
+            return compile_disabled(*args, **kwargs)
+        return func(*args, **kwargs)
+
+    return wrapper
 
 
 class xFuserAttentionBaseWrapper(xFuserLayerBaseWrapper):

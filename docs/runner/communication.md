@@ -11,7 +11,7 @@ path and measure your workload before changing the transport.
 | `--ulysses_a2a sdma` | Uses SDMA copy engines for eligible input and output exchanges | ROCm, one node, and supported dense attention calls |
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM |
-| `--attention_a2a_output mori` | Also replaces the output exchange, sending the attention output already quantized for the output projection | `--attention_a2a`, Wan2.2 T2V on `gfx950`, and a quantized output-projection GEMM profile |
+| `--attention_a2a_output mori` | Also replaces the output exchange, sending the attention output already quantized for the output projection | `--attention_a2a`, Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
 
 These controls affect communication tensors. [GEMM quantization](quantization.md)
 controls linear-layer compute precision. [Attention backend selection](attention.md)
@@ -135,11 +135,10 @@ xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
     --attention_a2a auto --use_torch_compile
 ```
 
-This recipe requires `gfx950`. The transport requires compatible AITER and MORI
-SHMEM, batch size 1, head dimension 128, and intranode Ulysses degree 2, 4, or 8.
-Ring and sparse-attention head balancing are unsupported. **Auto and MX profiles require
-`gfx950`**; `gfx942` can use supported explicit non-MX profiles such as
-`--attention_a2a e4m3-e4m3` with `aiter_fp8`.
+The transport requires compatible AITER and MORI SHMEM, batch size 1, head
+dimension 128, and intranode Ulysses degree 2, 4, or 8. Ring and sparse-attention
+head balancing are unsupported. **MX profiles require `gfx950`**; on `gfx942`,
+`e4m3-e4m3` and `int8-e4m3` run either explicitly or through auto.
 
 Auto selects a recipe from the dense attention backend:
 
@@ -192,7 +191,7 @@ The output hop requires an enabled `--attention_a2a` profile, `gfx950`, and a
 `--gemm_quantization` profile built from `fp8`, `fp4`, `fp6`, or `a6w4`,
 including the `low=fp4` pairs and `--use_hybrid_gemm_schedule`. A projection that
 consumes BF16 is an error rather than a silent fallback to the regular
-collective. Wan2.2 T2V is currently the only runner that supports the output hop.
+collective. Wan2.2 T2V and Wan2.1/2.2 I2V support the output hop.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

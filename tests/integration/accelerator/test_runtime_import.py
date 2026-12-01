@@ -36,9 +36,7 @@ IMPORT_RUNTIME_CONFIG = textwrap.dedent(
 
 
 def test_runtime_config_import_leaves_the_gpu_uninitialized():
-    result = subprocess.run(
-        [sys.executable, "-c", IMPORT_RUNTIME_CONFIG], capture_output=True, text=True, timeout=300
-    )
+    result = subprocess.run([sys.executable, "-c", IMPORT_RUNTIME_CONFIG], capture_output=True, text=True, timeout=300)
 
     assert result.returncode == 0, result.stderr
     # AITER initializes the GPU and can build its JIT module when it loads.

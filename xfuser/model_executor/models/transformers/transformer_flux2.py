@@ -88,7 +88,9 @@ class xFuserFlux2AttnProcessor(Flux2AttnProcessor):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs
-        self.use_long_ctx_attn_kvcache = env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
+        self.use_long_ctx_attn_kvcache = (
+            env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
+        )
 
     def __call__(
         self,
@@ -265,7 +267,9 @@ class xFuserFlux2ParallelSelfAttnProcessor(Flux2ParallelSelfAttnProcessor):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs
-        self.use_long_ctx_attn_kvcache = env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
+        self.use_long_ctx_attn_kvcache = (
+            env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
+        )
 
     def __call__(
         self,

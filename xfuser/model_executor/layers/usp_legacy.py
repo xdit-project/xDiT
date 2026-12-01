@@ -20,13 +20,14 @@ from xfuser.core.distributed import (
 )
 
 from xfuser.envs import PACKAGES_CHECKER
+
 env_info = PACKAGES_CHECKER.get_packages_info()
 
 
 def ring_attn(query, key, value, dropout_p=0.0, is_causal=False):
-    query = query.transpose(1,2).contiguous()
-    key = key.transpose(1,2).contiguous()
-    value = value.transpose(1,2).contiguous()
+    query = query.transpose(1, 2).contiguous()
+    key = key.transpose(1, 2).contiguous()
+    value = value.transpose(1, 2).contiguous()
     if env_info["has_flash_attn"]:
         out, *_ = ring_flash_attn_forward(
             PROCESS_GROUP.RING_PG,
@@ -47,7 +48,7 @@ def ring_attn(query, key, value, dropout_p=0.0, is_causal=False):
             causal=is_causal,
             group=PROCESS_GROUP.RING_PG,
         )
-    out = out.transpose(1,2).contiguous()
+    out = out.transpose(1, 2).contiguous()
     return out
 
 
@@ -103,9 +104,7 @@ def _ft_c_output_all_to_all(x):
 @torch.compiler.disable
 def USP(query, key, value, dropout_p=0.0, is_causal=False):
     if get_sequence_parallel_world_size() == 1:
-        out = F.scaled_dot_product_attention(
-            query, key, value, dropout_p=dropout_p, is_causal=is_causal
-        )
+        out = F.scaled_dot_product_attention(query, key, value, dropout_p=dropout_p, is_causal=is_causal)
     elif get_ulysses_parallel_world_size() == 1:
         out = ring_attn(query, key, value, dropout_p=dropout_p, is_causal=is_causal)
     elif get_ulysses_parallel_world_size() > 1:
@@ -114,12 +113,10 @@ def USP(query, key, value, dropout_p=0.0, is_causal=False):
         value = _ft_c_input_all_to_all(value)
 
         if get_ring_parallel_world_size() == 1:
-            out = F.scaled_dot_product_attention(
-                query, key, value, dropout_p=dropout_p, is_causal=is_causal
-            )
+            out = F.scaled_dot_product_attention(query, key, value, dropout_p=dropout_p, is_causal=is_causal)
         else:
             out = ring_attn(query, key, value, dropout_p=dropout_p, is_causal=is_causal)
 
         out = _ft_c_output_all_to_all(out)
-        
+
     return out

@@ -1,13 +1,17 @@
 from abc import ABCMeta
 import random
-from typing import List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import numpy as np
 import torch
 from torch.cuda import manual_seed as device_manual_seed
 from torch.cuda import manual_seed_all as device_manual_seed_all
-from diffusers import DiffusionPipeline
 import torch.distributed
+
+if TYPE_CHECKING:
+    # The diffusers pipelines load torchao, which queries the device on ROCm
+    # at import (#1041).
+    from diffusers import DiffusionPipeline
 
 try:
     import torch_musa  # noqa: F401
@@ -365,7 +369,7 @@ class RuntimeState(metaclass=ABCMeta):
 
 
 class UnetRuntimeState(RuntimeState):
-    def __init__(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def __init__(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         super().__init__(config)
         self.sanity_check()
 
@@ -400,7 +404,7 @@ class DiTRuntimeState(RuntimeState):
     # attention runs, because the advance happens at the top of the forward.
     forward_step: Optional[torch.Tensor] = None
 
-    def __init__(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def __init__(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         self.attention_schedule: Optional[AttentionSchedule] = None
         self.schedule_total_steps: Optional[int] = None
         self.gemm_schedule: Optional[GemmPrecisionSchedule] = None
@@ -421,7 +425,7 @@ class DiTRuntimeState(RuntimeState):
             # Keeps backward compatatability with existing pipeline classes.
             pass
 
-    def _check_pipeline_class_name(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def _check_pipeline_class_name(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         self.cogvideox = False
         self.consisid = False
         self.hunyuan_video = False
@@ -692,7 +696,7 @@ class DiTRuntimeState(RuntimeState):
 
     def _check_model_and_parallel_config(
         self,
-        pipeline: DiffusionPipeline,
+        pipeline: "DiffusionPipeline",
         parallel_config: ParallelConfig,
     ):
         num_heads = self._get_model_attention_heads(pipeline)
@@ -704,7 +708,7 @@ class DiTRuntimeState(RuntimeState):
                 f"{ulysses_degree}."
             )
 
-    def _get_model_attention_heads(self, pipeline: DiffusionPipeline) -> int:
+    def _get_model_attention_heads(self, pipeline: "DiffusionPipeline") -> int:
         # Allows models to override their number of attention heads, for Ulysses Anything
         if hasattr(pipeline.transformer.config, "num_attention_heads"):
             return pipeline.transformer.config.num_attention_heads
@@ -1103,7 +1107,7 @@ def get_runtime_state():
 
 
 def initialize_runtime_state(
-    pipeline: Optional[DiffusionPipeline] = None, engine_config: Optional[EngineConfig] = None
+    pipeline: Optional["DiffusionPipeline"] = None, engine_config: Optional[EngineConfig] = None
 ):
     global _RUNTIME
     if _RUNTIME is not None:

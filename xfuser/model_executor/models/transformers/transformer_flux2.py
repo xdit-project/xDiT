@@ -74,7 +74,6 @@ from xfuser.model_executor.models.transformers.base_transformer import (
 )
 
 env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
 
 # diffusers 0.37 moved the modulation split into the blocks: the modulation layers
 # return one tensor, which blocks take as temb_mod_img / temb_mod_txt / temb_mod. In
@@ -89,7 +88,7 @@ class xFuserFlux2AttnProcessor(Flux2AttnProcessor):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs
-        self.use_long_ctx_attn_kvcache = HAS_LONG_CTX_ATTN and _SP and get_sequence_parallel_world_size() > 1
+        self.use_long_ctx_attn_kvcache = env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
 
     def __call__(
         self,
@@ -266,7 +265,7 @@ class xFuserFlux2ParallelSelfAttnProcessor(Flux2ParallelSelfAttnProcessor):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs
-        self.use_long_ctx_attn_kvcache = HAS_LONG_CTX_ATTN and _SP and get_sequence_parallel_world_size() > 1
+        self.use_long_ctx_attn_kvcache = env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
 
     def __call__(
         self,

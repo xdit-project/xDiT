@@ -21,14 +21,13 @@ from xfuser.core.distributed import (
 
 from xfuser.envs import PACKAGES_CHECKER
 env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_FLASH_ATTN = env_info["has_flash_attn"]
 
 
 def ring_attn(query, key, value, dropout_p=0.0, is_causal=False):
     query = query.transpose(1,2).contiguous()
     key = key.transpose(1,2).contiguous()
     value = value.transpose(1,2).contiguous()
-    if HAS_FLASH_ATTN:
+    if env_info["has_flash_attn"]:
         out, *_ = ring_flash_attn_forward(
             PROCESS_GROUP.RING_PG,
             query,

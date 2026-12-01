@@ -14,9 +14,6 @@ from xfuser.logger import init_logger
 logger = init_logger(__name__)
 
 env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
-
-HAS_FLASH_ATTN = env_info["has_flash_attn"]
 
 
 def check_packages():
@@ -164,7 +161,7 @@ class SequenceParallelConfig:
             self.shard_dit = False
             logger.info("Sequence parallelism not set, model sharding disabled")
 
-        if not HAS_LONG_CTX_ATTN and self.sp_degree > 1:
+        if not env_info["has_long_ctx_attn"] and self.sp_degree > 1:
             raise ImportError(
                 f"Sequence Parallel kit 'yunchang' not found but "
                 f"sp_degree is {self.sp_degree}, please set it "

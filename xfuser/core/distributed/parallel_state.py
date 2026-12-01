@@ -30,8 +30,6 @@ except ModuleNotFoundError:
 from .utils import RankGenerator
 
 env_info = envs.PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
-HAS_FLASH_ATTN = env_info["has_flash_attn"]
 
 logger = init_logger(__name__)
 
@@ -502,8 +500,8 @@ def initialize_model_parallel(
     global _SP
     assert _SP is None, "sequence parallel group is already initialized"
 
-    # if HAS_LONG_CTX_ATTN and sequence_parallel_degree > 1:
-    if HAS_LONG_CTX_ATTN:
+    # if env_info["has_long_ctx_attn"] and sequence_parallel_degree > 1:
+    if env_info["has_long_ctx_attn"]:
         from yunchang import set_seq_parallel_pg
         from yunchang.globals import PROCESS_GROUP
 

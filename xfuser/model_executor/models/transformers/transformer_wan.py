@@ -43,7 +43,6 @@ from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
 from xfuser.model_executor.layers import usp_sdma
 
 env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
 
 
 @xFuserAttentionProcessorRegister.register(WanAttnProcessor)

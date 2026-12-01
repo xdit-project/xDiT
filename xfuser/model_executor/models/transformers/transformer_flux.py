@@ -73,7 +73,6 @@ from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
 logger = init_logger(__name__)
 
 env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
 
 
 @xFuserLayerWrappersRegister.register(FluxAttention)
@@ -152,7 +151,7 @@ class xFuserFluxAttnProcessor(FluxAttnProcessor):
         super().__init__()
         use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN
+            env_info["has_long_ctx_attn"]
             and use_long_ctx_attn_kvcache
             and _SP  # required for pipeline parallelism
             and get_sequence_parallel_world_size() > 1

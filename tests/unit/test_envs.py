@@ -106,5 +106,41 @@ class TestFlashAttnFloor(unittest.TestCase):
         self.assertFalse(self._flash_attn_usable("2.6.3"))
 
 
+class TestPackagesInfoIsLazy(unittest.TestCase):
+    """Some package checks query the device, which initializes the GPU runtime.
+
+    Modules keep the package info from import, so a check must run only when a
+    caller reads its key (#1036).
+    """
+
+    def _packages_info(self):
+        checker = object.__new__(envs.PackagesEnvChecker)
+        checker.initialize()
+        return checker.get_packages_info()
+
+    def test_a_check_runs_once_when_a_caller_first_reads_its_key(self):
+        with patch.object(envs.PackagesEnvChecker, "check_aiter", autospec=True, return_value=True) as check:
+            info = self._packages_info()
+            self.assertIn("has_aiter", info)
+            check.assert_not_called()
+
+            self.assertTrue(info["has_aiter"])
+            self.assertTrue(info.get("has_aiter"))
+        check.assert_called_once()
+
+    def test_a_set_value_replaces_the_check(self):
+        with patch.object(envs.PackagesEnvChecker, "check_flash_attn", autospec=True) as check:
+            info = self._packages_info()
+            info.update(has_flash_attn=False)
+
+            self.assertFalse(info["has_flash_attn"])
+        check.assert_not_called()
+
+    def test_an_unknown_key_is_missing(self):
+        info = self._packages_info()
+        self.assertNotIn("has_unknown", info)
+        self.assertIsNone(info.get("has_unknown"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,8 +53,6 @@ else:
 logger = init_logger(__name__)
 
 env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_AITER = env_info["has_aiter"]
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
 
 
 def _joint_sp_padding_attention_kwargs(query, encoder_query):
@@ -188,7 +186,7 @@ class xFuserAttnProcessor2_0(AttnProcessor2_0):
         super().__init__()
         use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
+            env_info["has_long_ctx_attn"] and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
         )
 
         if get_fast_attn_enable():
@@ -279,7 +277,7 @@ class xFuserAttnProcessor2_0(AttnProcessor2_0):
         #! ---------------------------------------- KV CACHE ----------------------------------------
 
         #! ---------------------------------------- ATTENTION ----------------------------------------
-        if HAS_LONG_CTX_ATTN and get_sequence_parallel_world_size() > 1 and not latte_temporal_attention:
+        if env_info["has_long_ctx_attn"] and get_sequence_parallel_world_size() > 1 and not latte_temporal_attention:
             hidden_states = USP(
                 query,
                 key,
@@ -338,7 +336,7 @@ class xFuserJointAttnProcessor2_0(JointAttnProcessor2_0):
         super().__init__()
         use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
+            env_info["has_long_ctx_attn"] and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
         )
 
     def __call__(
@@ -413,7 +411,7 @@ class xFuserJointAttnProcessor2_0(JointAttnProcessor2_0):
             key = attn.norm_k(key)
 
         #! ---------------------------------------- ATTENTION ----------------------------------------
-        if HAS_LONG_CTX_ATTN and get_sequence_parallel_world_size() > 1:
+        if env_info["has_long_ctx_attn"] and get_sequence_parallel_world_size() > 1:
             attention_kwargs = None
             if encoder_hidden_states is not None:
                 if get_runtime_state().split_text_embed_in_sp:
@@ -530,7 +528,7 @@ class xFuserHunyuanAttnProcessor2_0(HunyuanAttnProcessor2_0):
         super().__init__()
         use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
+            env_info["has_long_ctx_attn"] and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
         )
 
     # NOTE() torch.compile dose not works for V100
@@ -610,7 +608,7 @@ class xFuserHunyuanAttnProcessor2_0(HunyuanAttnProcessor2_0):
 
         #! ---------------------------------------- ATTENTION ----------------------------------------
         if (
-            HAS_LONG_CTX_ATTN
+            env_info["has_long_ctx_attn"]
             and get_sequence_parallel_world_size() > 1
             and not attn.is_cross_attention
             and not latte_temporal_attention
@@ -676,7 +674,7 @@ class xFuserCogVideoXAttnProcessor2_0(CogVideoXAttnProcessor2_0):
         super().__init__()
         use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
+            env_info["has_long_ctx_attn"] and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
         )
 
     def __call__(
@@ -728,7 +726,7 @@ class xFuserCogVideoXAttnProcessor2_0(CogVideoXAttnProcessor2_0):
         if get_pipeline_parallel_world_size() == 1 and get_runtime_state().split_text_embed_in_sp:
             hidden_states = USP(query, key, value, dropout_p=0.0, is_causal=False)
             hidden_states = hidden_states.transpose(1, 2).reshape(batch_size, -1, attn.heads * head_dim)
-        elif HAS_LONG_CTX_ATTN and get_sequence_parallel_world_size() > 1:
+        elif env_info["has_long_ctx_attn"] and get_sequence_parallel_world_size() > 1:
             if get_runtime_state().split_text_embed_in_sp:
                 encoder_query = None
                 encoder_key = None
@@ -796,7 +794,7 @@ class xFuserConsisIDAttnProcessor2_0(CogVideoXAttnProcessor2_0):
         super().__init__()
         use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
+            env_info["has_long_ctx_attn"] and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
         )
 
     def __call__(
@@ -848,7 +846,7 @@ class xFuserConsisIDAttnProcessor2_0(CogVideoXAttnProcessor2_0):
         if get_pipeline_parallel_world_size() == 1 and get_runtime_state().split_text_embed_in_sp:
             hidden_states = USP(query, key, value, dropout_p=0.0, is_causal=False)
             hidden_states = hidden_states.transpose(1, 2).reshape(batch_size, -1, attn.heads * head_dim)
-        elif HAS_LONG_CTX_ATTN and get_sequence_parallel_world_size() > 1:
+        elif env_info["has_long_ctx_attn"] and get_sequence_parallel_world_size() > 1:
             if get_runtime_state().split_text_embed_in_sp:
                 encoder_query = None
                 encoder_key = None
@@ -912,7 +910,7 @@ if HunyuanVideoAttnProcessor2_0 is not None:
             super().__init__()
             use_long_ctx_attn_kvcache = True
             self.use_long_ctx_attn_kvcache = (
-                HAS_LONG_CTX_ATTN and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
+                env_info["has_long_ctx_attn"] and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
             )
 
         def __call__(
@@ -1147,9 +1145,9 @@ class xFuserSanaLinearAttnProcessor2_0(SanaLinearAttnProcessor2_0):
         super().__init__()
         use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
+            env_info["has_long_ctx_attn"] and use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
         )
-        if HAS_LONG_CTX_ATTN and get_sequence_parallel_world_size() > 1:
+        if env_info["has_long_ctx_attn"] and get_sequence_parallel_world_size() > 1:
             from xfuser.core.long_ctx_attention import xFuserSanaLinearLongContextAttention
 
             self.hybrid_seq_parallel_attn = xFuserSanaLinearLongContextAttention(
@@ -1201,7 +1199,7 @@ class xFuserSanaLinearAttnProcessor2_0(SanaLinearAttnProcessor2_0):
         key = key.view(batch_size, -1, attn.heads, head_dim)
         value = value.view(batch_size, -1, attn.heads, head_dim)
 
-        if HAS_LONG_CTX_ATTN and get_sequence_parallel_world_size() > 1:
+        if env_info["has_long_ctx_attn"] and get_sequence_parallel_world_size() > 1:
             hidden_states = self.hybrid_seq_parallel_attn(
                 attn,
                 query,

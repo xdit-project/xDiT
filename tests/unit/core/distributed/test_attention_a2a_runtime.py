@@ -343,6 +343,67 @@ def test_output_preflight_requires_every_consumer_codec(monkeypatch):
     fused_a2a_integration._check_attention_output_a2a_contract()
 
 
+_INPUT_MODULE = "aiter.ops.flydsl.attention_a2a_intranode"
+
+
+class _FakeInputOp:
+    def __init__(self, *, rank, world_size, shape, quant=None, valid_kv_len=None, group):
+        self.message = "expected codec 'e4m3', 'e4m3_pc', 'int8', 'mxfp4', 'mxfp6', 'mxfp6_p', or 'mxfp8'"
+
+
+class _FakeInputOpWithoutPackedV:
+    def __init__(self, *, rank, world_size, shape, quant=None, valid_kv_len=None, group):
+        self.message = "expected codec 'e4m3', 'int8', 'mxfp4', 'mxfp6', or 'mxfp8'"
+
+
+@pytest.fixture
+def fake_preflight(monkeypatch):
+    """Run the preflight against fake MoRI and AITER modules on a given architecture."""
+    shmem = SimpleNamespace(shmem_torch_process_group_init=None, mori_shmem_create_tensor=None, shmem_finalize=None)
+    monkeypatch.setitem(sys.modules, "mori", SimpleNamespace(shmem=shmem))
+    monkeypatch.setitem(sys.modules, "mori.shmem", shmem)
+    monkeypatch.setattr(fused_a2a_integration, "_prepare_attention_a2a_packed_launcher", lambda: None)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+
+    def run(config, arch, input_op=_FakeInputOp):
+        role_result = namedtuple("PackedRoleResult", ("payload", "scale"))
+        module = SimpleNamespace(AttentionA2AIntraNodeOp=input_op, PackedRoleResult=role_result)
+        monkeypatch.setitem(sys.modules, _INPUT_MODULE, module)
+        properties = SimpleNamespace(gcnArchName=f"{arch}:sramecc+:xnack-")
+        monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: properties)
+        fused_a2a_integration.preflight_attention_a2a(config)
+
+    return run
+
+
+@pytest.mark.parametrize("profile", ["auto", "e4m3-e4m3", "int8-e4m3"])
+def test_gfx942_preflight_accepts_auto_and_the_non_mx_profiles(fake_preflight, profile):
+    """gfx942 has no MX attention backend, so auto there never needs the packed-V codecs."""
+    fake_preflight(AttentionA2AConfig(profile=profile), "gfx942", input_op=_FakeInputOpWithoutPackedV)
+
+
+def test_gfx942_preflight_names_the_mx_profile_it_refuses(fake_preflight):
+    with pytest.raises(RuntimeError, match="profile mxfp6-e4m3 requires gfx950; gfx942 serves e4m3-e4m3, int8-e4m3"):
+        fake_preflight(AttentionA2AConfig(profile="mxfp6-e4m3"), "gfx942")
+
+
+def test_gfx950_auto_preflight_requires_the_packed_v_codecs(fake_preflight):
+    with pytest.raises(RuntimeError, match=r"lacks Attention A2A codec\(s\) e4m3_pc, mxfp6_p"):
+        fake_preflight(AttentionA2AConfig(profile="auto"), "gfx950", input_op=_FakeInputOpWithoutPackedV)
+
+    fake_preflight(AttentionA2AConfig(profile="auto"), "gfx950")
+
+
+def test_preflight_refuses_other_architectures(fake_preflight):
+    with pytest.raises(RuntimeError, match="requires gfx942 or gfx950, found gfx90a"):
+        fake_preflight(AttentionA2AConfig(profile="e4m3-e4m3"), "gfx90a")
+
+
+def test_gfx942_preflight_refuses_the_output_hop(fake_preflight):
+    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx950"):
+        fake_preflight(AttentionA2AConfig(profile="e4m3-e4m3", output="mori"), "gfx942")
+
+
 def test_output_hop_follows_the_active_recipe():
     with (
         mock.patch.object(fused_a2a_integration, "_tier2_support_status", return_value=(False, "unavailable")),

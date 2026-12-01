@@ -1,7 +1,7 @@
 import pytest
 
 from xfuser.config.args import xFuserArgs
-from xfuser.config.attention_a2a import AttentionA2AConfig
+from xfuser.config.attention_a2a import ATTENTION_A2A_PROFILES, AttentionA2AConfig, attention_a2a_profiles_for_arch
 from xfuser.core.attention import registry
 from xfuser.core.attention.backends.aiter_mha_v4.spec import (
     DENSE_BACKENDS,
@@ -112,6 +112,14 @@ def test_profile_contract(
     assert config.hadamard_placement == hadamard
     assert config.local_sequence_multiple == multiple
     assert config.supports_direct_kv_output is direct_kv_output
+
+
+def test_gfx942_serves_only_the_non_mx_profiles():
+    assert attention_a2a_profiles_for_arch("gfx942") == ("e4m3-e4m3", "int8-e4m3")
+    assert attention_a2a_profiles_for_arch("gfx950") == ATTENTION_A2A_PROFILES[2:]
+    assert attention_a2a_profiles_for_arch("gfx90a") == ()
+    assert AttentionA2AConfig(profile="int8-e4m3").archs == ("gfx942", "gfx950")
+    assert AttentionA2AConfig(profile="mxfp6-e4m3").archs == ("gfx950",)
 
 
 def test_auto_infers_dense_mha_v4_profiles():

@@ -167,14 +167,15 @@ def test_torchao_tensorwise_fp8_projection_uses_external_scales():
     assert attention_output_codec(linear_with_scale(torch.ones(OUT_FEATURES, 1))) is None
 
 
-def test_external_scale_divides_in_the_activation_dtype():
+@pytest.mark.parametrize(("float8_dtype", "fp8_max"), [(torch.float8_e4m3fn, 448.0), (torch.float8_e4m3fnuz, 240.0)])
+def test_external_scale_divides_in_the_activation_dtype(float8_dtype, fp8_max):
     amax = torch.tensor([3.140625, 0.0], dtype=torch.bfloat16)
 
-    scale = e4m3_external_scale_from_amax(amax)
+    scale = e4m3_external_scale_from_amax(amax, float8_dtype)
 
     assert scale.dtype is torch.float32
-    assert torch.equal(scale, (amax.clamp(min=1e-12) / 448.0).float())
-    assert scale[0] != torch.tensor(3.140625) / 448.0
+    assert torch.equal(scale, (amax.clamp(min=1e-12) / fp8_max).float())
+    assert scale[0] != torch.tensor(3.140625) / fp8_max
 
 
 def test_mxfp4_prequantized_forward_matches_forward(fake_mxfp4):

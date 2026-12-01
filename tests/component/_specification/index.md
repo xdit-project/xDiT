@@ -180,11 +180,12 @@ documents in section 6 give the details.
       the lengths of the metrics file names (FD40). Each of these errors is an error during collection.
    3. The `pytest_generate_tests()` hook of each configuration class makes one case for each component path (PI60.1, PI50).
 2. **Session start.** A session fixture resolves `--xdit_data_dir` and `--xdit_metrics_dir` (FD10). It selects the
-   run mode for the whole session (PI40, PI60.2).
+   run mode for the whole session (PI40, PI60.2). In a fresh run, it then deletes the directories in `--xdit_data_dir`
+   of the configurations that have selected cases, before the first configuration fixture runs (PI60.2.3).
 3. **Configuration fixture.** The configurations run one after another (TD85). For each configuration with selected
    cases, the configuration fixture does these steps:
    1. It stops a configuration that starts a second time in the session (TD70).
-   2. In a fresh run, it deletes the configuration directory in `--xdit_data_dir` (PI60.3). Then it runs the
+   2. In a fresh run, it creates the configuration directory in `--xdit_data_dir` (PI60.3). Then it runs the
       launcher of A for the selected cases (TD110). If at least one call on any rank of A has the status DUMPED, it
       runs the launcher of B for the same cases (TD115).
    3. In a rerun, it runs no instance (PI10).

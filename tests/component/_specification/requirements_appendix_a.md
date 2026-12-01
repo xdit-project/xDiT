@@ -183,7 +183,7 @@ def _check_instance_rank(instance: str, rank: int) -> None:
 def check_roots(data_dir: str, metrics_dir: str) -> tuple[str, str]:
     """FD10: return both roots resolved; raise if they are equal or one is inside the other.
 
-    A fresh run deletes configuration directories under the data root (PI60.3), and TM60 forbids
+    A fresh run deletes configuration directories under the data root (PI60.2.3), and TM60 forbids
     deleting a metrics file. A data root inside the metrics root can be the metrics subdirectory of
     a configuration (FD20).
     """

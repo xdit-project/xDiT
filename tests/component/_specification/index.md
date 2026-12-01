@@ -17,13 +17,15 @@ documents in section 6 give the details.
 
 1. The idea of this harness rests on many risky assumptions. Version 1 must validate these assumptions first.
 2. Thus version 1 is the simplest solution that meets the requirements. It must run end to end for the first
-   configuration (section 2.2, item 3). It handles the special cases that the requirements define, and no other
+   configuration (section 2.2.3). It handles the special cases that the requirements define, and no other
    special cases.
 3. Working tests come first (HL70). Test coverage has priority over correct reports. A wrong report is acceptable as
    a documented limitation.
 4. Use this principle for every decision that neither the requirements nor this specification make.
 5. Rejected alternatives that are worth an implementation, and the work that removes the limitations of version 1,
    are in [future_work/index.md](future_work/index.md).
+6. Future versions of the harness will run dozens of configurations across dozens of models, so all the relevant
+   code should be properly modularized to prevent duplication in future.
 
 ### 2.2 Scope
 
@@ -44,7 +46,6 @@ documents in section 6 give the details.
    The entry also sets 40 inference steps, `num_iterations` 1 and `use_torch_compile`. The override sets 5 steps,
    which keeps the run time of A and B low. Its effect on the numerics is expected to be small. TD90 overrides the
    other two settings. HL90 uses the term "first configuration", and this item defines it.
-   Future versions of the harness will run dozens of configurations across dozens of models, so all the relevant code should be properly modularized to prevent duplication in future.
 4. **xDiT changes.** Version 1 changes xDiT only where the first configuration needs a change (HL90). See
    [xdit_changes.md](xdit_changes.md).
 5. **Other models.** The harness runs other models as they are. It reports their failures. Version 1 does not fix
@@ -69,7 +70,7 @@ documents in section 6 give the details.
 9. The configurations and features in [unsupported.md](unsupported.md) (TD200).
 10. The pytest option `--ff`, `pytest-xdist` and plugins that run the tests in random order (TD85).
 11. pytest markers and CI integration.
-12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100 item 3, CP80 item 5,
+12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5,
     IB15, IB30, RL70, RL80 and RL100. [future_work/index.md](future_work/index.md) lists the future work for the
     limitations of version 1.
 
@@ -80,7 +81,7 @@ documents in section 6 give the details.
 1. **Runner model object.** The `xFuserModel` object that `xFuserModelRunner` creates: `runner.model`, set in
    [runner.py:97](../../../xfuser/runner.py#L97-L97). Component paths start at this object (CP10, CP40).
 2. **Test module.** One pytest file with one or more configuration classes. By convention, it covers many or all
-   configurations of one xDiT model (UC4, PI60 item 1).
+   configurations of one xDiT model (UC4, PI60.1).
 3. **Configuration call.** One call of the configuration decorator on a test class whose name starts with `Test`
    (TD10).
 4. **Configuration.** What one configuration call defines: the merged xDiT settings, the component list with the
@@ -91,7 +92,7 @@ documents in section 6 give the details.
    instance adds its own forced settings (TD40, TD90, IB10).
 6. **Configuration name.** The `name` field of the merged xDiT settings (TD60). It is unique (TD70) and follows the
    rules of TD80.
-7. **First configuration.** The configuration of section 2.2, item 3.
+7. **First configuration.** The configuration of section 2.2.3.
 
 ### 3.2 Instances and processes
 
@@ -101,7 +102,7 @@ documents in section 6 give the details.
    2. **instance B** is an eager reference that computes in the reference dtype (IB10).
 2. **Rank, worker, N.** A rank is a local rank of an instance. "Worker" is another name for a rank. An instance has
    N ranks with the numbers 0 to N-1. HL120 tells how the launcher gets N.
-3. **Reference dtype.** The dtype in which B computes. The default is fp32 (IB10 item 1). The mantissa rule tells
+3. **Reference dtype.** The dtype in which B computes. The default is fp32 (IB10.1). The mantissa rule tells
    which data B casts to it (IB18).
 4. **Launcher.** The process that runs one instance with torchrun (TD110). It enforces the deadlines and survives
    crashes and hangs of the ranks. After the instance ends, it appends statuses to the rank logs (TD120).
@@ -118,7 +119,7 @@ documents in section 6 give the details.
 3. **Tracked element.** A callable element of a listed path. It has a call counter (CP80). The rank intercepts the
    calls of the tracked elements of the paths without a path error (CP85).
 4. **Call.** One invocation of a tracked element during the pipeline run, as the object rule or the attribute rule
-   defines it (CP15). The code that makes the call does not matter (CP110). A replay is not a call (CP80 item 1).
+   defines it (CP15). The code that makes the call does not matter (CP110). A replay is not a call (CP80.1).
 5. **Call number.** The number after `:` in a component path. It selects the calls of an element by the value of
    its counter (CP50, CP60, CP90).
 6. **Call identifier (`<call_id>`).** The component path with the counter value of each tracked element at the time
@@ -156,13 +157,13 @@ documents in section 6 give the details.
 3. **Data file.** A file with the captured data or the replay outputs of one call on one rank (TD75, FD30).
 4. **Configuration directory.** The subdirectory of a configuration in `--xdit_data_dir` and in `--xdit_metrics_dir`.
    Its name is the configuration name (FD20).
-5. **Metrics file.** The file that collects the metric records of one case across runs (TM60, PI20 item 2.2).
+5. **Metrics file.** The file that collects the metric records of one case across runs (TM60, PI20.2.2).
 
 ### 3.6 pytest
 
 1. **Fresh run, rerun, run mode.** A fresh run runs A and B and then the tests. A rerun runs only the tests, with
    the data of an earlier fresh run (PI10). The run mode of a session is fresh run or rerun. A session fixture
-   selects it for the whole session (PI60 item 2).
+   selects it for the whole session (PI60.2).
 2. **Configuration fixture.** The class-scoped fixture of a configuration class. It runs the instances and gives
    their results to the case fixtures (TD40).
 3. **Case fixture.** The function-scoped fixture of a configuration class. It runs before the test function of each
@@ -177,20 +178,19 @@ documents in section 6 give the details.
       and the overrides (TD20, TD30).
    2. The harness checks the configuration names (TD70, TD80), the path errors that need no model (CP60, CP140) and
       the lengths of the metrics file names (FD40). Each of these errors is an error during collection.
-   3. The `pytest_generate_tests()` hook of each configuration class makes one case for each component path (PI60
-      item 1, PI50).
+   3. The `pytest_generate_tests()` hook of each configuration class makes one case for each component path (PI60.1, PI50).
 2. **Session start.** A session fixture resolves `--xdit_data_dir` and `--xdit_metrics_dir` (FD10). It selects the
-   run mode for the whole session (PI40, PI60 item 2).
+   run mode for the whole session (PI40, PI60.2).
 3. **Configuration fixture.** The configurations run one after another (TD85). For each configuration with selected
    cases, the configuration fixture does these steps:
    1. It stops a configuration that starts a second time in the session (TD70).
-   2. In a fresh run, it deletes the configuration directory in `--xdit_data_dir` (PI60 item 3). Then it runs the
+   2. In a fresh run, it deletes the configuration directory in `--xdit_data_dir` (PI60.3). Then it runs the
       launcher of A for the selected cases (TD110). If at least one call on any rank of A has the status DUMPED, it
       runs the launcher of B for the same cases (TD115).
    3. In a rerun, it runs no instance (PI10).
    4. It gives its results to the case fixtures (TD40).
 
-   Then the tests of the configuration run. After them, the next configuration starts (PI60 item 3).
+   Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
 4. **Launcher** of one instance:
    1. It sets the environment (TD130), gets N (HL120) and starts torchrun with N ranks.
    2. It reads the rank logs and enforces the deadlines (TD100, TD110, RL70).
@@ -212,7 +212,7 @@ documents in section 6 give the details.
       inputs of A, cast to the reference dtype (IB50, RL90).
    7. It writes `finished=true` (RL130).
 6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80). It
-   skips a case that passed in an earlier run (PM30) if its in the rerun mode, and it gives the outcome error to a case without data (PM20).
+   skips a case that passed in an earlier run (PM30) if it works in a rerun mode, and it gives the outcome error to a case without data (PM20).
    Otherwise the test function runs.
 7. **Test function**: it checks the records and the statuses of the case on all ranks of A and B, the output names
    and structures, NaN and Inf, and the tolerances (PM40, TM10-TM35). It runs all checks before it fails (PM60), and

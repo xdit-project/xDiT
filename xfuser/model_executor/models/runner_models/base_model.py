@@ -797,7 +797,14 @@ class xFuserModel(abc.ABC):
         default = self.settings.default_attention_backend
         if default is None or config.attention_backend is not None:
             return
-        _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        backend = _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        if (config.ring_degree or 1) > 1:
+            no_ring = attention_registry.get(backend).ring.unmet()
+            if no_ring is not None:
+                log(
+                    f"{self.settings.model_name} default {default} cannot run ring attention here ({no_ring}); keeping the global default"
+                )
+                return
         config.attention_backend = default
         log(f"--attention_backend not set, using {self.settings.model_name} default: {default}")
         splits = self.settings.default_mha_v4_kv_splits

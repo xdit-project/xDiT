@@ -113,6 +113,19 @@ def test_other_archs_keep_the_global_default(build, name):
     assert config.mha_v4_kv_splits is None
 
 
+@pytest.mark.parametrize(("ring_ok", "expected"), [(True, AttentionBackendType.AITER_BF16.name), (False, None)])
+def test_ring_runs_take_the_default_only_where_it_serves_ring(build, monkeypatch, ring_ok, expected):
+    from types import SimpleNamespace
+
+    from xfuser.core.attention import requirements
+    from xfuser.model_executor.models.runner_models import base_model
+
+    spec = SimpleNamespace(ring=requirements.ALWAYS if ring_ok else requirements.NEVER)
+    monkeypatch.setattr(base_model.attention_registry, "get", lambda backend: spec)
+    config = build("black-forest-labs/FLUX.2-dev", mha_v4=True, arch=_GFX942, ring_degree=2)
+    assert config.attention_backend == expected
+
+
 def test_flux2_pipefusion_keeps_the_global_default(build):
     config = build("black-forest-labs/FLUX.2-dev", mha_v4=True, pipefusion_parallel_degree=2)
     assert config.attention_backend is None

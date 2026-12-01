@@ -9,6 +9,7 @@ is None, `requires` has already refused the specs that need it.
 """
 
 import functools
+import os
 
 import torch
 
@@ -152,6 +153,10 @@ def flash_4(query, key, value, call: AttnCall):
 @torch.compiler.disable
 def flash_4_fp4(query, key, value, call: AttnCall):
     """Q and K quantised to NVFP4; V stays bf16."""
+    # cutlass-dsl accepts the CuTe tensors of the quantized Q and K only through
+    # TVM-FFI. Set the variable here, so that only a run of this backend gets it.
+    # cutlass-dsl reads it when it compiles a kernel, not when it is imported.
+    os.environ.setdefault("CUTE_DSL_ENABLE_TVM_FFI", "1")
     q, k, v = to_bshd(query, key, value, contiguous=True)
     q_fp4, q_scale = QUANTIZE_QK_TO_FP4(q)
     k_fp4, k_scale = QUANTIZE_QK_TO_FP4(k)

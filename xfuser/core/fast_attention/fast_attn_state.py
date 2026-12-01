@@ -1,12 +1,6 @@
 from typing import Optional
 from diffusers import DiffusionPipeline
-from xfuser.config.config import (
-    ParallelConfig,
-    RuntimeConfig,
-    InputConfig,
-    FastAttnConfig,
-    EngineConfig,
-)
+from xfuser.config.config import FastAttnConfig
 from xfuser.logger import init_logger
 
 logger = init_logger(__name__)

@@ -71,23 +71,44 @@ def test_without_split_kv_the_global_default_stays(build):
     assert config.mha_v4_kv_splits is None
 
 
+_GFX942 = "gfx942:sramecc+:xnack-"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Qwen/Qwen-Image-2512",
+        "black-forest-labs/FLUX.1-Kontext-dev",
+        "black-forest-labs/FLUX.2-dev",
+        "black-forest-labs/FLUX.1-dev",
+        "MiniMax-H3",
+        "black-forest-labs/flux-3-image-klein-base",
+    ],
+)
+def test_gfx942_default_is_mha_v4_where_it_pays(build, name):
+    config = build(name, mha_v4=True, arch=_GFX942)
+    assert config.attention_backend == AttentionBackendType.AITER_BF16.name
+    assert config.mha_v4_kv_splits == "auto"
+
+
 @pytest.mark.parametrize(
     "name",
     [
         "Qwen/Qwen-Image-Edit",
-        "Qwen/Qwen-Image-2512",
-        "black-forest-labs/FLUX.1-Kontext-dev",
-        "black-forest-labs/FLUX.2-dev",
-        "MiniMax-H3",
-        "black-forest-labs/FLUX.1-dev",
         "black-forest-labs/FLUX.2-klein-9B",
         "Qwen/Qwen-Image-2.1",
         "Tongyi-MAI/Z-Image",
-        "black-forest-labs/flux-3-image-klein-base",
     ],
 )
-def test_gfx942_keeps_the_global_default(build, name):
-    config = build(name, mha_v4=True, arch="gfx942:sramecc+:xnack-")
+def test_gfx942_keeps_the_global_default_elsewhere(build, name):
+    config = build(name, mha_v4=True, arch=_GFX942)
+    assert config.attention_backend is None
+    assert config.mha_v4_kv_splits is None
+
+
+@pytest.mark.parametrize("name", ["Qwen/Qwen-Image-2512", "black-forest-labs/FLUX.2-dev"])
+def test_other_archs_keep_the_global_default(build, name):
+    config = build(name, mha_v4=True, arch="gfx90a:sramecc+:xnack-")
     assert config.attention_backend is None
     assert config.mha_v4_kv_splits is None
 

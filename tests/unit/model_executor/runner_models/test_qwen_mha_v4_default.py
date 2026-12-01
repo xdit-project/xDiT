@@ -53,8 +53,13 @@ def test_without_split_kv_the_global_default_stays(build):
     assert config.mha_v4_kv_splits is None
 
 
-@pytest.mark.parametrize("name", ["Qwen/Qwen-Image-Edit", "Qwen/Qwen-Image-2512"])
-def test_gfx942_keeps_the_global_default(build, name):
-    config = build(name, mha_v4=True, arch="gfx942:sramecc+:xnack-")
+def test_gfx942_keeps_the_global_default_for_edit(build):
+    config = build("Qwen/Qwen-Image-Edit", mha_v4=True, arch="gfx942:sramecc+:xnack-")
     assert config.attention_backend is None
     assert config.mha_v4_kv_splits is None
+
+
+def test_gfx942_default_is_mha_v4_for_image(build):
+    config = build("Qwen/Qwen-Image-2512", mha_v4=True, arch="gfx942:sramecc+:xnack-")
+    assert config.attention_backend == AttentionBackendType.AITER_BF16.name
+    assert config.mha_v4_kv_splits == "auto"

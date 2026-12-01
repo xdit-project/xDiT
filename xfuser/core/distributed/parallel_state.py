@@ -107,6 +107,18 @@ def get_ring_parallel_rank():
     return get_sp_group().ring_rank
 
 
+def get_yunchang_process_group():
+    """Return yunchang's process groups, with the ULYSSES_PG and RING_PG attributes.
+
+    Import yunchang on the call, not when this module loads: yunchang imports
+    AITER, which initializes the GPU runtime (#1043). Thus call this function
+    where you use the groups. Do not keep its result in a module-level name.
+    """
+    from yunchang.globals import PROCESS_GROUP
+
+    return PROCESS_GROUP
+
+
 # PP
 def get_pp_group() -> PipelineGroupCoordinator:
     assert _PP is not None, "pipeline model parallel group is not initialized"

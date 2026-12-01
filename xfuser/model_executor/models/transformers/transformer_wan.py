@@ -29,6 +29,7 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_sp_group,
     get_runtime_state,
+    get_yunchang_process_group,
 )
 from xfuser.model_executor.layers.attention_processor import xFuserAttentionProcessorRegister
 from xfuser.model_executor.models.transformers.transformers_utils import local_sp_pad_rows, zero_sp_pad_rows_hook
@@ -446,9 +447,7 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
     def _call_qk_first(self, attn, hidden_states, rotary_emb):
         """Q/K normed, rotated and packed peer by peer in one kernel, sent; then V. USP's
         [b, H, s, d], or None if the call cannot take the SDMA path."""
-        from yunchang.globals import PROCESS_GROUP
-
-        group = PROCESS_GROUP.ULYSSES_PG
+        group = get_yunchang_process_group().ULYSSES_PG
         world = torch.distributed.get_world_size(group)
 
         def project_qk():

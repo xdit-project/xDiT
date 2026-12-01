@@ -1,7 +1,8 @@
 # Adapted from Tencent-Hunyuan/Prism (https://github.com/Tencent-Hunyuan/Prism),
 # hymm/models/modules/block_sparse_attention/{bsa_interface,flash_attn_bsa_varlen_mask}.py.
 # Modified for xDiT: forward pass of the uniform 3D-block path only;
-# ROCm launch preset, fp32 casts and a torch.library wrapper added.
+# ROCm launch preset, fp32 casts and a torch.library wrapper added; the kernels
+# address their tiles with _tile, as Triton 3.9 removed block pointers.
 #
 # Copyright (C) 2026 Tencent. All rights reserved.
 #
@@ -32,7 +33,9 @@ block-shape path Prism samples with: tokens are grouped into ``t x h x w`` block
 every query block scores every key block by mean-pooled ``q . k``, keeps a top-k
 (``sparsity``) and/or top-p (``cdf_threshold``) set, and attends to those blocks
 only. Selection keeps upstream's ``torch.compile`` so its rounding, and with it
-which blocks win, matches the reference. The Triton kernels are unchanged.
+which blocks win, matches the reference. The Triton kernels are unchanged, except
+that ``_tile`` replaces the block pointers, which Triton 3.9 removed
+(triton-lang/triton#10833).
 """
 
 import math
@@ -63,6 +66,24 @@ if torch.version.hip:
         "waves_per_eu": 2,
         "matrix_instr_nonkdim": 16,
     }
+
+
+@triton.jit
+def _tile(base, offset_0, offset_1, stride_0, stride_1, EXTENT_0: tl.constexpr, EXTENT_1: tl.constexpr):
+    """Pointers to the ``EXTENT_0 x EXTENT_1`` tile at ``(offset_0, offset_1)`` of a 2D view.
+
+    The arithmetic ``tl.make_block_ptr`` did in Triton 3.8 for a load or store without
+    a boundary check: int64 coordinates, broadcast to the tile, then one stride per
+    dimension. Keeping the same arithmetic keeps the compiled kernels, and so their
+    speed and output, as they were with block pointers. Nothing is masked: the
+    callers pad the sequence to whole blocks, so every tile is in bounds.
+    """
+    coord_0 = tl.cast(offset_0, tl.int64) + tl.arange(0, EXTENT_0)
+    coord_0 = tl.broadcast_to(coord_0[:, None], (EXTENT_0, EXTENT_1))
+    ptrs = base + coord_0 * tl.cast(stride_0, tl.int64)
+    coord_1 = tl.cast(offset_1, tl.int64) + tl.arange(0, EXTENT_1)
+    coord_1 = tl.broadcast_to(coord_1[None, :], (EXTENT_0, EXTENT_1))
+    return ptrs + coord_1 * tl.cast(stride_1, tl.int64)
 
 
 # The dots ask for IEEE fp32: on NVIDIA, fp32 inputs would otherwise run as TF32
@@ -122,38 +143,18 @@ def _attn_fwd_bsa_varlen(
     b_offset = off_z.to(tl.int64) * stride_bz + off_h.to(tl.int64) * stride_bh
     l_offset = off_z.to(tl.int64) * stride_lz + off_h.to(tl.int64) * stride_lh
 
-    Q_block_ptr = tl.make_block_ptr(
-        base=Q + q_offset,
-        shape=(N_CTX, HEAD_DIM),
-        strides=(stride_qm, stride_qk),
-        offsets=(start_m * BLOCK_M, 0),
-        block_shape=(BLOCK_M, HEAD_DIM),
-        order=(1, 0),
-    )
-    V_block_ptr = tl.make_block_ptr(
-        base=V + v_offset,
-        shape=(N_CTX, HEAD_DIM),
-        strides=(stride_vn, stride_vk),
-        offsets=(0, 0),
-        block_shape=(BLOCK_N, HEAD_DIM),
-        order=(1, 0),
-    )
-    KT_block_ptr = tl.make_block_ptr(
-        base=K + k_offset,
-        shape=(HEAD_DIM, N_CTX),
-        strides=(stride_kk, stride_kn),
-        offsets=(0, 0),
-        block_shape=(HEAD_DIM, BLOCK_N),
-        order=(0, 1),
-    )
-    O_block_ptr = tl.make_block_ptr(
-        base=Out + o_offset,
-        shape=(N_CTX, HEAD_DIM),
-        strides=(stride_om, stride_ok),
-        offsets=(start_m * BLOCK_M, 0),
-        block_shape=(BLOCK_M, HEAD_DIM),
-        order=(1, 0),
-    )
+    # What make_block_ptr computed up front, in its order: each base, and the row
+    # offset and the strides in int64.
+    Q_head = Q + q_offset
+    row_m = start_m * BLOCK_M
+    stride_qm = tl.cast(stride_qm, tl.int64)
+    row_m = tl.cast(row_m, tl.int64)
+    V_head = V + v_offset
+    stride_vn = tl.cast(stride_vn, tl.int64)
+    K_head = K + k_offset
+    stride_kn = tl.cast(stride_kn, tl.int64)
+    O_head = Out + o_offset
+    stride_om = tl.cast(stride_om, tl.int64)
     block_indices += b_offset + start_m * stride_bm
     block_indices_lens += l_offset + start_m * stride_lm
     offs_m = start_m * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -164,19 +165,20 @@ def _attn_fwd_bsa_varlen(
     # Inductor hands a captured kernel Python floats as fp64; keep the softmax state fp32.
     qk_scale = sm_scale.to(tl.float32)
     qk_scale *= 1.44269504  # 1/ln2
-    q = tl.load(Q_block_ptr)
+    q = tl.load(_tile(Q_head, row_m, 0, stride_qm, stride_qk, BLOCK_M, HEAD_DIM))
     S = tl.load(block_indices_lens)
     for i in range(S):
         block_id = tl.load(block_indices + i * stride_bs).to(tl.int32)
         lo, hi = block_id * BLOCK_N_LG, (block_id + 1) * BLOCK_N_LG
         lo = tl.multiple_of(lo, BLOCK_N)
-        KT_block_ptr_i = tl.advance(KT_block_ptr, (0, lo))
-        V_block_ptr_i = tl.advance(V_block_ptr, (lo, 0))
+        # The key offsets of the K^T and V tiles, as their block pointers carried them.
+        kT_offset_n = tl.cast(lo, tl.int64)
+        v_offset_n = tl.cast(lo, tl.int64)
         mask_offset = lo
 
         for start_n in range(lo, hi, BLOCK_N):
             start_n = tl.multiple_of(start_n, BLOCK_N)
-            kT = tl.load(KT_block_ptr_i)
+            kT = tl.load(_tile(K_head, 0, kT_offset_n, stride_kk, stride_kn, HEAD_DIM, BLOCK_N))
             qkT = tl.dot(q, kT, input_precision="ieee")
 
             if HAS_KV_MASK:
@@ -196,19 +198,20 @@ def _attn_fwd_bsa_varlen(
             alpha = tl.where(m_ij == float("-inf"), 1.0, tl.math.exp2(m_i - m_ij))
             l_ij = tl.sum(p, 1)
             acc = acc * alpha[:, None]
-            v = tl.load(V_block_ptr_i)
+            v = tl.load(_tile(V_head, v_offset_n, 0, stride_vn, stride_vk, BLOCK_N, HEAD_DIM))
             acc = tl.dot(p.to(v.dtype), v, acc, input_precision="ieee")
             l_i = l_i * alpha + l_ij
             m_i = m_ij
-            V_block_ptr_i = tl.advance(V_block_ptr_i, (BLOCK_N, 0))
-            KT_block_ptr_i = tl.advance(KT_block_ptr_i, (0, BLOCK_N))
+            v_offset_n += BLOCK_N
+            kT_offset_n += BLOCK_N
             mask_offset += BLOCK_N
 
     m_i += tl.math.log2(l_i)
     acc = acc / l_i[:, None]
     m_ptrs = M + off_hz * N_CTX + offs_m
     tl.store(m_ptrs, m_i)
-    tl.store(O_block_ptr, acc.to(Out.type.element_ty))
+    out = acc.to(Out.type.element_ty)
+    tl.store(_tile(O_head, row_m, 0, stride_om, stride_ok, BLOCK_M, HEAD_DIM), out)
 
 
 @triton.jit
@@ -265,38 +268,18 @@ def _attn_fwd_bsa_varlen_align(
     b_offset = off_z.to(tl.int64) * stride_bz + off_h.to(tl.int64) * stride_bh
     l_offset = off_z.to(tl.int64) * stride_lz + off_h.to(tl.int64) * stride_lh
 
-    Q_block_ptr = tl.make_block_ptr(
-        base=Q + q_offset,
-        shape=(N_CTX, HEAD_DIM),
-        strides=(stride_qm, stride_qk),
-        offsets=(start_m * BLOCK_M, 0),
-        block_shape=(BLOCK_M, HEAD_DIM),
-        order=(1, 0),
-    )
-    V_block_ptr = tl.make_block_ptr(
-        base=V + v_offset,
-        shape=(N_CTX, HEAD_DIM),
-        strides=(stride_vn, stride_vk),
-        offsets=(0, 0),
-        block_shape=(BLOCK_N_LG, HEAD_DIM),
-        order=(1, 0),
-    )
-    KT_block_ptr = tl.make_block_ptr(
-        base=K + k_offset,
-        shape=(HEAD_DIM, N_CTX),
-        strides=(stride_kk, stride_kn),
-        offsets=(0, 0),
-        block_shape=(HEAD_DIM, BLOCK_N_LG),
-        order=(0, 1),
-    )
-    O_block_ptr = tl.make_block_ptr(
-        base=Out + o_offset,
-        shape=(N_CTX, HEAD_DIM),
-        strides=(stride_om, stride_on),
-        offsets=(start_m * BLOCK_M, 0),
-        block_shape=(BLOCK_M, HEAD_DIM),
-        order=(1, 0),
-    )
+    # What make_block_ptr computed up front, in its order: each base, and the row
+    # offset and the strides in int64.
+    Q_head = Q + q_offset
+    row_m = start_m * BLOCK_M
+    stride_qm = tl.cast(stride_qm, tl.int64)
+    row_m = tl.cast(row_m, tl.int64)
+    V_head = V + v_offset
+    stride_vn = tl.cast(stride_vn, tl.int64)
+    K_head = K + k_offset
+    stride_kn = tl.cast(stride_kn, tl.int64)
+    O_head = Out + o_offset
+    stride_om = tl.cast(stride_om, tl.int64)
     block_indices += b_offset + start_m * stride_bm
     block_indices_lens += l_offset + start_m * stride_lm
     offs_m = start_m * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -307,16 +290,14 @@ def _attn_fwd_bsa_varlen_align(
     # Inductor hands a captured kernel Python floats as fp64; keep the softmax state fp32.
     qk_scale = sm_scale.to(tl.float32)
     qk_scale *= 1.44269504  # 1/ln2
-    q = tl.load(Q_block_ptr)
+    q = tl.load(_tile(Q_head, row_m, 0, stride_qm, stride_qk, BLOCK_M, HEAD_DIM))
     S = tl.load(block_indices_lens)
     for i in range(S):
         block_id = tl.load(block_indices + i * stride_bs).to(tl.int32)
         lo = block_id * BLOCK_N_LG
         lo = tl.multiple_of(lo, BLOCK_N_LG)
-        KT_block_ptr_i = tl.advance(KT_block_ptr, (0, lo))
-        V_block_ptr_i = tl.advance(V_block_ptr, (lo, 0))
 
-        kT = tl.load(KT_block_ptr_i)
+        kT = tl.load(_tile(K_head, 0, lo, stride_kk, stride_kn, HEAD_DIM, BLOCK_N_LG))
         qkT = tl.dot(q, kT, input_precision="ieee")
 
         if HAS_KV_MASK:
@@ -335,7 +316,7 @@ def _attn_fwd_bsa_varlen_align(
         alpha = tl.where(m_ij == float("-inf"), 1.0, tl.math.exp2(m_i - m_ij))
         l_ij = tl.sum(p, 1)
         acc = acc * alpha[:, None]
-        v = tl.load(V_block_ptr_i)
+        v = tl.load(_tile(V_head, lo, 0, stride_vn, stride_vk, BLOCK_N_LG, HEAD_DIM))
         acc = tl.dot(p.to(v.dtype), v, acc, input_precision="ieee")
         l_i = l_i * alpha + l_ij
         m_i = m_ij
@@ -344,7 +325,8 @@ def _attn_fwd_bsa_varlen_align(
     acc = acc / l_i[:, None]
     m_ptrs = M + off_hz * N_CTX + offs_m
     tl.store(m_ptrs, m_i)
-    tl.store(O_block_ptr, acc.to(Out.type.element_ty))
+    out = acc.to(Out.type.element_ty)
+    tl.store(_tile(O_head, row_m, 0, stride_om, stride_on, BLOCK_M, HEAD_DIM), out)
 
 
 @torch.compile

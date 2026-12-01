@@ -42,6 +42,21 @@ def _fail_and_stay_alive(rank, world_size, init_method):
     raise RuntimeError("the rank fails and does not exit")
 
 
+def _sleep_and_return_none():
+    time.sleep(60)
+
+
+class _SlowToUnpickle:
+    """A rank unpickles its arguments before _guard runs. This argument keeps the rank there for 60 s."""
+
+    def __reduce__(self):
+        return _sleep_and_return_none, ()
+
+
+def _wait_forever_with_an_argument(rank, world_size, init_method, argument):
+    _wait_forever(rank, world_size, init_method)
+
+
 @pytest.mark.multi_gpu
 def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path):
     start = time.monotonic()
@@ -55,6 +70,7 @@ def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path):
     assert "rank 1 fails on purpose" in message
     assert "stopped ranks [0]" in message
     assert "after a rank failed" in message
+    assert "stacks of ranks [0] are in stderr" in message
 
 
 def test_a_failed_rank_that_does_not_exit_is_stopped_without_a_stack_dump(tmp_path):
@@ -76,4 +92,18 @@ def test_a_rank_stopped_at_the_timeout_writes_its_stacks(tmp_path, capfd):
 
     assert "stopped ranks [0]" in str(failure.value)
     assert "at the timeout" in str(failure.value)
+    assert "stacks of ranks [0] are in stderr" in str(failure.value)
     assert "in _wait_forever" in capfd.readouterr().err
+
+
+def test_a_rank_stopped_while_it_starts_is_reported_without_stacks(tmp_path):
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(
+            _wait_forever_with_an_argument, tmp_path, world_size=1, timeout=5, args=(_SlowToUnpickle(),)
+        )
+
+    message = str(failure.value)
+    assert "stopped ranks [0]" in message
+    assert "ranks [0] were starting or shutting down and wrote no stacks" in message
+    assert "stacks of ranks" not in message
+    assert "exit codes: [-10]" in message

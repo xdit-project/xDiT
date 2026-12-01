@@ -10,6 +10,11 @@ completes. Thus the parent stops waiting _PEER_GRACE seconds after the first
 failure. Before it stops a rank that has no result, it sends SIGUSR1, and the
 rank writes the stacks of all its threads to stderr. A rank that has a result
 but did not exit is only stopped.
+
+A rank sets up the SIGUSR1 handler only when _guard starts, and the handler goes
+away when the interpreter shuts down. Outside that time, SIGUSR1 stops the rank
+(exit code -10) and the rank writes no stacks. The failure message names these
+ranks.
 """
 
 import faulthandler
@@ -70,7 +75,14 @@ def spawn_accelerator_ranks(worker, tmp_path, *, world_size, timeout=600, init_f
         details = []
         if stopped:
             pids = [processes[rank].pid for rank in stopped]
-            details.append(f"stopped ranks {stopped} (pids {pids}) {reason}; their stacks are in stderr")
+            details.append(f"stopped ranks {stopped} (pids {pids}) {reason}")
+            # SIGUSR1 stopped these ranks before or after the stack handler was set up.
+            no_stacks = [rank for rank in stopped if processes[rank].exitcode == -signal.SIGUSR1]
+            stacks = [rank for rank in stopped if rank not in no_stacks]
+            if stacks:
+                details.append(f"stacks of ranks {stacks} are in stderr")
+            if no_stacks:
+                details.append(f"ranks {no_stacks} were starting or shutting down and wrote no stacks")
         if exitcodes != [0] * world_size:
             details.append(f"exit codes: {exitcodes}")
         details.extend(errors)

@@ -98,7 +98,10 @@ def test_compiled_vae_decoder_keeps_every_tile_output(model):
 
 def test_compiled_audio_vae_decoder_keeps_every_waveform(model):
     eager = _tiny_audio_vae()
-    compiled = copy.deepcopy(eager)
+    # Build a second copy instead of copy.deepcopy: torch.nn.utils.weight_norm keeps each
+    # weight as a computed tensor, and deepcopy refuses tensors that are not graph leaves.
+    # _tiny_audio_vae seeds its initialization, so the two copies have the same weights.
+    compiled = _tiny_audio_vae()
     model._compile_audio_vae_decoder(compiled)
     generator = torch.Generator(device="cuda").manual_seed(1)
     # Stereo is decoded as a batch of two, one request at a time.

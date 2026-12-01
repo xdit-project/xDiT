@@ -12,31 +12,34 @@ pattern in the compiled attention path), which keeps the import graph acyclic.
 """
 
 import copy
+import functools
 import os
 from typing import NamedTuple, Optional
 
 import torch
 import torch.distributed as dist
 
-import xfuser.envs as envs
 from xfuser.logger import init_logger
-
-# The dtype the kernel will actually quantise to: e4m3fnuz on gfx942, e4m3fn on
-# gfx950, and their maxima differ (240 vs 448), so the calibration scale depends
-# on which one it is. The fallback only matters on a machine without AITER,
-# where fp8 comms cannot run at all.
-try:
-    from aiter.dtypes import fp8 as _FP8_DTYPE
-except Exception:  # noqa: BLE001 - absence is the answer
-    _FP8_DTYPE = torch.float8_e4m3fn
 from xfuser.config.config import DEFAULT_FP8_COMMS_SAFETY_FACTOR
 
-if torch.cuda.is_available() or envs._is_npu():
-    from yunchang.globals import PROCESS_GROUP
-else:
-    PROCESS_GROUP = None
-
 logger = init_logger(__name__)
+
+
+@functools.cache
+def _fp8_dtype() -> torch.dtype:
+    """Return the dtype that the kernel quantizes to.
+
+    It is e4m3fnuz on gfx942 and e4m3fn on gfx950, and their maxima differ
+    (240 vs 448), so the calibration scale depends on it. The fallback applies
+    only on a machine without AITER, where fp8 comms cannot run. Import AITER
+    here and not at module load: the import initializes the GPU runtime (#1041).
+    """
+    try:
+        from aiter.dtypes import fp8
+    except Exception:  # noqa: BLE001 - absence is the answer
+        return torch.float8_e4m3fn
+    return fp8
+
 
 _FP8_LOG_SCALES = os.environ.get("XFUSER_FP8_LOG_SCALES", "").lower() in ("1", "true")
 
@@ -233,7 +236,7 @@ class Fp8CommsState:
                 f"AITER_FLYDSL_FP8) on the self-attention layers: check that the bound "
                 f"attention modules are the ones USP actually runs."
             )
-        dtype_max = torch.finfo(_FP8_DTYPE).max
+        dtype_max = torch.finfo(_fp8_dtype()).max
         maxes = torch.stack(
             [
                 model_state.q_running_max,
@@ -243,6 +246,9 @@ class Fp8CommsState:
             ],
             dim=0,
         )
+        # yunchang imports AITER, which initializes the GPU runtime (#1041).
+        from yunchang.globals import PROCESS_GROUP
+
         dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=PROCESS_GROUP.ULYSSES_PG)
         # A smaller safety_factor enlarges the scale so live values above the
         # calibrated amax still map below FP8_MAX -> no clipping. Free for fp8.

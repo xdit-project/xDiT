@@ -1,10 +1,13 @@
-"""Importing the runtime configuration must not initialize the GPU runtime.
+"""Importing the runtime configuration and distributed state must not initialize the GPU runtime.
 
 CPU-only processes, such as CPU tests, import these modules. On a shared node,
 a GPU scheduler reports such a process as an unmanaged GPU process. The package
 checks that query the device must run when a caller reads them, after the
-process selects its device (#1036). The case runs in a fresh interpreter,
-because the pytest process can already hold a GPU context.
+process selects its device (#1036). Optional packages that initialize the GPU
+when they load, such as AITER, yunchang, and the torchao that the diffusers
+pipelines load, must load when a caller uses them (#1041). Each case runs in a
+fresh interpreter, because the pytest process can already hold a GPU context
+and modules.
 """
 
 import json
@@ -20,23 +23,22 @@ pytestmark = [
     pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a visible GPU"),
 ]
 
-IMPORT_RUNTIME_CONFIG = textwrap.dedent(
+IMPORT_MODULE = textwrap.dedent(
     """
-    import json, sys
+    import importlib, json, sys
 
     import torch
 
-    import xfuser
-    import xfuser.envs
-    from xfuser.config.config import InputConfig
+    importlib.import_module(sys.argv[1])
 
     print(json.dumps({"initialized": torch.cuda.is_initialized(), "aiter_loaded": "aiter" in sys.modules}))
     """
 )
 
 
-def test_runtime_config_import_leaves_the_gpu_uninitialized():
-    result = subprocess.run([sys.executable, "-c", IMPORT_RUNTIME_CONFIG], capture_output=True, text=True, timeout=300)
+@pytest.mark.parametrize("module", ["xfuser", "xfuser.envs", "xfuser.config.config", "xfuser.core.distributed"])
+def test_import_leaves_the_gpu_uninitialized(module):
+    result = subprocess.run([sys.executable, "-c", IMPORT_MODULE, module], capture_output=True, text=True, timeout=300)
 
     assert result.returncode == 0, result.stderr
     # AITER initializes the GPU and can build its JIT module when it loads.

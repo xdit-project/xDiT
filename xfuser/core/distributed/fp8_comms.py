@@ -10,6 +10,7 @@ runtime_state / base_model at module scope. Those are imported lazily inside the
 methods that need them (once, at startup, or via the already-established lazy
 pattern in the compiled attention path), which keeps the import graph acyclic.
 """
+
 import copy
 import os
 from typing import NamedTuple, Optional
@@ -26,7 +27,7 @@ from xfuser.logger import init_logger
 # where fp8 comms cannot run at all.
 try:
     from aiter.dtypes import fp8 as _FP8_DTYPE
-except Exception:                       # noqa: BLE001 - absence is the answer
+except Exception:  # noqa: BLE001 - absence is the answer
     _FP8_DTYPE = torch.float8_e4m3fn
 from xfuser.config.config import DEFAULT_FP8_COMMS_SAFETY_FACTOR
 
@@ -38,6 +39,8 @@ else:
 logger = init_logger(__name__)
 
 _FP8_LOG_SCALES = os.environ.get("XFUSER_FP8_LOG_SCALES", "").lower() in ("1", "true")
+
+
 class Fp8CommsCall(NamedTuple):
     """The per-layer fp8-comms scales for one attention call.
 
@@ -88,9 +91,7 @@ class Fp8CommsState:
         if fixed_scale is not None and fixed_scale <= 0:
             raise ValueError(f"fp8_comms_scale must be positive, got {fixed_scale}.")
         if not 0 < safety_factor <= 1:
-            raise ValueError(
-                f"fp8_comms_safety_factor must be in (0, 1], got {safety_factor}."
-            )
+            raise ValueError(f"fp8_comms_safety_factor must be in (0, 1], got {safety_factor}.")
         self.fixed_scale = fixed_scale
         # Calibrated per-layer scale = amax / (FP8_MAX * safety_factor). A smaller
         # safety_factor enlarges the scale, so the calibrated amax maps further below
@@ -342,9 +343,7 @@ class Fp8CommsState:
         if model_state.synced:
             return True
         calib_query, calib_key = _rotate_for_backend(query, key, backend)
-        self.update_running_max(
-            fp8_owner, attn.fp8_comms_layer_idx, calib_query, calib_key, value
-        )
+        self.update_running_max(fp8_owner, attn.fp8_comms_layer_idx, calib_query, calib_key, value)
         return False
 
     def observe_output(self, attn, out) -> None:
@@ -398,9 +397,7 @@ def install_fp8_comms_layer_state(transformer, attn_modules) -> None:
     for layer_idx, attn in enumerate(attn_modules):
         device = next(attn.parameters()).device
         for name in ("fp8_q_scale", "fp8_k_scale", "fp8_v_scale", "fp8_o_scale"):
-            attn.register_buffer(
-                name, torch.ones(1, dtype=torch.float32, device=device), persistent=False
-            )
+            attn.register_buffer(name, torch.ones(1, dtype=torch.float32, device=device), persistent=False)
         attn.register_buffer(
             "fp8_comms_layer_idx",
             torch.tensor([layer_idx], dtype=torch.long, device=device),
@@ -497,9 +494,7 @@ def fp8_comms_input_all_to_all(query, key, value, q_scale, k_scale, v_scale, bac
     v_fp8, v_descale = _per_tensor_quant(value, v_scale)
     value = _ft_c_input_all_to_all(v_fp8)
 
-    qkv_amaxes = (
-        (q_descale.item(), k_descale.item(), v_descale.item()) if _FP8_LOG_SCALES else None
-    )
+    qkv_amaxes = (q_descale.item(), k_descale.item(), v_descale.item()) if _FP8_LOG_SCALES else None
     attn_kwargs_update = {
         "pre_quantized": True,
         "q_descale": q_descale,
@@ -581,11 +576,7 @@ def validate_fp8_comms_config(config, capabilities, settings) -> None:
         )
     if (config.ulysses_degree or 1) <= 1:
         raise ValueError("--use_fp8_comms requires ulysses_degree > 1.")
-    if (
-        config.enable_sequential_cpu_offload
-        or config.enable_model_cpu_offload
-        or config.enable_group_cpu_offload
-    ):
+    if config.enable_sequential_cpu_offload or config.enable_model_cpu_offload or config.enable_group_cpu_offload:
         # The per-layer scale and running-max buffers cannot be reliably co-located
         # with the attention tensors when layers move on and off the GPU.
         raise ValueError("--use_fp8_comms is not supported with CPU offload.")
@@ -595,9 +586,7 @@ def validate_fp8_comms_config(config, capabilities, settings) -> None:
     if config.use_hybrid_attn_schedule:
         if config.hybrid_attn_schedule:
             effective_backends.update(
-                AttentionSchedule.from_comma_delimited_string(
-                    config.hybrid_attn_schedule
-                ).backends
+                AttentionSchedule.from_comma_delimited_string(config.hybrid_attn_schedule).backends
             )
         else:
             if config.hybrid_attn_low_precision_backend:

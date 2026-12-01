@@ -258,10 +258,7 @@ class PackagesEnvChecker:
                 "has_flash_attn": self.check_flash_attn,
                 "has_flash_attn_3": self._check_flash_attn_3,
                 "has_flash_attn_4": self._check_flash_attn_4,
-                "has_sage": self._check_sage,
-                "has_flex_block_attn": self._check_flex_block_attn,
                 "has_long_ctx_attn": self.check_long_ctx_attn,
-                "diffusers_version": self.check_diffusers_version,
                 "has_npu_flash_attn": self.check_npu_flash_attn,
             }
         )
@@ -324,22 +321,6 @@ class PackagesEnvChecker:
     def _check_flash_attn_4(self):
         try:
             from flash_attn.cute import interface as flash_cute
-
-            return True
-        except:
-            return False
-
-    def _check_sage(self):
-        try:
-            from sageattention import sageattn
-
-            return True
-        except:
-            return False
-
-    def _check_flex_block_attn(self):
-        try:
-            from flex_block_attn import flex_block_attn_func
 
             return True
         except:

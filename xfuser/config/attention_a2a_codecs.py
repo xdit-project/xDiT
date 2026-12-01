@@ -29,10 +29,17 @@ GEMM_FORMAT_OUTPUT_CODECS = {
     "a6w4": MXFP6,
 }
 OUTPUT_CODECS = tuple(dict.fromkeys(GEMM_FORMAT_OUTPUT_CODECS.values()))
+# The architectures whose output-projection GEMMs consume each codec: TorchAO FP8 runs on
+# both, the MX GEMMs only on gfx950.
+OUTPUT_CODEC_ARCHS = {
+    E4M3_EXTERNAL_SCALE: ("gfx942", "gfx950"),
+    MXFP4: ("gfx950",),
+    MXFP6: ("gfx950",),
+}
 
 
-def e4m3_external_scale_from_amax(amax: torch.Tensor) -> torch.Tensor:
-    """FP32 descales that TorchAO's dynamic per-tensor FP8 quantization derives from ``amax``.
+def e4m3_external_scale_from_amax(amax: torch.Tensor, float8_dtype: torch.dtype) -> torch.Tensor:
+    """FP32 descales that TorchAO's dynamic per-tensor quantization to ``float8_dtype`` derives from ``amax``.
 
     ``amax`` must keep the activation dtype: TorchAO clamps and divides in that dtype
     before converting the scale to FP32.
@@ -41,5 +48,5 @@ def e4m3_external_scale_from_amax(amax: torch.Tensor) -> torch.Tensor:
 
     from xfuser.core.utils.runner_utils import FP8_ACTIVATION_SCALE_FLOOR
 
-    scale = torch.clamp(amax, min=FP8_ACTIVATION_SCALE_FLOOR) / torch.finfo(torch.float8_e4m3fn).max
+    scale = torch.clamp(amax, min=FP8_ACTIVATION_SCALE_FLOOR) / torch.finfo(float8_dtype).max
     return scale.to(torch.float32)

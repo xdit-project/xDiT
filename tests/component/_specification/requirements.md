@@ -69,7 +69,7 @@ with an extended precision (fp32 by default). It is not a `diffusers` implementa
 
 **HL90.** Where possible, xDiT gets a refactor that makes components testable, instead of a hack around hidden
 coupling. Examples: compile code only compiles, and the warmup is not part of the compile function.
-In version 1, xDiT changes only where the first configuration needs a change.
+In version 1, xDiT changes only where a few first tested configurations needs a change.
 
 **HL100.** Tests and benchmarks are separate from the entry point on. Benchmark scripts and determinism-check scripts come later. They use the same foundation that the tests use to load and build a model and to get its components. Version 1 plans nothing for benchmarks, but it identifies the code that benchmarks will use.
 

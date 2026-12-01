@@ -33,19 +33,22 @@ documents in section 6 give the details.
    (HL10). It takes each component from the model that the xDiT runner builds (HL20).
 2. **Eager mode only.** In A and in B, the harness forces no warmup calls, one iteration and `use_torch_compile` off
    (TD90).
-3. **The first configuration must run end to end.** It is the entry `wan2_2.quantgemm_quantattn.gfx950` in
+3. **Few configurations must run end to end in version 1.** It is the entry `wan2_2.default.gfx950` in
+   [wan2_2.yaml:23-39](../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39) and the entry
+   `wan2_2.quantgemm_quantattn.gfx950` in
    [wan2_2.yaml:211-229](../../../../.ci/benchmark_configs/wan2_2.yaml#L211-L229) with the override
-   `num_inference_steps: 5` (TD30). The entry has:
+   `num_inference_steps: 5` (TD30). The entries have:
    1. model `Wan-AI/Wan2.2-I2V-A14B-Diffusers`;
    2. `ulysses_degree` 8 and `use_parallel_vae`;
-   3. `attention_backend` `aiter_mxfp6` and `cross_attention_backend` `aiter_bf16`;
-   4. `gemm_quantization` `low=fp4,high=fp6`;
+   3. `attention_backend` `aiter_mxfp6` and `cross_attention_backend` `aiter_bf16`
+   in `wan2_2.quantgemm_quantattn.gfx950`; or `attention_backend: aiter_bf16` in `wan2_2.default.gfx950`
+   4. `gemm_quantization` `low=fp4,high=fp6` in `wan2_2.quantgemm_quantattn.gfx950`;
    5. 720 × 1280 pixels and 81 frames;
-   6. `memory_efficient_replicated_load`.
+   6. `memory_efficient_replicated_load` in `wan2_2.quantgemm_quantattn.gfx950`.
 
-   The entry also sets 40 inference steps, `num_iterations` 1 and `use_torch_compile`. The override sets 5 steps,
+   The entries also sets 40 inference steps, `num_iterations` 1 and `use_torch_compile`. The override sets 5 steps,
    which keeps the run time of A and B low. Its effect on the numerics is expected to be small. TD90 overrides the
-   other two settings. HL90 uses the term "first configuration", and this item defines it.
+   other two settings. HL90 uses the term "a few first tested configurations", and this item defines these.
 4. **xDiT changes.** Version 1 changes xDiT only where the first configuration needs a change (HL90). See
    [xdit_changes.md](xdit_changes.md).
 5. **Other models.** The harness runs other models as they are. It reports their failures. Version 1 does not fix
@@ -92,7 +95,6 @@ documents in section 6 give the details.
    instance adds its own forced settings (TD40, TD90, IB10).
 6. **Configuration name.** The `name` field of the merged xDiT settings (TD60). It is unique (TD70) and follows the
    rules of TD80.
-7. **First configuration.** The configuration of section 2.2.3.
 
 ### 3.2 Instances and processes
 

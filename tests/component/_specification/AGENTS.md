@@ -1,0 +1,3 @@
+This directory contains the requirements (requirements.md and requirements_appendix_a.md files) and the specification (all other files) for the xDiT component testing system. This split is for this directory internal use only. Unless explicitly told, when this directory is referenced from outside, it's called simply the "specification".
+
+You must keep the requirements and the specification in sync, make sure they are coherent and non-contradictory to each other, and escalate to the user all issues you've found, asking for how to resolve them.

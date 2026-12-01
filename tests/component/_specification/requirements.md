@@ -74,7 +74,7 @@ In version 1, xDiT changes only where the first configuration needs a change.
 **HL100.** Tests and benchmarks are separate from the entry point on. Benchmark scripts and determinism-check scripts come later. They use the same foundation that the tests use to load and build a model and to get its components. Version 1 plans nothing for benchmarks, but it identifies the code that benchmarks will use.
 
 **HL110.** One model load and initialization serves the tests of many, preferably all, components.
-A process that loads and initializes a model, and dumps components execution data for testing later
+An N-rank process that loads and initializes a model, and dumps components execution data for testing later
 is called "an instance". There are two instances: an instance A works with the model to test, and
 an instance B works with the same model as A, but configured to perform computations in a higher
 precision to obtain reference values to compare against.
@@ -425,7 +425,7 @@ so a fidelity check on own inputs is needed.
 
 **IB70.** B has three run-related parameters for the user: the reference dtype, the self-attention backend and the cross-attention backend, and also own per-path fidelity check override flag (IA50), and deadlines.
 
-**IB80.** An attention backend that declares a fallback, or that needs a blocked vendor package, makes instance B UNSUPPORTED (RL40). A cross-attention parameter for a model without a separate cross-attention backend is an error. The default attention backend is `sdpa_efficient`.
+**IB80.** An attention backend that declares a fallback, or that needs a blocked vendor package, makes instance B UNSUPPORTED (RL40). A cross-attention parameter for a model without a separate cross-attention backend is an error. The default attention backend in all cases is `sdpa_efficient`.
 
 ### Rank lifecycle
 

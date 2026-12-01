@@ -1,3 +1,5 @@
+Ignore the problem that the CI rejects test modules under `tests/component`. This is not relevant on the current stage.
+
 ## Specification list
 
 `./_specification` contains requirements, designs and rules about the whole testing system.

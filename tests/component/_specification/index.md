@@ -16,8 +16,8 @@ documents in section 6 give the details.
 ### 2.1 Building principle
 
 1. The idea of this harness rests on many risky assumptions. Version 1 must validate these assumptions first.
-2. Thus version 1 is the simplest solution that meets the requirements. It must run end to end for the first
-   configuration (section 2.2.3). It handles the special cases that the requirements define, and no other
+2. Thus version 1 is the simplest solution that meets the requirements. It must run end to end for the
+   configurations of section 2.2.3. It handles the special cases that the requirements define, and no other
    special cases.
 3. Working tests come first (HL70). Test coverage has priority over correct reports. A wrong report is acceptable as
    a documented limitation.
@@ -46,10 +46,10 @@ documents in section 6 give the details.
    5. 720 × 1280 pixels and 81 frames;
    6. `memory_efficient_replicated_load` in `wan2_2.quantgemm_quantattn.gfx950`.
 
-   The entries also sets 40 inference steps, `num_iterations` 1 and `use_torch_compile`. The override sets 5 steps,
+   The entries also set 40 inference steps, `num_iterations` 1 and `use_torch_compile`. The override sets 5 steps,
    which keeps the run time of A and B low. Its effect on the numerics is expected to be small. TD90 overrides the
    other two settings. HL90 uses the term "a few first tested configurations", and this item defines these.
-4. **xDiT changes.** Version 1 changes xDiT only where the first configuration needs a change (HL90). See
+4. **xDiT changes.** Version 1 changes xDiT only where the configurations of section 2.2.3 need a change (HL90). See
    [xdit_changes.md](xdit_changes.md).
 5. **Other models.** The harness runs other models as they are. It reports their failures. Version 1 does not fix
    them.
@@ -178,8 +178,10 @@ documents in section 6 give the details.
 1. **Collection.** It builds no model and starts no GPU work.
    1. pytest imports each test module. Each configuration call builds its merged xDiT settings from the YAML entry
       and the overrides (TD20, TD30).
-   2. The harness checks the configuration names (TD70, TD80), the path errors that need no model (CP60, CP140) and
-      the lengths of the metrics file names (FD40). Each of these errors is an error during collection.
+   2. The harness checks the definitions of the configurations, for example the merged xDiT settings (TD20, TD30,
+      HL120), the configuration names (TD70, TD80), the path errors that need no model (CP60, CP140) and the lengths of
+      the metrics file names (FD40). Each of these errors is an error during collection.
+      [test_definition.md](test_definition.md), section 1.9, lists all of them.
    3. The `pytest_generate_tests()` hook of each configuration class makes one case for each component path (PI60.1, PI50).
 2. **Session start.** A session fixture resolves `--xdit_data_dir` and `--xdit_metrics_dir` (FD10). It selects the
    run mode for the whole session (PI40, PI60.2). In a fresh run, it then deletes the directories in `--xdit_data_dir`
@@ -244,8 +246,9 @@ PM10 gives the order of the rules that select the outcome of a case.
    [requirements_appendix_a.md](requirements_appendix_a.md): Appendix A, the reference implementation of the names of
    files, directories and test cases.
 2. [test_definition.md](test_definition.md): test modules and configuration classes, the configuration call and its
-   parameters, the merged xDiT settings, the forced settings, the parameters of B, the fidelity check override flags,
-   output names and tolerances, deadlines, the configuration name.
+   parameters, the merged xDiT settings, the command-line flags, the forced settings, the parameters of B, the
+   fidelity check override flags, output names and tolerances, deadlines, the configuration name, the errors during
+   collection.
 3. [component_paths.md](component_paths.md): path syntax, elements, calls, interception, counters, call identifiers,
    path errors.
 4. [instance_a.md](instance_a.md): the life of a rank in A: phases, model build, capture, replay list, fidelity

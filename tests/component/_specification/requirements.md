@@ -242,7 +242,7 @@ Each entry (a component path) of the list of components defines a separate test 
 1. maximum absolute deviation (requires absolute tolerance value, default is `1e-10`) and
 2. the relative L2 deviation (requires relative tolerance value, default is `1e-10`), relative to B. Zero in the denominator gives metric value of zero if the nominator is also zero, otherwise Inf.
 
-For tensors, the cosine similarity is also computed but reported without an assertion. Int, bool, string or None values compared exactly.
+For tensors, the cosine similarity is also computed but reported without an assertion. Int, bool, string or None values compared exactly. A Python float is compared as a 0-dimensional floating-point tensor.
 
 **TM20.** Each output of each component path must be named in the configuration, and may have
 a tolerance override. An output of a component that doesn't have a set name is an error, so
@@ -255,7 +255,7 @@ reports its metric values, also when it passes.
 **TM35.** Outputs structure must be the same on A and B. Different output structure, or NaNs or Infs in any of A or B trigger the test case failure.
 
 **TM40.** Output names use the path notation relative to the return value: `[0]` for an item of a tuple or a list, `.name` for
-an attribute, `["key"]` for the item of a mapping with the string key `key`, and an empty name for a bare tensor. In `["key"]`, the key is written as `json.dumps(key)` with its default arguments writes it, so each string key has exactly one name, for example `["sample"]`. Nested containers flatten to their leaves, and the name of a leaf joins the parts, for example `[0]["sample"]`. A mapping with a key that is not a string has no output names, so a call with such an output is UNSUPPORTED (RL60).
+an attribute, `["key"]` for the item of a mapping with the string key `key`, and an empty name for a return value that is a leaf (TM10), for example a bare tensor. In `["key"]`, the key is written as `json.dumps(key)` with its default arguments writes it, so each string key has exactly one name, for example `["sample"]`. Nested containers flatten to their leaves, and the name of a leaf joins the parts, for example `[0]["sample"]`. A mapping with a key that is not a string has no output names, so a call with such an output is UNSUPPORTED (RL60). Only dataclass instances that are not mappings have attribute names: one `.name` for each field of `dataclasses.fields()`, in that order. Any object that is not a leaf of TM10, a tuple, a list, a mapping or such a dataclass instance makes the call UNSUPPORTED (RL60).
 
 **TM50.** The proposed way to specify a list of component paths, outputs and tolerances, to a configuration call (TD10) is as a python dictionary where keys are components paths and values are dictionaries mapping component output names to a named tuple (abs, rel) of tolerance overrides to apply.
 
@@ -426,7 +426,7 @@ so a fidelity check on own inputs is needed.
 
 **IB70.** B has three run-related parameters for the user: the reference dtype, the self-attention backend and the cross-attention backend, and also own per-path fidelity check override flag (IA50), and deadlines.
 
-**IB80.** An attention backend that declares a fallback, or that needs a blocked vendor package, makes instance B UNSUPPORTED (RL40). A cross-attention parameter for a model without a separate cross-attention backend is an error. The default attention backend in all cases is `sdpa_efficient`.
+**IB80.** An attention backend that declares a fallback, or that needs a blocked vendor package, makes instance B UNSUPPORTED (RL40). The default self-attention backend of B is `sdpa_efficient`. If the user sets the cross-attention backend of B (IB70), B passes it to xDiT. Otherwise B removes the cross-attention backend from its xDiT settings (TD40), so xDiT also uses the self-attention backend of B for cross-attention.
 
 ### Rank lifecycle
 

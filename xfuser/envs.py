@@ -1,6 +1,7 @@
 import os
 import torch
 import diffusers
+from collections.abc import MutableMapping
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
 from packaging import version
 
@@ -196,6 +197,49 @@ except (AttributeError, ModuleNotFoundError):
     pass
 
 
+class _LazyPackagesInfo(MutableMapping):
+    """Map each package key to the result of its check.
+
+    A check runs when a caller first reads its key, and the mapping keeps the
+    result. Thus importing a module that holds this mapping does not run the
+    checks. Some checks query the device, which initializes the GPU runtime,
+    and they must run after the process selects its device.
+    """
+
+    def __init__(self, checks: Dict[str, Callable[[], Any]]):
+        self._checks = dict(checks)
+        self._results: Dict[str, Any] = {}
+
+    def __getitem__(self, key):
+        if key not in self._results:
+            # An unknown key raises KeyError, as in a dict.
+            self._results[key] = self._checks[key]()
+        return self._results[key]
+
+    def __setitem__(self, key, value):
+        self._results[key] = value
+
+    def __delitem__(self, key):
+        if key not in self:
+            raise KeyError(key)
+        self._checks.pop(key, None)
+        self._results.pop(key, None)
+
+    def __contains__(self, key):
+        # Do not run the check: a membership test only asks for the key.
+        return key in self._checks or key in self._results
+
+    def __iter__(self):
+        return iter(dict.fromkeys([*self._checks, *self._results]))
+
+    def __len__(self):
+        return len(self._checks.keys() | self._results.keys())
+
+    def __repr__(self):
+        pending = [key for key in self._checks if key not in self._results]
+        return f"{type(self).__name__}({self._results!r}, pending={pending!r})"
+
+
 class PackagesEnvChecker:
     _instance = None
 
@@ -206,17 +250,21 @@ class PackagesEnvChecker:
         return cls._instance
 
     def initialize(self):
-        packages_info = {}
-        packages_info["has_aiter"] = self.check_aiter()
-        packages_info["has_flash_attn"] = self.check_flash_attn()
-        packages_info["has_flash_attn_3"] = self._check_flash_attn_3()
-        packages_info["has_flash_attn_4"] = self._check_flash_attn_4()
-        packages_info["has_sage"] = self._check_sage()
-        packages_info["has_flex_block_attn"] = self._check_flex_block_attn()
-        packages_info["has_long_ctx_attn"] = self.check_long_ctx_attn()
-        packages_info["diffusers_version"] = self.check_diffusers_version()
-        packages_info["has_npu_flash_attn"] = self.check_npu_flash_attn()
-        self.packages_info = packages_info
+        # Do not run the checks here. Modules import this checker, and some
+        # checks query the device (see _LazyPackagesInfo).
+        self.packages_info = _LazyPackagesInfo(
+            {
+                "has_aiter": self.check_aiter,
+                "has_flash_attn": self.check_flash_attn,
+                "has_flash_attn_3": self._check_flash_attn_3,
+                "has_flash_attn_4": self._check_flash_attn_4,
+                "has_sage": self._check_sage,
+                "has_flex_block_attn": self._check_flex_block_attn,
+                "has_long_ctx_attn": self.check_long_ctx_attn,
+                "diffusers_version": self.check_diffusers_version,
+                "has_npu_flash_attn": self.check_npu_flash_attn,
+            }
+        )
 
     def check_aiter(self):
         """

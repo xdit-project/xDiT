@@ -66,6 +66,37 @@ def test_the_base_model_validates_with_cfg_parallel(build_flux3):
     build_flux3("FLUX.3-image-klein-base", use_cfg_parallel=True)
 
 
+@pytest.mark.parametrize(("cfg_parallel", "ulysses_degree"), [(False, 4), (True, 2)])
+def test_base_dbcache_requires_the_supported_cfg_layout(build_flux3, cfg_parallel, ulysses_degree):
+    with pytest.raises(ValueError, match="DBCache requires CFG parallel with Ulysses degree 4"):
+        build_flux3(
+            "FLUX.3-image-klein-base",
+            cache_method="dbcache",
+            use_cfg_parallel=cfg_parallel,
+            ulysses_degree=ulysses_degree,
+        )
+
+
+def test_distilled_flux3_refuses_dbcache(build_flux3):
+    with pytest.raises(ValueError, match="does not support step caching"):
+        build_flux3(cache_method="dbcache")
+
+
+def test_distilled_flux3_refuses_spd(build_flux3):
+    with pytest.raises(ValueError, match="does not support --use_spd"):
+        build_flux3(use_spd=True)
+
+
+def test_base_flux3_spd_requires_a_calibrated_scale_and_grid(build_flux3):
+    name = "FLUX.3-image-klein-base"
+    with pytest.raises(ValueError, match="requires --spd_scales"):
+        build_flux3(name, use_spd=True, spd_scales=(0.5, 0.75, 1.0))
+
+    model = build_flux3(name, use_spd=True, spd_scales=(0.75, 1.0))
+    with pytest.raises(ValueError, match="requires an effective output"):
+        model.spd_power(0.375, (128, 512))
+
+
 def test_cfg_parallel_without_guidance_is_refused(build_flux3):
     model = build_flux3("FLUX.3-image-klein-base", use_cfg_parallel=True)
 

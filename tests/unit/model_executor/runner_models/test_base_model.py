@@ -324,6 +324,30 @@ def runner_warnings(monkeypatch):
     base_model.logger.removeHandler(handler)
 
 
+@pytest.mark.parametrize(
+    ("model_name", "use_spd", "tolerance", "expected_warning"),
+    [
+        ("Wan2.2-I2V", True, 0.1, True),
+        ("Wan2.2-I2V", True, 0.01, False),
+        ("Wan2.2-I2V", False, 0.1, False),
+        ("flux-3-image-klein-base", True, 0.04, False),
+    ],
+)
+def test_spd_tolerance_warns_only_when_ignored_by_an_active_schedule(
+    tmp_path, runner_warnings, model_name, use_spd, tolerance, expected_warning
+):
+    config = xFuserArgs(model=model_name, output_directory=str(tmp_path), use_spd=use_spd, spd_tolerance=tolerance)
+    base_model.MODEL_REGISTRY[model_name](config)
+
+    warnings = [message for message in runner_warnings() if "--spd_tolerance" in message]
+    if expected_warning:
+        (warning,) = warnings
+        assert "ignores --spd_tolerance" in warning
+        assert "native schedule" in warning
+    else:
+        assert warnings == []
+
+
 def test_eval_pass_reaches_modules_beside_and_inside_pipelines(runner_warnings):
     shared_vae = torch.nn.Linear(2, 2).eval()
     swapped_block = torch.nn.Sequential(torch.nn.Linear(2, 2), torch.nn.Dropout(0.5)).eval()

@@ -41,7 +41,7 @@ opencv-python = [
     "opencv-python-headless",  # NOTE: opencv-python is necessary if ConsisIDPipeline is used
 ]
 cache-dit = [
-    "cache-dit>=1.5.0,<1.6.0",  # NOTE: cache-dit is required for --cache_method dbcache
+    "cache-dit>=1.5.7,<1.6.0",  # NOTE: cache-dit is required for --cache_method dbcache
 ]
 test = [
     "pytest",

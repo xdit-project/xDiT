@@ -68,6 +68,7 @@ __all__ = [
     "init_model_parallel_group",
     "initialize_model_parallel",
     "model_parallel_is_initialized",
+    "get_tensor_model_parallel_world_size",
     "get_runtime_state",
     "runtime_state_is_initialized",
     "initialize_runtime_state",

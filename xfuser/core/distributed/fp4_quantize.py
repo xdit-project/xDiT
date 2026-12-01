@@ -12,7 +12,7 @@ called hundreds of times during warmup/compilation. flashinfer's nvfp4_quantize
 is a pre-compiled kernel with no JIT overhead.
 
 Requires: flashinfer-python (pip install flashinfer-python)
-Requires: CUTE_DSL_ENABLE_TVM_FFI=1 (set automatically in envs.py)
+Requires: CUTE_DSL_ENABLE_TVM_FFI=1 (the FLASH_4_FP4 kernel sets it before it calls FAv4)
 """
 
 import math

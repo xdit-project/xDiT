@@ -152,62 +152,64 @@ Sparse means at least one sparse attention family is declared; consult
 [Cache methods](caching.md) come from the model presets; `pipefusion` additionally
 requires a compatible DBCache layout and is described in the PipeFusion guide.
 [LoRA](lora.md) means supported startup fusion, not runtime adapter switching.
+See [SPD](spectral_progressive_diffusion.md) for each supported checkpoint's
+scales, schedule, and DBCache settings.
 
-| Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA |
-| --- | --- | --- | --- | --- | --- |
-| [CausalWan](#model-causalwan) | — | — | — | `dbcache` | — |
-| [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — |
-| [Cosmos3-Nano](#model-cosmos3-nano) | — | — | — | — | — |
-| [Cosmos3-Super](#model-cosmos3-super) | — | — | — | — | — |
-| [FastH3](#model-fasth3) | — | — | ✓ | — | — |
-| [FastH3-Dense](#model-fasth3-dense) | — | — | ✓ | — | — |
-| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | — | — | ✓ | — | — |
-| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | ✓ | — | — |
-| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | ✓ | — | — |
-| [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | `dbcache`, `teacache` | ✓ |
-| [FLUX.1-Kontext-dev](#model-flux-1-kontext-dev) | ✓ | — | — | `dbcache` | — |
-| [FLUX.2-dev](#model-flux-2-dev) | ✓ | — | — | `dbcache`, `fbcache` | — |
-| [FLUX.2-klein-4B](#model-flux-2-klein-4b) | ✓ | — | — | `fbcache` | — |
-| [FLUX.2-klein-9B](#model-flux-2-klein-9b) | ✓ | — | — | `fbcache` | — |
-| [HunyuanVideo](#model-hunyuanvideo) | — | — | — | `dbcache` | — |
-| [Hunyuanvideo-1.5](#model-hunyuanvideo-1-5) | — | — | — | `dbcache` | — |
-| [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | — | — | — | `dbcache` | — |
-| [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | ✓ | `dbcache` | — |
-| [Ideogram-4](#model-ideogram-4) | — | — | — | — | — |
-| [Krea-2-Raw](#model-krea-2-raw) | — | — | — | — | — |
-| [Krea-2-Turbo](#model-krea-2-turbo) | — | — | — | — | — |
-| [LingBot-Video-Dense](#model-lingbot-video-dense) | — | — | — | — | — |
-| [LingBot-Video-MoE](#model-lingbot-video-moe) | — | — | — | — | — |
-| [LTX-2](#model-ltx-2) | — | — | — | `dbcache` | — |
-| [LTX-2.3](#model-ltx-2-3) | — | — | — | `dbcache` | — |
-| [LTX-2.5](#model-ltx-2-5) | — | — | — | — | — |
-| [LTX-2.5-full](#model-ltx-2-5-full) | — | — | — | — | — |
-| [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — |
-| [Lumina2](#model-lumina2) | — | — | — | — | — |
-| [MiniMax-H3](#model-minimax-h3) | — | — | ✓ | — | — |
-| [MiniMax-H3-Image](#model-minimax-h3-image) | — | — | — | — | — |
-| [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | — | — | ✓ | — | — |
-| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | — | — | ✓ | — | ✓ |
-| [MOSS-Image](#model-moss-image) | — | — | — | — | — |
-| [Prism](#model-prism) | — | — | ✓ | — | — |
-| [Qwen-Image](#model-qwen-image) | ✓ | — | — | `dbcache` | — |
-| [Qwen-Image-2.1](#model-qwen-image-2-1) | — | — | — | — | — |
-| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | — | — | — | — | — |
-| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | — | — | `dbcache` | — |
-| [SD3.5](#model-sd3-5) | ✓ | — | — | `dbcache` | — |
-| [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | — | — | — | — | — |
-| [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — |
-| [VDN-H3](#model-vdn-h3) | — | — | — | — | — |
-| [Wan2.1-I2V](#model-wan2-1-i2v) | — | ✓ | ✓ | `dbcache` | — |
-| [Wan2.1-T2V](#model-wan2-1-t2v) | — | — | ✓ | `dbcache` | — |
-| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | — | — | ✓ | `dbcache` | — |
-| [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | — | — | — | `dbcache` | — |
-| [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | — | — | ✓ | `dbcache` | — |
-| [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — |
-| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — |
-| [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | — | ✓ | `dbcache`, `fbcache` | — |
-| [Z-Image](#model-z-image) | ✓ | — | — | `dbcache` | — |
-| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | — |
+| Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA | SPD |
+| --- | --- | --- | --- | --- | --- | --- |
+| [CausalWan](#model-causalwan) | — | — | — | `dbcache` | — | — |
+| [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — |
+| [Cosmos3-Nano](#model-cosmos3-nano) | — | — | — | — | — | — |
+| [Cosmos3-Super](#model-cosmos3-super) | — | — | — | — | — | — |
+| [FastH3](#model-fasth3) | — | — | ✓ | — | — | — |
+| [FastH3-Dense](#model-fasth3-dense) | — | — | ✓ | — | — | — |
+| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | — | — | ✓ | — | — | — |
+| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | ✓ | — | — | — |
+| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | ✓ | `dbcache` | — | ✓ |
+| [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | `dbcache`, `teacache` | ✓ | — |
+| [FLUX.1-Kontext-dev](#model-flux-1-kontext-dev) | ✓ | — | — | `dbcache` | — | — |
+| [FLUX.2-dev](#model-flux-2-dev) | ✓ | — | — | `dbcache`, `fbcache` | — | — |
+| [FLUX.2-klein-4B](#model-flux-2-klein-4b) | ✓ | — | — | `fbcache` | — | — |
+| [FLUX.2-klein-9B](#model-flux-2-klein-9b) | ✓ | — | — | `fbcache` | — | — |
+| [HunyuanVideo](#model-hunyuanvideo) | — | — | — | `dbcache` | — | — |
+| [Hunyuanvideo-1.5](#model-hunyuanvideo-1-5) | — | — | — | `dbcache` | — | — |
+| [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | — | — | — | `dbcache` | — | — |
+| [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | ✓ | `dbcache` | — | — |
+| [Ideogram-4](#model-ideogram-4) | — | — | — | — | — | — |
+| [Krea-2-Raw](#model-krea-2-raw) | — | — | — | — | — | — |
+| [Krea-2-Turbo](#model-krea-2-turbo) | — | — | — | — | — | — |
+| [LingBot-Video-Dense](#model-lingbot-video-dense) | — | — | — | — | — | — |
+| [LingBot-Video-MoE](#model-lingbot-video-moe) | — | — | — | — | — | — |
+| [LTX-2](#model-ltx-2) | — | — | — | `dbcache` | — | — |
+| [LTX-2.3](#model-ltx-2-3) | — | — | — | `dbcache` | — | — |
+| [LTX-2.5](#model-ltx-2-5) | — | — | — | — | — | — |
+| [LTX-2.5-full](#model-ltx-2-5-full) | — | — | — | — | — | — |
+| [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — |
+| [Lumina2](#model-lumina2) | — | — | — | — | — | — |
+| [MiniMax-H3](#model-minimax-h3) | — | — | ✓ | — | — | — |
+| [MiniMax-H3-Image](#model-minimax-h3-image) | — | — | — | — | — | — |
+| [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | — | — | ✓ | — | — | — |
+| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | — | — | ✓ | — | ✓ | — |
+| [MOSS-Image](#model-moss-image) | — | — | — | — | — | — |
+| [Prism](#model-prism) | — | — | ✓ | — | — | — |
+| [Qwen-Image](#model-qwen-image) | ✓ | — | — | `dbcache` | — | — |
+| [Qwen-Image-2.1](#model-qwen-image-2-1) | — | — | — | — | — | — |
+| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | — | — | — | — | — | — |
+| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | — | — | `dbcache` | — | — |
+| [SD3.5](#model-sd3-5) | ✓ | — | — | `dbcache` | — | — |
+| [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | — | — | — | — | — | — |
+| [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — | — |
+| [VDN-H3](#model-vdn-h3) | — | — | — | — | — | — |
+| [Wan2.1-I2V](#model-wan2-1-i2v) | — | ✓ | ✓ | `dbcache` | — | — |
+| [Wan2.1-T2V](#model-wan2-1-t2v) | — | — | ✓ | `dbcache` | — | — |
+| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | — | — | ✓ | `dbcache` | — | — |
+| [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | — | — | — | `dbcache` | — | — |
+| [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | — | — | ✓ | `dbcache` | — | — |
+| [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — | ✓ |
+| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — | — |
+| [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | — | ✓ | `dbcache`, `fbcache` | — | — |
+| [Z-Image](#model-z-image) | ✓ | — | — | `dbcache` | — | — |
+| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | — | — |
 
 ## Accepted model names and requirements
 

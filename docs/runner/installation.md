@@ -30,7 +30,7 @@ installed parser with `python -m xfuser.runner --help`.
 
 | Extra | When to install it |
 | --- | --- |
-| `cache-dit` | DBCache, stage-aware PipeFusion caching, and model adapters using Cache-DiT. The current package requires `cache-dit>=1.5.0,<1.6.0`. |
+| `cache-dit` | DBCache, stage-aware PipeFusion caching, and model adapters using Cache-DiT. The current package requires `cache-dit>=1.5.7,<1.6.0`. |
 | `torchao` | Supported torchao GEMM and text-encoder quantization paths. AITER has separate installation requirements. |
 | `flash-attn` | FlashAttention 2 (`>=2.7.0`). Other FlashAttention generations need their corresponding package; Ring requirements depend on the selected backend. |
 | `optimum-quanto` | FP8 T5 conversion in legacy pipeline examples; separate from the runner's GEMM/text-encoder controls. |

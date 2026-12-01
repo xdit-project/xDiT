@@ -37,6 +37,7 @@ nav:
       - GEMM quantization: runner/quantization.md
       - Communication transports and FP8: runner/communication.md
       - Step caching: runner/caching.md
+      - Spectral Progressive Diffusion: runner/spectral_progressive_diffusion.md
       - Startup LoRA: runner/lora.md
       - Benchmarking and outputs: runner/benchmarking.md
   - Parallel methods:

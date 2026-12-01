@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" id="dark" width="1120" height="382" viewBox="0 0 1120 382" role="img" aria-labelledby="title description">
+  <title id="title">Two-stage Spectral Progressive Diffusion</title>
+  <desc id="description">Denoising starts on a reduced spatial grid. At expansion, SPD uses a discrete cosine transform (DCT) to retain low-frequency coefficients and fills higher frequencies from the original request noise. An inverse DCT reconstructs the full spatial grid. SPD aligns the scheduler time before denoising resumes. If DBCache is enabled, expansion discards old-grid residuals and forces fresh computation.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1 1 L7 4 L1 7" fill="none" stroke="#0ea9ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <pattern id="cells" width="18" height="18" patternUnits="userSpaceOnUse">
+      <path d="M18 0 H0 V18" class="grid-line"/>
+    </pattern>
+  </defs>
+  <style>
+    :root { --background: #ffffff; --surface: #f7f9fb; --border: #dde4e9; --text: #3a3a3a; --body: #505b64; --blue: #006aa3; --blue-fill: #e1f3ff; --amber: #9c5200; --amber-fill: #fff0d7; }
+    :root:target { --background: #181c20; --surface: #22282e; --border: #404a53; --text: #e7edf2; --body: #cad5de; --blue: #67cdff; --blue-fill: #183849; --amber: #ffbd61; --amber-fill: #48361f; }
+    .background { fill: var(--background); }
+    .panel { fill: var(--surface); stroke: var(--border); stroke-width: 2; }
+    text { font-family: sans-serif; fill: var(--body); font-size: 19px; }
+    .heading { fill: var(--text); font-size: 24px; font-weight: 700; }
+    .grid-fill { fill: var(--blue-fill); }
+    .grid { fill: url(#cells); stroke: var(--blue); stroke-width: 2; }
+    .grid-line { fill: none; stroke: var(--blue); stroke-width: 1.4; opacity: 0.55; }
+    .kept { fill: var(--blue-fill); stroke: var(--blue); }
+    .new { fill: var(--amber-fill); stroke: var(--amber); }
+    .kept, .new { stroke-width: 2; }
+    .arrow { fill: none; stroke: var(--blue); stroke-width: 2.5; marker-end: url(#arrow); }
+  </style>
+  <rect width="1120" height="382" class="background"/>
+  <rect x="24" y="24" width="286" height="258" rx="12" class="panel"/>
+  <rect x="358" y="24" width="404" height="258" rx="12" class="panel"/>
+  <rect x="810" y="24" width="286" height="258" rx="12" class="panel"/>
+  <text x="167" y="63" text-anchor="middle" class="heading">Reduced grid</text>
+  <text x="560" y="63" text-anchor="middle" class="heading">Expand in frequency space</text>
+  <text x="953" y="63" text-anchor="middle" class="heading">Full grid</text>
+  <path d="M320 153 H346" class="arrow"/>
+  <path d="M772 153 H798" class="arrow"/>
+
+  <g transform="translate(113 99)">
+    <rect width="108" height="108" class="grid-fill"/>
+    <rect width="108" height="108" class="grid"/>
+  </g>
+  <text x="167" y="247" text-anchor="middle">75% scale by default</text>
+
+  <rect x="382" y="104" width="124" height="124" rx="4" class="new"/>
+  <path d="M382 104 H464 V186 H382 Z" class="kept"/>
+  <text x="444" y="253" text-anchor="middle">DCT coefficients</text>
+  <rect x="526" y="109" width="14" height="14" rx="2" class="kept"/>
+  <text x="552" y="122">Keep low frequencies</text>
+  <rect x="526" y="150" width="14" height="14" rx="2" class="new"/>
+  <text x="552" y="163">Add higher bands</text>
+  <text x="552" y="186">from original noise</text>
+  <text x="526" y="228">Align scheduler time</text>
+
+  <g transform="translate(881 81)">
+    <rect width="144" height="144" class="grid-fill"/>
+    <rect width="144" height="144" class="grid"/>
+  </g>
+  <text x="953" y="247" text-anchor="middle">Inverse DCT · 100% scale</text>
+
+  <rect x="24" y="306" width="1072" height="52" rx="10" class="panel"/>
+  <text x="560" y="338" text-anchor="middle">With DBCache, expansion clears old-grid residuals and forces fresh computation on the full grid.</text>
+</svg>

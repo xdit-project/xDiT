@@ -24,6 +24,7 @@ GROUP_ORDER = (
     "Attention backends and communication",
     "Sparse attention",
     "Step caching",
+    "Spectral Progressive Diffusion",
     "Benchmarking, profiling, and output",
     "Other options",
 )
@@ -98,6 +99,8 @@ def _category(action: argparse.Action) -> str:
         return "Sparse attention"
     if name.startswith("cache_") or name in {"use_teacache", "use_fbcache"}:
         return "Step caching"
+    if name == "use_spd" or name.startswith("spd_"):
+        return "Spectral Progressive Diffusion"
     if name.startswith(("profile", "determinism_check")) or name in {
         "num_iterations",
         "warmup_calls",
@@ -183,7 +186,16 @@ def render_reference(parser: argparse.ArgumentParser) -> str:
     for title, actions in groups.items():
         if not actions:
             continue
-        lines.extend([f"## {title}", "", "| Syntax | Parser default | Description |", "| --- | --- | --- |"])
+        lines.extend([f"## {title}", ""])
+        if title == "Spectral Progressive Diffusion":
+            lines.extend(
+                [
+                    "See [Spectral Progressive Diffusion](spectral_progressive_diffusion.md)",
+                    "for supported checkpoint settings and calibration.",
+                    "",
+                ]
+            )
+        lines.extend(["| Syntax | Parser default | Description |", "| --- | --- | --- |"])
         for action in actions:
             # Match Python-Markdown's former heading IDs, so existing flag links
             # continue to work after replacing per-option headings with rows.

@@ -23,7 +23,7 @@ pytestmark = pytest.mark.gloo
 PROMPT_TOKENS = 7
 
 
-def _tiny_sd3(dynamic_shifting=False):
+def _tiny_sd3(dynamic_shifting=False, shift=3.0):
     import torch
     from diffusers import FlowMatchEulerDiscreteScheduler, SD3Transformer2DModel, StableDiffusion3Pipeline
 
@@ -43,7 +43,7 @@ def _tiny_sd3(dynamic_shifting=False):
     scheduler = (
         FlowMatchEulerDiscreteScheduler(use_dynamic_shifting=True)
         if dynamic_shifting
-        else FlowMatchEulerDiscreteScheduler(shift=3.0)
+        else FlowMatchEulerDiscreteScheduler(shift=shift)
     )
     return StableDiffusion3Pipeline(
         transformer=transformer,
@@ -171,9 +171,12 @@ def _worker(rank, world_size, init_method, result_queue):
             # One rank has no parallelism, so the wrapper hands calls to diffusers
             # unless they need its own loop; ``timesteps`` is such a call. Diffusers
             # takes no ``timesteps``, but the same schedule as sigmas (t / 1000).
+            # The scheduler does not shift: diffusers keeps explicit timesteps as
+            # given but shifts the sigmas, so with a shift the two schedules differ.
             try:
-                expected = _tiny_sd3()(**_call_kwargs(torch, sigmas=[1.0, 0.8, 0.6])).images
-                actual = wrap()(**_call_kwargs(torch, timesteps=[1000.0, 800.0, 600.0])).images
+                expected = _tiny_sd3(shift=1.0)(**_call_kwargs(torch, sigmas=[1.0, 0.8, 0.6])).images
+                unshifted = xFuserStableDiffusion3Pipeline(_tiny_sd3(shift=1.0), engine_config)
+                actual = unshifted(**_call_kwargs(torch, timesteps=[1000.0, 800.0, 600.0])).images
                 results["timesteps_without_parallelism"] = (actual - expected).abs().max().item()
             except Exception as error:  # noqa: BLE001 - report which case broke
                 results["timesteps_without_parallelism"] = f"{type(error).__name__}: {error}"

@@ -1,0 +1,79 @@
+"""The spawn harness fails a test soon after a rank fails, and gives the stacks of stopped ranks."""
+
+import time
+
+import pytest
+
+from _spawn import spawn_accelerator_ranks
+
+
+def _fail_on_rank_1(rank, world_size, init_method):
+    import torch
+    import torch.distributed as dist
+
+    torch.cuda.set_device(rank)
+    dist.init_process_group(
+        "nccl",
+        init_method=init_method,
+        rank=rank,
+        world_size=world_size,
+        device_id=torch.device("cuda", rank),
+    )
+    tensor = torch.ones(1, device="cuda")
+    dist.all_reduce(tensor)
+    torch.cuda.synchronize()
+    if rank == 1:
+        raise RuntimeError("rank 1 fails on purpose")
+    # Rank 0 waits here for rank 1, which never comes.
+    dist.all_reduce(tensor)
+    torch.cuda.synchronize()
+
+
+def _wait_forever(rank, world_size, init_method):
+    while True:
+        time.sleep(1)
+
+
+def _fail_and_stay_alive(rank, world_size, init_method):
+    import threading
+
+    # A non-daemon thread keeps the process alive after the worker raises.
+    threading.Thread(target=time.sleep, args=(600,)).start()
+    raise RuntimeError("the rank fails and does not exit")
+
+
+@pytest.mark.multi_gpu
+def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path):
+    start = time.monotonic()
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(_fail_on_rank_1, tmp_path, world_size=2, timeout=300)
+
+    # Without the early stop, the test fails only at the timeout of 300 s.
+    assert time.monotonic() - start < 120
+    message = str(failure.value)
+    assert "rank 1:" in message
+    assert "rank 1 fails on purpose" in message
+    assert "stopped ranks [0]" in message
+    assert "after a rank failed" in message
+
+
+def test_a_failed_rank_that_does_not_exit_is_stopped_without_a_stack_dump(tmp_path):
+    start = time.monotonic()
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(_fail_and_stay_alive, tmp_path, world_size=1, timeout=300)
+
+    assert time.monotonic() - start < 120
+    message = str(failure.value)
+    assert "the rank fails and does not exit" in message
+    # The rank reported its error, so it is not a stopped rank, and SIGUSR1 (exit code -10) is not sent.
+    assert "stopped ranks" not in message
+    assert "exit codes: [-15]" in message
+
+
+def test_a_rank_stopped_at_the_timeout_writes_its_stacks(tmp_path, capfd):
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(_wait_forever, tmp_path, world_size=1, timeout=20)
+
+    assert "stopped ranks [0]" in str(failure.value)
+    assert "at the timeout" in str(failure.value)
+    assert "in _wait_forever" in capfd.readouterr().err

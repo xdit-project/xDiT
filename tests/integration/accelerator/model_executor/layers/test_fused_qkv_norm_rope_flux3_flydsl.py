@@ -11,6 +11,8 @@ pytestmark = pytest.mark.rocm
 fused = pytest.importorskip("xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl")
 if not fused._HAS_FLYDSL or not torch.cuda.is_available():
     pytest.skip("requires FlyDSL on a ROCm device", allow_module_level=True)
+if not fused._is_gfx950(torch.empty(0, device="cuda")):
+    pytest.skip("the kernel is enabled on gfx950 only", allow_module_level=True)
 
 from xfuser.core.distributed.sdma import ulysses  # noqa: E402
 from xfuser.model_executor.models.transformers.transformer_flux3 import xFuserFlux3AttnProcessor  # noqa: E402
@@ -100,3 +102,25 @@ def test_outside_the_envelope_returns_none():
         fp16 = SimpleNamespace(norm_q=copy.deepcopy(attn.norm_q).half(), norm_k=copy.deepcopy(attn.norm_k).half())
         assert _pack(qkv, fp16, rotary, 4) is None
     assert _pack(qkv, attn, rotary, 4) is None  # grad enabled
+
+
+def test_operands_the_loads_cannot_read_in_place_are_copied_first():
+    qkv, attn, rotary = _inputs(64, 12)
+    with torch.no_grad():
+        want = _pack(qkv, attn, rotary, 4)
+        # Rows not a whole number of 16-byte loads apart, then a start 2 bytes off.
+        odd_rows = torch.zeros(1, 64, qkv.shape[-1] + 4, device="cuda", dtype=torch.bfloat16)
+        odd_rows[..., : qkv.shape[-1]] = qkv
+        shifted = torch.zeros(1, 64, qkv.shape[-1] + 8, device="cuda", dtype=torch.bfloat16)
+        shifted[..., 1 : 1 + qkv.shape[-1]] = qkv
+        tables = []
+        for t in rotary:
+            flat = torch.zeros(t.numel() + 1, device="cuda")
+            flat[1:] = t.flatten()
+            tables.append(flat[1:].view_as(t))
+        for got in (
+            _pack(odd_rows[..., : qkv.shape[-1]], attn, rotary, 4),
+            _pack(shifted[..., 1 : 1 + qkv.shape[-1]], attn, rotary, 4),
+            _pack(qkv, attn, tuple(tables), 4),
+        ):
+            assert got is not None and torch.equal(got, want)

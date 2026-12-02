@@ -750,8 +750,9 @@ def grouped_qkv_attention(
 
     `norm_rope(q, k, v)` takes one group's [b, s, h, d] projections, with every rank's heads of
     the group, and returns them normed and rotated, as the model does for all heads.
-    `pack(qkv, world, head_dim)`, if given, may instead return the group's packed tensor
-    (`ulysses.pack_group`'s layout) straight from its [b, s, 3 * h * d] projection, or None.
+    `pack(qkv, world, head_dim)`, if given, replaces both `norm_rope` and `ulysses.pack_group` for
+    a group: from the group's [b, s, 3 * h * d] projection it returns what they would give, up to
+    rounding, or None to leave the group to them.
     """
     if not overlap_qkv():
         return None

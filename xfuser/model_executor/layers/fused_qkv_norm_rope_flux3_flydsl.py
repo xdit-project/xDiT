@@ -24,8 +24,11 @@ the same, with no intermediate rounding; V is copied bit for bit.
 
 Envelope
 --------
-bf16 activations, batch 1, ``torch.nn.RMSNorm`` over ``D`` with fp32 or bf16 weights, fp32 cos/sin
-tables of shape ``[S, D]``, whole heads per peer, 32-bit offsets. Outside it the caller
+gfx950 (not yet run on gfx942), bf16 activations, batch 1, ``torch.nn.RMSNorm`` over ``D`` with
+fp32 or bf16 weights, fp32 cos/sin tables of shape ``[S, D]``, whole heads per peer, 32-bit
+offsets. The checks stay traceable: a graph break between a group's projection and its send would
+reorder the kernel-issued sends. Operands the 16-byte loads cannot read in place (unaligned, or
+rows not a whole number of loads apart) are copied inside the op. Outside the envelope the caller
 runs the model's norm/RoPE and ``ulysses.pack_group`` instead.
 """
 
@@ -215,6 +218,10 @@ if _HAS_FLYDSL:
         s, width = qkv.shape
         g = width // (3 * head_dim)
         bt, vec, lph, ppb = _pick_tiling(head_dim, get_device_wave_size(qkv))
+        # Loads are up to 16 bytes wide: give the kernel aligned copies of anything that is not.
+        if qkv.data_ptr() % 16 or qkv.stride(0) % vec:
+            qkv = qkv.clone(memory_format=torch.contiguous_format)
+        wq, wk, cos, sin = (t.clone() if t.data_ptr() % 16 else t for t in (wq, wk, cos, sin))
         # A partial trailing block would read and write past the tensors.
         while ppb > 1 and (s * g) % ppb:
             ppb //= 2
@@ -259,6 +266,10 @@ def _rmsnorm_weight(norm: torch.nn.Module, head_dim: int) -> Optional[torch.Tens
     return w.contiguous()
 
 
+def _is_gfx950(t: torch.Tensor) -> bool:
+    return (torch.cuda.get_device_properties(t.device).gcnArchName or "").split(":")[0] == "gfx950"
+
+
 def qkv_norm_rope_pack(
     qkv: torch.Tensor,
     norm_q: torch.nn.Module,
@@ -278,8 +289,11 @@ def qkv_norm_rope_pack(
     _, s, width = qkv.shape
     if s == 0 or width % (3 * head_dim) or (width // (3 * head_dim)) % world or qkv.stride(-1) != 1:
         return None
+    if not _is_gfx950(qkv):
+        return None
     wave_size = get_device_wave_size(qkv)
-    if wave_size is None or _pick_tiling(head_dim, wave_size) is None:
+    tiling = None if wave_size is None else _pick_tiling(head_dim, wave_size)
+    if tiling is None:
         return None
     wq, wk = _rmsnorm_weight(norm_q, head_dim), _rmsnorm_weight(norm_k, head_dim)
     if wq is None or wk is None or wq.dtype != wk.dtype or norm_q.eps != norm_k.eps:

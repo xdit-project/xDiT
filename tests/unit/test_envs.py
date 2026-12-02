@@ -1,15 +1,11 @@
 import sys
+import tomllib
 import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from xfuser import envs
 from xfuser.compat import declared_floor
-
-try:
-    import tomllib
-except ImportError:  # Python 3.10, where pytest depends on tomli instead
-    import tomli as tomllib
 
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 

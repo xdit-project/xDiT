@@ -13,6 +13,7 @@ import torch.nn.functional as F
 
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall
+from xfuser.core.attention.backends.aiter_mha_v4.spec import missing_kernel
 
 pytestmark = pytest.mark.rocm
 
@@ -42,7 +43,7 @@ def _spec(name):
     spec = registry.get(AttentionBackendType[name])
     if not torch.cuda.is_available():
         pytest.skip("requires an accelerator")
-    reason = spec.unavailable()
+    reason = spec.unavailable() or missing_kernel(spec.type)
     if reason is not None:
         pytest.skip(f"{name}: {reason}")
     spec.resolved()  # as backend selection does, before any compile

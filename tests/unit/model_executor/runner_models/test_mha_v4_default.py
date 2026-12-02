@@ -15,9 +15,10 @@ def build(monkeypatch):
     monkeypatch.setenv("RANK", "0")
     monkeypatch.setenv("WORLD_SIZE", "1")
 
-    def _build(name, mha_v4, arch="gfx950:sramecc+:xnack-", **cli):
+    def _build(name, mha_v4, arch="gfx950:sramecc+:xnack-", kernel_missing=None, **cli):
         monkeypatch.setattr(requirements, "device_arch", lambda: arch)
         monkeypatch.setattr(base_model.attention_registry, "available", lambda backend: None if mha_v4 else "absent")
+        monkeypatch.setattr(base_model, "missing_mha_v4_kernel", lambda backend: kernel_missing)
         monkeypatch.setattr(base_model, "_MHA_V4_KV_SPLITS", requirements.ALWAYS if mha_v4 else requirements.NEVER)
         if "H3" in name:
             # MiniMax-H3 runners infer the task from input images, which these runs have none of.
@@ -153,5 +154,14 @@ def test_flux2_klein_pipefusion_keeps_the_global_default(build):
 
 def test_qwen_image21_turbo_keeps_the_global_default(build):
     config = build("Qwen/Qwen-Image-2.1-Turbo", mha_v4=True)
+    assert config.attention_backend is None
+    assert config.mha_v4_kv_splits is None
+
+
+@pytest.mark.parametrize("name", ["Qwen/Qwen-Image-2512", "black-forest-labs/FLUX.1-dev"])
+def test_gfx942_keeps_the_global_default_without_the_kernel(build, name):
+    """gfx942 admits MHA v4 BF16, but an AITER before ROCm/aiter#7394 has no gfx942 BF16 kernel."""
+    reason = "AITER_BF16: the installed AITER has no MHA v4 dense kernel for this format on gfx942"
+    config = build(name, mha_v4=True, arch=_GFX942, kernel_missing=reason)
     assert config.attention_backend is None
     assert config.mha_v4_kv_splits is None

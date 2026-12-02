@@ -79,6 +79,22 @@ def _legacy_kv_tile() -> int:
         return 64 if "gfx942" in device_arch() else 128
 
 
+def _operands(fmt: MhaV4Format) -> tuple[int, ...]:
+    """The values that pick ``fmt``'s row in AITER's kernel manifest."""
+    # Not hoisted: older AITER builds have none of these.
+    from aiter.ops.mha_v4 import mha_v4_operands, scale_modes_for_formats
+
+    qk, v = FORMAT[fmt.qk], FORMAT[fmt.v]
+    if fmt.qk_scale is None:
+        scales = scale_modes_for_formats(qk, qk, v)
+    else:
+        scales = (SCALE[fmt.qk_scale], SCALE[fmt.qk_scale], SCALE[fmt.v_scale])
+    # AITER repacks an MX V for the FP6 P operand on every row that has one,
+    # dense and sparse alike, so the row is only found under that pack.
+    pack = AttentionPack.V_FOR_FP6_P if fmt.v in (Fmt.MXFP6, Fmt.MXFP4) else AttentionPack.DEFAULT
+    return mha_v4_operands(qk, qk, v, *scales, pack)
+
+
 def _sparse_geometries(fmt: MhaV4Format) -> dict[Optional[tuple[int, int]], SparseGeometry]:
     """Every tile this GPU serves ``fmt``'s sparse row at, keyed by tile, plus
     its default under None. Empty when the format has no sparse row here."""
@@ -91,20 +107,10 @@ def _sparse_geometries(fmt: MhaV4Format) -> dict[Optional[tuple[int, int]], Spar
         MHA_V4_SPARSE_MODE,
         mha_v4_block_tile,
         mha_v4_block_tiles,
-        mha_v4_operands,
         mha_v4_ragged_kv,
-        scale_modes_for_formats,
     )
 
-    qk, v = FORMAT[fmt.qk], FORMAT[fmt.v]
-    if fmt.qk_scale is None:
-        scales = scale_modes_for_formats(qk, qk, v)
-    else:
-        scales = (SCALE[fmt.qk_scale], SCALE[fmt.qk_scale], SCALE[fmt.v_scale])
-    # AITER repacks an MX V for the FP6 P operand on every row that has one,
-    # dense and sparse alike, so the row is only found under that pack.
-    pack = AttentionPack.V_FOR_FP6_P if fmt.v in (Fmt.MXFP6, Fmt.MXFP4) else AttentionPack.DEFAULT
-    operands = mha_v4_operands(qk, qk, v, *scales, pack)
+    operands = _operands(fmt)
     default = mha_v4_block_tile(operands, MHA_V4_SPARSE_MODE)
     if not default[1]:
         return {}
@@ -121,6 +127,50 @@ def _sparse_geometries(fmt: MhaV4Format) -> dict[Optional[tuple[int, int]], Spar
 # format this GPU has no sparse row for has no entries; its spec is unselectable
 # there, so the lookup never happens.
 SPARSE_GEOMETRY = {fmt.name: _sparse_geometries(fmt) for fmt in FORMATS if fmt.sparge_on is not None}
+
+
+def _too_old(backend: str, kind: str) -> str:
+    return (
+        f"{backend}: the installed AITER has no MHA v4 {kind} kernel for this format on {device_arch()}; "
+        "it is too old for this backend on this GPU. Install a newer AITER."
+    )
+
+
+def _missing_dense_kernel(fmt: MhaV4Format) -> Optional[str]:
+    """Why the installed AITER cannot launch ``fmt``'s dense row here, or None.
+
+    The spec admits a device by architecture, but a given AITER need not ship
+    every row for it: gfx942 BF16 and BF16/FP8 came after AITER v0.1.30
+    (ROCm/aiter#7394), and without them a launch raises "no MHA v4 kernel".
+    """
+    try:
+        # AITER answers dense rows only through this private helper.
+        from aiter.ops.mha_v4 import _mha_v4_dense_kv_tile
+
+        if _mha_v4_dense_kv_tile(_operands(fmt), 128):
+            return None
+    except (ImportError, AttributeError):
+        return None  # This AITER cannot tell; the launch decides.
+    except ValueError as error:  # No MHA v4 manifest at all for this GPU.
+        return f"AITER_{fmt.name}: {error}"
+    return _too_old(f"AITER_{fmt.name}", "dense")
+
+
+# Read once, here, at backend selection, for the reason SPARSE_GEOMETRY is.
+# Keyed by backend name; a backend absent from it has its kernel.
+MISSING_KERNEL = {
+    f"AITER_{fmt.name}": reason for fmt in FORMATS if fmt.dense and (reason := _missing_dense_kernel(fmt)) is not None
+} | {
+    f"AITER_{fmt.name}_SPARGE": _too_old(f"AITER_{fmt.name}_SPARGE", "sparse")
+    for fmt in FORMATS
+    if fmt.sparge_on is not None and not SPARSE_GEOMETRY[fmt.name]
+}
+
+
+def _require_kernel(backend: str) -> None:
+    reason = MISSING_KERNEL.get(backend)
+    if reason is not None:
+        raise RuntimeError(reason)
 
 
 def check_sparse_block_size(runtime_config, *, fmt: MhaV4Format) -> None:
@@ -325,6 +375,7 @@ def _shorten_keys(key, value, call: AttnCall, fmt: MhaV4Format):
 
 
 def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
+    _require_kernel(f"AITER_{fmt.name}")
     # K/V stay views until they are shortened, so the pad is dropped in the
     # same copy that makes them contiguous rather than in one after it. Both
     # routes out of _shorten_keys are contiguous already: a slice and a gather
@@ -355,6 +406,7 @@ def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
 
 
 def mha_v4_sparge(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
+    _require_kernel(f"AITER_{fmt.name}_SPARGE")
     geometry = _sparse_geometry(fmt)
     q_tile, kv_tile = geometry.block_tile
     q, k, v, state, block_mask = build_block_mask(

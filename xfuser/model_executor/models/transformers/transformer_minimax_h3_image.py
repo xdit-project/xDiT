@@ -21,7 +21,7 @@ from xfuser.core.distributed import (
     get_ulysses_parallel_world_size,
 )
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
-    _has_flydsl,
+    has_flydsl,
     prepare_neox_rope_tables,
 )
 from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
@@ -267,7 +267,7 @@ class xFuserMiniMaxH3ImageTransformer2DWrapper(MiniMaxH3ImageTransformer2DModel)
             rotary_emb[0][local_start:local_stop],
             rotary_emb[1][local_start:local_stop],
         )
-        if _has_flydsl():
+        if has_flydsl():
             # The fused QK-norm + RoPE kernel of the shared processor reads the
             # folded tables; built once per forward rather than once per block.
             rotary_emb = rotary_emb + prepare_neox_rope_tables(

@@ -102,7 +102,7 @@ def _run_self_attention(output_hop):
     with (
         mock.patch.object(transformer_wan, "USP", fake_usp),
         mock.patch.object(transformer_wan, "usp_attention_a2a_projected", fake_projected),
-        mock.patch.object(transformer_wan, "_has_flydsl", lambda: True),
+        mock.patch.object(transformer_wan, "has_flydsl", lambda: True),
         mock.patch.object(transformer_wan, "fused_qk_norm_rope", side_effect=split_heads),
         mock.patch.object(transformer_wan, "get_fused_a2a_mode", return_value=1),
         mock.patch.object(transformer_wan, "get_fused_a2a_hadamard_placement", return_value="none"),

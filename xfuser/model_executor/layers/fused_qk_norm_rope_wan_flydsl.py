@@ -32,7 +32,7 @@ import torch
 from xfuser.model_executor.layers.flydsl_utils import GTensor, flydsl_check, get_device_wave_size, run_compiled
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
-# fail on a box without them (CPU-only CI, non-ROCm).  ``_has_flydsl()`` gates the
+# fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
 # fast path; the wrapper / enabled() check fall back to the reference when False.
 try:
     import flydsl.compiler as flyc
@@ -46,7 +46,7 @@ try:
 except Exception:  # pragma: no cover - only exercised where flydsl is absent
     _FLYDSL_IMPORTED = False
 
-_has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 
 def _pick_tiling(H: int, D: int, wave_size: int) -> Optional[Tuple[int, int, int]]:
@@ -517,7 +517,7 @@ def _reference(
 
 def wan_flydsl_hadamard(x: torch.Tensor) -> torch.Tensor:
     """Apply normalized per-head Hadamard in a separate FlyDSL launch."""
-    if not _has_flydsl():
+    if not has_flydsl():
         raise RuntimeError("pre-transport Hadamard requires FlyDSL")
     if x.device.type != "cuda" or x.dtype != torch.bfloat16 or x.dim() != 4 or x.shape[0] != 1 or not x.is_contiguous():
         raise ValueError("Wan Hadamard expects contiguous CUDA BF16 [1, S, H, D]")
@@ -565,7 +565,7 @@ def _fused_qk_norm_rope(
             ).reshape(-1)
         return query_out, key_out
 
-    if not _has_flydsl():
+    if not has_flydsl():
         return _ref()
     # Inference-only fast path: the fused op has no autograd formula, so any
     # grad-enabled call falls back to the reference implementation.

@@ -62,7 +62,7 @@ from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 logger = init_logger(__name__)
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
-# fail on a box without them (CPU-only CI, non-ROCm).  ``_has_flydsl()`` gates the
+# fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
 # fast path; callers gate on it themselves to skip this wrapper entirely.
 try:
     import flydsl.compiler as flyc
@@ -76,7 +76,7 @@ try:
 except Exception:  # pragma: no cover - only exercised where flydsl is absent
     _FLYDSL_IMPORTED = False
 
-_has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 
 # The grid is 1-D over (token, head) pairs and HW grid X is a 32-bit field on
@@ -566,7 +566,7 @@ def flydsl_fused_qk_norm_rope(
             return to_send_layout(q.to(query.dtype), send_world), to_send_layout(k.to(query.dtype), send_world)
         return q, k
 
-    if not _has_flydsl():
+    if not has_flydsl():
         return _ref()
     # Inference-only fast path: the custom op has no autograd formula, so any
     # grad-enabled call falls back.

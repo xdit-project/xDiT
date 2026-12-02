@@ -49,7 +49,7 @@ from xfuser.model_executor.models.transformers.register import (
 
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
-    _has_flydsl,
+    has_flydsl,
 )
 
 env_info = PACKAGES_CHECKER.get_packages_info()
@@ -188,7 +188,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
         # joint concat is identical to the unfused norm-then-rope path below.
         # Qwen's rotary emb is a complex freqs pair, so convert it to the real
         # (cos, sin) tables the kernel expects.
-        if _has_flydsl() and image_rotary_emb is not None:
+        if has_flydsl() and image_rotary_emb is not None:
             img_freqs, txt_freqs = image_rotary_emb
             img_query, img_key = flydsl_fused_qk_norm_rope(
                 img_query, img_key, attn.norm_q, attn.norm_k, _qwen_cos_sin(img_freqs)

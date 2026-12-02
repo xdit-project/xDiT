@@ -101,9 +101,9 @@ from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 logger = init_logger(__name__)
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
-# fail on a box without them (CPU-only CI, non-ROCm).  ``_has_flydsl()`` gates the
+# fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
 # fast path and the wrapper falls back to the diffusers reference when it is
-# False.  Callers gate on ``_has_flydsl()`` themselves to skip the fused path
+# False.  Callers gate on ``has_flydsl()`` themselves to skip the fused path
 # entirely (and avoid the round-trip through this wrapper) when AITER is absent.
 try:
     import flydsl.compiler as flyc
@@ -117,7 +117,7 @@ try:
 except Exception:  # pragma: no cover - only exercised where flydsl is absent
     _FLYDSL_IMPORTED = False
 
-_has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 
 # HW grid Y is a 16-bit field on AMD HIP; cap blocks/launch and chunk tokens in
@@ -851,7 +851,7 @@ if _FLYDSL_IMPORTED:
 
 
 def _supported(query, key, cos, half: Optional[int] = None) -> bool:
-    if not _has_flydsl():
+    if not has_flydsl():
         return False
     if not query.is_cuda:
         return False

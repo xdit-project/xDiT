@@ -4,17 +4,9 @@ import pytest
 import torch
 from diffusers.models.normalization import RMSNorm
 
-pytestmark = pytest.mark.rocm
+pytestmark = [pytest.mark.rocm, pytest.mark.usefixtures("require_flydsl")]
 
 fused = pytest.importorskip("xfuser.model_executor.layers.fused_qk_rope_flydsl")
-
-
-@pytest.fixture(autouse=True)
-def _require_flydsl():
-    # Check when the tests run: _has_flydsl() imports AITER, which must not occur during collection.
-    if not torch.cuda.is_available() or not fused._has_flydsl():
-        pytest.skip("requires FlyDSL on a ROCm device")
-
 
 HEADS, HEAD_DIM = 24, 128
 

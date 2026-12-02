@@ -123,7 +123,7 @@ def test_flydsl_qk_norm_rope_gets_tables_matching_diffusers(xfuser_sdpa_calls, m
         fused_calls.append(key_out is not None)
         return fused_qk_rope_flydsl.flydsl_fused_qk_norm_rope(query, key, norm_q, norm_k, rotary_emb, key_out=key_out)
 
-    monkeypatch.setattr(xfuser_qwenimage21, "_has_flydsl", lambda: True)
+    monkeypatch.setattr(xfuser_qwenimage21, "has_flydsl", lambda: True)
     monkeypatch.setattr(xfuser_qwenimage21, "flydsl_fused_qk_norm_rope", fused_reference)
     stock = _tiny_model()
     reference = _prefill_then_decode(stock)

@@ -11,9 +11,10 @@ def flydsl_check(flydsl_imported: bool) -> Callable[[], bool]:
     """Return the availability check of a FlyDSL kernel module.
 
     The check returns True if the module imported FlyDSL and AITER's FlyDSL
-    tensor shim loads. The transformers call it in forward, so Dynamo calls it
-    outside the graph and uses the result as a constant. Thus a compiled
-    forward does not trace the AITER import.
+    tensor shim loads. The transformers call it in forward, so Dynamo marks it
+    as a constant: Dynamo runs it once in Python and puts only the result into
+    the graph. If the first call occurs during tracing, the AITER import
+    occurs then, but it stays out of the graph.
     """
 
     @torch.compiler.assume_constant_result

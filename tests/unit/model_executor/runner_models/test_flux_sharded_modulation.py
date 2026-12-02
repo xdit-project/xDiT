@@ -56,7 +56,7 @@ def transformer(monkeypatch):
     monkeypatch.setattr(flux, "get_sp_group", lambda: group)
     monkeypatch.setattr(flux, "get_cfg_group", lambda: group)
     monkeypatch.setattr(flux, "USP", _local_usp)
-    monkeypatch.setattr(flux, "_has_flydsl", lambda: False)
+    monkeypatch.setattr(flux, "has_flydsl", lambda: False)
     monkeypatch.setattr(sharded_modulation, "get_sequence_parallel_world_size", lambda: 1)
     monkeypatch.setattr(sharded_modulation, "get_sequence_parallel_rank", lambda: 0)
     monkeypatch.setattr(sharded_modulation, "get_sp_group", lambda: group)

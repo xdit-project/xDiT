@@ -49,7 +49,7 @@ def _install_pipefusion_processors(model, monkeypatch):
     monkeypatch.setattr(usp, "get_runtime_state", transformer_qwen.get_runtime_state)
     monkeypatch.setattr(transformer_qwen, "runtime_state_is_initialized", lambda: True)
     monkeypatch.setattr(transformer_qwen, "get_cache_manager", lambda: cache)
-    monkeypatch.setattr(transformer_qwen, "_has_flydsl", lambda: False)
+    monkeypatch.setattr(transformer_qwen, "has_flydsl", lambda: False)
 
     def local_attention(query, key, value, attention_kwargs=None, **_kwargs):
         mask = attention_kwargs.get("attn_mask") if attention_kwargs else None

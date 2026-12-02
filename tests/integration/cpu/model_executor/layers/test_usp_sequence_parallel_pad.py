@@ -94,7 +94,6 @@ def _wire_usp_to_gloo(torch, ulysses, ring):
         attention_backend=AttentionBackendType.SDPA_FLASH,
         runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
     )
-    usp.PROCESS_GROUP = PROCESS_GROUP
     usp.get_sequence_parallel_world_size = lambda: ulysses * ring
     usp.get_ulysses_parallel_world_size = lambda: ulysses
     usp.get_ring_parallel_world_size = lambda: ring

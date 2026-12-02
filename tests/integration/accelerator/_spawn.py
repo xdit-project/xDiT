@@ -5,6 +5,14 @@ surfaces the child traceback; a non-zero exit alone hides the failure.
 The total timeout includes interpreter startup, imports, and the worker body.
 Allow ten minutes by default: cold imports on a slow filesystem took 388 s (#817).
 
+By default, one ``RankPool`` with a rank for each visible device runs the test
+bodies of the session. Each rank imports once, then runs each test body that the
+parent sends. A test with world size N runs on ranks 0 to N-1. After each test
+body, a rank resets the distributed and compile state, and restores its
+environment and working directory. The parent replaces the pool after a failure
+or timeout. With ``fresh_ranks=True`` or ``XFUSER_TEST_FRESH_RANKS=1``, each test
+spawns new ranks, and they exit after the test body.
+
 When one rank fails, the other ranks often wait in a collective that never
 completes. Thus the parent stops waiting _PEER_GRACE seconds after the first
 failure. Before it stops a rank that has no result, it sends SIGUSR1, and the
@@ -15,11 +23,6 @@ A rank sets up the SIGUSR1 handler only when _guard starts, and the handler goes
 away when the interpreter shuts down. Outside that time, SIGUSR1 stops the rank
 (exit code -10) and the rank writes no stacks. The failure message names these
 ranks.
-
-With ``XFUSER_TEST_RANK_POOL=1``, one ``RankPool`` with a rank for each visible
-device serves the session. Each rank imports once, then runs each test body that
-the parent sends. A test with world size N runs on ranks 0 to N-1. The parent
-replaces the pool after a failure or timeout.
 """
 
 import faulthandler
@@ -53,10 +56,22 @@ def _require_devices(world_size):
     return torch
 
 
-def spawn_accelerator_ranks(worker, tmp_path, *, world_size, timeout=600, init_filename="dist-init", args=()):
+def spawn_accelerator_ranks(
+    worker, tmp_path, *, world_size, timeout=600, init_filename="dist-init", args=(), fresh_ranks=False
+):
+    """Run ``worker(rank, world_size, init_method, *args)`` on ``world_size`` ranks. Fail the test if a rank fails.
+
+    The ranks come from the rank pool. ``fresh_ranks=True`` spawns new ranks for this
+    call, and they exit after the worker. A test needs new ranks when it checks what
+    the harness does with a rank process that exits, or that stops while it starts:
+    a pool rank does not exit after a test body, and it is ready before it gets one.
+    test_spawn_harness.py has these tests. Set ``XFUSER_TEST_FRESH_RANKS=1`` to spawn
+    new ranks for each test, for example to find if a failure comes from the state
+    that an earlier test left in a pool rank.
+    """
     torch = _require_devices(world_size)
     init_method = f"file://{tmp_path / init_filename}"
-    if os.environ.get("XFUSER_TEST_RANK_POOL") == "1":
+    if not fresh_ranks and os.environ.get("XFUSER_TEST_FRESH_RANKS") != "1":
         _run_in_pool(torch, worker, init_method, world_size, timeout, args)
         return
 

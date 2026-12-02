@@ -18,32 +18,6 @@ These items wait for a condition. Keep each item until its condition is true.
 
 Coverage: CP10-CP150, HL10 (the kinds of components), UC5, UC9.
 
-1. Sections 2.1, 2.2.1 and 4.3: the harness does not hook the first element and counts the runner runs. CP85
-   and CP100: the first element is tracked and intercepted like every other element, and its first call has the
-   number 1.
-2. Section 2.3.2 forbids paths to attention processors. CP85.2 intercepts such objects with a class swap,
-   and CP15 defines the calls of objects and of attributes. This also closes the gap of the item "## 4" in
-   [bugs.md](../../../xDiT/tests/component/bugs.md) (a method of an object that is not a module).
-3. Sections 3.5-3.6: a path error gives FAILED_TO_START. CP140, RL60 and HLS17 row 18: UNRESOLVABLE_PATH.
-4. Section 1.3, new requirement text: CP140 says which path errors are errors during collection. The rank checks
-   only the rules that need the model (RL60).
-5. Section 3.4 (overlap): CP120, and the parent rule of CP80.5, which the rank checks before CP120.
-6. Section 5 (counters): CP60, CP80 and CP100. The first call has the number 1. The counter is 0 while the element was
-   not called since the last call of its parent. An element that is callable but not called carries 0 in a call
-   identifier. "Elements that are not called have no counter" (section 5.1.4) is wrong now.
-7. Section 5.4: the run-time rules for ancestors, with ERROR_A and ERROR_B, are not in the requirements (CP80, CP110,
-   CP130).
-8. Section 6 (case IDs `<name>:<path>`): PI50 defines the test case ID `<configuration_name>/<case_part>`, and
-   `tstcase_id()` of Appendix A implements it. The document map of index.md puts the test case IDs into
-   pytest_integration.md.
-9. Section 4.2: the hooks follow CP85.1-CP85.6: the pre-hook with `prepend=True`, the forward hook with
-   `always_call=True`, the detection of an exception with `sys.exc_info()`, the class swap, the attribute wrapper,
-   the identity of an element, and the `call_rule=` record.
-10. Section 4.4: CP110 and CP80.5; future_work/index.md, item "Shared elements and calls from outside the first
-    element".
-11. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3: "call identifier"
-    (CP100) instead of "call address".
-
 ## instance_a.md
 
 Coverage: IA10-IA40, IA80, HL20, TD50 (the parsing), CP90, RL10 (what the rank writes), RL20, RL30, RL40, RL50, RL60,
@@ -85,6 +59,15 @@ RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
     `use_torch_compile` off) in A and B, and the settings of B (`attention_backend`, `cross_attention_backend` and the
     other settings that instance_b.md lists) in B. If a value differs, the rank writes the instance-level UNSUPPORTED
     and exits (RL40).
+13. [component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) sections 4 and 5 give the
+    API that the rank uses in phase=run: `resolve_paths()` with the selected cases in the order of `components`,
+    `status=UNRESOLVABLE_PATH` for each entry of `PathResolution.errors`, `CallTracker` with the capture as the
+    `CallObserver`, the CP85.6 records of `interception_records()` (rank 0 also prints them), `counting()` around the
+    run of the runner only, and `replay_target()` for the replays. The capture follows the contract of
+    component_paths.md section 5.5: `call_started()` must not raise; `call_ended()` must not raise when the call
+    raised, and after a return it raises the exception of the stream synchronization (RL60, RL65.1). The links to
+    component_paths.md change: the path checks are in section 4 (the overlap in section 4.4), the interception in
+    section 5, and the selection in section 6.2.
 
 ## instance_b.md
 
@@ -214,7 +197,12 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
    (run mode, deletion of the configuration directory), TD115 and FD10 (no lock).
 3. Add the options of PI20, the run modes (PI10, PI40, PI60.2) and PI30.
 4. Section 2.2 and section 7: the test case IDs follow PI50 (separator `/`, escapes `+XX`, pytest 7.0 or later).
-   Take them over from component_paths.md section 6.
+   component_paths.md section 8 only refers to PI50 and to this file. Keep these facts: the `-k` identifier grammar
+   `(\w|:|\+|-|\.|\[|\]|\\|/)+`
+   ([expression.py:10](../../../../venv/lib/python3.12/site-packages/_pytest/mark/expression.py#L10-L10), pytest
+   9.0.3); `-k` matches substrings (PI50); a case whose path has characters other than ASCII (CP30 permits any Python
+   identifier) can be selected only by its encoded form, for example `-k "pipe.+C3+A9"` for the name `é`, and the raw
+   text does not match (PI50).
 5. Section 7: `--ff`, `--nf`, `pytest-xdist` and random-order plugins (TD85); `-k` and reruns (HL15).
 6. Collection, new requirement text: test_definition.md section 1.9 lists all errors during collection (among them
    TD20, TD30, HL120, TD70, TD80, CP60, CP140 and FD40), and section 7.4 describes the TD70 checks, also the checks in
@@ -249,6 +237,15 @@ format), UC6.
    in a function), and whether the restore calls `__init__`, which can run `__post_init__`. The walk uses
    `isinstance()`, so a subclass gets the names of its base type. Decide whether the data files keep the exact type of
    a subclass, for example `numpy.float64` or a named tuple.
+10. Component paths can contain characters other than ASCII: a name is any Python identifier in NFKC form (CP30), so
+    the `case=` and `call=` fields and the `element=` and `cases=` fields of the CP85.6 records can contain them. Say
+    how the records are written: with `ensure_ascii=True` (the default of `json.dumps`, as in the example of HL160),
+    a `grep` for the raw text in a rank log finds nothing; with `ensure_ascii=False`, the files must be opened with
+    `encoding="utf-8"`.
+11. HL160 reads the strings `NaN` and `Infinity` back as floats. CP140 and TD80 reject them as a first name of a path
+    and as a configuration name. Check that no other record field can hold such a string alone. Example: section
+    9.3, item 2.5, proposes a field `yaml_entry` for the metrics records. If `overrides` changes `name`, the YAML
+    entry can have the name `NaN`, and the reader then gets a float.
 
 ## unsupported.md
 
@@ -298,6 +295,8 @@ Coverage: HL130.
 5. HL130: the harness must not have weaker guarantees for the child processes and for the visibility of their console
    output than the prototype.
 6. Verify every code link again at xDiT commit `cfaab4d`.
+7. Section 2.5.2 refers to component_paths.md section 6 for the case IDs. component_paths.md section 8 only refers to
+   PI50 and pytest_integration.md: the test case ID is `<configuration_name>/<case_part>` (PI50).
 
 ## future_work/index.md
 
@@ -314,10 +313,16 @@ requirements accept.
 6. Section 2.4: B has the default `sdpa_efficient` (IB80). Check the motivation of the item again.
 7. Add items for the limitations that have no item yet: components that run on some ranks only (HL10), several nodes
    (HL120), synchronization of the replay lists (RL80), general protection of B against lossy features (IB15),
-   recorded warnings of the dtype audit (IB30), deadlines that include file operations (TD100.3, RL70), and
-   failures on some ranks during the replays (RL100). Check each against the existing items first. index.md section 2.3.12 says that this file lists the future work for the limitations of version 1.
+   recorded warnings of the dtype audit (IB30), deadlines that include file operations (TD100.3, RL70),
+   failures on some ranks during the replays (RL100), and the module that raises again the exception that its caller
+   handles ([component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 5.2, item
+   6). A possible solution for the last one: the pre-hook also stores the `__traceback__` of the exception. A probe
+   with torch 2.13 and Python 3.12 showed that a raise inside the module replaces this object, and that a module that
+   returns keeps it. This changes CP85.1.2. Check each against the existing items first. index.md section 2.3.12 says that this file lists the future work for the limitations of version 1.
 8. Section 2.20: name the harness code that benchmarks will use (HL100), for example the model build (TD50, HL20),
-   the path resolution and interception (CP10-CP140), and the serialization of data files (FD30).
+   the path resolution and interception (CP10-CP140), and the serialization of data files (FD30). The path code is in
+   the modules `harness/component_paths.py` and `harness/call_tracking.py`
+   ([component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 1.4).
 9. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
 10. Add an item for the CI refactoring that links
     [ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md). The limitation:
@@ -331,7 +336,8 @@ requirements accept.
 
 ## future_work/multiple_input_sets.md
 
-1. Section 3.5: the test case IDs follow PI50 (escapes `+XX`). The reference to component_paths.md section 6 changes.
+1. Section 3.5: the test case IDs follow PI50 (escapes `+XX`). Refer to PI50 and pytest_integration.md instead of
+   component_paths.md section 6. component_paths.md section 8 has no rules of its own about test case IDs.
 2. Section 3.6: "reuse runs" are reruns (PI10, PI60).
 3. Verify every code link again at xDiT commit `cfaab4d`.
 
@@ -355,3 +361,23 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
    [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 1.9. These tests run
    pytest several times in one process, for example with `pytester`, so they depend on the reset of the TD70 registry
    in `pytest_configure` (test_definition.md section 7, item 4.1).
+9. Tests of the path code of
+   [component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md). They need no model: fake
+   objects are enough.
+   1. The parser (section 2): every error during collection, also names that are not identifiers, names that are not
+      in NFKC form, the first names `NaN` and `Infinity`, digits other than ASCII, and the call number 0 on the last
+      element.
+   2. The path checks (section 4): each path error of section 4.5; the order of the paths and the rule that a path
+      with a parent error fixes no parent (section 4.3); the parent none, and one element two times in one path
+      (section 4.3, item 3); disjoint and overlapping paths (section 4.4); the text in brackets on an `nn.ModuleDict`
+      with keys that have only digits; the attribute test with an owner that has `__slots__`, with a property that has
+      a setter, and with an owner whose `__setattr__` raises (section 4.2, item 4.3).
+   3. The interception (section 5): hooks with nested calls and exceptions, also a call during the handling of another
+      exception, and the limitation of section 5.2, item 6; the class swap, also of an object of a class with
+      `__slots__` and of a class with a metaclass; the attribute wrapper, also for a method that a wrapper with
+      `__getattr__` forwards, a classmethod, and a bound method stored under another name; the undo of each test;
+      counting off during replays; the contract of section 5.5.
+   4. Counters, selection and call identifiers (section 6): the resets of the children, `:0` on an element that the
+      run never calls, calls from outside the call of the parent, and unique identifiers.
+   5. Names that are not ASCII: the round trips of `tstcase_id()` and `path_id_to_file_part()`, selection with `-k` by
+      the encoded form, and the limit of 255 bytes with CJK names.

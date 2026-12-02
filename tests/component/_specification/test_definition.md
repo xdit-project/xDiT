@@ -98,7 +98,10 @@ errors during collection.
       4. the parameters of B (section 4), the tolerances (section 5.1), the deadlines (section 6) and the fidelity
          check override flags (section 8);
       5. the configuration name (TD80, section 7.3);
-      6. the path errors that need no model (CP60, CP140). [component_paths.md](component_paths.md) gives the rules;
+      6. the path errors that need no model: a path that breaks the syntax of CP30 or of CP50, a call number that is
+         not a non-negative integer or the call number 0 on the last element (CP60), and a path whose first name is
+         `NaN` or `Infinity` (CP140).
+         [component_paths.md](component_paths.md), section 2, gives the rules;
       7. the length of the basename of each metrics file (FD40). The decorator calls
          `metrics_file_path(".", <configuration name>, <case identifier>)` of
          [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). The basename
@@ -527,8 +530,9 @@ vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
    [files.md](files.md) and [pytest_integration.md](pytest_integration.md) describe them. The class name is the second
    name of the configuration. Only the pytest node IDs contain it (TD10).
 3. **Characters** (TD80). A name is a `str` with only `[a-zA-Z0-9_.-]` symbols and at most 200 characters. An empty
-   name, the names `.` and `..`, and a name that starts with `.` or `-` are errors. `check_config_name()` of Appendix A
-   checks these rules. Thus a name is a valid directory name and a valid part of a `-k` identifier without an encoding.
+   name, the names `.`, `..`, `NaN` and `Infinity`, and a name that starts with `.` or `-` are errors. HL160 would read
+   `NaN` and `Infinity` back as floats. `check_config_name()` of Appendix A checks these rules. Thus a name is a valid
+   directory name and a valid part of a `-k` identifier without an encoding.
    The entry names in the CI benchmark files follow these rules.
 4. **Unique names** (TD70). These checks run during collection:
    1. The decorator registers each configuration in one registry of the pytest session, with its name, its module and

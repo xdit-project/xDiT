@@ -11,20 +11,6 @@
 
 
 
-## 4. Section 2.2 has no element kind for a plain Python object that is not a module, a container or a method. Section 3, item 3 has no path error for such an element.
-
-1. **Use case:** a path to a method of an object that is not an `nn.Module`. Real calls in the Wan pipeline:
-   1. `pipe.scheduler.step`: `latents = self.scheduler.step(noise_pred, t, latents, return_dict=False)[0]` at [pipeline_wan_i2v.py:237](xDiT/xfuser/model_executor/pipelines/pipeline_wan_i2v.py#L237-L238).
-      1. `UniPCMultistepScheduler(SchedulerMixin, ConfigMixin)` is at [scheduling_unipc_multistep.py:123](external/diffusers/src/diffusers/schedulers/scheduling_unipc_multistep.py#L123-L124).
-      2. `SchedulerMixin(PushToHubMixin)` is at [scheduling_utils.py:79](external/diffusers/src/diffusers/schedulers/scheduling_utils.py#L79-L80).
-      3. I did not read `PushToHubMixin`.
-   2. `pipe.video_processor.postprocess_video` at [pipeline_wan_i2v.py:273](xDiT/xfuser/model_executor/pipelines/pipeline_wan_i2v.py#L273-L274). `VideoProcessor` derives from `VaeImageProcessor(ConfigMixin)` ([image_processor.py:82](external/diffusers/src/diffusers/image_processor.py#L82-L83)).
-2. **The gap.** Section 2.2, item 4 lists only "a method of a module". Section 3, item 3 has no path error for a method of an object that is not a module. So the specification does not say whether such a path is valid or a path error.
-3. **Middle elements.** I did not search for an object in the middle of a path that is not a module but holds modules.
-
-
-
-
 5. **Medium — B disables GEMM quantization but retains settings that require it.**
 
    The reference overrides in [instance_b.md:30](/app/xDiT/tests/component/_specification/instance_b.md:30) set `gemm_quantization` to `none`, but do not remove `gemm_config` or reset advanced precision-target settings.
@@ -90,11 +76,3 @@ These findings have high confidence as specification contradictions or omissions
    Wan attention performs collective communication through [usp.py:142](/app/xDiT/xfuser/model_executor/layers/usp.py:142). If one rank observes a mismatch and another does not, the ranks can execute different replay counts. One rank can enter the second replay while another enters the next call or the case-ending barrier. This can hang or compare calls with mixed inputs.
 
    The specification needs a shared decision across participating ranks before an optional replay or early case termination.
-
-3. **High — The ancestor rules conflict with the required VAE case.**
-
-   [component_paths.md:187](/app/xDiT/tests/component/_specification/component_paths.md:187) explicitly allows uncalled ancestors, including `vae` when the pipeline calls `vae.decode`. But [component_paths.md:210](/app/xDiT/tests/component/_specification/component_paths.md:210) requires an exception whenever a component runs outside its path parent’s call.
-
-   The actual pipeline statement is `video = self.vae.decode(latents, return_dict=False)[0]` at [pipeline_wan_i2v.py:272](/app/xDiT/xfuser/model_executor/pipelines/pipeline_wan_i2v.py:272). The `vae` module itself is not called. Applied literally, the ancestor rule rejects the specification’s own `pipe.vae.decode` case.
-
-   The rule needs to distinguish the immediate path parent from the nearest ancestor that actually participates in call counting.

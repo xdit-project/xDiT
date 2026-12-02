@@ -27,7 +27,8 @@ these ranks. A pool rank sets up the handler before it gets its first test body.
 
 A pool rank writes its output for a test body to a file below the ``tmp_path`` of
 the test, and the parent writes the file to its stderr after the test body. Thus
-pytest shows the output with the test that caused it.
+pytest shows the output with the test that caused it. A pool rank exits when the
+pytest process exits, also when a test body hangs.
 """
 
 import ctypes
@@ -49,6 +50,10 @@ _PEER_GRACE = 5
 _POLL_INTERVAL = 0.2
 # After SIGUSR1, give a rank this long to write its stacks.
 _STACK_DUMP_WAIT = 2
+# The longest time between two checks of a waiting pool rank for its parent.
+_PARENT_CHECK_INTERVAL = 5
+# The prctl option that sends a signal to the process when its parent exits (Linux).
+_PR_SET_PDEATHSIG = 1
 
 _pool = None
 _pool_starts = 0
@@ -247,7 +252,8 @@ class RankPool:
         self._tasks = [context.Queue() for _ in range(size)]
         self._results = context.Queue()
         self._processes = [
-            context.Process(target=_serve, args=(rank, self._tasks[rank], self._results)) for rank in range(size)
+            context.Process(target=_serve, args=(rank, os.getpid(), self._tasks[rank], self._results))
+            for rank in range(size)
         ]
         for process in self._processes:
             process.start()
@@ -299,6 +305,9 @@ class RankPool:
             results[rank] = error
         return results
 
+    def pids(self):
+        return [process.pid for process in self._processes]
+
     def exitcodes(self, ranks):
         """Return the exit codes of the ranks in ``ranks`` that exited."""
         return {rank: self._processes[rank].exitcode for rank in ranks if not self._processes[rank].is_alive()}
@@ -330,10 +339,16 @@ def _write_output(paths):
     sys.stderr.flush()
 
 
-def _serve(rank, task_queue, result_queue):
+def _serve(rank, parent_pid, task_queue, result_queue):
     faulthandler.register(signal.SIGUSR1, all_threads=True)
+    _exit_with_parent(parent_pid)
     while True:
-        task = task_queue.get()
+        try:
+            task = task_queue.get(timeout=_PARENT_CHECK_INTERVAL)
+        except queue.Empty:
+            if os.getppid() != parent_pid:
+                return
+            continue
         if task is None:
             return
         world_size, parent_path, output_path, payload = task
@@ -359,6 +374,21 @@ def _serve(rank, task_queue, result_queue):
         os.chdir(saved_cwd)
         _flush_output()
         result_queue.put((rank, error))
+
+
+def _exit_with_parent(parent_pid):
+    """Kill this rank when the pytest process exits, also when a test body hangs.
+
+    A pool rank waits for its next test without a time limit. Without this, the ranks
+    of a pytest process that was killed keep their device memory until somebody stops
+    them. A rank cannot be a daemon process, because Inductor starts compile workers.
+    """
+    try:
+        ctypes.CDLL(None).prctl(_PR_SET_PDEATHSIG, signal.SIGKILL)
+    except (OSError, AttributeError):
+        pass  # Not Linux: _serve checks its parent while it waits for a test body.
+    if os.getppid() != parent_pid:
+        os._exit(1)
 
 
 def _redirect_output(path):

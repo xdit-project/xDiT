@@ -1,6 +1,10 @@
 """The rank pool runs the test bodies on the same ranks, and isolates each test body from the next."""
 
 import os
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +14,8 @@ from _spawn import pool_starts, spawn_accelerator_ranks
 pytestmark = pytest.mark.skipif(
     os.environ.get("XFUSER_TEST_FRESH_RANKS") == "1", reason="XFUSER_TEST_FRESH_RANKS=1 turns the rank pool off"
 )
+
+_ACCELERATOR_DIR = Path(__file__).resolve().parent
 
 
 def _write_pid(rank, world_size, init_method, path):
@@ -100,3 +106,61 @@ def test_the_output_of_a_pool_rank_is_in_the_stderr_of_its_test(tmp_path, capfd)
     assert "----- output of rank 0 -----" in err
     assert "stdout of rank 0" in err
     assert "stderr of rank 0" in err
+
+
+# A pytest process that starts a pool, gives a test body that hangs to rank 0, and writes the pid of rank 0.
+_POOL_PARENT = """
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, {accelerator_dir!r})
+
+import torch
+from _spawn import RankPool
+
+
+def hang(rank, world_size, init_method):
+    while True:
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    pool = RankPool(torch, 1)
+    threading.Thread(target=pool.run, args=(hang, "", 1, (), 3600, Path({output_dir!r})), daemon=True).start()
+    print(pool.pids()[0], flush=True)
+    time.sleep(3600)
+"""
+
+
+def _running(pid):
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return False
+    # An orphan that nobody reaps stays a zombie (state Z) after it exits.
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+def test_a_pool_rank_exits_when_pytest_is_killed_during_a_test_body(tmp_path):
+    script = tmp_path / "pool_parent.py"
+    script.write_text(_POOL_PARENT.format(accelerator_dir=str(_ACCELERATOR_DIR), output_dir=str(tmp_path)))
+    parent = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    rank_pid = None
+    try:
+        rank_pid = int(parent.stdout.readline())
+        time.sleep(3)
+        assert _running(rank_pid)
+        parent.send_signal(signal.SIGKILL)
+        parent.wait(30)
+
+        deadline = time.monotonic() + 30
+        while _running(rank_pid) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        assert not _running(rank_pid)
+    finally:
+        parent.kill()
+        if rank_pid is not None and _running(rank_pid):
+            os.kill(rank_pid, signal.SIGKILL)

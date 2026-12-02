@@ -278,6 +278,10 @@ def _serve(rank, task_queue, result_queue):
             worker(rank, world_size, init_method, *args)
         except BaseException:
             error = traceback.format_exc()
+        try:
+            _reset_rank_state()
+        except BaseException:
+            error = (error or "") + "state reset failed:\n" + traceback.format_exc()
         _restore_environment(saved_environment)
         os.chdir(saved_cwd)
         result_queue.put((rank, error))
@@ -297,3 +301,26 @@ def _restore_environment(saved):
             os.environ.pop(name, None)
         elif os.environ.get(name) != saved[name]:
             os.environ[name] = saved[name]
+
+
+def _reset_rank_state():
+    """Remove the state that one test body can leave for the next."""
+    import gc
+
+    import torch
+
+    from xfuser.core.distributed import parallel_state, runtime_state
+
+    # Release the compiled graphs before the communicators: CUDA graphs can contain RCCL kernels.
+    if "torch._dynamo" in sys.modules:
+        torch._dynamo.reset()
+    gc.collect()
+    parallel_state.destroy_model_parallel()
+    # This also destroys the process groups of a test body that used torch.distributed
+    # directly. Then it evicts the L2 caches (ROCm), also when the test body destroyed its
+    # communicators itself: RCCL frees buffers whose stale lines can stay in the L2.
+    parallel_state.destroy_distributed_environment()
+    runtime_state._RUNTIME = None
+    if torch.cuda.is_initialized():
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()

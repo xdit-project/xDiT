@@ -848,6 +848,70 @@ def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, ker
     accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900)
 
 
+def _grouped_call_order_worker(rank, world_size, init_method):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+    from yunchang.globals import PROCESS_GROUP
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+
+    Attention, norm_rope = _grouped_model()
+
+    def layer(attn, x):
+        for _ in range(2):
+            out = usp_sdma.grouped_qkv_attention(
+                attn, x, norm_rope, backend=None, attention_kwargs={}, group=PROCESS_GROUP.ULYSSES_PG
+            )
+            x = x + out.transpose(1, 2).flatten(2)[..., : x.shape[-1]]
+        return x
+
+    graphs = []
+
+    def capture(gm, example_inputs):
+        graphs.append(gm)
+        return gm.forward
+
+    def inputs_of(node):
+        seen, stack = set(), [node]
+        while stack:
+            for n in stack.pop().all_input_nodes:
+                if n not in seen:
+                    seen.add(n)
+                    stack.append(n)
+        return seen
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch.manual_seed(0)
+        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        previous = _configure("packed", 2, overlap_qkv=True)
+        try:
+            usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+            x = torch.randn(1, 192, 256, device=device, dtype=torch.bfloat16)
+            torch.compile(layer, backend=capture, fullgraph=True)(attn, x)
+        finally:
+            _set_config(previous)
+        (graph,) = graphs
+        ops = [n for n in graph.graph.nodes if n.op == "call_function" and "sdma_ulysses_" in str(n.target)]
+        begins = [n for n in ops if "sdma_ulysses_begin" in str(n.target)]
+        finishes = [n for n in ops if "sdma_ulysses_finish" in str(n.target)]
+        assert len(begins) == len(finishes) == 2, [str(n.target) for n in ops]
+        # Only a data dependency keeps Inductor from opening the second call while the first is open.
+        assert finishes[0] in inputs_of(begins[1]), "the second call's begin does not depend on the first's finish"
+        dist.barrier()
+    finally:
+        torch.compiler.reset()
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_a_grouped_call_opens_after_the_previous_one_finishes(accelerator_ranks):
+    accelerator_ranks(_grouped_call_order_worker, world_size=4, timeout=600)
+
+
 def _lost_flag_worker(rank, world_size, init_method, first_mode, kernel_issue):
     import os
     import time

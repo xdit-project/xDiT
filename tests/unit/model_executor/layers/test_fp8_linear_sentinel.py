@@ -14,6 +14,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from xfuser.model_executor.layers import fp8_linear
 from xfuser.model_executor.layers.fp8_linear import xFuserFP8BlockScaleLinear
 
 
@@ -120,9 +121,11 @@ def test_move_fp8_weights_off_meta_rebuilds_the_sentinel():
     assert layer.weight.numel() == 0
 
 
-def test_absorb_moves_loader_stored_fp8_out_of_weight():
+def test_absorb_moves_loader_stored_fp8_out_of_weight(monkeypatch):
     """The transformers loader must write fp8 to `weight`; absorbing restores the DiT layout."""
-    fp8_dtype = pytest.importorskip("aiter").dtypes.fp8
+    # AITER gives the fp8 dtype of the device, and cannot load without a GPU. Stub that boundary.
+    fp8_dtype = torch.float8_e4m3fn
+    monkeypatch.setattr(fp8_linear, "_fp8_dtype", lambda: fp8_dtype)
     layer = xFuserFP8BlockScaleLinear(8, 4, bias=False, device="cpu", dtype=torch.bfloat16, preshuffle=False)
     layer.register_parameter(
         "weight",

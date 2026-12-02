@@ -1,9 +1,10 @@
 """The spawn harness fails a test soon after a rank fails, and gives the stacks of stopped ranks.
 
-The tests are about rank processes that exit, or that stop while they start.
-Pool ranks do not do this, so the tests use new ranks (``fresh_ranks=True``).
+Each test that is about a rank process that exits, or that stops while it starts,
+uses new ranks (``fresh_ranks=True``). The other tests also run on the rank pool.
 """
 
+import os
 import time
 
 import pytest
@@ -61,11 +62,24 @@ def _wait_forever_with_an_argument(rank, world_size, init_method, argument):
     _wait_forever(rank, world_size, init_method)
 
 
+_FRESH_AND_POOL = [
+    pytest.param(True, id="fresh"),
+    pytest.param(
+        False,
+        id="pool",
+        marks=pytest.mark.skipif(
+            os.environ.get("XFUSER_TEST_FRESH_RANKS") == "1", reason="XFUSER_TEST_FRESH_RANKS=1 turns the pool off"
+        ),
+    ),
+]
+
+
 @pytest.mark.multi_gpu
-def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path):
+@pytest.mark.parametrize("fresh_ranks", _FRESH_AND_POOL)
+def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path, fresh_ranks):
     start = time.monotonic()
     with pytest.raises(pytest.fail.Exception) as failure:
-        spawn_accelerator_ranks(_fail_on_rank_1, tmp_path, world_size=2, timeout=300, fresh_ranks=True)
+        spawn_accelerator_ranks(_fail_on_rank_1, tmp_path, world_size=2, timeout=300, fresh_ranks=fresh_ranks)
 
     # Without the early stop, the test fails only at the timeout of 300 s.
     assert time.monotonic() - start < 120

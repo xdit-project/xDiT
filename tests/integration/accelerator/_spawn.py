@@ -8,21 +8,22 @@ Allow ten minutes by default: cold imports on a slow filesystem took 388 s (#817
 By default, one ``RankPool`` with a rank for each visible device runs the test
 bodies of the session. Each rank imports once, then runs each test body that the
 parent sends. A test with world size N runs on ranks 0 to N-1. After each test
-body, a rank resets the distributed and compile state, and restores its
-environment and working directory. The parent replaces the pool after a failure
-or timeout. With ``fresh_ranks=True`` or ``XFUSER_TEST_FRESH_RANKS=1``, each test
-spawns new ranks, and they exit after the test body.
+body that passes, a rank resets the distributed and compile state. After each
+test body, a rank restores its environment and working directory. The parent
+replaces the pool after a failure or timeout. With ``fresh_ranks=True`` or
+``XFUSER_TEST_FRESH_RANKS=1``, each test spawns new ranks, and they exit after
+the test body.
 
 When one rank fails, the other ranks often wait in a collective that never
 completes. Thus the parent stops waiting _PEER_GRACE seconds after the first
 failure. Before it stops a rank that has no result, it sends SIGUSR1, and the
-rank writes the stacks of all its threads to stderr. A rank that has a result
+rank writes the stacks of all its threads to stderr. A new rank that has a result
 but did not exit is only stopped.
 
-A rank sets up the SIGUSR1 handler only when _guard starts, and the handler goes
-away when the interpreter shuts down. Outside that time, SIGUSR1 stops the rank
-(exit code -10) and the rank writes no stacks. The failure message names these
-ranks.
+A new rank sets up the SIGUSR1 handler only when _guard starts, and the handler
+goes away when the interpreter shuts down. Outside that time, SIGUSR1 stops the
+rank (exit code -10) and the rank writes no stacks. The failure message names
+these ranks. A pool rank sets up the handler before it gets its first test body.
 """
 
 import faulthandler
@@ -33,6 +34,7 @@ import signal
 import sys
 import time
 import traceback
+import warnings
 
 import pytest
 
@@ -105,21 +107,27 @@ def spawn_accelerator_ranks(
     exitcodes = [process.exitcode for process in processes]
     errors = [results[rank] for rank in sorted(results) if results[rank] is not None]
     if stopped or errors or exitcodes != [0] * world_size:
-        details = []
-        if stopped:
-            pids = [processes[rank].pid for rank in stopped]
-            details.append(f"stopped ranks {stopped} (pids {pids}) {reason}")
-            # SIGUSR1 stopped these ranks before or after the stack handler was set up.
-            no_stacks = [rank for rank in stopped if processes[rank].exitcode == -signal.SIGUSR1]
-            stacks = [rank for rank in stopped if rank not in no_stacks]
-            if stacks:
-                details.append(f"stacks of ranks {stacks} are in stderr")
-            if no_stacks:
-                details.append(f"ranks {no_stacks} were starting or shutting down and wrote no stacks")
-        if exitcodes != [0] * world_size:
-            details.append(f"exit codes: {exitcodes}")
-        details.extend(errors)
-        pytest.fail("\n".join(details))
+        pids = [processes[rank].pid for rank in stopped]
+        # SIGUSR1 stopped these ranks before or after the stack handler was set up.
+        no_stacks = [rank for rank in stopped if processes[rank].exitcode == -signal.SIGUSR1]
+        bad_exitcodes = exitcodes if exitcodes != [0] * world_size else None
+        pytest.fail("\n".join(_failure_details(errors, stopped, pids, reason, no_stacks, bad_exitcodes)))
+
+
+def _failure_details(errors, stopped, pids, reason, no_stacks=(), exitcodes=None):
+    """Return the lines of a failure message: the stopped ranks, the exit codes, then the rank errors."""
+    details = []
+    if stopped:
+        details.append(f"stopped ranks {stopped} (pids {pids}) {reason}")
+        stacks = [rank for rank in stopped if rank not in no_stacks]
+        if stacks:
+            details.append(f"stacks of ranks {stacks} are in stderr")
+        if no_stacks:
+            details.append(f"ranks {no_stacks} were starting or shutting down and wrote no stacks")
+    if exitcodes:
+        details.append(f"exit codes: {exitcodes}")
+    details.extend(errors)
+    return details
 
 
 def _wait_for_ranks(processes, result_queue, deadline):
@@ -153,12 +161,7 @@ def _stop(processes, ranks, dump_stacks):
     if not ranks:
         return
     if dump_stacks:
-        for rank in dump_stacks:
-            try:
-                os.kill(processes[rank].pid, signal.SIGUSR1)
-            except ProcessLookupError:
-                pass
-        time.sleep(_STACK_DUMP_WAIT)
+        _dump_stacks(processes, dump_stacks)
     for rank in ranks:
         processes[rank].terminate()
     for rank in ranks:
@@ -166,6 +169,16 @@ def _stop(processes, ranks, dump_stacks):
         if processes[rank].is_alive():
             processes[rank].kill()
             processes[rank].join(5)
+
+
+def _dump_stacks(processes, ranks):
+    """Send SIGUSR1 to the ranks, and give them the time to write their stacks to stderr."""
+    for rank in ranks:
+        try:
+            os.kill(processes[rank].pid, signal.SIGUSR1)
+        except ProcessLookupError:
+            pass
+    time.sleep(_STACK_DUMP_WAIT)
 
 
 def _guard(rank, world_size, init_method, worker, result_queue, args):
@@ -192,6 +205,12 @@ def _set_rank_environment(rank, world_size):
 
 def _run_in_pool(torch, worker, init_method, world_size, timeout, args):
     global _pool, _pool_starts
+    if _pool is not None:
+        exited = _pool.exitcodes(range(_pool.size))
+        if exited:
+            # For example, a watchdog thread of the previous test body aborted its rank.
+            warnings.warn(f"rank pool: ranks exited after the previous test (exit codes {exited}); starting a new pool")
+            close_pool(timeout=0)
     if _pool is None:
         _pool = RankPool(torch, torch.cuda.device_count())
         _pool_starts += 1
@@ -228,40 +247,53 @@ class RankPool:
             process.start()
 
     def run(self, worker, init_method, world_size, args, timeout):
-        """Run ``worker`` on ranks 0 to ``world_size - 1``. Return the failure details; an empty list means success."""
+        """Run ``worker`` on ranks 0 to ``world_size - 1``. Return the failure message lines; none means success."""
         payload = pickle.dumps((worker, init_method, args))
-        for task_queue in self._tasks[:world_size]:
-            task_queue.put((world_size, list(sys.path), payload))
-        deadline = time.monotonic() + timeout
-        errors = {}
-        done = set()
-        while len(done) < world_size:
+        for rank in range(world_size):
+            self._tasks[rank].put((world_size, list(sys.path), payload))
+        results = self._wait(world_size, time.monotonic() + timeout)
+        missing = [rank for rank in range(world_size) if rank not in results]
+        stopped = [rank for rank in missing if self._processes[rank].is_alive()]
+        failed = len(stopped) < len(missing) or any(error is not None for error in results.values())
+        reason = "after a rank failed" if failed else "at the timeout"
+        if stopped:
+            _dump_stacks(self._processes, stopped)
+        errors = [results[rank] for rank in sorted(results) if results[rank] is not None]
+        pids = [self._processes[rank].pid for rank in stopped]
+        return _failure_details(errors, stopped, pids, reason, exitcodes=self.exitcodes(range(world_size)))
+
+    def _wait(self, world_size, deadline):
+        """Collect the results until each rank has one or exited, the deadline passes, or the grace after a failure ends."""
+        results = {}
+        grace_started = False
+        while True:
+            waiting = [rank for rank in range(world_size) if rank not in results and self._processes[rank].is_alive()]
+            if not waiting:
+                break
+            exited = len(results) + len(waiting) < world_size
+            if not grace_started and (exited or any(error is not None for error in results.values())):
+                grace_started = True
+                deadline = min(deadline, time.monotonic() + _PEER_GRACE)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             try:
                 rank, error = self._results.get(timeout=min(remaining, _POLL_INTERVAL))
             except queue.Empty:
-                if any(not process.is_alive() for process in self._processes):
-                    break
                 continue
-            done.add(rank)
-            if error is not None:
-                errors[rank] = error
-                deadline = min(deadline, time.monotonic() + _PEER_GRACE)
-        details = []
-        missing = [rank for rank in range(world_size) if rank not in done]
-        alive = [rank for rank in missing if self._processes[rank].is_alive()]
-        if alive:
-            # Each rank prints the Python stacks of all its threads to stderr.
-            for rank in alive:
-                os.kill(self._processes[rank].pid, signal.SIGUSR1)
-            time.sleep(_STACK_DUMP_WAIT)
-        if missing:
-            exited = {rank: p.exitcode for rank, p in enumerate(self._processes) if not p.is_alive()}
-            details.append(f"ranks without a result: {missing}; exited ranks and exit codes: {exited}")
-        details.extend(errors[rank] for rank in sorted(errors))
-        return details
+            results[rank] = error
+        # A rank can put its result and then exit. Read the results that the loop did not get.
+        while len(results) < world_size:
+            try:
+                rank, error = self._results.get(timeout=0.1)
+            except queue.Empty:
+                break
+            results[rank] = error
+        return results
+
+    def exitcodes(self, ranks):
+        """Return the exit codes of the ranks in ``ranks`` that exited."""
+        return {rank: self._processes[rank].exitcode for rank in ranks if not self._processes[rank].is_alive()}
 
     def close(self, timeout=10):
         for process, task_queue in zip(self._processes, self._tasks):
@@ -292,11 +324,14 @@ def _serve(rank, task_queue, result_queue):
             worker, init_method, args = pickle.loads(payload)
             worker(rank, world_size, init_method, *args)
         except BaseException:
-            error = traceback.format_exc()
-        try:
-            _reset_rank_state()
-        except BaseException:
-            error = (error or "") + "state reset failed:\n" + traceback.format_exc()
+            error = f"rank {rank}:\n{traceback.format_exc()}"
+        if error is None:
+            # After a failure, the parent replaces the pool, so the rank reports at once. A reset
+            # would wait for the peers that still wait in a collective of the failed test body.
+            try:
+                _reset_rank_state()
+            except BaseException:
+                error = f"rank {rank}:\nstate reset failed:\n{traceback.format_exc()}"
         _restore_environment(saved_environment)
         os.chdir(saved_cwd)
         result_queue.put((rank, error))

@@ -66,11 +66,24 @@ def test_the_layers_load_without_aiter_when_its_import_raises_runtime_error():
     assert report == {"has_aiter_norm": False, "has_preshuffle": False}
 
 
-def test_the_layers_do_not_import_aiter_when_they_load():
+def test_the_model_executor_does_not_import_aiter_when_it_loads():
     report = _run(
         """
-        import xfuser.model_executor.layers
-        from xfuser.model_executor.layers import fp8_linear, mixed_mxfp_linear, mxfp4_linear, mxfp6_linear, norms
+        import xfuser.model_executor.layers.attention_processor
+        import xfuser.model_executor.models.runner_models.base_model
+        import xfuser.model_executor.models.transformers.transformer_flux
+        import xfuser.model_executor.models.transformers.transformer_wan
+        from xfuser.model_executor.layers import (
+            fp8_linear,
+            fused_qk_norm_rope_wan_flydsl,
+            fused_qk_rope_flydsl,
+            fused_qk_rope_zimage_flydsl,
+            mixed_mxfp_linear,
+            mxfp4_linear,
+            mxfp6_linear,
+            norms,
+            usp_legacy,
+        )
 
         print(json.dumps({"aiter_imports": AiterWithoutGpu.attempts}))
         """

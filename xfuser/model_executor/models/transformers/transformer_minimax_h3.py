@@ -28,7 +28,7 @@ from xfuser.core.attention.backends.vsa_h3.attention import build_h3_vsa_metadat
 from xfuser.core.sparge_attention.sparge import get_gilbert_perm
 from xfuser.logger import init_logger, warn_once
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
-    _HAS_FLYDSL,
+    has_flydsl,
     flydsl_fused_qk_norm_rope,
     prepare_neox_rope_tables,
 )
@@ -240,7 +240,7 @@ class xFuserMiniMaxH3AttnProcessor(MiniMaxH3AttnProcessor):
         #
         # ``rotary_emb`` is a 4-tuple (cos, sin, cos_pad, sin_fold) when the
         # transformer prepared the folded tables, else the plain 2-tuple.
-        if _HAS_FLYDSL and rotary_emb is not None and len(rotary_emb) == 4:
+        if has_flydsl() and rotary_emb is not None and len(rotary_emb) == 4:
             query, key = flydsl_fused_qk_norm_rope(
                 query,
                 key,
@@ -608,7 +608,7 @@ class xFuserMiniMaxH3Transformer3DWrapper(MiniMaxH3Transformer3DModel):
                 rotary_emb[0][local_start:local_stop],
                 rotary_emb[1][local_start:local_stop],
             )
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 # Build the folded width-D rope tables ONCE per forward and
                 # carry them alongside the originals.  The fused kernel needs
                 # them; the unfused fallback needs the originals, so both travel

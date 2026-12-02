@@ -56,13 +56,13 @@ from typing import Optional, Tuple
 import torch
 
 from xfuser.logger import init_logger
-from xfuser.model_executor.layers.flydsl_utils import get_device_wave_size
+from xfuser.model_executor.layers.flydsl_utils import GTensor, flydsl_check, get_device_wave_size, run_compiled
 from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
 logger = init_logger(__name__)
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
-# fail on a box without them (CPU-only CI, non-ROCm).  ``_HAS_FLYDSL`` gates the
+# fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
 # fast path; callers gate on it themselves to skip this wrapper entirely.
 try:
     import flydsl.compiler as flyc
@@ -72,11 +72,11 @@ try:
     from flydsl.expr.arith import FastMathFlags
     from flydsl.expr.typing import Int32, ReductionOp, T
 
-    from aiter.ops.flydsl.kernels.tensor_shim import GTensor, _run_compiled
-
-    _HAS_FLYDSL = True
+    _FLYDSL_IMPORTED = True
 except Exception:  # pragma: no cover - only exercised where flydsl is absent
-    _HAS_FLYDSL = False
+    _FLYDSL_IMPORTED = False
+
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 
 # The grid is 1-D over (token, head) pairs and HW grid X is a 32-bit field on
@@ -138,7 +138,7 @@ def _pick_tiling(d: int, wave_size: int) -> Optional[Tuple[int, int, int, int]]:
     return None
 
 
-if _HAS_FLYDSL:
+if _FLYDSL_IMPORTED:
 
     @lru_cache(maxsize=32)
     def _build_kernel(
@@ -369,7 +369,7 @@ if _HAS_FLYDSL:
         """Opaque launch boundary for torch.compile.
 
         Everything that touches a real data pointer (``_build_kernel`` ->
-        ``flyc.compile`` and the ``_run_compiled`` launches) lives inside this
+        ``flyc.compile`` and the ``run_compiled`` launches) lives inside this
         custom op so Dynamo treats it as a black box -- calling
         :func:`register_fake` for shape propagation during tracing and this body
         only at runtime with real tensors.  Without it Dynamo traces into
@@ -452,7 +452,7 @@ if _HAS_FLYDSL:
         n_blocks_total = n_pairs // ppb
         for start_blk in range(0, n_blocks_total, MAX_GRID_X):
             n = min(MAX_GRID_X, n_blocks_total - start_blk)
-            _run_compiled(
+            run_compiled(
                 launcher,
                 q,
                 k,
@@ -566,7 +566,7 @@ def flydsl_fused_qk_norm_rope(
             return to_send_layout(q.to(query.dtype), send_world), to_send_layout(k.to(query.dtype), send_world)
         return q, k
 
-    if not _HAS_FLYDSL:
+    if not has_flydsl():
         return _ref()
     # Inference-only fast path: the custom op has no autograd formula, so any
     # grad-enabled call falls back.

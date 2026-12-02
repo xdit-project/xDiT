@@ -20,7 +20,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
-    _HAS_FLYDSL,
+    has_flydsl,
     flydsl_fused_qk_norm_rope,
     prepare_neox_rope_tables,
 )
@@ -397,7 +397,7 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin):
             text = self.text_embedder(context, rope[:, height * width :])
             # This rank's shard of the joint-sequence RoPE, materialized once.
             rope = _shard_sequence(rope, None)[0].contiguous()
-            rope_tables = _neox_rope_tables(rope) if _HAS_FLYDSL else None
+            rope_tables = _neox_rope_tables(rope) if has_flydsl() else None
             contexts.append((text, rope, rope_tables))
         return tuple(contexts)
 

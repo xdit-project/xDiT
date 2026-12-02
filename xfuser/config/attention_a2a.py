@@ -15,6 +15,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("e4m3", "e4m3", "e4m3"),
         "scale_modes": ("f32_per_tensor",) * 3,
         "attention_backend": "aiter_fp8",
+        "archs": ("gfx942", "gfx950"),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -24,6 +25,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("int8", "int8", "e4m3"),
         "scale_modes": ("f32_per_tensor",) * 3,
         "attention_backend": "aiter_i8fp8",
+        "archs": ("gfx942", "gfx950"),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "none",
@@ -37,6 +39,7 @@ _PROFILE_RECIPES = {
             "f32_per_tensor",
         ),
         "attention_backend": "aiter_mxfp8",
+        "archs": ("gfx950",),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -50,6 +53,7 @@ _PROFILE_RECIPES = {
             "e8m0_per_1x32",
         ),
         "attention_backend": "aiter_f8f6",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -63,6 +67,7 @@ _PROFILE_RECIPES = {
             "f32_per_channel",
         ),
         "attention_backend": "aiter_mxfp6",
+        "archs": ("gfx950",),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -73,6 +78,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("mxfp6", "mxfp6", "mxfp6"),
         "scale_modes": ("e8m0_per_1x32",) * 3,
         "attention_backend": "aiter_f6f6",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -84,6 +90,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("mxfp4", "mxfp4", "mxfp4"),
         "scale_modes": ("e8m0_per_1x32",) * 3,
         "attention_backend": "aiter_mxfp4",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -94,6 +101,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("mxfp6", "mxfp6", "mxfp4"),
         "scale_modes": ("e8m0_per_1x32",) * 3,
         "attention_backend": "aiter_f6f4",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -229,6 +237,11 @@ class AttentionA2AConfig:
         return self._recipe()["attention_backend"]
 
     @property
+    def archs(self) -> tuple[str, ...]:
+        """GPU architectures whose AITER serves this profile."""
+        return self._recipe()["archs"]
+
+    @property
     def v_pack(self) -> str:
         if not self.enabled:
             return "default"
@@ -263,3 +276,8 @@ class AttentionA2AConfig:
 
 def attention_a2a_profile_help() -> str:
     return ", ".join(ATTENTION_A2A_PROFILES)
+
+
+def attention_a2a_profiles_for_arch(arch: str) -> tuple[str, ...]:
+    """The concrete profiles whose transport AITER serves on ``arch``."""
+    return tuple(profile for profile, recipe in _PROFILE_RECIPES.items() if arch in recipe["archs"])

@@ -53,6 +53,74 @@ def test_sol_backends_are_head_balanced_and_never_a_ring_rank():
 
 
 @pytest.mark.parametrize(
+    "arch, served",
+    [
+        ("gfx942:sramecc+:xnack-", {"bf16", "bf16fp8", "i8fp8", "fp8"}),
+        ("gfx950:sramecc+:xnack-", None),
+    ],
+    ids=["gfx942", "gfx950"],
+)
+def test_each_sol_recipe_passes_the_arch_gates_where_aiter_ships_its_row(arch, served):
+    """aiter ships gfx950 a mode-2 row for every recipe and gfx942 one for the BF16 and FP8 recipes,
+    which has no MX formats. Both gates a Sol backend consults, its arch requirement and sol.py's
+    device check, must follow that; served=None means every recipe."""
+    from unittest import mock
+
+    from xfuser.core.attention import requirements
+    from xfuser.core.attention.requirements import ARCH, All
+    from xfuser.core.attention.sparsity import sol
+
+    class _Props:
+        gcnArchName = arch
+
+    def arch_gate(spec):
+        parts = spec.requires._flat() if isinstance(spec.requires, All) else (spec.requires,)
+        (gate,) = [part for part in parts if isinstance(part, ARCH)]
+        return gate
+
+    served = set(sol.SOL_ATTN_RECIPES) if served is None else served
+    requirements._arch_of.cache_clear()
+    try:
+        with (
+            mock.patch.object(torch.cuda, "is_available", return_value=True),
+            mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
+            mock.patch.object(torch.cuda, "current_device", return_value=0),
+        ):
+            assert sol._device_arch() == arch.split(":")[0]
+            for spec in _sol_specs():
+                unmet = arch_gate(spec).unmet()
+                assert (unmet is None) == (spec.impl.bound["recipe"] in served), f"{spec.type.name}: {unmet}"
+    finally:
+        requirements._arch_of.cache_clear()
+
+
+@pytest.mark.parametrize("arch, refused", [("gfx942:sramecc+:xnack-", True), ("gfx950:sramecc+:xnack-", False)])
+def test_the_tilt_is_refused_at_setup_on_gfx942(arch, refused):
+    """aiter's tilt takes float8_e4m3fn K, which gfx942 does not use, so a tilt request there must
+    fail in check_sol_tilt rather than inside the compiled region. Rank 0 stays allowed everywhere."""
+    from unittest import mock
+
+    from xfuser.core.attention.sparsity import sol
+
+    class _Props:
+        gcnArchName = arch
+
+    with (
+        mock.patch.object(torch.cuda, "is_available", return_value=True),
+        mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
+        mock.patch.object(torch.cuda, "current_device", return_value=0),
+        mock.patch.object(sol, "_tilt_factors", object()),
+        mock.patch.object(sol, "_jensen_cap", object()),
+    ):
+        sol.check_sol_tilt("fp8", 0)
+        if refused:
+            with pytest.raises(sol.SolAttnUnsupported, match="gfx950 only"):
+                sol.check_sol_tilt("fp8", 2)
+        else:
+            sol.check_sol_tilt("fp8", 2)
+
+
+@pytest.mark.parametrize(
     "call, dtype",
     [
         (AttnCall(is_causal=True), torch.bfloat16),

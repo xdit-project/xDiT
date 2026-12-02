@@ -96,6 +96,7 @@ except ImportError:
 
 from xfuser.logger import init_logger
 from xfuser.model_executor.layers.flydsl_utils import get_device_wave_size
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
 logger = init_logger(__name__)
 
@@ -1031,8 +1032,7 @@ def flydsl_fused_qk_norm_rope(
         else:
             q, k = _reference(query, key, norm_q, norm_k, rotary_emb)
         if send_world > 1:
-            _, s, h, d = query.shape
-            return tuple(x.reshape(s, send_world, h // send_world, d).transpose(0, 1).contiguous() for x in (q, k))
+            return tuple(to_send_layout(x.reshape(query.shape), send_world) for x in (q, k))
         if key_out is None:
             return q, k
         key_out.copy_(k)

@@ -15,17 +15,20 @@ class _Buffer:
 
 
 class _Call:
+    """Logs each send and wait, with "last" behind those the exchange marks as the call's last."""
+
     def __init__(self, log):
         self.log = log
 
-    def send(self, route, src, stream):
-        self.log.append(("send", route))
+    def send(self, route, src, stream, last=False):
+        self.log.append(("send", route) + (("last",) if last else ()))
 
-    def wait(self, channel, stream):
-        self.log.append(("wait", channel))
+    def wait(self, channel, stream, last=False):
+        self.log.append(("wait", channel) + (("last",) if last else ()))
 
-    def end(self):
+    def end(self, stream):
         self.log.append(("end",))
+        return False
 
 
 class _Transport:
@@ -44,6 +47,9 @@ class _Transport:
             self.buffers[name] = _Buffer(name, nbytes)
         return self.buffers[name]
 
+    def has_buffer(self, name, nbytes):
+        return name in self.buffers and self.buffers[name].nbytes >= nbytes
+
     def route(self, key, build, signal):
         return [[(src, dst.name, offset, n) for src, dst, offset, n in peer] for peer in build()], signal
 
@@ -61,7 +67,11 @@ def fake(monkeypatch):
             "dist",
             SimpleNamespace(get_world_size=lambda g: 2, get_process_group_ranks=lambda g: [0, 1]),
         )
-        monkeypatch.setattr(ulysses, "transport", SimpleNamespace(group_for=lambda g: transport, PeerGroup=_Transport))
+        monkeypatch.setattr(
+            ulysses,
+            "transport",
+            SimpleNamespace(group_for=lambda g, kernel_issue=None: transport, PeerGroup=_Transport),
+        )
         monkeypatch.setattr(torch.cuda, "current_stream", lambda *args, **kwargs: None)
         monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
         monkeypatch.setattr(ulysses, "_states", {})
@@ -91,8 +101,8 @@ def test_joint_text_split_send(fake):
         ("send", ([[(0, "ulysses_inbox", 80, 8)]], 0)),
         ("wait", 0),
         # Rank 0's 3 output rows, 2 heads, go to the second block of its out inbox.
-        ("send", ([[(0, "ulysses_outbox", 24, 24)]], ulysses.MAX_HEAD_GROUPS)),
-        ("wait", ulysses.MAX_HEAD_GROUPS),
+        ("send", ([[(0, "ulysses_outbox", 24, 24)]], ulysses.MAX_HEAD_GROUPS), "last"),
+        ("wait", ulysses.MAX_HEAD_GROUPS, "last"),
         ("end",),
     ]
 
@@ -115,6 +125,9 @@ def test_grouped_query_head_groups(fake):
     assert sends[3] == ([[(16, "ulysses_outbox", 32, 16)]], ulysses.MAX_HEAD_GROUPS + 1)
     waits = [entry[1] for entry in transport.log if entry[0] == "wait"]
     assert waits == [0, 1, ulysses.MAX_HEAD_GROUPS, ulysses.MAX_HEAD_GROUPS + 1]
+    # Only the last group's output send and the wait for it are the call's last.
+    for kind in ("send", "wait"):
+        assert [entry[2:] for entry in transport.log if entry[0] == kind] == [()] * 3 + [("last",)]
 
 
 def test_a_send_out_of_order_leaves_the_call_open(fake):

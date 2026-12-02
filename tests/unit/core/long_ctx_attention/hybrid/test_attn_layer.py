@@ -23,7 +23,8 @@ class AttnType(enum.Enum):
 def host(monkeypatch):
     """A host without flash-attn or an NPU; tests switch on what they need."""
     monkeypatch.setattr(attn_layer, "AttnType", AttnType)
-    env_info = {**attn_layer.env_info, "has_flash_attn": False, "has_flash_attn_3": False}
+    # Do not copy the real package info: reading it runs the device checks.
+    env_info = {"has_flash_attn": False, "has_flash_attn_3": False}
     monkeypatch.setattr(attn_layer, "env_info", env_info)
     monkeypatch.setattr(attn_layer.envs, "_is_npu", lambda: False)
     return env_info

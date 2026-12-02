@@ -735,7 +735,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         super()._customize_settings(config)
         # Measured on the base checkpoint only; the hybrid schedule refuses a set --attention_backend.
         if type(self) is xFuserMiniMaxH3Model and not config.use_hybrid_attn_schedule:
-            prefer_mha_v4(self.settings, "auto")
+            prefer_mha_v4(self.settings, "auto", gfx942=True)
 
     def _get_runtime_state_pipeline(self):
         if self._transformer_component_name == "transformer":
@@ -983,7 +983,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         original_forward = transformer.forward
         compiled_forward = torch.compile(
             original_forward,
-            mode=self._transformer_compile_mode(mode, use_hybrid),
+            **usp_sdma.compile_kwargs(self._transformer_compile_mode(mode, use_hybrid), transformer),
             fullgraph=not use_hybrid,
         )
 

@@ -21,8 +21,16 @@ overlaps the projection of the next.
 
 The transport queues its copies from the host, so a CUDA graph would not replay them. The
 runner compiles the transformer without CUDA graphs (`compile_mode`); its other components
-keep theirs. The ops are also tagged cudagraph_unsafe, so a model compiled with graphs
-some other way runs them between graph partitions.
+keep theirs. Where --ulysses_sdma_overlap_qkv projects Q/K/V one head group at a time it also
+compiles the transformer in Inductor's deterministic mode without persistent reductions
+(`compile_kwargs`), so results repeat from run to run and do not depend on the resolution
+compiled first. The ops are also tagged cudagraph_unsafe, so a model compiled with
+graphs some other way runs them between graph partitions.
+
+With --ulysses_sdma_kernel_issue a kernel on the compute stream issues the copies instead
+(sdma/transport.py). A CUDA graph then captures a call like any other kernels and replays it,
+so the transformer keeps its graphs, and the call goes through a second registration of the
+ops without the tag.
 
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, FP8 communication, the PipeFusion
@@ -49,6 +57,7 @@ from xfuser.core.distributed import (
 from xfuser.core.distributed.sdma import ulysses
 from xfuser.core.utils.runner_utils import log
 from xfuser.model_executor.layers.plain_linear import plain_linear
+from xfuser.model_executor.layers.transposed_linear import TransposedLinear
 from xfuser.logger import init_logger, warn_once
 
 logger = init_logger(__name__)
@@ -86,16 +95,46 @@ def overlap_qkv() -> bool:
     return selected() and _config().overlap_qkv
 
 
+def kernel_issued() -> bool:
+    """Whether a kernel on the compute stream issues the SDMA copies (--ulysses_sdma_kernel_issue),
+    so that a CUDA graph replays them, rather than the host."""
+    return uses_sdma() and _config().kernel_issue
+
+
 def compile_mode(mode: str) -> str:
     """The torch.compile mode for a component whose Ulysses attention takes this path: without
     CUDA graphs when the transport issues its copies from the host. With graphs, Inductor runs
     the ops between graph partitions, which costs a step more than the graphs save."""
-    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or not ulysses.host_issued():
+    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or kernel_issued():
         return mode
     if get_ulysses_parallel_world_size() <= 1:
         return mode
     warn_once(logger, f"--ulysses_a2a sdma: compiling the transformer with mode {_WITHOUT_CUDAGRAPHS[mode]!r}.")
     return _WITHOUT_CUDAGRAPHS[mode]
+
+
+def compile_kwargs(mode: str, module: torch.nn.Module) -> Dict[str, object]:
+    """torch.compile's `mode` and `options` (it takes one or the other) for `module`, a component
+    whose Ulysses attention takes this path: `compile_mode`, and where `prepare` set attention
+    modules up to project Q/K/V per head group, that mode's options plus Inductor's deterministic
+    mode, without persistent reductions. The per-group Q/K norm is a reduction whose block size,
+    and so summation order, Inductor otherwise picks by timing, anew in every run. It also makes
+    that kernel persistent or looped (another summation order) by the sequence length it compiles
+    first, and its cache serves that graph to every length: always looped, a resolution has one
+    image whichever was compiled first, and the kernel is no slower. A component that projects
+    all heads at once under the option (Q/K sent first, CPU offload) has no such kernel and
+    compiles as without it.
+    Set per compilation: Dynamo rewrites the global flag. Older torch compiles as before. So does
+    the layout over the default all-to-all with CUDA graphs; kernel-issued sends keep the graphs
+    in the options (`triton.cudagraphs`)."""
+    mode = compile_mode(mode)
+    grouped = any(getattr(m, "_xfuser_sdma_qkv_layout", None) is not None for m in module.modules())
+    if not grouped or (mode in _WITHOUT_CUDAGRAPHS and not kernel_issued()):
+        return {"mode": mode, "options": None}
+    if not hasattr(torch._inductor.config, "deterministic"):
+        return {"mode": mode, "options": None}
+    options = {**torch._inductor.list_mode_options(mode), "deterministic": True}
+    return {"mode": None, "options": {**options, "triton.persistent_reductions": False}}
 
 
 def call_reason(
@@ -232,7 +271,7 @@ def begin(query, rows, heads, reserved, group: dist.ProcessGroup):
     world = dist.get_world_size(group)
     config = _config()
     spec = ulysses.encode(world, query.shape[0], query.shape[3], rows, heads, reserved, config.head_groups)
-    token = torch.ops.xfuser.sdma_ulysses_begin(query, spec, group.group_name, config.mode)
+    token = _call_ops()[0](query, spec, group.group_name, config.mode)
     return token, spec, ulysses.head_split(heads, config.head_groups)
 
 
@@ -253,7 +292,7 @@ def finish(
 ):
     """Attend and exchange back; returns USP's [b, H, s, d] (a transposed view of [b, s, H, d])."""
     kwargs = attention_kwargs or {}
-    out = torch.ops.xfuser.sdma_ulysses_finish(
+    out = _call_ops()[2](
         token,
         packed,
         joint_key,
@@ -299,13 +338,14 @@ def attention(
     rows = [x.shape[2] for x in tensors]
     heads = [x.shape[1] // world for x in tensors]
     token, spec, sizes = begin(query, rows, heads, reserved, group)
+    send = _call_ops()[1]
     offsets = [0] * len(tensors)
     packed = []
     for g, group_sizes in enumerate(sizes):
         pieces = [ulysses.pieces_from_heads(x, world, offsets[t], group_sizes[t]) for t, x in enumerate(tensors)]
         offsets = [o + h for o, h in zip(offsets, group_sizes)]
         packed.append(ulysses.pack_group(pieces))
-        token = torch.ops.xfuser.sdma_ulysses_send(token, packed[-1], g, [], group.group_name)
+        token = send(token, packed[-1], g, [], group.group_name)
     return finish(
         token,
         packed,
@@ -358,16 +398,44 @@ def _group(name: str) -> dist.ProcessGroup:
 # Host-issued copies: Inductor runs these ops between CUDA graph partitions instead of capturing
 # them (where the tag exists; else a capture falls back to the default all-to-all in begin).
 _HOST_ISSUED = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_unsafe") else ()
+# A call's ops are registered twice: under their name with that tag, and under this suffix
+# without it, for copies that a kernel issues and a CUDA graph therefore replays.
+_KERNEL_ISSUED = "_kernel_issued"
 
 
-@torch.library.custom_op("xfuser::sdma_ulysses_begin", mutates_args=(), tags=_HOST_ISSUED)
+def _call_op(name: str, fake, mutates_args=()):
+    """Decorator registering a function as the call's op `name`, both ways (see _KERNEL_ISSUED)."""
+
+    def register(fn):
+        for suffix, tags in (("", _HOST_ISSUED), (_KERNEL_ISSUED, ())):
+            op = torch.library.custom_op(f"xfuser::{name}{suffix}", mutates_args=mutates_args, tags=tags)(fn)
+            op.register_fake(fake)
+        return fn
+
+    return register
+
+
+def _call_ops():
+    """A call's begin, send and finish ops for the way its copies are issued."""
+    ops = torch.ops.xfuser
+    if kernel_issued():
+        return (
+            ops.sdma_ulysses_begin_kernel_issued,
+            ops.sdma_ulysses_send_kernel_issued,
+            ops.sdma_ulysses_finish_kernel_issued,
+        )
+    return ops.sdma_ulysses_begin, ops.sdma_ulysses_send, ops.sdma_ulysses_finish
+
+
+@_call_op("sdma_ulysses_begin", lambda ref, spec, group_name, mode: ref.new_empty(0))
 def _sdma_ulysses_begin(ref: torch.Tensor, spec: List[int], group_name: str, mode: str) -> torch.Tensor:
-    ulysses.begin(_group(group_name), ulysses.Exchange.decode(spec, ref.dtype), rccl=mode == "packed")
-    return ref.new_empty(0)
-
-
-@_sdma_ulysses_begin.register_fake
-def _(ref, spec, group_name, mode):
+    # The config, not the registration, says who issues: only the tag differs between the two.
+    ulysses.begin(
+        _group(group_name),
+        ulysses.Exchange.decode(spec, ref.dtype),
+        rccl=mode == "packed",
+        kernel_issue=kernel_issued(),
+    )
     return ref.new_empty(0)
 
 
@@ -375,17 +443,14 @@ def _(ref, spec, group_name, mode):
 # the engines read it until finish has waited for the peers' outputs, and only an op that
 # uses it keeps torch.compile from recomputing it into a second buffer or reusing its memory
 # (for the next group's pack, say) once send has returned.
-@torch.library.custom_op("xfuser::sdma_ulysses_send", mutates_args=("packed",), tags=_HOST_ISSUED)
+@_call_op(
+    "sdma_ulysses_send", lambda token, packed, group, tensors, group_name: token.new_empty(0), mutates_args=("packed",)
+)
 def _sdma_ulysses_send(
     token: torch.Tensor, packed: torch.Tensor, group: int, tensors: List[int], group_name: str
 ) -> torch.Tensor:
     # `tensors` empty: the rest of the group's tensors (ulysses.send).
     ulysses.send(_group(group_name), group, packed, tensors or None)
-    return token.new_empty(0)
-
-
-@_sdma_ulysses_send.register_fake
-def _(token, packed, group, tensors, group_name):
     return token.new_empty(0)
 
 
@@ -404,7 +469,30 @@ def _(token, x, weight, bias):
     return x.new_empty(*x.shape[:-1], weight.shape[0])
 
 
-@torch.library.custom_op("xfuser::sdma_ulysses_finish", mutates_args=(), tags=_HOST_ISSUED)
+def _finish_fake(
+    token,
+    packed,
+    joint_key,
+    joint_value,
+    spec,
+    extra_names,
+    indices_k,
+    cu_seqlens_k,
+    backend,
+    dropout_p,
+    is_causal,
+    valid_kv_len,
+    max_seqlen_k,
+    kv_head_repeat,
+    concurrent,
+    group_name,
+):
+    world, batch, head_dim = spec[0], spec[1], spec[2]
+    rows, heads = spec[5], spec[6]
+    return token.new_empty(batch, rows, world * heads, head_dim)
+
+
+@_call_op("sdma_ulysses_finish", _finish_fake)
 def _sdma_ulysses_finish(
     token: torch.Tensor,
     packed: List[torch.Tensor],
@@ -443,30 +531,6 @@ def _sdma_ulysses_finish(
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
     return ulysses.finish(_group(group_name), attend, local, concurrent)
-
-
-@_sdma_ulysses_finish.register_fake
-def _(
-    token,
-    packed,
-    joint_key,
-    joint_value,
-    spec,
-    extra_names,
-    indices_k,
-    cu_seqlens_k,
-    backend,
-    dropout_p,
-    is_causal,
-    valid_kv_len,
-    max_seqlen_k,
-    kv_head_repeat,
-    concurrent,
-    group_name,
-):
-    world, batch, head_dim = spec[0], spec[1], spec[2]
-    rows, heads = spec[5], spec[6]
-    return token.new_empty(batch, rows, world * heads, head_dim)
 
 
 # --- SDMA attention processors -----------------------------------------------------------------
@@ -548,20 +612,34 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
 _GROUPED = "_xfuser_sdma_qkv"
 
 
+def _linear_weight(module):
+    """(weight as [out, in], whether it is stored transposed), or None unless `module` is a plain
+    nn.Linear or one whose weight `transpose_plain_linears` stored transposed."""
+    if plain_linear(module):
+        return module.weight, False
+    if type(module) is TransposedLinear:
+        return module.weight.t(), True
+    return None
+
+
 def _qkv_parts(attn):
-    """(weight, bias) of Q, K and V, or None unless they are plain nn.Linear layers of one shape."""
+    """((weight, bias) of Q, K and V, whether their weights are stored transposed), or None unless
+    they are plain (or transposed) nn.Linear layers of one shape and layout."""
     if getattr(attn, "fused_projections", False) and hasattr(attn, "to_qkv"):
-        if not plain_linear(attn.to_qkv):
+        found = _linear_weight(attn.to_qkv)
+        if found is None:
             return None
-        weight, bias = attn.to_qkv.weight, attn.to_qkv.bias
+        (weight, transposed), bias = found, attn.to_qkv.bias
         n = weight.shape[0] // 3
-        return [(weight[i * n : (i + 1) * n], None if bias is None else bias[i * n : (i + 1) * n]) for i in range(3)]
+        parts = [(weight[i * n : (i + 1) * n], None if bias is None else bias[i * n : (i + 1) * n]) for i in range(3)]
+        return parts, transposed
     linears = [getattr(attn, name, None) for name in ("to_q", "to_k", "to_v")]
-    if not all(m is not None and plain_linear(m) for m in linears):
+    found = [None if m is None else _linear_weight(m) for m in linears]
+    if any(f is None for f in found) or len({f[1] for f in found}) != 1:
         return None
-    if len({m.weight.shape for m in linears}) != 1:
+    if len({w.shape for w, _ in found}) != 1:
         return None
-    return [(m.weight, m.bias) for m in linears]
+    return [(w, m.bias) for (w, _), m in zip(found, linears)], found[0][1]
 
 
 # --- Q/K sent before V is projected ------------------------------------------------------------
@@ -605,13 +683,14 @@ def qk_first_attention(
         return None
     per_rank = heads // world
     spec = ulysses.encode(world, ref.shape[0], head_dim, [ref.shape[1]] * 3, [per_rank] * 3, [(0, 0)] * 3, 1)
+    begin_op, send, _ = _call_ops()
     packed_qk = project_qk()
     # Opened on the packed Q/K: under torch.compile the call is armed once Q/K exist.
-    token = torch.ops.xfuser.sdma_ulysses_begin(packed_qk, spec, group.group_name, _config().mode)
-    token = torch.ops.xfuser.sdma_ulysses_send(token, packed_qk, 0, [0, 1], group.group_name)
+    token = begin_op(packed_qk, spec, group.group_name, _config().mode)
+    token = send(token, packed_qk, 0, [0, 1], group.group_name)
     value = project_v(token)
     packed_v = ulysses.pack_group([ulysses.pieces_from_heads(value, world, 0, per_rank)])
-    token = torch.ops.xfuser.sdma_ulysses_send(token, packed_v, 0, [2], group.group_name)
+    token = send(token, packed_v, 0, [2], group.group_name)
     return finish(
         token,
         [packed_qk, packed_v],
@@ -631,10 +710,11 @@ def qk_first_attention(
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
     """Copy the attention module's Q/K/V weight rows per head group, for `world` Ulysses ranks
     and the configured head groups; False if its projections cannot be split."""
-    parts = _qkv_parts(attn)
+    found = _qkv_parts(attn)
     heads = getattr(attn, "heads", None)
-    if parts is None or not heads or heads % world:
+    if found is None or not heads or heads % world:
         return False
+    parts, transposed = found
     head_dim = parts[0][0].shape[0] // heads
     per_rank = heads // world
     sizes = ulysses.head_split((per_rank,), _config().head_groups)
@@ -652,10 +732,13 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
             )
             weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
             bias = None if parts[0][1] is None else torch.cat([b.index_select(0, rows) for _, b in parts])
+            if transposed:
+                weight = weight.t().contiguous()
             attn.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
             attn.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
             offset += h
     attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
+    attn._xfuser_sdma_qkv_transposed = transposed
     return True
 
 
@@ -699,9 +782,12 @@ def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_
         [(0, 0)] * 3,
         group,
     )
+    send = _call_ops()[1]
     packed = []
     for g in range(len(sizes)):
         weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
+        if getattr(attn, "_xfuser_sdma_qkv_transposed", False):
+            weight = weight.t()
         if g == 0:
             qkv = torch.nn.functional.linear(hidden_states, weight, bias)
         else:
@@ -709,7 +795,7 @@ def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_
         q, k, v = (x.unflatten(-1, (-1, head_dim)) for x in qkv.chunk(3, dim=-1))
         q, k, v = norm_rope(q, k, v)
         packed.append(ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)]))
-        token = torch.ops.xfuser.sdma_ulysses_send(token, packed[-1], g, [], group.group_name)
+        token = send(token, packed[-1], g, [], group.group_name)
     return finish(
         token,
         packed,

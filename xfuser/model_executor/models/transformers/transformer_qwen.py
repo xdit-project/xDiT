@@ -14,7 +14,8 @@ from diffusers.utils import (
     scale_lora_layers,
     unscale_lora_layers,
 )
-from xfuser.model_executor.layers.usp import USP, masked_attention_backend
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
+from xfuser.model_executor.layers.usp import USP, USP_bshd, masked_attention_backend, plain_ulysses_exchange
 from xfuser.model_executor.layers.sharded_modulation import shard_modulation
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.core.distributed import (
@@ -23,6 +24,7 @@ from xfuser.core.distributed import (
     is_pipeline_last_stage,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
+    get_ulysses_parallel_world_size,
     runtime_state_is_initialized,
 )
 from xfuser.model_executor.models.transformers.transformers_utils import (
@@ -50,7 +52,7 @@ from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     _HAS_FLYDSL,
 )
 
-HAS_LONG_CTX_ATTN = PACKAGES_CHECKER.get_packages_info()["has_long_ctx_attn"]
+env_info = PACKAGES_CHECKER.get_packages_info()
 
 
 def _qwen_cos_sin(freqs: torch.Tensor):
@@ -125,7 +127,28 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs if attention_kwargs is not None else {}
-        self.use_long_ctx_attn_kvcache = HAS_LONG_CTX_ATTN and _SP and get_sequence_parallel_world_size() > 1
+        self.use_long_ctx_attn_kvcache = (
+            env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
+        )
+
+    def _joint_attention(self, attn, query, key, value) -> torch.Tensor:
+        """Ulysses attention of the joint ``[B, S/P, H, D]`` Q/K/V; returns ``[B, S/P, H, D]``."""
+        # Per-row key packing indexes a [B, S] key layout, which folding the batch into the heads would break.
+        if self.attention_kwargs.get("indices_k") is None and plain_ulysses_exchange(attn):
+            world = get_ulysses_parallel_world_size()
+            send = (to_send_layout(x, world) for x in (query, key, value))
+            out = USP_bshd(*send, self.attention_kwargs, batch=query.shape[0], heads=attn.heads)
+            return out.unflatten(-1, (attn.heads, -1))
+        out = USP(
+            query.transpose(1, 2),
+            key.transpose(1, 2),
+            value.transpose(1, 2),
+            dropout_p=0.0,
+            is_causal=False,
+            attn_layer=attn,
+            attention_kwargs=self.attention_kwargs,
+        )
+        return out.transpose(1, 2)
 
     def __call__(
         self,
@@ -271,15 +294,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
             joint_query = torch.cat([img_q_real, txt_q_real, img_q_pad, txt_q_pad], dim=1)
             joint_key = torch.cat([img_k_real, txt_k_real, img_k_pad, txt_k_pad], dim=1)
             joint_value = torch.cat([img_v_real, txt_v_real, img_v_pad, txt_v_pad], dim=1)
-            joint_hidden_states = USP(
-                joint_query.transpose(1, 2),
-                joint_key.transpose(1, 2),
-                joint_value.transpose(1, 2),
-                dropout_p=0.0,
-                is_causal=False,
-                attn_layer=attn,
-                attention_kwargs=self.attention_kwargs,
-            ).transpose(1, 2)
+            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value)
             joint_dtype = joint_query.dtype
             reordered_padding = True
         else:
@@ -291,15 +306,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
             joint_key = torch.cat([txt_key, img_key], dim=1)
             joint_value = torch.cat([txt_value, img_value], dim=1)
 
-            joint_hidden_states = USP(
-                joint_query.transpose(1, 2),
-                joint_key.transpose(1, 2),
-                joint_value.transpose(1, 2),
-                dropout_p=0.0,
-                is_causal=False,
-                attn_layer=attn,
-                attention_kwargs=self.attention_kwargs,
-            ).transpose(1, 2)
+            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value)
             joint_dtype = joint_query.dtype
 
         # Reshape back

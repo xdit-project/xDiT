@@ -63,7 +63,7 @@ from xfuser.core.distributed import (
     init_distributed_environment,
 )
 from xfuser.core.attention import registry as attention_registry
-from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950
+from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950, GFX950_OR_GFX942
 from xfuser.core.attention.requirements import PARAM, device_arch
 from xfuser.core.attention.spec import AttentionBackendType, Sparsity
 from xfuser.core.distributed.fp8_comms import setup_fp8_comms, validate_fp8_comms_config
@@ -331,11 +331,14 @@ class ModelSettings:
 _MHA_V4_KV_SPLITS = PARAM("aiter.ops.mha_v4:mha_v4", "kv_splits")
 
 
-def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int]) -> None:
-    """Default to AITER MHA v4 BF16 with split KV where the installed AITER can run it."""
-    # AITER refuses kv_splits > 1 where it does not export the MHA v4 LSE, which is everywhere but gfx950.
+def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int], *, gfx942: bool = False) -> None:
+    """Default to AITER MHA v4 BF16 with split KV where the installed AITER can run it.
+
+    gfx942 is opt-in per model: there the default replaces AITER v3, which is as fast for some models.
+    """
+    # AITER refuses kv_splits > 1 where it does not export the MHA v4 LSE, which is everywhere but gfx950 and gfx942.
     if (
-        GFX950.satisfied()
+        (GFX950_OR_GFX942 if gfx942 else GFX950).satisfied()
         and attention_registry.available(AttentionBackendType.AITER_BF16) is None
         and _MHA_V4_KV_SPLITS.satisfied()
     ):
@@ -794,7 +797,14 @@ class xFuserModel(abc.ABC):
         default = self.settings.default_attention_backend
         if default is None or config.attention_backend is not None:
             return
-        _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        backend = _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        if (config.ring_degree or 1) > 1:
+            no_ring = attention_registry.get(backend).ring.unmet()
+            if no_ring is not None:
+                log(
+                    f"{self.settings.model_name} default {default} cannot run ring attention here ({no_ring}); keeping the global default"
+                )
+                return
         config.attention_backend = default
         log(f"--attention_backend not set, using {self.settings.model_name} default: {default}")
         splits = self.settings.default_mha_v4_kv_splits
@@ -1074,11 +1084,17 @@ class xFuserModel(abc.ABC):
         The next replay overwrites the pool, and sequential true CFG reads one call's output after the next call.
         """
         compiled = torch.compile(module, **kwargs)
-        if kwargs["mode"] in self.CUDAGRAPH_COMPILE_MODES:
+        if self._compiles_with_cudagraphs(kwargs):
             compiled.register_forward_hook(
                 lambda _module, _args, output: tree_map_only(torch.Tensor, torch.clone, output)
             )
         return compiled
+
+    def _compiles_with_cudagraphs(self, kwargs: dict) -> bool:
+        """Whether torch.compile `kwargs` record CUDA graphs: by mode, or by the options given in its place."""
+        if kwargs.get("mode") in self.CUDAGRAPH_COMPILE_MODES:
+            return True
+        return bool((kwargs.get("options") or {}).get("triton.cudagraphs"))
 
     def _get_compiled_pipe_components(self) -> List[str]:
         return ["transformer"]
@@ -1158,7 +1174,9 @@ class xFuserModel(abc.ABC):
             return
         fused: dict[str, int] = {}
         for name in self._get_compiled_pipe_components():
-            for kind, count in getattr(self.pipe, name).fuse_projections_for_inference().items():
+            # A compiled component with nothing to fuse (a text encoder) has no such method.
+            fuse = getattr(getattr(self.pipe, name), "fuse_projections_for_inference", None)
+            for kind, count in (fuse() if fuse is not None else {}).items():
                 fused[kind] = fused.get(kind, 0) + count
         if any(fused.values()):
             # Hand the separate projections' own copies back to the device.
@@ -1325,7 +1343,7 @@ class xFuserModel(abc.ABC):
         for name, module in components.items():
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
-                kwargs = {**compile_kwargs, "mode": usp_sdma.compile_mode(compile_kwargs["mode"])}
+                kwargs = {**compile_kwargs, **usp_sdma.compile_kwargs(compile_kwargs["mode"], module)}
             blockwise = name in stages or name in sharded or name in cache_targets or self._prefer_blockwise_compile()
             if not blockwise:
                 setattr(self.pipe, name, self._compile_whole(module, kwargs))
@@ -1349,7 +1367,7 @@ class xFuserModel(abc.ABC):
                     )
                 setattr(self.pipe, name, self._compile_whole(module, kwargs))
                 continue
-            if kwargs["mode"] in self.CUDAGRAPH_COMPILE_MODES:
+            if self._compiles_with_cudagraphs(kwargs):
                 self._mark_cudagraph_steps(module)
 
         if capture is not None and capture.calls:
@@ -1572,6 +1590,7 @@ class xFuserModel(abc.ABC):
             wait=self.config.profile_wait,
             warmup=self.config.profile_warmup,
             active=self.config.profile_active,
+            repeat=1,
         )
         num_repetitions = self.config.profile_wait + self.config.profile_warmup + self.config.profile_active
         with_stack = self.config.profile_with_stack

@@ -129,7 +129,7 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
             patch.object(torch.cuda, "Event", Mock()),
             patch.object(torch.cuda, "synchronize", lambda: None),
             # Only the optional yunchang package is missing; no attention runs here.
-            patch.object(config_module, "HAS_LONG_CTX_ATTN", True),
+            patch.object(config_module, "env_info", {"has_long_ctx_attn": True}),
             torch.no_grad(),
         ):
             parallel_state.init_distributed_environment(

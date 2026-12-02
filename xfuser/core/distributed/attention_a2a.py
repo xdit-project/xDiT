@@ -28,7 +28,7 @@ try:
 except (AttributeError, ImportError):
     has_side_effect = None
 
-from xfuser.config.attention_a2a import AttentionA2AConfig
+from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch
 from xfuser.config.attention_a2a_codecs import (
     E4M3_EXTERNAL_SCALE,
     MXFP4,
@@ -351,8 +351,21 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
             raise RuntimeError("installed AITER lacks Attention A2A direct valid K/V output")
         if "group" not in constructor_parameters:
             raise RuntimeError("installed AITER lacks mandatory Attention A2A group validation")
+        arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
+        served = attention_a2a_profiles_for_arch(arch)
+        if not served:
+            raise RuntimeError(f"Attention A2A requires gfx942 or gfx950, found {arch}")
+        if not config.is_auto and config.profile not in served:
+            raise RuntimeError(
+                f"Attention A2A profile {config.profile} requires {' or '.join(config.archs)}; "
+                f"{arch} serves {', '.join(served)}"
+            )
+        if config.output_enabled and arch != "gfx950":
+            raise RuntimeError("the Attention A2A output hop requires gfx950")
+        # Auto can select any profile the architecture serves.
+        profiles = served if config.is_auto else (config.profile,)
+        required_codecs = {codec for profile in profiles for codec in AttentionA2AConfig(profile=profile).codecs}
         source = inspect.getsource(AttentionA2AIntraNodeOp.__init__)
-        required_codecs = {"e4m3_pc", "mxfp6_p"} if config.is_auto else set(config.codecs)
         missing = sorted(codec for codec in required_codecs & {"e4m3_pc", "mxfp6_p"} if repr(codec) not in source)
         if missing:
             raise RuntimeError("installed AITER lacks Attention A2A codec(s) " + ", ".join(missing))
@@ -366,13 +379,6 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
         missing_mori = [name for name in required_mori if not hasattr(ms, name)]
         if missing_mori:
             raise RuntimeError("installed MORI lacks " + ", ".join(missing_mori))
-        arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
-        if arch not in {"gfx942", "gfx950"}:
-            raise RuntimeError(f"Attention A2A requires gfx942 or gfx950, found {arch}")
-        if (config.is_auto or any(codec.startswith("mxfp") for codec in config.codecs)) and arch != "gfx950":
-            raise RuntimeError("MX Attention A2A profiles require gfx950")
-        if config.output_enabled and arch != "gfx950":
-            raise RuntimeError("the Attention A2A output hop requires gfx950")
         if dist.is_initialized():
             hosts = [None] * dist.get_world_size()
             dist.all_gather_object(hosts, socket.gethostname())

@@ -1,6 +1,7 @@
 import os
 import torch
 import diffusers
+from collections.abc import MutableMapping
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
 from packaging import version
 
@@ -196,6 +197,49 @@ except (AttributeError, ModuleNotFoundError):
     pass
 
 
+class _LazyPackagesInfo(MutableMapping):
+    """Map each package key to the result of its check.
+
+    A check runs when a caller first reads its key, and the mapping keeps the
+    result. Thus importing a module that holds this mapping does not run the
+    checks. Some checks query the device, which initializes the GPU runtime,
+    and they must run after the process selects its device.
+    """
+
+    def __init__(self, checks: Dict[str, Callable[[], Any]]):
+        self._checks = dict(checks)
+        self._results: Dict[str, Any] = {}
+
+    def __getitem__(self, key):
+        if key not in self._results:
+            # An unknown key raises KeyError, as in a dict.
+            self._results[key] = self._checks[key]()
+        return self._results[key]
+
+    def __setitem__(self, key, value):
+        self._results[key] = value
+
+    def __delitem__(self, key):
+        if key not in self:
+            raise KeyError(key)
+        self._checks.pop(key, None)
+        self._results.pop(key, None)
+
+    def __contains__(self, key):
+        # Do not run the check: a membership test only asks for the key.
+        return key in self._checks or key in self._results
+
+    def __iter__(self):
+        return iter(dict.fromkeys([*self._checks, *self._results]))
+
+    def __len__(self):
+        return len(self._checks.keys() | self._results.keys())
+
+    def __repr__(self):
+        pending = [key for key in self._checks if key not in self._results]
+        return f"{type(self).__name__}({self._results!r}, pending={pending!r})"
+
+
 class PackagesEnvChecker:
     _instance = None
 
@@ -206,19 +250,18 @@ class PackagesEnvChecker:
         return cls._instance
 
     def initialize(self):
-        packages_info = {}
-        packages_info["has_aiter"] = self.check_aiter()
-        packages_info["has_flash_attn"] = self.check_flash_attn()
-        packages_info["has_flash_attn_3"] = self._check_flash_attn_3()
-        packages_info["has_flash_attn_4"] = self._check_flash_attn_4()
-        packages_info["has_flash_attn_4_fp4"] = self._check_flash_attn_4_fp4()
-        packages_info["has_transformer_engine"] = self.check_transformer_engine()
-        packages_info["has_sage"] = self._check_sage()
-        packages_info["has_flex_block_attn"] = self._check_flex_block_attn()
-        packages_info["has_long_ctx_attn"] = self.check_long_ctx_attn()
-        packages_info["diffusers_version"] = self.check_diffusers_version()
-        packages_info["has_npu_flash_attn"] = self.check_npu_flash_attn()
-        self.packages_info = packages_info
+        # Do not run the checks here. Modules import this checker, and some
+        # checks query the device (see _LazyPackagesInfo).
+        self.packages_info = _LazyPackagesInfo(
+            {
+                "has_aiter": self.check_aiter,
+                "has_flash_attn": self.check_flash_attn,
+                "has_flash_attn_3": self._check_flash_attn_3,
+                "has_flash_attn_4": self._check_flash_attn_4,
+                "has_long_ctx_attn": self.check_long_ctx_attn,
+                "has_npu_flash_attn": self.check_npu_flash_attn,
+            }
+        )
 
     def check_aiter(self):
         """
@@ -278,70 +321,6 @@ class PackagesEnvChecker:
     def _check_flash_attn_4(self):
         try:
             from flash_attn.cute import interface as flash_cute
-
-            return True
-        except:
-            return False
-
-    def _check_flash_attn_4_fp4(self):
-        if not torch.cuda.is_available() or _is_hip():
-            return False
-        try:
-            major, _ = torch.cuda.get_device_capability()
-            if major < 10:
-                return False
-            from flash_attn.cute.flash_fwd_sm100_fp4 import FlashAttentionForwardSm100  # noqa: F401
-
-            # TVM-FFI must be enabled for CUTE tensors (FP4 quantized Q/K)
-            # to be passed through the cutlass-dsl compiled kernel.
-            os.environ.setdefault("CUTE_DSL_ENABLE_TVM_FFI", "1")
-            return True
-        except:
-            return False
-
-    @staticmethod
-    def _install_flash_attn_3_shim_for_transformer_engine() -> None:
-        """TE imports ``flash_attn_3.flash_attn_interface``; wheels often expose only ``flash_attn_interface``."""
-        import sys
-        import types
-
-        if "flash_attn_3.flash_attn_interface" in sys.modules:
-            return
-        try:
-            import flash_attn_interface as _fai
-        except ImportError:
-            return
-        if "flash_attn_3" not in sys.modules:
-            sys.modules["flash_attn_3"] = types.ModuleType("flash_attn_3")
-        sys.modules["flash_attn_3.flash_attn_interface"] = _fai
-
-    def check_transformer_engine(self):
-        import sys
-
-        if not torch.cuda.is_available() or _is_hip():
-            return False
-        self._install_flash_attn_3_shim_for_transformer_engine()
-        if "flash_attn_3.flash_attn_interface" not in sys.modules:
-            return False
-        try:
-            from transformer_engine.pytorch import DotProductAttention, fp8_autocast  # noqa: F401
-            from transformer_engine.common import recipe  # noqa: F401
-
-            return True
-        except ImportError:
-            return False
-
-    def _check_sage(self):
-        try:
-            from sageattention import sageattn
-
-            return True
-        except:
-            return False
-
-    def _check_flex_block_attn(self):
-        try:
-            from flex_block_attn import flex_block_attn_func
 
             return True
         except:

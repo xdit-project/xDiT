@@ -327,6 +327,7 @@ class xFuserArgs:
     ulysses_sdma_head_groups: Optional[int] = None
     ulysses_sdma_group_streams: bool = False
     ulysses_sdma_overlap_qkv: bool = False
+    ulysses_sdma_kernel_issue: bool = False
     gemm_high_precision_targets: str = "model"
     gemm_high_precision_module_patterns: Optional[str] = None
     gemm_high_precision_prefix_patterns: Optional[str] = None
@@ -338,8 +339,8 @@ class xFuserArgs:
     profile: bool = False
     profile_capture_phase: bool = False
     profile_with_stack: bool = False
-    profile_wait: int = 2
-    profile_warmup: int = 2
+    profile_wait: int = 1
+    profile_warmup: int = 1
     profile_active: int = 1
     warmup_calls: int = 0
     output_directory: str = "."
@@ -492,6 +493,7 @@ class xFuserArgs:
             self.ulysses_sdma_head_groups is not None
             or self.ulysses_sdma_group_streams
             or self.ulysses_sdma_overlap_qkv
+            or self.ulysses_sdma_kernel_issue
         )
         if tuning and self.ulysses_a2a != "sdma":
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
@@ -976,6 +978,13 @@ class xFuserArgs:
             "are sent before V is projected, in one head group. Under CPU offload only the latter applies.",
         )
         runtime_group.add_argument(
+            "--ulysses_sdma_kernel_issue",
+            action="store_true",
+            help="With --ulysses_a2a sdma: issue the copies from a kernel on the compute stream instead of from "
+            "the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm "
+            "installation that ships the KFD thunk as a static library.",
+        )
+        runtime_group.add_argument(
             "--use_fp8_comms",
             action="store_true",
             help="Quantize Ulysses all-to-all communication to FP8.",
@@ -1400,6 +1409,13 @@ class xFuserArgs:
             "are sent before V is projected, in one head group. Under CPU offload only the latter applies.",
         )
         parser.add_argument(
+            "--ulysses_sdma_kernel_issue",
+            action="store_true",
+            help="With --ulysses_a2a sdma: issue the copies from a kernel on the compute stream instead of from "
+            "the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm "
+            "installation that ships the KFD thunk as a static library.",
+        )
+        parser.add_argument(
             "--use_fp8_comms",
             action="store_true",
             help="Quantize Ulysses all-to-all communication to FP8.",
@@ -1440,13 +1456,13 @@ class xFuserArgs:
         parser.add_argument(
             "--profile_wait",
             type=int,
-            default=2,
+            default=1,
             help="wait argument for torch.profiler.schedule. Only used with --profile.",
         )
         parser.add_argument(
             "--profile_warmup",
             type=int,
-            default=2,
+            default=1,
             help="warmup argument for torch.profiler.schedule. Only used with --profile.",
         )
         parser.add_argument(
@@ -1646,7 +1662,7 @@ class xFuserArgs:
             help="Correct each pooled block of the AITER Sol backends with its leading RANK "
             "terms of Cov(v, k) q, on top of a second-order term on its logit, so a skipped "
             "block stands in for its keys more closely. 0 (default) keeps the block means. "
-            "Not served by aiter_mxfp6_sol.",
+            "Not served by aiter_mxfp6_sol, or on gfx942.",
         )
         parser.add_argument(
             "--sol_attn_tau",
@@ -1991,6 +2007,7 @@ class xFuserArgs:
                 head_groups=self.ulysses_sdma_head_groups or 2,
                 group_streams=self.ulysses_sdma_group_streams,
                 overlap_qkv=self.ulysses_sdma_overlap_qkv,
+                kernel_issue=self.ulysses_sdma_kernel_issue,
             ),
         )
 

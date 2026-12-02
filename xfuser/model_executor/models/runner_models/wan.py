@@ -196,6 +196,7 @@ class xFuserWan21I2VModel(xFuserWanModel):
         enable_slicing=True,
         supports_step_caching=True,
         supports_attention_a2a=True,
+        supports_attention_a2a_output=True,
     )
     default_input_values = DefaultInputValues(
         height=720,

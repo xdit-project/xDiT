@@ -184,7 +184,7 @@ def load():
     for name, argtypes in {
         "sx_init": [i, i, i],
         "sx_engine_plan": [i, ip, i, i, i, ip],
-        "sx_bus_of": [i],
+        "sx_pci_of": [i],
         "sx_malloc": [u64, i, u64p],
         "sx_free": [u64],
         "sx_memset": [u64, i, u64],
@@ -346,19 +346,19 @@ class PeerGroup:
         if rc == -11:
             raise RuntimeError(f"{_lib_path} has no GPU code for {arch}; rebuild it with --offload-arch {arch}")
         _check(rc, "sx_init")
-        bus = torch.tensor([lib.sx_bus_of(self.device.index)], dtype=torch.int32, device=self.device)
-        buses = torch.empty(self.world, dtype=torch.int32, device=self.device)
-        dist.all_gather_into_tensor(buses, bus, group=process_group)
-        self.buses = buses.tolist()
-        if len(set(self.buses)) != self.world:
-            raise RuntimeError(f"the SDMA transport needs one GPU per rank within a node; buses {self.buses}")
+        pci = torch.tensor([lib.sx_pci_of(self.device.index)], dtype=torch.int32, device=self.device)
+        pcis = torch.empty(self.world, dtype=torch.int32, device=self.device)
+        dist.all_gather_into_tensor(pcis, pci, group=process_group)
+        self.pcis = pcis.tolist()
+        if len(set(self.pcis)) != self.world:
+            raise RuntimeError(f"the SDMA transport needs one GPU per rank within a node; PCI addresses {self.pcis}")
         # Peers in step order from this rank, so at each step every rank sends to a different peer.
         self.peers = [(self.rank + step) % self.world for step in range(1, self.world)]
         n = len(self.peers)
-        peer_bus = (ctypes.c_int * n)(*[self.buses[p] for p in self.peers])
+        peer_pci = (ctypes.c_int * n)(*[self.pcis[p] for p in self.peers])
         self.engine_arr = (ctypes.c_int * n)()
         _check(
-            lib.sx_engine_plan(self.device.index, peer_bus, n, 1, int(kernel_issue), self.engine_arr),
+            lib.sx_engine_plan(self.device.index, peer_pci, n, 1, int(kernel_issue), self.engine_arr),
             "sx_engine_plan",
         )
         self.engines = list(self.engine_arr)

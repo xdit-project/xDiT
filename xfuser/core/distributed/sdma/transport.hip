@@ -64,7 +64,7 @@ namespace {
 
 struct Gpu {
   hsa_agent_t agent;
-  uint32_t bus;
+  int pci;  // pci_address()
 };
 
 constexpr int kTriggers = 32;  // per slot
@@ -89,22 +89,29 @@ int g_drop_call = -1, g_drop_issue = -1, g_drop_index = -1;
 int g_calls = 0, g_issues = 0;  // calls armed so far; plans issued in the current call
 unsigned long long g_ticks_per_s = 0;
 
+// A GPU's PCI domain, bus and device as one int. The bus alone does not name a GPU: some virtual
+// machines put every GPU on bus 0 of its own domain.
+int pci_address(uint32_t domain, uint32_t bus, uint32_t device) {
+  return (int)((domain & 0xffff) << 13 | (bus & 0xff) << 5 | (device & 0x1f));
+}
+
 hsa_status_t collect(hsa_agent_t agent, void*) {
   hsa_device_type_t type;
   hsa_agent_get_info(agent, HSA_AGENT_INFO_DEVICE, &type);
   if (type == HSA_DEVICE_TYPE_GPU) {
-    uint32_t bdf = 0;
+    uint32_t bdf = 0, domain = 0;
     hsa_agent_get_info(agent, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_BDFID, &bdf);
-    g_gpus.push_back({agent, (bdf >> 8) & 0xff});
+    hsa_agent_get_info(agent, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_DOMAIN, &domain);
+    g_gpus.push_back({agent, pci_address(domain, bdf >> 8, bdf >> 3)});
   }
   return HSA_STATUS_SUCCESS;
 }
 
-// Agents are found by PCI bus: HIP's device numbering depends on the visible-device variables,
-// ROCr's agent list does not.
-int agent_of_bus(int bus, hsa_agent_t* out) {
+// Agents are found by PCI address: HIP's device numbering depends on the visible-device
+// variables, ROCr's agent list does not.
+int agent_of_pci(int pci, hsa_agent_t* out) {
   for (const Gpu& g : g_gpus)
-    if (g.bus == (uint32_t)bus) {
+    if (g.pci == pci) {
       *out = g.agent;
       return 0;
     }
@@ -114,7 +121,7 @@ int agent_of_bus(int bus, hsa_agent_t* out) {
 int agent_of(int hip_dev, hsa_agent_t* out) {
   hipDeviceProp_t prop;
   if (hipGetDeviceProperties(&prop, hip_dev) != hipSuccess) return -1;
-  return agent_of_bus(prop.pciBusID, out);
+  return agent_of_pci(pci_address(prop.pciDomainID, prop.pciBusID, prop.pciDeviceID), out);
 }
 
 // Waits until `s` drops below 1 (its copy finished); false after kWaitSeconds, so a copy
@@ -472,15 +479,15 @@ int sx_init(int local_dev, int max_copies, int slots) {
 // One SDMA engine (bit index) per peer, in engines[0..n-1]: ROCr's preferred engine for the
 // link the data crosses (from `local_dev` to the peer when pushing, into `local_dev` from the
 // peer when pulling); a peer whose preferred engine is taken gets the lowest available engine
-// no peer prefers (then any free one). Peers are named by PCI bus (sx_bus_of). With `kernel`,
+// no peer prefers (then any free one). Peers are named by PCI address (sx_pci_of). With `kernel`,
 // for sends a kernel issues: only the engines it may issue on, and where they run out, peers
 // share an engine, whose copies then run one after the other.
-int sx_engine_plan(int local_dev, const int* peer_bus, int n, int push, int kernel, int* engines) {
+int sx_engine_plan(int local_dev, const int* peer_pci, int n, int push, int kernel, int* engines) {
   hsa_agent_t local, peer;
   if (agent_of(local_dev, &local)) return -1;
   std::vector<uint32_t> avail(n), preferred(n, 0);
   for (int i = 0; i < n; ++i) {
-    if (agent_of_bus(peer_bus[i], &peer)) return -2;
+    if (agent_of_pci(peer_pci[i], &peer)) return -2;
     hsa_agent_t dst = push ? peer : local, src = push ? local : peer;
     if (hsa_amd_memory_copy_engine_status(dst, src, &avail[i]) != HSA_STATUS_SUCCESS) return -3;
     if (kernel) avail[i] &= kKernelEngines;
@@ -512,9 +519,10 @@ int sx_engine_plan(int local_dev, const int* peer_bus, int n, int push, int kern
   return 0;
 }
 
-int sx_bus_of(int hip_dev) {
+int sx_pci_of(int hip_dev) {
   hipDeviceProp_t prop;
-  return hipGetDeviceProperties(&prop, hip_dev) == hipSuccess ? prop.pciBusID : -1;
+  if (hipGetDeviceProperties(&prop, hip_dev) != hipSuccess) return -1;
+  return pci_address(prop.pciDomainID, prop.pciBusID, prop.pciDeviceID);
 }
 
 // Device memory for peers to write into: hipMalloc, or `uncached` (flag words, which a kernel

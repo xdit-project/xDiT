@@ -122,19 +122,22 @@ FORMATS = [
                 min_keys=65),
     MhaV4Format("BF16FP8",   Fmt.BF16,        Fmt.NATIVE_FP8,  GFX950_OR_GFX942),
     MhaV4Format("I8FP8",     Fmt.INT8,        Fmt.NATIVE_FP8,  GFX950_OR_GFX942),
-    MhaV4Format("F8F6",      Fmt.NATIVE_FP8,  Fmt.MXFP6,       GFX950),
-    MhaV4Format("MXFP6",     Fmt.MXFP6,       Fmt.NATIVE_FP8,  GFX950),
+    # MX formats need gfx950. The "sparge on" column limits only the sparge
+    # variant, and dense_on defaults to gfx950 or gfx942, so each MX row also
+    # sets dense_on: AITER has no gfx942 MX kernel and aborts the process there.
+    MhaV4Format("F8F6",      Fmt.NATIVE_FP8,  Fmt.MXFP6,       GFX950, dense_on=GFX950),
+    MhaV4Format("MXFP6",     Fmt.MXFP6,       Fmt.NATIVE_FP8,  GFX950, dense_on=GFX950),
     MhaV4Format("F6F6",      Fmt.MXFP6,       Fmt.MXFP6, dense_on=GFX950),
-    MhaV4Format("F6F4",      Fmt.MXFP6,       Fmt.MXFP4,       GFX950),
+    MhaV4Format("F6F4",      Fmt.MXFP6,       Fmt.MXFP4,       GFX950, dense_on=GFX950),
     # MXFP4 Q/K with FP8 V is not a row AITER has; it rejects the combination.
-    MhaV4Format("MXFP4",     Fmt.MXFP4,       Fmt.MXFP4,       GFX950),
+    MhaV4Format("MXFP4",     Fmt.MXFP4,       Fmt.MXFP4,       GFX950, dense_on=GFX950),
     # The same launch as MXFP4 above, deliberately. AITER commented its
     # separate f4f4 row out -- mxfp4 covers it and claims the same v_pack=1
     # FP6-P V order -- so this resolves there until the row is reinstated.
     # Kept rather than removed because existing configurations name it.
-    MhaV4Format("F4F4",      Fmt.MXFP4,       Fmt.MXFP4,       GFX950),
+    MhaV4Format("F4F4",      Fmt.MXFP4,       Fmt.MXFP4,       GFX950, dense_on=GFX950),
     MhaV4Format("MXFP8",     Fmt.NATIVE_FP8,  Fmt.NATIVE_FP8,  GFX950,
-                qk_scale=Scale.E8M0_PER_1X32, v_scale=Scale.F32_PER_TENSOR),
+                qk_scale=Scale.E8M0_PER_1X32, v_scale=Scale.F32_PER_TENSOR, dense_on=GFX950),
     MhaV4Format("FP8",       Fmt.NATIVE_FP8,  Fmt.NATIVE_FP8,  GFX950_OR_GFX942,
                 dense=False),
 ]

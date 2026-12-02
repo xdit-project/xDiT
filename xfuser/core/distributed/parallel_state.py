@@ -629,3 +629,35 @@ def destroy_distributed_environment():
     _WORLD = None
     if torch.distributed.is_initialized():
         torch.distributed.destroy_process_group()
+    _evict_l2()
+
+
+# The data that _evict_l2 streams through the caches.
+_L2_EVICT_BYTES = 256 << 20
+
+
+def _evict_l2():
+    """Stream _L2_EVICT_BYTES through the L2 of each XCD after the communicators are destroyed.
+
+    Workaround for the issue class of ROCm/rocm-systems#16355 (one XCD's writes lost
+    after hipFree and hipMalloc), seen on MI355X (gfx950): when a kernel reads
+    uncached VRAM that is then freed, the L2 of its XCD can keep lines that
+    buffer_wbl2/buffer_inv do not write back or invalidate. RCCL's P2P transport reads
+    such buffers and frees them when a communicator is destroyed. A process that then
+    sets up the distributed environment again (a test rank pool, a long-lived runner)
+    can get wrong data or a hung collective. Eviction clears these lines. It does not
+    help with frees and allocations while the environment is set up. ROCm only.
+    Remove it when a ROCm version with a fix is the minimum supported version.
+
+    The buffer goes back to the caching allocator, which reuses it for later tensors.
+    """
+    if torch.version.hip is None or not torch.cuda.is_initialized():
+        return
+    try:
+        buffer = torch.zeros(_L2_EVICT_BYTES // 4, dtype=torch.int32, device="cuda")
+    except torch.cuda.OutOfMemoryError:
+        logger.warning("No device memory to evict the L2 caches after the communicators were destroyed")
+        return
+    buffer.add_(1)
+    torch.cuda.synchronize()
+    del buffer

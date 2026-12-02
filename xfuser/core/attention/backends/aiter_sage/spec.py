@@ -18,7 +18,7 @@ from xfuser.core.attention.constraints import (
     NO_VARLEN,
     SELF_ATTENTION,
 )
-from xfuser.core.attention.requirements import ALWAYS, NEVER, PARAM, SYMBOL
+from xfuser.core.attention.requirements import ALWAYS, ARCH, NEVER, PARAM, SYMBOL
 from xfuser.core.attention.spec import AttentionBackendType, Impl, Sparsity, Spec
 from xfuser.envs import environment_variables
 
@@ -44,7 +44,9 @@ def _block_r() -> int:
 BLOCK_R = _block_r()
 
 V1 = SYMBOL(_SAGE_V1)
-V2 = SYMBOL(_SAGE_V2) & hadamard.CREATE_HADAMARD
+# The v2 kernel is MXFP4. AITER's wrapper serves only gfx950 (its _MXFP4_ARCH) and
+# raises "MXFP4 is not supported on <arch>" on any other device.
+V2 = SYMBOL(_SAGE_V2) & hadamard.CREATE_HADAMARD & ARCH("gfx950")
 
 # v2 rotates inside the kernel, reaching hadamard.matrix per call -- from
 # inside the traced region, where resolving it would walk importlib. Prepared

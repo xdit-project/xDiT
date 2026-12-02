@@ -100,7 +100,7 @@ rule. [prototype_changes.md](prototype_changes.md) lists the changes that the ha
 2. `-k` matches substrings ([component_paths.md](component_paths.md), section 6). For example, `-k gfx950` selects
    the cases of every configuration whose name contains `gfx950`.
 3. Selection by a node ID that contains nested brackets, for example
-   `test_component[wan2_2.quantgemm_quantattn.gfx950:pipe.transformer.blocks[0]]`, is not verified.
+   `test_c[wan2_2.quantgemm_quantattn.gfx950:pipe.transformer.blocks[0]]`, is not verified.
 4. `--ff` (failed tests first) is not supported. It moves the failed tests to the front after pytest made the list
    of tests ([cacheprovider.py:369-399](../../../../../venv/lib/python3.12/site-packages/_pytest/cacheprovider.py#L369-L399)).
    The cases of one configuration can then run in two parts. The configuration fixture then starts a second time,

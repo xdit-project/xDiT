@@ -219,7 +219,7 @@ A and B use the same run arguments. Thus they produce the same addresses. The te
 ## 6. Case IDs
 
 1. The case ID is the configuration name, a colon, and the path string. Example:
-   `test_component[wan2_2.quantgemm_quantattn.gfx950:pipe.transformer:3.blocks[0]:0]`.
+   `test_c[wan2_2.quantgemm_quantattn.gfx950:pipe.transformer:3.blocks[0]:0]`.
 2. A configuration name contains no `:` ([test_definition.md](test_definition.md), section 7). Thus the first `:`
    of a case ID separates the name from the path.
 3. pytest `-k` accepts these characters. Its identifier grammar is `(\w|:|\+|-|\.|\[|\]|\\|/)+`

@@ -1,0 +1,271 @@
+# xDiT component test harness: specification
+
+This specification describes version 1 of a test harness for components of xDiT diffusion models. Start here. The
+documents in section 6 give the details.
+
+## 1. Priorities
+
+1. The requirements in [requirements.md](requirements.md) and its appendix
+   [requirements_appendix_a.md](requirements_appendix_a.md) have an absolute priority over the specification text.
+   Where this specification conflicts with the requirements, the requirements apply.
+2. Where this specification conflicts with the testing skill in
+   [SKILL.md](../../../.github/skills/testing/SKILL.md), this specification takes priority.
+
+## 2. Version 1
+
+### 2.1 Building principle
+
+1. The idea of this harness rests on many risky assumptions. Version 1 must validate these assumptions first.
+2. Thus version 1 is the simplest solution that meets the requirements. It must run end to end for the
+   configurations of section 2.2.3. It handles the special cases that the requirements define, and no other
+   special cases.
+3. Working tests come first (HL70). Test coverage has priority over correct reports. A wrong report is acceptable as
+   a documented limitation.
+4. Use this principle for every decision that neither the requirements nor this specification make.
+5. Rejected alternatives that are worth an implementation, and the work that removes the limitations of version 1,
+   are in [future_work/index.md](future_work/index.md).
+6. Future versions of the harness will run dozens of configurations across dozens of models, so all the relevant
+   code should be properly modularized to prevent duplication in future.
+
+### 2.2 Scope
+
+1. **Components.** The harness tests the components of xDiT diffusion models that run on all ranks at the same time
+   (HL10). It takes each component from the model that the xDiT runner builds (HL20).
+2. **Eager mode only.** In A and in B, the harness forces no warmup calls, one iteration and `use_torch_compile` off
+   (TD90).
+3. **Few configurations must run end to end in version 1.** It is the entry `wan2_2.default.gfx950` in
+   [wan2_2.yaml:23-39](../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39) and the entry
+   `wan2_2.quantgemm_quantattn.gfx950` in
+   [wan2_2.yaml:211-229](../../../../.ci/benchmark_configs/wan2_2.yaml#L211-L229) with the override
+   `num_inference_steps: 5` (TD30). The entries have:
+   1. model `Wan-AI/Wan2.2-I2V-A14B-Diffusers`;
+   2. `ulysses_degree` 8 and `use_parallel_vae`;
+   3. `attention_backend` `aiter_mxfp6` and `cross_attention_backend` `aiter_bf16`
+   in `wan2_2.quantgemm_quantattn.gfx950`; or `attention_backend: aiter_bf16` in `wan2_2.default.gfx950`
+   4. `gemm_quantization` `low=fp4,high=fp6` in `wan2_2.quantgemm_quantattn.gfx950`;
+   5. 720 × 1280 pixels and 81 frames;
+   6. `memory_efficient_replicated_load` in `wan2_2.quantgemm_quantattn.gfx950`.
+
+   The entries also set 40 inference steps, `num_iterations` 1 and `use_torch_compile`. The override sets 5 steps,
+   which keeps the run time of A and B low. Its effect on the numerics is expected to be small. TD90 overrides the
+   other two settings. HL90 uses the term "a few first tested configurations", and this item defines these.
+4. **xDiT changes.** Version 1 changes xDiT only where the configurations of section 2.2.3 need a change (HL90). See
+   [xdit_changes.md](xdit_changes.md).
+5. **Other models.** The harness runs other models as they are. It reports their failures. Version 1 does not fix
+   them.
+6. **One node.** An instance runs on one node with one or more GPUs (HL120).
+7. **Hardware.** Version 1 is built on an MI355X machine (gfx950). Later, the harness must also work on at least
+   MI300X (gfx942) (UC11).
+8. **One input set.** The run arguments of the configuration are the only input set.
+9. **Tests of the harness.** The harness has its own test set (HL140).
+
+### 2.3 Not in version 1
+
+1. Compiled mode (UC11, [future_work/compiled_mode.md](future_work/compiled_mode.md)).
+2. Instance B1, a reference at world size 1 (UC11, [future_work/index.md](future_work/index.md)).
+3. Multiple input sets (UC11, [future_work/multiple_input_sets.md](future_work/multiple_input_sets.md)).
+4. Hardware other than MI355X (UC11).
+5. Benchmark scripts and determinism-check scripts. Version 1 only identifies the harness code that they will use
+   (HL100).
+6. Components that run on some ranks only (HL10).
+7. Runs on several nodes (HL120).
+8. Recovery from crashes and hangs. Version 1 detects and attributes them, but it does not recover (IA80, TD120).
+9. The configurations and features in [unsupported.md](unsupported.md) (TD200).
+10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
+11. pytest markers and CI integration.
+12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5,
+    IB15, IB30, RL70, RL80 and RL100. [future_work/index.md](future_work/index.md) lists the future work for the
+    limitations of version 1.
+
+## 3. Terms
+
+### 3.1 Model and configuration
+
+1. **Runner model object.** The `xFuserModel` object that `xFuserModelRunner` creates: `runner.model`, set in
+   [runner.py:97](../../../xfuser/runner.py#L97-L97). Component paths start at this object (CP10, CP40).
+2. **Test module.** One pytest file with one or more configuration classes. By convention, it covers many or all
+   configurations of one xDiT model (UC4, PI60.1).
+3. **Configuration call.** One call of the configuration decorator on a test class whose name starts with `Test`
+   (TD10).
+4. **Configuration.** What one configuration call defines: the merged xDiT settings, the component list with the
+   output names and tolerances, the parameters of B, the fidelity check override flags and the deadlines (TD10). The
+   decorated class is the configuration class. Each configuration has its own instances A and B.
+5. **Merged xDiT settings.** A dictionary with the structure of an entry of a CI benchmark YAML file: the entry that
+   `yaml_path` and `entry` select, changed by `overrides` (TD20, TD30). The settings apply to A and to B, and each
+   instance adds its own forced settings (TD40, TD90, IB10).
+6. **Configuration name.** The `name` field of the merged xDiT settings (TD60). It is unique (TD70) and follows the
+   rules of TD80.
+
+### 3.2 Instances and processes
+
+1. **Instance.** N rank processes under torchrun that load and initialize the model once and dump the data of many
+   cases (HL110, HL120). Each configuration has two instances:
+   1. **instance A** runs the components as production does (IA10);
+   2. **instance B** is an eager reference that computes in the reference dtype (IB10).
+2. **Rank, worker, N.** A rank is a local rank of an instance. "Worker" is another name for a rank. An instance has
+   N ranks with the numbers 0 to N-1. HL120 tells how the launcher gets N.
+3. **Reference dtype.** The dtype in which B computes. The default is fp32 (IB10.1). The mantissa rule tells
+   which data B casts to it (IB18).
+4. **Launcher.** The process that runs one instance with torchrun (TD110). It enforces the deadlines and survives
+   crashes and hangs of the ranks. After the instance ends, it appends statuses to the rank logs (TD120).
+5. **Phase.** A stage in the life of a rank: initialization, loading, run, after_run or replay (RL40-RL100). The rank
+   records each change of phase in its rank log (RL20).
+6. **Deadline.** A time limit for a phase, for a call, or for the time between two records of a rank log (TD100).
+
+### 3.3 Components and calls
+
+1. **Component path.** A string that leads from the runner model object to a callable component or a method, for
+   example `pipe.transformer.blocks[0]` (CP10, CP30).
+2. **Element.** A name in a component path with all its indexes, for example `blocks[0]` (CP30). A callable element
+   holds an object `obj` for which `callable(obj)` is true (CP10).
+3. **Tracked element.** A callable element of a listed path. It has a call counter (CP80). The rank intercepts the
+   calls of the tracked elements of the paths without a path error (CP85).
+4. **Call.** One invocation of a tracked element during the pipeline run, as the object rule or the attribute rule
+   defines it (CP15). The code that makes the call does not matter (CP110). A replay is not a call (CP80.1).
+5. **Call number.** The number after `:` in a component path. It selects the calls of an element by the value of
+   its counter (CP50, CP60, CP90).
+6. **Call identifier (`<call_id>`).** The component path with the counter value of each tracked element at the time
+   of the call, for example `pipe:1.transformer:3.blocks[0]:1` (CP100).
+7. **Case.** One entry of the component list of one configuration. A case is one pytest test (CP20, TD10).
+8. **Case identifier (`<case_id>`).** The component path of a case, as the component list gives it (CP20).
+9. **Test case ID.** The pytest parametrization ID of a case: `<configuration_name>/<case_part>` (PI50).
+10. **Path error.** A component path that does not resolve or breaks a rule of the paths. A path error that needs no
+    model is an error during collection. The rank gives the status UNRESOLVABLE_PATH for the other path errors
+    (CP140, RL60).
+11. **Output name, tolerance.** The name of one output of a component, relative to its return value (TM40), and the
+    absolute and relative tolerances of that output (TM10, TM50).
+
+### 3.4 Capture, replays and checks
+
+1. **Capture.** The rank saves the inputs, the random-number states and the outputs of one call of a case to data
+   files during the pipeline run (RL60, CP90, IA20).
+2. **Replay list.** The ordered list of the calls that a rank dumped and replays (RL60, RL80).
+3. **Replay.** A new execution of a captured call with its saved inputs and random-number states, after the pipeline
+   run (RL100). There are two kinds (RL90): the fidelity check replay in A and in B, and the replay of the inputs of
+   A in B.
+4. **Fidelity check.** A bitwise comparison of the output of a replay with the captured output of the same call in
+   the same instance (IA40, RL100 step 6).
+5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in
+   that instance gives a warning instead of a failure (IA50, PM80). If the flag of B is not set, B uses the flag of
+   A.
+
+### 3.5 Records and files
+
+1. **Rank log.** The log file of one rank, `<instance>_rank_<rank>.jsonl` in the configuration directory (RL10). It
+   holds the records of progress, the statuses and the other events of the rank.
+2. **Status.** A `status=` record in a rank log. Its scope is a call, a case or an instance (HLS15, HLS30). HLS17
+   lists all statuses and their permitted transitions. The last status of a call puts the call into one class: open,
+   settled or pending (HLS16).
+3. **Data file.** A file with the captured data or the replay outputs of one call on one rank (TD75, FD30).
+4. **Configuration directory.** The subdirectory of a configuration in `--xdit_data_dir` and in `--xdit_metrics_dir`.
+   Its name is the configuration name (FD20).
+5. **Metrics file.** The file that collects the metric records of one case across runs (TM60, PI20.2.2).
+
+### 3.6 pytest
+
+1. **Fresh run, rerun, run mode.** A fresh run runs A and B and then the tests. A rerun runs only the tests, with
+   the data of an earlier fresh run (PI10). The run mode of a session is fresh run or rerun. A session fixture
+   selects it for the whole session (PI60.2).
+2. **Configuration fixture.** The class-scoped fixture of a configuration class. It runs the instances and gives
+   their results to the case fixtures (TD40).
+3. **Case fixture.** The function-scoped fixture of a configuration class. It runs before the test function of each
+   case and gives the outcomes error and skipped (TD40, PM20, PM30).
+4. **Test function.** The function of a configuration class that checks one case. It gives the outcomes passed and
+   failed (PM40, PM50).
+
+## 4. End-to-end flow
+
+1. **Collection.** It builds no model and starts no GPU work.
+   1. pytest imports each test module. Each configuration call builds its merged xDiT settings from the YAML entry
+      and the overrides (TD20, TD30).
+   2. The harness checks the definitions of the configurations, for example the merged xDiT settings (TD20, TD30,
+      HL120), the configuration names (TD70, TD80), the path errors that need no model (CP60, CP140) and the lengths of
+      the metrics file names (FD40). Each of these errors is an error during collection.
+      [test_definition.md](test_definition.md), section 1.9, lists all of them.
+   3. The `pytest_generate_tests()` hook of each configuration class makes one case for each component path (PI60.1, PI50).
+2. **Session start.** A session fixture resolves `--xdit_data_dir` and `--xdit_metrics_dir` (FD10). It selects the
+   run mode for the whole session (PI40, PI60.2). In a fresh run, it then deletes the directories in `--xdit_data_dir`
+   of the configurations that have selected cases, before the first configuration fixture runs (PI60.2.3).
+3. **Configuration fixture.** The configurations run one after another (TD85). For each configuration with selected
+   cases, the configuration fixture does these steps:
+   1. It stops a configuration that starts a second time in the session (TD70).
+   2. In a fresh run, it creates the configuration directory in `--xdit_data_dir` (PI60.3). Then it runs the
+      launcher of A for the selected cases (TD110). If at least one call on any rank of A has the status DUMPED, it
+      runs the launcher of B for the same cases (TD115).
+   3. In a rerun, it runs no instance (PI10).
+   4. It gives its results to the case fixtures (TD40).
+
+   Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
+4. **Launcher** of one instance:
+   1. It sets the environment (TD130), gets N (HL120) and starts torchrun with N ranks.
+   2. It reads the rank logs and enforces the deadlines (TD100, TD110, RL70).
+   3. After the instance ends, it checks the world sizes and creates the missing rank logs (RL10). If the instance
+      was UNSUPPORTED, CRASHED or HANGED, it appends the statuses of TD120. Then it checks that each case is in each
+      rank log (TD125). After B, it deletes the remaining dumps of B (TD150).
+   4. It exits with 0 when it worked (TD140).
+5. **Rank** of an instance:
+   1. It writes `started=true` (RL30).
+   2. phase=initialization: it parses its xDiT settings as the xDiT runner does (TD50). If it cannot run the
+      configuration, it writes the instance-level status UNSUPPORTED and exits (RL40, TD200, IB80).
+   3. phase=loading: it builds and loads the model as the xDiT runner does (HL20). B loads the model with the changes
+      of IB10 and casts it to the reference dtype (IB20).
+   4. phase=run: it checks the paths (RL60, CP140), intercepts the calls of the tracked elements (CP85), runs the
+      pipeline once and captures the calls of the cases (RL60).
+   5. phase=after_run: it gives NOT_REACHED to the cases without a call and compares the replay lists of all ranks
+      (RL80).
+   6. phase=replay: it runs the fidelity check of each call in its replay list (IA40, RL100). Then B replays the
+      inputs of A, cast to the reference dtype (IB50, RL90).
+   7. It writes `finished=true` (RL130).
+6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80). It
+   skips a case that passed in an earlier run (PM30) if it works in a rerun mode, and it gives the outcome error to a case without data (PM20).
+   Otherwise the test function runs.
+7. **Test function**: it checks the records and the statuses of the case on all ranks of A and B, the output names
+   and structures, NaN and Inf, and the tolerances (PM40, TM10-TM35). It runs all checks before it fails (PM60), and
+   the failure message lists all reasons (PM50, PM70). If it computed at least one metric value, it appends a record
+   to the metrics file (TM60, TM70). For a passed case, the harness appends `case=<case_id> pass=true` to each rank
+   log and deletes the data files of the case, unless `--xdit_no_cache_passed` is set (PI30).
+
+PM10 gives the order of the rules that select the outcome of a case.
+
+## 5. Conventions in this specification
+
+1. "Must" states a requirement.
+2. A requirement ID, for example TD120, refers to [requirements.md](requirements.md). "TD120.2.3" refers to
+   item 2.3 of TD120.
+3. `name=value` names a field and its value in a rank log record (HLS30). [files.md](files.md) defines how the
+   records are encoded.
+4. Status names are in capital letters. A suffix `_A` or `_B`, for example DUMPED_A, only names the instance of the
+   rank that has the status (HLS20).
+5. Code references are links relative to each document. The line numbers in the files of the xDiT tree apply to
+   commit `cfaab4d`.
+6. "Not confirmed" marks a statement that the user did not confirm.
+
+## 6. Document map
+
+1. [requirements.md](requirements.md): the use cases and the requirements.
+   [requirements_appendix_a.md](requirements_appendix_a.md): Appendix A, the reference implementation of the names of
+   files, directories and test cases.
+2. [test_definition.md](test_definition.md): test modules and configuration classes, the configuration call and its
+   parameters, the merged xDiT settings, the command-line flags, the forced settings, the parameters of B, the
+   fidelity check override flags, output names and tolerances, deadlines, the configuration name, the errors during
+   collection.
+3. [component_paths.md](component_paths.md): path syntax, elements, calls, interception, counters, call identifiers,
+   path errors.
+4. [instance_a.md](instance_a.md): the life of a rank in A: phases, model build, capture, replay list, fidelity
+   checks, exceptions of calls.
+5. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
+   load dtype and casts, the dtype audit, the replays of the inputs of A, the deletion of the dumps of B.
+6. [checks.md](checks.md): the checks of the test function and the metric definitions.
+7. [statuses.md](statuses.md): the statuses, their classes and transitions, and how the statuses of all ranks give
+   the pytest outcome of a case.
+8. [processes.md](processes.md): the launcher, torchrun and N, the environment, the enforcement of the deadlines,
+   the processing of the rank logs after an instance ends.
+9. [pytest_integration.md](pytest_integration.md): command-line options, run modes, collection, fixtures, test case
+   IDs, selection, live output.
+10. [files.md](files.md): directories, file names, the format of rank log records, the serialization of data files,
+    pass records, the metrics file.
+11. [unsupported.md](unsupported.md): what version 1 does not support and how the harness detects it.
+12. [xdit_changes.md](xdit_changes.md): the changes that version 1 needs in xDiT, and the xDiT interfaces that the
+    harness uses.
+13. [prototype_changes.md](prototype_changes.md): the changes that the `pytest_integration` prototype needs.
+14. [future_work/index.md](future_work/index.md): all future work.

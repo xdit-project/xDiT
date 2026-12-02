@@ -86,3 +86,17 @@ def test_a_pool_rank_destroys_the_process_group_that_a_test_body_left(tmp_path):
     spawn_accelerator_ranks(
         _check_that_no_process_group_is_left, tmp_path, world_size=1, timeout=300, init_filename="dist-init-2"
     )
+
+
+def _write_output(rank, world_size, init_method):
+    print(f"stdout of rank {rank}")
+    os.write(2, f"stderr of rank {rank}\n".encode())
+
+
+def test_the_output_of_a_pool_rank_is_in_the_stderr_of_its_test(tmp_path, capfd):
+    spawn_accelerator_ranks(_write_output, tmp_path, world_size=1, timeout=300)
+
+    err = capfd.readouterr().err
+    assert "----- output of rank 0 -----" in err
+    assert "stdout of rank 0" in err
+    assert "stderr of rank 0" in err

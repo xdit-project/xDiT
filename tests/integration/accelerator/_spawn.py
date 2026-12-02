@@ -24,8 +24,13 @@ A new rank sets up the SIGUSR1 handler only when _guard starts, and the handler
 goes away when the interpreter shuts down. Outside that time, SIGUSR1 stops the
 rank (exit code -10) and the rank writes no stacks. The failure message names
 these ranks. A pool rank sets up the handler before it gets its first test body.
+
+A pool rank writes its output for a test body to a file below the ``tmp_path`` of
+the test, and the parent writes the file to its stderr after the test body. Thus
+pytest shows the output with the test that caused it.
 """
 
+import ctypes
 import faulthandler
 import os
 import pickle
@@ -74,7 +79,7 @@ def spawn_accelerator_ranks(
     torch = _require_devices(world_size)
     init_method = f"file://{tmp_path / init_filename}"
     if not fresh_ranks and os.environ.get("XFUSER_TEST_FRESH_RANKS") != "1":
-        _run_in_pool(torch, worker, init_method, world_size, timeout, args)
+        _run_in_pool(torch, worker, init_method, world_size, timeout, args, tmp_path / f"{init_filename}-output")
         return
 
     context = torch.multiprocessing.get_context("spawn")
@@ -203,7 +208,7 @@ def _set_rank_environment(rank, world_size):
     os.environ["MASTER_ADDR"] = "127.0.0.1"
 
 
-def _run_in_pool(torch, worker, init_method, world_size, timeout, args):
+def _run_in_pool(torch, worker, init_method, world_size, timeout, args, output_dir):
     global _pool, _pool_starts
     if _pool is not None:
         exited = _pool.exitcodes(range(_pool.size))
@@ -214,7 +219,8 @@ def _run_in_pool(torch, worker, init_method, world_size, timeout, args):
     if _pool is None:
         _pool = RankPool(torch, torch.cuda.device_count())
         _pool_starts += 1
-    details = _pool.run(worker, init_method, world_size, args, timeout)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    details = _pool.run(worker, init_method, world_size, args, timeout, output_dir)
     if details:
         # The ranks can hold broken communicators or a hung collective. Start a new pool for the next test.
         close_pool(timeout=0)
@@ -246,11 +252,12 @@ class RankPool:
         for process in self._processes:
             process.start()
 
-    def run(self, worker, init_method, world_size, args, timeout):
+    def run(self, worker, init_method, world_size, args, timeout, output_dir):
         """Run ``worker`` on ranks 0 to ``world_size - 1``. Return the failure message lines; none means success."""
         payload = pickle.dumps((worker, init_method, args))
+        outputs = [output_dir / f"rank-{rank}.log" for rank in range(world_size)]
         for rank in range(world_size):
-            self._tasks[rank].put((world_size, list(sys.path), payload))
+            self._tasks[rank].put((world_size, list(sys.path), str(outputs[rank]), payload))
         results = self._wait(world_size, time.monotonic() + timeout)
         missing = [rank for rank in range(world_size) if rank not in results]
         stopped = [rank for rank in missing if self._processes[rank].is_alive()]
@@ -258,6 +265,7 @@ class RankPool:
         reason = "after a rank failed" if failed else "at the timeout"
         if stopped:
             _dump_stacks(self._processes, stopped)
+        _write_output(outputs)
         errors = [results[rank] for rank in sorted(results) if results[rank] is not None]
         pids = [self._processes[rank].pid for rank in stopped]
         return _failure_details(errors, stopped, pids, reason, exitcodes=self.exitcodes(range(world_size)))
@@ -308,13 +316,28 @@ class RankPool:
                 process.join(5)
 
 
+def _write_output(paths):
+    """Write the output of the pool ranks for one test body to stderr, where pytest captures it for the test."""
+    for rank, path in enumerate(paths):
+        try:
+            output = path.read_text(errors="replace")
+        except FileNotFoundError:
+            continue
+        if output:
+            sys.stderr.write(f"----- output of rank {rank} -----\n{output}")
+            if not output.endswith("\n"):
+                sys.stderr.write("\n")
+    sys.stderr.flush()
+
+
 def _serve(rank, task_queue, result_queue):
     faulthandler.register(signal.SIGUSR1, all_threads=True)
     while True:
         task = task_queue.get()
         if task is None:
             return
-        world_size, parent_path, payload = task
+        world_size, parent_path, output_path, payload = task
+        _redirect_output(output_path)
         sys.path.extend(entry for entry in parent_path if entry not in sys.path)
         saved_environment = dict(os.environ)
         saved_cwd = os.getcwd()
@@ -334,7 +357,26 @@ def _serve(rank, task_queue, result_queue):
                 error = f"rank {rank}:\nstate reset failed:\n{traceback.format_exc()}"
         _restore_environment(saved_environment)
         os.chdir(saved_cwd)
+        _flush_output()
         result_queue.put((rank, error))
+
+
+def _redirect_output(path):
+    """Send the output of this rank to ``path``: Python, C and C++ output, and stack dumps."""
+    _flush_output()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.dup2(fd, 1)
+    os.dup2(fd, 2)
+    os.close(fd)
+
+
+def _flush_output():
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        ctypes.CDLL(None).fflush(None)
+    except (OSError, AttributeError):
+        pass
 
 
 def _restore_environment(saved):

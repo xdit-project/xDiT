@@ -112,3 +112,24 @@ def test_prequantized_fp8_attention_reads_pad_dropped_views_as_copies(batch):
 
     assert torch.equal(view, copy)
     assert _error(view, reference(valid)) <= 2 * noise
+
+
+def test_sage_v1_reads_a_value_whose_strides_differ_from_the_key():
+    """Contiguous K beside V transposed from BSHD: each is dense alone, but V's strides are not K's.
+
+    AITER before 0.1.26 read V through K's strides. The backend is called directly, so
+    no layer between hands the kernel a copy instead.
+    """
+    spec = registry.get(AttentionBackendType.AITER_SAGE)
+    _available(spec)
+    spec.resolved()  # as backend selection does
+    generator = torch.Generator().manual_seed(0)
+    query, key = (_randn(1, HEADS, SEQ_LEN, HEAD_DIM, generator=generator) for _ in range(2))
+    value = _randn(1, SEQ_LEN, HEADS, HEAD_DIM, generator=generator).transpose(1, 2)
+    assert key.stride() != value.stride()
+    reference = F.scaled_dot_product_attention(query.float(), key.float(), value.float())
+
+    view_error = _error(spec.run(query, key, value, AttnCall())[0], reference)
+    copy_error = _error(spec.run(query, key, value.contiguous(), AttnCall())[0], reference)
+
+    assert view_error <= 1.5 * copy_error, f"view {view_error:.3e}; contiguous copy {copy_error:.3e}"

@@ -34,16 +34,20 @@ _POLL_INTERVAL = 0.2
 _STACK_DUMP_WAIT = 2
 
 
-def spawn_accelerator_ranks(worker, tmp_path, *, world_size, timeout=600, init_filename="dist-init", args=()):
+def _require_devices(world_size):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available() or torch.cuda.device_count() < world_size:
         pytest.skip(f"requires {world_size} accelerator devices")
     if not torch.distributed.is_nccl_available():
         pytest.skip("NCCL/RCCL is unavailable")
+    return torch
 
+
+def spawn_accelerator_ranks(worker, tmp_path, *, world_size, timeout=600, init_filename="dist-init", args=()):
+    torch = _require_devices(world_size)
+    init_method = f"file://{tmp_path / init_filename}"
     context = torch.multiprocessing.get_context("spawn")
     result_queue = context.Queue()
-    init_method = f"file://{tmp_path / init_filename}"
     processes = [
         context.Process(
             target=_guard,
@@ -137,13 +141,17 @@ def _stop(processes, ranks, dump_stacks):
 
 def _guard(rank, world_size, init_method, worker, result_queue, args):
     faulthandler.register(signal.SIGUSR1, all_threads=True)
-    os.environ["RANK"] = str(rank)
-    os.environ["LOCAL_RANK"] = str(rank)
-    os.environ["WORLD_SIZE"] = str(world_size)
-    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    _set_rank_environment(rank, world_size)
     try:
         worker(rank, world_size, init_method, *args)
     except Exception:
         result_queue.put((rank, f"rank {rank}:\n{traceback.format_exc()}"))
         raise
     result_queue.put((rank, None))
+
+
+def _set_rank_environment(rank, world_size):
+    os.environ["RANK"] = str(rank)
+    os.environ["LOCAL_RANK"] = str(rank)
+    os.environ["WORLD_SIZE"] = str(world_size)
+    os.environ["MASTER_ADDR"] = "127.0.0.1"

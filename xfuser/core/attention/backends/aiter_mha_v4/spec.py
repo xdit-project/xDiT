@@ -206,3 +206,20 @@ SPECS = [_dense_spec(f) for f in FORMATS if f.dense] + [_sparge_spec(f) for f in
 # call constraints -- MiniMax-H3 checks it before relying on the trailing-pad
 # path. Derived from the table, so a new row joins by being added there.
 DENSE_BACKENDS = frozenset(AttentionBackendType[f"AITER_{fmt.name}"] for fmt in FORMATS if fmt.dense)
+
+
+def missing_kernel(backend: AttentionBackendType) -> Optional[str]:
+    """Why the installed AITER cannot launch this MHA v4 backend on this GPU, or None.
+
+    The spec admits a device by architecture; a given AITER need not ship every
+    kernel for it, and the launch then raises. Callers that must not launch in
+    vain, such as default selection and the tests, ask here first. None for a
+    backend outside this family, and for one the spec already refuses: ask
+    ``unavailable()`` for that. Imports the kernel module, and so AITER.
+    """
+    spec = next((spec for spec in SPECS if spec.type is backend), None)
+    if spec is None or spec.unavailable() is not None:
+        return None
+    from . import kernel
+
+    return kernel.MISSING_KERNEL.get(backend.name)

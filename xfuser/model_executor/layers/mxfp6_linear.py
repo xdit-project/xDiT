@@ -5,18 +5,10 @@ import torch
 import torch.nn as nn
 
 from xfuser.config.attention_a2a_codecs import MXFP6
+from xfuser.model_executor.layers.aiter_imports import load_aiter, require_aiter
 
-try:
-    from aiter.ops.gemm_op_a6w6 import (
-        gemm_a6w6,
-        mxfp6_gemm_pack_size,
-        quant_mxfp6_gemm,
-    )
-except Exception:
-    # The model preflight reports a detailed error before conversion is used.
-    gemm_a6w6 = None
-    mxfp6_gemm_pack_size = None
-    quant_mxfp6_gemm = None
+# The model preflight reports a detailed error if AITER does not have this API.
+_A6W6 = "aiter.ops.gemm_op_a6w6"
 
 
 @torch.library.custom_op("xfuser::mxfp6_gemm", mutates_args=())
@@ -27,8 +19,9 @@ def _mxfp6_gemm(
     out_features: int,
     in_features: int,
 ) -> torch.Tensor:
-    activation_packed, activation_scale = quant_mxfp6_gemm(input_2d)
-    return gemm_a6w6(
+    a6w6 = require_aiter(_A6W6)
+    activation_packed, activation_scale = a6w6.quant_mxfp6_gemm(input_2d)
+    return a6w6.gemm_a6w6(
         activation_packed,
         weight_packed,
         activation_scale,
@@ -65,7 +58,7 @@ def _mxfp6_gemm_prequantized(
     out_features: int,
     in_features: int,
 ) -> torch.Tensor:
-    return gemm_a6w6(
+    return require_aiter(_A6W6).gemm_a6w6(
         activation_packed,
         weight_packed,
         activation_scale,
@@ -111,6 +104,9 @@ class xFuserMXFP6Linear(nn.Module):
         dtype = torch.bfloat16 if dtype is None else dtype
         if dtype != torch.bfloat16:
             raise TypeError("AITER MXFP6 linear supports only torch.bfloat16")
+        # forward_prequantized gets the pack sizes in code that Dynamo traces,
+        # where the AITER loader must not run. Thus get the function here.
+        self._pack_size_fn = getattr(load_aiter(_A6W6), "mxfp6_gemm_pack_size", None)
 
         self.in_features = in_features
         self.out_features = out_features
@@ -201,7 +197,7 @@ class xFuserMXFP6Linear(nn.Module):
             raise RuntimeError("MXFP6 full-precision weight is unavailable")
         if self._is_fsdp_managed_parameter(self.weight):
             raise RuntimeError("Quantize MXFP6 weights before fully_shard")
-        weight_packed, weight_scale = quant_mxfp6_gemm(self.weight)
+        weight_packed, weight_scale = require_aiter(_A6W6).quant_mxfp6_gemm(self.weight)
         self._install_packed_state(weight_packed, weight_scale)
 
     def _load_from_state_dict(
@@ -228,7 +224,9 @@ class xFuserMXFP6Linear(nn.Module):
         if has_packed:
             incoming_packed = state_dict[packed_key]
             incoming_scale = state_dict[scale_key]
-            expected_packed, expected_scale = mxfp6_gemm_pack_size(self.out_features, self.in_features)
+            expected_packed, expected_scale = require_aiter(_A6W6).mxfp6_gemm_pack_size(
+                self.out_features, self.in_features
+            )
             if (
                 incoming_packed.dtype != torch.uint8
                 or incoming_scale.dtype != torch.uint8
@@ -321,7 +319,7 @@ class xFuserMXFP6Linear(nn.Module):
         """Run the GEMM on an activation already packed in the A6W6 layout."""
         rows = math.prod(logical_shape[:-1])
         if logical_shape[-1] != self.in_features or (payload.numel(), scale.numel()) != tuple(
-            mxfp6_gemm_pack_size(rows, self.in_features)
+            self._pack_size_fn(rows, self.in_features)
         ):
             raise ValueError(
                 f"MXFP6 packed sizes {(payload.numel(), scale.numel())} do not match "

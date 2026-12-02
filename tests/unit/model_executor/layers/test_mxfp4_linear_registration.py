@@ -1,5 +1,6 @@
 """MXFP4 registration tests that do not require AITER kernels."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -27,13 +28,8 @@ def fake_aiter_quantization(runtime, monkeypatch):
 
         return quantize
 
-    monkeypatch.setattr(
-        runtime.module,
-        "aiter",
-        SimpleNamespace(QuantType=quant_type, get_hip_quant=get_hip_quant),
-        raising=False,
-    )
-    monkeypatch.setattr(runtime.module, "shuffle_weight", lambda weight, layout: weight, raising=False)
+    monkeypatch.setitem(sys.modules, "aiter", SimpleNamespace(QuantType=quant_type, get_hip_quant=get_hip_quant))
+    monkeypatch.setitem(sys.modules, "aiter.ops.shuffle", SimpleNamespace(shuffle_weight=lambda weight, layout: weight))
 
 
 def test_quantized_weight_is_non_trainable_parameter_and_scale_is_buffer(

@@ -9,26 +9,29 @@ import torch
 from torch import nn
 
 from xfuser.config.attention_a2a_codecs import MXFP6
+from xfuser.model_executor.layers.aiter_imports import aiter_import_error, load_aiter
 
-try:
-    from aiter.ops.gemm_op_a6w4 import (
-        gemm_a6w4,
-        mxfp4_gemm_pack_size,
-        quant_mxfp4_gemm_hip_out,
-    )
-    from aiter.ops.gemm_op_a6w6 import (
-        mxfp6_gemm_pack_size,
-        quant_mxfp6_gemm,
-    )
-except Exception as exc:  # noqa: BLE001 - preserve the preflight failure
-    _AITER_MIXED_IMPORT_ERROR = exc
-    gemm_a6w4 = None
-    mxfp4_gemm_pack_size = None
-    mxfp6_gemm_pack_size = None
-    quant_mxfp4_gemm_hip_out = None
-    quant_mxfp6_gemm = None
-else:
-    _AITER_MIXED_IMPORT_ERROR = None
+_A6W4 = "aiter.ops.gemm_op_a6w4"
+_A6W6 = "aiter.ops.gemm_op_a6w6"
+# The AITER module of each function that the mixed-MXFP linears use.
+_API_MODULES = {
+    "mxfp4_gemm_pack_size": _A6W4,
+    "mxfp6_gemm_pack_size": _A6W6,
+    "quant_mxfp4_gemm_hip_out": _A6W4,
+    "quant_mxfp6_gemm": _A6W6,
+    "gemm_a6w4": _A6W4,
+}
+
+
+def _api(name: str):
+    """Return the AITER function ``name``, or None if AITER does not have it."""
+    function = getattr(load_aiter(_API_MODULES[name]), name, None)
+    return function if callable(function) else None
+
+
+def _import_error_detail(name: str) -> str:
+    error = aiter_import_error(_API_MODULES[name])
+    return f": {type(error).__name__}: {error}" if error is not None else ""
 
 
 _SUPPORTED_DTYPES = frozenset({torch.bfloat16})
@@ -40,15 +43,11 @@ _FP4_TILE_BYTES = 16384
 _FP6_TILE_BYTES = 24576
 
 
-def _require_api(name: str, value):
-    if callable(value):
-        return value
-    detail = (
-        f": {type(_AITER_MIXED_IMPORT_ERROR).__name__}: {_AITER_MIXED_IMPORT_ERROR}"
-        if _AITER_MIXED_IMPORT_ERROR is not None
-        else ""
-    )
-    raise RuntimeError(f"AITER mixed-MXFP API {name} is unavailable{detail}")
+def _require_api(name: str):
+    function = _api(name)
+    if function is None:
+        raise RuntimeError(f"AITER mixed-MXFP API {name} is unavailable{_import_error_detail(name)}")
+    return function
 
 
 def _abi_pack_sizes(
@@ -75,8 +74,8 @@ def _expected_pack_sizes(
     format_: str,
 ) -> tuple[int, int]:
     fallback = _abi_pack_sizes(rows, in_features, format_=format_)
-    size_fn = mxfp4_gemm_pack_size if format_ == "fp4" else mxfp6_gemm_pack_size
-    if callable(size_fn):
+    size_fn = _api("mxfp4_gemm_pack_size" if format_ == "fp4" else "mxfp6_gemm_pack_size")
+    if size_fn is not None:
         actual = tuple(int(value) for value in size_fn(rows, in_features))
         if actual != fallback:
             raise RuntimeError(f"AITER MXFP{format_[-1]} pack-size ABI mismatch: got {actual}, expected {fallback}")
@@ -128,21 +127,9 @@ def probe_mixed_mxfp_apis() -> tuple[bool, str | None]:
 
     if os.getenv("AITER_TRITON_ONLY", "0") == "1":
         return False, "mixed FP6/FP4 GEMMs require AITER ASM"
-    required = {
-        "mxfp4_gemm_pack_size": mxfp4_gemm_pack_size,
-        "mxfp6_gemm_pack_size": mxfp6_gemm_pack_size,
-        "quant_mxfp4_gemm_hip_out": quant_mxfp4_gemm_hip_out,
-        "quant_mxfp6_gemm": quant_mxfp6_gemm,
-        "gemm_a6w4": gemm_a6w4,
-    }
-    missing = [name for name, value in required.items() if not callable(value)]
+    missing = [name for name in _API_MODULES if _api(name) is None]
     if missing:
-        detail = (
-            f": {type(_AITER_MIXED_IMPORT_ERROR).__name__}: {_AITER_MIXED_IMPORT_ERROR}"
-            if _AITER_MIXED_IMPORT_ERROR is not None
-            else ""
-        )
-        return False, f"missing AITER APIs: {', '.join(missing)}{detail}"
+        return False, f"missing AITER APIs: {', '.join(missing)}{_import_error_detail(missing[0])}"
     try:
         _expected_pack_sizes(256, 128, format_="fp4")
         _expected_pack_sizes(256, 128, format_="fp6")
@@ -214,7 +201,7 @@ def _run_mixed_gemm(
             dtype=torch.bfloat16,
             device=input_2d.device,
         )
-    activation_packed, activation_scale = _require_api("quant_mxfp6_gemm", quant_mxfp6_gemm)(input_2d)
+    activation_packed, activation_scale = _require_api("quant_mxfp6_gemm")(input_2d)
     return _run_packed_mixed_gemm(
         activation_packed,
         activation_scale,
@@ -243,7 +230,7 @@ def _run_packed_mixed_gemm(
         format_="fp6",
         name="A6W4 activation",
     )
-    output = _require_api("gemm_a6w4", gemm_a6w4)(
+    output = _require_api("gemm_a6w4")(
         activation_packed,
         weight_packed,
         activation_scale,
@@ -408,7 +395,7 @@ class _xFuserMixedMXFPLinear(nn.Module):
         )
         packed = torch.zeros(packed_size, dtype=torch.uint8, device=target)
         scale = torch.zeros(scale_size, dtype=torch.uint8, device=target)
-        _require_api("quant_mxfp4_gemm_hip_out", quant_mxfp4_gemm_hip_out)(full_weight, packed, scale)
+        _require_api("quant_mxfp4_gemm_hip_out")(full_weight, packed, scale)
         _validate_packed_pair(
             packed,
             scale,

@@ -2,6 +2,11 @@ import tempfile
 import torch
 import unittest
 import pytest
+from tests._optional import import_optional
+
+# yunchang and xFuserLongContextAttention import AITER, which cannot load without a GPU.
+AttnType = import_optional("yunchang.kernels").AttnType
+
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.envs import PACKAGES_CHECKER, _is_hip
@@ -15,7 +20,6 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.distributed.parallel_state import destroy_model_parallel, destroy_distributed_environment
 from xfuser.core.long_ctx_attention import xFuserLongContextAttention
-from yunchang.kernels import AttnType
 
 pytestmark = pytest.mark.accelerator
 

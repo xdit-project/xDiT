@@ -51,7 +51,9 @@ stream held, so nothing runs on data that never came, and a watchdog thread logs
 what was missing and aborts the process, as NCCL's async error handling does.
 Tests can call `set_on_timeout("raise")`: the stream then moves on (that call's
 output is wrong) and the next call on this process raises an error naming the
-missing flags.
+missing flags. The mode applies to the waits enqueued after it is set, so it can
+change at any time: the watchdog aborts for each wait that holds its stream,
+whatever the mode is when the wait gives up.
 
 The library is loaded with ctypes, from the first of: XDIT_SDMA_LIB; a library
 built into this package's directory from the current source (`python
@@ -128,7 +130,8 @@ def on_timeout() -> str:
 
 def set_on_timeout(mode: str) -> str:
     """Set `on_timeout` to "abort" (the default) or "raise" (tests); returns the previous mode.
-    Set it before the transport's first use in the process: abort mode starts a watchdog."""
+    The mode applies to the waits enqueued after this call. A wait enqueued in abort mode holds
+    its stream if it gives up, and the watchdog then aborts the process also in raise mode."""
     global _on_timeout
     if mode not in ("abort", "raise"):
         raise ValueError(f"on_timeout must be abort or raise; got {mode!r}")
@@ -202,6 +205,7 @@ def load():
         "sx_wait_flags": [vp, u64, i, i, dbl, i, i, i, u64, i, i],
         "sx_take_error": [ip, ip, u64p],
         "sx_peek_error": [ip, ip, u64p],
+        "sx_peek_held": [ip, ip, u64p],
         "sx_debug_drop_flag": [i, i, i],
     }.items():
         getattr(lib, name).argtypes = argtypes
@@ -549,15 +553,17 @@ def _timeout_message(count: int, tag: int, call: int, missing: int) -> str:
 
 
 def _start_watchdog(lib) -> None:
-    """In abort mode, a thread that aborts the process once a flag wait has given up."""
+    """A thread that aborts the process when a flag wait that gave up holds its stream (a wait
+    enqueued in abort mode). It runs in each mode, because the mode can change later."""
     global _watchdog
-    if _watchdog is not None or on_timeout() != "abort":
+    if _watchdog is not None:
         return
 
     def watch():
         tag, call, missing = ctypes.c_int(), ctypes.c_int(), ctypes.c_uint64()
         while True:
-            count = lib.sx_peek_error(ctypes.byref(tag), ctypes.byref(call), ctypes.byref(missing))
+            # A wait in raise mode does not hold its stream: the next call raises for it instead.
+            count = lib.sx_peek_held(ctypes.byref(tag), ctypes.byref(call), ctypes.byref(missing))
             if count:
                 message = _timeout_message(count, tag.value, call.value, missing.value) + "; aborting"
                 logger.error(message)

@@ -52,11 +52,16 @@ def fake_aiter(runtime, monkeypatch):
             device=a.device,
         )
 
-    monkeypatch.setattr(module, "mxfp4_gemm_pack_size", size4)
-    monkeypatch.setattr(module, "mxfp6_gemm_pack_size", size6)
-    monkeypatch.setattr(module, "quant_mxfp6_gemm", pack_activation)
-    monkeypatch.setattr(module, "quant_mxfp4_gemm_hip_out", pack_weight)
-    monkeypatch.setattr(module, "gemm_a6w4", gemm)
+    monkeypatch.setitem(
+        sys.modules,
+        "aiter.ops.gemm_op_a6w4",
+        SimpleNamespace(mxfp4_gemm_pack_size=size4, quant_mxfp4_gemm_hip_out=pack_weight, gemm_a6w4=gemm),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "aiter.ops.gemm_op_a6w6",
+        SimpleNamespace(mxfp6_gemm_pack_size=size6, quant_mxfp6_gemm=pack_activation),
+    )
     return calls
 
 
@@ -87,7 +92,7 @@ def test_a6w4_prequantized_activation_matches_forward(runtime, fake_aiter):
         torch.randn(4, dtype=torch.bfloat16),
     )
     activation = torch.randn(1, 6, 8, dtype=torch.bfloat16)
-    payload, scale = module.quant_mxfp6_gemm(activation.view(-1, 8))
+    payload, scale = sys.modules["aiter.ops.gemm_op_a6w6"].quant_mxfp6_gemm(activation.view(-1, 8))
 
     assert layer.prequantized_input_codec == "mxfp6"
     output = layer.forward_prequantized(payload, scale, tuple(activation.shape))
@@ -124,8 +129,8 @@ def test_a6w4_packed_state_round_trip(runtime, fake_aiter):
     assert torch.equal(restored.weight_scale, source.weight_scale)
 
 
-def test_a6w4_probe_reports_missing_surface(runtime, monkeypatch):
-    monkeypatch.setattr(runtime.module, "gemm_a6w4", None)
+def test_a6w4_probe_reports_missing_surface(runtime, fake_aiter, monkeypatch):
+    monkeypatch.delattr(sys.modules["aiter.ops.gemm_op_a6w4"], "gemm_a6w4")
     available, reason = runtime.module.probe_mixed_mxfp_apis()
     assert not available
     assert "gemm_a6w4" in reason

@@ -244,7 +244,7 @@ def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue)
 
     # A lost flag then raises in the next check, and does not abort the process.
     os.environ["XDIT_SDMA_WAIT_S"] = "5"
-    transport.set_on_timeout("raise")
+    previous_mode = transport.set_on_timeout("raise")
     nbytes = 1 << 20
     try:
         device = _setup(rank, world_size, init_method, world_size)
@@ -276,6 +276,7 @@ def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue)
                 f"release {release}: {['', 'a flag wait gave up', 'wrong data'][int(failures.item())]}"
             )
     finally:
+        transport.set_on_timeout(previous_mode)
         destroy_model_parallel()
         destroy_distributed_environment()
 
@@ -926,8 +927,9 @@ def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, ker
     accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900, args=(fused,))
 
 
-def _lost_flag_worker(rank, world_size, init_method, kernel_issue):
+def _lost_flag_worker(rank, world_size, init_method, first_mode, kernel_issue):
     import os
+    import time
 
     import torch.distributed as dist
     from yunchang.globals import PROCESS_GROUP
@@ -936,19 +938,23 @@ def _lost_flag_worker(rank, world_size, init_method, kernel_issue):
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.core.distributed.sdma import transport
 
-    # Before the transport's first use: abort mode would start a watchdog that ends the process.
-    transport.set_on_timeout("raise")
-
+    # The mode at the first use of the transport, when the watchdog starts.
+    previous_mode = transport.set_on_timeout(first_mode)
     case = (1, 64, 64, 5, 5, 0, 0, True, 1, False)
     try:
         _setup(rank, world_size, init_method, world_size)
         exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 0, kernel_issue=kernel_issue)
+        # A process that used the transport in abort mode, for example a long-lived test rank,
+        # can change to raise mode: then a lost flag raises, and does not abort the process.
+        transport.set_on_timeout("raise")
         dist.barrier()
         # In rank 0's next call, its output push (the call's second issue) to its first peer,
         # rank 1, loses its flag: rank 1's wait for the outputs gives up, and no one waits on it.
         if rank == 0:
             transport.debug_drop_flag(1, 1, 0)
         exchange_mismatches(PROCESS_GROUP.ULYSSES_PG, case, 1, kernel_issue=kernel_issue)
+        # The watchdog reads the record each 0.1 s: give it time to see the record and abort.
+        time.sleep(0.5)
         try:
             transport.raise_if_waits_gave_up()
             message = ""
@@ -958,9 +964,74 @@ def _lost_flag_worker(rank, world_size, init_method, kernel_issue):
         dist.all_gather_object(every, message)
         assert every[0] == "" and "wait 1, flag words [0] never set" in every[1], every
     finally:
+        transport.set_on_timeout(previous_mode)
         destroy_model_parallel()
         destroy_distributed_environment()
 
 
-def test_lost_flag_is_reported_by_the_rank_that_waited(accelerator_ranks, kernel_issue):
-    accelerator_ranks(_lost_flag_worker, world_size=2, timeout=300, args=(kernel_issue,))
+@pytest.mark.parametrize("first_mode", ["raise", "abort"])
+def test_lost_flag_is_reported_by_the_rank_that_waited(accelerator_ranks, first_mode, kernel_issue):
+    accelerator_ranks(_lost_flag_worker, world_size=2, timeout=300, args=(first_mode, kernel_issue))
+
+
+def _held_wait_worker(rank, world_size, init_method, first_mode, kernel_issue):
+    import os
+    import threading
+
+    import torch
+    import torch.distributed as dist
+    from yunchang.globals import PROCESS_GROUP
+
+    os.environ["XDIT_SDMA_WAIT_S"] = "2"
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.core.distributed.sdma import transport
+
+    # The watchdog calls os.abort(). Record the call, so that the rank can let its stream go on.
+    real_abort, aborted = os.abort, threading.Event()
+    os.abort = aborted.set
+    # The mode at the first use of the transport, when the watchdog starts.
+    previous_mode = transport.set_on_timeout(first_mode)
+    nbytes = 1 << 20
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        stream = torch.cuda.current_stream()
+        g = transport.group_for(PROCESS_GROUP.ULYSSES_PG, kernel_issue)
+        inbox = g.buffer("inbox", nbytes)
+        route = g.route("inbox", lambda: [[(0, inbox, 0, nbytes)]], 0)
+        src = torch.full((nbytes // 8,), rank, dtype=torch.int64, device=device)
+        transport.set_on_timeout("abort")
+        # Rank 0's send loses its flag to rank 1: rank 1's wait on channel 0 gives up.
+        if rank == 0:
+            transport.debug_drop_flag(1, 0, 0)
+        call = g.begin()
+        call.send(route, src, stream, last=True)
+        call.wait(0, stream, last=True)
+        # The wait is enqueued in abort mode, so it holds the stream when it gives up. A change
+        # to raise mode before that must not stop the abort.
+        transport.set_on_timeout("raise")
+        message = ""
+        if rank == 1:
+            aborted.wait(30)
+            # Set the lost flag word from a different stream, so that the held wait ends.
+            with torch.cuda.stream(torch.cuda.Stream(device=device)):
+                g._flags.local.view(torch.int32)[0].fill_(1)
+            torch.cuda.synchronize()
+            try:
+                transport.raise_if_waits_gave_up()
+            except RuntimeError as error:
+                message = str(error)
+        torch.cuda.synchronize()
+        every = [None] * world_size
+        dist.all_gather_object(every, (aborted.is_set(), message))
+        assert every[0] == (False, ""), every
+        assert every[1][0] and "flag words [0] never set" in every[1][1], every
+    finally:
+        transport.set_on_timeout(previous_mode)
+        os.abort = real_abort
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@pytest.mark.parametrize("first_mode", ["raise", "abort"])
+def test_held_wait_aborts_after_a_change_to_raise_mode(accelerator_ranks, first_mode, kernel_issue):
+    accelerator_ranks(_held_wait_worker, world_size=2, timeout=300, args=(first_mode, kernel_issue))

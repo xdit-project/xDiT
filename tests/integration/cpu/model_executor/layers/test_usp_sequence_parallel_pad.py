@@ -15,11 +15,17 @@ outlived the trim would cut the joint keys' share of K off again.
 Replicated joint text must remain visible exactly once while the declared real
 length excludes only image padding. Check image and text queries independently
 of the compiler assertions against unpadded CPU attention.
+
+These tests do not use AITER. yunchang imports AITER if it can, but catches only
+ImportError, and without a GPU AITER raises RuntimeError on import. Thus each
+rank makes AITER unimportable, and yunchang loads as on a host without AITER.
 """
 
+import importlib.util
 import os
 import queue
 import shutil
+import sys
 import time
 import traceback
 from types import SimpleNamespace
@@ -94,7 +100,6 @@ def _wire_usp_to_gloo(torch, ulysses, ring):
         attention_backend=AttentionBackendType.SDPA_FLASH,
         runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
     )
-    usp.PROCESS_GROUP = PROCESS_GROUP
     usp.get_sequence_parallel_world_size = lambda: ulysses * ring
     usp.get_ulysses_parallel_world_size = lambda: ulysses
     usp.get_ring_parallel_world_size = lambda: ring
@@ -212,6 +217,8 @@ def _packed_keys_error(torch, usp, rank, world_size):
 
 
 def _worker(rank, world_size, init_method, result_queue, ulysses, ring, compile_backends, cases, scenario="plain"):
+    # See the module docstring. A spawned rank has its own sys.modules, so this does not change the pytest process.
+    sys.modules["aiter"] = None
     # The CPU path is the one under test, whatever accelerators the machine has.
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     os.environ["HIP_VISIBLE_DEVICES"] = ""
@@ -281,10 +288,20 @@ def _compile_backends():
     return ["aot_eager"] + (["inductor"] if any(cxx and shutil.which(cxx) for cxx in config.cpp.cxx) else [])
 
 
+def _require_yunchang():
+    """Skip when yunchang is not installed.
+
+    Find yunchang without importing it: an import here would also import AITER, or
+    keep a yunchang without AITER in the pytest process for the tests that follow.
+    """
+    if importlib.util.find_spec("yunchang") is None:
+        pytest.skip("yunchang builds the Ulysses and ring process groups")
+
+
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
     torch = pytest.importorskip("torch")
-    pytest.importorskip("yunchang", reason="yunchang builds the Ulysses and ring process groups")
+    _require_yunchang()
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]
@@ -311,7 +328,7 @@ def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
 @pytest.mark.parametrize("mode", ["ulysses", "ring", "hybrid"])
 def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp_path, mode):
     torch = pytest.importorskip("torch")
-    pytest.importorskip("yunchang", reason="yunchang builds the Ulysses and ring process groups")
+    _require_yunchang()
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]
@@ -332,7 +349,7 @@ def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, mode):
     torch = pytest.importorskip("torch")
-    pytest.importorskip("yunchang", reason="yunchang builds the Ulysses and ring process groups")
+    _require_yunchang()
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]

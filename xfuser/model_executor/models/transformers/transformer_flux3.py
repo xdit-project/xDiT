@@ -17,11 +17,12 @@ from xfuser.core.distributed import (
     get_runtime_state,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
+    get_yunchang_process_group,
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack
-from xfuser.model_executor.layers.usp import PROCESS_GROUP, USP, attention
+from xfuser.model_executor.layers.usp import USP, attention
 from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
     StaticBlockInputs,
@@ -148,7 +149,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
                 lambda q, k, v: self._norm_rope(attn, q, k, v, image_rotary_emb),
                 backend=self._backend(),
                 attention_kwargs=self._attention_kwargs(),
-                group=PROCESS_GROUP.ULYSSES_PG,
+                group=get_yunchang_process_group().ULYSSES_PG,
                 pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
                     qkv, attn.norm_q, attn.norm_k, image_rotary_emb, world=world, head_dim=head_dim
                 ),

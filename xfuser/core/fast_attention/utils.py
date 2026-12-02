@@ -4,16 +4,21 @@
 # Copyright (c) 2024 NICS-EFC Lab of Tsinghua University.
 
 import torch
+from typing import TYPE_CHECKING
 from xfuser.core.distributed import (
     get_dp_group,
     get_data_parallel_rank,
 )
-from diffusers import DiffusionPipeline
-from diffusers.models.transformers.transformer_2d import Transformer2DModel
 from collections import Counter
 import os
 import json
 import numpy as np
+
+if TYPE_CHECKING:
+    # The diffusers models load torchao, which queries the device on ROCm at
+    # import (#1043).
+    from diffusers import DiffusionPipeline
+    from diffusers.models.transformers.transformer_2d import Transformer2DModel
 
 
 from .fast_attn_state import (
@@ -75,7 +80,7 @@ def compression_loss(a, b):
     return global_loss
 
 
-def transformer_forward_pre_hook(m: Transformer2DModel, args, kwargs):
+def transformer_forward_pre_hook(m: "Transformer2DModel", args, kwargs):
     # Import at call time: xfuser.model_executor.layers imports
     # xfuser.model_executor.base_wrapper, which imports this package.
     from xfuser.model_executor.layers.attention_processor import xFuserAttentionBaseWrapper
@@ -145,7 +150,7 @@ def transformer_forward_pre_hook(m: Transformer2DModel, args, kwargs):
         fast_attn.need_cache_output = True
 
 
-def select_methods(pipe: DiffusionPipeline):
+def select_methods(pipe: "DiffusionPipeline"):
     blocks = pipe.transformer.transformer_blocks
     transformer: Transformer2DModel = pipe.transformer
     attn_name = get_fast_attn_layer_name()
@@ -198,7 +203,7 @@ def select_methods(pipe: DiffusionPipeline):
 
 
 def set_methods(
-    pipe: DiffusionPipeline,
+    pipe: "DiffusionPipeline",
     blocks_methods: list,
 ):
     attn_name = get_fast_attn_layer_name()
@@ -207,7 +212,7 @@ def set_methods(
         getattr(block, attn_name).processor.fast_attn.set_methods(blocks_methods[blocki])
 
 
-def statistics(pipe: DiffusionPipeline):
+def statistics(pipe: "DiffusionPipeline"):
     attn_name = get_fast_attn_layer_name()
     blocks = pipe.transformer.transformer_blocks
     counts = Counter(
@@ -218,7 +223,7 @@ def statistics(pipe: DiffusionPipeline):
         logger.info(f"{attn_name} {k} {v / total}")
 
 
-def fast_attention_compression(pipe: DiffusionPipeline):
+def fast_attention_compression(pipe: "DiffusionPipeline"):
     config_file = get_fast_attn_config_file()
     logger.info(f"config file is {config_file}")
 

@@ -26,8 +26,8 @@
 //
 // The compute stream waits for flags with sx_wait_flags, a one-thread kernel whose wait is
 // bounded: a flag that never lands is recorded (sx_peek_error / sx_take_error), and the stream
-// either moves on or stays held for the host to abort the process. The kernel resets the
-// flags it waited for, so the next use of the same words needs no separate clear.
+// either moves on or stays held for the host to abort the process (sx_peek_held). The kernel
+// resets the flags it waited for, so the next use of the same words needs no separate clear.
 //
 // Functions return 0 on success and a negative code otherwise.
 #include <hip/hip_runtime.h>
@@ -54,6 +54,10 @@ struct SxError {
   unsigned long long missing;  // first one: bit i set if flag word i never read 1
   int tag;                     // first one: caller's tag (which wait) and call id
   int call;
+  unsigned long long held;          // waits that timed out and hold their stream now
+  unsigned long long held_missing;  // as missing, tag and call, for a wait that holds its stream
+  int held_tag;
+  int held_call;
 };
 
 namespace {
@@ -157,7 +161,8 @@ __global__ void release_trigger(hsa_signal_value_t* value) {
 // `more_count` words at `more`, if any, which report as `more_tag`. Once `budget` wall-clock
 // ticks have passed it records which words were missing; then it returns, or with `block` keeps
 // waiting, holding the stream so no work after it runs on data that never came (the host's
-// watchdog aborts the process).
+// watchdog aborts the process). A wait that holds its stream counts in `err->held` until its
+// flags land.
 __global__ void wait_flags(int* words, int count, int skip, unsigned long long budget, SxError* err, int tag,
                            int call, int block, int* more, int more_count, int more_tag) {
   unsigned long long start = wall_clock64();
@@ -179,9 +184,18 @@ __global__ void wait_flags(int* words, int count, int skip, unsigned long long b
       __threadfence_system();
       if (!block) break;
       recorded = true;
+      // Details for the report of the watchdog, if no other wait holds its stream now.
+      if (__hip_atomic_load(&err->held, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) == 0) {
+        err->held_missing = missing ? missing : more_missing;
+        err->held_tag = missing ? tag : more_tag;
+        err->held_call = call;
+        __threadfence_system();
+      }
+      __hip_atomic_fetch_add(&err->held, 1ull, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
     }
     __builtin_amdgcn_s_sleep(2);
   }
+  if (recorded) __hip_atomic_fetch_add(&err->held, ~0ull, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
   for (int i = 0; i < count; ++i) __hip_atomic_store(words + i, 0, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
   for (int i = 0; i < more_count; ++i) __hip_atomic_store(more + i, 0, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
   __threadfence_system();
@@ -801,6 +815,19 @@ int sx_peek_error(int* tag, int* call, uint64_t* missing) {
   *call = e->call;
   *missing = e->missing;
   return (int)(count > 0x7fffffff ? 0x7fffffff : count);
+}
+
+// Returns how many waits that timed out hold their stream now (0 if none), and the tag, call id
+// and missing-flag mask of one of them. sx_take_error does not clear it: a held stream stays held.
+int sx_peek_held(int* tag, int* call, uint64_t* missing) {
+  volatile SxError* e = g_error;
+  if (e == nullptr) return 0;
+  unsigned long long held = e->held;
+  if (held == 0) return 0;
+  *tag = e->held_tag;
+  *call = e->held_call;
+  *missing = e->held_missing;
+  return (int)(held > 0x7fffffff ? 0x7fffffff : held);
 }
 
 // Returns how many bounded waits ran out since the last call (0 if none) and the first one's

@@ -204,9 +204,11 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
             "[Cache methods](caching.md) come from the model presets; `pipefusion` additionally",
             "requires a compatible DBCache layout and is described in the PipeFusion guide.",
             "[LoRA](lora.md) means supported startup fusion, not runtime adapter switching.",
+            "See [SPD](spectral_progressive_diffusion.md) for each supported checkpoint's",
+            "scales, schedule, and DBCache settings.",
             "",
-            "| Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA |",
-            "| --- | --- | --- | --- | --- | --- |",
+            "| Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA | SPD |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
     for index, entry in enumerate(entries):
@@ -227,6 +229,7 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
             "✓" if sparse else "—",
             methods,
             _flag(entry, "supports_lora"),
+            _flag(entry, "supports_spd"),
         ]
         lines.append("| " + " | ".join(values) + " |")
     lines.extend(

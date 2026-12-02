@@ -46,6 +46,7 @@ from xfuser.model_executor.cache.presets import (
     ModelCacheConfig,
 )
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
+from xfuser.core.spectral_progressive_diffusion.hooks import spd_request
 from xfuser.core.distributed import (
     get_world_group,
     get_model_replica_group,
@@ -239,6 +240,7 @@ class ModelCapabilities:
     use_fp6_gemms: bool = False
     use_a6w4_gemms: bool = False
     supports_step_caching: bool = False
+    supports_spd: bool = False
     supports_lora: bool = False
     # The runner fuses the LoRA into bf16 weights before quantized GEMMs are materialized.
     supports_lora_with_quantized_gemms: bool = False
@@ -429,6 +431,10 @@ class xFuserModel(abc.ABC):
     default_input_values: DefaultInputValues = DefaultInputValues()
     settings: ModelSettings = ModelSettings()
     checkpoint_request_defaults: dict = {}
+
+    spd_integration: Optional[dict] = None
+    spd_power: Optional[Callable[[float, Tuple[int, int]], float]] = None
+    spd_transition_step: Optional[Callable] = None
 
     # Attention heads of the model's transformer(s). When set, a --ulysses_degree that
     # does not divide it is refused while validating the config, before any weights are
@@ -718,6 +724,12 @@ class xFuserModel(abc.ABC):
     def _get_runtime_state_pipeline(self):
         return self.pipe
 
+    def _spd_cache_transition_hook(self):
+        from xfuser.model_executor.cache.adapters.cache_dit.spd import spd_cache_transition_hook
+
+        transformers = [getattr(self.pipe, name, None) for name in self.settings.transformer_attr_names]
+        return spd_cache_transition_hook(*transformers)
+
     def _apply_step_cache(self) -> None:
         from xfuser.core.distributed import get_tensor_model_parallel_world_size
         from xfuser.model_executor.cache.adapters import apply_cache
@@ -783,6 +795,9 @@ class xFuserModel(abc.ABC):
             cache_config=self.config.cache_config,
             transformer_attr=self.settings.transformer_attr_names[0],
         )
+        if getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,):
+            if self._spd_cache_transition_hook() is None:
+                raise RuntimeError("SPD found no Cache-DiT context to reset after applying the step cache.")
         log(
             f"Step cache applied: method={cache_method}"
             + (f" (engine={engine_method})" if engine_method != cache_method else "")
@@ -868,6 +883,26 @@ class xFuserModel(abc.ABC):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         """Validate if the model supports requested config"""
+        if config.use_spd:
+            if not self.capabilities.supports_spd:
+                raise ValueError(f"Model {self.settings.model_name} does not support --use_spd yet.")
+            if self.spd_power is None and self.spd_transition_step is None:
+                raise ValueError(f"Model {self.settings.model_name} has no SPD transition planner.")
+            if (config.ring_degree or 1) > 1:
+                raise ValueError("--use_spd does not support Ring attention yet; set --ring_degree 1.")
+            if config.pipefusion_parallel_degree > 1:
+                raise ValueError("--use_spd does not support PipeFusion; set --pipefusion_parallel_degree 1.")
+            if config.cache_method not in (None, "dbcache"):
+                raise ValueError(f"--use_spd supports --cache_method dbcache only, got {config.cache_method}.")
+            if config.profile_capture_phase:
+                raise ValueError("--use_spd does not support --profile_capture_phase; disable capture-phase profiling.")
+            if self.spd_transition_step is not None and config.spd_tolerance != xFuserArgs.spd_tolerance:
+                warn_once(
+                    logger,
+                    "%s ignores --spd_tolerance=%s because the native schedule determines the SPD transition.",
+                    self.settings.model_name,
+                    config.spd_tolerance,
+                )
         config._validate_gemm_quantization_flags()
         if config.lora_path:
             if not self.capabilities.supports_lora:
@@ -1205,6 +1240,8 @@ class xFuserModel(abc.ABC):
         after its last step, so a shortened warmup would leave every later call starting
         partway through the schedule, and some of its backend paths uncompiled.
         """
+        if getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,):
+            return None  # Reach every SPD grid and expert before timed requests.
         if runtime_state_is_initialized():
             runtime_state = get_runtime_state()
             if runtime_state.has_attention_schedule() or runtime_state.has_gemm_schedule():
@@ -1297,6 +1334,7 @@ class xFuserModel(abc.ABC):
             self._get_compile_dynamic(input_args) if pp_degree > 1 else self._get_compile_dynamic()
         )
         cache_targets = set(self.settings.transformer_attr_names if self.config.cache_method else ())
+        spd_stages = getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,)
         requested_shards = getattr(self.config, "fully_shard_components", None)
         compile_args = copy.deepcopy(input_args)
         warmup_steps = self._compile_warmup_steps(input_args)
@@ -1344,6 +1382,8 @@ class xFuserModel(abc.ABC):
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
                 kwargs = {**compile_kwargs, **usp_sdma.compile_kwargs(compile_kwargs["mode"], module)}
+            if spd_stages and name in self.settings.transformer_attr_names:
+                kwargs = {**kwargs, "dynamic": False}
             blockwise = name in stages or name in sharded or name in cache_targets or self._prefer_blockwise_compile()
             if not blockwise:
                 setattr(self.pipe, name, self._compile_whole(module, kwargs))
@@ -1864,6 +1904,23 @@ class xFuserModel(abc.ABC):
         breaks when CPU offload runs the pipeline on cpu.
         """
         return torch.Generator(device=self.pipe._execution_device).manual_seed(seed)
+
+    def _install_spd_hooks(self, pipe_kwargs):
+        on_transition = None
+        if self.config.cache_method and self.config.spd_scales != (1.0,):
+            # Compile warmup can run before the cache is attached.
+            on_transition = self._spd_cache_transition_hook()
+
+        return spd_request(
+            self.pipe,
+            **self.spd_integration,
+            spd_scales=self.config.spd_scales,
+            spd_tolerance=self.config.spd_tolerance,
+            spd_power=self.spd_power,
+            spd_on_transition=on_transition,
+            spd_transition_step=self.spd_transition_step,
+            **pipe_kwargs,
+        )
 
     @abc.abstractmethod
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:

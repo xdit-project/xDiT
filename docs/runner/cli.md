@@ -32,6 +32,7 @@ enable a setting and their `--no-...` spellings disable it.
 - [Attention backends and communication](#attention-backends-and-communication)
 - [Sparse attention](#sparse-attention)
 - [Step caching](#step-caching)
+- [Spectral Progressive Diffusion](#spectral-progressive-diffusion)
 - [Benchmarking, profiling, and output](#benchmarking-profiling-and-output)
 
 ## Model selection and adapters
@@ -192,6 +193,17 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-use_fbcache"></a><a id="--use_fbcache"></a>`--use_fbcache` | `False` | \[Deprecated\] Use --cache\_method fbcache instead. |
 | <a id="-cache_method"></a><a id="--cache_method"></a>`--cache_method` `{teacache,fbcache,dbcache,pipefusion}` | `None` | Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. |
 | <a id="-cache_config"></a><a id="--cache_config"></a>`--cache_config` `TEXT` | `None` | JSON string of advanced config overrides merged on top of preset defaults. E.g. '{"residual\_diff\_threshold": 0.5, "max\_warmup\_steps": 6}'. Cache-DiT engines use DBCacheConfig fields; in-tree TeaCache/FBCache accept only residual\_diff\_threshold. |
+
+## Spectral Progressive Diffusion
+
+See [Spectral Progressive Diffusion](spectral_progressive_diffusion.md)
+for supported checkpoint settings and calibration.
+
+| Syntax | Parser default | Description |
+| --- | --- | --- |
+| <a id="-use_spd"></a><a id="--use_spd"></a>`--use_spd` | `False` | Enable Spectral Progressive Diffusion on a supported checkpoint. |
+| <a id="-spd_scales"></a><a id="--spd_scales"></a>`--spd_scales` `FLOAT [FLOAT ...]` | `(0.75, 1.0)` | Increasing spatial scales ending at 1. The model adapter selects supported stage grids. |
+| <a id="-spd_tolerance"></a><a id="--spd_tolerance"></a>`--spd_tolerance` `FLOAT` | `0.01` | Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01. |
 
 ## Benchmarking, profiling, and output
 

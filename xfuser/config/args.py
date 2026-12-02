@@ -224,6 +224,27 @@ def _add_attention_a2a_args(parser) -> None:
     )
 
 
+def _add_spd_args(parser) -> None:
+    parser.add_argument(
+        "--use_spd",
+        action="store_true",
+        help="Enable Spectral Progressive Diffusion on a supported checkpoint.",
+    )
+    parser.add_argument(
+        "--spd_scales",
+        type=float,
+        nargs="+",
+        default=xFuserArgs.spd_scales,
+        help="Increasing spatial scales ending at 1. The model adapter selects supported stage grids.",
+    )
+    parser.add_argument(
+        "--spd_tolerance",
+        type=float,
+        default=0.01,
+        help="Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01.",
+    )
+
+
 @dataclass
 class xFuserArgs:
     """Arguments for xFuser engine."""
@@ -244,6 +265,9 @@ class xFuserArgs:
     # use_profiler: bool = False
     use_torch_compile: bool = False
     use_onediff: bool = False
+    use_spd: bool = False
+    spd_scales: Tuple[float, ...] = (0.75, 1.0)
+    spd_tolerance: float = 0.01
     # Parallel arguments
     # data parallel
     data_parallel_degree: int = 1
@@ -410,6 +434,15 @@ class xFuserArgs:
     audio_prompt: Optional[str] = None
 
     def __post_init__(self):
+        if not math.isfinite(self.spd_tolerance) or not 0 < self.spd_tolerance < 1:
+            raise ValueError("--spd_tolerance must be finite and in (0, 1)")
+        if not self.spd_scales or any(
+            isinstance(scale, bool) or not math.isfinite(scale) or not 0 < scale <= 1 for scale in self.spd_scales
+        ):
+            raise ValueError("--spd_scales must contain finite spatial scales in (0, 1]")
+        if self.spd_scales[-1] != 1 or any(left >= right for left, right in zip(self.spd_scales, self.spd_scales[1:])):
+            raise ValueError("--spd_scales must increase strictly and end at 1")
+        self.spd_scales = tuple(self.spd_scales)
         if isinstance(self.sparseattn_block_size, str):
             self.sparseattn_block_size = block_size(self.sparseattn_block_size)
         if isinstance(self.vae_dtype, str):
@@ -755,6 +788,7 @@ class xFuserArgs:
                 "E.g. '{\"residual_diff_threshold\": 0.5}'."
             ),
         )
+        _add_spd_args(runtime_group)
         runtime_group.add_argument(
             "--attention_backend",
             type=str,
@@ -1809,6 +1843,7 @@ class xFuserArgs:
                 "Cache-DiT engines use DBCacheConfig fields; in-tree TeaCache/FBCache accept only residual_diff_threshold."
             ),
         )
+        _add_spd_args(parser)
         return parser
 
     @classmethod

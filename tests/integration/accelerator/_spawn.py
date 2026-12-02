@@ -15,12 +15,19 @@ A rank sets up the SIGUSR1 handler only when _guard starts, and the handler goes
 away when the interpreter shuts down. Outside that time, SIGUSR1 stops the rank
 (exit code -10) and the rank writes no stacks. The failure message names these
 ranks.
+
+With ``XFUSER_TEST_RANK_POOL=1``, one ``RankPool`` with a rank for each visible
+device serves the session. Each rank imports once, then runs each test body that
+the parent sends. A test with world size N runs on ranks 0 to N-1. The parent
+replaces the pool after a failure or timeout.
 """
 
 import faulthandler
 import os
+import pickle
 import queue
 import signal
+import sys
 import time
 import traceback
 
@@ -32,6 +39,9 @@ _PEER_GRACE = 5
 _POLL_INTERVAL = 0.2
 # After SIGUSR1, give a rank this long to write its stacks.
 _STACK_DUMP_WAIT = 2
+
+_pool = None
+_pool_starts = 0
 
 
 def _require_devices(world_size):
@@ -46,6 +56,10 @@ def _require_devices(world_size):
 def spawn_accelerator_ranks(worker, tmp_path, *, world_size, timeout=600, init_filename="dist-init", args=()):
     torch = _require_devices(world_size)
     init_method = f"file://{tmp_path / init_filename}"
+    if os.environ.get("XFUSER_TEST_RANK_POOL") == "1":
+        _run_in_pool(torch, worker, init_method, world_size, timeout, args)
+        return
+
     context = torch.multiprocessing.get_context("spawn")
     result_queue = context.Queue()
     processes = [
@@ -150,8 +164,136 @@ def _guard(rank, world_size, init_method, worker, result_queue, args):
     result_queue.put((rank, None))
 
 
+# The variables that _set_rank_environment sets for one test.
+_RANK_ENVIRONMENT = ("RANK", "LOCAL_RANK", "WORLD_SIZE", "MASTER_ADDR")
+
+
 def _set_rank_environment(rank, world_size):
     os.environ["RANK"] = str(rank)
     os.environ["LOCAL_RANK"] = str(rank)
     os.environ["WORLD_SIZE"] = str(world_size)
     os.environ["MASTER_ADDR"] = "127.0.0.1"
+
+
+def _run_in_pool(torch, worker, init_method, world_size, timeout, args):
+    global _pool, _pool_starts
+    if _pool is None:
+        _pool = RankPool(torch, torch.cuda.device_count())
+        _pool_starts += 1
+    details = _pool.run(worker, init_method, world_size, args, timeout)
+    if details:
+        # The ranks can hold broken communicators or a hung collective. Start a new pool for the next test.
+        close_pool(timeout=0)
+        pytest.fail("\n".join(details))
+
+
+def close_pool(timeout=10):
+    global _pool
+    if _pool is not None:
+        _pool.close(timeout)
+        _pool = None
+
+
+def pool_starts():
+    return _pool_starts
+
+
+class RankPool:
+    """One rank process for each device. The processes run test bodies one after another."""
+
+    def __init__(self, torch, size):
+        self.size = size
+        context = torch.multiprocessing.get_context("spawn")
+        self._tasks = [context.Queue() for _ in range(size)]
+        self._results = context.Queue()
+        self._processes = [
+            context.Process(target=_serve, args=(rank, self._tasks[rank], self._results)) for rank in range(size)
+        ]
+        for process in self._processes:
+            process.start()
+
+    def run(self, worker, init_method, world_size, args, timeout):
+        """Run ``worker`` on ranks 0 to ``world_size - 1``. Return the failure details; an empty list means success."""
+        payload = pickle.dumps((worker, init_method, args))
+        for task_queue in self._tasks[:world_size]:
+            task_queue.put((world_size, list(sys.path), payload))
+        deadline = time.monotonic() + timeout
+        errors = {}
+        done = set()
+        while len(done) < world_size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                rank, error = self._results.get(timeout=min(remaining, _POLL_INTERVAL))
+            except queue.Empty:
+                if any(not process.is_alive() for process in self._processes):
+                    break
+                continue
+            done.add(rank)
+            if error is not None:
+                errors[rank] = error
+                deadline = min(deadline, time.monotonic() + _PEER_GRACE)
+        details = []
+        missing = [rank for rank in range(world_size) if rank not in done]
+        alive = [rank for rank in missing if self._processes[rank].is_alive()]
+        if alive:
+            # Each rank prints the Python stacks of all its threads to stderr.
+            for rank in alive:
+                os.kill(self._processes[rank].pid, signal.SIGUSR1)
+            time.sleep(_STACK_DUMP_WAIT)
+        if missing:
+            exited = {rank: p.exitcode for rank, p in enumerate(self._processes) if not p.is_alive()}
+            details.append(f"ranks without a result: {missing}; exited ranks and exit codes: {exited}")
+        details.extend(errors[rank] for rank in sorted(errors))
+        return details
+
+    def close(self, timeout=10):
+        for process, task_queue in zip(self._processes, self._tasks):
+            if process.is_alive():
+                task_queue.put(None)
+        deadline = time.monotonic() + timeout
+        for process in self._processes:
+            process.join(max(0.0, deadline - time.monotonic()))
+        for process in self._processes:
+            if process.is_alive():
+                process.kill()
+                process.join(5)
+
+
+def _serve(rank, task_queue, result_queue):
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
+    while True:
+        task = task_queue.get()
+        if task is None:
+            return
+        world_size, parent_path, payload = task
+        sys.path.extend(entry for entry in parent_path if entry not in sys.path)
+        saved_environment = dict(os.environ)
+        saved_cwd = os.getcwd()
+        _set_rank_environment(rank, world_size)
+        error = None
+        try:
+            worker, init_method, args = pickle.loads(payload)
+            worker(rank, world_size, init_method, *args)
+        except BaseException:
+            error = traceback.format_exc()
+        _restore_environment(saved_environment)
+        os.chdir(saved_cwd)
+        result_queue.put((rank, error))
+
+
+def _restore_environment(saved):
+    """Restore the variables that existed before the test, and keep most new ones.
+
+    Libraries set variables when the test imports them and read them again later:
+    AITER sets AITER_ASM_DIR, and its C++ kernels abort without it. Thus a new
+    variable can stay. Only a test sets an ``XDIT_`` variable, for example
+    XDIT_SDMA_WAIT_S, and xDiT reads it at each use. Thus remove the new ones.
+    """
+    new_xdit = [name for name in os.environ if name.startswith("XDIT_") and name not in saved]
+    for name in (*_RANK_ENVIRONMENT, *new_xdit, *saved):
+        if name not in saved:
+            os.environ.pop(name, None)
+        elif os.environ.get(name) != saved[name]:
+            os.environ[name] = saved[name]

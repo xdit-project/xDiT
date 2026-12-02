@@ -1,6 +1,6 @@
 # Installation and containers
 
-Use Python 3.10 or newer and a PyTorch build matching your device: CUDA, ROCm,
+Use Python 3.11 or newer and a PyTorch build matching your device: CUDA, ROCm,
 or Ascend. Some [registered models](models.md) require newer Diffusers and Transformers
 versions than the package minimum. Use an environment or container that supports
 your selected checkpoint.

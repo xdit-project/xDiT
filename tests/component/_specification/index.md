@@ -71,7 +71,7 @@ documents in section 6 give the details.
 7. Runs on several nodes (HL120).
 8. Recovery from crashes and hangs. Version 1 detects and attributes them, but it does not recover (IA80, TD120).
 9. The configurations and features in [unsupported.md](unsupported.md) (TD200).
-10. The pytest option `--ff`, `pytest-xdist` and plugins that run the tests in random order (TD85).
+10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
 11. pytest markers and CI integration.
 12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5,
     IB15, IB30, RL70, RL80 and RL100. [future_work/index.md](future_work/index.md) lists the future work for the

@@ -206,14 +206,16 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
 1. Sections 2 and 3: `make_test`, indirect parametrization and module scope. TD10 and TD40: a class-scoped
    configuration fixture, a function-scoped case fixture and the `pytest_generate_tests()` hook of the class (PI60.1).
    [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) sections 1.4-1.5 give the
-   rules of the configuration class and the names of the members: `test_component`, `xdit_configuration`, `xdit_case`
-   and `pytest_generate_tests()`.
+   rules of the configuration class and the names of the members: `test_component`, `xdittest_configuration`,
+   `xdittest_case` and `pytest_generate_tests()`. The prefix `xdittest_` is reserved for the members of the harness.
+   The class can have other members, also other test functions, fixtures and `pytestmark`. The hook parametrizes only
+   `test_component`.
 2. Sections 3.4-3.6: the lock, the marker file, the state ABOUT_TO_START and the instance status CLEAN. Use PI60
    (run mode, deletion of the configuration directory), TD115 and FD10 (no lock).
 3. Add the options of PI20, the run modes (PI10, PI40, PI60.2) and PI30.
 4. Section 2.2 and section 7: the test case IDs follow PI50 (separator `/`, escapes `+XX`, pytest 7.0 or later).
    Take them over from component_paths.md section 6.
-5. Section 7: `--ff`, `pytest-xdist` and random-order plugins (TD85); `-k` and reruns (HL15).
+5. Section 7: `--ff`, `--nf`, `pytest-xdist` and random-order plugins (TD85); `-k` and reruns (HL15).
 6. Collection, new requirement text: test_definition.md section 1.9 lists all errors during collection (among them
    TD20, TD30, HL120, TD70, TD80, CP60, CP140 and FD40), and section 7.4 describes the TD70 checks, also the checks in
    `pytest_generate_tests()` (the module and the name of the class node). Refer to these sections instead of a second

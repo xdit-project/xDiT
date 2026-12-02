@@ -21,12 +21,23 @@ errors during collection.
    1. Its name starts with `Test` (TD10). With its default `python_classes` value, pytest collects only such classes
       ([python.py:94-97](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L94-L97), pytest 9.0.3).
    2. Its only base class is `object`.
-   3. Its body defines only names that start and end with `__`, except `__init__`, `__new__` and `__test__`. A
-      docstring is permitted. The decorator checks the keys of `cls.__dict__`. pytest does not collect a class that
-      defines `__init__` or `__new__`, and it shows only a warning
-      ([python.py:759-776](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L759-L776)). It skips a
-      class with a false `__test__` without a warning
-      ([python.py:757-758](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L757-L758)).
+   3. Its body does not define these names: `__init__`, `__new__`, `__test__`, `test_component`,
+      `pytest_generate_tests`, and the names that start with `xdittest_`. The decorator checks the keys of
+      `cls.__dict__`. Reasons:
+      1. pytest does not collect a class that defines `__init__` or `__new__`, and it shows only a warning
+         ([python.py:759-776](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L759-L776)). It skips
+         a class with a false `__test__` without a warning
+         ([python.py:757-758](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L757-L758)). Thus all
+         cases of the configuration would disappear without an error.
+      2. The decorator adds `test_component`, `pytest_generate_tests()` and the members whose names start with
+         `xdittest_` (item 5), and it would replace a member of the user with the same name. The prefix `xdittest_` is
+         reserved for the harness, so that a later version of the harness can add members without a conflict with the
+         members of the user.
+
+      The class can define all other members, for example helper methods, class attributes, other test functions,
+      fixtures and `pytestmark`. The harness does not check them, and the user is responsible for their effects.
+      Example: the check reads the names of the members, not the names of the fixtures, so a member that defines a
+      fixture with `@pytest.fixture(name="xdittest_case")` passes the check.
    4. It is defined at the top level of the test module: `cls.__qualname__` is equal to `cls.__name__`. Thus a class
       that a function makes, or a class in another class, is an error. Reasons:
       1. All classes that one function makes have the same qualified name, so the check of section 7.4.2 cannot
@@ -34,29 +45,46 @@ errors during collection.
       2. pytest collects a class in another class with a node ID that contains the outer class, which differs from the
          node ID of PI50.
 
-   Reason for items 2 and 3: a member that the user adds or inherits, for example `pytestmark`, a fixture or a second
-   test method, would interact with the members of item 5. pytest markers are not in version 1
-   ([index.md](index.md), section 2.3.11).
+   Reason for item 2: the check of item 3 reads only `cls.__dict__`, which does not contain inherited members. pytest
+   reads `__init__`, `__new__` and `__test__` with `getattr()`, so it also finds inherited values
+   ([python.py:757](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L757-L757),
+   [python.py:851-862](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L851-L862)).
 5. **Members that the decorator adds** (TD10). The decorator adds these members to the class and returns the same
    class:
    1. the test function `test_component`;
-   2. the configuration fixture `xdit_configuration`, with class scope (TD40);
-   3. the case fixture `xdit_case`, with function scope (TD40);
+   2. the configuration fixture `xdittest_configuration`, with class scope (TD40);
+   3. the case fixture `xdittest_case`, with function scope (TD40);
    4. the hook `pytest_generate_tests()`. pytest calls the hook of a class for each test function of the class
       ([python.py:473-474](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L473-L474)). The hook
-      gives `test_component` one case for each component path (PI60.1).
+      gives `test_component` one case for each component path (PI60.1). It does not parametrize the other test
+      functions of the class (item 4.3).
 
    [pytest_integration.md](pytest_integration.md) describes what these members do. The node ID of a case is
    `<module path>::<class name>::test_component[<test case ID>]` (PI50).
-6. **Generic tests** (HL30). The members of item 5 are the same for every configuration. Thus configurations differ
-   only in the parameters of their configuration calls, and the tests do not depend on the details of a configuration.
-   Configurations share settings only through plain Python values (UC4), for example one dictionary of components. The
-   decorator copies these values (section 2.2.8).
-   1. By convention, a test module has no test code of its own. The harness does not check this.
-   2. A `parametrize` marker on a configuration class, a module-level `pytestmark` with such a marker, or a
-      `pytest_generate_tests()` hook of the test module or of a `conftest.py` can add a parametrization to
-      `test_component`. The test case IDs then differ from PI50. The harness does not check this, and the user is
-      responsible.
+6. **Generic tests** (HL30). The members of item 5 are the same for every configuration, so the tests do not depend on
+   the details of a configuration. Configurations can share settings through plain Python values (UC4), for example
+   one dictionary of components. The decorator copies these values (section 2.2.8).
+   1. PI50 permits only the parametrization that the hook of item 5.4 makes. These can add another parametrization to
+      `test_component`:
+      1. a `parametrize` marker on a configuration class or in a module-level `pytestmark`;
+      2. a `pytest_generate_tests()` hook of the test module, of a `conftest.py` or of a plugin;
+      3. a fixture with `params=` in the fixture closure of `test_component`, for example an `autouse` fixture or a
+         fixture that a `usefixtures` marker names. The fixture can be a member of the configuration class (item 4.3),
+         of the test module or of a `conftest.py`.
+
+      pytest checks each parametrized name of a test function against the fixture closure of that function (its
+      arguments, the fixtures that these request, the `autouse` fixtures and the fixtures that a `usefixtures` marker
+      names), and raises a collection error for a name that is not in it
+      ([python.py:1515-1533](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L1515-L1533)). The
+      decorator defines the arguments of `test_component`, so only the name of a fixture in its fixture closure can be
+      parametrized. A `parametrize` marker on the configuration class applies to every test function of the class,
+      also to `test_component`
+      ([python.py:121-123](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L121-L123)). A direct
+      parametrization (not `indirect`) of the name of a fixture of item 5, for example `xdittest_configuration`,
+      replaces that fixture without an error
+      ([python.py:1362-1380](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L1362-L1380)), so the
+      configuration fixture does not run. In all these cases, the test case IDs differ from PI50. The harness does not
+      check them, and the user is responsible.
 7. The definition is in Python (TD10).
 8. **Collection.** The decorator runs when pytest imports the test module. It makes the configuration from the
    parameters of the configuration call. It builds no model, does not import the xDiT runtime and starts no GPU work.

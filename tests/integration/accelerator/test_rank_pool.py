@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from _spawn import pool_starts, spawn_accelerator_ranks
+from _spawn import close_pool, pool_starts, spawn_accelerator_ranks
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("XFUSER_TEST_FRESH_RANKS") == "1", reason="XFUSER_TEST_FRESH_RANKS=1 turns the rank pool off"
@@ -44,6 +44,31 @@ def test_the_pool_is_replaced_after_a_failure(tmp_path):
 
     assert _pid_of_rank_0(tmp_path, "after") != before
     assert pool_starts() == starts + 1
+
+
+def _interrupt_parent(rank, world_size, init_method, parent_pid):
+    os.kill(parent_pid, signal.SIGUSR2)
+    while True:
+        time.sleep(1)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="uses SIGUSR2 and reads /proc")
+def test_the_pool_is_replaced_after_the_parent_wait_is_interrupted(tmp_path):
+    before = _pid_of_rank_0(tmp_path, "before")
+
+    def interrupt(signum, frame):
+        pytest.fail("parent wait interrupted")
+
+    previous_handler = signal.signal(signal.SIGUSR2, interrupt)
+    try:
+        with pytest.raises(pytest.fail.Exception, match="parent wait interrupted"):
+            spawn_accelerator_ranks(_interrupt_parent, tmp_path, world_size=1, timeout=300, args=(os.getpid(),))
+
+        assert not _running(before), "the interrupted call left its rank running"
+        assert _pid_of_rank_0(tmp_path, "after") != before
+    finally:
+        signal.signal(signal.SIGUSR2, previous_handler)
+        close_pool(timeout=0)
 
 
 def _change_the_environment(rank, world_size, init_method, directory):

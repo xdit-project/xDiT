@@ -225,7 +225,11 @@ def _run_in_pool(torch, worker, init_method, world_size, timeout, args, output_d
         _pool = RankPool(torch, torch.cuda.device_count())
         _pool_starts += 1
     output_dir.mkdir(parents=True, exist_ok=True)
-    details = _pool.run(worker, init_method, world_size, args, timeout, output_dir)
+    try:
+        details = _pool.run(worker, init_method, world_size, args, timeout, output_dir)
+    except BaseException:
+        close_pool(timeout=0)
+        raise
     if details:
         # The ranks can hold broken communicators or a hung collective. Start a new pool for the next test.
         close_pool(timeout=0)

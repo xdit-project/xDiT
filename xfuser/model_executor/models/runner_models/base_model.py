@@ -348,6 +348,19 @@ def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int], *, gfx942
         settings.default_mha_v4_kv_splits = kv_splits
 
 
+def _keep_host_copies_out_of_cuda_graphs() -> None:
+    """Make Inductor run host-to-device copies it has no kernel for outside its CUDA graphs.
+
+    A copy of a complex CPU tensor, such as the RoPE tables diffusers keeps on the CPU for Qwen-Image
+    and Z-Image, runs as a fallback ``prims.device_put``. PyTorch 2.13 runs it outside the graphs;
+    2.14 records it into one, where capture refuses the pageable copy, or where a result the module
+    caches lives in graph memory that the next step overwrites.
+    """
+    ops = getattr(torch._inductor.config, "custom_should_partition_ops", None)
+    if ops is not None and "prims::device_put" not in ops:
+        torch._inductor.config.custom_should_partition_ops = [*ops, "prims::device_put"]
+
+
 class DiffusionOutput:
     """Class to encapsulate diffusion model outputs"""
 
@@ -532,6 +545,7 @@ class xFuserModel(abc.ABC):
             log("Initializing distributed environment...")
             init_distributed_environment()
 
+        _keep_host_copies_out_of_cuda_graphs()
         self.loader.preflight(world_size=get_world_group().world_size)
         self.engine_config, _ = self.config.create_config()
         # The runner applies these optimizations after loading, when its

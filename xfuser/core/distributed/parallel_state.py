@@ -29,8 +29,6 @@ except ModuleNotFoundError:
 
 from .utils import RankGenerator
 
-env_info = envs.PACKAGES_CHECKER.get_packages_info()
-
 logger = init_logger(__name__)
 
 
@@ -108,20 +106,12 @@ def get_ring_parallel_rank():
 
 
 def get_ulysses_parallel_group():
-    """Return the Ulysses process group of this rank.
-
-    The group is None when the sequence-parallel group has no Ulysses and
-    ring subgroups, that is, when long-context attention is not available.
-    """
+    """Return the Ulysses process group of this rank."""
     return get_sp_group().ulysses_group
 
 
 def get_ring_parallel_group():
-    """Return the ring process group of this rank.
-
-    The group is None when the sequence-parallel group has no Ulysses and
-    ring subgroups, that is, when long-context attention is not available.
-    """
+    """Return the ring process group of this rank."""
     return get_sp_group().ring_group
 
 
@@ -564,29 +554,19 @@ def initialize_model_parallel(
     global _SP
     assert _SP is None, "sequence parallel group is already initialized"
 
-    if env_info["has_long_ctx_attn"]:
-        # Make the Ulysses and ring groups from the sequence-parallel groups,
-        # so that they agree when other parallel degrees, for example the
-        # tensor-parallel degree, put the sequence-parallel ranks apart.
-        sp_group_ranks = rank_generator.get_ranks("sp")
-        ulysses_group, ring_group = _new_sequence_parallel_subgroups(
-            sp_group_ranks, ulysses_degree, ring_degree, backend
-        )
-        _SP = init_model_parallel_group(
-            group_ranks=sp_group_ranks,
-            local_rank=get_world_group().local_rank,
-            backend=backend,
-            parallel_mode="sequence",
-            ulysses_group=ulysses_group,
-            ring_group=ring_group,
-        )
-    else:
-        _SP = init_model_parallel_group(
-            group_ranks=rank_generator.get_ranks("sp"),
-            local_rank=get_world_group().local_rank,
-            backend=backend,
-            parallel_mode="sequence",
-        )
+    # Make the Ulysses and ring groups from the sequence-parallel groups,
+    # so that they agree when other parallel degrees, for example the
+    # tensor-parallel degree, put the sequence-parallel ranks apart.
+    sp_group_ranks = rank_generator.get_ranks("sp")
+    ulysses_group, ring_group = _new_sequence_parallel_subgroups(sp_group_ranks, ulysses_degree, ring_degree, backend)
+    _SP = init_model_parallel_group(
+        group_ranks=sp_group_ranks,
+        local_rank=get_world_group().local_rank,
+        backend=backend,
+        parallel_mode="sequence",
+        ulysses_group=ulysses_group,
+        ring_group=ring_group,
+    )
 
     global _TP
     assert _TP is None, "Tensor parallel group is already initialized"

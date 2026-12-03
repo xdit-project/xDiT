@@ -24,7 +24,7 @@ def _worker(rank, world_size, init_method, result_queue, degrees):
 
         import torch.distributed as dist
 
-        from xfuser.core.distributed import group_coordinator, parallel_state
+        from xfuser.core.distributed import parallel_state
 
         with patch.object(parallel_state, "set_device"):
             parallel_state.init_distributed_environment(
@@ -34,12 +34,7 @@ def _worker(rank, world_size, init_method, result_queue, degrees):
                 rank=rank,
                 world_size=world_size,
             )
-        # Long-context attention needs CUDA or NPU; the groups do not.
-        with (
-            patch.dict(parallel_state.env_info, has_long_ctx_attn=True),
-            patch.dict(group_coordinator.env_info, has_long_ctx_attn=True),
-        ):
-            parallel_state.initialize_model_parallel(backend="gloo", **degrees)
+        parallel_state.initialize_model_parallel(backend="gloo", **degrees)
 
         sp_group = parallel_state.get_sp_group()
         ulysses_group = parallel_state.get_ulysses_parallel_group()

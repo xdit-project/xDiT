@@ -81,8 +81,9 @@ def _run_spawned(torch, init_method, model_parallel, *, timeout):
 @pytest.mark.parametrize(
     "model_parallel, expected",
     [
-        # Without model-parallel groups each rank runs the whole model. Sequence
-        # parallelism needs yunchang's accelerator groups; see the accelerator test.
+        # Without model-parallel groups each rank runs the whole model. The
+        # config rejects sequence parallelism without yunchang, which needs an
+        # accelerator; see the accelerator test.
         pytest.param(None, dict(dp_degree=2, cfg_degree=1, ulysses_degree=1, ring_degree=1), id="no-groups"),
         pytest.param(
             dict(classifier_free_guidance_degree=2),

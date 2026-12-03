@@ -226,15 +226,6 @@ class xFuserLTXVideoTransformer3DWrapper(LTXVideoTransformer3DModel):
             self.install_xdit_attention_processors()
 
         layout = _parallel_layout()
-        if layout.sp_world_size != layout.ulysses_world_size * layout.ring_world_size:
-            # Without yunchang's long-context attention (it needs CUDA or NPU) the
-            # sequence-parallel group reports Ulysses and ring degree 1, so USP would
-            # attend only within each rank's shard.
-            raise RuntimeError(
-                f"LTX-Video sequence parallelism of degree {layout.sp_world_size} needs "
-                "Ulysses or ring attention, which is unavailable on this host "
-                f"(ulysses_degree={layout.ulysses_world_size}, ring_degree={layout.ring_world_size})."
-            )
         if self.config.num_attention_heads % layout.ulysses_world_size != 0:
             raise ValueError(
                 f"ulysses_degree {layout.ulysses_world_size} must divide the "

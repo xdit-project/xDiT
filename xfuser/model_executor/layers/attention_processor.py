@@ -44,7 +44,6 @@ from xfuser.model_executor.layers import xFuserLayerBaseWrapper
 from xfuser.model_executor.layers import xFuserLayerWrappersRegister
 from xfuser.logger import init_logger
 from xfuser.compat import version_at_least
-from xfuser.envs import PACKAGES_CHECKER
 
 if version_at_least(torch.__version__, "2.5.0"):
     from xfuser.model_executor.layers.usp import USP
@@ -52,8 +51,6 @@ else:
     from xfuser.model_executor.layers.usp_legacy import USP
 
 logger = init_logger(__name__)
-
-env_info = PACKAGES_CHECKER.get_packages_info()
 
 
 def _joint_sp_padding_attention_kwargs(query, encoder_query):
@@ -1145,12 +1142,13 @@ class xFuserSanaLinearAttnProcessor2_0(SanaLinearAttnProcessor2_0):
         if get_sequence_parallel_world_size() > 1:
             # Sana linear attention has no USP path. Without yunchang, each rank
             # would attend only to its own sequence shard and give wrong output.
-            if not env_info["has_long_ctx_attn"]:
+            try:
+                from xfuser.core.long_ctx_attention import xFuserSanaLinearLongContextAttention
+            except ImportError as error:
                 raise ImportError(
                     "Sequence parallelism for Sana linear attention needs yunchang. "
                     "Install 'yunchang' or set ulysses_degree and ring_degree to 1."
-                )
-            from xfuser.core.long_ctx_attention import xFuserSanaLinearLongContextAttention
+                ) from error
 
             self.hybrid_seq_parallel_attn = xFuserSanaLinearLongContextAttention(
                 use_kv_cache=self.use_long_ctx_attn_kvcache,

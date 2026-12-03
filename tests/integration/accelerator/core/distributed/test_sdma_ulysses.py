@@ -853,7 +853,7 @@ def _grouped_call_order_worker(rank, world_size, init_method):
 
     import torch
     import torch.distributed as dist
-    from yunchang.globals import PROCESS_GROUP
+    from xfuser.core.distributed import get_ulysses_parallel_group
 
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
@@ -863,7 +863,7 @@ def _grouped_call_order_worker(rank, world_size, init_method):
     def layer(attn, x):
         for _ in range(2):
             out = usp_sdma.grouped_qkv_attention(
-                attn, x, norm_rope, backend=None, attention_kwargs={}, group=PROCESS_GROUP.ULYSSES_PG
+                attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group()
             )
             x = x + out.transpose(1, 2).flatten(2)[..., : x.shape[-1]]
         return x

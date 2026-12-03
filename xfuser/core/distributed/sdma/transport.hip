@@ -384,13 +384,15 @@ int thunk_init() {
   HsaSystemProperties system;
   memset(&system, 0, sizeof(system));
   if (hsaKmtAcquireSystemProperties(&system) != HSAKMT_STATUS_SUCCESS) return -22;
-  uint32_t node = 0, bdf = 0;
+  uint32_t node = 0, bdf = 0, domain = 0;
   if (hsa_agent_get_info(g_local, HSA_AGENT_INFO_NODE, &node) != HSA_STATUS_SUCCESS) return -23;
-  hsa_agent_get_info(g_local, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_BDFID, &bdf);
+  if (hsa_agent_get_info(g_local, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_BDFID, &bdf) != HSA_STATUS_SUCCESS ||
+      hsa_agent_get_info(g_local, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_DOMAIN, &domain) != HSA_STATUS_SUCCESS) return -23;
   HsaNodeProperties properties;
   memset(&properties, 0, sizeof(properties));
   // This thunk and ROCr's must number the nodes alike.
-  if (hsaKmtGetNodeProperties(node, &properties) != HSAKMT_STATUS_SUCCESS || properties.LocationId != bdf) return -23;
+  if (hsaKmtGetNodeProperties(node, &properties) != HSAKMT_STATUS_SUCCESS ||
+      properties.LocationId != bdf || properties.Domain != domain) return -23;
   g_node = node;
   g_thunk = true;
   return 0;

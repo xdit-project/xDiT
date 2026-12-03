@@ -351,7 +351,8 @@ class PeerGroup:
         dist.all_gather_into_tensor(pcis, pci, group=process_group)
         self.pcis = pcis.tolist()
         if len(set(self.pcis)) != self.world:
-            raise RuntimeError(f"the SDMA transport needs one GPU per rank within a node; PCI addresses {self.pcis}")
+            addresses = [f"{pci >> 13:04x}:{(pci >> 5) & 0xFF:02x}:{pci & 0x1F:02x}" for pci in self.pcis]
+            raise RuntimeError(f"the SDMA transport needs one GPU per rank within a node; PCI addresses {addresses}")
         # Peers in step order from this rank, so at each step every rank sends to a different peer.
         self.peers = [(self.rank + step) % self.world for step in range(1, self.world)]
         n = len(self.peers)

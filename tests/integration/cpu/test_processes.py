@@ -84,12 +84,18 @@ def test_reported_failure_stops_waiting_peers(tmp_path, run_spawned):
     assert "rank zero failed" in str(failure.value)
 
 
-def _partial_queue_write(rank, world_size, init_method, result_queue):
+def _partial_queue_write(rank, world_size, init_method, result_queue, peer_ready):
     from multiprocessing.connection import Connection
 
     if rank != 0:
         print("waiting peer started", flush=True)
+        peer_ready.set()
         multiprocessing.Event().wait()
+
+    # Start the failure grace period only after the peer is ready. Otherwise a
+    # slow peer import can exhaust that period before the fault is exercised.
+    if world_size > 1:
+        assert peer_ready.wait(60), "waiting peer did not start"
 
     send = Connection._send
 
@@ -111,8 +117,9 @@ def _check_partial_queue_write(world_size):
     from tests.integration.cpu._processes import run_spawned
 
     original_threads = set(threading.enumerate())
+    peer_ready = multiprocessing.get_context("spawn").Event()
     with pytest.raises(pytest.fail.Exception, match=r"worker exit codes: \[7"):
-        run_spawned(_partial_queue_write, "unused", world_size=world_size, timeout=1)
+        run_spawned(_partial_queue_write, "unused", world_size=world_size, timeout=60, args=(peer_ready,))
     assert not multiprocessing.active_children()
     assert set(threading.enumerate()) <= original_threads
     print("worker failure reported", flush=True)
@@ -121,7 +128,8 @@ def _check_partial_queue_write(world_size):
 @pytest.mark.parametrize("world_size", [1, 2], ids=["dead-writer", "dead-writer-with-live-peer"])
 def test_partial_queue_write_cannot_block_the_supervisor(world_size):
     # An independent process and watchdog keep this regression from hanging
-    # pytest if the harness blocks inside Queue.get despite its timeout.
+    # pytest if the harness blocks inside Queue.get despite its timeout. Allow
+    # time for subprocess startup and bounded cleanup beyond the inner deadline.
     command = [
         sys.executable,
         "-c",
@@ -132,7 +140,7 @@ def test_partial_queue_write_cannot_block_the_supervisor(world_size):
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
     ) as process:
         try:
-            stdout, stderr = process.communicate(timeout=15)
+            stdout, stderr = process.communicate(timeout=90)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             stdout, stderr = process.communicate()

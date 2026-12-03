@@ -139,7 +139,13 @@ documents in section 6 give the details.
 
 1. **Capture.** The rank saves the inputs, the random-number states and the outputs of one call of a case to data
    files during the pipeline run (RL60, CP90, IA20).
-2. **Replay list.** The ordered list of the calls that a rank dumped and replays (RL60, RL80).
+2. **Replay list.** The ordered list of the calls that a rank dumped (RL60.5). In phase=after_run, the ranks of an
+   instance compare their replay lists (RL80) and build lists that are the same on all ranks of the instance:
+   1. **Final replay list.** The calls that the comparison accepts, in the order of the replay lists. The comparison
+      gives CASE_CALLS_MISMATCH to each other call of a replay list. The fidelity checks run in the order of this list
+      (RL80, RL100).
+   2. **List of A's calls.** In B only: the calls of the final replay list of B that all ranks of A dumped, in the
+      order of the final replay list of B. B replays the inputs of A in the order of this list (RL80, RL90, RL100).
 3. **Replay.** A new execution of a captured call with its saved inputs and random-number states, after the pipeline
    run (RL100). There are two kinds (RL90): the fidelity check replay in A and in B, and the replay of the inputs of
    A in B.
@@ -211,10 +217,12 @@ documents in section 6 give the details.
       of IB10 and casts it to the reference dtype (IB20).
    4. phase=run: it checks the paths (RL60, CP140), intercepts the calls of the tracked elements (CP85), runs the
       pipeline once and captures the calls of the cases (RL60).
-   5. phase=after_run: it gives NOT_REACHED to the cases without a call and compares the replay lists of all ranks
-      (RL80).
-   6. phase=replay: it runs the fidelity check of each call in its replay list (IA40, RL100). Then B replays the
-      inputs of A, cast to the reference dtype (IB50, RL90).
+   5. phase=after_run: it gives NOT_REACHED to the cases without a call. It compares the replay lists of all ranks,
+      builds the final replay list and gives CASE_CALLS_MISMATCH to its calls that are not in that list (RL80). B
+      also builds the list of A's calls, and gives CALL_A_NOT_FOUND to the calls that the same rank of A dumped and
+      that the rank did not make, unless the case has a case-level status on the rank (RL80).
+   6. phase=replay: it runs the fidelity check of each call of the final replay list (IA40, RL100). Then B replays
+      the inputs of A for each call of the list of A's calls, cast to the reference dtype (IB50, RL90).
    7. It writes `finished=true` (RL130).
 6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80). It
    skips a case that passed in an earlier run (PM30) if it works in a rerun mode, and it gives the outcome error to a case without data (PM20).
@@ -235,7 +243,7 @@ PM10 gives the order of the rules that select the outcome of a case.
 3. `name=value` names a field and its value in a rank log record (HLS30). [files.md](files.md) defines how the
    records are encoded.
 4. Status names are in capital letters. A suffix `_A` or `_B`, for example DUMPED_A, only names the instance of the
-   rank that has the status (HLS20).
+   rank that has the status (HLS20). The A in CALL_A_NOT_FOUND is not such a suffix (HLS20).
 5. Code references are links relative to each document. The line numbers in the files of the xDiT tree apply to
    commit `cfaab4d`.
 6. "Not confirmed" marks a statement that the user did not confirm.

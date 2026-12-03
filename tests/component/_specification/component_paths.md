@@ -13,7 +13,10 @@ calls, the path checks at the rank, the interception of calls, the counters, the
 
    Section 3 gives the rules. Call numbers select single calls, for example `pipe.transformer:3` (section 6).
 2. **Components on all ranks** (HL10). Version 1 supports only components that run on all ranks at the same time.
-   The harness does not check this. The user is responsible (RL80).
+   The user is responsible for this (RL80). The harness does not check this rule directly. The comparison of the
+   replay lists after the run finds the violations that change the dumped calls: if the ranks dump different calls,
+   or the same calls in different orders, some of these calls get CASE_CALLS_MISMATCH, and their cases cannot pass.
+   A rank on which a case has no call gives the case NOT_REACHED (RL80).
 3. **The model of the runner** (HL20, UC9). The rank resolves the paths on the model that the xDiT runner builds,
    after the loading. A path is a string, and the harness hard-codes no component. If xDiT changes the structure of a
    model, a path that no longer resolves gets a path error (section 4). The other paths stay valid, except for the
@@ -576,8 +579,10 @@ Counting is off during the replays, so the interceptions only call the original 
 5. If code calls `m.forward(...)` directly, the case on the module `m` does not see the call (section 3.2). A path
    that ends with `.forward` sees it (CP10).
 6. Code can remove or replace an interception during the run, for example with an assignment to the attribute that
-   holds a component, or to `__class__`. The later calls of the element are then missing without a message, and the
-   case gets NOT_REACHED or misses some calls.
+   holds a component, or to `__class__`. The later calls of the element are then missing, and no record names the
+   cause. The case gets NOT_REACHED or misses some calls. If this happens on some ranks only, the calls that only the
+   other ranks dump get CASE_CALLS_MISMATCH (RL80). If it happens in B only, the missing calls that A dumped get
+   CALL_A_NOT_FOUND in B, unless the case has a case-level status (RL80).
 7. [future_work/index.md](future_work/index.md), section 2.15, describes the limitation of items 2-4 and a solution.
    Section 2.23 describes a detection of the lost interceptions of item 6.
 

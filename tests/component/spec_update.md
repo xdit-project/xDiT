@@ -2,7 +2,9 @@
 
 One section for each file in [xDiT/tests/component/_specification/](../../../xDiT/tests/component/_specification/).
 "Coverage" is an estimate of the requirement IDs that the file must cover in detail. "(New requirement text)" marks
-an item that comes from the changes of HL120, TM10, TM40, CP140, RL60 and IB80 on 2026-12-01.
+an item that comes from the changes of HL120, TM10, TM40, CP140, RL60 and IB80 on 2026-12-01. "New requirement text
+(2026-12-03)" marks an item that comes from the changes of HL50, HLS15-HLS17, HLS20, TD120.2.3, RL60.1, RL80-RL100
+and PM40.2 on 2026-12-03.
 
 ## index.md
 
@@ -36,8 +38,8 @@ RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
 6. Section 3.5: the capture records the calls that the selection does not include. The requirements do not need
    this: PM40.4 uses only the calls that have records. Remove it or justify it.
 7. Section 7 ("B after A" ended clean): TD115 starts B when at least one call on any rank of A has DUMPED.
-8. Add CALL_EXCEPTION (RL60), RL65 (the synchronizations and the device that is not usable), RL80 (NOT_REACHED, and
-   CASE_CALLS_MISMATCH after `all_gather_object()`), RL70 and RL110 (`duration_excluded`), and RL30
+8. Add CALL_EXCEPTION (RL60), RL65 (the synchronizations and the device that is not usable), RL80 (NOT_REACHED; item
+   14 gives the comparison of the replay lists), RL70 and RL110 (`duration_excluded`), and RL30
    (`started=true world_size=<W>`).
 9. New requirement text: when `num_gpus` gives an N that does not match the parallel degrees, the rank fails in xDiT.
    `create_config()` takes the world size from `torch.distributed`
@@ -68,10 +70,26 @@ RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
     raised, and after a return it raises the exception of the stream synchronization (RL60, RL65.1). The links to
     component_paths.md change: the path checks are in section 4 (the overlap in section 4.4), the interception in
     section 5, and the selection in section 6.2.
+14. New requirement text (2026-12-03): RL60.1, RL80 and RL100.
+    1. The rank keeps the call-to-case map (RL60.1).
+    2. phase=after_run: after the NOT_REACHED records, the ranks compare their replay lists with one
+       `all_gather_object()` call. Each shared item is a call identifier with its case identifier. The steps with the
+       current call of each rank build the final replay list (RL80; index.md section 3.4.2). A rank logs only the
+       marks of its own calls. Only the mark of its own current call has `reason=`, which names the call identifiers
+       of the current calls of all ranks and the ranks without a current call. The marks of the other calls of the
+       cases of the step have no `reason=`. CASE_CALLS_MISMATCH is a call-level settled status (HLS16, HLS17 row 20).
+    3. phase=replay: the fidelity checks run over the final replay list, in its order and in the lock step of RL100.
+    4. The limitations of RL80 and HL50: the same calls do not guarantee the same code in the calls, and a case can get
+       CASE_CALLS_MISMATCH only because another rank has a call of another case as its current call in the same step.
+    5. Make the comparison a pure function of the shared lists that returns the final replay list and the marks of
+       each rank, with the variant of B of the instance_b.md section, item 12. Reason: the comparison has many edge
+       cases, and a pure function lets the tests of the harness check them without ranks and without
+       `torch.distributed` (harness_tests.md section, item 10).
 
 ## instance_b.md
 
-Coverage: IB10-IB80, HL40, RL90 and RL100 (the replays of the inputs of A), RL120.
+Coverage: IB10-IB80, HL40, RL80 (the comparison in B, the list of A's calls, CALL_A_NOT_FOUND), RL90 and RL100 (the
+replays of the inputs of A), RL120.
 
 1. Default backends, new requirement text: IB80 makes `sdpa_efficient` the default self-attention backend of B. If
    the user sets the cross-attention backend of B, B passes it to xDiT. Otherwise B removes `cross_attention_backend`
@@ -92,7 +110,7 @@ Coverage: IB10-IB80, HL40, RL90 and RL100 (the replays of the inputs of A), RL12
    dtype of A if it is more precise).
 6. Section 2.4.4: the case state records the warnings of the dtype audit. IB30: B only prints them. That they
    are not recorded is a limitation of version 1.
-7. Section 5 (NOT_REACHED_IN_B): IB10.6 and PM40.4.
+7. Section 5 (NOT_REACHED_IN_B): IB10.6, PM40.4 and item 12.
 8. Add RL120 (B deletes the data files of a DUMPED call after a settled status) and TD150 (the launcher deletes the
    remaining ones).
 9. Section 2.2: [bugs.md](../../../xDiT/tests/component/bugs.md) item 5 (B keeps `gemm_config` and the advanced
@@ -105,6 +123,24 @@ Coverage: IB10-IB80, HL40, RL90 and RL100 (the replays of the inputs of A), RL12
     fixture applies the settings of B as the third layer of test_definition.md section 3.2. The check after the parse
     (test_definition.md section 3.2, item 4.3) covers all settings of this layer: list each setting of B (IB10) with
     the parsed value that the check expects.
+12. New requirement text (2026-12-03): RL80, RL90 and RL100 in B.
+    1. B runs the comparison of the instance_a.md section, item 14, on its own replay lists. Its fidelity checks use its
+       final replay list.
+    2. In the same `all_gather_object()` call, rank r of B also shares the call identifiers that have `status=DUMPED`
+       in the rank log of rank r of A. Thus rank r of B reads that log in phase=after_run.
+    3. The list of A's calls (index.md section 3.4.2.2) is the same on all ranks of B. B replays the inputs of A in its
+       order, in the lock step of RL100.
+    4. CALL_A_NOT_FOUND (HLS17 row 26): rank r of B writes it after all other records of phase=after_run, for each call
+       that has DUMPED in the rank log of rank r of A and has no record in the rank log of rank r of B, unless the case
+       has a case-level status (RL80). The rank adds each call that it starts to its call-to-case map (RL60.1), and
+       each record of a call follows its ABOUT_TO_START (HLS17), so a call without a record is a call identifier that
+       is not a key of the map. `case=` comes from the DUMPED record of A, because the map has no entry for the call.
+       The A in the name is not an instance suffix (HLS20).
+    5. A call of the final replay list of B that some rank of A did not dump is not in the list of A's calls. Its last
+       status in B is a status of the fidelity check, so its case cannot pass (HLS17 row 6, IB10.6).
+    6. RL80 uses the DUMPED records of A, so the list of A's calls can contain a call that A later marked with
+       CASE_CALLS_MISMATCH. B replays the inputs of A also for such a call. Its case cannot pass, but the test function
+       can compute its metrics.
 
 ## checks.md
 
@@ -114,7 +150,8 @@ function writes).
 1. Section 3.7 refers to `index.md` section 6, which does not exist. TD10 and IA50 define the flags.
    [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 8 describes them.
 2. Sections 2 and 3: the determinism policy, NON_DETERMINISTIC, REPLAY_MISMATCH and NOT_REACHED_IN_B. Use the
-   fidelity check override flags (IA50, IA60, PM40.4, PM80).
+   fidelity check override flags (IA50, IA60, PM40.4, PM80). For a call that A dumped and B did not replay, the
+   requirements have CALL_A_NOT_FOUND (HLS17 row 26) and HLS17 row 6 (the instance_b.md section, item 12).
 3. Section 1: the case state. The test function gets the results of the configuration fixture and the rank logs
    (TD40, PM20).
 4. Section 2.6 and section 6.2: TM60 writes one record for each run of the test function that computed at
@@ -151,6 +188,10 @@ Coverage: HLS10-HLS40, PM10-PM50, PM70, PM80, IA60, HL50, HL60, UC2.
 5. Section 3 (statuses of an instance): HLS15.3 (UNSUPPORTED, CRASHED, HANGED). B starts by TD115, not by an
    instance status.
 6. Add the warnings of PM80.
+7. New requirement text (2026-12-03): CASE_CALLS_MISMATCH is a call-level status, settled in A and in B (HLS15.1,
+   HLS16, HLS17 row 20). CALL_A_NOT_FOUND is a call-level settled status of B (HLS17 row 26); the A in its name is not
+   an instance suffix (HLS20). The case-level statuses are HLS17 rows 18, 19, 21 and 22 (PM40.2). HL50 also accepts a
+   wrong attribution of a failure that comes from the comparison of the replay lists (RL80).
 
 ## processes.md
 
@@ -180,6 +221,9 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
    fixture to the launcher and to the ranks as JSON (HL160); the decorator permits only JSON types in `args`. Without
    `num_gpus`, the launcher builds the flags with the shared flag builder, parses them with `_launcher_parser()` of
    `xfuser/cli.py`, and gives the result to `get_nproc_per_node()`, as `xdit` does.
+10. New requirement text (2026-12-03), TD120.2.3: condition (a) names only NOT_REACHED and UNRESOLVABLE_PATH.
+    CASE_CALLS_MISMATCH is a call-level status, so one case can have calls with CASE_CALLS_MISMATCH and pending calls
+    at the same time. After a crash or a hang, such a case gets FAILED_TO_START when conditions (b) and (c) hold.
 
 ## pytest_integration.md
 
@@ -312,7 +356,9 @@ requirements accept.
 5. Section 2.19: ERROR_B does not exist. An exception during the initialization ends B as a crash (IA80, TD120).
 6. Section 2.4: B has the default `sdpa_efficient` (IB80). Check the motivation of the item again.
 7. Add items for the limitations that have no item yet: components that run on some ranks only (HL10), several nodes
-   (HL120), synchronization of the replay lists (RL80), general protection of B against lossy features (IB15),
+   (HL120), the same replay lists that do not guarantee the same code in the calls (RL80), a case that gets
+   CASE_CALLS_MISMATCH only because another rank has a call of another case as its current call (RL80, HL50),
+   general protection of B against lossy features (IB15),
    recorded warnings of the dtype audit (IB30), deadlines that include file operations (TD100.3, RL70),
    failures on some ranks during the replays (RL100), and the module that raises again the exception that its caller
    handles ([component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 5.2, item
@@ -327,6 +373,9 @@ requirements accept.
 10. Add an item for the CI refactoring that links
     [ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md). The limitation:
     in version 1, the harness duplicates code of `.ci/run.py`.
+11. New requirement text (2026-12-03): version 1 compares the replay lists of the ranks and replays only the final
+    replay list (RL80). If the file describes this comparison or a synchronization of the replay lists as future work,
+    change that item: only the limitations of item 7 stay.
 
 ## future_work/compiled_mode.md
 
@@ -381,3 +430,10 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
       run never calls, calls from outside the call of the parent, and unique identifiers.
    5. Names that are not ASCII: the round trips of `tstcase_id()` and `path_id_to_file_part()`, selection with `-k` by
       the encoded form, and the limit of 255 bytes with CJK names.
+10. New requirement text (2026-12-03): tests of the comparison of RL80 (the instance_a.md section, item 14.5), without
+    ranks: equal lists; a call that one rank does not have; a call that only one rank has; two calls in different
+    orders on two ranks; a rank with an empty list; a case that gets CASE_CALLS_MISMATCH only because of the current
+    call of another rank (HL50); the marks of the later calls of the cases of a step, and the calls of these cases that
+    are already in the final replay list and keep their place. In B: the list of A's calls when some rank of A did not
+    dump a call; CALL_A_NOT_FOUND for a call that B did not make, and no CALL_A_NOT_FOUND for a call that is open in B
+    (component_paths.md section 5.5, item 6) or for a call of a case with a case-level status in B.

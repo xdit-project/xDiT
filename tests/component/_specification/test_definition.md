@@ -571,7 +571,8 @@ vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
    other determinism expectations (UC10).
 4. Each key must be a key of `components`, and each value must be a `bool`. Other keys and values are errors during
    collection. Reason: after a typo in a path, the flag would have no effect, and nothing would show it.
-5. **Effect.** A and B always run the fidelity check of each call (RL90, RL100). The flag changes only the outcome. If
-   the flag of an instance is set, FIDELITY_FAILED on a rank of that instance does not fail the case by itself, and
+5. **Effect.** A and B run the fidelity check of each call of their final replay lists also when the flag is set
+   (RL80, RL90, RL100). The flag changes only the outcome. If the flag of an instance is set, FIDELITY_FAILED on a
+   rank of that instance does not fail the case by itself, and
    the case fixture issues a warning (PM80). FIDELITY_READ_FAILED and FIDELITY_EXCEPTION still fail the case (IA50,
    IA60). [statuses.md](statuses.md) and [checks.md](checks.md) describe the outcomes.

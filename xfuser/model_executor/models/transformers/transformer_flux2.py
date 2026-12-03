@@ -183,7 +183,7 @@ class xFuserFlux2AttnProcessor(Flux2AttnProcessor):
 
         if get_runtime_state().num_pipeline_patch > 1 and not distri_cache_updated:
             # SP+PP hybrid: split text/image QKV, pass attn_layer for KV buffer
-            # (yunchang long-context-attention manages stale-KV across SP ranks)
+            # (USP updates the stale-KV cache of attn_layer on each SP rank)
             if get_runtime_state().split_text_embed_in_sp:
                 joint_q = joint_k = joint_v = None
             else:

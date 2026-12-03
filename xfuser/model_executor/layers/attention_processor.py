@@ -201,10 +201,7 @@ class xFuserAttentionWrapper(xFuserAttentionBaseWrapper):
 class xFuserAttnProcessor2_0(AttnProcessor2_0):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
-        self.use_long_ctx_attn_kvcache = (
-            use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = get_sequence_parallel_world_size() > 1
 
         if get_fast_attn_enable():
             self.fast_attn = xFuserFastAttention()
@@ -351,10 +348,7 @@ class xFuserAttnProcessor2_0(AttnProcessor2_0):
 class xFuserJointAttnProcessor2_0(JointAttnProcessor2_0):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
-        self.use_long_ctx_attn_kvcache = (
-            use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = get_sequence_parallel_world_size() > 1
 
     def __call__(
         self,
@@ -543,10 +537,7 @@ class xFuserJointAttnProcessor2_0(JointAttnProcessor2_0):
 class xFuserHunyuanAttnProcessor2_0(HunyuanAttnProcessor2_0):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
-        self.use_long_ctx_attn_kvcache = (
-            use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = get_sequence_parallel_world_size() > 1
 
     # NOTE() torch.compile dose not works for V100
     @torch_compile_disable_if_v100
@@ -688,10 +679,7 @@ class xFuserCogVideoXAttnProcessor2_0(CogVideoXAttnProcessor2_0):
 
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
-        self.use_long_ctx_attn_kvcache = (
-            use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = get_sequence_parallel_world_size() > 1
 
     def __call__(
         self,
@@ -808,10 +796,7 @@ class xFuserConsisIDAttnProcessor2_0(CogVideoXAttnProcessor2_0):
 
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
-        self.use_long_ctx_attn_kvcache = (
-            use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = get_sequence_parallel_world_size() > 1
 
     def __call__(
         self,
@@ -924,10 +909,7 @@ if HunyuanVideoAttnProcessor2_0 is not None:
     class xFuserHunyuanVideoAttnProcessor2_0(HunyuanVideoAttnProcessor2_0):
         def __init__(self):
             super().__init__()
-            use_long_ctx_attn_kvcache = True
-            self.use_long_ctx_attn_kvcache = (
-                use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
-            )
+            self.use_long_ctx_attn_kvcache = get_sequence_parallel_world_size() > 1
 
         def __call__(
             self,
@@ -1159,10 +1141,7 @@ class xFuserSanaAttnProcessor2_0(SanaAttnProcessor2_0):
 class xFuserSanaLinearAttnProcessor2_0(SanaLinearAttnProcessor2_0):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
-        self.use_long_ctx_attn_kvcache = (
-            use_long_ctx_attn_kvcache and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = get_sequence_parallel_world_size() > 1
         if get_sequence_parallel_world_size() > 1:
             # Sana linear attention has no USP path. Without yunchang, each rank
             # would attend only to its own sequence shard and give wrong output.

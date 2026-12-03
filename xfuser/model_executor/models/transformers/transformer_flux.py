@@ -146,10 +146,8 @@ def _sp_padding_attention_kwargs(local_kv_len: int, sp_padding: int):
 class xFuserFluxAttnProcessor(FluxAttnProcessor):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            use_long_ctx_attn_kvcache
-            and _SP  # required for pipeline parallelism
+            _SP  # required for pipeline parallelism
             and get_sequence_parallel_world_size() > 1
         )
 

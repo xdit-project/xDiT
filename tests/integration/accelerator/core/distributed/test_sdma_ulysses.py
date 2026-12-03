@@ -756,7 +756,9 @@ def _rotary(generator, device, rows):
 
 
 def _assert_pack_engages(attn, make, generator, device, world_size, head_groups):
-    """The FlyDSL pack must take the call where it is enabled, not leave it to the fallback."""
+    """On gfx950 the FlyDSL pack must take the call, so that a FlyDSL that is installed but does
+    not load fails the fused cases rather than passing them on the fallback; elsewhere it must
+    leave the call to the fallback."""
     import torch
 
     from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
@@ -764,9 +766,13 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
     rows = 192
     qkv = torch.randn(1, rows, 3 * attn.heads // head_groups * HEAD_DIM, device=device, dtype=torch.bfloat16)
     _, pack = make(attn, _rotary(generator, device, rows))
-    if fused_module._HAS_FLYDSL and fused_module._is_gfx950(qkv):
-        with torch.no_grad():
-            assert pack(qkv, world_size, HEAD_DIM) is not None, "the FlyDSL pack declined the call"
+    with torch.no_grad():
+        packed = pack(qkv, world_size, HEAD_DIM)
+    if fused_module._is_gfx950(qkv):
+        assert fused_module._HAS_FLYDSL, f"FlyDSL is installed but does not load: {fused_module._FLYDSL_ERROR!r}"
+        assert packed is not None, "the FlyDSL pack declined the call"
+    else:
+        assert packed is None, "the FlyDSL pack took a call off gfx950"
 
 
 def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):

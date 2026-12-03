@@ -1,6 +1,7 @@
 """FLUX.3's FlyDSL Q/K norm and RoPE writing a head group's Q/K/V straight into its SDMA send buffer."""
 
 import copy
+import importlib.util
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,7 @@ import torch
 pytestmark = pytest.mark.rocm
 
 fused = pytest.importorskip("xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl")
-if not fused._HAS_FLYDSL or not torch.cuda.is_available():
+if importlib.util.find_spec("flydsl") is None or not torch.cuda.is_available():
     pytest.skip("requires FlyDSL on a ROCm device", allow_module_level=True)
 if not fused._is_gfx950(torch.empty(0, device="cuda")):
     pytest.skip("the kernel is enabled on gfx950 only", allow_module_level=True)
@@ -18,6 +19,11 @@ from xfuser.core.distributed.sdma import ulysses  # noqa: E402
 from xfuser.model_executor.models.transformers.transformer_flux3 import xFuserFlux3AttnProcessor  # noqa: E402
 
 HEAD_DIM = 128
+
+
+def test_flydsl_loads():
+    # Installed but not loadable (AITER without its FlyDSL kernels, say) must fail here, not skip.
+    assert fused._HAS_FLYDSL, f"FlyDSL is installed but does not load: {fused._FLYDSL_ERROR!r}"
 
 
 def _inputs(seq_len, heads, *, row_pad=0, weight_dtype=torch.float32):

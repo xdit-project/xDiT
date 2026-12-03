@@ -50,9 +50,9 @@ try:
 
     from aiter.ops.flydsl.kernels.tensor_shim import GTensor, _run_compiled
 
-    _HAS_FLYDSL = True
-except Exception:  # pragma: no cover - only exercised where flydsl is absent
-    _HAS_FLYDSL = False
+    _HAS_FLYDSL, _FLYDSL_ERROR = True, None
+except Exception as e:  # pragma: no cover - only exercised where FlyDSL is absent or does not load
+    _HAS_FLYDSL, _FLYDSL_ERROR = False, e
 
 # One buffer op moves at most 128 bits: 8 bf16 activations, or 4 fp32 table entries.
 MAX_VEC_F32 = 4

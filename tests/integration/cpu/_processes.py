@@ -2,6 +2,7 @@
 
 import multiprocessing
 import queue
+import threading
 import time
 import traceback
 
@@ -15,6 +16,21 @@ def _worker_entry(worker, rank, world_size, init_method, result_queue, args):
         # Include failures in worker cleanup, after it has already sent a result.
         result_queue.put(("error", rank, traceback.format_exc()))
         raise
+
+
+def _read_results(result_queue, received):
+    """Keep a partial pipe read out of the thread that enforces the deadline."""
+    try:
+        while True:
+            received.put(result_queue.get())
+    except EOFError:
+        # All writers have closed. Missing results and nonzero exits are checked
+        # by the supervisor, including a worker that sent only a message header.
+        pass
+    except Exception:
+        received.put(("error", -1, f"result queue read failed:\n{traceback.format_exc()}"))
+    finally:
+        result_queue._reader.close()
 
 
 def _stop(processes):
@@ -49,6 +65,8 @@ def run_spawned(worker, init_method, *, world_size, timeout=600, args=()):
         raise ValueError("world_size and timeout must be positive")
     context = multiprocessing.get_context("spawn")
     result_queue = context.Queue()
+    received = queue.Queue()
+    reader = None
     processes = []
     results = []
     deadline = time.monotonic() + timeout
@@ -62,6 +80,12 @@ def run_spawned(worker, init_method, *, world_size, timeout=600, args=()):
             process.start()
             processes.append(process)
 
+        # The parent never writes. Closing its copy lets the reader reach EOF
+        # after workers exit or are stopped, even with an incomplete message.
+        result_queue._writer.close()
+        reader = threading.Thread(target=_read_results, args=(result_queue, received), daemon=True)
+        reader.start()
+
         while any(process.is_alive() for process in processes):
             failed = any(result[0] == "error" for result in results) or any(
                 process.exitcode not in (None, 0) for process in processes
@@ -72,30 +96,38 @@ def run_spawned(worker, init_method, *, world_size, timeout=600, args=()):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            # Drain while ranks run: joining first can block a queue feeder with
-            # a large result and prevent an otherwise successful rank from exiting.
+            # This queue is local to the parent. Its timeout covers the whole
+            # read; multiprocessing.Queue only times out before a header arrives.
             try:
-                results.append(result_queue.get(timeout=min(0.1, remaining)))
+                results.append(received.get(timeout=min(0.1, remaining)))
             except queue.Empty:
                 pass
 
         hung = [rank for rank, process in enumerate(processes) if process.is_alive()]
-        if not hung:
-            # Normal process exit flushes the queue feeder. Do not read after
-            # terminating a writer, which can leave a partial queue message.
-            while True:
-                try:
-                    results.append(result_queue.get_nowait())
-                except queue.Empty:
-                    break
         exitcodes = [process.exitcode for process in processes]
     finally:
+        # Also close on partial startup failure, before any reader was started.
+        result_queue._writer.close()
         survivors = _stop(processes)
+        reader_hung = False
+        if reader is not None:
+            reader.join(5)
+            reader_hung = reader.is_alive()
+        else:
+            result_queue._reader.close()
         result_queue.close()
         result_queue.join_thread()
         for process in processes:
             if not process.is_alive():
                 process.close()
+
+    # The IPC reader has finished or exhausted its cleanup budget. Only read
+    # the local queue here; a dead writer can leave the IPC queue incomplete.
+    while True:
+        try:
+            results.append(received.get_nowait())
+        except queue.Empty:
+            break
 
     errors = [str(result[2]) for result in results if result[0] == "error"]
     ranks = [result[1] for result in results]
@@ -103,6 +135,8 @@ def run_spawned(worker, init_method, *, world_size, timeout=600, args=()):
     if hung:
         reason = "after a worker failure" if failure_seen else "at the timeout"
         problems.append(f"workers still running {reason}: ranks {hung}")
+    if reader_hung:
+        problems.append("result reader did not stop after worker cleanup")
     if survivors:
         problems.append(f"workers survived SIGKILL: pids {survivors}")
     if exitcodes != [0] * world_size:

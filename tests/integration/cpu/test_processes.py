@@ -1,8 +1,12 @@
 """Exercise result delivery and worker failures with real spawned processes."""
 
 import multiprocessing
+import os
 from pathlib import Path
 import signal
+import subprocess
+import sys
+import threading
 
 import pytest
 
@@ -42,8 +46,10 @@ def _failed_rank_with_waiting_peer(rank, world_size, init_method, result_queue):
 @pytest.fixture(autouse=True)
 def no_leaked_workers():
     original = {process.pid for process in multiprocessing.active_children()}
+    original_threads = set(threading.enumerate())
     yield
     assert {process.pid for process in multiprocessing.active_children()} <= original
+    assert set(threading.enumerate()) <= original_threads
 
 
 def test_large_results_are_drained_before_workers_exit(tmp_path, run_spawned):
@@ -76,3 +82,63 @@ def test_reported_failure_stops_waiting_peers(tmp_path, run_spawned):
     with pytest.raises(pytest.fail.Exception, match="after a worker failure") as failure:
         run_spawned(_failed_rank_with_waiting_peer, str(tmp_path), world_size=2, timeout=60)
     assert "rank zero failed" in str(failure.value)
+
+
+def _partial_queue_write(rank, world_size, init_method, result_queue):
+    from multiprocessing.connection import Connection
+
+    if rank != 0:
+        print("waiting peer started", flush=True)
+        multiprocessing.Event().wait()
+
+    send = Connection._send
+
+    def exit_after_header(connection, buffer):
+        send(connection, buffer)
+        # Large messages send a four-byte header before the payload. Inject an
+        # abrupt process exit at the IPC boundary, before Python can clean up.
+        assert len(buffer) == 4
+        print("partial message header sent", flush=True)
+        os._exit(7)
+
+    Connection._send = exit_after_header
+    result_queue.put(("returned", rank, b"x" * (1024 * 1024)))
+    result_queue.close()
+    result_queue.join_thread()
+
+
+def _check_partial_queue_write(world_size):
+    from tests.integration.cpu._processes import run_spawned
+
+    original_threads = set(threading.enumerate())
+    with pytest.raises(pytest.fail.Exception, match=r"worker exit codes: \[7"):
+        run_spawned(_partial_queue_write, "unused", world_size=world_size, timeout=1)
+    assert not multiprocessing.active_children()
+    assert set(threading.enumerate()) <= original_threads
+    print("worker failure reported", flush=True)
+
+
+@pytest.mark.parametrize("world_size", [1, 2], ids=["dead-writer", "dead-writer-with-live-peer"])
+def test_partial_queue_write_cannot_block_the_supervisor(world_size):
+    # An independent process and watchdog keep this regression from hanging
+    # pytest if the harness blocks inside Queue.get despite its timeout.
+    command = [
+        sys.executable,
+        "-c",
+        "from tests.integration.cpu.test_processes import _check_partial_queue_write; "
+        f"_check_partial_queue_write({world_size})",
+    ]
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            stdout, stderr = process.communicate()
+            pytest.fail(f"run_spawned exceeded the outer watchdog after a partial queue write\n{stdout}\n{stderr}")
+    assert process.returncode == 0, stderr
+    assert "partial message header sent" in stdout
+    assert "worker failure reported" in stdout
+    if world_size > 1:
+        assert "waiting peer started" in stdout

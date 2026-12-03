@@ -17,7 +17,7 @@ from xfuser.core.distributed import (
     get_runtime_state,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
-    get_yunchang_process_group,
+    get_ulysses_parallel_group,
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.model_executor.layers import usp_sdma
@@ -146,7 +146,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
                 lambda q, k, v: self._norm_rope(attn, q, k, v, image_rotary_emb),
                 backend=self._backend(),
                 attention_kwargs=self._attention_kwargs(),
-                group=get_yunchang_process_group().ULYSSES_PG,
+                group=get_ulysses_parallel_group(),
             )
             if grouped is not None:
                 hidden_states = grouped.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype)

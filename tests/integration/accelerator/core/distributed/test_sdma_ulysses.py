@@ -943,7 +943,8 @@ def _grouped_call_order_worker(rank, world_size, init_method):
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
 
-    Attention, norm_rope = _grouped_model()
+    Attention, make = _grouped_model()
+    norm_rope, _ = make(None, None)
 
     def layer(attn, x):
         for _ in range(2):

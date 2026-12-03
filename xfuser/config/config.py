@@ -161,11 +161,18 @@ class SequenceParallelConfig:
             self.shard_dit = False
             logger.info("Sequence parallelism not set, model sharding disabled")
 
-        if not env_info["has_long_ctx_attn"] and self.sp_degree > 1:
+        # USP runs without yunchang, except the USP for PyTorch before 2.5,
+        # which uses the ring attention of yunchang. Check yunchang last,
+        # because the check imports it, and yunchang imports AITER.
+        if (
+            self.ring_degree > 1
+            and not version_at_least(torch.__version__, "2.5.0")
+            and not env_info["has_long_ctx_attn"]
+        ):
             raise ImportError(
-                f"Sequence Parallel kit 'yunchang' not found but "
-                f"sp_degree is {self.sp_degree}, please set it "
-                f"to 1 or install 'yunchang' to use it"
+                f"ring_degree is {self.ring_degree}, and ring attention with "
+                f"PyTorch {torch.__version__} needs yunchang. Install 'yunchang', "
+                "install PyTorch 2.5 or later, or set ring_degree to 1."
             )
 
 

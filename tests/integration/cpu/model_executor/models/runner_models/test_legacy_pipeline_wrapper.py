@@ -55,7 +55,6 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
         import torch.distributed as dist
 
         from xfuser import xFuserArgs
-        from xfuser.config import config as config_module
         from xfuser.core.distributed import parallel_state, runtime_state
         from xfuser.core.distributed.parallel_state import (
             get_pipeline_parallel_rank,
@@ -128,8 +127,6 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
             patch.object(base_pipeline, "get_device", lambda local_rank: cpu),
             patch.object(torch.cuda, "Event", Mock()),
             patch.object(torch.cuda, "synchronize", lambda: None),
-            # Only the optional yunchang package is missing; no attention runs here.
-            patch.object(config_module, "env_info", {"has_long_ctx_attn": True}),
             torch.no_grad(),
         ):
             parallel_state.init_distributed_environment(

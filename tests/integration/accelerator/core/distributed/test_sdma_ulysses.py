@@ -686,9 +686,26 @@ def test_usp_on_sdma_matches_rccl(accelerator_ranks, kernel_issue):
     accelerator_ranks(_usp_worker, world_size=4, timeout=600, args=(kernel_issue,))
 
 
-def _grouped_model():
-    """An attention module whose Q/K/V `usp_sdma.prepare` sets up to project per head group, and
-    a norm and rotation per head, as the models' QK norm and RoPE are."""
+def _flydsl_installed():
+    import importlib.util
+
+    return importlib.util.find_spec("flydsl") is not None
+
+
+@pytest.fixture(params=[False, True], ids=["norm-rope", "flydsl-pack"])
+def fused(request):
+    """Whether a group's norm, rotation and pack run as FLUX.3's one FlyDSL kernel (`pack`)."""
+    if request.param and not _flydsl_installed():
+        pytest.skip("FlyDSL is not installed")
+    return request.param
+
+
+def _grouped_model(fused=False):
+    """An attention module whose Q/K/V `usp_sdma.prepare` sets up to project per head group, with
+    FLUX.3's fp32 `torch.nn.RMSNorm` Q/K norms, and `make(attn, rotary)`, which gives the
+    `norm_rope` and `pack` for `grouped_qkv_attention`: a norm and rotation per head, as the
+    models' QK norm and RoPE are, and no `pack`; or, `fused`, FLUX.3's norm/RoPE and its FlyDSL
+    `pack`, which on gfx950 replaces it and `ulysses.pack_group`."""
     import torch
 
     class Processor:
@@ -699,16 +716,69 @@ def _grouped_model():
             super().__init__()
             self.heads, self.processor = heads, Processor()
             self.to_q, self.to_k, self.to_v = (torch.nn.Linear(dim, heads * HEAD_DIM) for _ in range(3))
+            self.norm_q, self.norm_k = (torch.nn.RMSNorm(HEAD_DIM, eps=1e-6) for _ in range(2))
+
+        def keep_norms_in_fp32(self):
+            # As diffusers loads FLUX.3 (`_keep_in_fp32_modules`), with weights that are not all ones.
+            with torch.no_grad():
+                for norm in (self.norm_q, self.norm_k):
+                    norm.float().weight.copy_(torch.randn(HEAD_DIM) * 0.2 + 1)
+            return self
 
     def norm_rope(q, k, v):
         # [b, s, h, d] with any subset of heads.
         q, k = (x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + 1e-6).to(x.dtype) for x in (q, k))
         return q, k.flip(-1), v
 
-    return Attention, norm_rope
+    def make(attn, rotary):
+        if not fused:
+            return norm_rope, None
+        from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack
+        from xfuser.model_executor.models.transformers.transformer_flux3 import xFuserFlux3AttnProcessor
+
+        def flux3_norm_rope(q, k, v):
+            return xFuserFlux3AttnProcessor._norm_rope(attn, q, k, v, rotary)
+
+        def pack(qkv, world, head_dim):
+            return qkv_norm_rope_pack(qkv, attn.norm_q, attn.norm_k, rotary, world=world, head_dim=head_dim)
+
+        return flux3_norm_rope, pack
+
+    return Attention, make
 
 
-def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
+def _rotary(generator, device, rows):
+    """Interleaved-pair RoPE tables of FLUX.3's form: fp32 [rows, HEAD_DIM]."""
+    import torch
+
+    angles = torch.rand(rows, HEAD_DIM // 2, generator=generator, device=device) * 50
+    return tuple(t.repeat_interleave(2, dim=1) for t in (angles.cos(), angles.sin()))
+
+
+def _assert_pack_engages(attn, make, generator, device, world_size, head_groups):
+    """On gfx950 the FlyDSL pack must take the call, so that a FlyDSL that is installed but does
+    not load fails the fused cases rather than passing them on the fallback; elsewhere it must
+    leave the call to the fallback."""
+    import torch
+
+    from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
+    from xfuser.model_executor.layers.aiter_imports import aiter_import_error
+    from xfuser.model_executor.layers.flydsl_utils import _TENSOR_SHIM
+
+    rows = 192
+    qkv = torch.randn(1, rows, 3 * attn.heads // head_groups * HEAD_DIM, device=device, dtype=torch.bfloat16)
+    _, pack = make(attn, _rotary(generator, device, rows))
+    with torch.no_grad():
+        packed = pack(qkv, world_size, HEAD_DIM)
+    if fused_module._is_gfx950(qkv):
+        error = aiter_import_error(_TENSOR_SHIM)
+        assert fused_module.has_flydsl(), f"FlyDSL is installed but does not load: {error!r}"
+        assert packed is not None, "the FlyDSL pack declined the call"
+    else:
+        assert packed is None, "the FlyDSL pack took a call off gfx950"
+
+
+def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
     from types import SimpleNamespace
 
     import torch
@@ -720,24 +790,30 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
     from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
     from xfuser.model_executor.layers.usp import USP
 
-    Attention, norm_rope = _grouped_model()
+    Attention, make = _grouped_model(fused)
 
-    def plain(attn, x):
+    def plain(attn, x, rotary):
         q, k, v = (m(x).unflatten(-1, (-1, HEAD_DIM)) for m in (attn.to_q, attn.to_k, attn.to_v))
-        q, k, v = norm_rope(q, k, v)
+        q, k, v = make(attn, rotary)[0](q, k, v)
         return USP(*(t.transpose(1, 2) for t in (q, k, v)))
 
-    def grouped(attn, x):
+    def grouped(attn, x, rotary):
+        norm_rope, pack = make(attn, rotary)
         return usp_sdma.grouped_qkv_attention(
-            attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group()
+            attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group(), pack=pack
         )
 
+    # The FlyDSL pack serves inference only. A pool rank runs its next test in the mode this one leaves.
+    grad_enabled = torch.is_grad_enabled()
     try:
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
+        torch.set_grad_enabled(not fused)
         _OPTIONS["kernel_issue"] = kernel_issue
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        if fused:
+            attn.keep_norms_in_fp32()
         generator = torch.Generator(device=device).manual_seed(rank)
         for groups, transposed in ((2, False), (3, False), (2, True)):
             if transposed:
@@ -748,21 +824,25 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_layout[0] == world_size
                 assert attn._xfuser_sdma_qkv_transposed == transposed
+                if fused:
+                    _assert_pack_engages(attn, make, generator, device, world_size, groups)
                 for compiled in (False, True):
                     fn = torch.compile(grouped) if compiled else grouped
                     for call in range(3):
                         x = torch.randn(1, 192, 256, generator=generator, device=device, dtype=torch.bfloat16)
-                        actual = fn(attn, x)
+                        rotary = _rotary(generator, device, 192) if fused else None
+                        actual = fn(attn, x, rotary)
                         assert actual is not None, "the grouped path declined the call"
                         _configure("default", 1)
-                        expected = plain(attn, x)
+                        expected = plain(attn, x, rotary)
                         _configure("sdma", groups, overlap_qkv=True)
                         # Compiled, the norm stays in fp32 where the eager reference rounds to
-                        # bf16 in between: differences of a bf16 step.
+                        # bf16 in between; the FlyDSL pack rounds once, after its fp32 rotation,
+                        # with a fast rsqrt: differences of a bf16 step.
                         torch.testing.assert_close(
                             actual,
                             expected,
-                            atol=1e-2 if compiled else 1e-5,
+                            atol=1e-2 if compiled or fused else 1e-5,
                             rtol=1.6e-2,
                             msg=lambda m: (
                                 f"{groups} groups, transposed {transposed}, compiled {compiled}, call {call}: {m}"
@@ -772,15 +852,16 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue):
                 _set_config(previous)
         dist.barrier()
     finally:
+        torch.set_grad_enabled(grad_enabled)
         destroy_model_parallel()
         destroy_distributed_environment()
 
 
-def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel_issue):
-    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue,))
+def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel_issue, fused):
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, fused))
 
 
-def _captured_grouped_worker(rank, world_size, init_method):
+def _captured_grouped_worker(rank, world_size, init_method, fused):
     from types import SimpleNamespace
 
     import torch
@@ -790,27 +871,35 @@ def _captured_grouped_worker(rank, world_size, init_method):
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
 
-    Attention, norm_rope = _grouped_model()
+    Attention, make = _grouped_model(fused)
 
-    def layer(attn, x):
+    def layer(attn, x, rotary):
         # Two attentions, as consecutive blocks are: the second works in memory the first freed.
+        norm_rope, pack = make(attn, rotary)
         for _ in range(2):
             out = usp_sdma.grouped_qkv_attention(
-                attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group()
+                attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group(), pack=pack
             )
             x = x + out.transpose(1, 2).flatten(2)[..., : x.shape[-1]]
         return x
 
+    # The FlyDSL pack serves inference only. A pool rank runs its next test in the mode this one leaves.
+    grad_enabled = torch.is_grad_enabled()
     try:
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
+        torch.set_grad_enabled(not fused)
         _OPTIONS["kernel_issue"] = True
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        if fused:
+            attn.keep_norms_in_fp32()
         generator = torch.Generator(device=device).manual_seed(rank)
         previous = _configure("sdma", 2, overlap_qkv=True)
         try:
             usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+            if fused:
+                _assert_pack_engages(attn, make, generator, device, world_size, 2)
             # As the runner compiles such a model: without Inductor's deterministic mode each
             # compilation picks the block size of the norm's reduction by timing.
             exact = hasattr(torch._inductor.config, "deterministic")
@@ -820,10 +909,11 @@ def _captured_grouped_worker(rank, world_size, init_method):
             # Per shape a warm-up run, the capture, then replays, each with new data.
             for step, rows in enumerate([192, 768] * 4):
                 x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+                rotary = _rotary(generator, device, rows) if fused else None
                 _configure("packed", 2, overlap_qkv=True)
-                expected = reference(attn, x)
+                expected = reference(attn, x, rotary)
                 _configure("sdma", 2, overlap_qkv=True)
-                actual = graphed(attn, x).clone()
+                actual = graphed(attn, x, rotary).clone()
                 # The same layout and the same compiled code either way.
                 torch.testing.assert_close(
                     actual,
@@ -836,6 +926,7 @@ def _captured_grouped_worker(rank, world_size, init_method):
             _set_config(previous)
         dist.barrier()
     finally:
+        torch.set_grad_enabled(grad_enabled)
         torch.compiler.reset()
         torch.cuda.synchronize()
         destroy_model_parallel()
@@ -843,9 +934,10 @@ def _captured_grouped_worker(rank, world_size, init_method):
 
 
 @pytest.mark.parametrize("world_size", [4, 8])
-def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, kernel_issued, world_size):
-    """Each head group's send, captured between the groups' projections, replays with them."""
-    accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900)
+def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, kernel_issued, world_size, fused):
+    """Each head group's send, captured between the groups' projections, replays with them; with
+    `fused`, each send reads the buffer the FlyDSL pack, an opaque op, wrote in the graph."""
+    accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900, args=(fused,))
 
 
 def _grouped_call_order_worker(rank, world_size, init_method):
@@ -858,7 +950,8 @@ def _grouped_call_order_worker(rank, world_size, init_method):
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
 
-    Attention, norm_rope = _grouped_model()
+    Attention, make = _grouped_model()
+    norm_rope, _ = make(None, None)
 
     def layer(attn, x):
         for _ in range(2):

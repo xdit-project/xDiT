@@ -21,6 +21,7 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack
 from xfuser.model_executor.layers.usp import USP, attention
 from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
@@ -127,7 +128,9 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
 
     The QK norm and RoPE act per head, so Q/K/V are projected one head group at a time and
     each group's exchange overlaps the next group's projection
-    (usp_sdma.grouped_qkv_attention). Calls that path does not cover take the base path.
+    (usp_sdma.grouped_qkv_attention). With FlyDSL, one kernel per group norms and rotates Q/K
+    and writes them, with V, straight into the group's send buffer. Calls that path does not
+    cover take the base path.
     """
 
     sdma_grouped_qkv = True
@@ -147,6 +150,9 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
                 backend=self._backend(),
                 attention_kwargs=self._attention_kwargs(),
                 group=get_ulysses_parallel_group(),
+                pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
+                    qkv, attn.norm_q, attn.norm_k, image_rotary_emb, world=world, head_dim=head_dim
+                ),
             )
             if grouped is not None:
                 hidden_states = grouped.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype)

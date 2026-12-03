@@ -72,12 +72,14 @@ def test_the_model_executor_does_not_import_aiter_when_it_loads():
         import xfuser.model_executor.layers.attention_processor
         import xfuser.model_executor.models.runner_models.base_model
         import xfuser.model_executor.models.transformers.transformer_flux
+        import xfuser.model_executor.models.transformers.transformer_flux3
         import xfuser.model_executor.models.transformers.transformer_wan
         from xfuser.model_executor.layers import (
             fp8_linear,
             fused_qk_norm_rope_wan_flydsl,
             fused_qk_rope_flydsl,
             fused_qk_rope_zimage_flydsl,
+            fused_qkv_norm_rope_flux3_flydsl,
             mixed_mxfp_linear,
             mxfp4_linear,
             mxfp6_linear,

@@ -420,6 +420,37 @@ def test_output_hop_follows_the_active_recipe():
     assert not fused_a2a_integration.use_fused_a2a_output()
 
 
+@pytest.mark.parametrize("pending", [1, 0], ids=["error_pending", "clean"])
+def test_shutdown_clears_the_hip_error_moris_finalize_leaves(monkeypatch, pending):
+    """A stale error in HIP's last-error slot fails whatever kernel PyTorch launches next, which
+    since the L2 eviction in destroy_distributed_environment is its torch.zeros."""
+    finalized = []
+    shmem = SimpleNamespace(shmem_finalize=lambda: finalized.append(True))
+    monkeypatch.setitem(sys.modules, "mori", SimpleNamespace(shmem=shmem))
+    monkeypatch.setitem(sys.modules, "mori.shmem", shmem)
+    slot = [pending]
+
+    def hip_get_last_error():
+        error, slot[0] = slot[0], 0
+        return error
+
+    hip = SimpleNamespace(hipGetLastError=hip_get_last_error, hipGetErrorName=lambda error: b"hipErrorInvalidValue")
+    monkeypatch.setattr(fused_a2a_integration.ctypes, "CDLL", lambda name: hip)
+    warning = mock.Mock()
+    monkeypatch.setattr(fused_a2a_integration.logger, "warning", warning)
+    monkeypatch.setattr(fused_a2a_integration, "_MORI_GROUP_KEY", ("group", (0, 1)))
+
+    with mock.patch.object(torch.cuda, "is_available", return_value=False):
+        fused_a2a_integration.shutdown_attention_a2a()
+
+    assert finalized == [True]
+    assert slot == [0]
+    if pending:
+        assert "hipErrorInvalidValue" in warning.call_args.args
+    else:
+        warning.assert_not_called()
+
+
 def test_output_ops_freeze_the_policy_until_shutdown():
     fused_a2a_integration._OUTPUT_OP_CACHE["op"] = object()
 

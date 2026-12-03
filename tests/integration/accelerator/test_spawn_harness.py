@@ -1,5 +1,10 @@
-"""The spawn harness fails a test soon after a rank fails, and gives the stacks of stopped ranks."""
+"""The spawn harness fails a test soon after a rank fails, and gives the stacks of stopped ranks.
 
+Each test that is about a rank process that exits, or that stops while it starts,
+uses new ranks (``fresh_ranks=True``). The other tests also run on the rank pool.
+"""
+
+import os
 import time
 
 import pytest
@@ -57,11 +62,24 @@ def _wait_forever_with_an_argument(rank, world_size, init_method, argument):
     _wait_forever(rank, world_size, init_method)
 
 
+_FRESH_AND_POOL = [
+    pytest.param(True, id="fresh"),
+    pytest.param(
+        False,
+        id="pool",
+        marks=pytest.mark.skipif(
+            os.environ.get("XFUSER_TEST_FRESH_RANKS") == "1", reason="XFUSER_TEST_FRESH_RANKS=1 turns the pool off"
+        ),
+    ),
+]
+
+
 @pytest.mark.multi_gpu
-def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path):
+@pytest.mark.parametrize("fresh_ranks", _FRESH_AND_POOL)
+def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path, fresh_ranks):
     start = time.monotonic()
     with pytest.raises(pytest.fail.Exception) as failure:
-        spawn_accelerator_ranks(_fail_on_rank_1, tmp_path, world_size=2, timeout=300)
+        spawn_accelerator_ranks(_fail_on_rank_1, tmp_path, world_size=2, timeout=300, fresh_ranks=fresh_ranks)
 
     # Without the early stop, the test fails only at the timeout of 300 s.
     assert time.monotonic() - start < 120
@@ -76,7 +94,7 @@ def test_a_failed_rank_stops_the_peer_that_waits_in_a_collective(tmp_path):
 def test_a_failed_rank_that_does_not_exit_is_stopped_without_a_stack_dump(tmp_path):
     start = time.monotonic()
     with pytest.raises(pytest.fail.Exception) as failure:
-        spawn_accelerator_ranks(_fail_and_stay_alive, tmp_path, world_size=1, timeout=300)
+        spawn_accelerator_ranks(_fail_and_stay_alive, tmp_path, world_size=1, timeout=300, fresh_ranks=True)
 
     assert time.monotonic() - start < 120
     message = str(failure.value)
@@ -86,9 +104,10 @@ def test_a_failed_rank_that_does_not_exit_is_stopped_without_a_stack_dump(tmp_pa
     assert "exit codes: [-15]" in message
 
 
-def test_a_rank_stopped_at_the_timeout_writes_its_stacks(tmp_path, capfd):
+@pytest.mark.parametrize("fresh_ranks", _FRESH_AND_POOL)
+def test_a_rank_stopped_at_the_timeout_writes_its_stacks(tmp_path, capfd, fresh_ranks):
     with pytest.raises(pytest.fail.Exception) as failure:
-        spawn_accelerator_ranks(_wait_forever, tmp_path, world_size=1, timeout=20)
+        spawn_accelerator_ranks(_wait_forever, tmp_path, world_size=1, timeout=20, fresh_ranks=fresh_ranks)
 
     assert "stopped ranks [0]" in str(failure.value)
     assert "at the timeout" in str(failure.value)
@@ -99,7 +118,12 @@ def test_a_rank_stopped_at_the_timeout_writes_its_stacks(tmp_path, capfd):
 def test_a_rank_stopped_while_it_starts_is_reported_without_stacks(tmp_path):
     with pytest.raises(pytest.fail.Exception) as failure:
         spawn_accelerator_ranks(
-            _wait_forever_with_an_argument, tmp_path, world_size=1, timeout=5, args=(_SlowToUnpickle(),)
+            _wait_forever_with_an_argument,
+            tmp_path,
+            world_size=1,
+            timeout=5,
+            args=(_SlowToUnpickle(),),
+            fresh_ranks=True,
         )
 
     message = str(failure.value)

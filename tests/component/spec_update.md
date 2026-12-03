@@ -1,10 +1,7 @@
 # Handover for the specification update
 
 One section for each file in [xDiT/tests/component/_specification/](../../../xDiT/tests/component/_specification/).
-"Coverage" is an estimate of the requirement IDs that the file must cover in detail. "(New requirement text)" marks
-an item that comes from the changes of HL120, TM10, TM40, CP140, RL60 and IB80 on 2026-12-01. "New requirement text
-(2026-12-03)" marks an item that comes from the changes of HL50, HLS15-HLS17, HLS20, TD120.2.3, RL60.1, RL80-RL100
-and PM40.2 on 2026-12-03.
+"Coverage" is an estimate of the requirement IDs that the file must cover in detail.
 
 ## index.md
 
@@ -41,7 +38,7 @@ RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
 8. Add CALL_EXCEPTION (RL60), RL65 (the synchronizations and the device that is not usable), RL80 (NOT_REACHED; item
    14 gives the comparison of the replay lists), RL70 and RL110 (`duration_excluded`), and RL30
    (`started=true world_size=<W>`).
-9. New requirement text: when `num_gpus` gives an N that does not match the parallel degrees, the rank fails in xDiT.
+9. HL120: when `num_gpus` gives an N that does not match the parallel degrees, the rank fails in xDiT.
    `create_config()` takes the world size from `torch.distributed`
    ([args.py:1902-1907](../../../xDiT/xfuser/config/args.py#L1902-L1907)), and `ParallelConfig` asserts that the
    product of the degrees is equal to it ([config.py:262-264](../../../xDiT/xfuser/config/config.py#L262-L264)).
@@ -70,7 +67,7 @@ RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
     raised, and after a return it raises the exception of the stream synchronization (RL60, RL65.1). The links to
     component_paths.md change: the path checks are in section 4 (the overlap in section 4.4), the interception in
     section 5, and the selection in section 6.2.
-14. New requirement text (2026-12-03): RL60.1, RL80 and RL100.
+14. RL60.1, RL80 and RL100.
     1. The rank keeps the call-to-case map (RL60.1).
     2. phase=after_run: after the NOT_REACHED records, the ranks compare their replay lists with one
        `all_gather_object()` call. Each shared item is a call identifier with its case identifier. The steps with the
@@ -91,7 +88,7 @@ RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
 Coverage: IB10-IB80, HL40, RL80 (the comparison in B, the list of A's calls, CALL_A_NOT_FOUND), RL90 and RL100 (the
 replays of the inputs of A), RL120.
 
-1. Default backends, new requirement text: IB80 makes `sdpa_efficient` the default self-attention backend of B. If
+1. Default backends: IB80 makes `sdpa_efficient` the default self-attention backend of B. If
    the user sets the cross-attention backend of B, B passes it to xDiT. Otherwise B removes `cross_attention_backend`
    from its xDiT settings, also when the entry of A sets it, so xDiT uses the self-attention backend of B also for
    cross-attention. Section 3.2 (open question) and section 3.3 (`sdpa_math` for cross-attention) change. The memory
@@ -123,7 +120,7 @@ replays of the inputs of A), RL120.
     fixture applies the settings of B as the third layer of test_definition.md section 3.2. The check after the parse
     (test_definition.md section 3.2, item 4.3) covers all settings of this layer: list each setting of B (IB10) with
     the parsed value that the check expects.
-12. New requirement text (2026-12-03): RL80, RL90 and RL100 in B.
+12. RL80, RL90 and RL100 in B.
     1. B runs the comparison of the instance_a.md section, item 14, on its own replay lists. Its fidelity checks use its
        final replay list.
     2. In the same `all_gather_object()` call, rank r of B also shares the call identifiers that have `status=DUMPED`
@@ -159,12 +156,12 @@ function writes).
    file for each case (PI20.2.2).
 5. Section 7: the states PASSED and FAILED. PI30: the `case=<case_id> pass=true` records and the deletion of the data
    files, but not with `--xdit_no_cache_passed`.
-6. Section 4.2.2, new requirement text: the check of the names covers every output, also the non-tensor outputs
+6. Section 4.2.2: the check of the names covers every output, also the non-tensor outputs
    (TM20). The names follow TM40.
 7. Section 6.1: `record_property` is not in the requirements. Keep it or remove it.
 8. Verify every code link again. Use the terms of index.md section 3 ("call identifier" instead of "call address";
    HANGED, not HUNG).
-9. New requirement text: `harness.Tolerance` has the fields `abs` and `rel` (TM50, test_definition.md section 5.1);
+9. `harness.Tolerance` has the fields `abs` and `rel` (TM50, test_definition.md section 5.1);
    section 4.2.6 uses `tolerance.max_abs` and `tolerance.rel_l2`. A Python `float` output is compared as a
    0-dimensional floating-point tensor (TM10). The output names follow TM40: only dataclass instances that are not
    mappings have attribute names (test_definition.md section 5.2).
@@ -188,7 +185,7 @@ Coverage: HLS10-HLS40, PM10-PM50, PM70, PM80, IA60, HL50, HL60, UC2.
 5. Section 3 (statuses of an instance): HLS15.3 (UNSUPPORTED, CRASHED, HANGED). B starts by TD115, not by an
    instance status.
 6. Add the warnings of PM80.
-7. New requirement text (2026-12-03): CASE_CALLS_MISMATCH is a call-level status, settled in A and in B (HLS15.1,
+7. CASE_CALLS_MISMATCH is a call-level status, settled in A and in B (HLS15.1,
    HLS16, HLS17 row 20). CALL_A_NOT_FOUND is a call-level settled status of B (HLS17 row 26); the A in its name is not
    an instance suffix (HLS20). The case-level statuses are HLS17 rows 18, 19, 21 and 22 (PM40.2). HL50 also accepts a
    wrong attribution of a failure that comes from the comparison of the replay lists (RL80).
@@ -198,7 +195,7 @@ Coverage: HLS10-HLS40, PM10-PM50, PM70, PM80, IA60, HL50, HL60, UC2.
 Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD120, TD125, TD130, TD140, TD150, RL10
 (what the launcher does with the rank logs), RL70 and RL110 (how the launcher computes the duration).
 
-1. Section 1.4, new requirement text: N comes from `num_gpus` or from `get_nproc_per_node()` (HL120). The xDiT
+1. Section 1.4: N comes from `num_gpus` or from `get_nproc_per_node()` (HL120). The xDiT
    guard handles a mismatch with the parallel degrees; see the instance_a.md section, item 9.
 2. Section 3.1: `conftest.py` sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION`. TD130: the launcher sets it when it is
    not defined. For B, the launcher also sets `PYTORCH_ALLOC_CONF=expandable_segments:True` when none of
@@ -221,7 +218,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
    fixture to the launcher and to the ranks as JSON (HL160); the decorator permits only JSON types in `args`. Without
    `num_gpus`, the launcher builds the flags with the shared flag builder, parses them with `_launcher_parser()` of
    `xfuser/cli.py`, and gives the result to `get_nproc_per_node()`, as `xdit` does.
-10. New requirement text (2026-12-03), TD120.2.3: condition (a) names only NOT_REACHED and UNRESOLVABLE_PATH.
+10. TD120.2.3: condition (a) names only NOT_REACHED and UNRESOLVABLE_PATH.
     CASE_CALLS_MISMATCH is a call-level status, so one case can have calls with CASE_CALLS_MISMATCH and pending calls
     at the same time. After a crash or a hang, such a case gets FAILED_TO_START when conditions (b) and (c) hold.
 
@@ -248,7 +245,7 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
    identifier) can be selected only by its encoded form, for example `-k "pipe.+C3+A9"` for the name `é`, and the raw
    text does not match (PI50).
 5. Section 7: `--ff`, `--nf`, `pytest-xdist` and random-order plugins (TD85); `-k` and reruns (HL15).
-6. Collection, new requirement text: test_definition.md section 1.9 lists all errors during collection (among them
+6. Collection: test_definition.md section 1.9 lists all errors during collection (among them
    TD20, TD30, HL120, TD70, TD80, CP60, CP140 and FD40), and section 7.4 describes the TD70 checks, also the checks in
    `pytest_generate_tests()` (the module and the name of the class node). Refer to these sections instead of a second
    list. The harness plugin empties the TD70 registry in `pytest_configure` (test_definition.md section 7, item 4.1).
@@ -272,7 +269,7 @@ format), UC6.
 7. Section 9: one metrics file for each case at `<xdit_metrics_dir>/<configuration_name>/<F(case_id)>.jsonl`, with
    one record for each run of the test function that computed a metric value (TM60, TM70, PI20.2.2).
 8. Use the terms of index.md section 3 ("call identifier", "rerun", "rank log").
-9. New requirement text (TM40):
+9. TM40:
    [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 5.2 gives the order
    of the walk over a value: a leaf (tensor, `float`, `int`, `bool`, `str`, `None`), then `tuple` and `list`, then a
    mapping, then a dataclass instance that is not a mapping. Any other value makes the call UNSUPPORTED. FD30 must
@@ -302,9 +299,9 @@ bytes), TM40 (mappings with keys that are not strings).
 2. Section 1: the rank detects an unsupported configuration in phase=initialization, after the xDiT parser (RL40,
    TD200). It writes the instance-level UNSUPPORTED and exits, and the launcher appends the case statuses (TD120.1). In version 1, these cases get the outcome error (PM20), not skipped. B does not start, because A has no DUMPED
    call (TD115).
-3. Section 2, new requirement text: UNSUPPORTED applies to one call, not to one case (RL60). This includes a data
+3. Section 2: UNSUPPORTED applies to one call, not to one case (RL60). This includes a data
    file name longer than 255 bytes (FD40) and an output mapping with a key that is not a string (TM40). It also
-   includes an output value that is not a leaf, a tuple, a list, a mapping or a dataclass instance (TM40, new text;
+   includes an output value that is not a leaf, a tuple, a list, a mapping or a dataclass instance (TM40;
    [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 5.2).
 4. The serializer item has no future-work entry ([bugs.md:65](../../../xDiT/tests/component/bugs.md#L65-L65)).
 5. Verify every code link again at xDiT commit `cfaab4d`.
@@ -318,11 +315,11 @@ Coverage: HL90, the xDiT interfaces that the harness uses.
 
 1. Section 1.1: "It adds hooks and instance-attribute wrappers". CP85 also swaps the class of single objects
    (CP85.2) and replaces attributes with wrappers (CP85.3).
-2. Section 1.2, new requirement text: the open question is closed. IB80 makes `sdpa_efficient` the default
+2. Section 1.2: the open question is closed. IB80 makes `sdpa_efficient` the default
    self-attention backend of B. Without a cross-attention backend parameter of B, B removes `cross_attention_backend`
    from its xDiT settings, so xDiT uses the self-attention backend of B also for cross-attention.
 3. Section 1.3: ERROR_B does not exist. B ends as a crash (IA80, TD120) or is UNSUPPORTED (IB80).
-4. Section 2, new requirement text: add `get_nproc_per_node()` of `cli.py` (HL120), and the check of `create_config()`
+4. Section 2: add `get_nproc_per_node()` of `cli.py` (HL120), and the check of `create_config()`
    that rejects an N that does not match the parallel degrees (see the instance_a.md section, item 9).
 5. Verify every code link again at xDiT commit `cfaab4d`.
 6. Section 2: the launcher of the harness uses the private function `_launcher_parser()` of `xfuser/cli.py` to compute
@@ -373,7 +370,7 @@ requirements accept.
 10. Add an item for the CI refactoring that links
     [ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md). The limitation:
     in version 1, the harness duplicates code of `.ci/run.py`.
-11. New requirement text (2026-12-03): version 1 compares the replay lists of the ranks and replays only the final
+11. Version 1 compares the replay lists of the ranks and replays only the final
     replay list (RL80). If the file describes this comparison or a synchronization of the replay lists as future work,
     change that item: only the limitations of item 7 stay.
 
@@ -430,7 +427,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
       run never calls, calls from outside the call of the parent, and unique identifiers.
    5. Names that are not ASCII: the round trips of `tstcase_id()` and `path_id_to_file_part()`, selection with `-k` by
       the encoded form, and the limit of 255 bytes with CJK names.
-10. New requirement text (2026-12-03): tests of the comparison of RL80 (the instance_a.md section, item 14.5), without
+10. Tests of the comparison of RL80 (the instance_a.md section, item 14.5), without
     ranks: equal lists; a call that one rank does not have; a call that only one rank has; two calls in different
     orders on two ranks; a rank with an empty list; a case that gets CASE_CALLS_MISMATCH only because of the current
     call of another rank (HL50); the marks of the later calls of the cases of a step, and the calls of these cases that

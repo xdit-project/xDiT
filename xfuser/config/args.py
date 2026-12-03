@@ -29,7 +29,14 @@ from xfuser.config.gemm import (
 if TYPE_CHECKING:
     import torch
 
-    from xfuser.config.config import EngineConfig, InputConfig
+    from xfuser.config.config import (
+        EngineConfig,
+        FastAttnConfig,
+        InputConfig,
+        ModelConfig,
+        ParallelConfig,
+        RuntimeConfig,
+    )
 
 logger = init_logger(__name__)
 
@@ -1920,81 +1927,19 @@ class xFuserArgs:
         if self.use_hybrid_gemm_schedule and not self.use_fp4_gemms:
             raise ValueError("When use_hybrid_gemm_schedule is True, use_fp4_gemms must be set.")
 
-    def create_config(
-        self,
-    ) -> Tuple["EngineConfig", "InputConfig"]:
-        from xfuser.config.config import (
-            EngineConfig,
-            FastAttnConfig,
-            ParallelConfig,
-            TensorParallelConfig,
-            PipeFusionParallelConfig,
-            SequenceParallelConfig,
-            DataParallelConfig,
-            FullyShardConfig,
-            VaeParallelConfig,
-            ModelConfig,
-            InputConfig,
-            RuntimeConfig,
-        )
-        import torch.distributed
+    def _build_model_config(self) -> "ModelConfig":
+        from xfuser.config.config import ModelConfig
 
-        from xfuser.core.distributed import init_distributed_environment
-        from xfuser.core.distributed.attention_schedule import SolAttnBetaSchedule
-
-        self._validate_gemm_quantization_flags()
-        if self.vae_parallel_size != 0:
-            raise ValueError(
-                "Dedicated VAE ranks are no longer supported. Use --use_parallel_vae with the existing model ranks."
-            )
-        if not torch.distributed.is_initialized():
-            logger.warning("Distributed environment is not initialized. Initializing...")
-            init_distributed_environment()
-        self.world_size = torch.distributed.get_world_size()
-
-        if self.dit_parallel_size == 0 and (not self.use_parallel_vae or self.vae_parallel_size == 0):
-            self.dit_parallel_size = self.world_size
-        assert self.dit_parallel_size + self.vae_parallel_size == self.world_size, (
-            f"DIT parallel size {self.dit_parallel_size} and VAE parallel size {self.vae_parallel_size} must sum to world size {self.world_size}"
-        )
-
-        # Hybrid attention schedule validation
-        if self.use_hybrid_attn_schedule:
-            if self.attention_backend is not None:
-                raise ValueError("When use_hybrid_attn_schedule is True, attention_backend must not be set.")
-            if self.hybrid_attn_schedule is not None:
-                if (
-                    self.hybrid_attn_low_precision_backend is not None
-                    or self.hybrid_attn_high_precision_backend is not None
-                ):
-                    raise ValueError(
-                        "When an explicit hybrid attention schedule is provided, neither hybrid_attn_low_precision_backend nor hybrid_attn_high_precision_backend may be set."
-                    )
-            elif self.hybrid_attn_low_precision_backend is None or self.hybrid_attn_high_precision_backend is None:
-                raise ValueError(
-                    "When use_hybrid_attn_schedule is True, both hybrid_attn_low_precision_backend and "
-                    "hybrid_attn_high_precision_backend must be set."
-                )
-
-        if self.solattn_beta_schedule is not None:
-            # The step count is only known at model setup; check the syntax before loading.
-            SolAttnBetaSchedule.from_spec(
-                self.solattn_beta_schedule,
-                len(self.solattn_beta_schedule.split(",")) if ":" not in self.solattn_beta_schedule else 2,
-            )
-
-        if self.group_offload_low_cpu_mem and not self.enable_group_cpu_offload:
-            raise ValueError(
-                "--group_offload_low_cpu_mem only affects group CPU offload; pass --enable_group_cpu_offload too."
-            )
-
-        model_config = ModelConfig(
+        return ModelConfig(
             model=self.model,
             download_dir=self.download_dir,
             trust_remote_code=self.trust_remote_code,
         )
 
-        runtime_config = RuntimeConfig(
+    def _build_runtime_config(self) -> "RuntimeConfig":
+        from xfuser.config.config import RuntimeConfig
+
+        return RuntimeConfig(
             warmup_steps=self.warmup_steps,
             # use_cuda_graph=self.use_cuda_graph,
             use_hybrid_attn_schedule=self.use_hybrid_attn_schedule,
@@ -2046,7 +1991,18 @@ class xFuserArgs:
             ),
         )
 
-        parallel_config = ParallelConfig(
+    def _build_parallel_config(self) -> "ParallelConfig":
+        from xfuser.config.config import (
+            DataParallelConfig,
+            FullyShardConfig,
+            ParallelConfig,
+            PipeFusionParallelConfig,
+            SequenceParallelConfig,
+            TensorParallelConfig,
+            VaeParallelConfig,
+        )
+
+        return ParallelConfig(
             dp_config=DataParallelConfig(
                 dp_degree=self.data_parallel_degree,
                 use_cfg_parallel=self.use_cfg_parallel,
@@ -2082,7 +2038,10 @@ class xFuserArgs:
             shard_t5_encoder=self.shard_t5_encoder,
         )
 
-        fast_attn_config = FastAttnConfig(
+    def _build_fast_attn_config(self) -> "FastAttnConfig":
+        from xfuser.config.config import FastAttnConfig
+
+        return FastAttnConfig(
             use_fast_attn=self.use_fast_attn,
             n_step=self.num_inference_steps,
             n_calib=self.n_calib,
@@ -2092,14 +2051,20 @@ class xFuserArgs:
             use_cache=self.use_cache,
         )
 
-        engine_config = EngineConfig(
-            model_config=model_config,
-            runtime_config=runtime_config,
-            parallel_config=parallel_config,
-            fast_attn_config=fast_attn_config,
+    def _build_engine_config(self) -> "EngineConfig":
+        from xfuser.config.config import EngineConfig
+
+        return EngineConfig(
+            model_config=self._build_model_config(),
+            runtime_config=self._build_runtime_config(),
+            parallel_config=self._build_parallel_config(),
+            fast_attn_config=self._build_fast_attn_config(),
         )
 
-        input_config = InputConfig(
+    def _build_input_config(self) -> "InputConfig":
+        from xfuser.config.config import InputConfig
+
+        return InputConfig(
             height=self.height,
             width=self.width,
             num_frames=self.num_frames,
@@ -2115,4 +2080,60 @@ class xFuserArgs:
             guidance_scale=self.guidance_scale,
         )
 
-        return engine_config, input_config
+    def create_config(
+        self,
+    ) -> Tuple["EngineConfig", "InputConfig"]:
+        self._validate_gemm_quantization_flags()
+        if self.vae_parallel_size != 0:
+            raise ValueError(
+                "Dedicated VAE ranks are no longer supported. Use --use_parallel_vae with the existing model ranks."
+            )
+
+        import torch.distributed
+
+        from xfuser.core.distributed import init_distributed_environment
+
+        if not torch.distributed.is_initialized():
+            logger.warning("Distributed environment is not initialized. Initializing...")
+            init_distributed_environment()
+        self.world_size = torch.distributed.get_world_size()
+
+        if self.dit_parallel_size == 0 and (not self.use_parallel_vae or self.vae_parallel_size == 0):
+            self.dit_parallel_size = self.world_size
+        assert self.dit_parallel_size + self.vae_parallel_size == self.world_size, (
+            f"DIT parallel size {self.dit_parallel_size} and VAE parallel size {self.vae_parallel_size} must sum to world size {self.world_size}"
+        )
+
+        # Hybrid attention schedule validation
+        if self.use_hybrid_attn_schedule:
+            if self.attention_backend is not None:
+                raise ValueError("When use_hybrid_attn_schedule is True, attention_backend must not be set.")
+            if self.hybrid_attn_schedule is not None:
+                if (
+                    self.hybrid_attn_low_precision_backend is not None
+                    or self.hybrid_attn_high_precision_backend is not None
+                ):
+                    raise ValueError(
+                        "When an explicit hybrid attention schedule is provided, neither hybrid_attn_low_precision_backend nor hybrid_attn_high_precision_backend may be set."
+                    )
+            elif self.hybrid_attn_low_precision_backend is None or self.hybrid_attn_high_precision_backend is None:
+                raise ValueError(
+                    "When use_hybrid_attn_schedule is True, both hybrid_attn_low_precision_backend and "
+                    "hybrid_attn_high_precision_backend must be set."
+                )
+
+        if self.solattn_beta_schedule is not None:
+            from xfuser.core.distributed.attention_schedule import SolAttnBetaSchedule
+
+            # The step count is only known at model setup; check the syntax before loading.
+            SolAttnBetaSchedule.from_spec(
+                self.solattn_beta_schedule,
+                len(self.solattn_beta_schedule.split(",")) if ":" not in self.solattn_beta_schedule else 2,
+            )
+
+        if self.group_offload_low_cpu_mem and not self.enable_group_cpu_offload:
+            raise ValueError(
+                "--group_offload_low_cpu_mem only affects group CPU offload; pass --enable_group_cpu_offload too."
+            )
+
+        return self._build_engine_config(), self._build_input_config()

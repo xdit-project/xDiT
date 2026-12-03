@@ -84,12 +84,10 @@ def _call_kwargs(torch, guidance_scale, prompts, num_images_per_prompt, size):
 
 
 def _worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         from unittest.mock import patch
 
         import torch
-        import torch.distributed as dist
 
         import xfuser.envs as envs
         from xfuser.config.args import xFuserArgs
@@ -125,9 +123,6 @@ def _worker(rank, world_size, init_method, result_queue):
         result_queue.put(("returned", rank, differences))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 @pytest.mark.slow

@@ -8,6 +8,12 @@ pytestmark = pytest.mark.gloo
 
 
 def _worker(rank, world_size, init_method, result_queue):
+    # A pool rank runs later test bodies, so the patches of this body go away after it.
+    with pytest.MonkeyPatch.context() as patches:
+        _worker_body(rank, world_size, init_method, result_queue, patches)
+
+
+def _worker_body(rank, world_size, init_method, result_queue, patches):
     import torch
     import torch.distributed as dist
 
@@ -25,8 +31,8 @@ def _worker(rank, world_size, init_method, result_queue):
             rank=rank,
             world_size=world_size,
         )
-        group_coordinator.envs.get_device = lambda _local_rank: torch.device("cpu")
-        group_coordinator.synchronize = lambda: None
+        patches.setattr(group_coordinator.envs, "get_device", lambda _local_rank: torch.device("cpu"))
+        patches.setattr(group_coordinator, "synchronize", lambda: None)
         group = group_coordinator.PipelineGroupCoordinator([[0, 1]], rank, "gloo")
         group.set_config(torch.float32)
         seen = []
@@ -63,9 +69,6 @@ def _worker(rank, world_size, init_method, result_queue):
         result_queue.put(("ok", rank, result))
     except Exception:  # noqa: BLE001 - child traceback is returned to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def test_circular_transport_completes_without_hanging(tmp_path, run_spawned):

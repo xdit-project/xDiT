@@ -1,4 +1,8 @@
-"""Run isolated ranks and require both their results and clean process exits."""
+"""Run isolated CPU ranks and require both their results and clean process exits.
+
+The CPU tests use this harness when they need fresh ranks. Otherwise they use the
+shared rank pool through ``tests/integration/cpu/_ranks.py``.
+"""
 
 import multiprocessing
 import queue
@@ -8,10 +12,15 @@ import traceback
 
 import pytest
 
+from tests.integration._rank_pool import hide_accelerators, reset_rank_state
+
 
 def _worker_entry(worker, rank, world_size, init_method, result_queue, args):
+    # Give fresh ranks the same view of the devices and the same reset as the CPU pool ranks.
+    hide_accelerators()
     try:
         worker(rank, world_size, init_method, result_queue, *args)
+        reset_rank_state()
     except BaseException:
         # Include failures in worker cleanup, after it has already sent a result.
         result_queue.put(("error", rank, traceback.format_exc()))

@@ -45,14 +45,12 @@ def _latents(prompts):
 
 
 def _worker(rank, world_size, init_method, result_queue, *, degrees, use_parallel_vae):
-    dist = None
     try:
         import os
 
         # The runner's log() reads the rank from the launcher's environment.
         os.environ.update(RANK=str(rank), WORLD_SIZE=str(world_size))
         import torch
-        import torch.distributed as dist
 
         from xfuser import xFuserArgs
         from xfuser.core.distributed import parallel_state, runtime_state
@@ -165,9 +163,6 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
         result_queue.put(("returned", rank, images))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 @pytest.mark.parametrize(

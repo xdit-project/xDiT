@@ -5,7 +5,6 @@ runs on the cross-attention backend. The joint stage marks the prompt's keys and
 such a backend, with one mask tensor per shape. Each forward advances the per-step schedules once.
 """
 
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -103,12 +102,12 @@ def test_each_stage_gets_its_backend_and_the_joint_stage_marks_the_prompt(monkey
     assert all(len(ids) == 1 for ids in masks.values()), "each shape keeps one mask tensor across forwards"
 
 
-def test_the_sdma_path_exchanges_over_the_ulysses_group_that_yunchang_set_up(monkeypatch):
-    """yunchang sets up its groups after the transformer module loads; the SDMA path must use them."""
+def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypatch):
+    """xDiT makes its groups after the transformer module loads; the SDMA path must use them."""
+    from xfuser.core.distributed import parallel_state
+
     group = object()
-    monkeypatch.setitem(
-        sys.modules, "yunchang.globals", SimpleNamespace(PROCESS_GROUP=SimpleNamespace(ULYSSES_PG=group))
-    )
+    monkeypatch.setattr(parallel_state, "_SP", SimpleNamespace(ulysses_group=group))
     groups = []
 
     def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_kwargs, group):

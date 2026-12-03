@@ -126,10 +126,9 @@ def revert_head_balance(out, attention_kwargs, head_balance_layer, ulysses_world
     applied_perm, inv_perm = attention_kwargs[_HB_STATE_KEY]
     cost_sink = attention_kwargs[COST_SINK_KEY]
     out = out.index_select(1, inv_perm)
-    # yunchang imports AITER, which initializes the GPU runtime (#1043).
-    from yunchang.globals import PROCESS_GROUP
+    from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group
 
-    full = _maybe_wait(ft_c.all_gather_tensor(cost_sink, 0, PROCESS_GROUP.ULYSSES_PG))
+    full = _maybe_wait(ft_c.all_gather_tensor(cost_sink, 0, get_ulysses_parallel_group()))
     glob = scatter_to_global(full, applied_perm)
     head_balance_layer.head_perm.copy_(compute_perm(glob, ulysses_world_size))
     return out

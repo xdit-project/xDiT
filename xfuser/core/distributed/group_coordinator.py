@@ -1014,5 +1014,13 @@ class SequenceParallelGroupCoordinator(GroupCoordinator):
             self.ring_world_size = torch.distributed.get_world_size(self.ring_group)
             self.ring_rank = torch.distributed.get_rank(self.ring_group)
         else:
+            self.ulysses_group = self.ring_group = None
             self.ulysses_world_size = self.ring_world_size = 1
             self.ulysses_rank = self.ring_rank = 0
+
+    def destroy(self):
+        for group in (self.ulysses_group, self.ring_group):
+            if group is not None:
+                torch.distributed.destroy_process_group(group)
+        self.ulysses_group = self.ring_group = None
+        super().destroy()

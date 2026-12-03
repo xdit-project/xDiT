@@ -20,7 +20,7 @@ from xfuser.core.distributed import (
     get_sp_group,
     get_ulysses_parallel_rank,
     get_ulysses_parallel_world_size,
-    get_yunchang_process_group,
+    get_ulysses_parallel_group,
 )
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, AttentionBackendType, Sparsity
@@ -290,7 +290,7 @@ class xFuserMiniMaxH3SdmaAttnProcessor(xFuserMiniMaxH3AttnProcessor):
                 lambda q, k, v: (*self._norm_rope(attn, q, k, rotary_emb), v),
                 backend=self.backend,
                 attention_kwargs=self.attention_kwargs,
-                group=get_yunchang_process_group().ULYSSES_PG,
+                group=get_ulysses_parallel_group(),
             )
             if grouped is not None:
                 hidden_states = grouped.transpose(1, 2).flatten(2, 3).type_as(hidden_states)

@@ -16,12 +16,11 @@ Replicated joint text must remain visible exactly once while the declared real
 length excludes only image padding. Check image and text queries independently
 of the compiler assertions against unpadded CPU attention.
 
-These tests do not use AITER. yunchang imports AITER if it can, but catches only
-ImportError, and without a GPU AITER raises RuntimeError on import. Thus each
-rank makes AITER unimportable, and yunchang loads as on a host without AITER.
+These tests do not use AITER. Without a GPU, AITER raises RuntimeError on
+import, and a module that catches only ImportError around its AITER import
+then fails. Thus each rank makes AITER unimportable.
 """
 
-import importlib.util
 import os
 import queue
 import shutil
@@ -65,23 +64,24 @@ def _inputs(torch, real_len):
 
 
 def _wire_usp_to_gloo(torch, ulysses, ring):
-    """Point usp at yunchang's gloo groups and a CPU kernel that returns the log-sum-exp ring attention merges on.
+    """Point usp at gloo Ulysses and ring groups and a CPU kernel that returns the log-sum-exp ring attention merges on.
 
-    xDiT hands yunchang's groups to usp only on CUDA or NPU machines. Each
-    getter returns a precomputed value, as xDiT's own do: one that built or
+    xDiT makes the Ulysses and ring groups for usp only on CUDA or NPU machines.
+    Each getter returns a precomputed value, as xDiT's own do: one that built or
     queried anything while being traced would be a graph break of the test's
     own making.
     """
     import torch.distributed as dist
-    from yunchang import set_seq_parallel_pg
-    from yunchang.globals import PROCESS_GROUP
 
     from xfuser.core.attention.constraints import ANY_CALL
     from xfuser.core.attention.requirements import ALWAYS
     from xfuser.core.attention.spec import AttentionBackendType, Spec
+    from xfuser.core.distributed.parallel_state import _new_sequence_parallel_subgroups
     from xfuser.model_executor.layers import usp
 
-    set_seq_parallel_pg(ulysses, ring, dist.get_rank(), dist.get_world_size())
+    ulysses_group, ring_group = _new_sequence_parallel_subgroups(
+        [list(range(dist.get_world_size()))], ulysses, ring, "gloo"
+    )
 
     def cpu_flash(query, key, value, call):
         valid_kv_len = call.attention_kwargs.get("valid_kv_len")
@@ -93,8 +93,8 @@ def _wire_usp_to_gloo(torch, ulysses, ring):
 
     spec = Spec(AttentionBackendType.SDPA_FLASH, impl=cpu_flash, ring=ALWAYS, accepts=ANY_CALL, requires=ALWAYS)
     attention_function = usp.concat_joint_tensors_decorator(usp._spec_adapter(spec))
-    ulysses_rank = dist.get_rank(PROCESS_GROUP.ULYSSES_PG)
-    ring_rank = dist.get_rank(PROCESS_GROUP.RING_PG)
+    ulysses_rank = dist.get_rank(ulysses_group)
+    ring_rank = dist.get_rank(ring_group)
     runtime_state = SimpleNamespace(
         fp8_comms=None,
         attention_backend=AttentionBackendType.SDPA_FLASH,
@@ -105,6 +105,8 @@ def _wire_usp_to_gloo(torch, ulysses, ring):
     usp.get_ring_parallel_world_size = lambda: ring
     usp.get_ulysses_parallel_rank = lambda: ulysses_rank
     usp.get_ring_parallel_rank = lambda: ring_rank
+    usp.get_ulysses_parallel_group = lambda: ulysses_group
+    usp.get_ring_parallel_group = lambda: ring_group
     usp.get_runtime_state = lambda: runtime_state
     usp._get_attention_function = lambda backend=None: attention_function
     return usp
@@ -288,20 +290,9 @@ def _compile_backends():
     return ["aot_eager"] + (["inductor"] if any(cxx and shutil.which(cxx) for cxx in config.cpp.cxx) else [])
 
 
-def _require_yunchang():
-    """Skip when yunchang is not installed.
-
-    Find yunchang without importing it: an import here would also import AITER, or
-    keep a yunchang without AITER in the pytest process for the tests that follow.
-    """
-    if importlib.util.find_spec("yunchang") is None:
-        pytest.skip("yunchang builds the Ulysses and ring process groups")
-
-
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
     torch = pytest.importorskip("torch")
-    _require_yunchang()
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]
@@ -328,7 +319,6 @@ def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
 @pytest.mark.parametrize("mode", ["ulysses", "ring", "hybrid"])
 def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp_path, mode):
     torch = pytest.importorskip("torch")
-    _require_yunchang()
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]
@@ -349,7 +339,6 @@ def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, mode):
     torch = pytest.importorskip("torch")
-    _require_yunchang()
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]

@@ -4,7 +4,7 @@
 # Copyright 2023 The vLLM team.
 # Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 import sys
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import torch
 import torch.distributed
@@ -107,16 +107,68 @@ def get_ring_parallel_rank():
     return get_sp_group().ring_rank
 
 
-def get_yunchang_process_group():
-    """Return yunchang's process groups, with the ULYSSES_PG and RING_PG attributes.
+def get_ulysses_parallel_group():
+    """Return the Ulysses process group of this rank.
 
-    Import yunchang on the call, not when this module loads: yunchang imports
-    AITER, which initializes the GPU runtime (#1043). Thus call this function
-    where you use the groups. Do not keep its result in a module-level name.
+    The group is None when the sequence-parallel group has no Ulysses and
+    ring subgroups, that is, when long-context attention is not available.
     """
-    from yunchang.globals import PROCESS_GROUP
+    return get_sp_group().ulysses_group
 
-    return PROCESS_GROUP
+
+def get_ring_parallel_group():
+    """Return the ring process group of this rank.
+
+    The group is None when the sequence-parallel group has no Ulysses and
+    ring subgroups, that is, when long-context attention is not available.
+    """
+    return get_sp_group().ring_group
+
+
+def split_sequence_parallel_ranks(
+    sp_group_ranks: List[List[int]], ulysses_degree: int, ring_degree: int
+) -> Tuple[List[List[int]], List[List[int]]]:
+    """Split each sequence-parallel group into Ulysses groups and ring groups.
+
+    The Ulysses ranks are adjacent in the sequence-parallel group, and the
+    ring ranks have the stride ``ulysses_degree``. This is the "Ulysses low"
+    layout of yunchang. Each rank is in exactly one Ulysses group and one ring
+    group, and both groups are in the sequence-parallel group of the rank.
+
+    Returns:
+        The Ulysses rank groups and the ring rank groups.
+    """
+    ulysses_groups, ring_groups = [], []
+    for ranks in sp_group_ranks:
+        if len(ranks) != ulysses_degree * ring_degree:
+            raise ValueError(
+                f"sequence-parallel group {ranks} does not have "
+                f"ulysses_degree ({ulysses_degree}) x ring_degree ({ring_degree}) ranks"
+            )
+        ulysses_groups.extend(ranks[i * ulysses_degree : (i + 1) * ulysses_degree] for i in range(ring_degree))
+        ring_groups.extend(ranks[i::ulysses_degree] for i in range(ulysses_degree))
+    return ulysses_groups, ring_groups
+
+
+def _new_sequence_parallel_subgroups(sp_group_ranks, ulysses_degree, ring_degree, backend):
+    """Create the Ulysses and ring process groups, and return the two groups of this rank.
+
+    Collective: each rank must call this function with the same arguments,
+    because torch.distributed.new_group must see the groups in the same order
+    on all ranks.
+    """
+    rank = torch.distributed.get_rank()
+    ulysses_ranks, ring_ranks = split_sequence_parallel_ranks(sp_group_ranks, ulysses_degree, ring_degree)
+    ulysses_group = ring_group = None
+    for ranks in ulysses_ranks:
+        group = torch.distributed.new_group(ranks, backend=backend)
+        if rank in ranks:
+            ulysses_group = group
+    for ranks in ring_ranks:
+        group = torch.distributed.new_group(ranks, backend=backend)
+        if rank in ranks:
+            ring_group = group
+    return ulysses_group, ring_group
 
 
 # PP
@@ -512,25 +564,21 @@ def initialize_model_parallel(
     global _SP
     assert _SP is None, "sequence parallel group is already initialized"
 
-    # if env_info["has_long_ctx_attn"] and sequence_parallel_degree > 1:
     if env_info["has_long_ctx_attn"]:
-        from yunchang import set_seq_parallel_pg
-        from yunchang.globals import PROCESS_GROUP
-
-        set_seq_parallel_pg(
-            sp_ulysses_degree=ulysses_degree,
-            sp_ring_degree=ring_degree,
-            rank=get_world_group().rank_in_group,
-            world_size=dit_parallel_size,
+        # Make the Ulysses and ring groups from the sequence-parallel groups,
+        # so that they agree when other parallel degrees, for example the
+        # tensor-parallel degree, put the sequence-parallel ranks apart.
+        sp_group_ranks = rank_generator.get_ranks("sp")
+        ulysses_group, ring_group = _new_sequence_parallel_subgroups(
+            sp_group_ranks, ulysses_degree, ring_degree, backend
         )
-
         _SP = init_model_parallel_group(
-            group_ranks=rank_generator.get_ranks("sp"),
+            group_ranks=sp_group_ranks,
             local_rank=get_world_group().local_rank,
             backend=backend,
             parallel_mode="sequence",
-            ulysses_group=PROCESS_GROUP.ULYSSES_PG,
-            ring_group=PROCESS_GROUP.RING_PG,
+            ulysses_group=ulysses_group,
+            ring_group=ring_group,
         )
     else:
         _SP = init_model_parallel_group(

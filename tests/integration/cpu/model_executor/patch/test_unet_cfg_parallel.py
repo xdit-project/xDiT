@@ -7,8 +7,6 @@ batch size, run the whole batch when guidance is off, and work again after the
 image size changes. Two Gloo ranks run a tiny SDXL against the diffusers pipeline.
 """
 
-import queue
-import time
 import traceback
 
 import pytest
@@ -132,40 +130,14 @@ def _worker(rank, world_size, init_method, result_queue):
             dist.destroy_process_group()
 
 
-def _run_ranks(torch, init_method, timeout=300):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(target=_worker, args=(rank, WORLD_SIZE, init_method, result_queue))
-        for rank in range(WORLD_SIZE)
-    ]
-    for process in processes:
-        process.start()
-    deadline = time.monotonic() + timeout
-    results = []
-    while len(results) < WORLD_SIZE and time.monotonic() < deadline:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            if not any(process.is_alive() for process in processes):
-                break
-    for process in processes:
-        process.join(5)
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-    return results
-
-
 @pytest.mark.slow
-def test_cfg_parallel_unet_matches_diffusers(tmp_path):
+def test_cfg_parallel_unet_matches_diffusers(tmp_path, run_spawned):
     torch = pytest.importorskip("torch")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
 
-    results = _run_ranks(torch, f"file://{tmp_path / 'dist-init'}")
+    results = run_spawned(_worker, f"file://{tmp_path / 'dist-init'}", world_size=WORLD_SIZE, timeout=300)
 
-    assert len(results) == WORLD_SIZE, f"only {len(results)} of {WORLD_SIZE} ranks reported: {results}"
     for status, rank, differences in results:
         assert status == "returned", differences
         assert list(differences) == list(CASES), f"rank {rank} stopped early: {differences}"

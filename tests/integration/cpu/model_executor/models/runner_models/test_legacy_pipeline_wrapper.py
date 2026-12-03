@@ -189,18 +189,13 @@ def test_last_rank_receives_one_image_per_prompt(tmp_path, run_spawned, dp, ulys
 
     world_size = dp * ulysses * pp
     degrees = {"dp": dp, "ulysses": ulysses, "pp": pp}
-    processes, hung, _, results = run_spawned(
-        torch,
+    results = run_spawned(
         partial(_worker, degrees=degrees, use_parallel_vae=use_parallel_vae),
         f"file://{tmp_path / 'legacy-wrapper-init'}",
         world_size=world_size,
         timeout=180,
     )
 
-    assert not hung, f"ranks hung; results so far: {results}"
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert [process.exitcode for process in processes] == [0] * world_size
     images = {rank: images for _, rank, images in results}
 
     # Each DP group runs the prompts the runner gave it; the last rank concatenates the groups.

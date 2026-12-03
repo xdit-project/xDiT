@@ -49,6 +49,11 @@ option.
 On eight MI325X (`gfx942`), where FLUX.3-klein-base stores its linear weights
 transposed, `--ulysses_sdma_overlap_qkv` took 2048x2048 another 4% below
 `--ulysses_a2a sdma` alone (46 dB PSNR from its image, which repeats from run to run).
+There, with `--ulysses_degree 8` and `--ulysses_sdma_kernel_issue`, FLUX.2-dev at
+1024x1024 was 5% faster than the default all-to-all and Z-Image at 1088x1920 9% slower
+(1% slower with `--ulysses_sdma_head_groups 1`); FLUX.3-klein-base and MiniMax-H3 were
+as fast as with host-issued copies. The images repeat from run to run, and with one
+head group they are bit-identical to the default all-to-all's.
 
 ```bash
 xdit --model flux-3-image-klein-base --prompt "A lighthouse on a rocky coast" \
@@ -67,7 +72,7 @@ use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
 | `--ulysses_sdma_head_groups` | Splits each rank's heads into groups; effective default 2. Exchanges overlap other groups' attention. |
 | `--ulysses_sdma_group_streams` | Runs each group's attention on a separate stream. |
 | `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy. Wan sends Q/K before projecting V, without that copy. With CPU offload, only Wan's approach applies. |
-| `--ulysses_sdma_kernel_issue` | Issues the copies from a GPU kernel on the compute stream instead of from the host: CUDA graphs replay the exchange, and a send costs no host work. Validated on `gfx950`. Needs a ROCm installation that ships the KFD thunk as a static library (`libhsakmt.a` with its headers), which the transport links to open copy-engine queues of its own. |
+| `--ulysses_sdma_kernel_issue` | Issues the copies from a GPU kernel on the compute stream instead of from the host: CUDA graphs replay the exchange, and a send costs no host work. Validated on `gfx942` and `gfx950`. Needs a ROCm installation that ships the KFD thunk as a static library (`libhsakmt.a` with its headers), which the transport links to open copy-engine queues of its own. |
 
 These options require `--ulysses_a2a sdma`. Unsupported calls fall back to regular
 collectives with a warning: Ring, FP8 communication, PipeFusion KV caching, head

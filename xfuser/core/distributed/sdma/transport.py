@@ -86,7 +86,7 @@ logger = init_logger(__name__)
 # GPU architectures the transport is validated on; others need XDIT_SDMA_ALLOW_UNTESTED=1.
 VALIDATED_ARCHS = ("gfx942", "gfx950")
 # The same for sends issued by a kernel, which writes the engines' commands itself.
-KERNEL_ISSUE_ARCHS = ("gfx950",)
+KERNEL_ISSUE_ARCHS = ("gfx942", "gfx950")
 _SLOTS = 4
 _INITIAL_COPIES = 256  # signals per slot to start with; a slot grows when a call needs more
 _TRIGGERS = 32  # sends per call (kTriggers in transport.hip)

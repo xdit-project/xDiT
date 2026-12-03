@@ -14,7 +14,8 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_ring_parallel_rank,
     get_ulysses_parallel_rank,
-    get_yunchang_process_group,
+    get_ulysses_parallel_group,
+    get_ring_parallel_group,
     get_runtime_state,
     runtime_state_is_initialized,
 )
@@ -114,7 +115,7 @@ def ring_attn(
 
         _cp_options.enable_load_balance = False
         out, *_ = _templated_ring_attention(
-            get_yunchang_process_group().RING_PG,
+            get_ring_parallel_group(),
             1,
             attention_function,
             query,
@@ -124,7 +125,7 @@ def ring_attn(
         )
     else:
         out, *_ = _templated_ring_attention(
-            get_yunchang_process_group().RING_PG,
+            get_ring_parallel_group(),
             attention_function,
             query,
             key,
@@ -151,9 +152,7 @@ def _sdpa_all_to_all_single(x):
     # NCCL does not support FP8 collectives before PyTorch 2.11, view as uint8 (same width) for the transfer.
     if _FP8_NCCL_NEEDS_VIEW and x_dtype in _FP8_DTYPES:
         x = x.view(torch.uint8)
-    x = ft_c.all_to_all_single(
-        x, output_split_sizes=None, input_split_sizes=None, group=get_yunchang_process_group().ULYSSES_PG
-    )
+    x = ft_c.all_to_all_single(x, output_split_sizes=None, input_split_sizes=None, group=get_ulysses_parallel_group())
     x = _maybe_wait(x)
     x = x.view(x_dtype).reshape(x_shape)
     return x
@@ -569,9 +568,10 @@ def _ring_trim_trailing_kv_padding(attention_function, valid_kv_len, shard_len):
     """Drop the trailing pad from whichever K/V shard each ring step attends to.
 
     No single slice before the ring is right, because the shards rotate. With
-    yunchang's Ulysses-low layout the ring shards are contiguous in global
-    order, so only the last ring rank's shard ends in pad, and torch's ring
-    hands step ``i`` the shard of ring rank ``(rank - i) % size``. The slice is
+    the Ulysses-low layout of split_sequence_parallel_ranks, the ring shards
+    are contiguous in global order, so only the last ring rank's shard ends
+    in pad, and torch's ring hands step ``i`` the shard of ring rank
+    ``(rank - i) % size``. The slice is
     taken inside the step, so the shard sent on keeps the equal shape the ring
     exchange needs. Steps are counted in place, as concat_joint_tensors_decorator
     does, which is how the count stays traceable by torch.compile.
@@ -726,7 +726,7 @@ def usp_fused_a2a_input_role(
     return fused_a2a_input_role(
         input,
         role,
-        get_yunchang_process_group().ULYSSES_PG,
+        get_ulysses_parallel_group(),
         get_ulysses_parallel_rank(),
         pending,
         valid_kv_len,
@@ -820,7 +820,7 @@ def _attention_a2a_mha(
         query,
         key,
         value,
-        get_yunchang_process_group().ULYSSES_PG,
+        get_ulysses_parallel_group(),
         get_ulysses_parallel_rank(),
         softmax_scale=query.shape[-1] ** -0.5,
         pending=pending,
@@ -887,9 +887,7 @@ def usp_attention_a2a_projected(
         kv_head_repeat=1,
         pending=pending,
     )
-    payload, scale = fused_a2a_output(
-        output, get_yunchang_process_group().ULYSSES_PG, get_ulysses_parallel_rank(), codec
-    )
+    payload, scale = fused_a2a_output(output, get_ulysses_parallel_group(), get_ulysses_parallel_rank(), codec)
     return project_attention_output(projection, QuantizedAttentionOutput(payload, scale, codec), logical_shape)
 
 
@@ -1044,7 +1042,7 @@ def USP(
             query,
             key,
             value,
-            group=get_yunchang_process_group().ULYSSES_PG,
+            group=get_ulysses_parallel_group(),
             backend=hb_backend,
             dropout_p=dropout_p,
             is_causal=is_causal,

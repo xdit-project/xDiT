@@ -28,7 +28,7 @@ def _setup(rank, world_size, init_method):
 
 def _packed_worker(rank, world_size, init_method):
     import torch
-    from yunchang.globals import PROCESS_GROUP
+    from xfuser.core.distributed import get_ulysses_parallel_group
     from xfuser.core.distributed.sdma import ulysses
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import fused_qk_norm_rope, fused_qk_norm_rope_packed
@@ -56,7 +56,7 @@ def _packed_worker(rank, world_size, init_method):
                     )
                     actual = fused_qk_norm_rope_packed(query, key, norm, norm, *rotary, 40, peers)
                     torch.testing.assert_close(actual.reshape(-1), expected, rtol=0, atol=0)
-                group = PROCESS_GROUP.ULYSSES_PG
+                group = get_ulysses_parallel_group()
                 exchange = ulysses.Exchange.make(
                     world_size, 1, 128, query.dtype, [rows] * 3, [40 // world_size] * 3, [(0, 0)] * 3, 1
                 )

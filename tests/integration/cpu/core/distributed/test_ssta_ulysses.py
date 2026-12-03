@@ -7,7 +7,6 @@ holding every head produces.
 """
 
 import traceback
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -107,16 +106,26 @@ def _masks(rank, world_size):
 def _ssta_worker(rank, world_size, init_method, result_queue):
     import torch.distributed as dist
 
+    from xfuser.core.distributed import parallel_state
+
     try:
-        dist.init_process_group("gloo", init_method=init_method, rank=rank, world_size=world_size)
-        # xFuser registers its Ulysses group only when yunchang can run (it needs
-        # an accelerator); on CPU the whole world is the Ulysses group.
-        sp_group = SimpleNamespace(ulysses_group=dist.group.WORLD)
-        with patch("xfuser.core.distributed.parallel_state.get_sp_group", return_value=sp_group):
-            result_queue.put(("returned", rank, _masks(rank, world_size)))
+        with patch.object(parallel_state, "set_device"):
+            parallel_state.init_distributed_environment(
+                backend="gloo",
+                distributed_init_method=init_method,
+                local_rank=rank,
+                rank=rank,
+                world_size=world_size,
+            )
+        parallel_state.initialize_model_parallel(backend="gloo", ulysses_degree=world_size)
+        result_queue.put(("returned", rank, _masks(rank, world_size)))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
     finally:
+        try:
+            parallel_state.destroy_model_parallel()
+        except Exception:  # noqa: BLE001 - the groups can be missing after a failure
+            pass
         if dist.is_initialized():
             dist.destroy_process_group()
 

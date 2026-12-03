@@ -330,13 +330,7 @@ class PackagesEnvChecker:
         if not (torch.cuda.is_available() or _is_npu()):
             return False
         try:
-            from yunchang import (
-                set_seq_parallel_pg,
-                ring_flash_attn_func,
-                UlyssesAttention,
-                LongContextAttention,
-                LongContextAttentionQKVPacked,
-            )
+            from yunchang import LongContextAttention
 
             return True
         except ImportError:

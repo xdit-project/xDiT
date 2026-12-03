@@ -1,6 +1,5 @@
 """The MiniMax-H3 attention processor under --ulysses_a2a sdma --ulysses_sdma_overlap_qkv."""
 
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -14,12 +13,12 @@ pytest.importorskip(
 transformer_minimax_h3 = pytest.importorskip("xfuser.model_executor.models.transformers.transformer_minimax_h3")
 
 
-def test_the_sdma_path_exchanges_over_the_ulysses_group_that_yunchang_set_up(monkeypatch):
-    """yunchang sets up its groups after the transformer module loads; the SDMA path must use them."""
+def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypatch):
+    """xDiT makes its groups after the transformer module loads; the SDMA path must use them."""
+    from xfuser.core.distributed import parallel_state
+
     group = object()
-    monkeypatch.setitem(
-        sys.modules, "yunchang.globals", SimpleNamespace(PROCESS_GROUP=SimpleNamespace(ULYSSES_PG=group))
-    )
+    monkeypatch.setattr(parallel_state, "_SP", SimpleNamespace(ulysses_group=group))
     monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 2)
     groups = []
 

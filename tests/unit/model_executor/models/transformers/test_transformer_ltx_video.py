@@ -17,7 +17,6 @@ pytest.importorskip("diffusers")
 from diffusers.models.transformers.transformer_ltx import LTXVideoTransformer3DModel
 
 from xfuser.core.attention.spec import AttentionBackendType
-from xfuser.model_executor.models.transformers import transformer_ltx_video as ltx_video
 from xfuser.model_executor.models.transformers.transformer_ltx_video import (
     xFuserLTXVideoTransformer3DWrapper,
 )
@@ -128,20 +127,3 @@ def test_sample_without_valid_text_attends_to_every_key_like_diffusers():
 
     # Adding -10000 to every fp32 score rounds them to ~1e-3, hence the looser bound.
     torch.testing.assert_close(actual, expected, rtol=1e-3, atol=1e-4)
-
-
-def test_sequence_parallelism_without_ulysses_or_ring_is_rejected():
-    """Without long-context attention the SP group reports Ulysses and ring degree 1.
-
-    Sharding the sequence anyway would make each rank attend only to its own shard.
-    """
-    _, wrapper = _models()
-    inputs = _inputs((3, 7), timestep=torch.tensor([700.0, 700.0]))
-    layout = ltx_video._ParallelLayout(sp_world_size=2, sp_rank=0, ulysses_world_size=1, ring_world_size=1)
-
-    with (
-        mock.patch.object(ltx_video, "_parallel_layout", return_value=layout),
-        torch.no_grad(),
-        pytest.raises(RuntimeError, match="unavailable on this host"),
-    ):
-        wrapper(**inputs)

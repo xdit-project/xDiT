@@ -38,7 +38,7 @@ from typing import Optional, Tuple
 
 import torch
 
-from xfuser.model_executor.layers.flydsl_utils import get_device_wave_size
+from xfuser.model_executor.layers.flydsl_utils import GTensor, flydsl_check, get_device_wave_size, run_compiled
 
 try:
     import flydsl.compiler as flyc
@@ -48,11 +48,11 @@ try:
     from flydsl.expr.arith import FastMathFlags
     from flydsl.expr.typing import Int32, ReductionOp, T
 
-    from aiter.ops.flydsl.kernels.tensor_shim import GTensor, _run_compiled
+    _FLYDSL_IMPORTED = True
+except Exception:  # pragma: no cover - only exercised where flydsl is absent
+    _FLYDSL_IMPORTED = False
 
-    _HAS_FLYDSL, _FLYDSL_ERROR = True, None
-except Exception as e:  # pragma: no cover - only exercised where FlyDSL is absent or does not load
-    _HAS_FLYDSL, _FLYDSL_ERROR = False, e
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 # One buffer op moves at most 128 bits: 8 bf16 activations, or 4 fp32 table entries.
 MAX_VEC_F32 = 4
@@ -76,7 +76,7 @@ def _pick_tiling(d: int, wave_size: int) -> Optional[Tuple[int, int, int, int]]:
     return None
 
 
-if _HAS_FLYDSL:
+if _FLYDSL_IMPORTED:
 
     @lru_cache(maxsize=32)
     def _build_kernel(
@@ -237,7 +237,7 @@ if _HAS_FLYDSL:
             eps=eps,
         )
         out = qkv.new_empty(world * 3 * s * (g // world) * head_dim)
-        _run_compiled(
+        run_compiled(
             launcher,
             qkv,
             out,
@@ -282,7 +282,7 @@ def qkv_norm_rope_pack(
     """A head group's packed send buffer from its ``[1, S, 3 * G * D]`` Q/K/V projection: Q/K
     normed and rotated as ``xFuserFlux3AttnProcessor._norm_rope`` does, V as is, laid out as
     ``ulysses.pack_group`` lays out the group for ``world`` peers. None outside the envelope."""
-    if not _HAS_FLYDSL or torch.is_grad_enabled() or rotary_emb is None:
+    if not has_flydsl() or torch.is_grad_enabled() or rotary_emb is None:
         return None
     if not qkv.is_cuda or qkv.dtype != torch.bfloat16 or qkv.dim() != 3 or qkv.shape[0] != 1:
         return None

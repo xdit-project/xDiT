@@ -762,6 +762,8 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
     import torch
 
     from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
+    from xfuser.model_executor.layers.aiter_imports import aiter_import_error
+    from xfuser.model_executor.layers.flydsl_utils import _TENSOR_SHIM
 
     rows = 192
     qkv = torch.randn(1, rows, 3 * attn.heads // head_groups * HEAD_DIM, device=device, dtype=torch.bfloat16)
@@ -769,7 +771,8 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
     with torch.no_grad():
         packed = pack(qkv, world_size, HEAD_DIM)
     if fused_module._is_gfx950(qkv):
-        assert fused_module._HAS_FLYDSL, f"FlyDSL is installed but does not load: {fused_module._FLYDSL_ERROR!r}"
+        error = aiter_import_error(_TENSOR_SHIM)
+        assert fused_module.has_flydsl(), f"FlyDSL is installed but does not load: {error!r}"
         assert packed is not None, "the FlyDSL pack declined the call"
     else:
         assert packed is None, "the FlyDSL pack took a call off gfx950"
@@ -800,10 +803,11 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
             attn, x, norm_rope, backend=None, attention_kwargs={}, group=PROCESS_GROUP.ULYSSES_PG, pack=pack
         )
 
+    # The FlyDSL pack serves inference only. A pool rank runs its next test in the mode this one leaves.
+    grad_enabled = torch.is_grad_enabled()
     try:
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
-        # The FlyDSL pack serves inference only.
         torch.set_grad_enabled(not fused)
         _OPTIONS["kernel_issue"] = kernel_issue
         torch.manual_seed(0)  # the same weights on every rank
@@ -848,6 +852,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
                 _set_config(previous)
         dist.barrier()
     finally:
+        torch.set_grad_enabled(grad_enabled)
         destroy_model_parallel()
         destroy_distributed_environment()
 
@@ -878,10 +883,11 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
             x = x + out.transpose(1, 2).flatten(2)[..., : x.shape[-1]]
         return x
 
+    # The FlyDSL pack serves inference only. A pool rank runs its next test in the mode this one leaves.
+    grad_enabled = torch.is_grad_enabled()
     try:
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
-        # The FlyDSL pack serves inference only.
         torch.set_grad_enabled(not fused)
         _OPTIONS["kernel_issue"] = True
         torch.manual_seed(0)  # the same weights on every rank
@@ -920,6 +926,7 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
             _set_config(previous)
         dist.barrier()
     finally:
+        torch.set_grad_enabled(grad_enabled)
         torch.compiler.reset()
         torch.cuda.synchronize()
         destroy_model_parallel()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import inspect
 import json
 import os
 import random
@@ -51,15 +53,39 @@ def load_run_options(path: str | Path | None = None) -> Magi2RunOptions:
     return Magi2RunOptions.model_validate(data)
 
 
+def import_native(module_name: str) -> Any:
+    """Check the explicit native source origin, without transforming or reloading modules."""
+    source = os.environ.get("MAGI2_NATIVE_ROOT")
+    if not source:
+        raise ValueError("Set MAGI2_NATIVE_ROOT to the trusted MAGI-2 source checkout.")
+    root = Path(source).resolve()
+    if not (root / "inference").is_dir():
+        raise ValueError(f"MAGI2_NATIVE_ROOT has no inference package: {root}")
+    spec = importlib.util.find_spec("inference")
+    if spec is None or spec.origin is None or not Path(spec.origin).resolve().is_relative_to(root):
+        raise RuntimeError("MAGI-2 inference package origin does not match MAGI2_NATIVE_ROOT; check PYTHONPATH.")
+    for name, loaded in tuple(sys.modules.items()):
+        if name == "inference" or name.startswith("inference."):
+            origin = getattr(loaded, "__file__", None)
+            if origin is None or not Path(origin).resolve().is_relative_to(root):
+                raise RuntimeError("A different MAGI-2 source is already imported; use a fresh process.")
+    module = importlib.import_module(module_name)
+    origin = getattr(module, "__file__", None)
+    if origin is None or not Path(origin).resolve().is_relative_to(root):
+        raise RuntimeError(f"MAGI-2 module {module_name} origin does not match MAGI2_NATIVE_ROOT.")
+    return module
+
+
 def load_native_config(path: str | Path, world_size: int) -> Any:
-    """Load the pinned native configuration without parsing xDiT's command line."""
+    """Retain the original reader's relative extends semantics and disable Settings CLI parsing."""
+    config_module = import_native("inference.common.magi2_config")
     try:
-        config_module = importlib.import_module("inference.common.magi2_config")
-        config = config_module.load_config(str(path), cli_parse_args=False)
-    except (ImportError, TypeError) as exc:
+        raw = config_module._read_config_json(Path(path))
+        config = config_module.Magi2Config(**raw, _cli_parse_args=False)
+    except (AttributeError, TypeError) as exc:
         raise RuntimeError(
-            "MAGI-2 requires the compatible native runtime with load_config(..., cli_parse_args=False) "
-            "and explicit attention factories; install the pinned runtime before loading weights."
+            "MAGI-2 requires the pinned native _read_config_json and Magi2Config Settings API; "
+            "no upstream load_config CLI extension is needed."
         ) from exc
     if world_size not in (1, 2, 3, 4, 6, 8, 12, 24):
         raise ValueError("MAGI-2 Ulysses world size must divide its 24 attention heads.")
@@ -75,6 +101,10 @@ def load_native_config(path: str | Path, world_size: int) -> Any:
         refiner = config.magi2_refiner_arch_config
         if refiner is None or refiner.num_heads_q % world_size or refiner.num_heads_kv % world_size:
             raise ValueError("MAGI-2 Refiner Q and KV heads must both divide the Ulysses world size.")
+        if set(refiner.local_attn_layers) != set(range(refiner.num_layers)):
+            raise NotImplementedError(
+                "xDiT MAGI-2 Refiner supports local FULL-union attention only, not native dense layers."
+            )
     config.engine_config.cp_size = world_size
     config.engine_config.ep_size = world_size
     config.engine_config.cp_strategy = "cp_ulysses"
@@ -95,7 +125,7 @@ def preflight_native_checkpoint(config: Any) -> None:
     for component, value in paths.items():
         if not value or not Path(value).is_dir():
             raise FileNotFoundError(f"MAGI-2 {component} checkpoint directory is missing: {value}")
-    reader = importlib.import_module("inference.infra.checkpoint.magi2_checkpointing").read_safetensors_weight_map
+    reader = import_native("inference.infra.checkpoint.magi2_checkpointing").read_safetensors_weight_map
     for component in ("preview", "refiner"):
         if component not in paths:
             continue
@@ -118,7 +148,7 @@ def preflight_native_checkpoint(config: Any) -> None:
 
 def initialize_native_parallel(world_size: int, timeout_minutes: int) -> Any:
     """Native CP and EP have the same ordered ranks, not a Cartesian product."""
-    native = importlib.import_module("inference.infra.distributed")
+    native = import_native("inference.infra.distributed")
     if not native.psm.is_initialized():
         native.initialize_model_parallel(cp_size=world_size, distributed_timeout_minutes=timeout_minutes)
         native.initialize_expert_parallel(ep_size=world_size)
@@ -166,8 +196,14 @@ class Magi2PipelineBridge:
             # Real MagiCompile captures its mode at decorator/import time, not at model call time.
             # NONE returns the original classes, which stay eager after restoring the global default.
             compiler_config.compile_mode = compiler.CompileMode.NONE
-            factories = importlib.import_module("inference.infra.attention_backends").attention_factories
-            native_pipeline = importlib.import_module("inference.pipeline.pipeline").Magi2Pipeline
+            try:
+                factories = import_native("inference.infra.attention_backends").attention_factories
+                inspect.signature(factories).bind(preview=preview_factory, refiner=refiner_factory)
+                native_pipeline = import_native("inference.pipeline.pipeline").Magi2Pipeline
+            except (ImportError, AttributeError, TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    "MAGI-2 requires the minimal native attention_factories(preview=None, refiner=None) API patch."
+                ) from exc
             with factories(preview=preview_factory, refiner=refiner_factory):
                 self.native = native_pipeline(config)
         finally:

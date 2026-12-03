@@ -13,20 +13,38 @@ pytest.importorskip("magi_compiler")
 pytest.importorskip("inference.infra.attention_backends")
 
 
-def test_real_compiler_capture_restore_and_preimport_guard():
-    # Only the 113B weight-loading facade boundary is substituted. The compiler, its decorators,
-    # native factory context, native Preview module import, and tensor forward all execute for real.
+@pytest.mark.parametrize("scenario", ["success", "construction-failure", "preimport"])
+def test_real_compiler_capture_restore_and_preimport_guard(scenario):
+    if not os.environ.get("MAGI2_NATIVE_ROOT"):
+        pytest.skip("Requires an explicit trusted MAGI2_NATIVE_ROOT with the minimal factory patch.")
+    # Substitute only the weight-loading facade. Real native Preview import and factory context,
+    # real compiler decoration, and a small CPU tensor forward run in a fresh process per scenario.
     script = textwrap.dedent("""
-        import importlib
+        import sys
         from types import SimpleNamespace
         import torch
         from magi_compiler import magi_compile
         from magi_compiler.config import CompileMode, get_compile_config
         from xfuser.model_executor.pipelines import pipeline_magi2 as bridge
 
+        scenario = sys.argv[1]
         config = get_compile_config()
         original = config.compile_mode
         assert original is CompileMode.MAGI_COMPILE
+        real_import = bridge.import_native
+
+        if scenario == 'preimport':
+            native = real_import('inference.model.magi2_preview')
+            assert native.TransformerBlock.__dict__.get('_magi_wrapper_installed', False)
+            try:
+                bridge.Magi2PipelineBridge(None, None, None)
+            except RuntimeError as error:
+                assert 'fresh process' in str(error)
+            else:
+                raise AssertionError('preimported compiled native model was accepted')
+            assert config.compile_mode is original
+            assert not torch.cuda.is_initialized()
+            sys.exit(0)
 
         @magi_compile(dynamic_arg_dims={'x': 0})
         class Before(torch.nn.Module):
@@ -34,11 +52,12 @@ def test_real_compiler_capture_restore_and_preimport_guard():
                 return x + 1
 
         assert Before.__dict__.get('_magi_wrapper_installed', False)
-        real_import = importlib.import_module
 
         def load(name):
             if name != 'inference.pipeline.pipeline':
                 return real_import(name)
+            native = real_import('inference.model.magi2_preview')
+            assert not native.TransformerBlock.__dict__.get('_magi_wrapper_installed', False)
 
             @magi_compile(dynamic_arg_dims={'x': 0})
             class ImportedDuringScope(torch.nn.Module):
@@ -49,7 +68,6 @@ def test_real_compiler_capture_restore_and_preimport_guard():
                 def __init__(self, fail):
                     self.model = ImportedDuringScope()
                     assert not getattr(self.model, '_magi_wrapper_installed_for_forward', False)
-                    # A predecorated class remains compiled even when constructed under NONE.
                     assert getattr(Before(), '_magi_wrapper_installed_for_forward', False)
                     if fail:
                         raise RuntimeError('weight-loading boundary failure')
@@ -59,34 +77,24 @@ def test_real_compiler_capture_restore_and_preimport_guard():
 
             return SimpleNamespace(Magi2Pipeline=Facade)
 
-        bridge.importlib = SimpleNamespace(import_module=load)
-        pipe = bridge.Magi2PipelineBridge(False, None, None)
-        assert config.compile_mode is original
-        assert torch.equal(pipe.native.run_offline(), torch.full((2,), 2.0))
-        assert config.compile_mode is original
-        try:
-            bridge.Magi2PipelineBridge(True, None, None)
-        except RuntimeError as error:
-            assert 'weight-loading boundary failure' in str(error)
+        bridge.import_native = load
+        if scenario == 'construction-failure':
+            try:
+                bridge.Magi2PipelineBridge(True, None, None)
+            except RuntimeError as error:
+                assert 'weight-loading boundary failure' in str(error)
+            else:
+                raise AssertionError('failed native construction was hidden')
         else:
-            raise AssertionError('failed native construction was hidden')
-        assert config.compile_mode is original
-
-        native = real_import('inference.model.magi2_preview')
-        assert native.TransformerBlock.__dict__.get('_magi_wrapper_installed', False)
-        try:
-            bridge.Magi2PipelineBridge(False, None, None)
-        except RuntimeError as error:
-            assert 'fresh process' in str(error)
-        else:
-            raise AssertionError('preimported compiled native model was accepted')
+            pipe = bridge.Magi2PipelineBridge(False, None, None)
+            assert torch.equal(pipe.native.run_offline(), torch.full((2,), 2.0))
         assert config.compile_mode is original
         assert not torch.cuda.is_initialized()
     """)
     environment = dict(os.environ)
     environment.pop("MAGI_COMPILE_COMPILE_MODE", None)
     result = subprocess.run(
-        [sys.executable, "-c", script],
+        [sys.executable, "-c", script, scenario],
         env=environment,
         text=True,
         stdout=subprocess.PIPE,

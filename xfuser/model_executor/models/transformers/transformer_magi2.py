@@ -108,6 +108,13 @@ class Magi2UlyssesAttention:
             raise NotImplementedError("MAGI-2 attention supports Ulysses only (ring_degree=1).")
         if attn_softcap > 0:
             raise NotImplementedError("MAGI-2 positive attention softcap is not supported.")
+        if self.kind == "refiner":
+            if q_ranges is None or k_ranges is None:
+                raise NotImplementedError(
+                    "xDiT MAGI-2 Refiner supports local FULL-union attention only, not native dense."
+                )
+            if attn_type_map is not None and torch.any(attn_type_map != 0).item():
+                raise NotImplementedError("xDiT MAGI-2 Refiner supports FULL attention ranges only.")
         world = get_ulysses_parallel_world_size()
         rank = get_ulysses_parallel_rank()
         sizes = self._split_sizes(cp_split_sizes)

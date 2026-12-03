@@ -180,3 +180,25 @@ def test_invalid_attention_contract_fails_before_transport(monkeypatch, unsuppor
         kwargs["cp_split_sizes"] = [1]
     with pytest.raises((NotImplementedError, ValueError)):
         bridge.Magi2UlyssesAttention("preview")(q, q, q, **kwargs)
+
+
+@pytest.mark.parametrize("mode", ["dense", "non-FULL"])
+def test_refiner_unsupported_geometry_fails_before_transport(monkeypatch, mode):
+    monkeypatch.setattr(bridge, "get_ring_parallel_world_size", lambda: 1)
+
+    def unexpected_transport(_tensor):
+        raise AssertionError("unsupported Refiner geometry reached transport")
+
+    monkeypatch.setattr(bridge, "_ft_c_input_all_to_all", unexpected_transport)
+    q = torch.zeros(1, 4, 4, 8)
+    kwargs = (
+        {}
+        if mode == "dense"
+        else {
+            "q_ranges": torch.tensor([[0, 4]]),
+            "k_ranges": torch.tensor([[0, 4]]),
+            "attn_type_map": torch.tensor([1]),
+        }
+    )
+    with pytest.raises(NotImplementedError, match="FULL"):
+        bridge.Magi2UlyssesAttention("refiner")(q, q, q, cp_split_sizes=[4], **kwargs)

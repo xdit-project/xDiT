@@ -23,9 +23,13 @@ def _build(name, degree):
         xFuserArgs(
             model=name,
             ulysses_degree=degree,
-            attention_backend="FLEX_BLOCK_ATTN"
-            if model_class.capabilities.supports_sparse_attention_backends
-            else "SDPA",
+            attention_backend=(
+                None
+                if model_class.supported_attn_backends == frozenset()
+                else "FLEX_BLOCK_ATTN"
+                if model_class.capabilities.supports_sparse_attention_backends
+                else "SDPA"
+            ),
             task=task,
         )
     )

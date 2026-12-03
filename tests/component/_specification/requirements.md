@@ -517,8 +517,6 @@ After a failure status, the rank applies RL65.2. It still executes the stream sy
 
 *Rationale:* strict call execution order and synchronization with barriers are necessary to ensure proper collectives functioning and along with detailed logging help to correctly attribute crashes. A fault that silently damages memory and shows only in a later case is an accepted limit.
 
-**RL110.** Duration rules and `duration_excluded` counter of RL70 also apply to replay calls of phase=replay in RL100.
-
 **RL120.** If a call on a rank of B reaches status=DUMPED, after it reaches any settled status, the rank automatically deletes data files produced by the DUMPED status.
 
 **RL130.** When a rank did all work needed, it writes `finished=true` log record which serves as a marker of a correct ending of the rank. Absence of that marker tells the launcher that the rank ended prematurely (so the rank needs either CRASHED or HANGED, depending on what happened in relations to the timeouts)

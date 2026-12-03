@@ -510,7 +510,7 @@ vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
 3. The parameter `deadlines` of the configuration call gives the deadlines of A. `reference.deadlines` gives the
    deadlines of B. B does not take the values of A, because the defaults of B are different (TD100.2).
 4. Checks during collection: the types, and positive values.
-5. [processes.md](processes.md) describes how the launcher enforces the deadlines (TD110, RL70, RL110). The call
+5. [processes.md](processes.md) describes how the launcher enforces the deadlines (TD110, RL70). The call
    deadlines include the file operations of the call. This is a limitation of version 1 (TD100.3).
 
 ## 7. Configuration name

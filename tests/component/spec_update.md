@@ -20,7 +20,7 @@ Coverage: CP10-CP150, HL10 (the kinds of components), UC5, UC9.
 ## instance_a.md
 
 Coverage: IA10-IA40, IA80, HL20, TD50 (the parsing), CP90, RL10 (what the rank writes), RL20, RL30, RL40, RL50, RL60,
-RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
+RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL130.
 
 1. Section 2: describe the life of a rank as the phases of RL10-RL130, with their rank log records. The support check
    is in phase=initialization (RL40, TD200, IB80).
@@ -36,7 +36,7 @@ RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL110, RL130.
    this: PM40.4 uses only the calls that have records. Remove it or justify it.
 7. Section 7 ("B after A" ended clean): TD115 starts B when at least one call on any rank of A has DUMPED.
 8. Add CALL_EXCEPTION (RL60), RL65 (the synchronizations and the device that is not usable), RL80 (NOT_REACHED; item
-   14 gives the comparison of the replay lists), RL70 and RL110 (`duration_excluded`), and RL30
+   14 gives the comparison of the replay lists), RL70 (`duration_excluded`), and RL30
    (`started=true world_size=<W>`).
 9. HL120: when `num_gpus` gives an N that does not match the parallel degrees, the rank fails in xDiT.
    `create_config()` takes the world size from `torch.distributed`
@@ -193,15 +193,14 @@ Coverage: HLS10-HLS40, PM10-PM50, PM70, PM80, IA60, HL50, HL60, UC2.
 ## processes.md
 
 Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD120, TD125, TD130, TD140, TD150, RL10
-(what the launcher does with the rank logs), RL70 and RL110 (how the launcher computes the duration).
+(what the launcher does with the rank logs), RL70 (how the launcher computes the duration).
 
 1. Section 1.4: N comes from `num_gpus` or from `get_nproc_per_node()` (HL120). The xDiT
    guard handles a mismatch with the parallel degrees; see the instance_a.md section, item 9.
 2. Section 3.1: `conftest.py` sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION`. TD130: the launcher sets it when it is
    not defined. For B, the launcher also sets `PYTORCH_ALLOC_CONF=expandable_segments:True` when none of
    `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and `PYTORCH_HIP_ALLOC_CONF` is defined.
-3. Section 4: the deadlines follow TD100 (phases, calls, time since the last record) and `duration_excluded` (RL70,
-   RL110).
+3. Section 4: the deadlines follow TD100 (phases, calls, time since the last record) and `duration_excluded` (RL70).
 4. Section 5: progress files. Use the rank logs (RL10, RL20).
 5. Section 6: every exception ends the instance as ERROR. IA80, RL60 and RL65: an exception of a call is a status of
    the call. Other exceptions end the instance as a crash.

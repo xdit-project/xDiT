@@ -64,7 +64,7 @@ from xfuser.model_executor.models.transformers.transformer_flux import (
 )
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
-    _HAS_FLYDSL,
+    has_flydsl,
 )
 from xfuser.model_executor.models.transformers.register import (
     xFuserTransformerWrappersRegister,
@@ -117,7 +117,7 @@ class xFuserFlux2AttnProcessor(Flux2AttnProcessor):
             num_encoder_tokens = encoder_query.shape[1]
             num_query_tokens = query.shape[1]
 
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 # AITER/FlyDSL present: fuse QK-RMSNorm and RoPE into one kernel
                 # per stream.  RoPE is per-token, so applying it before the
                 # joint concat over dim=1 is mathematically identical to
@@ -154,7 +154,7 @@ class xFuserFlux2AttnProcessor(Flux2AttnProcessor):
                     query = apply_rotary_emb(query, image_rotary_emb, sequence_dim=1)
                     key = apply_rotary_emb(key, image_rotary_emb, sequence_dim=1)
         else:
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, image_rotary_emb)
             else:
                 query = attn.norm_q(query)
@@ -294,7 +294,7 @@ class xFuserFlux2ParallelSelfAttnProcessor(Flux2ParallelSelfAttnProcessor):
         key = key.unflatten(-1, (attn.heads, -1))
         value = value.unflatten(-1, (attn.heads, -1))
 
-        if _HAS_FLYDSL:
+        if has_flydsl():
             # AITER/FlyDSL present: fuse QK-RMSNorm and RoPE into one kernel.
             # No stream splitting needed here -- the single block already runs
             # on the concatenated [text, image] stream and image_rotary_emb is

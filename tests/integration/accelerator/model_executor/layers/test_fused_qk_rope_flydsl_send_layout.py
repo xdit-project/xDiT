@@ -2,14 +2,11 @@
 
 import pytest
 import torch
+from diffusers.models.normalization import RMSNorm
 
-pytestmark = pytest.mark.rocm
+pytestmark = [pytest.mark.rocm, pytest.mark.usefixtures("require_flydsl")]
 
 fused = pytest.importorskip("xfuser.model_executor.layers.fused_qk_rope_flydsl")
-if not fused._HAS_FLYDSL or not torch.cuda.is_available():
-    pytest.skip("requires FlyDSL on a ROCm device", allow_module_level=True)
-
-from diffusers.models.normalization import RMSNorm  # noqa: E402
 
 HEADS, HEAD_DIM = 24, 128
 

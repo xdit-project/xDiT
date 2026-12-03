@@ -19,6 +19,189 @@ Coverage: CP10-CP150, HL10 (the kinds of components), UC5, UC9.
 
 ## instance_a.md
 
+### Split of the work into sessions
+
+Four sessions update instance_a.md, one after another: S1, S2, S3 and S4. The rules have the labels R1-R5. These
+labels are not numbers, so that a reference such as "item 14" always means an item of the subsection "Coverage and
+items".
+
+**R1. Handover between the sessions.** Each session does only the work of its entry. At its end, it deletes its entry
+and the items of the subsection "Coverage and items" that it addressed. For an item that it addressed in part, it
+deletes only that part. The other items keep their numbers. If another section of this document refers to a deleted
+item, the session changes the reference to the section of instance_a.md that now has the content. These references
+exist: item 9 (the processes.md section, item 1; the xdit_changes.md section, item 4), item 14 (the instance_b.md
+section, item 12.1) and item 14.5 (the harness_tests.md section, item 10). S4 also deletes this subsection.
+
+**R2. One rank program for A and B** (user decision, 2026-12-03). instance_a.md describes the rank program that A and
+B share, wherever a shared description is possible. This includes the variant of B of the comparison of the replay
+lists (RL80) and the replay of the inputs of A (RL100). instance_b.md describes only what B adds or changes, at the
+extension points of instance_a.md. An extension point is a named place in the rank program where B adds or changes a
+step. Reasons: the same script serves the ranks of A and of B; RL80 and RL100 each define one procedure for both
+instances, and one description cannot diverge from a second one. Each session writes the extension points of its part
+into the instance_b.md section of this document.
+
+**R3. Old and new text** (user decision, 2026-12-03). S1 writes the section structure of the whole file. Until a later
+session writes a section, the section keeps the old text that the new text will replace, with this first line:
+"Outdated: session S<n> rewrites this section (spec_update.md, instance_a.md section)." Reasons: the old text is a
+hint for the later sessions, and the section numbers do not change after S1.
+
+**R4. Questions to the user.** The recommendations in the entries are Not confirmed. A session asks the user before it
+uses one of them, and before it changes a file that is up to date: index.md, test_definition.md, component_paths.md,
+requirements.md and requirements_appendix_a.md.
+
+**R5. Code links.** The links follow index.md section 5.5. Each session verifies the links of the sections that it
+writes. S4 verifies the whole file (item 10).
+
+**S1. The rank program, phase=initialization and phase=loading.**
+
+1. Requirements: RL10 (what the rank writes), RL20, RL30, RL40, RL50, RL130, TD50, TD200, HL20, HL80, HL100 (the
+   modules), HL120 (the check of N in xDiT), IA10, IA80.
+2. Items: 1, 7, 9, 11, 12; item 4 for old section 2.8; item 8 for RL30.
+3. Content:
+   1. The section structure of the whole file (R3). The outdated files instance_b.md, files.md and
+      future_work/index.md link old section numbers of instance_a.md. Add an item about these links to their sections
+      of this document.
+   2. The profile of A (IA10, TD90): the run arguments are the xDiT settings of the instance (test_definition.md
+      section 3.2).
+   3. The inputs that the launcher gives to a rank: the instance, the configuration directory, the xDiT settings of the
+      instance as JSON (HL160), and the selected cases in the order of `components`. The parameters of B are an
+      extension point (decision S1.4.1).
+   4. The modules of the rank and their dependencies (decision S1.4.3).
+   5. The writer of the rank log: the creation of the file (RL10, decision S1.4.2); each record appended and flushed at
+      once; the timestamp (RL10); the field `duration_excluded=` in phase=run (RL70; S2 defines what the counter
+      counts). files.md defines the encoding of a record.
+   6. The records `started=true world_size=<W>` (RL30), `phase=` (RL20) and `finished=true` (RL130), and what the rank
+      does after `finished=true` (decision S1.4.6).
+   7. phase=initialization: the flags and the parse (item 11); the support check, with TD200, the conditions of
+      unsupported.md (the unsupported.md section, items 1 and 7) and the check after the parse (item 12); the
+      instance-level UNSUPPORTED record and the exit (RL40). The checks of B (IB80, test_definition.md section
+      3.2.4) are an extension point.
+   8. phase=loading: the build of the runner and the load of the model as `main()` in
+      [runner.py:196-214](../../../xDiT/xfuser/runner.py#L196-L214) does, without the savers (test_definition.md
+      section 3.1.6.3), under `torch.inference_mode()` as in
+      [runner.py:217-219](../../../xDiT/xfuser/runner.py#L217-L219). An N that does not match the parallel degrees
+      (item 9). Extension points: the matmul precision (IB10.1) and the blocked vendor packages (IB10.4) before the
+      import of `xfuser`; the load dtype and the cast after the load (IB20).
+   9. The exceptions that end the rank (IA80), and the exit codes (decision S1.4.4).
+   10. Delete old section 7 (item 7). TD115 is a step of the configuration fixture (pytest_integration.md).
+4. Decisions:
+   1. The owner of the interface between the launcher and the rank. Recommendation: instance_a.md, and processes.md
+      refers to it. Reason: each interface has one owner.
+   2. A rank log that exists when the rank starts. RL10 makes this an error, but does not say what the rank does.
+      Recommendation: the rank creates the file in the exclusive mode (`open(path, "x")`). If the file exists, the rank
+      writes nothing into it, prints the reason to stderr and exits with a nonzero code. The instance then ends as a
+      crash (TD120.2). Reasons: the file belongs to another writer; PI60.2.3 deletes the configuration directory before
+      a fresh run, so only a parallel session (FD10) or a defect of the harness can leave the file.
+   3. The modules. Recommendation: the build of the runner and of the model (TD50, HL20) goes into a module that uses
+      neither the rank log nor pytest, so that benchmarks can use it (HL100, index.md section 2.1.6). The writer of the
+      rank log, the capture (S2), the comparison of the replay lists (S3) and the replays (S4) go into separate
+      modules.
+   4. The exceptions. Recommendation: the top level of the rank writes a record with the exception and its traceback,
+      without `case=` and without `status=` (HL80, HLS30), and exits with a nonzero code. It also catches `SystemExit`,
+      which is not an `Exception`. Reason: on an error, the parser of test_definition.md section 3.1.7 ends the process
+      with `SystemExit(2)`, because `FlexibleArgumentParser.parse_args()` calls the method of `argparse.ArgumentParser`
+      ([args.py:54-69](../../../xDiT/xfuser/config/args.py#L54-L69)).
+   5. A seam for the fake runner of the tests of the harness (HL140; HL20 permits a fake runner). Recommendation: an
+      optional input of the rank that names the factory of the runner, with `xFuserModelRunner` as the default. Agree
+      on it with the harness_tests.md section.
+   6. The end of the rank after `finished=true`: the rank calls `runner.cleanup()`
+      ([runner.py:154-164](../../../xDiT/xfuser/runner.py#L154-L164)), which destroys the process group, or it exits
+      without this call. Decide together with processes.md, because the launcher must handle a rank that does not exit
+      after `finished=true`.
+5. Work for other sections of this document: processes.md (decisions S1.4.1, S1.4.2, S1.4.4 and S1.4.6); files.md (the
+   record fields that S1 adds, for items 10 and 11 of the files.md section); harness_tests.md (decision S1.4.5);
+   future_work/index.md (item 8 of its section: the module of decision S1.4.3); xdit_changes.md (the interfaces that
+   the rank uses: `FlexibleArgumentParser`, `xFuserArgs.add_runner_args()`, `xFuserArgs.from_runner_args()` and the
+   methods of `xFuserModelRunner`); instance_b.md (the extension points of S1.3.3, S1.3.7 and S1.3.8).
+
+**S2. phase=run and the capture.**
+
+1. Requirements: RL60, RL65, RL70, IA20, IA30 (the pipeline run), CP85 (the use of the interface of
+   component_paths.md), CP90, and the UNSUPPORTED calls of TM40, FD30 and FD40.
+2. Items: 5, 6, 13 (all but `replay_target()`), 14.1; item 8 for CALL_EXCEPTION, RL65 and RL70.
+3. Content:
+   1. The start of phase=run: `resolve_paths()` with the selected cases in the order of `components`, the
+      UNRESOLVABLE_PATH records, `CallTracker`, the CP85.6 records (rank 0 also prints them), and `counting()` around
+      `runner.run()` only (component_paths.md sections 4.1, 5.1 and 5.6).
+   2. The capture as the `CallObserver` of component_paths.md section 5.5: the steps of RL60, the unseen cases set,
+      the call-to-case map (item 14.1), the replay list and the field `files=`.
+   3. UNSUPPORTED and CALL_EXCEPTION, also for nested calls and for a problem found in step 2 of RL60.
+   4. RL65.1 in `call_ended()`, and RL65.2 with the end of the rank at once (decision S2.4.3).
+   5. The random-number states (IA20).
+   6. What the counter `duration_excluded` counts (RL70).
+   7. The extension point for RL120: B deletes the data files of a DUMPED call after a settled status.
+4. Decisions:
+   1. The interface that the capture needs from the serializer (FD30, files.md): the save of the inputs with the
+      random-number states, the save of the outputs, the errors that make a call UNSUPPORTED, and the content
+      identifiers (TD75.4). See the files.md section, items 12 and 13.
+   2. A save that fails for another reason than the data, for example a full disk. Recommendation: UNSUPPORTED with
+      the reason. Reasons: HLS17 row 3 says "The rank cannot dump the inputs of the call ... or its outputs", and
+      `call_started()` and `call_ended()` must not raise for it (component_paths.md section 5.5).
+   3. The end "at once" of RL65.2. Recommendation: the rank flushes its log and calls `os._exit()` with a nonzero
+      code. Reasons: pipeline code can catch an exception, and the normal exit path can use the broken device again.
+   4. Old section 3.5 (item 6). Recommendation: delete it. Reason: no requirement needs records of the calls that no
+      case selects. RL60 writes records only for selected calls, and PM40.4 uses only the calls that have records.
+   5. The dtypes that make a call UNSUPPORTED as quantized (RL60). The dtype cannot show MX data that is packed into
+      `uint8` (future_work/index.md section 2.14).
+5. Work for other sections of this document: files.md (decisions S2.4.1 and S2.4.5); unsupported.md (item 3 of its
+   section); processes.md (what `duration_excluded` excludes); harness_tests.md (tests of the capture: nested calls
+   with exceptions, a problem in step 2 followed by an exception in step 3, an exception of the stream
+   synchronization, outputs that make a call UNSUPPORTED); instance_b.md (S2.3.7).
+
+**S3. phase=after_run: NOT_REACHED and the comparison of the replay lists.**
+
+1. Requirements: RL80 (also the variant of B), HL50, IA30 (NOT_REACHED), HLS17 rows 19, 20 and 26.
+2. Items: 14.2, 14.4 and 14.5; item 8 for NOT_REACHED.
+3. Content:
+   1. NOT_REACHED for each case of the unseen cases set (RL80).
+   2. The one `all_gather_object()` call and what each rank shares, in A and in B (RL80).
+   3. The pure function of item 14.5: its inputs, and its outputs (the final replay list and the marks of each rank,
+      with `reason=` only on the mark of the current call), also for B (the call identifiers with DUMPED in the rank
+      log of rank r of A, and the list of A's calls).
+   4. The CASE_CALLS_MISMATCH records of the rank (item 14.2), and the CALL_A_NOT_FOUND records of B (RL80, HLS17 row
+      26; decision S3.4.1).
+   5. The limitations (item 14.4).
+4. Decisions:
+   1. CALL_A_NOT_FOUND as a second pure function. Its inputs: the DUMPED records of rank r of A, the call identifiers
+      that have a record in the rank log of rank r of B, and the cases with a case-level status on that rank.
+      Recommendation: yes, so that the tests of the harness_tests.md section, item 10, need no ranks.
+5. Work for other sections of this document: instance_b.md (items 12.1, 12.2, 12.4, 12.5 and 12.6 of its section
+   change to say what instance_b.md refers to in instance_a.md, R2); harness_tests.md (item 10 of its section: the
+   reference, and the tests of decision S3.4.1); the Coverage lines of this section and of the instance_b.md section
+   (R2).
+
+**S4. phase=replay: the fidelity check and the lock step.**
+
+1. Requirements: RL90, RL100 (also the replay of the inputs of A in B), RL65 (in the replays), IA40, IA50 and IA60
+   (the flag changes only the outcome, not the run), CP85.5, HLS17 (the statuses that a rank writes).
+2. Items: 2, 3, 13 (`replay_target()`), 14.3; item 4 for old section 6; item 10 for the whole file.
+3. Content:
+   1. The procedure of RL100 for a list of calls, in the lock step: steps 1-7, the failure statuses, the
+      synchronizations and the barriers also after a failure, and RL65.2. It runs the fidelity checks over the final
+      replay list (RL90) and, in B, the replay of the inputs of A over the list of A's calls (R2). The cast to the
+      reference dtype in step 2 is an extension point (IB18).
+   2. The random-number states: save, restore, and restore again also after a failure (RL100 step 4).
+   3. The inputs as new tensors on the device (old section 4.1.1; `MaskMetaCache` still matches by identity,
+      [attention_mask.py:75](../../../xDiT/xfuser/model_executor/layers/attention_mask.py#L75-L75)), and the call
+      through `replay_target()` (component_paths.md section 5.7) with counting off (CP80.1).
+   4. The bitwise comparison (old section 4.2; decision S4.4.1).
+   5. The outputs that the test compares (old section 5). checks.md describes the checks.
+   6. The statuses that a rank writes, as a list that refers to HLS17 (old section 6, item 4).
+   7. Delete old sections 4.3 and 4.4 (item 2).
+4. Decisions:
+   1. A difference of the strides or of the memory format of a tensor output. Recommendation: not a FIDELITY_FAILED,
+      because RL100 step 6 compares "each of the elements" of the output.
+   2. The replays run under `torch.inference_mode()`, as the pipeline run does
+      ([base_model.py:1434-1435](../../../xDiT/xfuser/model_executor/models/runner_models/base_model.py#L1434-L1435)).
+      Recommendation: yes. Reason: the replay then runs in the same autograd mode as the call in the pipeline run.
+5. Work for other sections of this document: future_work/index.md (items 3 and 7 of its section: old section 4.3, and
+   the limitation of RL100); checks.md (the output file of the replay in B, and the captured output of A); statuses.md
+   (the statuses that a rank writes); instance_b.md (item 12.3 of its section refers to S4.3.1; the Coverage line,
+   R2); harness_tests.md (HL140: a random rank fails a fidelity check, raises in a replay or hangs in a replay); the
+   index.md section, item 2: ask the user about the line of instance_a.md in index.md section 6.4 (R4).
+
+### Coverage and items
+
 Coverage: IA10-IA40, IA80, HL20, TD50 (the parsing), CP90, RL10 (what the rank writes), RL20, RL30, RL40, RL50, RL60,
 RL65, RL70, RL80, RL90 (the fidelity check), RL100, RL130.
 
@@ -286,6 +469,19 @@ format), UC6.
     and as a configuration name. Check that no other record field can hold such a string alone. Example: section
     9.3, item 2.5, proposes a field `yaml_entry` for the metrics records. If `overrides` changes `name`, the YAML
     entry can have the name `NaN`, and the reader then gets a float.
+12. TD75 and RL100 step 1: in B, the rank logs one field `file=` for the outputs of a replay of the inputs of A. Thus
+    the outputs of one call are one data file, although TD75.4 permits several files for one call identifier. Choose
+    the content identifiers so that the outputs of a call are one file. Example: the JSON structure (FD30) in the
+    metadata of the safetensors file. `safetensors.torch.save_file()` takes `metadata: Optional[Dict[str, str]]`
+    (safetensors 0.8.0).
+13. FD30: decide whether the serializer supports `PIL.Image.Image` and `torch.Generator` values. The Wan runner calls
+    the pipeline with `image=`, the input image that `diffusers.utils.load_image()` loads as a `PIL.Image.Image`, and
+    with `generator=`, a `torch.Generator`
+    ([wan.py:279-290](../../../xDiT/xfuser/model_executor/models/runner_models/wan.py#L279-L290),
+    [base_model.py:1627-1631](../../../xDiT/xfuser/model_executor/models/runner_models/base_model.py#L1627-L1631),
+    [loading_utils.py:14-16](../../../external/diffusers/src/diffusers/utils/loading_utils.py#L14-L16)). Without this
+    support, each call of the Wan pipeline that a case selects, for example with the path `pipe`, gets UNSUPPORTED
+    (RL60).
 
 ## unsupported.md
 
@@ -307,6 +503,19 @@ bytes), TM40 (mappings with keys that are not strings).
 6. Section 1: an instance is also UNSUPPORTED when a forced setting of TD90, or in B a setting of B (IB10, IB80), does
    not take effect after the parse, for example because of an `args` key with `-` in place of `_` (test_definition.md
    section 3.2, item 4; RL40).
+7. Section 1: the detection reads the `xFuserArgs` object, not only the `argparse.Namespace` that the parse of
+   test_definition.md section 3.1.7 gives. `xFuserArgs.__post_init__()`
+   ([args.py:411](../../../xDiT/xfuser/config/args.py#L411-L411)) sets `cache_method` from `use_fbcache` and
+   `use_teacache` ([args.py:468-482](../../../xDiT/xfuser/config/args.py#L468-L482)). Through
+   `_resolve_gemm_quantization()` ([args.py:466](../../../xDiT/xfuser/config/args.py#L466-L466)), it also sets
+   `use_hybrid_gemm_schedule` from the `hybrid_gemm_schedule` of a `gemm_config` file
+   ([args.py:651-662](../../../xDiT/xfuser/config/args.py#L651-L662)). The rank gets the object with
+   `xFuserArgs.from_runner_args(vars(namespace))` ([args.py:1806-1810](../../../xDiT/xfuser/config/args.py#L1806-L1810)),
+   as `xFuserModelRunner.__init__()` does ([runner.py:92](../../../xDiT/xfuser/runner.py#L92-L92)). The link to
+   args.py:552-561 in section 1 is outdated. The check after the parse (test_definition.md section 3.2.4) gives the
+   same result on both objects: args.py has no assignment to its settings, and a `gemm_config` file can set only GEMM
+   keys ([gemm.py:25-33](../../../xDiT/xfuser/config/gemm.py#L25-L33),
+   [gemm.py:174-176](../../../xDiT/xfuser/config/gemm.py#L174-L176)).
 
 ## xdit_changes.md
 

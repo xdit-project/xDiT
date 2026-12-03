@@ -15,6 +15,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
     ModelSettings,
+    prefer_mha_v4,
 )
 from xfuser.core.utils.runner_utils import (
     resize_and_crop_image,
@@ -225,6 +226,7 @@ class xFuserHunyuanvideo15Model(xFuserModel):
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto", gfx942=True)
         # Registered checkpoint IDs encode their task; output dimensions do not select weights.
         checkpoint_task = config.model.rsplit("_", 1)[-1]
         if checkpoint_task not in ("i2v", "t2v"):

@@ -1,8 +1,6 @@
 """Spawned two-rank regressions: a load that fails must fail on every rank, not hang."""
 
-import queue
 import sys
-import time
 import traceback
 from types import SimpleNamespace
 
@@ -541,35 +539,6 @@ def _pinned_fp32_sharding_worker(rank, world_size, init_method, result_queue):
             dist.destroy_process_group()
 
 
-def _run_spawned(torch, worker, init_method, *, timeout=600):
-    """Run ranks within one budget, including interpreter startup and imports.
-
-    Cold worker imports took 388 s on a slow filesystem (#817).
-    """
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [context.Process(target=worker, args=(rank, 2, init_method, result_queue)) for rank in range(2)]
-    deadline = time.monotonic() + timeout
-    for process in processes:
-        process.start()
-    for process in processes:
-        process.join(max(0.0, deadline - time.monotonic()))
-
-    hung = [process.pid for process in processes if process.is_alive()]
-    for process in processes:
-        if process.is_alive():
-            process.terminate()
-            process.join(5)
-
-    results = []
-    while len(results) < 2:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            break
-    return processes, hung, results
-
-
 def _require_gloo():
     torch = pytest.importorskip("torch", reason="PyTorch is required for gloo test")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
@@ -594,20 +563,18 @@ def _require_gloo():
         ),
     ],
 )
-def test_two_rank_load_failure_raises_on_every_rank_without_hanging(tmp_path, worker, init_name, expected):
+def test_two_rank_load_failure_raises_on_every_rank_without_hanging(tmp_path, run_spawned, worker, init_name, expected):
     """Every rank has to leave a failed load by raising. A rank that returns early, or that reports
     the error and then waits, parks its peer in a collective that never completes."""
 
-    torch = _require_gloo()
+    _require_gloo()
 
-    processes, hung, results = _run_spawned(
-        torch,
+    results = run_spawned(
         worker,
         f"file://{tmp_path / init_name}",
+        world_size=2,
     )
 
-    assert not hung, f"hung worker pids: {hung}"
-    assert [process.exitcode for process in processes] == [0, 0]
     assert sorted(result[:2] for result in results) == [
         ("raised", 0),
         ("raised", 1),
@@ -615,18 +582,15 @@ def test_two_rank_load_failure_raises_on_every_rank_without_hanging(tmp_path, wo
     assert all(expected in result[2] for result in results)
 
 
-def test_two_rank_replicated_te_reconciles_specs_without_hanging(tmp_path):
-    torch = _require_gloo()
+def test_two_rank_replicated_te_reconciles_specs_without_hanging(tmp_path, run_spawned):
+    _require_gloo()
 
-    processes, hung, results = _run_spawned(
-        torch,
+    results = run_spawned(
         _replicated_te_reconcile_worker,
         f"file://{tmp_path / 'te-reconcile-init'}",
+        world_size=2,
     )
 
-    assert not hung, f"text-encoder reconciliation hung worker pids: {hung}"
-    assert [process.exitcode for process in processes] == [0, 0]
-    assert len(results) == 2
     assert all(result[0] == "returned" for result in results), results
     assert all(result[2:] == ((3,), True, [1.0, 2.0, 3.0]) for result in results)
 
@@ -649,19 +613,16 @@ def test_two_rank_replicated_te_reconciles_specs_without_hanging(tmp_path):
     ],
 )
 def test_two_rank_replicated_te_matches_source_aliases_without_hanging(
-    tmp_path, worker, expected_tied, expected_right, init_name
+    tmp_path, run_spawned, worker, expected_tied, expected_right, init_name
 ):
-    torch = _require_gloo()
+    _require_gloo()
 
-    processes, hung, results = _run_spawned(
-        torch,
+    results = run_spawned(
         worker,
         f"file://{tmp_path / init_name}",
+        world_size=2,
     )
 
-    assert not hung, f"text-encoder alias reconciliation hung worker pids: {hung}"
-    assert [process.exitcode for process in processes] == [0, 0]
-    assert len(results) == 2
     assert all(result[0] == "returned" for result in results), results
     assert all(result[2] is expected_tied for result in results)
     assert all(result[3] == [1.0, 2.0, 3.0] for result in results)
@@ -670,7 +631,7 @@ def test_two_rank_replicated_te_matches_source_aliases_without_hanging(
 
 @pytest.mark.accelerator
 @pytest.mark.multi_gpu
-def test_sharding_keeps_the_models_fp32_modules_out_of_the_shards(tmp_path):
+def test_sharding_keeps_the_models_fp32_modules_out_of_the_shards(tmp_path, run_spawned):
     """A unit is one flat allocation, so FSDP rejects a mixture of dtypes inside it. The pinned norm
     therefore has to stay a plain replicated fp32 parameter while the block's weights shard, or
     xFuser has to demote it and load a lower-precision model than an ordinary load."""
@@ -681,15 +642,12 @@ def test_sharding_keeps_the_models_fp32_modules_out_of_the_shards(tmp_path):
     if not torch.distributed.is_available() or not torch.distributed.is_nccl_available():
         pytest.skip("torch.distributed NCCL backend is unavailable")
 
-    processes, hung, results = _run_spawned(
-        torch,
+    results = run_spawned(
         _pinned_fp32_sharding_worker,
         f"file://{tmp_path / 'nccl-init'}",
+        world_size=2,
     )
 
-    assert not hung, f"sharding hung worker pids: {hung}"
-    assert [process.exitcode for process in processes] == [0, 0]
-    assert len(results) == 2
     assert all(result[0] == "sharded" for result in results), results
 
     for _, rank, facts in results:
@@ -705,7 +663,7 @@ def test_sharding_keeps_the_models_fp32_modules_out_of_the_shards(tmp_path):
 
 @pytest.mark.accelerator
 @pytest.mark.multi_gpu
-def test_mxfp4_packed_weight_is_sharded_by_fsdp2(tmp_path):
+def test_mxfp4_packed_weight_is_sharded_by_fsdp2(tmp_path, run_spawned):
     import inspect
 
     torch = pytest.importorskip("torch", reason="PyTorch is required for FSDP2 test")
@@ -730,15 +688,12 @@ def test_mxfp4_packed_weight_is_sharded_by_fsdp2(tmp_path):
         # rejected in preflight rather than reaching the sharding path below.
         pytest.skip(non_float_reason)
 
-    processes, hung, results = _run_spawned(
-        torch,
+    results = run_spawned(
         _mxfp4_fsdp2_worker,
         f"file://{tmp_path / 'nccl-init'}",
+        world_size=2,
     )
 
-    assert not hung, f"FSDP2 sharding hung worker pids: {hung}"
-    assert [process.exitcode for process in processes] == [0, 0]
-    assert len(results) == 2
     assert all(result[0] == "sharded" for result in results), results
     assert all(result[2] == "DTensor" for result in results)
     assert all(result[3] < result[4] for result in results)

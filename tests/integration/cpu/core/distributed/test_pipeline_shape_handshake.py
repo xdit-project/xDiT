@@ -1,7 +1,5 @@
 """Pipeline-parallel stages renegotiate transfer shapes for every request."""
 
-import queue
-import time
 import traceback
 from unittest.mock import patch
 
@@ -79,51 +77,18 @@ def _handshake_worker(rank, world_size, init_method, result_queue):
             dist.destroy_process_group()
 
 
-def _run_spawned(torch, worker, init_method, *, world_size, timeout):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(target=worker, args=(rank, world_size, init_method, result_queue)) for rank in range(world_size)
-    ]
-    for process in processes:
-        process.start()
-
-    deadline = time.monotonic() + timeout
-    for process in processes:
-        process.join(max(0.0, deadline - time.monotonic()))
-
-    hung = [process.pid for process in processes if process.is_alive()]
-    for process in processes:
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-
-    results = []
-    while len(results) < world_size:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            break
-    return processes, hung, results
-
-
-def test_requests_with_different_text_lengths_renegotiate_pipeline_shapes(tmp_path):
+def test_requests_with_different_text_lengths_renegotiate_pipeline_shapes(tmp_path, run_spawned):
     torch = pytest.importorskip("torch")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed with the gloo backend is unavailable")
 
-    processes, hung, results = _run_spawned(
-        torch,
+    results = run_spawned(
         _handshake_worker,
         f"file://{tmp_path / 'pp-handshake-init'}",
         world_size=_WORLD_SIZE,
         timeout=120,
     )
 
-    assert not hung, f"pipeline send/recv hung; results so far: {results}"
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
     received = {rank: payload for _, rank, payload in results}
     assert received == {
         0: [],

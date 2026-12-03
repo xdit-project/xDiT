@@ -392,3 +392,20 @@ def test_save_output_encodes_each_video_with_encode_video(monkeypatch, tmp_path)
         {"fps": 16, "output_path": f"{tmp_path}/clip_u1r1_tc_False_8x8_{index}.mp4"} for index in range(2)
     ]
     assert all(video.shape == (3, 8, 8, 3) for video, _ in encoded)
+
+
+def test_fallback_host_to_device_copies_are_kept_out_of_cuda_graphs_once():
+    with torch._inductor.config.patch(custom_should_partition_ops=["aten::other"]):
+        base_model._keep_host_copies_out_of_cuda_graphs()
+        base_model._keep_host_copies_out_of_cuda_graphs()
+
+        assert torch._inductor.config.custom_should_partition_ops == ["aten::other", "prims::device_put"]
+
+
+def test_a_torch_without_custom_partition_ops_is_left_alone(monkeypatch):
+    config = SimpleNamespace()
+    monkeypatch.setattr(torch._inductor, "config", config)
+
+    base_model._keep_host_copies_out_of_cuda_graphs()
+
+    assert vars(config) == {}

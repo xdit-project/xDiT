@@ -37,7 +37,7 @@ def one_rank(monkeypatch):
     monkeypatch.setattr(qwen, "gather_and_unpad", lambda x, pad_amount, dim: x)
     monkeypatch.setattr(qwen, "USP", _local_usp)
     monkeypatch.setattr(qwen, "plain_ulysses_exchange", lambda attn: False)
-    monkeypatch.setattr(qwen, "_HAS_FLYDSL", False)
+    monkeypatch.setattr(qwen, "has_flydsl", lambda: False)
     monkeypatch.setattr(sharded_modulation, "get_sequence_parallel_world_size", lambda: 1)
     monkeypatch.setattr(sharded_modulation, "get_sequence_parallel_rank", lambda: 0)
     monkeypatch.setattr(sharded_modulation, "get_sp_group", lambda: group)

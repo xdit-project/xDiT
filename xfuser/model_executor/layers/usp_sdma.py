@@ -779,9 +779,10 @@ def grouped_qkv_attention(
     if sizes != ulysses.head_split((sum(h for (h,) in sizes),), _config().head_groups):
         return None
     per_rank = sum(h for (h,) in sizes)
-    first = getattr(attn, f"{_GROUPED}_w0")
+    # A view of hidden_states, not a new tensor: only that orders the call after the previous
+    # block's, which Inductor could otherwise open while that one is still open.
     token, spec, _ = begin(
-        first.new_empty(hidden_states.shape[0], 1, 1, head_dim),
+        hidden_states[:, :1, None, :1].expand(-1, -1, -1, head_dim),
         [hidden_states.shape[1]] * 3,
         [per_rank] * 3,
         [(0, 0)] * 3,

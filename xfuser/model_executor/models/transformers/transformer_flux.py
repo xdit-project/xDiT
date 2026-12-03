@@ -67,7 +67,7 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
 )
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
-    _HAS_FLYDSL,
+    has_flydsl,
 )
 
 logger = init_logger(__name__)
@@ -201,7 +201,7 @@ class xFuserFluxAttnProcessor(FluxAttnProcessor):
             num_encoder_hidden_states_tokens = encoder_query.shape[1]
             num_query_tokens = query.shape[1]
 
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 # AITER/FlyDSL present: fuse QK-RMSNorm and RoPE into one kernel
                 # per stream. RoPE is per-token, so applying it before the joint
                 # concat over dim=1 is mathematically identical to applying it
@@ -244,7 +244,7 @@ class xFuserFluxAttnProcessor(FluxAttnProcessor):
         else:
             num_encoder_hidden_states_tokens = get_runtime_state().max_condition_sequence_length
             num_query_tokens = query.shape[1] - num_encoder_hidden_states_tokens
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, image_rotary_emb)
             else:
                 query = attn.norm_q(query)

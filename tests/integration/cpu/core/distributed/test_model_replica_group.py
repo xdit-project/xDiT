@@ -111,11 +111,7 @@ def _real_gpu_unavailability(torch):
     return "; ".join(reasons) if reasons else None
 
 
-def _assert_replica_group_results(processes, hung, survivors, results):
-    assert not survivors, f"workers survived SIGKILL: {survivors}"
-    assert not hung, f"model-replica collective hung worker pids: {hung}"
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
-    assert len(results) == _WORLD_SIZE
+def _assert_replica_group_results(results):
     assert all(result[0] == "returned" for result in results), results
 
     facts = {
@@ -138,14 +134,13 @@ def test_model_replica_group_on_real_gpus_without_hanging(tmp_path, run_spawned)
     if unavailable:
         pytest.skip(f"real-GPU model-replica test requirements unsatisfied: {unavailable}")
 
-    processes, hung, survivors, results = run_spawned(
-        torch,
+    results = run_spawned(
         _nccl_model_replica_group_worker,
         f"file://{tmp_path / 'model-replica-nccl-init'}",
         world_size=_WORLD_SIZE,
     )
 
-    _assert_replica_group_results(processes, hung, survivors, results)
+    _assert_replica_group_results(results)
 
 
 @pytest.mark.slow
@@ -156,14 +151,13 @@ def test_model_replica_group_on_cpu_without_hanging(tmp_path, run_spawned):
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
 
-    processes, hung, survivors, results = run_spawned(
-        torch,
+    results = run_spawned(
         _gloo_model_replica_group_worker,
         f"file://{tmp_path / 'model-replica-gloo-init'}",
         world_size=_WORLD_SIZE,
     )
 
-    _assert_replica_group_results(processes, hung, survivors, results)
+    _assert_replica_group_results(results)
 
 
 if __name__ == "__main__":

@@ -23,10 +23,8 @@ rank makes AITER unimportable, and yunchang loads as on a host without AITER.
 
 import importlib.util
 import os
-import queue
 import shutil
 import sys
-import time
 import traceback
 from types import SimpleNamespace
 
@@ -256,31 +254,6 @@ def _worker(rank, world_size, init_method, result_queue, ulysses, ring, compile_
             dist.destroy_process_group()
 
 
-def _run_spawned(torch, init_method, world_size, args, timeout):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(target=_worker, args=(rank, world_size, init_method, result_queue, *args))
-        for rank in range(world_size)
-    ]
-    for process in processes:
-        process.start()
-    deadline = time.monotonic() + timeout
-    for process in processes:
-        process.join(max(0.0, deadline - time.monotonic()))
-    for process in processes:
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-    results = []
-    while len(results) < world_size:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            break
-    return [process.exitcode for process in processes], results
-
-
 def _compile_backends():
     """aot_eager always: graph breaks are Dynamo's, whatever compiles the graph. Inductor too where it can build."""
     from torch._inductor import config
@@ -299,7 +272,7 @@ def _require_yunchang():
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
+def test_usp_matches_attention_over_the_real_tokens(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
     _require_yunchang()
     if not torch.distributed.is_gloo_available():
@@ -308,14 +281,14 @@ def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
     world_size = ulysses * ring
     compile_backends = _compile_backends()
 
-    exit_codes, results = _run_spawned(
-        torch, f"file://{tmp_path / 'usp-init'}", world_size, (ulysses, ring, compile_backends, CASES), timeout=900
+    results = run_spawned(
+        _worker,
+        f"file://{tmp_path / 'usp-init'}",
+        world_size=world_size,
+        args=(ulysses, ring, compile_backends, CASES),
+        timeout=900,
     )
 
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert exit_codes == [0] * world_size
-    assert sorted(result[1] for result in results) == list(range(world_size))
     for _, rank, report in results:
         for variant, case_errors in report["errors"].items():
             for case, error in case_errors.items():
@@ -326,7 +299,7 @@ def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
 
 
 @pytest.mark.parametrize("mode", ["ulysses", "ring", "hybrid"])
-def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp_path, mode):
+def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
     _require_yunchang()
     if not torch.distributed.is_gloo_available():
@@ -334,20 +307,21 @@ def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp
     ulysses, ring = MODES[mode]
     world_size = ulysses * ring
 
-    exit_codes, results = _run_spawned(
-        torch, f"file://{tmp_path / 'usp-init'}", world_size, (ulysses, ring, [], JOINT_CASES), timeout=300
+    results = run_spawned(
+        _worker,
+        f"file://{tmp_path / 'usp-init'}",
+        world_size=world_size,
+        args=(ulysses, ring, [], JOINT_CASES),
+        timeout=300,
     )
 
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert exit_codes == [0] * world_size
     for _, rank, report in results:
         for case, error in report["errors"]["eager"].items():
             assert error <= TOLERANCE, f"rank {rank}, {case}: max error {error:.3e}"
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, mode):
+def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
     _require_yunchang()
     if not torch.distributed.is_gloo_available():
@@ -355,18 +329,14 @@ def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, mode
     ulysses, ring = MODES[mode]
     world_size = ulysses * ring
 
-    exit_codes, results = _run_spawned(
-        torch,
+    results = run_spawned(
+        _worker,
         f"file://{tmp_path / 'usp-joint-init'}",
-        world_size,
-        (ulysses, ring, ["aot_eager"], {}, "joint"),
+        world_size=world_size,
+        args=(ulysses, ring, ["aot_eager"], {}, "joint"),
         timeout=900,
     )
 
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert exit_codes == [0] * world_size
-    assert sorted(result[1] for result in results) == list(range(world_size))
     for _, rank, report in results:
         for variant, case_errors in report["errors"].items():
             for case, error in case_errors.items():

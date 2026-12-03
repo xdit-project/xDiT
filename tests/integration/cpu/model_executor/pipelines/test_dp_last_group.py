@@ -74,18 +74,13 @@ def test_repeated_requests_create_the_dp_last_group_once(tmp_path, run_spawned):
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed with the gloo backend is unavailable")
 
-    processes, hung, _, results = run_spawned(
-        torch,
+    results = run_spawned(
         _gather_worker,
         f"file://{tmp_path / 'dp-last-group-init'}",
         world_size=_WORLD_SIZE,
         timeout=120,
     )
 
-    assert not hung, f"latent gather hung; results so far: {results}"
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
     # Every rank receives both ranks' latents, in rank order, for every request.
     expected = [
         (
@@ -165,18 +160,13 @@ def test_every_rank_receives_the_latents_in_the_dtype_they_were_sent(tmp_path, r
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed with the gloo backend is unavailable")
 
-    processes, hung, _, results = run_spawned(
-        torch,
+    results = run_spawned(
         partial(_dtype_worker, pipeline_stages=pipeline_stages),
         f"file://{tmp_path / 'dtype-init'}",
         world_size=_WORLD_SIZE,
         timeout=120,
     )
 
-    assert not hung, f"latent broadcast hung; results so far: {results}"
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
     assert sorted((rank, got_dtype, values) for _, rank, got_dtype, values in results) == [
         (0, dtype, [3.0]),
         (1, dtype, [3.0]),

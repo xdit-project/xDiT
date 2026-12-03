@@ -1,0 +1,152 @@
+"""Exercise result delivery and worker failures with real spawned processes."""
+
+import multiprocessing
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+
+import pytest
+
+pytestmark = pytest.mark.slow
+
+
+def _large_result(rank, world_size, init_method, result_queue, payload):
+    result_queue.put(("returned", rank, payload))
+    Path(init_method, f"finished-{rank}").touch()
+
+
+def _cleanup_failure(rank, world_size, init_method, result_queue):
+    result_queue.put(("returned", rank, "body passed"))
+    raise RuntimeError("cleanup failed after the result")
+
+
+def _cleanup_hang(rank, world_size, init_method, result_queue):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    result_queue.put(("returned", rank, "body passed"))
+    Path(init_method, "cleanup-started").touch()
+    multiprocessing.Event().wait()
+
+
+def _missing_or_duplicate_result(rank, world_size, init_method, result_queue, count):
+    for _ in range(count):
+        result_queue.put(("returned", rank, "value"))
+
+
+def _failed_rank_with_waiting_peer(rank, world_size, init_method, result_queue):
+    if rank == 0:
+        # Existing workers report caught failures through the queue and exit zero.
+        result_queue.put(("error", rank, "rank zero failed"))
+    else:
+        multiprocessing.Event().wait()
+
+
+@pytest.fixture(autouse=True)
+def no_leaked_workers():
+    original = {process.pid for process in multiprocessing.active_children()}
+    original_threads = set(threading.enumerate())
+    yield
+    assert {process.pid for process in multiprocessing.active_children()} <= original
+    assert set(threading.enumerate()) <= original_threads
+
+
+def test_large_results_are_drained_before_workers_exit(tmp_path, run_spawned):
+    payload = b"x" * (1024 * 1024)
+    results = run_spawned(_large_result, str(tmp_path), world_size=2, timeout=30, args=(payload,))
+
+    assert sorted(results) == [("returned", rank, payload) for rank in range(2)]
+    assert all((tmp_path / f"finished-{rank}").exists() for rank in range(2))
+
+
+def test_success_result_does_not_hide_cleanup_exception(tmp_path, run_spawned):
+    with pytest.raises(pytest.fail.Exception, match="cleanup failed after the result") as failure:
+        run_spawned(_cleanup_failure, str(tmp_path), world_size=1, timeout=30)
+    assert "worker exit codes: [1]" in str(failure.value)
+
+
+def test_success_result_does_not_hide_cleanup_hang(tmp_path, run_spawned):
+    with pytest.raises(pytest.fail.Exception, match="workers still running at the timeout"):
+        run_spawned(_cleanup_hang, str(tmp_path), world_size=1, timeout=10)
+    assert (tmp_path / "cleanup-started").exists()
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_every_rank_must_report_exactly_once(tmp_path, run_spawned, count):
+    with pytest.raises(pytest.fail.Exception, match="expected one result per rank"):
+        run_spawned(_missing_or_duplicate_result, str(tmp_path), world_size=1, timeout=30, args=(count,))
+
+
+def test_reported_failure_stops_waiting_peers(tmp_path, run_spawned):
+    with pytest.raises(pytest.fail.Exception, match="after a worker failure") as failure:
+        run_spawned(_failed_rank_with_waiting_peer, str(tmp_path), world_size=2, timeout=60)
+    assert "rank zero failed" in str(failure.value)
+
+
+def _partial_queue_write(rank, world_size, init_method, result_queue, peer_ready):
+    from multiprocessing.connection import Connection
+
+    if rank != 0:
+        print("waiting peer started", flush=True)
+        peer_ready.set()
+        multiprocessing.Event().wait()
+
+    # Start the failure grace period only after the peer is ready. Otherwise a
+    # slow peer import can exhaust that period before the fault is exercised.
+    if world_size > 1:
+        assert peer_ready.wait(60), "waiting peer did not start"
+
+    send = Connection._send
+
+    def exit_after_header(connection, buffer):
+        send(connection, buffer)
+        # Large messages send a four-byte header before the payload. Inject an
+        # abrupt process exit at the IPC boundary, before Python can clean up.
+        assert len(buffer) == 4
+        print("partial message header sent", flush=True)
+        os._exit(7)
+
+    Connection._send = exit_after_header
+    result_queue.put(("returned", rank, b"x" * (1024 * 1024)))
+    result_queue.close()
+    result_queue.join_thread()
+
+
+def _check_partial_queue_write(world_size):
+    from tests.integration.cpu._processes import run_spawned
+
+    original_threads = set(threading.enumerate())
+    peer_ready = multiprocessing.get_context("spawn").Event()
+    with pytest.raises(pytest.fail.Exception, match=r"worker exit codes: \[7"):
+        run_spawned(_partial_queue_write, "unused", world_size=world_size, timeout=60, args=(peer_ready,))
+    assert not multiprocessing.active_children()
+    assert set(threading.enumerate()) <= original_threads
+    print("worker failure reported", flush=True)
+
+
+@pytest.mark.parametrize("world_size", [1, 2], ids=["dead-writer", "dead-writer-with-live-peer"])
+def test_partial_queue_write_cannot_block_the_supervisor(world_size):
+    # An independent process and watchdog keep this regression from hanging
+    # pytest if the harness blocks inside Queue.get despite its timeout. Allow
+    # time for subprocess startup and bounded cleanup beyond the inner deadline.
+    command = [
+        sys.executable,
+        "-c",
+        "from tests.integration.cpu.test_processes import _check_partial_queue_write; "
+        f"_check_partial_queue_write({world_size})",
+    ]
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=90)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            stdout, stderr = process.communicate()
+            pytest.fail(f"run_spawned exceeded the outer watchdog after a partial queue write\n{stdout}\n{stderr}")
+    assert process.returncode == 0, stderr
+    assert "partial message header sent" in stdout
+    assert "worker failure reported" in stdout
+    if world_size > 1:
+        assert "waiting peer started" in stdout

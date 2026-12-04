@@ -22,6 +22,7 @@ from xfuser.core.utils.runner_utils import (
     fix_llama_tokenizer_pretokenizer,
 )
 from xfuser.compile import install_inductor_passes
+from xfuser.core.utils.video_utils import video_frames_to_numpy
 from xfuser.model_executor.cache import (
     DBCachePreset,
     CacheDitAdapterConfig,
@@ -283,8 +284,8 @@ class xFuserHunyuanvideo15Model(xFuserModel):
             kwargs["height"] = input_args["height"]
             kwargs["width"] = input_args["width"]
 
-        output = self.pipe(**kwargs)
-        return DiffusionOutput(videos=output.frames, pipe_args=input_args)
+        output = self.pipe(**kwargs, output_type="pt")
+        return DiffusionOutput(videos=video_frames_to_numpy(output.frames), pipe_args=input_args)
 
     def _preprocess_args_images(self, input_args: dict) -> dict:
         """Preprocess input images if necessary based on task and other args"""

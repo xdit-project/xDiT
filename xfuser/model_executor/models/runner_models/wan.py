@@ -27,6 +27,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
 )
 from xfuser.core.distributed.runtime_state import get_runtime_state
 from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.core.utils.video_utils import video_frames_to_numpy
 from xfuser.core.spectral_progressive_diffusion.hooks import channel_condition_hooks, check_full_size_noise
 from xfuser.core.utils.runner_utils import (
     log,
@@ -288,13 +289,14 @@ class xFuserWan21I2VModel(xFuserWanModel):
             guidance_scale=input_args["guidance_scale"],
             guidance_scale_2=input_args["guidance_scale_2"],
             generator=self._make_generator(input_args["seed"]),
+            output_type="pt",
         )
         if self.config.use_spd:
             with self._install_spd_hooks(pipe_kwargs) as spd_kwargs:
                 output = self.pipe(**spd_kwargs)
         else:
             output = self.pipe(**pipe_kwargs)
-        return DiffusionOutput(videos=output.frames, pipe_args=input_args)
+        return DiffusionOutput(videos=video_frames_to_numpy(output.frames), pipe_args=input_args)
 
     def _preprocess_args_images(self, input_args: dict) -> dict:
         input_args = super()._preprocess_args_images(input_args)

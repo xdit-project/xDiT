@@ -57,7 +57,7 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | ✓ | — | — | — | D |
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | — |
 | [Lumina2](#model-lumina2) | ✓ | — | ✓ | — | ✓ | — | — | — | — |
-| [MAGI-2-preview](#model-magi-2-preview) | ✓ | — | — | — | — | — | — | — | — |
+| [MAGI-2-preview](#model-magi-2-preview) | ✓ | — | — | — | — | — | — | — | D |
 | [MiniMax-H3](#model-minimax-h3) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
 | [MiniMax-H3-Image](#model-minimax-h3-image) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
@@ -120,7 +120,7 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | — | — | ✓ | — |
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — | ✓ | ✓ |
 | [Lumina2](#model-lumina2) | — | — | — | — | — | — | ✓ | ✓ |
-| [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — | — | — |
+| [MAGI-2-preview](#model-magi-2-preview) | — | — | ✓ | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | ✓ | ✓ | — | — | — | — | — | — |
 | [MiniMax-H3-Image](#model-minimax-h3-image) | ✓ | — | — | — | — | — | — | — |
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | ✓ | — | — | — | — | — | — |
@@ -188,7 +188,7 @@ scales, schedule, and DBCache settings.
 | [LTX-2.5-full](#model-ltx-2-5-full) | — | — | — | — | — | — |
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — |
 | [Lumina2](#model-lumina2) | — | — | — | — | — | — |
-| [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — |
+| [MAGI-2-preview](#model-magi-2-preview) | ✓ | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | — | — | ✓ | — | — | — |
 | [MiniMax-H3-Image](#model-minimax-h3-image) | — | — | — | — | — | — |
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | — | — | ✓ | — | — | — |

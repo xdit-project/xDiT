@@ -636,6 +636,12 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
         if self._DISTILLED:
             # Distilled model: no guidance, fixed 8-step sigma schedule.
             shared["guidance_scale"] = 1.0
+            # Both stages run the same prompt without guidance: encode it once.
+            prompt_embeds, prompt_attention_mask, _, _ = self.pipe.encode_prompt(
+                shared.pop("prompt"), do_classifier_free_guidance=False, device=self.pipe._execution_device
+            )
+            embeds = {"prompt_embeds": prompt_embeds, "prompt_attention_mask": prompt_attention_mask}
+            shared.update(embeds)
             video_latent, audio_latent = self.pipe(
                 height=input_args["height"] // 2,
                 width=input_args["width"] // 2,
@@ -650,7 +656,7 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
 
             # Stage-2: guidance disabled.
             stage2_shared = {
-                "prompt": input_args["prompt"],
+                **embeds,
                 "frame_rate": self.settings.fps,
                 "guidance_scale": 1.0,
                 "stg_scale": 0.0,

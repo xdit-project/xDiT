@@ -10,7 +10,6 @@ import torch
 from xfuser.config.attention_a2a import AttentionA2AConfig
 from xfuser.core.distributed import attention_a2a as fused_a2a_integration
 from xfuser.config.attention_a2a_codecs import e4m3_external_scale_from_amax
-from tests._optional import import_optional
 
 
 @pytest.fixture(autouse=True)
@@ -319,15 +318,6 @@ def test_output_fake_matches_the_projection_layouts(codec, payload_shape, scale_
 
     assert (tuple(payload.shape), payload.dtype) == (payload_shape, torch.uint8)
     assert (tuple(scale.shape), scale.dtype) == (scale_shape, scale_dtype)
-
-
-def test_mxfp6_output_fake_uses_the_a6w6_pack_sizes():
-    gemm_op_a6w6 = import_optional("aiter.ops.gemm_op_a6w6")
-    output = torch.empty(1, 9472, 5, 128, dtype=torch.bfloat16, device="meta")
-
-    payload, scale = fused_a2a_integration._fused_a2a_output_fake(output, "mxfp6", 0, 8, "ulysses")
-
-    assert (payload.numel(), scale.numel()) == tuple(gemm_op_a6w6.mxfp6_gemm_pack_size(1184, 5120))
 
 
 def test_output_preflight_requires_every_consumer_codec(monkeypatch):

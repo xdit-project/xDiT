@@ -2,7 +2,7 @@ from typing import Callable, Optional
 
 import torch
 
-from xfuser.model_executor.layers.aiter_imports import load_aiter, require_aiter
+from xfuser.core.utils.aiter_imports import load_aiter, require_aiter
 
 _TENSOR_SHIM = "aiter.ops.flydsl.kernels.tensor_shim"
 

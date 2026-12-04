@@ -10,12 +10,13 @@ as often as "too new".
 """
 
 import functools
-import importlib
 import inspect
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
 import torch
+
+from xfuser.core.utils.aiter_imports import import_failure_reason, load_module
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +31,9 @@ def resolve(target: str):
     import for reasons beyond ImportError, device probes among them.
 
     Not cached itself: it delegates to the memoised _resolve_with_reason, so
-    one cache backs both this and the reasons the requirements report.
+    one cache backs both this and the reasons the requirements report. The
+    import itself goes through xfuser.core.utils.aiter_imports, which also
+    loads AITER for the layers, so a module that fails is tried once.
     """
     return _resolve_with_reason(target)[0]
 
@@ -41,15 +44,9 @@ def _resolve_with_reason(target: str):
     "installed but its extension will not load" are different problems, and a
     bare "not importable" sends people looking for the wrong one."""
     module_name, _, symbol = target.partition(":")
-    try:
-        module = importlib.import_module(module_name)
-    except ModuleNotFoundError as exc:
-        if exc.name and exc.name.split(".")[0] != module_name.split(".")[0]:
-            # The module is present; something it imports is not.
-            return None, f"{module_name} needs {exc.name}, which is not installed"
-        return None, f"{module_name} is not installed"
-    except Exception as exc:  # noqa: BLE001 - absence is the answer
-        return None, f"{module_name} failed to import: {type(exc).__name__}: {exc}"
+    module = load_module(module_name)
+    if module is None:
+        return None, import_failure_reason(module_name)
 
     if not symbol:
         return module, None

@@ -762,7 +762,7 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
     import torch
 
     from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
-    from xfuser.model_executor.layers.aiter_imports import aiter_import_error
+    from xfuser.core.utils.aiter_imports import aiter_import_error
     from xfuser.model_executor.layers.flydsl_utils import _TENSOR_SHIM
 
     rows = 192

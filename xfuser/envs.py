@@ -264,23 +264,22 @@ class PackagesEnvChecker:
         )
 
     def check_aiter(self):
-        """
-        Checks whether ROCm AITER library is installed
-        """
+        """Return True if the device has an AITER architecture and AITER loads."""
         if not torch.cuda.is_available():
             return False
         if not self._on_mi3xx() and not self._on_rdna4() and not self._on_gfx1250():
             return False
-        try:
-            import aiter
+        # Import here: xfuser.core imports this module when it loads.
+        from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 
+        if load_aiter() is not None:
             return True
-        except:
-            if _is_hip():
-                logger.warning(
-                    'Using AMD GPUs, but library "aiter" is not installed, defaulting to other attention mechanisms'
-                )
-            return False
+        if _is_hip():
+            logger.warning(
+                "Using AMD GPUs, but AITER is not available (%s), defaulting to other attention mechanisms",
+                import_failure_reason("aiter"),
+            )
+        return False
 
     def check_flash_attn(self):
         if not torch.cuda.is_available():
@@ -395,9 +394,10 @@ def bind_group_norm(use_aiter: bool) -> None:
         return
     if not _is_hip() or not PACKAGES_CHECKER.packages_info.get("has_aiter", False):
         return
-    try:
-        from aiter.ops.groupnorm import GroupNorm
-    except ImportError:
+    from xfuser.core.utils.aiter_imports import load_aiter
+
+    GroupNorm = getattr(load_aiter("aiter.ops.groupnorm"), "GroupNorm", None)
+    if GroupNorm is None:
         logger.warning(
             "Using AITER but AITER GroupNorm is not available, please update AITER. "
             "Defaulting to torch GroupNorm implementation"

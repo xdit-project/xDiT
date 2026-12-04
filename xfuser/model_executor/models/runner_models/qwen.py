@@ -76,6 +76,16 @@ def _load_qwen_pipefusion_pipeline(model, pipeline_cls):
     return pipe
 
 
+def _fuses_qkv_under_sdma(config: xFuserArgs) -> bool:
+    """Whether Qwen-Image's attention layers compute Q, K and V of each stream with one GEMM.
+
+    Only under the SDMA all-to-all, where the fused GEMM measured faster; under the default
+    all-to-all it measured no gain for Qwen-Image and a loss for Qwen-Image-Edit. A PipeFusion
+    stage runs diffusers' own transformer, and RDNA4 is not measured.
+    """
+    return config.ulysses_a2a == "sdma" and config.pipefusion_parallel_degree <= 1 and not PACKAGES_CHECKER._on_rdna4()
+
+
 class _SingleFrameVAEMixin:
     """The VAE both Qwen-Image runners share: a video VAE that only ever sees one frame here.
 
@@ -179,6 +189,9 @@ class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
         if self.config.cache_method or PACKAGES_CHECKER._on_rdna4():
             return "default"
         return "reduce-overhead"
+
+    def _fuses_projections(self) -> bool:
+        return _fuses_qkv_under_sdma(self.config)
 
     def _load_model(self) -> DiffusionPipeline:
         from xfuser.model_executor.pipelines.pipeline_qwen_image_edit import (
@@ -341,6 +354,9 @@ class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
             self.settings.model_name = "Qwen/Qwen-Image-2512"
             self.settings.output_name = "qwen_image_2512"
         _configure_qwen_pipefusion_stages(config)
+
+    def _fuses_projections(self) -> bool:
+        return _fuses_qkv_under_sdma(self.config)
 
     def _get_compile_mode(self) -> str:
         # CUDA graphs are incompatible with cross-step caching and re-capture pathologically on RDNA4.

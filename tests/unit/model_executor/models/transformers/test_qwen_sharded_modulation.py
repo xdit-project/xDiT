@@ -105,6 +105,7 @@ def _runner(model_cls, transformer):
         enable_sequential_cpu_offload=False,
         enable_model_cpu_offload=False,
         pipefusion_parallel_degree=1,
+        ulysses_a2a="default",
         cache_method=None,
         use_hybrid_attn_schedule=False,
         use_hybrid_gemm_schedule=False,

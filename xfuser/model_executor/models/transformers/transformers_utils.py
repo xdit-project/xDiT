@@ -145,19 +145,21 @@ _FUSED_PROJECTIONS = (
 )
 
 
-def fuse_plain_qkv_projections(model: torch.nn.Module) -> int:
+def fuse_plain_qkv_projections(model: torch.nn.Module, attention_types: tuple[type, ...] | None = None) -> int:
     """Fuse Q, K and V in the attention layers of `model` whose projections are all plain linears.
 
     A layer with a quantized, wrapped or sharded projection keeps its separate projections. The
-    separate projections of a fused layer become views of the fused weights. Returns the number
-    of layers fused.
+    separate projections of a fused layer become views of the fused weights. Attention layers
+    are the modules of `attention_types`, by default diffusers' `AttentionModuleMixin`; models
+    built on diffusers' older `Attention` class pass that. Returns the number of layers fused.
     """
     from diffusers.models.attention import AttentionModuleMixin
     from xfuser.model_executor.layers.usp_sdma import plain_linear
 
+    attention_types = attention_types or (AttentionModuleMixin,)
     fused = 0
     for module in model.modules():
-        if not isinstance(module, AttentionModuleMixin):
+        if not isinstance(module, attention_types):
             continue
         projections = [getattr(module, name, None) for names in _FUSED_PROJECTIONS for name in names[1]]
         plain = all(projection is None or plain_linear(projection) for projection in projections)

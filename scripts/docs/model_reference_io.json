@@ -31,6 +31,7 @@
   "xFuserMagi2PreviewUSPModel": {"input": "Text; optional image", "output": "video + audio"},
   "xFuserMagi2RefinedModel": {"input": "Text; optional image", "output": "video + audio"},
   "xFuserMOSSImageModel": {"input": "Text"},
+  "xFuserMagi2PreviewModel": {"input": "Text; optional image", "output": "video + audio"},
   "xFuserMiniMaxH3ImageModel": {"input": "Text; optional reference images (editing)"},
   "xFuserMiniMaxH3Model": {"input": "Text; t2va: no images; i2va: first frame; l2va: last frame; fl2va: both", "output": "video + audio"},
   "xFuserMiniMaxH3Ref2VAModel": {"input": "Text + one or more reference images", "output": "video + audio"},

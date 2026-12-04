@@ -74,7 +74,20 @@ def _select_output_owner(output: DiffusionOutput | None) -> int:
     if dist.get_world_size() == 1:
         return rank
 
-    device = torch.device("cuda", torch.cuda.current_device()) if dist.get_backend() == "nccl" else torch.device("cpu")
+    backend = dist.get_backend()
+    if backend == "nccl":
+        device = torch.device("cuda", torch.cuda.current_device())
+    elif backend == "hccl":
+        # NPU collective backend: hccl only all-reduces NPU tensors — a CPU
+        # candidate raises "RuntimeError: No backend type associated with device
+        # type cpu" at the all_reduce below. Mirror the nccl branch on npu.
+        from xfuser.envs import _is_npu
+
+        if not _is_npu():
+            raise ValueError("hccl backend requires an NPU device (is_npu guard)")
+        device = torch.device("npu", torch.npu.current_device())
+    else:
+        device = torch.device("cpu")
     candidate = torch.tensor(
         [rank if _has_output_payload(output) else -1],
         dtype=torch.int64,

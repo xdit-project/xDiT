@@ -51,7 +51,9 @@ stream held, so nothing runs on data that never came, and a watchdog thread logs
 what was missing and aborts the process, as NCCL's async error handling does.
 Tests can call `set_on_timeout("raise")`: the stream then moves on (that call's
 output is wrong) and the next call on this process raises an error naming the
-missing flags.
+missing flags. The mode applies to the waits enqueued after it is set, so it can
+change at any time: the watchdog aborts for each wait that holds its stream,
+whatever the mode is when the wait gives up.
 
 The library is loaded with ctypes, from the first of: XDIT_SDMA_LIB; a library
 built into this package's directory from the current source (`python
@@ -84,7 +86,7 @@ logger = init_logger(__name__)
 # GPU architectures the transport is validated on; others need XDIT_SDMA_ALLOW_UNTESTED=1.
 VALIDATED_ARCHS = ("gfx942", "gfx950")
 # The same for sends issued by a kernel, which writes the engines' commands itself.
-KERNEL_ISSUE_ARCHS = ("gfx950",)
+KERNEL_ISSUE_ARCHS = ("gfx942", "gfx950")
 _SLOTS = 4
 _INITIAL_COPIES = 256  # signals per slot to start with; a slot grows when a call needs more
 _TRIGGERS = 32  # sends per call (kTriggers in transport.hip)
@@ -128,7 +130,8 @@ def on_timeout() -> str:
 
 def set_on_timeout(mode: str) -> str:
     """Set `on_timeout` to "abort" (the default) or "raise" (tests); returns the previous mode.
-    Set it before the transport's first use in the process: abort mode starts a watchdog."""
+    The mode applies to the waits enqueued after this call. A wait enqueued in abort mode holds
+    its stream if it gives up, and the watchdog then aborts the process also in raise mode."""
     global _on_timeout
     if mode not in ("abort", "raise"):
         raise ValueError(f"on_timeout must be abort or raise; got {mode!r}")
@@ -181,7 +184,7 @@ def load():
     for name, argtypes in {
         "sx_init": [i, i, i],
         "sx_engine_plan": [i, ip, i, i, i, ip],
-        "sx_bus_of": [i],
+        "sx_pci_of": [i],
         "sx_malloc": [u64, i, u64p],
         "sx_free": [u64],
         "sx_memset": [u64, i, u64],
@@ -202,6 +205,7 @@ def load():
         "sx_wait_flags": [vp, u64, i, i, dbl, i, i, i, u64, i, i],
         "sx_take_error": [ip, ip, u64p],
         "sx_peek_error": [ip, ip, u64p],
+        "sx_peek_held": [ip, ip, u64p],
         "sx_debug_drop_flag": [i, i, i],
     }.items():
         getattr(lib, name).argtypes = argtypes
@@ -342,19 +346,20 @@ class PeerGroup:
         if rc == -11:
             raise RuntimeError(f"{_lib_path} has no GPU code for {arch}; rebuild it with --offload-arch {arch}")
         _check(rc, "sx_init")
-        bus = torch.tensor([lib.sx_bus_of(self.device.index)], dtype=torch.int32, device=self.device)
-        buses = torch.empty(self.world, dtype=torch.int32, device=self.device)
-        dist.all_gather_into_tensor(buses, bus, group=process_group)
-        self.buses = buses.tolist()
-        if len(set(self.buses)) != self.world:
-            raise RuntimeError(f"the SDMA transport needs one GPU per rank within a node; buses {self.buses}")
+        pci = torch.tensor([lib.sx_pci_of(self.device.index)], dtype=torch.int32, device=self.device)
+        pcis = torch.empty(self.world, dtype=torch.int32, device=self.device)
+        dist.all_gather_into_tensor(pcis, pci, group=process_group)
+        self.pcis = pcis.tolist()
+        if len(set(self.pcis)) != self.world:
+            addresses = [f"{pci >> 13:04x}:{(pci >> 5) & 0xFF:02x}:{pci & 0x1F:02x}" for pci in self.pcis]
+            raise RuntimeError(f"the SDMA transport needs one GPU per rank within a node; PCI addresses {addresses}")
         # Peers in step order from this rank, so at each step every rank sends to a different peer.
         self.peers = [(self.rank + step) % self.world for step in range(1, self.world)]
         n = len(self.peers)
-        peer_bus = (ctypes.c_int * n)(*[self.buses[p] for p in self.peers])
+        peer_pci = (ctypes.c_int * n)(*[self.pcis[p] for p in self.peers])
         self.engine_arr = (ctypes.c_int * n)()
         _check(
-            lib.sx_engine_plan(self.device.index, peer_bus, n, 1, int(kernel_issue), self.engine_arr),
+            lib.sx_engine_plan(self.device.index, peer_pci, n, 1, int(kernel_issue), self.engine_arr),
             "sx_engine_plan",
         )
         self.engines = list(self.engine_arr)
@@ -549,15 +554,17 @@ def _timeout_message(count: int, tag: int, call: int, missing: int) -> str:
 
 
 def _start_watchdog(lib) -> None:
-    """In abort mode, a thread that aborts the process once a flag wait has given up."""
+    """A thread that aborts the process when a flag wait that gave up holds its stream (a wait
+    enqueued in abort mode). It runs in each mode, because the mode can change later."""
     global _watchdog
-    if _watchdog is not None or on_timeout() != "abort":
+    if _watchdog is not None:
         return
 
     def watch():
         tag, call, missing = ctypes.c_int(), ctypes.c_int(), ctypes.c_uint64()
         while True:
-            count = lib.sx_peek_error(ctypes.byref(tag), ctypes.byref(call), ctypes.byref(missing))
+            # A wait in raise mode does not hold its stream: the next call raises for it instead.
+            count = lib.sx_peek_held(ctypes.byref(tag), ctypes.byref(call), ctypes.byref(missing))
             if count:
                 message = _timeout_message(count, tag.value, call.value, missing.value) + "; aborting"
                 logger.error(message)

@@ -29,10 +29,10 @@ from typing import Optional, Tuple
 
 import torch
 
-from xfuser.model_executor.layers.flydsl_utils import get_device_wave_size
+from xfuser.model_executor.layers.flydsl_utils import GTensor, flydsl_check, get_device_wave_size, run_compiled
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
-# fail on a box without them (CPU-only CI, non-ROCm).  ``_HAS_FLYDSL`` gates the
+# fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
 # fast path; the wrapper / enabled() check fall back to the reference when False.
 try:
     import flydsl.compiler as flyc
@@ -42,11 +42,11 @@ try:
     from flydsl.expr.arith import FastMathFlags
     from flydsl.expr.typing import ReductionOp, T
 
-    from aiter.ops.flydsl.kernels.tensor_shim import GTensor, _run_compiled
-
-    _HAS_FLYDSL = True
+    _FLYDSL_IMPORTED = True
 except Exception:  # pragma: no cover - only exercised where flydsl is absent
-    _HAS_FLYDSL = False
+    _FLYDSL_IMPORTED = False
+
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 
 def _pick_tiling(H: int, D: int, wave_size: int) -> Optional[Tuple[int, int, int]]:
@@ -85,7 +85,7 @@ def _pick_tiling(H: int, D: int, wave_size: int) -> Optional[Tuple[int, int, int
     return None
 
 
-if _HAS_FLYDSL:
+if _FLYDSL_IMPORTED:
 
     def _hadamard_head(values, lane, head_dim):
         """Normalized in-register Walsh-Hadamard over one attention head."""
@@ -331,7 +331,7 @@ if _HAS_FLYDSL:
         """Opaque launch boundary for torch.compile.
 
         All data-pointer work (``_build_kernel`` -> ``flyc.compile`` and the
-        ``_run_compiled`` launch) lives here so Dynamo treats it as a black box
+        ``run_compiled`` launch) lives here so Dynamo treats it as a black box
         (shape-props via ``register_fake``, this body only at runtime with real
         tensors).  Without it Dynamo traces into ``flyc.compile`` and faults on
         ``FakeTensor.__dlpack__`` (no data pointer).
@@ -375,7 +375,7 @@ if _HAS_FLYDSL:
         # row stride 3*H*D).  Pass their runtime row strides so the kernel reads
         # them in place -- forcing a .contiguous() copy in the caller doubled the
         # op's cost at the Wan shape.  Last-dim stride is validated == 1 upstream.
-        _run_compiled(
+        run_compiled(
             launcher,
             q,
             k,
@@ -468,7 +468,7 @@ if _HAS_FLYDSL:
             N_TILES=n_tiles,
         )
         output = torch.empty_like(x)
-        _run_compiled(
+        run_compiled(
             launcher,
             x.view(S, H * D),
             output.view(S, H * D),
@@ -517,7 +517,7 @@ def _reference(
 
 def wan_flydsl_hadamard(x: torch.Tensor) -> torch.Tensor:
     """Apply normalized per-head Hadamard in a separate FlyDSL launch."""
-    if not _HAS_FLYDSL:
+    if not has_flydsl():
         raise RuntimeError("pre-transport Hadamard requires FlyDSL")
     if x.device.type != "cuda" or x.dtype != torch.bfloat16 or x.dim() != 4 or x.shape[0] != 1 or not x.is_contiguous():
         raise ValueError("Wan Hadamard expects contiguous CUDA BF16 [1, S, H, D]")
@@ -565,7 +565,7 @@ def _fused_qk_norm_rope(
             ).reshape(-1)
         return query_out, key_out
 
-    if not _HAS_FLYDSL:
+    if not has_flydsl():
         return _ref()
     # Inference-only fast path: the fused op has no autograd formula, so any
     # grad-enabled call falls back to the reference implementation.

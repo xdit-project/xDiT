@@ -7,6 +7,9 @@ the original error when a caller asks for it. Each case runs in a fresh
 interpreter, because the pytest process can already have loaded these modules.
 The interpreter also reports no GPU, as on such a host: with a GPU, xfuser.envs
 loads packages such as yunchang, which import AITER themselves.
+
+On a host with a GPU, ``import aiter`` initializes the GPU runtime. Thus the
+layer modules must not try to import AITER until a caller uses it (#1043).
 """
 
 import json
@@ -25,8 +28,11 @@ FAIL_AITER_IMPORT = textwrap.dedent(
     import torch
 
     class AiterWithoutGpu(importlib.abc.MetaPathFinder):
+        attempts = []
+
         def find_spec(self, name, path=None, target=None):
             if name == "aiter" or name.startswith("aiter."):
+                self.attempts.append(name)
                 raise RuntimeError("No gfx arch found in rocminfo output.")
             return None
 
@@ -53,11 +59,39 @@ def test_the_layers_load_without_aiter_when_its_import_raises_runtime_error():
         import xfuser.model_executor.layers
         from xfuser.model_executor.layers import fp8_linear, norms
 
-        print(json.dumps({"has_aiter_norm": norms._HAS_AITER, "has_preshuffle": fp8_linear._HAS_PRESHUFFLE}))
+        print(json.dumps({"has_aiter_norm": norms._has_aiter(), "has_preshuffle": fp8_linear._has_preshuffle()}))
         """
     )
 
     assert report == {"has_aiter_norm": False, "has_preshuffle": False}
+
+
+def test_the_model_executor_does_not_import_aiter_when_it_loads():
+    report = _run(
+        """
+        import xfuser.model_executor.layers.attention_processor
+        import xfuser.model_executor.models.runner_models.base_model
+        import xfuser.model_executor.models.transformers.transformer_flux
+        import xfuser.model_executor.models.transformers.transformer_flux3
+        import xfuser.model_executor.models.transformers.transformer_wan
+        from xfuser.model_executor.layers import (
+            fp8_linear,
+            fused_qk_norm_rope_wan_flydsl,
+            fused_qk_rope_flydsl,
+            fused_qk_rope_zimage_flydsl,
+            fused_qkv_norm_rope_flux3_flydsl,
+            mixed_mxfp_linear,
+            mxfp4_linear,
+            mxfp6_linear,
+            norms,
+            usp_legacy,
+        )
+
+        print(json.dumps({"aiter_imports": AiterWithoutGpu.attempts}))
+        """
+    )
+
+    assert report == {"aiter_imports": []}
 
 
 def test_sol_attn_reports_the_aiter_import_error():

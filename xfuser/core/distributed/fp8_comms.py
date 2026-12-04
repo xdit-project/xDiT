@@ -246,10 +246,9 @@ class Fp8CommsState:
             ],
             dim=0,
         )
-        # yunchang imports AITER, which initializes the GPU runtime (#1041).
-        from yunchang.globals import PROCESS_GROUP
+        from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group
 
-        dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=PROCESS_GROUP.ULYSSES_PG)
+        dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=get_ulysses_parallel_group())
         # A smaller safety_factor enlarges the scale so live values above the
         # calibrated amax still map below FP8_MAX -> no clipping. Free for fp8.
         scales = maxes.clamp(min=1e-6) / (dtype_max * self.safety_factor)

@@ -1,13 +1,6 @@
 import torch
 import torch.distributed._functional_collectives as ft_c
 
-import xfuser.envs as envs
-
-if torch.cuda.is_available() or envs._is_npu():
-    from yunchang.globals import PROCESS_GROUP
-else:
-    PROCESS_GROUP = None
-
 # Key under which USP injects the per-call "cost sink" tensor into a shallow copy
 # of attention_kwargs. The sparge backend writes this rank's per-head cost into
 # it; the key's PRESENCE is what activates cost publishing in the backend (so no
@@ -133,7 +126,9 @@ def revert_head_balance(out, attention_kwargs, head_balance_layer, ulysses_world
     applied_perm, inv_perm = attention_kwargs[_HB_STATE_KEY]
     cost_sink = attention_kwargs[COST_SINK_KEY]
     out = out.index_select(1, inv_perm)
-    full = _maybe_wait(ft_c.all_gather_tensor(cost_sink, 0, PROCESS_GROUP.ULYSSES_PG))
+    from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group
+
+    full = _maybe_wait(ft_c.all_gather_tensor(cost_sink, 0, get_ulysses_parallel_group()))
     glob = scatter_to_global(full, applied_perm)
     head_balance_layer.head_perm.copy_(compute_perm(glob, ulysses_world_size))
     return out

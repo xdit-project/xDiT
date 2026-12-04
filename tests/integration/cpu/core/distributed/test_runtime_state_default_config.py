@@ -1,7 +1,5 @@
 """initialize_runtime_state() without an engine config on more than one rank."""
 
-import queue
-import time
 import traceback
 
 import pytest
@@ -49,40 +47,10 @@ def _worker(rank, world_size, init_method, result_queue, model_parallel):
             dist.destroy_process_group()
 
 
-def _run_spawned(torch, init_method, model_parallel, *, timeout):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(target=_worker, args=(rank, _WORLD_SIZE, init_method, result_queue, model_parallel))
-        for rank in range(_WORLD_SIZE)
-    ]
-    for process in processes:
-        process.start()
-
-    deadline = time.monotonic() + timeout
-    for process in processes:
-        process.join(max(0.0, deadline - time.monotonic()))
-
-    hung = [process.pid for process in processes if process.is_alive()]
-    for process in processes:
-        if process.is_alive():
-            process.terminate()
-            process.join(5)
-
-    results = []
-    while len(results) < _WORLD_SIZE:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            break
-    return processes, hung, results
-
-
 @pytest.mark.parametrize(
     "model_parallel, expected",
     [
-        # Without model-parallel groups each rank runs the whole model. Sequence
-        # parallelism needs yunchang's accelerator groups; see the accelerator test.
+        # Without model-parallel groups each rank runs the whole model.
         pytest.param(None, dict(dp_degree=2, cfg_degree=1, ulysses_degree=1, ring_degree=1), id="no-groups"),
         pytest.param(
             dict(classifier_free_guidance_degree=2),
@@ -94,17 +62,25 @@ def _run_spawned(torch, init_method, model_parallel, *, timeout):
             dict(dp_degree=2, cfg_degree=1, ulysses_degree=1, ring_degree=1),
             id="data-parallel",
         ),
+        # Sequence parallelism does not need yunchang, which cannot load
+        # without an accelerator. Ring parallelism is not here, because the
+        # SDPA fallback on CPU has no ring attention.
+        pytest.param(
+            dict(sequence_parallel_degree=2, ulysses_degree=2),
+            dict(dp_degree=1, cfg_degree=1, ulysses_degree=2, ring_degree=1),
+            id="ulysses",
+        ),
     ],
 )
-def test_runtime_state_without_engine_config_describes_the_ranks(tmp_path, model_parallel, expected):
+def test_runtime_state_without_engine_config_describes_the_ranks(tmp_path, run_spawned, model_parallel, expected):
     torch = pytest.importorskip("torch", reason="PyTorch is required for gloo test")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
 
-    processes, hung, results = _run_spawned(torch, f"file://{tmp_path / 'gloo-init'}", model_parallel, timeout=300)
+    results = run_spawned(
+        _worker, f"file://{tmp_path / 'gloo-init'}", world_size=_WORLD_SIZE, timeout=300, args=(model_parallel,)
+    )
 
-    assert not hung, f"hung worker pids: {hung}"
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
     assert sorted(results, key=lambda result: result[1]) == [
         ("returned", rank, expected) for rank in range(_WORLD_SIZE)
     ]

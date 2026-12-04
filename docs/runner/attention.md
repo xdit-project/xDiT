@@ -30,10 +30,10 @@ SSTA means Sparse Spatio-Temporal Attention. MHA means multi-head attention.
 | AITER dense | `aiter` | AITER on `gfx942`, `gfx950`, `gfx1200`, `gfx1201`, or `gfx1250`; Ring supported. |
 | AITER per-tensor FP8 | `aiter_fp8` | AITER FP8 and Hadamard APIs; no Ring. Accepts eligible pre-quantized communication inputs. |
 | AITER FlyDSL | `aiter_flydsl`, `aiter_flydsl_fp8` | AITER FlyDSL on `gfx1201`; no Ring. FP8 additionally needs the quantization API. |
-| AITER MHA v4 | `aiter_bf16`, `aiter_bf16fp8`, `aiter_i8fp8`, `aiter_mxfp8`, `aiter_f8f6`, `aiter_mxfp6`, `aiter_f6f4`, `aiter_mxfp4`, `aiter_f4f4` | AITER MHA v4 on `gfx942`/`gfx950`; Ring requires `gfx950` and its packed-LSE API. |
-| AITER MHA v4 FP6 | `aiter_f6f6` | Same MHA v4 requirements, limited to `gfx950`. |
-| AITER Sage dense | `aiter_sage`, `aiter_sage_v2` | Corresponding AITER Sage API; Ring supported. Version 2 needs Hadamard rotation and a matching head width. |
-| AITER Sage sparse | `aiter_sparse_sage`, `aiter_sparse_sage_v2`, `aiter_sparge`, `aiter_sparge_v2` | Model SSTA or Sparge support and AITER mask APIs; no Ring. |
+| AITER MHA v4 | `aiter_bf16`, `aiter_bf16fp8`, `aiter_i8fp8` | AITER MHA v4 on `gfx942`/`gfx950`; Ring requires `gfx950` and its packed-LSE API. |
+| AITER MHA v4 MX | `aiter_mxfp8`, `aiter_f8f6`, `aiter_mxfp6`, `aiter_f6f6`, `aiter_f6f4`, `aiter_mxfp4`, `aiter_f4f4` | Same MHA v4 requirements, limited to `gfx950`. |
+| AITER Sage dense | `aiter_sage`, `aiter_sage_v2` | Corresponding AITER Sage API; Ring supported. Version 2 needs Hadamard rotation and a matching head width, and is limited to `gfx950`. |
+| AITER Sage sparse | `aiter_sparse_sage`, `aiter_sparse_sage_v2`, `aiter_sparge`, `aiter_sparge_v2` | Model SSTA or Sparge support and AITER mask APIs; no Ring. The `_v2` backends are limited to `gfx950`. |
 | AITER MHA v4 Sparge | `aiter_bf16_sparge`, `aiter_bf16fp8_sparge`, `aiter_i8fp8_sparge`, `aiter_fp8_sparge` | Model Sparge support and AITER MHA v4 block-mask API on `gfx942`/`gfx950`; no Ring. |
 | AITER MHA v4 MX Sparge | `aiter_mxfp8_sparge`, `aiter_f8f6_sparge`, `aiter_mxfp6_sparge`, `aiter_f6f4_sparge`, `aiter_mxfp4_sparge`, `aiter_f4f4_sparge` | Same Sparge requirements, limited to `gfx950`; no Ring. |
 | AITER Sol | `aiter_bf16_sol`, `aiter_bf16fp8_sol`, `aiter_i8fp8_sol`, `aiter_fp8_sol` | Model Sol support and AITER MHA v4 Sol API on `gfx942`/`gfx950`; no Ring. See [Sol-Attn routing](#aiter-sol-attn-routing). |

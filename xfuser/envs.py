@@ -330,17 +330,11 @@ class PackagesEnvChecker:
         if not (torch.cuda.is_available() or _is_npu()):
             return False
         try:
-            from yunchang import (
-                set_seq_parallel_pg,
-                ring_flash_attn_func,
-                UlyssesAttention,
-                LongContextAttention,
-                LongContextAttentionQKVPacked,
-            )
+            from yunchang import LongContextAttention
 
             return True
         except ImportError:
-            logger.warning('Ring Flash Attention library "yunchang" not found, using pytorch attention implementation')
+            # Each caller raises an error that names the feature that needs yunchang.
             return False
 
     def check_diffusers_version(self):

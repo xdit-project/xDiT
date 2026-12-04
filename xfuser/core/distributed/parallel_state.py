@@ -4,7 +4,7 @@
 # Copyright 2023 The vLLM team.
 # Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 import sys
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import torch
 import torch.distributed
@@ -28,8 +28,6 @@ except ModuleNotFoundError:
     pass
 
 from .utils import RankGenerator
-
-env_info = envs.PACKAGES_CHECKER.get_packages_info()
 
 logger = init_logger(__name__)
 
@@ -105,6 +103,62 @@ def get_ring_parallel_world_size():
 
 def get_ring_parallel_rank():
     return get_sp_group().ring_rank
+
+
+def get_ulysses_parallel_group():
+    """Return the Ulysses process group of this rank."""
+    return get_sp_group().ulysses_group
+
+
+def get_ring_parallel_group():
+    """Return the ring process group of this rank."""
+    return get_sp_group().ring_group
+
+
+def split_sequence_parallel_ranks(
+    sp_group_ranks: List[List[int]], ulysses_degree: int, ring_degree: int
+) -> Tuple[List[List[int]], List[List[int]]]:
+    """Split each sequence-parallel group into Ulysses groups and ring groups.
+
+    The Ulysses ranks are adjacent in the sequence-parallel group, and the
+    ring ranks have the stride ``ulysses_degree``. This is the "Ulysses low"
+    layout of yunchang. Each rank is in exactly one Ulysses group and one ring
+    group, and both groups are in the sequence-parallel group of the rank.
+
+    Returns:
+        The Ulysses rank groups and the ring rank groups.
+    """
+    ulysses_groups, ring_groups = [], []
+    for ranks in sp_group_ranks:
+        if len(ranks) != ulysses_degree * ring_degree:
+            raise ValueError(
+                f"sequence-parallel group {ranks} does not have "
+                f"ulysses_degree ({ulysses_degree}) x ring_degree ({ring_degree}) ranks"
+            )
+        ulysses_groups.extend(ranks[i * ulysses_degree : (i + 1) * ulysses_degree] for i in range(ring_degree))
+        ring_groups.extend(ranks[i::ulysses_degree] for i in range(ulysses_degree))
+    return ulysses_groups, ring_groups
+
+
+def _new_sequence_parallel_subgroups(sp_group_ranks, ulysses_degree, ring_degree, backend):
+    """Create the Ulysses and ring process groups, and return the two groups of this rank.
+
+    Collective: each rank must call this function with the same arguments,
+    because torch.distributed.new_group must see the groups in the same order
+    on all ranks.
+    """
+    rank = torch.distributed.get_rank()
+    ulysses_ranks, ring_ranks = split_sequence_parallel_ranks(sp_group_ranks, ulysses_degree, ring_degree)
+    ulysses_group = ring_group = None
+    for ranks in ulysses_ranks:
+        group = torch.distributed.new_group(ranks, backend=backend)
+        if rank in ranks:
+            ulysses_group = group
+    for ranks in ring_ranks:
+        group = torch.distributed.new_group(ranks, backend=backend)
+        if rank in ranks:
+            ring_group = group
+    return ulysses_group, ring_group
 
 
 # PP
@@ -500,33 +554,19 @@ def initialize_model_parallel(
     global _SP
     assert _SP is None, "sequence parallel group is already initialized"
 
-    # if env_info["has_long_ctx_attn"] and sequence_parallel_degree > 1:
-    if env_info["has_long_ctx_attn"]:
-        from yunchang import set_seq_parallel_pg
-        from yunchang.globals import PROCESS_GROUP
-
-        set_seq_parallel_pg(
-            sp_ulysses_degree=ulysses_degree,
-            sp_ring_degree=ring_degree,
-            rank=get_world_group().rank_in_group,
-            world_size=dit_parallel_size,
-        )
-
-        _SP = init_model_parallel_group(
-            group_ranks=rank_generator.get_ranks("sp"),
-            local_rank=get_world_group().local_rank,
-            backend=backend,
-            parallel_mode="sequence",
-            ulysses_group=PROCESS_GROUP.ULYSSES_PG,
-            ring_group=PROCESS_GROUP.RING_PG,
-        )
-    else:
-        _SP = init_model_parallel_group(
-            group_ranks=rank_generator.get_ranks("sp"),
-            local_rank=get_world_group().local_rank,
-            backend=backend,
-            parallel_mode="sequence",
-        )
+    # Make the Ulysses and ring groups from the sequence-parallel groups,
+    # so that they agree when other parallel degrees, for example the
+    # tensor-parallel degree, put the sequence-parallel ranks apart.
+    sp_group_ranks = rank_generator.get_ranks("sp")
+    ulysses_group, ring_group = _new_sequence_parallel_subgroups(sp_group_ranks, ulysses_degree, ring_degree, backend)
+    _SP = init_model_parallel_group(
+        group_ranks=sp_group_ranks,
+        local_rank=get_world_group().local_rank,
+        backend=backend,
+        parallel_mode="sequence",
+        ulysses_group=ulysses_group,
+        ring_group=ring_group,
+    )
 
     global _TP
     assert _TP is None, "Tensor parallel group is already initialized"
@@ -629,3 +669,35 @@ def destroy_distributed_environment():
     _WORLD = None
     if torch.distributed.is_initialized():
         torch.distributed.destroy_process_group()
+    _evict_l2()
+
+
+# The data that _evict_l2 streams through the caches.
+_L2_EVICT_BYTES = 256 << 20
+
+
+def _evict_l2():
+    """Stream _L2_EVICT_BYTES through the L2 of each XCD after the communicators are destroyed.
+
+    Workaround for the issue class of ROCm/rocm-systems#16355 (one XCD's writes lost
+    after hipFree and hipMalloc), seen on MI355X (gfx950): when a kernel reads
+    uncached VRAM that is then freed, the L2 of its XCD can keep lines that
+    buffer_wbl2/buffer_inv do not write back or invalidate. RCCL's P2P transport reads
+    such buffers and frees them when a communicator is destroyed. A process that then
+    sets up the distributed environment again (a test rank pool, a long-lived runner)
+    can get wrong data or a hung collective. Eviction clears these lines. It does not
+    help with frees and allocations while the environment is set up. ROCm only.
+    Remove it when a ROCm version with a fix is the minimum supported version.
+
+    The buffer goes back to the caching allocator, which reuses it for later tensors.
+    """
+    if torch.version.hip is None or not torch.cuda.is_initialized():
+        return
+    try:
+        buffer = torch.zeros(_L2_EVICT_BYTES // 4, dtype=torch.int32, device="cuda")
+    except torch.cuda.OutOfMemoryError:
+        logger.warning("No device memory to evict the L2 caches after the communicators were destroyed")
+        return
+    buffer.add_(1)
+    torch.cuda.synchronize()
+    del buffer

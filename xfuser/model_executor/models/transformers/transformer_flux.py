@@ -43,7 +43,6 @@ from xfuser.core.attention.spec import Sparsity
 from xfuser.core.distributed.runtime_state import get_runtime_state
 
 from xfuser.logger import init_logger
-from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.models.transformers.register import (
     xFuserTransformerWrappersRegister,
 )
@@ -67,12 +66,10 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
 )
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
-    _HAS_FLYDSL,
+    has_flydsl,
 )
 
 logger = init_logger(__name__)
-
-env_info = PACKAGES_CHECKER.get_packages_info()
 
 
 @xFuserLayerWrappersRegister.register(FluxAttention)
@@ -149,11 +146,8 @@ def _sp_padding_attention_kwargs(local_kv_len: int, sp_padding: int):
 class xFuserFluxAttnProcessor(FluxAttnProcessor):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            env_info["has_long_ctx_attn"]
-            and use_long_ctx_attn_kvcache
-            and _SP  # required for pipeline parallelism
+            _SP  # required for pipeline parallelism
             and get_sequence_parallel_world_size() > 1
         )
 
@@ -201,7 +195,7 @@ class xFuserFluxAttnProcessor(FluxAttnProcessor):
             num_encoder_hidden_states_tokens = encoder_query.shape[1]
             num_query_tokens = query.shape[1]
 
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 # AITER/FlyDSL present: fuse QK-RMSNorm and RoPE into one kernel
                 # per stream. RoPE is per-token, so applying it before the joint
                 # concat over dim=1 is mathematically identical to applying it
@@ -244,7 +238,7 @@ class xFuserFluxAttnProcessor(FluxAttnProcessor):
         else:
             num_encoder_hidden_states_tokens = get_runtime_state().max_condition_sequence_length
             num_query_tokens = query.shape[1] - num_encoder_hidden_states_tokens
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, image_rotary_emb)
             else:
                 query = attn.norm_q(query)

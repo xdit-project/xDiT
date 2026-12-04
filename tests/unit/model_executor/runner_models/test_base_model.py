@@ -324,6 +324,30 @@ def runner_warnings(monkeypatch):
     base_model.logger.removeHandler(handler)
 
 
+@pytest.mark.parametrize(
+    ("model_name", "use_spd", "tolerance", "expected_warning"),
+    [
+        ("Wan2.2-I2V", True, 0.1, True),
+        ("Wan2.2-I2V", True, 0.01, False),
+        ("Wan2.2-I2V", False, 0.1, False),
+        ("flux-3-image-klein-base", True, 0.04, False),
+    ],
+)
+def test_spd_tolerance_warns_only_when_ignored_by_an_active_schedule(
+    tmp_path, runner_warnings, model_name, use_spd, tolerance, expected_warning
+):
+    config = xFuserArgs(model=model_name, output_directory=str(tmp_path), use_spd=use_spd, spd_tolerance=tolerance)
+    base_model.MODEL_REGISTRY[model_name](config)
+
+    warnings = [message for message in runner_warnings() if "--spd_tolerance" in message]
+    if expected_warning:
+        (warning,) = warnings
+        assert "ignores --spd_tolerance" in warning
+        assert "native schedule" in warning
+    else:
+        assert warnings == []
+
+
 def test_eval_pass_reaches_modules_beside_and_inside_pipelines(runner_warnings):
     shared_vae = torch.nn.Linear(2, 2).eval()
     swapped_block = torch.nn.Sequential(torch.nn.Linear(2, 2), torch.nn.Dropout(0.5)).eval()
@@ -368,3 +392,20 @@ def test_save_output_encodes_each_video_with_encode_video(monkeypatch, tmp_path)
         {"fps": 16, "output_path": f"{tmp_path}/clip_u1r1_tc_False_8x8_{index}.mp4"} for index in range(2)
     ]
     assert all(video.shape == (3, 8, 8, 3) for video, _ in encoded)
+
+
+def test_fallback_host_to_device_copies_are_kept_out_of_cuda_graphs_once():
+    with torch._inductor.config.patch(custom_should_partition_ops=["aten::other"]):
+        base_model._keep_host_copies_out_of_cuda_graphs()
+        base_model._keep_host_copies_out_of_cuda_graphs()
+
+        assert torch._inductor.config.custom_should_partition_ops == ["aten::other", "prims::device_put"]
+
+
+def test_a_torch_without_custom_partition_ops_is_left_alone(monkeypatch):
+    config = SimpleNamespace()
+    monkeypatch.setattr(torch._inductor, "config", config)
+
+    base_model._keep_host_copies_out_of_cuda_graphs()
+
+    assert vars(config) == {}

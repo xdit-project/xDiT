@@ -8,7 +8,7 @@ imported at all, so the package must not evaluate yunchang enums at import.
 
 import enum
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 import torch
@@ -43,7 +43,7 @@ def _released_yunchang_modules():
         _module("yunchang.kernels", AttnType=AttnType, select_flash_attn_impl=unused),
         _module("yunchang.comm"),
         _module("yunchang.comm.all_to_all", SeqAllToAll4D=object),
-        _module("yunchang.globals", HAS_SPARSE_SAGE_ATTENTION=False),
+        _module("yunchang.globals", HAS_SPARSE_SAGE_ATTENTION=False, PROCESS_GROUP=SimpleNamespace()),
         _module("yunchang.ring"),
         _module("yunchang.ring.utils", RingComm=object, update_out_and_lse=unused),
         _module("yunchang.ring.ring_flash_attn", RingFlashAttnFunc=object),

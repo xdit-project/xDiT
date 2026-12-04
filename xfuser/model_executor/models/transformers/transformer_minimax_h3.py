@@ -20,6 +20,7 @@ from xfuser.core.distributed import (
     get_sp_group,
     get_ulysses_parallel_rank,
     get_ulysses_parallel_world_size,
+    get_ulysses_parallel_group,
 )
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, AttentionBackendType, Sparsity
@@ -27,13 +28,12 @@ from xfuser.core.attention.backends.vsa_h3.attention import build_h3_vsa_metadat
 from xfuser.core.sparge_attention.sparge import get_gilbert_perm
 from xfuser.logger import init_logger, warn_once
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
-    _HAS_FLYDSL,
+    has_flydsl,
     flydsl_fused_qk_norm_rope,
     prepare_neox_rope_tables,
 )
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.usp import (
-    PROCESS_GROUP,
     ULYSSES_EXTRA_INPUTS_KEY,
     USP,
     attention,
@@ -240,7 +240,7 @@ class xFuserMiniMaxH3AttnProcessor(MiniMaxH3AttnProcessor):
         #
         # ``rotary_emb`` is a 4-tuple (cos, sin, cos_pad, sin_fold) when the
         # transformer prepared the folded tables, else the plain 2-tuple.
-        if _HAS_FLYDSL and rotary_emb is not None and len(rotary_emb) == 4:
+        if has_flydsl() and rotary_emb is not None and len(rotary_emb) == 4:
             query, key = flydsl_fused_qk_norm_rope(
                 query,
                 key,
@@ -290,7 +290,7 @@ class xFuserMiniMaxH3SdmaAttnProcessor(xFuserMiniMaxH3AttnProcessor):
                 lambda q, k, v: (*self._norm_rope(attn, q, k, rotary_emb), v),
                 backend=self.backend,
                 attention_kwargs=self.attention_kwargs,
-                group=PROCESS_GROUP.ULYSSES_PG,
+                group=get_ulysses_parallel_group(),
             )
             if grouped is not None:
                 hidden_states = grouped.transpose(1, 2).flatten(2, 3).type_as(hidden_states)
@@ -608,7 +608,7 @@ class xFuserMiniMaxH3Transformer3DWrapper(MiniMaxH3Transformer3DModel):
                 rotary_emb[0][local_start:local_stop],
                 rotary_emb[1][local_start:local_stop],
             )
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 # Build the folded width-D rope tables ONCE per forward and
                 # carry them alongside the originals.  The fused kernel needs
                 # them; the unfused fallback needs the originals, so both travel

@@ -55,7 +55,6 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
         import torch.distributed as dist
 
         from xfuser import xFuserArgs
-        from xfuser.config import config as config_module
         from xfuser.core.distributed import parallel_state, runtime_state
         from xfuser.core.distributed.parallel_state import (
             get_pipeline_parallel_rank,
@@ -128,8 +127,6 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
             patch.object(base_pipeline, "get_device", lambda local_rank: cpu),
             patch.object(torch.cuda, "Event", Mock()),
             patch.object(torch.cuda, "synchronize", lambda: None),
-            # Only the optional yunchang package is missing; no attention runs here.
-            patch.object(config_module, "env_info", {"has_long_ctx_attn": True}),
             torch.no_grad(),
         ):
             parallel_state.init_distributed_environment(
@@ -189,18 +186,13 @@ def test_last_rank_receives_one_image_per_prompt(tmp_path, run_spawned, dp, ulys
 
     world_size = dp * ulysses * pp
     degrees = {"dp": dp, "ulysses": ulysses, "pp": pp}
-    processes, hung, _, results = run_spawned(
-        torch,
+    results = run_spawned(
         partial(_worker, degrees=degrees, use_parallel_vae=use_parallel_vae),
         f"file://{tmp_path / 'legacy-wrapper-init'}",
         world_size=world_size,
         timeout=180,
     )
 
-    assert not hung, f"ranks hung; results so far: {results}"
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert [process.exitcode for process in processes] == [0] * world_size
     images = {rank: images for _, rank, images in results}
 
     # Each DP group runs the prompts the runner gave it; the last rank concatenates the groups.

@@ -1,6 +1,6 @@
 # Installation and containers
 
-Use Python 3.10 or newer and a PyTorch build matching your device: CUDA, ROCm,
+Use Python 3.11 or newer and a PyTorch build matching your device: CUDA, ROCm,
 or Ascend. Some [registered models](models.md) require newer Diffusers and Transformers
 versions than the package minimum. Use an environment or container that supports
 your selected checkpoint.
@@ -30,7 +30,7 @@ installed parser with `python -m xfuser.runner --help`.
 
 | Extra | When to install it |
 | --- | --- |
-| `cache-dit` | DBCache, stage-aware PipeFusion caching, and model adapters using Cache-DiT. The current package requires `cache-dit>=1.5.0,<1.6.0`. |
+| `cache-dit` | DBCache, stage-aware PipeFusion caching, and model adapters using Cache-DiT. Requires Python 3.11 or newer and `cache-dit>=1.5.7,<1.6.0`. |
 | `torchao` | Supported torchao GEMM and text-encoder quantization paths. AITER has separate installation requirements. |
 | `flash-attn` | FlashAttention 2 (`>=2.7.0`). Other FlashAttention generations need their corresponding package; Ring requirements depend on the selected backend. |
 | `optimum-quanto` | FP8 T5 conversion in legacy pipeline examples; separate from the runner's GEMM/text-encoder controls. |

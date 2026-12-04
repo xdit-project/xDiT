@@ -1,4 +1,5 @@
 import copy
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -269,8 +270,8 @@ def test_mxfp6_linear_uses_aiter_pack_and_gemm(monkeypatch):
         calls.append(("gemm", rows, out_features, in_features))
         return torch.full((rows, out_features), 2.0, dtype=torch.bfloat16)
 
-    monkeypatch.setattr(mxfp6_linear, "quant_mxfp6_gemm", pack)
-    monkeypatch.setattr(mxfp6_linear, "gemm_a6w6", gemm)
+    a6w6 = SimpleNamespace(quant_mxfp6_gemm=pack, gemm_a6w6=gemm)
+    monkeypatch.setitem(sys.modules, "aiter.ops.gemm_op_a6w6", a6w6)
 
     layer = mxfp6_linear.xFuserMXFP6Linear(4, 3, bias=False)
     layer.load_and_quantize_weights(torch.zeros(3, 4, dtype=torch.bfloat16))
@@ -285,7 +286,7 @@ def test_mxfp6_linear_uses_aiter_pack_and_gemm(monkeypatch):
     ]
 
     state = layer.state_dict()
-    monkeypatch.setattr(mxfp6_linear, "mxfp6_gemm_pack_size", lambda *args: (8, 2))
+    monkeypatch.setattr(a6w6, "mxfp6_gemm_pack_size", lambda *args: (8, 2), raising=False)
     restored = mxfp6_linear.xFuserMXFP6Linear(4, 3, bias=False)
     restored.load_state_dict(state)
     assert restored.weight is None

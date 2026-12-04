@@ -29,6 +29,7 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_sp_group,
     get_runtime_state,
+    get_ulysses_parallel_group,
 )
 from xfuser.model_executor.layers.attention_processor import xFuserAttentionProcessorRegister
 from xfuser.model_executor.models.transformers.transformers_utils import local_sp_pad_rows, zero_sp_pad_rows_hook
@@ -38,7 +39,7 @@ from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
     fused_qk_norm_rope,
     fused_qk_norm_rope_packed,
     wan_flydsl_hadamard,
-    _HAS_FLYDSL,
+    has_flydsl,
 )
 from xfuser.model_executor.layers import usp_sdma
 
@@ -143,7 +144,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         # automatically when importable (no env flag, no Triton path); the entry
         # self-falls-back to the diffusers reference for out-of-envelope shapes.
         # value carries no norm/rope -- it just needs the head split.
-        if _HAS_FLYDSL and rotary_emb is not None:
+        if has_flydsl() and rotary_emb is not None:
             query, key = fused_qk_norm_rope(
                 query,
                 key,
@@ -192,7 +193,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             raise RuntimeError("Attention A2A requires USP")
         if encoder_hidden_states is not None or attn.add_k_proj is not None:
             raise RuntimeError("Attention A2A supports Wan self-attention only")
-        if rotary_emb is None or not _HAS_FLYDSL:
+        if rotary_emb is None or not has_flydsl():
             raise RuntimeError("Attention A2A requires the Wan FlyDSL preprocessing path")
         if get_ulysses_parallel_world_size() <= 1 or get_ring_parallel_world_size() != 1:
             raise RuntimeError("Attention A2A requires Ulysses-only sequence parallelism")
@@ -446,9 +447,7 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
     def _call_qk_first(self, attn, hidden_states, rotary_emb):
         """Q/K normed, rotated and packed peer by peer in one kernel, sent; then V. USP's
         [b, H, s, d], or None if the call cannot take the SDMA path."""
-        from yunchang.globals import PROCESS_GROUP
-
-        group = PROCESS_GROUP.ULYSSES_PG
+        group = get_ulysses_parallel_group()
         world = torch.distributed.get_world_size(group)
 
         def project_qk():

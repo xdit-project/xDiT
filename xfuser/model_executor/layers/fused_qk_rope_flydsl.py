@@ -95,15 +95,15 @@ except ImportError:
     _minimax_h3_apply_rotary_emb = None
 
 from xfuser.logger import init_logger
-from xfuser.model_executor.layers.flydsl_utils import get_device_wave_size
+from xfuser.model_executor.layers.flydsl_utils import GTensor, flydsl_check, get_device_wave_size, run_compiled
 from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
 logger = init_logger(__name__)
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
-# fail on a box without them (CPU-only CI, non-ROCm).  ``_HAS_FLYDSL`` gates the
+# fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
 # fast path and the wrapper falls back to the diffusers reference when it is
-# False.  Callers gate on ``_HAS_FLYDSL`` themselves to skip the fused path
+# False.  Callers gate on ``has_flydsl()`` themselves to skip the fused path
 # entirely (and avoid the round-trip through this wrapper) when AITER is absent.
 try:
     import flydsl.compiler as flyc
@@ -113,11 +113,11 @@ try:
     from flydsl.expr.arith import FastMathFlags
     from flydsl.expr.typing import Int32, ReductionOp, T
 
-    from aiter.ops.flydsl.kernels.tensor_shim import GTensor, _run_compiled
-
-    _HAS_FLYDSL = True
+    _FLYDSL_IMPORTED = True
 except Exception:  # pragma: no cover - only exercised where flydsl is absent
-    _HAS_FLYDSL = False
+    _FLYDSL_IMPORTED = False
+
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 
 # HW grid Y is a 16-bit field on AMD HIP; cap blocks/launch and chunk tokens in
@@ -227,7 +227,7 @@ def prepare_neox_rope_tables(cos: torch.Tensor, sin: torch.Tensor, head_dim: int
     )
 
 
-if _HAS_FLYDSL:
+if _FLYDSL_IMPORTED:
 
     @lru_cache(maxsize=32)
     def _build_kernel(
@@ -583,7 +583,7 @@ if _HAS_FLYDSL:
         Opaque launch boundary for torch.compile.
 
         Everything that touches a real data pointer (``_build_kernel`` ->
-        ``flyc.compile`` and the ``_run_compiled`` grid launches) lives inside
+        ``flyc.compile`` and the ``run_compiled`` grid launches) lives inside
         this custom op so Dynamo treats it as a black box -- calling
         :func:`register_fake` for shape propagation during tracing and this body
         only at runtime with real tensors.  Without it Dynamo traces into
@@ -678,7 +678,7 @@ if _HAS_FLYDSL:
             for start_blk in range(0, n_pairs // pairs_per_block, MAX_GRID_X):
                 n = min(MAX_GRID_X, n_pairs // pairs_per_block - start_blk)
                 start = start_blk * pairs_per_block
-                _run_compiled(
+                run_compiled(
                     launcher,
                     q,
                     k,
@@ -851,7 +851,7 @@ if _HAS_FLYDSL:
 
 
 def _supported(query, key, cos, half: Optional[int] = None) -> bool:
-    if not _HAS_FLYDSL:
+    if not has_flydsl():
         return False
     if not query.is_cuda:
         return False

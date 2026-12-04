@@ -2,27 +2,28 @@ from __future__ import annotations
 
 import torch
 
-try:
-    import aiter as _aiter
-except Exception:  # noqa: BLE001 - without a visible GPU, aiter raises RuntimeError on import
-    _aiter = None
+from xfuser.model_executor.layers.aiter_imports import load_aiter, require_aiter
 
-_HAS_AITER = _aiter is not None
 
-if _HAS_AITER:
-    # Wrapping aiter.rms_norm as a non-mutating custom op fixes graph capture
-    @torch.library.custom_op("xfuser::aiter_rms_norm", mutates_args=())
-    def _aiter_rms_norm(x: torch.Tensor, w: torch.Tensor, eps: float) -> torch.Tensor:
-        return _aiter.rms_norm(x, w, eps)
+def _has_aiter() -> bool:
+    return load_aiter() is not None
 
-    @_aiter_rms_norm.register_fake
-    def _(x, w, eps):
-        return torch.empty_like(x)
 
-    @_aiter_rms_norm.register_autograd
-    def _(ctx, grad_output):
-        # Inference only, backward is never called; return identity gradient.
-        return grad_output, None, None
+# The custom op does not mutate its inputs. Without it, graph capture of aiter.rms_norm fails.
+@torch.library.custom_op("xfuser::aiter_rms_norm", mutates_args=())
+def _aiter_rms_norm(x: torch.Tensor, w: torch.Tensor, eps: float) -> torch.Tensor:
+    return require_aiter().rms_norm(x, w, eps)
+
+
+@_aiter_rms_norm.register_fake
+def _(x, w, eps):
+    return torch.empty_like(x)
+
+
+@_aiter_rms_norm.register_autograd
+def _(ctx, grad_output):
+    # Inference only, backward is never called; return identity gradient.
+    return grad_output, None, None
 
 
 class _AITERRMSNorm(torch.nn.Module):
@@ -56,7 +57,7 @@ def _replace_rms_norms_with_aiter(model: torch.nn.Module) -> None:
     float32 up-cast), leaving ``torch.nn.RMSNorm`` (C++ impl) untouched.
     Must be called BEFORE ``model.to(device)`` so buffers are placed correctly.
     """
-    if not _HAS_AITER:
+    if not _has_aiter():
         return
     try:
         from diffusers.models.normalization import RMSNorm as _DiffusersRMSNorm

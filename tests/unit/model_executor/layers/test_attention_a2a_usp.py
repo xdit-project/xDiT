@@ -10,6 +10,8 @@ from xfuser.core.attention.backends.aiter_mha_v4 import attention_a2a as aiter_a
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.model_executor.layers import usp
 
+_ULYSSES_GROUP = SimpleNamespace(group_name="test")
+
 
 def _runtime_state():
     return SimpleNamespace(
@@ -94,9 +96,7 @@ def _patch_packed_usp(stack, *, output_hop):
         "get_fused_a2a_profile": "e4m3-e4m3",
     }.items():
         stack.enter_context(mock.patch.object(usp, name, return_value=value))
-    stack.enter_context(
-        mock.patch.object(usp, "PROCESS_GROUP", SimpleNamespace(ULYSSES_PG=SimpleNamespace(group_name="test")))
-    )
+    stack.enter_context(mock.patch.object(usp, "get_ulysses_parallel_group", return_value=_ULYSSES_GROUP))
     return stack.enter_context(
         mock.patch.object(usp, "fused_a2a_input", return_value=(packed, (torch.empty(1),) * 3)),
     )
@@ -135,7 +135,7 @@ def test_projected_output_hop_projects_the_mori_output_instead_of_rccl():
         output_hop = stack.enter_context(mock.patch.object(usp, "fused_a2a_output", return_value=(payload, scale)))
         rccl_output = stack.enter_context(mock.patch.object(usp, "_ft_c_output_all_to_all"))
         result = _call_projected(projection)
-        output_hop.assert_called_once_with(output, usp.PROCESS_GROUP.ULYSSES_PG, 0, "mxfp4")
+        output_hop.assert_called_once_with(output, _ULYSSES_GROUP, 0, "mxfp4")
 
     rccl_output.assert_not_called()
     assert projection.calls == [(payload, scale, (1, 8, 4 * 128))]
@@ -179,13 +179,7 @@ def test_routes_packed_a2a_input_and_rccl_output():
         mock.patch.object(usp, "get_ulysses_parallel_world_size", return_value=2),
         mock.patch.object(usp, "get_ulysses_parallel_rank", return_value=0),
         mock.patch.object(usp, "get_ring_parallel_world_size", return_value=1),
-        mock.patch.object(
-            usp,
-            "PROCESS_GROUP",
-            SimpleNamespace(
-                ULYSSES_PG=SimpleNamespace(group_name="test"),
-            ),
-        ),
+        mock.patch.object(usp, "get_ulysses_parallel_group", return_value=_ULYSSES_GROUP),
         mock.patch.object(usp, "get_runtime_state", return_value=_runtime_state()),
         mock.patch.object(usp, "_ulysses_extra_inputs", return_value=[]),
         mock.patch.object(usp, "_has_kv_cache", return_value=False),

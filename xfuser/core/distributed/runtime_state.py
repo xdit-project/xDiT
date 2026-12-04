@@ -56,6 +56,7 @@ from .parallel_state import (
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_tensor_model_parallel_world_size,
+    get_ulysses_parallel_world_size,
     init_distributed_environment,
     initialize_model_parallel,
     model_parallel_is_initialized,
@@ -1072,10 +1073,8 @@ def _default_engine_config() -> EngineConfig:
     if model_parallel_is_initialized():
         args.data_parallel_degree = get_data_parallel_world_size()
         args.use_cfg_parallel = get_classifier_free_guidance_world_size() > 1
-        # The sequence-parallel group splits into Ulysses and ring subgroups
-        # only where yunchang can build them; its size is the product either way.
         args.ring_degree = get_ring_parallel_world_size()
-        args.ulysses_degree = get_sequence_parallel_world_size() // args.ring_degree
+        args.ulysses_degree = get_ulysses_parallel_world_size()
         args.pipefusion_parallel_degree = get_pipeline_parallel_world_size()
         args.tensor_parallel_degree = get_tensor_model_parallel_world_size()
         args.fully_shard_degree = get_fully_shard_world_size()

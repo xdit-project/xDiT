@@ -110,7 +110,7 @@ def test_neox_rope_tables_drive_the_fused_fallback_to_the_eager_rotation():
 
 @pytest.mark.parametrize("enabled", [False, True])
 def test_context_carries_rope_tables_only_when_flydsl_is_available(enabled, monkeypatch):
-    monkeypatch.setattr(transformer_moss_image, "_HAS_FLYDSL", enabled)
+    monkeypatch.setattr(transformer_moss_image, "has_flydsl", lambda: enabled)
     model = _tiny().eval()
     text = torch.randn(1, 2, 32)
     with torch.no_grad():

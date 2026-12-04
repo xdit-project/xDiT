@@ -334,7 +334,7 @@ class PackagesEnvChecker:
 
             return True
         except ImportError:
-            logger.warning('Ring Flash Attention library "yunchang" not found, using pytorch attention implementation')
+            # Each caller raises an error that names the feature that needs yunchang.
             return False
 
     def check_diffusers_version(self):

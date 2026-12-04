@@ -50,9 +50,7 @@ def _worker(rank, world_size, init_method, result_queue, model_parallel):
 @pytest.mark.parametrize(
     "model_parallel, expected",
     [
-        # Without model-parallel groups each rank runs the whole model. The
-        # config rejects sequence parallelism without yunchang, which needs an
-        # accelerator; see the accelerator test.
+        # Without model-parallel groups each rank runs the whole model.
         pytest.param(None, dict(dp_degree=2, cfg_degree=1, ulysses_degree=1, ring_degree=1), id="no-groups"),
         pytest.param(
             dict(classifier_free_guidance_degree=2),
@@ -63,6 +61,14 @@ def _worker(rank, world_size, init_method, result_queue, model_parallel):
             dict(data_parallel_degree=2),
             dict(dp_degree=2, cfg_degree=1, ulysses_degree=1, ring_degree=1),
             id="data-parallel",
+        ),
+        # Sequence parallelism does not need yunchang, which cannot load
+        # without an accelerator. Ring parallelism is not here, because the
+        # SDPA fallback on CPU has no ring attention.
+        pytest.param(
+            dict(sequence_parallel_degree=2, ulysses_degree=2),
+            dict(dp_degree=1, cfg_degree=1, ulysses_degree=2, ring_degree=1),
+            id="ulysses",
         ),
     ],
 )

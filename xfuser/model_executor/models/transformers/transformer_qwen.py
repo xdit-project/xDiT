@@ -36,7 +36,6 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
 )
 from xfuser.core.distributed.parallel_state import _SP
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
-from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.layers.attention_processor import (
     xFuserAttentionProcessorRegister,
 )
@@ -51,8 +50,6 @@ from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
     has_flydsl,
 )
-
-env_info = PACKAGES_CHECKER.get_packages_info()
 
 
 def _qwen_cos_sin(freqs: torch.Tensor):
@@ -127,9 +124,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs if attention_kwargs is not None else {}
-        self.use_long_ctx_attn_kvcache = (
-            env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = _SP and get_sequence_parallel_world_size() > 1
 
     def _joint_attention(self, attn, query, key, value) -> torch.Tensor:
         """Ulysses attention of the joint ``[B, S/P, H, D]`` Q/K/V; returns ``[B, S/P, H, D]``."""

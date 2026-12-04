@@ -38,6 +38,15 @@ from xfuser.model_executor.models.magi2.rocm.attention import (
     fa3_varlen_func_with_sink,
 )
 from xfuser.model_executor.models.magi2.rocm.compile import magi_compile, magi_register_custom_op
+from xfuser.model_executor.models.magi2.rocm import moe as _rocm_moe
+from xfuser.model_executor.models.magi2.rocm import sdma as _rocm_sdma
+from xfuser.model_executor.models.magi2.rocm import mhc as _rocm_mhc
+from xfuser.model_executor.models.magi2.rocm import qk_rope as _rocm_qk
+from xfuser.model_executor.models.magi2.rocm import attn_return as _rocm_ret
+from xfuser.model_executor.models.magi2.rocm.hostcache import host_list as _host_list, max_diff as _max_diff
+from xfuser.model_executor.models.magi2.rocm import a6w6_linear as _rocm_a6w6
+from xfuser.model_executor.models.magi2.rocm import flydsl_gate_quant as _rocm_gq
+from xfuser.model_executor.models.magi2.rocm.attention import _varlen as _rocm_varlen
 from xfuser.model_executor.models.magi2.flash_mh_moe import (
     compute_topk_probs_and_indices as _mh_moe_compute_topk,
     flash_mh_moe_fwd as _mh_moe_fwd,
@@ -134,12 +143,13 @@ def _m_splits_from(
     cu_seqlens: Optional[torch.Tensor], m_splits: Optional[list[int] | torch.Tensor]
 ) -> list[int]:
     if isinstance(m_splits, torch.Tensor):
-        return [int(v) for v in m_splits.detach().cpu().tolist()]
+        return [int(v) for v in _host_list(m_splits)]
     if m_splits is not None:
         return [int(v) for v in m_splits]
     if cu_seqlens is None:
         raise ValueError("m_splits or cu_seqlens is required for grouped linear")
-    return [int(v) for v in torch.diff(cu_seqlens).detach().cpu().tolist()]
+    v = _host_list(cu_seqlens)
+    return [int(b - a) for a, b in zip(v[:-1], v[1:])]
 
 
 def _torch_grouped_linear(
@@ -150,6 +160,15 @@ def _torch_grouped_linear(
     gather_ids: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     ordered_input = _maybe_gather(input, gather_ids)
+    if bias is None and ordered_input.dim() == 2:
+        # Each modality's GEMM writes its rows of the output directly: no torch.cat pass.
+        out = ordered_input.new_empty((ordered_input.shape[0], weight.size(1)))
+        start = 0
+        for i, n in enumerate(m_splits):
+            if n:
+                torch.mm(ordered_input[start : start + n], weight[i].t(), out=out[start : start + n])
+            start += n
+        return out
     chunks = list(torch.split(ordered_input, m_splits, dim=0))
     outputs = [
         F.linear(chunk, weight[i], None if bias is None else bias[i])
@@ -157,6 +176,46 @@ def _torch_grouped_linear(
     ]
     return torch.cat(outputs, dim=0) if outputs else ordered_input.new_empty((0, weight.size(1)))
 
+
+def _linear_accumulate(lin, x: torch.Tensor, out: torch.Tensor, modality_dispatcher=None) -> torch.Tensor:
+    """out += lin(x) with the add fused into the GEMM (addmm_, beta=1); lin has no bias."""
+    assert lin.bias is None
+    weight = lin.weight.view(lin.num_experts, lin.out_features, lin.in_features)
+    if lin.num_experts == 1:
+        return out.addmm_(x, weight[0].t())
+    start = 0
+    for i, n in enumerate(modality_dispatcher.group_size_cpu):
+        if n:
+            out[start : start + n].addmm_(x[start : start + n], weight[i].t())
+        start += n
+    return out
+
+
+
+def _a6w6_grouped(lin, x, modality_dispatcher, xa=None, accumulate=None):
+    """lin(x) on the A6W6 GEMM (--gemm_quantization fp6); for a per-modality linear, one GEMM per modality's row
+    group (rows are in modality order) with that modality's weight. xa: x already quantized (single-expert
+    case only). accumulate: add into this [M, N] tensor instead of returning a new one."""
+    w = lin.weight.view(lin.num_experts, lin.out_features, lin.in_features)
+    M = x.shape[0]
+    if lin.num_experts == 1:
+        a6 = _rocm_a6w6.cached(lin, "_a6w6", w[0])
+        y = a6.gemm(*xa, M) if xa is not None else a6(x.contiguous())
+        if accumulate is None:
+            return y
+        accumulate += y
+        return accumulate
+    out = accumulate if accumulate is not None else x.new_empty(M, lin.out_features)
+    start = 0
+    for i, n in enumerate(modality_dispatcher.group_size_cpu):
+        if n:
+            y = _rocm_a6w6.cached(lin, f"_a6w6_{i}", w[i])(x[start : start + n].contiguous())
+            if accumulate is None:
+                out[start : start + n] = y
+            else:
+                out[start : start + n] += y
+        start += n
+    return out
 
 
 class GroupedLinearBase(nn.Module):
@@ -655,7 +714,7 @@ class CustomGroupedLinear(GroupedLinearBase):
             m_splits = modality_dispatcher.group_size_cpu
             cu_seqlens = modality_dispatcher.cu_group_sizes
         elif isinstance(modality_dispatcher, torch.Tensor):
-            m_splits = modality_dispatcher.tolist()
+            m_splits = _host_list(modality_dispatcher)
             cu_seqlens = None
         elif isinstance(modality_dispatcher, list):
             m_splits = modality_dispatcher
@@ -1956,7 +2015,7 @@ class MHCHandler:
         self.num_sk_iters = num_sk_iters
         self.sk_eps = sk_eps
         self.dtype = dtype
-        self.backend = backend or os.environ.get("MAGI2_MHC_BACKEND", "triton")
+        self.backend = backend or "triton"
         self.matmul_scale = 1.0 / math.sqrt(float(n_stream * hidden_size))
 
     def flatten_mstream(self, x: torch.Tensor) -> torch.Tensor:
@@ -2187,6 +2246,31 @@ def _flash_attn_with_sink_impl(
         attn_sinks = None
     attn_sinks = _attention_sinks_for_cp(attn_sinks)
 
+    if (
+        psm.get_world_size("cp") > 1
+        and _rocm_sdma.ulysses_enabled()
+        and cu_seqlens_q is not None
+        and len(set(cp_split_sizes)) == 1
+    ):
+        deterministic = os.environ.get("MAGI2_DETERMINISTIC", "0") == "1"
+
+        def attend_rows(qq, kk, vv, offset, heads):
+            return _fa3_varlen_func_with_sink_inference(
+                qq,
+                kk,
+                vv,
+                cu_seqlens_q=cu_seqlens_q,
+                cu_seqlens_k=cu_seqlens_k,
+                max_seqlen_q=max_seqlen_q,
+                max_seqlen_k=max_seqlen_k,
+                softcap=attn_softcap,
+                sink=None if attn_sinks is None else attn_sinks[:, offset : offset + heads],
+                sink_layout="sh",
+                deterministic=deterministic,
+            )
+
+        return _rocm_sdma.attention(q, k, v, psm.get_parallel_group("cp"), attend_rows)
+
     if psm.get_world_size("cp") > 1:
         q, k, v = batch_scatter_head_gather_seqlen(
             [q, k, v], cp_split_sizes, psm.get_parallel_group("cp")
@@ -2267,8 +2351,8 @@ def magi2_fa3_with_sink_cp(
     values flow dynamically through the FX graph.
     """
     if cu_seqlens_q is not None:
-        max_seqlen_q = (cu_seqlens_q[1:] - cu_seqlens_q[:-1]).max().item()
-        max_seqlen_k = (cu_seqlens_k[1:] - cu_seqlens_k[:-1]).max().item()
+        max_seqlen_q = _max_diff(cu_seqlens_q)
+        max_seqlen_k = _max_diff(cu_seqlens_k)
     else:
         max_seqlen_q = q.shape[0]
         max_seqlen_k = k.shape[0]
@@ -2280,7 +2364,7 @@ def magi2_fa3_with_sink_cp(
         cu_seqlens_k=cu_seqlens_k,
         max_seqlen_q=max_seqlen_q,
         max_seqlen_k=max_seqlen_k,
-        cp_split_sizes=cp_split_sizes.tolist(),
+        cp_split_sizes=_host_list(cp_split_sizes),
         attn_softcap=attn_softcap,
         attn_sinks=attn_sinks,
     )
@@ -2379,6 +2463,99 @@ class Attention(nn.Module):
             config.head_dim, num_modality=config.num_modality, out_dtype=torch.float32
         )
 
+    def _qkv_rows(self, x, modality_dispatcher, start, end):
+        """Rows [start, end) of linear_qkv's output (Q is [0, q_size), K/V after it)."""
+        lin = self.linear_qkv
+        weight = lin.weight.view(lin.num_experts, lin.out_features, lin.in_features)[:, start:end]
+        bias = None if lin.bias is None else lin.bias.view(lin.num_experts, lin.out_features)[:, start:end]
+        if lin.num_experts == 1:
+            return F.linear(x, weight[0], None if bias is None else bias[0])
+        return _torch_grouped_linear(x, weight, bias, modality_dispatcher.group_size_cpu)
+
+    def _forward_early_kv(self, x, rope, varlen_handler, md):
+        """Attention with K/V projected and sent first; Q (and the gate) computed while they move."""
+        T = x.size(0)
+        H, D, hd = self.num_heads_q, self.head_dim, self.q_size
+        sin_emb, cos_emb = rope.tensor_split(2, -1)
+        sinks = _attention_sinks_for_cp(self.sinks)
+        held = {}
+        cu_q, cu_k = varlen_handler.cu_seqlens_q, varlen_handler.cu_seqlens_k
+        max_q = _max_diff(cu_q)
+        max_k = _max_diff(cu_k)
+
+        peers = psm.get_world_size("cp")
+
+        a6g = _rocm_a6w6.quantized("linear_qkv") and self.linear_qkv.num_experts == 1 and not torch.is_grad_enabled()
+        if a6g:
+            w_qkv = self.linear_qkv.weight.view(self.linear_qkv.out_features, self.linear_qkv.in_features)
+            xa = _rocm_a6w6.quant(x)  # one MXFP6 A for the K/V and Q GEMMs
+            a6_kv = _rocm_a6w6.cached(self.linear_qkv, "_a6w6_kv", w_qkv[hd : hd + 2 * self.kv_size])
+            a6_q = _rocm_a6w6.cached(self.linear_qkv, "_a6w6_q", w_qkv[:hd])
+
+        def kv_fn():
+            kv = a6_kv.gemm(*xa, T) if a6g else self._qkv_rows(x, md, hd, hd + 2 * self.kv_size)
+            return _rocm_qk.kv_norm_rope(kv, md.inv_permute_mapping, md.modality_mapping, self.q_norm, self.k_norm,
+                                         cos_emb, sin_emb, H, D, peers=peers)
+
+        def q_fn():
+            q_in = a6_q.gemm(*xa, T) if a6g else self._qkv_rows(x, md, 0, hd)
+            held["g"] = self.linear_g(x, modality_dispatcher=md)
+            return _rocm_qk.q_norm_rope(q_in, md.inv_permute_mapping, md.modality_mapping, self.q_norm, self.k_norm,
+                                        cos_emb, sin_emb, H, D, peers=peers)
+
+        def attend_rows(qq, kk, vv, offset, heads):
+            return _fa3_varlen_func_with_sink_inference(
+                qq, kk, vv,
+                cu_seqlens_q=cu_q,
+                cu_seqlens_k=cu_k,
+                max_seqlen_q=max_q,
+                max_seqlen_k=max_k,
+                softcap=self.config.attn_softcap,
+                sink=None if sinks is None else sinks[:, offset : offset + heads].float(),
+                sink_layout="sh",
+                deterministic=False,
+            )
+
+        a6 = self._a6w6_proj()
+        if _rocm_ret.enabled() and not torch.is_grad_enabled():
+            h = H // peers
+            lse_sink = None if sinks is None else torch.logsumexp(sinks[:, :h].float(), dim=0).contiguous()
+
+            def attend_pack(qq, kk, vv):
+                o, lse = _rocm_varlen(qq, kk, vv, cu_q, cu_k, max_q, max_k, D**-0.5, False)
+                return _rocm_ret.fold_quant(o, lse, lse_sink, peers)
+
+            box = _rocm_sdma.attention_kv_first_packed_return(
+                kv_fn, q_fn, psm.get_parallel_group("cp"), attend_pack, _rocm_ret.block_bytes(T, h, D)
+            )
+            if a6 is not None:
+                a, a_scale = _rocm_gq.gate_permute_mxfp6(box, held["g"].view(T, H), md.permute_mapping, peers, T, H, D)
+                return a6.gemm(a, a_scale, T)
+            out = _rocm_ret.gate_permute_fp8(box, held["g"].view(T, H), md.permute_mapping, peers, T, H, D)
+            return self._proj(out, md)
+        out, out_peers = _rocm_sdma.attention_kv_first_peer_major(
+            kv_fn, q_fn, psm.get_parallel_group("cp"), attend_rows
+        )
+        out = _rocm_qk.gate_permute(out, held["g"].view(T, H), md.permute_mapping, peers=out_peers)
+        return self._proj(out, md)
+
+    def _proj(self, out, md):
+        """linear_proj; A6W6 (MXFP6, FlyDSL) for the shared-weight layers under --gemm_quantization fp6."""
+        a6 = self._a6w6_proj()
+        if a6 is not None:
+            return a6(out)
+        return self.linear_proj(out, modality_dispatcher=md)
+
+    def _a6w6_proj(self):
+        """The A6W6 linear_proj (--gemm_quantization fp6, shared-weight layers, inference), else None."""
+        lin = self.linear_proj
+        if not (_rocm_a6w6.enabled() and lin.num_experts == 1 and lin.bias is None and not torch.is_grad_enabled()):
+            return None
+        a6 = getattr(lin, "_a6w6", None)
+        if a6 is None:
+            a6 = lin._a6w6 = _rocm_a6w6.A6W6Linear(lin.weight.view(lin.out_features, lin.in_features))
+        return a6
+
     def forward(
         self,
         hidden_states: torch.Tensor,
@@ -2388,8 +2565,47 @@ class Attention(nn.Module):
         cp_split_sizes: torch.Tensor,
     ) -> torch.Tensor:
         x = self.pre_norm(hidden_states, modality_dispatcher=modality_dispatcher)
+        if (
+            _rocm_qk.enabled()
+            and self.num_heads_q == self.num_heads_kv
+            and _rocm_sdma.early_kv_enabled()
+            and _rocm_sdma.ulysses_enabled()
+            and psm.get_world_size("cp") > 1
+            and varlen_handler.cu_seqlens_q is not None
+            and len(set(_host_list(cp_split_sizes) if isinstance(cp_split_sizes, torch.Tensor) else cp_split_sizes)) == 1
+        ):
+            return self._forward_early_kv(x, rope, varlen_handler, modality_dispatcher)
         g = self.linear_g(x, modality_dispatcher=modality_dispatcher)
         qkv = self.linear_qkv(x, modality_dispatcher=modality_dispatcher)
+        if _rocm_qk.enabled() and self.num_heads_q == self.num_heads_kv:
+            T = hidden_states.size(0)
+            sin_emb, cos_emb = rope.tensor_split(2, -1)
+            q, k, v = _rocm_qk.qk_norm_rope(
+                qkv,
+                modality_dispatcher.inv_permute_mapping,
+                modality_dispatcher.modality_mapping,
+                self.q_norm,
+                self.k_norm,
+                cos_emb,
+                sin_emb,
+                self.num_heads_q,
+                self.head_dim,
+            )
+            out = flash_attn_with_sink(
+                q.unsqueeze(0),
+                k.unsqueeze(0),
+                v.unsqueeze(0),
+                varlen_handler,
+                cp_split_sizes,
+                self.config.attn_softcap,
+                self.sinks,
+            )
+            out = _rocm_qk.gate_permute(
+                out.view(T, self.num_heads_q, self.head_dim),
+                g.view(T, self.num_heads_q),
+                modality_dispatcher.permute_mapping,
+            )
+            return self.linear_proj(out, modality_dispatcher=modality_dispatcher)
         q, k, v = torch.split(qkv, [self.q_size, self.kv_size, self.kv_size], dim=1)
 
         q = q.view(hidden_states.size(0), self.num_heads_q, self.head_dim).clone()
@@ -2587,6 +2803,19 @@ class CoreMultiHeadMoE(nn.Module):
 
     def _route(self, x_heads: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         num_heads = x_heads.size(1)
+        if (
+            _rocm_moe.backend() == "fused"
+            and self.config.score_func == "sigmoid"
+            and self.config.route_norm
+        ):
+            # One FlyDSL launch (rocm/flydsl_router.py): fp32-accurate logits, sigmoid, top-k on score + bias,
+            # renorm x route_scale, written flat ([S*H, K] weights / flattened head*expert ids) as AITER's
+            # one-stage fused MoE takes them.
+            from xfuser.model_executor.models.magi2.rocm import flydsl_router as _rocm_router
+
+            ids, w = _rocm_router.route(x_heads, self.gate, self.router.expert_bias.view(num_heads, self.num_experts),
+                                        self.topk, float(self.config.route_scale))
+            return w, ids
         gate = self.gate.view(num_heads, self.num_experts, self.d_head).float()
         router_logits = torch.einsum("shd,hed->hse", x_heads.float(), gate)
         expert_bias = self.router.expert_bias.view(num_heads, self.num_experts)
@@ -2629,6 +2858,14 @@ class CoreMultiHeadMoE(nn.Module):
                 [x_heads, self._ep_pad_zeros.expand(x_heads.shape[0], -1, -1)], dim=1
             )
 
+        if self.ep_size > 1 and _rocm_sdma.ep_enabled():
+            out = _rocm_sdma.moe(
+                x_heads.contiguous(), psm.get_parallel_group("ep"), self._compute_local_heads
+            )
+            if self.ep_pad_heads > 0:
+                out = out[:, : self.num_heads, :]
+            return out.reshape(-1, self.num_heads * self.d_head)
+
         if self.ep_size > 1:
             ep_group = psm.get_parallel_group("ep")
             if ep_group is None:
@@ -2639,7 +2876,10 @@ class CoreMultiHeadMoE(nn.Module):
 
         if self.has_real_moe_heads:
             topk_probs, topk_indices = self._route(x_heads)
-            out = self._flash_forward(x_heads, topk_probs, topk_indices)
+            if _rocm_moe.backend() == "fused":
+                out = _rocm_moe.fused_mh_moe(self, x_heads, topk_probs, topk_indices)
+            else:
+                out = self._flash_forward(x_heads, topk_probs, topk_indices)
         else:
             out = torch.zeros_like(x_heads)
 
@@ -2650,6 +2890,15 @@ class CoreMultiHeadMoE(nn.Module):
             out = out[:, : self.num_heads, :]
 
         return out.reshape(-1, self.num_heads * self.d_head)
+
+    def _compute_local_heads(self, x_heads: torch.Tensor) -> torch.Tensor:
+        """Route and run this rank's heads for every rank's tokens: [P*S, H/P, d] -> same."""
+        if not self.has_real_moe_heads:
+            return torch.zeros_like(x_heads)
+        topk_probs, topk_indices = self._route(x_heads)
+        if _rocm_moe.backend() == "fused":
+            return _rocm_moe.fused_mh_moe(self, x_heads, topk_probs, topk_indices)
+        return self._flash_forward(x_heads, topk_probs, topk_indices)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return magi2_mh_moe(x, self._moe_key)
@@ -2772,6 +3021,79 @@ class MultiHeadMoELayer(nn.Module):
         )
         return fc1, fc2
 
+    def _forward_ep_peer_major(self, norm_output, modality_dispatcher):
+        """The expert-parallel MoE without the exchange's layout copies: split_linear's output columns,
+        one block per EP rank, are computed straight into the send buffer [P, S, cols]; the MoE output
+        comes back peer-major in the outbox and merge_linear reads it there as P accumulating GEMMs
+        over its column blocks, into the shared experts' result (fc1 overlaps the dispatch, fc2 the
+        return)."""
+        moe = self.moe_mlp
+        P = moe.ep_size
+        group = psm.get_parallel_group("ep")
+        w_split = self.split_linear.weight.view(self.split_linear.out_features, self.split_linear.in_features)
+        w_merge = self.merge_linear.weight.view(self.merge_linear.out_features, self.merge_linear.in_features)
+        cols = w_split.shape[0] // P
+        buf = norm_output.new_empty(P, norm_output.shape[0], cols)
+        # One MXFP6 A of norm_output, shared by the P split blocks and the shared experts' fc1 when either
+        # runs in A6W6.
+        self._na = None
+        if self._a6w6("split_linear") or self._a6w6("shared_expert"):
+            self._na = _rocm_a6w6.quant(norm_output)
+        if self._a6w6("split_linear"):
+            M = norm_output.shape[0]
+            for p in range(P):
+                _rocm_a6w6.cached(self, f"_a6w6_split{p}", w_split[p * cols : (p + 1) * cols]).gemm(
+                    *self._na, M, out=buf[p])
+        else:
+            for p in range(P):
+                torch.mm(norm_output, w_split[p * cols : (p + 1) * cols].t(), out=buf[p])
+        _rocm_sdma.moe_send_peer_major(buf, group, moe.d_head)
+        hidden = self._shared_expert_fc1_act(norm_output, modality_dispatcher)
+        out, shared = _rocm_sdma.moe_finish_peer_major(
+            group, moe._compute_local_heads, lambda: self._shared_expert_fc2(hidden, modality_dispatcher)
+        )
+        if out.dim() == 3:
+            if self._a6w6("merge_linear"):
+                for p in range(P):
+                    a6 = _rocm_a6w6.cached(self, f"_a6w6_merge{p}", w_merge[:, p * cols : (p + 1) * cols])
+                    shared += a6(out[p])
+                return shared
+            for p in range(P):
+                shared.addmm_(out[p], w_merge[:, p * cols : (p + 1) * cols].t())
+            return shared
+        return shared.addmm_(out, w_merge.t())
+
+    def _shared_expert_fc1_act(self, norm_output, modality_dispatcher):
+        # swiglu7 pairs interleaved (gate, up) columns and both halves have even width, so the
+        # activation of the concatenation is the concatenation of the activations: no concat/split.
+        na = self.__dict__.get("_na")
+        if na is not None and self._a6w6("shared_expert"):
+            M = norm_output.shape[0]
+            f1, f1m = self.shared_expert_fc1, self.modality_specific_shared_expert_fc1
+            x1 = self.activation_func(_rocm_a6w6.cached(f1, "_a6w6", f1.weight.view(f1.out_features, f1.in_features)).gemm(*na, M))
+            x2 = self.activation_func(_a6w6_grouped(f1m, norm_output, modality_dispatcher, na))
+            self._na = None
+            return x1, x2
+        x1 = self.activation_func(self.shared_expert_fc1(norm_output))
+        x2 = self.activation_func(
+            self.modality_specific_shared_expert_fc1(norm_output, modality_dispatcher=modality_dispatcher)
+        )
+        return x1, x2
+
+    def _shared_expert_fc2(self, hidden, modality_dispatcher):
+        x1, x2 = hidden
+        f2, f2m = self.shared_expert_fc2, self.modality_specific_shared_expert_fc2
+        if self._a6w6("shared_expert"):
+            out = _rocm_a6w6.cached(f2, "_a6w6", f2.weight.view(f2.out_features, f2.in_features))(x1.contiguous())
+            return _a6w6_grouped(f2m, x2, modality_dispatcher, None, accumulate=out)
+        out = self.shared_expert_fc2(x1)
+        return _linear_accumulate(self.modality_specific_shared_expert_fc2, x2, out, modality_dispatcher)
+
+    def _a6w6(self, target: str) -> bool:
+        """Whether this layer's `target` GEMMs run in A6W6 (--gemm_quantization fp6, shared-weight layers)."""
+        return (_rocm_a6w6.quantized(target) and self.split_linear.num_experts == 1
+                and self.shared_expert_fc1.num_experts == 1 and not torch.is_grad_enabled())
+
     def _shared_expert_forward(
         self, norm_output: torch.Tensor, modality_dispatcher: ModalityDispatcher
     ) -> torch.Tensor:
@@ -2800,7 +3122,37 @@ class MultiHeadMoELayer(nn.Module):
         norm_output = self.pre_norm(
             hidden_states, modality_dispatcher=modality_dispatcher
         )
+        moe = self.moe_mlp
+        if (
+            moe.ep_size > 1
+            and moe.ep_pad_heads == 0
+            and _rocm_sdma.ep_enabled()
+            and _rocm_sdma.overlap_enabled()
+            and self.split_linear.num_experts == 1
+            and self.merge_linear.num_experts == 1
+        ):
+            return self._forward_ep_peer_major(norm_output, modality_dispatcher)
         moe_input = self.split_linear(norm_output)
+        if moe.ep_size > 1 and _rocm_sdma.ep_enabled() and _rocm_sdma.overlap_enabled():
+            # Dispatch on the SDMA engines while the shared experts compute.
+            x_heads = moe_input.view(-1, moe.num_heads, moe.d_head)
+            if moe.ep_pad_heads > 0:
+                x_heads = torch.cat(
+                    [x_heads, moe._ep_pad_zeros.expand(x_heads.shape[0], -1, -1)], dim=1
+                )
+            group = psm.get_parallel_group("ep")
+            _rocm_sdma.moe_send(x_heads.contiguous(), group)
+            # fc1 + activation of the shared experts while the dispatch lands, fc2 while the
+            # MoE outputs travel back.
+            hidden = self._shared_expert_fc1_act(norm_output, modality_dispatcher)
+            out, shared = _rocm_sdma.moe_finish_overlapped(
+                group,
+                moe._compute_local_heads,
+                lambda: self._shared_expert_fc2(hidden, modality_dispatcher),
+            )
+            if moe.ep_pad_heads > 0:
+                out = out[:, : moe.num_heads, :]
+            return _linear_accumulate(self.merge_linear, out.reshape(-1, moe.num_heads * moe.d_head), shared)
         moe_out = self.moe_mlp(moe_input)
         moe_out = self.merge_linear(moe_out)
         return moe_out + self._shared_expert_forward(norm_output, modality_dispatcher)
@@ -3022,6 +3374,10 @@ class TransformerLayer(nn.Module):
         modality_dispatcher: ModalityDispatcher,
         cp_split_sizes: torch.Tensor,
     ) -> torch.Tensor:
+        if _rocm_mhc.enabled():
+            return _rocm_mhc.layer_forward(
+                self, hidden_states, rope, varlen_handler, modality_dispatcher, cp_split_sizes
+            )
         n = self.config_mhc.num_stream
         s = hidden_states.reshape(hidden_states.shape[0], n, -1)
         assert s.is_contiguous()

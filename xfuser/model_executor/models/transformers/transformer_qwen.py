@@ -29,6 +29,7 @@ from xfuser.core.distributed import (
 )
 from xfuser.model_executor.models.transformers.transformers_utils import (
     chunk_and_pad_sequence,
+    fuse_plain_qkv_projections,
     gather_and_unpad,
     local_sp_pad_rows,
     sp_pad_spans_ranks,
@@ -159,15 +160,17 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
         seq_txt = encoder_hidden_states.shape[1]
         seq_img = hidden_states.shape[1]
 
-        # Compute QKV for image stream (sample projections)
-        img_query = attn.to_q(hidden_states)
-        img_key = attn.to_k(hidden_states)
-        img_value = attn.to_v(hidden_states)
-
-        # Compute QKV for text stream (context projections)
-        txt_query = attn.add_q_proj(encoder_hidden_states)
-        txt_key = attn.add_k_proj(encoder_hidden_states)
-        txt_value = attn.add_v_proj(encoder_hidden_states)
+        if getattr(attn, "fused_projections", False):
+            # One GEMM per stream; Q, K and V are row-strided views of its output.
+            img_query, img_key, img_value = attn.to_qkv(hidden_states).chunk(3, dim=-1)
+            txt_query, txt_key, txt_value = attn.to_added_qkv(encoder_hidden_states).chunk(3, dim=-1)
+        else:
+            img_query = attn.to_q(hidden_states)
+            img_key = attn.to_k(hidden_states)
+            img_value = attn.to_v(hidden_states)
+            txt_query = attn.add_q_proj(encoder_hidden_states)
+            txt_key = attn.add_k_proj(encoder_hidden_states)
+            txt_value = attn.add_v_proj(encoder_hidden_states)
 
         # Reshape for multi-head attention
         img_query = img_query.unflatten(-1, (attn.heads, -1))
@@ -405,6 +408,16 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
             packing = per_sample_key_packing(text_lens, max(text_lens), image_seq_len, key[2], device)
             self._key_packing = (key, packing)
         return self._key_packing[1]
+
+    def fuse_projections_for_inference(self) -> dict[str, int]:
+        """Compute Q, K and V of each stream of every attention layer with one GEMM, where they are plain linears.
+
+        The separate projections become views of the fused weights, so this costs no memory.
+        Returns the number of layers fused.
+        """
+        from diffusers.models.attention_processor import Attention
+
+        return {"qkv": fuse_plain_qkv_projections(self, attention_types=(Attention,))}
 
     def shard_modulation(self) -> int:
         """Share the blocks' timestep modulation out over the sequence-parallel ranks.

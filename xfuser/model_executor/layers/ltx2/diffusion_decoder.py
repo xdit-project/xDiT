@@ -14,6 +14,7 @@ Tile geometry for the default 1024×1536×121 config: 12 tiles, adequate for 2/4
 On 8 GPUs ``balanced_tile_grid`` evens out the tile heights, so that no rank decodes a
 tile much larger than the others.
 """
+
 from __future__ import annotations
 
 import itertools
@@ -121,8 +122,7 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
         """
         sp_world_size = get_sequence_parallel_world_size()
         if not self._parallel_decode or sp_world_size <= 1:
-            return super().tiled_decode(z, generator=generator,
-                                        num_inference_steps=num_inference_steps)
+            return super().tiled_decode(z, generator=generator, num_inference_steps=num_inference_steps)
 
         sp_group = get_sp_group()
         sp_rank = get_sequence_parallel_rank()
@@ -138,11 +138,11 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
         scale_h = upsample_stride[1] * patch_size
         scale_w = upsample_stride[2] * patch_size
 
-        tile_t  = self.tile_sample_min_num_frames // scale_t
+        tile_t = self.tile_sample_min_num_frames // scale_t
         stride_t = self.tile_sample_stride_num_frames // scale_t
-        tile_h  = self.tile_sample_min_height // scale_h
+        tile_h = self.tile_sample_min_height // scale_h
         stride_h = self.tile_sample_stride_height // scale_h
-        tile_w  = self.tile_sample_min_width // scale_w
+        tile_w = self.tile_sample_min_width // scale_w
         stride_w = self.tile_sample_stride_width // scale_w
 
         min_sizes = [
@@ -158,9 +158,7 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
         # This avoids communicating the intermediate features tensor and keeps the
         # tile-grid computation identical across ranks.
         features = decoder.forward_stages_1_to_3(z)
-        ghost_frames = decoder.trailing_pad_latent_frames * math.prod(
-            up.stride[0] for up in decoder.upsamples[:-1]
-        )
+        ghost_frames = decoder.trailing_pad_latent_frames * math.prod(up.stride[0] for up in decoder.upsamples[:-1])
         num_frames = features.shape[1] - ghost_frames
         height, width = features.shape[2], features.shape[3]
 
@@ -171,12 +169,12 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
             sp_world_size,
         )
         temporal_tiles = _tile_intervals(num_frames, tile_t, stride_t, min_sizes[0])
-        height_tiles   = _tile_intervals(height,      tile_h, stride_h, min_sizes[1])
-        width_tiles    = _tile_intervals(width,        tile_w, stride_w, min_sizes[2])
+        height_tiles = _tile_intervals(height, tile_h, stride_h, min_sizes[1])
+        width_tiles = _tile_intervals(width, tile_w, stride_w, min_sizes[2])
 
         blend_frames = (tile_t - stride_t) * scale_t
         blend_height = (tile_h - stride_h) * scale_h
-        blend_width  = (tile_w - stride_w) * scale_w
+        blend_width = (tile_w - stride_w) * scale_w
 
         n_tiles = len(temporal_tiles) * len(height_tiles) * len(width_tiles)
 
@@ -192,11 +190,10 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
 
         # Fall back to stock when there are too few tiles to distribute.
         if n_tiles < 2:
-            return super().tiled_decode(z, generator=generator,
-                                        num_inference_steps=num_inference_steps)
+            return super().tiled_decode(z, generator=generator, num_inference_steps=num_inference_steps)
 
         # Noise setup
-        single_step_x0 = (num_inference_steps == 1 and decoder.model_output_type == "x0")
+        single_step_x0 = num_inference_steps == 1 and decoder.model_output_type == "x0"
 
         # Draw one integer from the shared generator to derive a base seed.
         # Generator state is guaranteed identical across SP ranks at decode entry, so
@@ -213,8 +210,7 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
             pixel_frames = num_frames * scale_t - (1 if scale_t == 2 else 0)
             shared_gen = torch.Generator(device=z.device).manual_seed(base_seed)
             x_t_full = randn_tensor(
-                (batch_size, decoder.out_channels,
-                 pixel_frames, height * scale_h, width * scale_w),
+                (batch_size, decoder.out_channels, pixel_frames, height * scale_h, width * scale_w),
                 generator=shared_gen,
                 device=z.device,
                 dtype=z.dtype,
@@ -228,8 +224,8 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
 
         tile_idx = 0
         for t_idx, (t0, t1) in enumerate(temporal_tiles):
-            is_origin   = (t0 == 0)
-            is_trailing = (t1 == num_frames)
+            is_origin = t0 == 0
+            is_trailing = t1 == num_frames
             # Trailing temporal tile carries ghost frames into forward_stage_4.
             feature_t1 = features.shape[1] if is_trailing else t1
 
@@ -255,19 +251,16 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
                             # Per-tile deterministic seeding: owner-only draw, no
                             # cross-rank RNG synchronisation needed.
                             # Small integer hash keeps seeds well-separated.
-                            tile_seed = (base_seed ^ (t_idx * 0x3_D6F1
-                                                      + h_idx * 0x1_E3
-                                                      + w_idx * 0x7)) & 0x7FFF_FFFF
+                            tile_seed = (base_seed ^ (t_idx * 0x3_D6F1 + h_idx * 0x1_E3 + w_idx * 0x7)) & 0x7FFF_FFFF
                             tile_gen = torch.Generator(device=z.device).manual_seed(tile_seed)
-                            x_t = randn_tensor(tile_pixel_shape, generator=tile_gen,
-                                               device=z.device, dtype=z.dtype)
+                            x_t = randn_tensor(tile_pixel_shape, generator=tile_gen, device=z.device, dtype=z.dtype)
                         else:
                             # Slice from the shared noise canvas (drawn identically on all
                             # ranks above).
-                            pixel_t0 = (t0 * scale_t
-                                        - (1 if not is_origin and scale_t == 2 else 0))
+                            pixel_t0 = t0 * scale_t - (1 if not is_origin and scale_t == 2 else 0)
                             x_t = x_t_full[
-                                :, :,
+                                :,
+                                :,
                                 pixel_t0 : pixel_t0 + tile_pixel_shape[2],
                                 h0 * scale_h : h0 * scale_h + tile_pixel_shape[3],
                                 w0 * scale_w : w0 * scale_w + tile_pixel_shape[4],
@@ -299,8 +292,13 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
                 buf = tile_outputs[i]
             else:
                 buf = torch.empty(
-                    batch_size, decoder.out_channels, T_px, H_px, W_px,
-                    dtype=z.dtype, device=z.device,
+                    batch_size,
+                    decoder.out_channels,
+                    T_px,
+                    H_px,
+                    W_px,
+                    dtype=z.dtype,
+                    device=z.device,
                 )
             # src is the SP-group-local rank (0 … sp_world_size-1).
             sp_group.broadcast(buf, src=owner)
@@ -327,7 +325,7 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
                     if j > 0:
                         tile = self.blend_h(row[j - 1], tile, blend_width)
                     keep_height = stride_h * scale_h if i < len(rows) - 1 else tile.shape[3]
-                    keep_width  = stride_w * scale_w if j < len(row)  - 1 else tile.shape[4]
+                    keep_width = stride_w * scale_w if j < len(row) - 1 else tile.shape[4]
                     result_row.append(tile[:, :, :, :keep_height, :keep_width])
                 result_rows.append(torch.cat(result_row, dim=4))
             frame_groups.append(torch.cat(result_rows, dim=3))

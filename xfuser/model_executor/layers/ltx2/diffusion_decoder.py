@@ -11,9 +11,12 @@ Communication is a
 single collective per tile.
 
 Tile geometry for the default 1024×1536×121 config: 12 tiles, adequate for 2/4/8 GPUs.
+On 8 GPUs ``balanced_tile_grid`` evens out the tile heights, so that no rank decodes a
+tile much larger than the others.
 """
 from __future__ import annotations
 
+import itertools
 import math
 
 import torch
@@ -30,6 +33,59 @@ from xfuser.core.distributed import (
 )
 
 from .tile_assignment import assign_tiles_to_ranks
+
+
+def _even_tiles(length: int, count: int, overlap: int, min_size: int) -> tuple[int, int] | None:
+    """(tile, stride) that cover ``length`` with ``count`` equal tiles overlapping by ``overlap``, or None."""
+    if count == 1:
+        return length, length
+    stride = max(1, -(-(length - overlap) // count))
+    while stride < length:
+        n = len(_tile_intervals(length, stride + overlap, stride, min_size))
+        if n == count:
+            return stride + overlap, stride
+        if n < count:
+            return None
+        stride += 1
+    return None
+
+
+def _max_rank_volume(lengths, grid, min_sizes, world_size: int) -> int:
+    intervals = [_tile_intervals(n, t, s, m) for n, (t, s), m in zip(lengths, grid, min_sizes)]
+    volumes = [math.prod(b - a for a, b in tile) for tile in itertools.product(*intervals)]
+    loads = [0] * world_size
+    for volume, owner in zip(volumes, assign_tiles_to_ranks(volumes, world_size)):
+        loads[owner] += volume
+    return max(loads)
+
+
+def balanced_tile_grid(lengths, grid, min_sizes, world_size: int, max_growth: float = 1.25, min_gain: float = 0.05):
+    """Per-dimension (tile, stride) in feature cells for decoding ``lengths`` on ``world_size`` ranks.
+
+    The default grid can leave one rank with the largest tile while others hold slivers (1024x1536
+    gives tiles of 96, 96 and 16 cells across). Each dimension may instead use one tile more or fewer,
+    of equal size with the default overlap and at most ``max_growth`` times the default tile. The grid
+    whose busiest rank decodes the least volume wins if it beats the default by ``min_gain``; otherwise
+    the default stays, and with it the decoded output.
+    """
+    grid = tuple(grid)
+    options = []
+    for length, (tile, stride), min_size in zip(lengths, grid, min_sizes):
+        count = len(_tile_intervals(length, tile, stride, min_size))
+        candidates = {(tile, stride)}
+        for c in (count - 1, count, count + 1):
+            even = _even_tiles(length, c, tile - stride, min_size) if c >= 1 else None
+            if even is not None and min_size <= even[0] <= tile * max_growth:
+                candidates.add(even)
+        options.append(sorted(candidates))
+    default_load = _max_rank_volume(lengths, grid, min_sizes, world_size)
+    best = min(
+        itertools.product(*options),
+        key=lambda g: (_max_rank_volume(lengths, g, min_sizes, world_size), g != grid),
+    )
+    if _max_rank_volume(lengths, best, min_sizes, world_size) <= default_load * (1 - min_gain):
+        return best
+    return grid
 
 
 class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
@@ -108,6 +164,12 @@ class xFuserLTX2VideoDiffusionDecoderWrapper(LTX2VideoDiffusionDecoderModel):
         num_frames = features.shape[1] - ghost_frames
         height, width = features.shape[2], features.shape[3]
 
+        (tile_t, stride_t), (tile_h, stride_h), (tile_w, stride_w) = balanced_tile_grid(
+            (num_frames, height, width),
+            ((tile_t, stride_t), (tile_h, stride_h), (tile_w, stride_w)),
+            min_sizes,
+            sp_world_size,
+        )
         temporal_tiles = _tile_intervals(num_frames, tile_t, stride_t, min_sizes[0])
         height_tiles   = _tile_intervals(height,      tile_h, stride_h, min_sizes[1])
         width_tiles    = _tile_intervals(width,        tile_w, stride_w, min_sizes[2])

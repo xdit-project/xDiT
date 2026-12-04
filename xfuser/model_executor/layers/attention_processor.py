@@ -612,11 +612,7 @@ class xFuserHunyuanAttnProcessor2_0(HunyuanAttnProcessor2_0):
         #! ---------------------------------------- KV CACHE ----------------------------------------
 
         #! ---------------------------------------- ATTENTION ----------------------------------------
-        if (
-            get_sequence_parallel_world_size() > 1
-            and not attn.is_cross_attention
-            and not latte_temporal_attention
-        ):
+        if get_sequence_parallel_world_size() > 1 and not attn.is_cross_attention and not latte_temporal_attention:
             hidden_states = USP(
                 query,
                 key,

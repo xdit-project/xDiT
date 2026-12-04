@@ -222,6 +222,10 @@ def _scatter_back(
 
 def _select_block_config() -> tuple[int, int, int, int, int]:
     """(BLOCK_T, BLOCK_DH, BLOCK_DE, NUM_STAGES, NUM_WARPS) for d_head=256."""
+    if torch.version.hip is not None:
+        # gfx950 tile sweep (EP 4 MoE call, 174k rows, 768 experts): 4 warps and 256-token tiles,
+        # 3.8 ms against 6.5 ms for the Hopper tiles below.
+        return (256, 128, 32, 2, 4)
     major, _ = torch.cuda.get_device_capability()
     if major >= 10:  # Blackwell
         return (128, 64, 32, 2, 8)

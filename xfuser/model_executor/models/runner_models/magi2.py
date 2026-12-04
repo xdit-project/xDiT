@@ -3,16 +3,21 @@
 The model, sampler and codecs are SandAI's inference code vendored under
 ``xfuser.model_executor.models.magi2``; this runner owns process-group setup, inputs and outputs.
 
-Parallelism follows the reference: Ulysses context parallelism over all ranks (``--ulysses_degree``)
-and expert parallelism for the multi-head MoE over the same ranks.
+Parallelism: Ulysses context parallelism over all ranks (``--ulysses_degree`` = world size) and expert
+parallelism for the multi-head MoE, its size the largest divisor of the world size that divides the 12 MoE
+heads (4 on 8 GPUs: two replicas of 3 heads per rank, no padding heads).
+
+Options come from xDiT's flags, mapped in magi2/rocm/options.py: ``--attention_backend`` (AITER_BF16 or
+AITER), and ``--height`` / ``--width`` above the 512x896 preview for the 1080p-class refiner. On ROCm the
+CUDA-only pieces of the reference (FA3, MagiAttention, MagiCompiler) are replaced by AITER attention and
+eager execution (magi2/rocm/); everything else runs the vendored reference code.
 
 Weights: the ``sand-ai/MAGI-2-preview`` snapshot (``preview/``, ``text_encoder/``, ``vae/``,
-``turbo_vae/``, ``stable-audio-open-1.0/``) is taken from ``MAGI2_CKPT_ROOT`` when set, and from the
-Hugging Face cache otherwise (downloaded there on first use).
+``turbo_vae/``, ``stable-audio-open-1.0/``, ``refiner/``): ``--model`` when it is a local directory,
+otherwise the Hugging Face cache (downloaded there on first use).
 """
 
 import os
-from typing import Optional
 
 import torch
 import torch.distributed as dist
@@ -38,7 +43,45 @@ _OFFLOAD_DEFAULTS = {
     "MAGI2_TEXT_ENC_OFFLOAD_MODE": "gpu",
     "MAGI2_PREVIEW_OFFLOAD_MODE": "gpu",
     "MAGI2_VAE_OFFLOAD_MODE": "gpu",
+    "MAGI2_REFINER_OFFLOAD_MODE": "gpu",
 }
+
+
+# The preview stage's native resolution; larger --height/--width run the refiner to that size.
+_PREVIEW_PIXELS = 512 * 896
+
+
+def _preview_size(width: int, height: int) -> tuple:
+    """(width, height) the preview stage generates for a requested output size."""
+    if width * height <= _PREVIEW_PIXELS:
+        return width, height
+    return (896, 512) if width >= height else (512, 896)
+
+
+def _ep_size(world: int, moe_heads: int) -> int:
+    return max(d for d in range(1, world + 1) if world % d == 0 and moe_heads % d == 0)
+
+
+def _magi2_options(config, size: tuple, world: int, moe_heads: int):
+    """The MAGI-2 options from xDiT's configuration (see magi2/rocm/options.py for the mapping)."""
+    from xfuser.model_executor.models.magi2.rocm import options as opts
+
+    backend = config.attention_backend or "AITER_BF16"
+    backend = getattr(backend, "name", str(backend)).upper()
+    if backend not in opts.ATTENTION_BACKENDS:
+        raise ValueError(f"MAGI-2 supports --attention_backend {', '.join(opts.ATTENTION_BACKENDS)}; got {backend}")
+    spec = config.gemm_quantization_spec
+    if not spec.is_pure("none"):
+        raise ValueError(f"MAGI-2 supports --gemm_quantization none; got {spec}")
+    if config.ulysses_a2a != "default":
+        raise ValueError(f"MAGI-2 runs its all-to-alls over RCCL; --ulysses_a2a {config.ulysses_a2a} is not supported")
+    width, height = size
+    refiner = (width, height) if width * height > _PREVIEW_PIXELS else None
+    return opts.Magi2Options(
+        attn_backend=opts.ATTENTION_BACKENDS[backend],
+        refiner_size=refiner,
+        ep_size=_ep_size(world, moe_heads),
+    )
 
 
 class _Magi2Pipe:
@@ -58,6 +101,8 @@ class _Magi2Pipe:
 class xFuserMagi2PreviewModel(xFuserModel):
     attention_heads = 24
     attention_head_dims = frozenset({128})
+    # MAGI-2 runs its own attention (rocm/attention.py): --attention_backend names its kernel
+    # (rocm/options.py ATTENTION_BACKENDS) and is checked when the model loads (_magi2_options).
 
     capabilities = ModelCapabilities(
         ulysses_degree=True,
@@ -75,6 +120,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
         output_name="magi2_preview",
         model_output_type="video",
         fps=12,
+        default_attention_backend="AITER_BF16",
     )
 
     def __init__(self, config: xFuserArgs) -> None:
@@ -82,24 +128,40 @@ class xFuserMagi2PreviewModel(xFuserModel):
         self._audio = None
         self._video_fps = None
 
+    def initialize(self, input_args: dict) -> None:
+        # The output size (input_args carries the model defaults) decides at load whether the refiner runs.
+        self._output_size = (input_args["width"], input_args["height"])
+        super().initialize(input_args)
+
     # ------------------------------------------------------------------ loading
 
     def _magi2_config(self):
         from xfuser.model_executor.models.magi2.common.magi2_config import load_config
 
-        if not os.environ.get("MAGI2_CKPT_ROOT"):
+        from xfuser.model_executor.models.magi2.rocm import options as opts
+
+        # The vendored code reads its checkpoint root and component placement from these (its own config,
+        # not user-facing).
+        model = getattr(self.config, "model", None)
+        if model and os.path.isdir(model):
+            os.environ["MAGI2_CKPT_ROOT"] = model
+        elif not os.environ.get("MAGI2_CKPT_ROOT"):
             from huggingface_hub import snapshot_download
 
             os.environ["MAGI2_CKPT_ROOT"] = snapshot_download(self.settings.model_name)
         for key, value in _OFFLOAD_DEFAULTS.items():
-            os.environ.setdefault(key, value)
-        cfg = load_config(os.path.join(_MAGI2_DIR, "configs", "magi2_preview.json"))
+            os.environ[key] = value
         world = dist.get_world_size()
+        options = _magi2_options(self.config, self._output_size, world, moe_heads=12)
+        opts.set_options(options)
+        name = "magi2_refiner.json" if options.refiner_size else "magi2_preview.json"
+        cfg = load_config(os.path.join(_MAGI2_DIR, "configs", name))
+        assert cfg.arch_config.moe_config.num_heads == 12, cfg.arch_config.moe_config.num_heads
         cp = self.config.ulysses_degree or 1
         if cp != world:
             raise ValueError(f"MAGI-2 runs Ulysses over every rank: --ulysses_degree must be {world}, got {cp}")
         cfg.engine_config.cp_size = cp
-        cfg.engine_config.ep_size = world
+        cfg.engine_config.ep_size = options.ep_size
         cfg.engine_config.seed = self.config.seed if getattr(self.config, "seed", None) is not None else 42
         return cfg
 
@@ -109,6 +171,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
             initialize_model_parallel,
         )
         from xfuser.model_executor.models.magi2.pipeline.pipeline import Magi2Pipeline
+        from xfuser.model_executor.models.magi2.rocm import options as opts
 
         from xfuser.core.distributed.parallel_state import initialize_model_parallel as xdit_model_parallel
         from xfuser.core.distributed.parallel_state import model_parallel_is_initialized
@@ -136,15 +199,61 @@ class xFuserMagi2PreviewModel(xFuserModel):
         )
         if cfg.engine_config.ep_size > 1:
             initialize_expert_parallel(cfg.engine_config.ep_size)
-        log(f"MAGI-2: cp={cfg.engine_config.cp_size} ep={cfg.engine_config.ep_size}")
+        log(f"MAGI-2: cp={cfg.engine_config.cp_size} ep={cfg.engine_config.ep_size} {opts.get()}")
         self._magi2_cfg = cfg
         return _Magi2Pipe(Magi2Pipeline(cfg))
+
+    def _install_phase_timers(self, engine) -> None:
+        """Time the engine's phases (a synchronize around each, a handful per request) and log them per run."""
+        import time
+
+        self._phase_times = {}
+
+        def wrap(obj, name):
+            fn = getattr(obj, name)
+
+            def timed(*args, **kwargs):
+                torch.cuda.synchronize()
+                t = time.perf_counter()
+                out = fn(*args, **kwargs)
+                torch.cuda.synchronize()
+                self._phase_times[name] = self._phase_times.get(name, 0.0) + time.perf_counter() - t
+                return out
+
+            setattr(obj, name, timed)
+
+        for name in (
+            "get_text_embedding",
+            "_encode_images",
+            "decode_video",
+            "decode_audio",
+            "post_process",
+            "evaluate_magi2_refiner_with_latent",
+        ):
+            wrap(engine, name)
+        wrap(engine.sampler, "sample")
 
     def _get_runtime_state_pipeline(self):
         return None  # not a diffusers pipeline; xDiT keeps an external runtime state
 
+    def _warm_text_encoder(self) -> None:
+        """Encode a dummy prompt once at load time: the first call of the Qwen3.5 encoder in a process
+        spends ~5-20 s on one-time setup (hipBLASLt heuristics per GEMM shape, torch op dispatch,
+        MIOpen conv search, Triton JIT), which otherwise lands on the first request."""
+        import time
+
+        t = time.perf_counter()
+        engine = self.pipe.engine
+        # Every rank: the source rank encodes, all ranks take the broadcast, so the group's RCCL
+        # communicator (created lazily on the first collective) is set up here as well.
+        engine.get_text_embedding(
+            "A short warm-up prompt about a quiet forest, so the encoder's kernels are set up before the first request."
+        )
+        torch.cuda.synchronize()
+        log(f"MAGI-2: text encoder and its broadcast warmed up in {time.perf_counter() - t:.1f} s")
+
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
-        pass
+        self._warm_text_encoder()
 
     def _set_eval_mode(self) -> None:
         self.pipe.model.eval()
@@ -163,7 +272,14 @@ class xFuserMagi2PreviewModel(xFuserModel):
     def _validate_args(self, input_args: dict) -> None:
         super()._validate_args(input_args)
         if input_args["height"] % 16 or input_args["width"] % 16:
-            raise ValueError("MAGI-2 needs height and width divisible by 16")
+            raise ValueError("MAGI-2 needs height and width divisible by 16 (the 1080p tier is 1088x1920)")
+        from xfuser.model_executor.models.magi2.rocm import options as opts
+
+        size = (input_args["width"], input_args["height"])
+        refiner = size if size[0] * size[1] > _PREVIEW_PIXELS else None
+        # After load only: the refiner stage is loaded (or not) for the size the model was initialized with.
+        if getattr(self, "_magi2_cfg", None) is not None and refiner != opts.get().refiner_size:
+            raise ValueError(f"MAGI-2 loaded for output size {opts.get().refiner_size or 'preview'}; got {size}")
 
     def _preprocess_args_images(self, input_args: dict) -> dict:
         # The reference engine loads its own first-frame image from a path.
@@ -181,16 +297,32 @@ class xFuserMagi2PreviewModel(xFuserModel):
         torch.cuda.manual_seed_all(seed)
 
         engine = self.pipe.engine
+        if not hasattr(self, "_phase_times"):
+            self._install_phase_timers(engine)
+        self._phase_times.clear()
+        from xfuser.model_executor.models.magi2.rocm import options as opts
+
+        size = opts.get().refiner_size
+        refiner = {}
+        if size:
+            steps = self._magi2_cfg.evaluation_config.magi2_refiner_num_inference_steps
+            refiner = dict(refiner_width=size[0], refiner_height=size[1], magi2_refiner_num_inference_steps=steps)
+        preview_w, preview_h = _preview_size(input_args["width"], input_args["height"])
         video_np, audio_np = engine.evaluate(
             prompt=prompt,
             image=image,
             seconds=_SECONDS,
-            preview_width=input_args["width"],
-            preview_height=input_args["height"],
+            preview_width=preview_w,
+            preview_height=preview_h,
             br_num_inference_steps=input_args["num_inference_steps"],
+            **refiner,
         )
+        if dist.get_rank() == 0:
+            times = " ".join(f"{k}={v:.2f}s" for k, v in self._phase_times.items())
+            print(f"[magi2 timing] rank 0: {times}", flush=True)
         self._audio = (audio_np, engine.audio_vae.sample_rate) if audio_np is not None else None
-        self._video_fps = float(self._magi2_cfg.evaluation_config.fps)
+        # The refiner doubles the latent frames (2T - 1), so the clip plays at twice the frame rate.
+        self._video_fps = float(self._magi2_cfg.evaluation_config.fps) * (2 if size else 1)
         if video_np is None:  # only the first context-parallel rank decodes
             return DiffusionOutput(pipe_args=input_args)
         return DiffusionOutput(videos=[video_np], pipe_args=input_args)

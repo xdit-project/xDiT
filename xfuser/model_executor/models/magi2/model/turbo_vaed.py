@@ -108,6 +108,24 @@ class RMSNorm(nn.Module):
 
 
     def forward(self, hidden_states):
+        if hidden_states.dim() == 5 and hidden_states.numel() >= (1 << 26) and hidden_states.shape[2] > 1:
+            # At 1080p the activations here are time-major ([B, C, T, H, W] with T outermost in memory):
+            # the channel reduction on that layout makes a ~36 GB temporary on ROCm, besides the FP32
+            # copy and the promoted product. Per time slice each piece is a contiguous [C, H, W]: the
+            # same expression, identical values, bounded temporaries.
+            d = 2
+            n = hidden_states.shape[d]
+            step = 1
+            out = None
+            for a in range(0, n, step):
+                y = self._forward(hidden_states.narrow(d, a, min(step, n - a)))
+                if out is None:
+                    out = torch.empty(hidden_states.shape, dtype=y.dtype, device=y.device)
+                out.narrow(d, a, y.shape[d]).copy_(y)
+            return out
+        return self._forward(hidden_states)
+
+    def _forward(self, hidden_states):
         input_dtype = hidden_states.dtype
         variance = hidden_states.to(torch.float32).pow(2).mean(1, keepdim=True)
         hidden_states = hidden_states * torch.rsqrt(variance + self.eps)

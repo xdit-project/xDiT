@@ -420,6 +420,7 @@ class xFuserQwenImage21Model(xFuserModel):
         use_fp8_gemms=True,
         enable_tiling=True,
         enable_slicing=True,
+        use_parallel_vae=True,
     )
     # No height/width: _preprocess_args_images resolves them, from the condition image when given.
     default_input_values = DefaultInputValues(
@@ -448,6 +449,11 @@ class xFuserQwenImage21Model(xFuserModel):
         super()._customize_settings(config)
         if self.default_mha_v4:
             prefer_mha_v4(self.settings, "auto")
+
+    def _validate_config(self, config: xFuserArgs) -> None:
+        super()._validate_config(config)
+        if config.use_parallel_vae and not config.enable_tiling:
+            raise ValueError("Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling.")
 
     def _fuses_projections(self) -> bool:
         # RDNA4 is not measured.

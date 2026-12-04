@@ -52,7 +52,7 @@ CUDA graph captured can hold nothing past its end.
 import functools
 import math
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import torch
 import torch.distributed as dist
@@ -520,6 +520,103 @@ def finish(
     # call's data only after receiving them, and the waits above are behind that data.
     state.held = [] if c.call.end(stream) else held
     return result.view(b, s, P * ex.heads[0], d)
+
+
+def open_call_uses_sdma(process_group: dist.ProcessGroup) -> bool:
+    """Whether the call open on `process_group` runs on the SDMA transport (False: none is open, or it
+    runs over RCCL, e.g. inside a CUDA graph capture). `finish_peer_major` and `finish_packed` need one."""
+    c = _state(process_group).open
+    return c is not None and not c.rccl
+
+
+def _take_one_group_call(process_group: dist.ProcessGroup, what: str):
+    state = _state(process_group)
+    c = state.open
+    if c is None or c.sent != c.exchange.groups:
+        raise RuntimeError(f"SDMA Ulysses {what} before every group was sent")
+    state.open = None
+    if c.rccl:
+        raise RuntimeError(f"SDMA Ulysses {what} needs the SDMA transport, not RCCL (open_call_uses_sdma)")
+    if c.exchange.groups != 1:
+        raise ValueError(f"SDMA Ulysses {what} takes a call of one head group, not {c.exchange.groups}")
+    g = transport.group_for(process_group)
+    inbox, outbox, elt = _buffers(g, c.exchange)
+    stream = torch.cuda.current_stream()
+    c.call.wait(0, stream)
+    ex = c.exchange
+    views = [
+        _inbox(inbox, off, ex.batch, ex.inbox_rows(t), ex.sizes[0][t], ex.head_dim, ex.dtype)
+        for t, off in enumerate(ex.inbox_offsets[0])
+    ]
+    return state, c, g, outbox, elt, stream, views
+
+
+def finish_peer_major(
+    process_group: dist.ProcessGroup,
+    compute: Callable[..., torch.Tensor],
+    between: Optional[Callable[[], Any]] = None,
+) -> Tuple[torch.Tensor, Any]:
+    """Finish the open one-head-group call and leave the return trip in the outbox, without assembling it.
+
+    `compute(*inputs)` gets each sent tensor's inbox, [b, P*s, h, d] (every rank's rows of this rank's
+    heads), and returns the output for the first tensor's rows alike. Each rank's rows go back to it;
+    `between()`, if given, runs after that send and before the wait for the peers' outputs, so it
+    overlaps the return. Returns (out, what `between` returned): out is this rank's outbox, peer-major
+    [P, b, s, h, d] (block p from rank p: its heads of this rank's rows), valid until the next call on
+    the group. Over RCCL use `finish` (see `open_call_uses_sdma`).
+    """
+    state, c, g, outbox, elt, stream, views = _take_one_group_call(process_group, "finish_peer_major")
+    ex, P, r = c.exchange, g.world, g.rank
+    b, s, h, d = ex.batch, ex.rows[0], ex.sizes[0][0], ex.head_dim
+    out = compute(*views)
+    if out.dtype != ex.dtype:
+        out = out.to(ex.dtype)
+    if not out.is_contiguous():
+        out = out.contiguous()
+    route = g.route((ex, "out", 0), lambda: _out_copies(g, ex, 0, outbox, elt), MAX_HEAD_GROUPS)
+    c.call.send(route, out, stream, last=True)
+    box = _outbox(outbox, ex, 0, elt)
+    box[r].copy_(out.view(b, P, s, h, d)[:, r])
+    extra = between() if between is not None else None
+    c.call.wait(MAX_HEAD_GROUPS, stream, last=True)
+    # As in `finish`: unless the transport waited for the engines to read it, `out` is held for one call.
+    state.held = [] if c.call.end(stream) else [out]
+    return box, extra
+
+
+def finish_packed(
+    process_group: dist.ProcessGroup,
+    compute_packed: Callable[..., torch.Tensor],
+    block_bytes: int,
+    between: Optional[Callable[[], Any]] = None,
+) -> Tuple[torch.Tensor, Any]:
+    """`finish_peer_major` whose return trip is a buffer the computation packs itself.
+
+    `compute_packed(*inputs)` gets the inboxes as in `finish_peer_major` and returns a contiguous uint8
+    buffer of P blocks of `block_bytes`, block p for rank p (e.g. a quantized output with its scales,
+    fewer bytes than the rows). Each block reaches its rank as one copy. Returns (box, what `between`
+    returned): box is this rank's outbox, uint8 [P, block_bytes] (block p from rank p), valid until the
+    next call on the group. Needs the SDMA transport.
+    """
+    state, c, g, outbox, elt, stream, views = _take_one_group_call(process_group, "finish_packed")
+    ex, P, r, B = c.exchange, g.world, g.rank, block_bytes
+    if P * B > outbox.nbytes:
+        raise ValueError(f"{P} blocks of {B} bytes exceed the exchange's outbox ({outbox.nbytes} bytes)")
+    packed = compute_packed(*views)
+    if packed.dtype != torch.uint8 or packed.numel() != P * B or not packed.is_contiguous():
+        raise ValueError(f"compute_packed must return a contiguous uint8 buffer of {P} x {B} bytes")
+
+    def copies():
+        return [[(p * B, outbox, r * B, B)] for p in g.peers]
+
+    route = g.route((ex, "out_packed", B), copies, MAX_HEAD_GROUPS)
+    c.call.send(route, packed, stream, last=True)
+    box = outbox.local[: P * B].view(P, B)
+    box[r].copy_(packed.view(P, B)[r])
+    extra = between() if between is not None else None
+    c.call.wait(MAX_HEAD_GROUPS, stream, last=True)
+    state.held = [] if c.call.end(stream) else [packed]
+    return box, extra
 
 
 def _outbox(outbox, ex, gi, elt):

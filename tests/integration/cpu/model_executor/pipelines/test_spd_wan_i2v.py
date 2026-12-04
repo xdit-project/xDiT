@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 from PIL import Image
@@ -80,7 +81,6 @@ def model_and_calls(monkeypatch):
     )
     model.pipe.set_progress_bar_config(disable=True)
     monkeypatch.setattr(model.pipe, "encode_prompt", lambda **kwargs: (torch.ones(1, 4, 8), torch.zeros(1, 4, 8)))
-    monkeypatch.setattr(model.pipe.video_processor, "postprocess_video", lambda video, **kwargs: video)
     return model, calls
 
 
@@ -110,7 +110,8 @@ def test_wan_expands_before_last_high_noise_step_and_keeps_both_cfg_branches_ful
     (expansion,) = model.pipe.spd_diagnostics["transitions"]
 
     assert (expansion["index"], expansion["old_grid"], expansion["new_grid"]) == (14, (10, 6), (20, 12))
-    assert first.shape == (1, 4, 3, 20, 12) and torch.isfinite(first).all()
+    assert first.shape == (3, 20, 12, 4)
+    assert first.dtype == np.float32 and np.isfinite(first).all()
     assert len(calls) == 80
     for call, (expert, timestep, shape) in enumerate(calls):
         step = call // 2
@@ -122,7 +123,7 @@ def test_wan_expands_before_last_high_noise_step_and_keeps_both_cfg_branches_ful
     calls.clear()
     model.config.spd_tolerance = 0.1
     (second,) = model._run_pipe(inputs()).videos
-    assert torch.equal(second, first)
+    np.testing.assert_array_equal(second, first)
     assert calls == first_calls
 
 
@@ -137,5 +138,6 @@ def test_wan_impossible_schedule_refuses_before_denoising_and_restores_native_ho
 
     model.config.use_spd = False
     (native,) = model._run_pipe(inputs()).videos
-    assert native.shape == (1, 4, 3, 20, 12) and torch.isfinite(native).all()
+    assert native.shape == (3, 20, 12, 4)
+    assert native.dtype == np.float32 and np.isfinite(native).all()
     assert len(calls) == 80 and all(shape[-2:] == (20, 12) for _, _, shape in calls)

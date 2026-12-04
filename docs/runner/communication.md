@@ -9,6 +9,7 @@ path and measure your workload before changing the transport.
 | --- | --- | --- |
 | Default | Regular Ulysses collectives | A supported model, layout, and device backend |
 | `--ulysses_a2a sdma` | Uses SDMA copy engines for eligible input and output exchanges | ROCm, one node, and supported dense attention calls |
+| `--ulysses_a2a flydsl` | Uses AITER's FlyDSL attention all-to-all for eligible bf16 input and output exchanges | ROCm/AITER, one node, Ulysses degree 2 or 4 |
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM |
 | `--attention_a2a_output mori` | Also replaces the output exchange, sending the attention output already quantized for the output projection | `--attention_a2a`, Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
@@ -93,6 +94,30 @@ With `--ulysses_a2a sdma` the runner starts ROCr with `HSA_ENABLE_SDMA_HDP_FLUSH
 which drops a flush of the host data path that ROCr otherwise queues before every SDMA
 copy in the process; the transport's GPU-to-GPU copies do not need it. Set the variable
 to `1` to keep ROCr's default.
+
+## FlyDSL Ulysses transport
+
+On ROCm, `--ulysses_a2a flydsl` moves both Ulysses exchanges onto AITER's FlyDSL
+attention all-to-all, which writes straight into peer GPUs' receive buffers. The data
+stays bf16, so the output matches the default path bit for bit. It was measured on
+MI350P (PCIe only) with MiniMax-H3, where it helps most at Ulysses degree 2; measure
+your workload.
+
+```bash
+xdit --model MiniMax-H3 --prompt "A lighthouse on a rocky coast" \
+    --ulysses_degree 2 --attention_backend aiter_bf16 \
+    --ulysses_a2a flydsl --use_torch_compile
+```
+
+A call takes this path when Q, K and V share one shape with batch size 1, head dim 128,
+dtype bf16 and heads divisible by the Ulysses degree. Ring attention, joint tensors,
+grouped-query K/V, extra Ulysses inputs and head balancing stay on regular collectives
+with a warning. `--attention_a2a` and `--use_fp8_comms` are mutually exclusive with it.
+At startup every rank checks for ROCm on `gfx942` or `gfx950`, AITER's FlyDSL attention
+all-to-all, and Ulysses groups within one host; the run stops if any check fails.
+The transport keeps receive buffers for up to four exchange shapes; further shapes use
+regular collectives with a warning. The exchanges are issued from the host, so a compiled
+transformer runs them between its CUDA graph partitions.
 
 ## FP8 communication
 

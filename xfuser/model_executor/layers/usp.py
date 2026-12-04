@@ -52,6 +52,7 @@ from xfuser.core.distributed.attention_a2a import (
     use_fused_a2a_output,
     use_fused_a2a_packed,
 )
+from xfuser.core.distributed import flydsl_ulysses
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.ulysses_layout import from_send_layout
 from xfuser.model_executor.layers.quantized_attention_output import (
@@ -359,6 +360,7 @@ def _plain_ulysses_exchange() -> bool:
         and not _compile_capture_bypasses_attention()
         and get_runtime_state().fp8_comms is None
         and not usp_sdma.selected()
+        and not flydsl_ulysses.selected()
     )
 
 
@@ -1063,8 +1065,26 @@ def USP(
             return out
 
     qkv_amaxes = None
+    use_flydsl = False
+    if ulysses_world_size > 1 and fp8_comms is None and flydsl_ulysses.selected():
+        reason = flydsl_ulysses.unsupported_reason(
+            query,
+            key,
+            value,
+            world_size=ulysses_world_size,
+            ring_world_size=ring_world_size,
+            joint_strategy=joint_strategy,
+            extra_inputs=extra_inputs,
+            head_balanced=hb_applied,
+            kv_head_repeat=kv_head_repeat,
+        )
+        if reason is not None:
+            flydsl_ulysses.warn_fallback(reason)
+        use_flydsl = reason is None
     if ulysses_world_size > 1:
-        if fp8_comms is not None:
+        if use_flydsl:
+            query, key, value = flydsl_ulysses.exchange(query, key, value, PROCESS_GROUP.ULYSSES_PG)
+        elif fp8_comms is not None:
             if extra_inputs:
                 raise NotImplementedError(
                     f"fp8 comms does not support extra Ulysses inputs: {', '.join(name for name, _ in extra_inputs)}."
@@ -1190,7 +1210,14 @@ def USP(
                 joint_attn_kwargs=joint_attn_kwargs,
                 attention_kwargs=attention_kwargs,
             )
-        if fp8_comms is not None:
+        if use_flydsl:
+            reason = flydsl_ulysses.output_unsupported_reason(out, ulysses_world_size)
+            if reason is None:
+                out = flydsl_ulysses.output_exchange(out, PROCESS_GROUP.ULYSSES_PG)
+            else:
+                flydsl_ulysses.warn_fallback(reason)
+                out = _ft_c_output_all_to_all(out)
+        elif fp8_comms is not None:
             out = fp8_comms_output_all_to_all(out, fp8_comms.o_scale, qkv_amaxes)
         else:
             out = _ft_c_output_all_to_all(out)

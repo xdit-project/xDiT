@@ -527,8 +527,13 @@ class xFuserArgs:
             raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
 
     def _validate_ulysses_a2a(self) -> None:
-        if self.ulysses_a2a not in ("default", "sdma"):
-            raise ValueError(f"--ulysses_a2a must be default or sdma; got {self.ulysses_a2a!r}")
+        if self.ulysses_a2a not in ("default", "sdma", "flydsl"):
+            raise ValueError(f"--ulysses_a2a must be default, sdma or flydsl; got {self.ulysses_a2a!r}")
+        if self.ulysses_a2a == "flydsl":
+            if self.ulysses_degree not in (2, 4):
+                raise ValueError("--ulysses_a2a flydsl requires --ulysses_degree 2 or 4")
+            if self.use_fp8_comms:
+                raise ValueError("--ulysses_a2a flydsl and --use_fp8_comms are mutually exclusive")
         tuning = (
             self.ulysses_sdma_head_groups is not None
             or self.ulysses_sdma_group_streams
@@ -587,8 +592,8 @@ class xFuserArgs:
             config.resolve_for_backend(self.attention_backend)
         if self.use_fp8_comms:
             raise ValueError("--attention_a2a and --use_fp8_comms are mutually exclusive")
-        if self.ulysses_a2a == "sdma":
-            raise ValueError("--attention_a2a and --ulysses_a2a sdma are mutually exclusive")
+        if self.ulysses_a2a != "default":
+            raise ValueError(f"--attention_a2a and --ulysses_a2a {self.ulysses_a2a} are mutually exclusive")
         if self.ulysses_degree not in (2, 4, 8):
             raise ValueError("--attention_a2a requires --ulysses_degree 2, 4, or 8")
         effective_batch = (
@@ -992,10 +997,11 @@ class xFuserArgs:
         )
         runtime_group.add_argument(
             "--ulysses_a2a",
-            choices=["default", "sdma"],
+            choices=["default", "sdma", "flydsl"],
             default="default",
-            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL) "
-            "or sdma (the GPUs' SDMA copy engines; ROCm, one node).",
+            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL), "
+            "sdma (the GPUs' SDMA copy engines; ROCm, one node) or flydsl (AITER's FlyDSL attention "
+            "all-to-all in bf16; ROCm, one node, Ulysses degree 2 or 4).",
         )
         runtime_group.add_argument(
             "--ulysses_sdma_head_groups",
@@ -1423,10 +1429,11 @@ class xFuserArgs:
         )
         parser.add_argument(
             "--ulysses_a2a",
-            choices=["default", "sdma"],
+            choices=["default", "sdma", "flydsl"],
             default="default",
-            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL) "
-            "or sdma (the GPUs' SDMA copy engines; ROCm, one node).",
+            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL), "
+            "sdma (the GPUs' SDMA copy engines; ROCm, one node) or flydsl (AITER's FlyDSL attention "
+            "all-to-all in bf16; ROCm, one node, Ulysses degree 2 or 4).",
         )
         parser.add_argument(
             "--ulysses_sdma_head_groups",

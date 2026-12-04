@@ -14,7 +14,6 @@ _REQUESTS = 3
 
 
 def _gather_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch
         import torch.distributed as dist
@@ -64,9 +63,6 @@ def _gather_worker(rank, world_size, init_method, result_queue):
         result_queue.put(("returned", rank, new_group_calls, gathered))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def test_repeated_requests_create_the_dp_last_group_once(tmp_path, run_spawned):
@@ -96,10 +92,8 @@ def test_repeated_requests_create_the_dp_last_group_once(tmp_path, run_spawned):
 
 
 def _dtype_worker(rank, world_size, init_method, result_queue, *, pipeline_stages):
-    dist = None
     try:
         import torch
-        import torch.distributed as dist
 
         from xfuser.config.config import RuntimeConfig
         from xfuser.core.distributed import parallel_state, runtime_state
@@ -143,9 +137,6 @@ def _dtype_worker(rank, world_size, init_method, result_queue, *, pipeline_stage
         result_queue.put(("returned", rank, str(latents.dtype), latents.float().unique().tolist()))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 @pytest.mark.parametrize(

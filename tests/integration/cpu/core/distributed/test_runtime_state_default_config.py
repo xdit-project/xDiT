@@ -10,11 +10,8 @@ _WORLD_SIZE = 2
 
 
 def _worker(rank, world_size, init_method, result_queue, model_parallel):
-    dist = None
     try:
         from unittest.mock import patch
-
-        import torch.distributed as dist
 
         from xfuser.core.distributed import get_runtime_state, initialize_runtime_state, parallel_state
 
@@ -36,15 +33,6 @@ def _worker(rank, world_size, init_method, result_queue, model_parallel):
         result_queue.put(("returned", rank, degrees))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        try:
-            from xfuser.core.distributed import parallel_state
-
-            parallel_state.destroy_model_parallel()
-        except BaseException:
-            pass
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 @pytest.mark.parametrize(

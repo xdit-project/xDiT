@@ -18,10 +18,10 @@ of the compiler assertions against unpadded CPU attention.
 
 These tests do not use AITER. Without a GPU, AITER raises RuntimeError on
 import, and a module that catches only ImportError around its AITER import
-then fails. Thus each rank makes AITER unimportable.
+then fails. Thus the test body makes AITER unimportable while it runs. The CPU
+ranks see no accelerator, so the CPU path is the one under test on each host.
 """
 
-import os
 import shutil
 import sys
 import traceback
@@ -61,7 +61,7 @@ def _inputs(torch, real_len):
     return query, key, value
 
 
-def _wire_usp_to_gloo(torch, ulysses, ring):
+def _wire_usp_to_gloo(torch, ulysses, ring, patches):
     """Point usp at gloo Ulysses and ring groups and a CPU kernel that returns the log-sum-exp ring attention merges on.
 
     xDiT makes the Ulysses and ring groups for usp only on CUDA or NPU machines.
@@ -98,15 +98,15 @@ def _wire_usp_to_gloo(torch, ulysses, ring):
         attention_backend=AttentionBackendType.SDPA_FLASH,
         runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
     )
-    usp.get_sequence_parallel_world_size = lambda: ulysses * ring
-    usp.get_ulysses_parallel_world_size = lambda: ulysses
-    usp.get_ring_parallel_world_size = lambda: ring
-    usp.get_ulysses_parallel_rank = lambda: ulysses_rank
-    usp.get_ring_parallel_rank = lambda: ring_rank
-    usp.get_ulysses_parallel_group = lambda: ulysses_group
-    usp.get_ring_parallel_group = lambda: ring_group
-    usp.get_runtime_state = lambda: runtime_state
-    usp._get_attention_function = lambda backend=None: attention_function
+    patches.setattr(usp, "get_sequence_parallel_world_size", lambda: ulysses * ring)
+    patches.setattr(usp, "get_ulysses_parallel_world_size", lambda: ulysses)
+    patches.setattr(usp, "get_ring_parallel_world_size", lambda: ring)
+    patches.setattr(usp, "get_ulysses_parallel_rank", lambda: ulysses_rank)
+    patches.setattr(usp, "get_ring_parallel_rank", lambda: ring_rank)
+    patches.setattr(usp, "get_ulysses_parallel_group", lambda: ulysses_group)
+    patches.setattr(usp, "get_ring_parallel_group", lambda: ring_group)
+    patches.setattr(usp, "get_runtime_state", lambda: runtime_state)
+    patches.setattr(usp, "_get_attention_function", lambda backend=None: attention_function)
     return usp
 
 
@@ -217,18 +217,24 @@ def _packed_keys_error(torch, usp, rank, world_size):
 
 
 def _worker(rank, world_size, init_method, result_queue, ulysses, ring, compile_backends, cases, scenario="plain"):
-    # See the module docstring. A spawned rank has its own sys.modules, so this does not change the pytest process.
-    sys.modules["aiter"] = None
-    # The CPU path is the one under test, whatever accelerators the machine has.
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
-    os.environ["HIP_VISIBLE_DEVICES"] = ""
-    dist = None
+    # A pool rank runs later test bodies, so the patches of this body go away after it.
+    with pytest.MonkeyPatch.context() as patches:
+        # See the module docstring.
+        patches.setitem(sys.modules, "aiter", None)
+        _worker_body(
+            rank, world_size, init_method, result_queue, ulysses, ring, compile_backends, cases, scenario, patches
+        )
+
+
+def _worker_body(
+    rank, world_size, init_method, result_queue, ulysses, ring, compile_backends, cases, scenario, patches
+):
     try:
         import torch
         import torch.distributed as dist
 
         dist.init_process_group("gloo", init_method=init_method, rank=rank, world_size=world_size)
-        usp = _wire_usp_to_gloo(torch, ulysses, ring)
+        usp = _wire_usp_to_gloo(torch, ulysses, ring, patches)
         if scenario == "plain":
 
             def run_cases(attention):
@@ -251,9 +257,6 @@ def _worker(rank, world_size, init_method, result_queue, ulysses, ring, compile_
         result_queue.put(("returned", rank, report))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _compile_backends():

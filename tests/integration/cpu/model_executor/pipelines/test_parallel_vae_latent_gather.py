@@ -17,7 +17,6 @@ _REQUESTS = 3
 
 
 def _gather_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch
         import torch.distributed as dist
@@ -75,9 +74,6 @@ def _gather_worker(rank, world_size, init_method, result_queue):
         result_queue.put(("returned", rank, calls, gathered))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _requests(*ranks):

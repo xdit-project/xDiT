@@ -13,6 +13,14 @@ import pytest
 pytestmark = pytest.mark.slow
 
 
+@pytest.fixture
+def run_spawned():
+    """These tests check process exits and partial IPC writes, so they need fresh ranks."""
+    from tests.integration.cpu._processes import run_spawned
+
+    return run_spawned
+
+
 def _large_result(rank, world_size, init_method, result_queue, payload):
     result_queue.put(("returned", rank, payload))
     Path(init_method, f"finished-{rank}").touch()

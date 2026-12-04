@@ -15,10 +15,8 @@ _SEQUENCE_LENGTHS = (512, 256, 512)
 
 
 def _handshake_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch
-        import torch.distributed as dist
 
         import xfuser.envs as envs
         from xfuser.config.config import InputConfig, RuntimeConfig
@@ -72,9 +70,6 @@ def _handshake_worker(rank, world_size, init_method, result_queue):
         result_queue.put(("returned", rank, received))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def test_requests_with_different_text_lengths_renegotiate_pipeline_shapes(tmp_path, run_spawned):

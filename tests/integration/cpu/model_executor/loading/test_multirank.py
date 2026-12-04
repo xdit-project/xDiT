@@ -1,6 +1,5 @@
 """Spawned two-rank regressions: a load that fails must fail on every rank, not hang."""
 
-import sys
 import traceback
 from types import SimpleNamespace
 
@@ -10,7 +9,6 @@ pytestmark = pytest.mark.gloo
 
 
 def _layout_mismatch_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch.distributed as dist
 
@@ -50,13 +48,9 @@ def _layout_mismatch_worker(rank, world_size, init_method, result_queue):
             result_queue.put(("returned", rank, "layout mismatch was accepted"))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _source_error_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch.distributed as dist
 
@@ -97,13 +91,9 @@ def _source_error_worker(rank, world_size, init_method, result_queue):
             result_queue.put(("returned", rank, "source error was accepted"))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _build_error_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch.distributed as dist
 
@@ -139,13 +129,9 @@ def _build_error_worker(rank, world_size, init_method, result_queue):
             result_queue.put(("returned", rank, "build mismatch was accepted"))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _quantize_error_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch.distributed as dist
 
@@ -173,13 +159,9 @@ def _quantize_error_worker(rank, world_size, init_method, result_queue):
             result_queue.put(("returned", rank, "quantization failure was accepted"))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _te_source_error_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch
         import torch.distributed as dist
@@ -218,13 +200,9 @@ def _te_source_error_worker(rank, world_size, init_method, result_queue):
             result_queue.put(("returned", rank, "source error was accepted"))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _run_replicated_te_validation_worker(rank, world_size, init_method, result_queue, *, scenario):
-    dist = None
     try:
         import torch
         import torch.distributed as dist
@@ -339,9 +317,6 @@ def _run_replicated_te_validation_worker(rank, world_size, init_method, result_q
                 result_queue.put(("returned", rank, "persistence mismatch was accepted"))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _replicated_te_reconcile_worker(rank, world_size, init_method, result_queue):
@@ -382,161 +357,6 @@ def _replicated_te_peer_tied_worker(rank, world_size, init_method, result_queue)
         result_queue,
         scenario="peer_tied",
     )
-
-
-def _mxfp4_fsdp2_worker(rank, world_size, init_method, result_queue):
-    dist = None
-    try:
-        import torch
-        import torch.distributed as dist
-
-        torch.cuda.set_device(rank)
-        dist.init_process_group(
-            backend="nccl",
-            init_method=init_method,
-            rank=rank,
-            world_size=world_size,
-        )
-        from torch.distributed._composable.fsdp import fully_shard
-        from torch.distributed.device_mesh import DeviceMesh
-        from xfuser.model_executor.layers import mxfp4_linear
-
-        quant_type = SimpleNamespace(per_1x32=object())
-
-        def get_hip_quant(_):
-            def quantize(weight, shuffle=True):
-                return (
-                    torch.zeros((weight.shape[0], weight.shape[1] // 2), dtype=torch.uint8),
-                    torch.ones((weight.shape[0], 1), dtype=torch.float32),
-                )
-
-            return quantize
-
-        # The worker is its own process, so the fake AITER modules do not need a restore.
-        sys.modules["aiter"] = SimpleNamespace(QuantType=quant_type, get_hip_quant=get_hip_quant)
-        sys.modules["aiter.ops.shuffle"] = SimpleNamespace(shuffle_weight=lambda weight, layout: weight)
-
-        full_precision_state = {
-            name: tensor.detach().cpu().clone()
-            for name, tensor in mxfp4_linear.xFuserMXFP4Linear(8, 4, bias=False).state_dict().items()
-        }
-        layer = mxfp4_linear.xFuserMXFP4Linear(8, 4, bias=False)
-        layer._quantize_weights()
-        packed_state = {name: tensor.detach().cpu().clone() for name, tensor in layer.state_dict().items()}
-        full_numel = layer.weight_shuffle.numel()
-        layer.to(f"cuda:{rank}")
-        mesh = DeviceMesh.from_group(dist.group.WORLD, "cuda")
-        fully_shard(layer, mesh=mesh)
-
-        packed = layer.weight_shuffle
-        local = packed.to_local()
-        try:
-            layer.load_state_dict(packed_state)
-        except RuntimeError as error:
-            load_error = str(error)
-        else:
-            load_error = None
-        try:
-            layer.load_state_dict(full_precision_state)
-        except RuntimeError as error:
-            full_precision_load_error = str(error)
-        else:
-            full_precision_load_error = None
-        result_queue.put(
-            (
-                "sharded",
-                rank,
-                type(packed).__name__,
-                local.numel(),
-                full_numel,
-                load_error,
-                full_precision_load_error,
-            )
-        )
-    except BaseException:
-        result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
-
-
-def _pinned_fp32_component(torch):
-    """A two-block stand-in for a diffusers transformer that pins a norm to fp32."""
-
-    class Block(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.proj = torch.nn.Linear(32, 32, bias=False)
-            self.norm2 = torch.nn.LayerNorm(32)
-
-        def forward(self, hidden):
-            return self.norm2(self.proj(hidden).float()).to(hidden.dtype)
-
-    class Component(torch.nn.Module):
-        _keep_in_fp32_modules = ["norm2"]
-
-        def __init__(self):
-            super().__init__()
-            self.blocks = torch.nn.ModuleList([Block(), Block()])
-
-        def forward(self, hidden):
-            for block in self.blocks:
-                hidden = block(hidden)
-            return hidden
-
-    return Component()
-
-
-def _pinned_fp32_sharding_worker(rank, world_size, init_method, result_queue):
-    dist = None
-    try:
-        import torch
-        import torch.distributed as dist
-
-        torch.cuda.set_device(rank)
-        dist.init_process_group(
-            backend="nccl",
-            init_method=init_method,
-            rank=rank,
-            world_size=world_size,
-        )
-        from xfuser.core.distributed.sharding import shard_component
-
-        facts = {}
-        for label, kwargs in (
-            ("fsdp2", {"memory_efficient_init": True}),
-            ("fsdp1", {}),
-        ):
-            component = _pinned_fp32_component(torch)
-            sharded = shard_component(
-                component,
-                ["blocks"],
-                dist.group.WORLD,
-                rank,
-                torch.bfloat16,
-                sync_module_states=False,
-                **kwargs,
-            )
-            hidden = torch.randn(2, 32, device=f"cuda:{rank}", dtype=torch.bfloat16)
-            output = sharded(hidden)
-            # FSDP1 prefixes wrapped names, so match on the leaf rather than the full path.
-            named = dict(sharded.named_parameters())
-            pinned = next(v for k, v in named.items() if k.endswith("norm2.weight"))
-            projected = next(v for k, v in named.items() if k.endswith("proj.weight"))
-            facts[label] = {
-                "forward_dtype": str(output.dtype),
-                "pinned_dtype": str(pinned.dtype),
-                "pinned_class": type(pinned).__name__,
-                "pinned_numel": pinned.numel(),
-                "proj_dtype": str(projected.dtype),
-                "proj_class": type(projected).__name__,
-            }
-        result_queue.put(("sharded", rank, facts))
-    except BaseException:
-        result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 def _require_gloo():
@@ -627,77 +447,3 @@ def test_two_rank_replicated_te_matches_source_aliases_without_hanging(
     assert all(result[2] is expected_tied for result in results)
     assert all(result[3] == [1.0, 2.0, 3.0] for result in results)
     assert all(result[4] == expected_right for result in results)
-
-
-@pytest.mark.accelerator
-@pytest.mark.multi_gpu
-def test_sharding_keeps_the_models_fp32_modules_out_of_the_shards(tmp_path, run_spawned):
-    """A unit is one flat allocation, so FSDP rejects a mixture of dtypes inside it. The pinned norm
-    therefore has to stay a plain replicated fp32 parameter while the block's weights shard, or
-    xFuser has to demote it and load a lower-precision model than an ordinary load."""
-
-    torch = pytest.importorskip("torch", reason="PyTorch is required for FSDP test")
-    if torch.cuda.device_count() < 2:
-        pytest.skip("sharding assertions require two CUDA devices")
-    if not torch.distributed.is_available() or not torch.distributed.is_nccl_available():
-        pytest.skip("torch.distributed NCCL backend is unavailable")
-
-    results = run_spawned(
-        _pinned_fp32_sharding_worker,
-        f"file://{tmp_path / 'nccl-init'}",
-        world_size=2,
-    )
-
-    assert all(result[0] == "sharded" for result in results), results
-
-    for _, rank, facts in results:
-        for label, fact in facts.items():
-            assert fact["forward_dtype"] == "torch.bfloat16", (label, rank, fact)
-            assert fact["pinned_dtype"] == "torch.float32", (label, rank, fact)
-            assert fact["pinned_class"] == "Parameter", (label, rank, fact)
-            # Replicated, so every rank holds all 32 elements rather than a shard of them.
-            assert fact["pinned_numel"] == 32, (label, rank, fact)
-            assert fact["proj_dtype"] == "torch.bfloat16", (label, rank, fact)
-        assert facts["fsdp2"]["proj_class"] == "DTensor", facts
-
-
-@pytest.mark.accelerator
-@pytest.mark.multi_gpu
-def test_mxfp4_packed_weight_is_sharded_by_fsdp2(tmp_path, run_spawned):
-    import inspect
-
-    torch = pytest.importorskip("torch", reason="PyTorch is required for FSDP2 test")
-    if torch.cuda.device_count() < 2:
-        pytest.skip("FSDP2 shard-size assertion requires two CUDA devices")
-    if not torch.distributed.is_available() or not torch.distributed.is_nccl_available():
-        pytest.skip("torch.distributed NCCL backend is unavailable")
-    try:
-        from torch.distributed._composable.fsdp import fully_shard
-        from torch.distributed.device_mesh import DeviceMesh
-    except ImportError:
-        pytest.skip("this PyTorch build does not provide composable FSDP2")
-    if "mesh" not in inspect.signature(fully_shard).parameters or not hasattr(DeviceMesh, "from_group"):
-        pytest.skip("this PyTorch build lacks the FSDP2 device-mesh API used by xDiT")
-    from xfuser.model_executor.models.runner_models.loading.format_backends import (
-        _probe_fsdp_non_float_parameters,
-    )
-
-    non_float_ok, non_float_reason = _probe_fsdp_non_float_parameters()
-    if not non_float_ok:
-        # The same probe gates the load contract, so a run on this PyTorch is
-        # rejected in preflight rather than reaching the sharding path below.
-        pytest.skip(non_float_reason)
-
-    results = run_spawned(
-        _mxfp4_fsdp2_worker,
-        f"file://{tmp_path / 'nccl-init'}",
-        world_size=2,
-    )
-
-    assert all(result[0] == "sharded" for result in results), results
-    assert all(result[2] == "DTensor" for result in results)
-    assert all(result[3] < result[4] for result in results)
-    assert all("packed state cannot be loaded after FSDP" in result[5] for result in results)
-    assert all(
-        "full-precision state cannot replace an FSDP-managed packed parameter" in result[6] for result in results
-    )

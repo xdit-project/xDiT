@@ -52,10 +52,7 @@ def _to_plain(value):
 
 
 def _broadcast_worker(rank, world_size, init_method, result_queue, *, parallel_mode):
-    dist = None
     try:
-        import torch.distributed as dist
-
         from xfuser.core.distributed import parallel_state
 
         with patch.object(parallel_state, "set_device"):
@@ -81,9 +78,6 @@ def _broadcast_worker(rank, world_size, init_method, result_queue, *, parallel_m
         result_queue.put(("returned", rank, group.ranks, received))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 @pytest.mark.parametrize("parallel_mode", sorted(_PARALLEL_MODES))

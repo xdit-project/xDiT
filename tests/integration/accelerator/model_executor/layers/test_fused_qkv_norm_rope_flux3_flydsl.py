@@ -23,7 +23,7 @@ HEAD_DIM = 128
 
 def test_flydsl_loads():
     # Installed but not loadable (AITER without its FlyDSL kernels, say) must fail here, not skip.
-    from xfuser.model_executor.layers.aiter_imports import aiter_import_error
+    from xfuser.core.utils.aiter_imports import aiter_import_error
     from xfuser.model_executor.layers.flydsl_utils import _TENSOR_SHIM
 
     assert fused.has_flydsl(), f"FlyDSL is installed but does not load: {aiter_import_error(_TENSOR_SHIM)!r}"

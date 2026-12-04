@@ -9,7 +9,7 @@ import torch
 from torch import nn
 
 from xfuser.config.attention_a2a_codecs import MXFP6
-from xfuser.model_executor.layers.aiter_imports import aiter_import_error, load_aiter
+from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 
 _A6W4 = "aiter.ops.gemm_op_a6w4"
 _A6W6 = "aiter.ops.gemm_op_a6w6"
@@ -30,8 +30,8 @@ def _api(name: str):
 
 
 def _import_error_detail(name: str) -> str:
-    error = aiter_import_error(_API_MODULES[name])
-    return f": {type(error).__name__}: {error}" if error is not None else ""
+    reason = import_failure_reason(_API_MODULES[name])
+    return f" -- {reason}" if reason is not None else ""
 
 
 _SUPPORTED_DTYPES = frozenset({torch.bfloat16})

@@ -693,13 +693,15 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
             )
 
         # Diffusion decode (replaces convolutional VAE decode)
-        video_np = self.decode_pipe(
+        video = self.decode_pipe(
             video_latents,
             generator=generator,
-            output_type="np",
+            output_type="pt",
             denormalize=False,
             return_dict=False,
-        )[0]  # (B, T, H, W, C) float32 in [0, 1]
+        )[0]  # (B, T, C, H, W) in [0, 1]
+        # diffusers' "np" output permutes and widens to float32 on the CPU, which took 2 s for 121 frames at 1024x1536.
+        video_np = video.permute(0, 1, 3, 4, 2).float().contiguous().cpu().numpy()  # (B, T, H, W, C) float32
 
         # Audio: pipeline returned raw audio latents when output_type="latent".
         # Decode via audio_vae -> mel -> vocoder -> waveform.

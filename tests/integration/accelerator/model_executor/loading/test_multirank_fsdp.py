@@ -112,6 +112,10 @@ def _check_mxfp4_fsdp2(rank, world_size, init_method):
 
     from xfuser.model_executor.layers import mxfp4_linear
 
+    full_precision_state = {
+        name: tensor.detach().cpu().clone()
+        for name, tensor in mxfp4_linear.xFuserMXFP4Linear(8, 4, bias=False).state_dict().items()
+    }
     layer = mxfp4_linear.xFuserMXFP4Linear(8, 4, bias=False)
     layer._quantize_weights()
     packed_state = {name: tensor.detach().cpu().clone() for name, tensor in layer.state_dict().items()}
@@ -124,6 +128,8 @@ def _check_mxfp4_fsdp2(rank, world_size, init_method):
     assert packed.to_local().numel() < full_numel
     with pytest.raises(RuntimeError, match="packed state cannot be loaded after FSDP"):
         layer.load_state_dict(packed_state)
+    with pytest.raises(RuntimeError, match="full-precision state cannot replace an FSDP-managed packed parameter"):
+        layer.load_state_dict(full_precision_state)
 
 
 def test_mxfp4_packed_weight_is_sharded_by_fsdp2(tmp_path):

@@ -60,10 +60,12 @@ def test_hardware_and_package_probes_are_injectable(modules):
         torchao_accelerator_probe=lambda: calls.append("accelerator") or True,
         torchao_probe=lambda: calls.append("torchao") or True,
         torchao_diffusers_probe=lambda: calls.append("diffusers") or False,
-        torchao_text_encoder_probe=lambda: calls.append("text_encoder")
-        or (
-            False,
-            "Transformers TorchAO unavailable",
+        torchao_text_encoder_probe=lambda: (
+            calls.append("text_encoder")
+            or (
+                False,
+                "Transformers TorchAO unavailable",
+            )
         ),
         torchao_fsdp_probe=lambda: calls.append("fsdp") or True,
     )
@@ -516,6 +518,41 @@ def test_torchao_without_native_diffusers_api_is_explicit_fallback(modules):
     assert "Diffusers TorchAoConfig API" in prepared.descriptor.fallback_reason
     assert "torchao" in prepared.descriptor.log_message()
     assert "post_load" in prepared.descriptor.log_message()
+
+
+@pytest.mark.parametrize(
+    ("row_scales", "granularity", "storage"),
+    [(False, "tensor", "tensorwise_dynamic"), (True, "row", "rowwise_dynamic")],
+)
+def test_torchao_row_scales_reach_both_conversion_paths(modules, monkeypatch, row_scales, granularity, storage):
+    c, b = modules.contracts, modules.backends
+    adapter = b.select_fp8_backend(
+        _contract(modules, c.QuantizationBackend.TORCHAO),
+        capabilities=b.Fp8BackendCapabilities(torchao_fp8=True),
+        row_scales=row_scales,
+    )
+    converted = []
+    fakes = {
+        "diffusers": SimpleNamespace(TorchAoConfig=lambda quant_type, modules_to_not_convert: quant_type),
+        "torchao.quantization.granularity": SimpleNamespace(PerRow=lambda: "row", PerTensor=lambda: "tensor"),
+        "torchao.quantization.quant_api": SimpleNamespace(
+            Float8DynamicActivationFloat8WeightConfig=lambda granularity, **_: granularity
+        ),
+        "xfuser.core.utils.runner_utils": SimpleNamespace(
+            FP8_ACTIVATION_SCALE_FLOOR=1e-12,
+            _get_fp8_kernel_preference=lambda: None,
+            quantize_linear_layers_to_fp8=lambda module, **kwargs: converted.append(kwargs["row_scales"]),
+        ),
+        "xfuser.model_executor.quant.torchao_quantizer": SimpleNamespace(register_torchao_fp32_policy=lambda: None),
+    }
+    for name, fake in fakes.items():
+        monkeypatch.setitem(sys.modules, name, fake)
+
+    adapter.convert_module(object(), device="cpu")
+
+    assert adapter.storage_semantics == storage
+    assert adapter._stream_config_factory([]) == granularity
+    assert converted == [row_scales]
 
 
 def test_untargeted_transformer_does_not_claim_streaming(modules):

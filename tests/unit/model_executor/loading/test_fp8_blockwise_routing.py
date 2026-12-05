@@ -694,6 +694,22 @@ def test_fsdp_sharded_fp8_only_torchao_target_needs_patches():
 
 
 @pytest.mark.parametrize(
+    ("prefers", "fully_shard_degree", "expected"),
+    [(True, 1, True), (True, 2, False), (False, 1, False)],
+)
+def test_fp8_row_scales_where_preferred_and_not_under_fsdp2(monkeypatch, prefers, fully_shard_degree, expected):
+    from xfuser.core.utils import runner_utils
+
+    monkeypatch.setattr(runner_utils, "prefers_fp8_row_scales", lambda: prefers)
+    model = _fsdp_patch_model(
+        strategy={"transformer_2": {"wrap_attrs": ["blocks"]}},
+        fully_shard_degree=fully_shard_degree,
+    )
+
+    assert backends(model)._fp8_row_scales() is expected
+
+
+@pytest.mark.parametrize(
     ("target", "expected"),
     [
         ("transformer", True),
@@ -812,7 +828,7 @@ def test_backend_preflight_uses_component_target_requirement(monkeypatch):
         lambda: Fp8BackendCapabilities(),
     )
 
-    def select_backend(contract, *, capabilities):
+    def select_backend(contract, *, capabilities, row_scales):
         return adapter
 
     monkeypatch.setattr(

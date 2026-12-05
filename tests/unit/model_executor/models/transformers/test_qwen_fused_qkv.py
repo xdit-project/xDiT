@@ -11,6 +11,19 @@ from xfuser.model_executor.models.runner_models.qwen import xFuserQwenImageEditM
 from xfuser.model_executor.models.transformers import transformer_qwen as qwen
 
 
+def _npu_host() -> bool:
+    """These upstream CUDA/ROCm/CPU unit tests cannot run on an NPU host: with
+    torch_npu installed, diffusers routes RMSNorm to ``torch_npu.npu_rms_norm``,
+    which has no CPU backend, so the CPU-tensor attention path fails. On
+    CUDA/ROCm hosts this guard is inert."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 def _model():
     torch.manual_seed(0)
     return qwen.xFuserQwenImageTransformerWrapper(
@@ -49,6 +62,10 @@ def _layers(model):
     return [block.attn for block in model.transformer_blocks]
 
 
+@pytest.mark.skipif(
+    _npu_host(),
+    reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend",
+)
 def test_fusing_keeps_what_attention_computes(attention):
     model = _model()
     expected = [attention(layer) for layer in _layers(model)]
@@ -76,6 +93,10 @@ def test_fusing_costs_no_memory():
     assert _weight_bytes(model) == before
 
 
+@pytest.mark.skipif(
+    _npu_host(),
+    reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend",
+)
 def test_a_layer_with_a_projection_that_is_not_a_plain_linear_stays_separate(attention):
     class QuantizedLinear(torch.nn.Linear):
         pass

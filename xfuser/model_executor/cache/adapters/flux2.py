@@ -40,6 +40,7 @@ from diffusers.models.transformers.transformer_flux2 import Flux2Modulation
 from torch import nn
 
 from xfuser.model_executor.cache import utils
+from xfuser.envs import _npu_is_effective
 
 # diffusers 0.37 added Flux2Modulation.split and moved the split into the blocks. Before
 # that (0.36) the modulation layers returned split parameter sets, and blocks took them
@@ -345,7 +346,7 @@ def apply_fbcache(
     # can proceed safely. It must be called BEFORE each transformer forward.
     # Registering it as a pre-hook ensures it fires eagerly (pre-hooks run
     # by nn.Module._call_impl BEFORE entering the compiled forward_call).
-    if hasattr(torch.compiler, "cudagraph_mark_step_begin"):
+    if not _npu_is_effective() and hasattr(torch.compiler, "cudagraph_mark_step_begin"):
 
         def _mark_cudagraph_step_begin(module, args, kwargs):
             torch.compiler.cudagraph_mark_step_begin()

@@ -36,9 +36,14 @@ def is_last_process() -> bool:
     Checks based on env rank and world size if this is last process in
     Has to be the last process, as legacy xDiT models only produce the
     output on the last GPU.
+
+    A single process (no RANK/WORLD_SIZE set, e.g. a plain unit test or a
+    non-launched run) is its own last process. runner.main() sets these to
+    "0"/"1" up front; defaulting here keeps callers such as log() safe even
+    when that module was never imported.
     """
-    rank = int(os.environ.get("RANK"))
-    world_size = int(os.environ.get("WORLD_SIZE"))
+    rank = int(os.environ.get("RANK", "0"))
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
     return rank == world_size - 1
 
 

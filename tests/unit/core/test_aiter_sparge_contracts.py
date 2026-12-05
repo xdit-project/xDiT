@@ -9,6 +9,19 @@ from xfuser.config.config import RuntimeConfig
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall, Sparsity
 
+
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm test cannot run on an NPU host (the adapted NPU
+    path either short-circuits the probe or the feature is NEGATIVE/disabled on
+    NPU). On CUDA/ROCm hosts this guard is inert and the test runs as before."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 _MHA_V4_SPARGE_BACKENDS = (
     "AITER_BF16_SPARGE",
     "AITER_BF16FP8_SPARGE",
@@ -75,6 +88,7 @@ def _architecture_gate(spec):
     return gates[0]
 
 
+@pytest.mark.skipif(_npu_host(), reason="sparge kernels are ROCm/CUDA-only")
 def test_mxfp8_sparge_refuses_gfx942_while_fp8_sparge_accepts_it():
     """Block-scaled Q/K has no gfx942 kernel, so that arch must fail the
     requirement the registered backend actually consults."""

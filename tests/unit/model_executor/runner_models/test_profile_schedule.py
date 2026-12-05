@@ -10,6 +10,18 @@ from torch.profiler import record_function
 from xfuser.model_executor.models.runner_models.base_model import DiffusionOutput, xFuserModel
 
 
+def _npu_host() -> bool:
+    """torch_npu replaces torch.profiler with its own profiler whose profile object
+    has no events() API; the CPU/GPU trace assertion cannot run on an NPU host.
+    Inert on CPU/CUDA/ROCm hosts."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 class _Runner(xFuserModel):
     def _load_model(self):
         raise NotImplementedError
@@ -54,6 +66,9 @@ def _runner(monkeypatch, *, wait, warmup, active):
         pytest.param(0, 1, 1, ["pipe_call_2"], id="no-wait"),
         pytest.param(0, 1, 2, ["pipe_call_2", "pipe_call_3"], id="no-wait-two-active"),
     ],
+)
+@pytest.mark.skipif(
+    _npu_host(), reason="torch_npu profiler has no events() API; CPU/GPU trace assertion is NPU-inapplicable"
 )
 def test_profile_traces_only_the_active_calls(monkeypatch, wait, warmup, active, expected):
     model = _runner(monkeypatch, wait=wait, warmup=warmup, active=active)

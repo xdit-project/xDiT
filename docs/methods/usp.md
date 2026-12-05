@@ -74,10 +74,60 @@ xdit --model Wan2.1-T2V-1.3B --attention_backend CUDNN \
 For eight ranks, combine Ulysses degree 2 with the same 2 × 2 grid:
 
 ```bash
-xdit --model Wan2.2-TI2V --attention_backend CUDNN \
+xdit --model Wan2.2-TI2V --task t2v --attention_backend CUDNN \
     --ulysses_degree 2 --attn2d_row_degree 2 --attn2d_col_degree 2 \
     --prompt "A red fox walks through a snowy forest"
 ```
+
+### Compare generated videos and request latency
+
+Install FFmpeg and FFprobe. Use a complete Hugging Face checkpoint cache with
+`refs/main` pointing to the revision under test. Set `HF_HUB_CACHE` to that cache.
+Keep the model revision, backend, prompt, seed, precision, resolution, frame
+count, guidance, and scheduler settings equal between configurations.
+
+The E2E helper runs the ordinary model runner, checks every encoded video's
+dimensions and frame count, and decodes the complete MP4. It saves pre-encoding
+RGB frames from the first timed request. The following command uses a one-step
+warmup and three full 50-step requests for Wan2.1 T2V 1.3B:
+
+```bash
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 TOKENIZERS_PARALLELISM=false
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+PYTHONPATH=. python -m torch.distributed.run --standalone --nproc-per-node=4 \
+    tests/e2e/run_attention2d_requests.py --model wan21 \
+    --checkpoint-revision 0fad780a534b6463e45facd96134c9f345acfa5b \
+    --ulysses 1 --rows 2 --columns 2 --backend CUDNN \
+    --warmup-steps 1 --steps 50 --repeat 3 --save-latents \
+    --output results/wan21-2d
+```
+
+Use `--ulysses 4 --rows 1 --columns 1` and another output directory for the
+four-rank USP reference. For eight ranks, compare U4/R2 for Wan2.1 or U8/R1 for
+Wan2.2 against `--ulysses 2 --ring 1 --rows 2 --columns 2`. Also compare U2/R4
+to hold the Ulysses degree constant. Wan2.2 uses `--model wan22` and checkpoint
+revision `b8fff7315c768468a5333511427288870b2e9635`. The helper selects its
+text-to-video task. Each model uses xDiT's resolution and frame-count presets.
+
+Request latency includes generation and the normal MP4 writer after engine
+initialization. Media checks, raw-frame exports, and optional VAE-input exports
+occur after timing. CUDA-event observers measure transformer and VAE decode
+intervals on every configuration. Their intervals include observer overhead.
+Run configurations sequentially on the same devices without competing work.
+
+Compare the first timed outputs on CPU:
+
+```bash
+CUDA_VISIBLE_DEVICES="" python tests/e2e/compare_attention2d_outputs.py \
+    results/wan21-usp/run1 results/wan21-2d/run1 results/wan21-comparison
+```
+
+This writes raw-frame MAE, PSNR, cosine similarity, optional VAE-input latent
+differences, and a contact sheet. Inspect motion and continuity in the videos
+as well. Small tensor correctness tests and full-video quality comparisons
+measure different properties. Floating-point reduction order can change the
+generated frames without a bitwise match.
 
 The algorithm follows the query and key/value decomposition in
 [Attention2D](https://arxiv.org/abs/2503.15758). NVIDIA describes the

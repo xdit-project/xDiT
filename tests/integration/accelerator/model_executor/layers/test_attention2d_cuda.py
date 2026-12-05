@@ -10,6 +10,7 @@ def _worker(rank, world_size, init_method, ulysses, backend):
     import torch.nn.functional as F
 
     from xfuser.config.args import xFuserArgs
+    from xfuser.core.attention.spec import AttentionBackendType
     from xfuser.core.distributed import (
         get_runtime_state,
         init_distributed_environment,
@@ -24,7 +25,8 @@ def _worker(rank, world_size, init_method, ulysses, backend):
     args = xFuserArgs(attention_backend=backend, ulysses_degree=ulysses, attn2d_row_degree=2, attn2d_col_degree=2)
     engine_config, _ = args.create_config()
     initialize_runtime_state(engine_config=engine_config)
-    get_runtime_state().set_attention_backend(backend)
+    selected_backend = AttentionBackendType[backend]
+    get_runtime_state().set_attention_backend(selected_backend)
     device = torch.device("cuda", rank)
     generator = torch.Generator(device=device).manual_seed(451)
     heads, length, chunk = 3 * ulysses, 17 * world_size, 17
@@ -45,7 +47,7 @@ def _worker(rank, world_size, init_method, ulysses, backend):
                     reference_query, reference_key, reference_value = [
                         torch.cat(pair if strategy == "front" else pair[::-1], dim=2) for pair in pairs
                     ]
-                actual = USP(*local, backend=backend, attention_kwargs={"valid_kv_len": valid_len}, **call)
+                actual = USP(*local, backend=selected_backend, attention_kwargs={"valid_kv_len": valid_len}, **call)
                 expected = F.scaled_dot_product_attention(
                     reference_query.float(), reference_key.float(), reference_value.float()
                 )

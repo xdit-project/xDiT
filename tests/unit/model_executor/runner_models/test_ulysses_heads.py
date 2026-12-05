@@ -19,13 +19,19 @@ def _build(name, degree):
     tasks = model_class.settings.valid_tasks
     checkpoint_task = name.rsplit("_", 1)[-1]
     task = checkpoint_task if checkpoint_task in tasks else (tasks[0] if tasks else None)
+    backend = "FLEX_BLOCK_ATTN" if model_class.capabilities.supports_sparse_attention_backends else "SDPA"
+    # A head-count test must use a backend the adapter accepts. For example,
+    # MAGI-2 needs the log-sum-exp returned by its declared flash backend.
+    allowed = model_class.supported_attn_backends
+    if allowed == frozenset():
+        backend = None
+    elif allowed and backend not in {entry.name for entry in allowed}:
+        backend = model_class.settings.default_attention_backend
     return model_class(
         xFuserArgs(
             model=name,
             ulysses_degree=degree,
-            attention_backend="FLEX_BLOCK_ATTN"
-            if model_class.capabilities.supports_sparse_attention_backends
-            else "SDPA",
+            attention_backend=backend,
             task=task,
         )
     )

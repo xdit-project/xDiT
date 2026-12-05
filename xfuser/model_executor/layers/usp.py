@@ -16,6 +16,9 @@ from xfuser.core.distributed import (
     get_ulysses_parallel_rank,
     get_ulysses_parallel_group,
     get_ring_parallel_group,
+    get_attention2d_row_group,
+    get_attention2d_col_group,
+    is_attention2d_enabled,
     get_runtime_state,
     runtime_state_is_initialized,
 )
@@ -356,6 +359,7 @@ def _plain_ulysses_exchange() -> bool:
     return (
         get_ulysses_parallel_world_size() > 1
         and get_ring_parallel_world_size() == 1
+        and not is_attention2d_enabled()
         and not _compile_capture_bypasses_attention()
         and get_runtime_state().fp8_comms is None
         and not usp_sdma.selected()
@@ -891,6 +895,65 @@ def usp_attention_a2a_projected(
     return project_attention_output(projection, QuantizedAttentionOutput(payload, scale, codec), logical_shape)
 
 
+def _attention2d_usp(
+    query,
+    key,
+    value,
+    *,
+    dropout_p,
+    is_causal,
+    joint_query,
+    joint_key,
+    joint_value,
+    joint_strategy,
+    attn_layer,
+    backend,
+    attention_kwargs,
+    kv_head_repeat,
+    attention_a2a_enabled,
+    attention_a2a_pending,
+):
+    from xfuser.model_executor.layers.attention2d import attention2d_attn
+
+    runtime = get_runtime_state()
+    if dropout_p or is_causal:
+        raise NotImplementedError("Attention2D requires noncausal attention with dropout_p=0")
+    if runtime.fp8_comms is not None or usp_sdma.selected():
+        raise NotImplementedError("Attention2D requires standard unquantized NCCL communication")
+    if attention_a2a_enabled or attention_a2a_pending is not None or _has_kv_cache(attn_layer):
+        raise NotImplementedError("Attention2D requires direct attention without A2A transport or a pipeline KV cache")
+    selected = backend if backend is not None else runtime.attention_backend
+    spec = attention_registry.get(selected)
+    while spec is not None:
+        if spec.sparsity is not None or spec.ring.unmet() is not None:
+            raise NotImplementedError(f"{spec.type.value} cannot supply dense mergeable Attention2D results")
+        spec = spec._fallback
+    kwargs = attention_kwargs or {}
+    for name in ("attn_mask", "indices_q", "indices_k", "cu_seqlens_q", "cu_seqlens_k", ULYSSES_EXTRA_INPUTS_KEY):
+        if kwargs.get(name) is not None:
+            raise NotImplementedError(f"Attention2D does not support attention_kwargs[{name!r}]")
+    joint = None
+    if joint_strategy:
+        if joint_query is not None:
+            query = _concat_joint_tensor(query, joint_query, joint_strategy, dim=2)
+        joint_key, joint_value = _preprocess_joint_tensors(joint_key, joint_value)
+        joint = dict(joint_key=joint_key, joint_value=joint_value, joint_strategy=joint_strategy)
+    query, key, value = (_ft_c_input_all_to_all(x) for x in (query, key, value))
+    if kv_head_repeat > 1:
+        key, value = _repeat_kv_heads(key, value, kv_head_repeat)
+    output = attention2d_attn(
+        _get_attention_function(backend),
+        query,
+        key,
+        value,
+        row_group=get_attention2d_row_group(),
+        col_group=get_attention2d_col_group(),
+        attention_kwargs=attention_kwargs,
+        joint_attn_kwargs=joint,
+    )
+    return _ft_c_output_all_to_all(output)
+
+
 def USP(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -950,6 +1013,25 @@ def USP(
         if joint_strategy:
             query = _concat_joint_tensor(query, joint_query, joint_strategy, dim=2)
         return torch.zeros_like(query)
+
+    if is_attention2d_enabled():
+        return _attention2d_usp(
+            query,
+            key,
+            value,
+            dropout_p=dropout_p,
+            is_causal=is_causal,
+            joint_query=joint_query,
+            joint_key=joint_key,
+            joint_value=joint_value,
+            joint_strategy=joint_strategy,
+            attn_layer=attn_layer,
+            backend=backend,
+            attention_kwargs=attention_kwargs,
+            kv_head_repeat=kv_head_repeat,
+            attention_a2a_enabled=attention_a2a_enabled,
+            attention_a2a_pending=attention_a2a_pending,
+        )
 
     use_attention_a2a = attention_a2a_enabled and get_fused_a2a_mode() > 0
     if attention_a2a_pending is not None and not use_attention_a2a:

@@ -36,3 +36,50 @@ and [CLI reference](../runner/cli.md) for current flags and backend choices.
 
 The current implementation is [in-tree USP](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/layers/usp.py).
 For the method, see the [USP paper](https://arxiv.org/abs/2405.07719).
+
+## Combine Ulysses with Attention2D
+
+Attention2D distributes dense attention over a grid of query and key/value
+sequence partitions. Use `--attn2d_row_degree` and `--attn2d_col_degree` to
+set the grid dimensions. The sequence-parallel degree is
+`ulysses_degree × attn2d_row_degree × attn2d_col_degree`.
+Set `--ring_degree 1` with this grid.
+
+The rank order is `[row, column, Ulysses]`. Ulysses first exchanges sequence
+shards for head shards. Attention2D gathers queries within each row and gathers
+key/value tensors within each column. A stable softmax-statistics reduction
+combines the partial attention outputs and restores each rank's query shard.
+The Ulysses output exchange restores the original head layout.
+
+Only the Ulysses degree must divide the attention head counts. The Attention2D
+grid dimensions partition sequences. They can scale beyond that head-count
+limit. Padding consumes memory and computation, and the collective costs depend
+on the interconnect and sequence length.
+
+The initial model integrations cover Wan text-to-video, including
+`Wan2.1-T2V-1.3B` and `Wan2.2-TI2V`. Use an inference-only dense backend that
+returns softmax log-sum-exp, such as `SDPA_FLASH`, `SDPA_EFFICIENT`, or `CUDNN`.
+This path requires noncausal attention and zero attention dropout. Packed
+attention, attention masks, FP8 communication, SDMA, Attention A2A transport,
+sparse attention, and pipeline KV caches require separate integration.
+
+For four ranks, run pure Attention2D on a 2 × 2 grid:
+
+```bash
+xdit --model Wan2.1-T2V-1.3B --attention_backend CUDNN \
+    --ulysses_degree 1 --attn2d_row_degree 2 --attn2d_col_degree 2 \
+    --prompt "A red fox walks through a snowy forest"
+```
+
+For eight ranks, combine Ulysses degree 2 with the same 2 × 2 grid:
+
+```bash
+xdit --model Wan2.2-TI2V --attention_backend CUDNN \
+    --ulysses_degree 2 --attn2d_row_degree 2 --attn2d_col_degree 2 \
+    --prompt "A red fox walks through a snowy forest"
+```
+
+The algorithm follows the query and key/value decomposition in
+[Attention2D](https://arxiv.org/abs/2503.15758). NVIDIA describes the
+Ulysses composition in its
+[TensorRT-LLM video generation scaling article](https://github.com/NVIDIA/TensorRT-LLM/blob/main/docs/source/blogs/tech_blog/blog25_Scaling_Video_Generation_Across_NVL72_Rack_with_TensorRT-LLM.md).

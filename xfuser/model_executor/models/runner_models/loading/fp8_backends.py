@@ -426,9 +426,15 @@ class AiterFp8BackendAdapter(Fp8BackendAdapter):
 class TorchaoFp8BackendAdapter(Fp8BackendAdapter):
     storage_semantics = "tensorwise_dynamic"
 
+    def __init__(self, *, row_scales: bool = False, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.row_scales = row_scales
+        if row_scales:
+            self.storage_semantics = "rowwise_dynamic"
+
     def _stream_config_factory(self, exclusions):
         from diffusers import TorchAoConfig
-        from torchao.quantization.granularity import PerTensor
+        from torchao.quantization.granularity import PerRow, PerTensor
         from torchao.quantization.quant_api import (
             Float8DynamicActivationFloat8WeightConfig,
         )
@@ -442,7 +448,7 @@ class TorchaoFp8BackendAdapter(Fp8BackendAdapter):
 
         register_torchao_fp32_policy()
         quant_type = Float8DynamicActivationFloat8WeightConfig(
-            granularity=PerTensor(),
+            granularity=PerRow() if self.row_scales else PerTensor(),
             set_inductor_config=False,
             kernel_preference=_get_fp8_kernel_preference(),
             activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
@@ -483,7 +489,7 @@ class TorchaoFp8BackendAdapter(Fp8BackendAdapter):
             raise ValueError("torchao FP8 conversion does not support immediate CPU offload")
         from xfuser.core.utils.runner_utils import quantize_linear_layers_to_fp8
 
-        return quantize_linear_layers_to_fp8(module, device=device, filter_fn=filter_fn)
+        return quantize_linear_layers_to_fp8(module, device=device, filter_fn=filter_fn, row_scales=self.row_scales)
 
 
 def _unsupported_error(contract):
@@ -491,8 +497,11 @@ def _unsupported_error(contract):
     return getattr(module, "UnsupportedLoadContract", ValueError)
 
 
-def select_fp8_backend(contract, *, capabilities: Fp8BackendCapabilities):
-    """Select exactly the backend the contract names, or fail explicitly."""
+def select_fp8_backend(contract, *, capabilities: Fp8BackendCapabilities, row_scales: bool = False):
+    """Select exactly the backend the contract names, or fail explicitly.
+
+    row_scales: TorchAO quantizes with per-row instead of per-tensor scales.
+    """
 
     format_value = contract.requested_format.value
     backend_value = contract.selected_backend.value
@@ -521,6 +530,7 @@ def select_fp8_backend(contract, *, capabilities: Fp8BackendCapabilities):
             native_unavailable_reason=(capabilities.torchao_diffusers_reason),
             native_text_encoder_streaming=(capabilities.torchao_text_encoder_streaming),
             text_encoder_unavailable_reason=(capabilities.torchao_text_encoder_reason),
+            row_scales=row_scales,
         )
     raise error(f"{contract.selected_backend.name} backend cannot store requested FP8")
 
@@ -529,6 +539,7 @@ def select_blockwise_fp8_backend(
     contract,
     *,
     capabilities: Fp8BackendCapabilities,
+    row_scales: bool = False,
 ):
     """Select FP8 independently for FP8, FP4, and FP8+FP4 contracts."""
 
@@ -544,7 +555,7 @@ def select_blockwise_fp8_backend(
             requested_format=contract.requested_format.__class__.FP8,
             selected_backend=fp8_backend,
         )
-    adapter = select_fp8_backend(fp8_contract, capabilities=capabilities)
+    adapter = select_fp8_backend(fp8_contract, capabilities=capabilities, row_scales=row_scales)
     return adapter
 
 

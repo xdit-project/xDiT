@@ -186,6 +186,9 @@ class AttnCall:
 
     attention_kwargs: dict = field(default_factory=dict)
 
+    # Distributed softmax merges need LSE even when no Ring group is active.
+    needs_lse: bool = False
+
 
 # (output, softmax_lse) -- lse is None when the backend does not produce one.
 AttnFn = Callable[[torch.Tensor, torch.Tensor, torch.Tensor, AttnCall], tuple]

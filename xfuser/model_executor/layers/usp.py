@@ -602,7 +602,7 @@ def _ring_trim_trailing_kv_padding(attention_function, valid_kv_len, shard_len):
     return wrapper
 
 
-def _get_attention_function(backend=None):
+def _get_attention_function(backend=None, *, needs_lse=False):
     """
     Get the attention function based on the runtime state or from a given explicit backend.
     """
@@ -614,7 +614,7 @@ def _get_attention_function(backend=None):
     spec = attention_registry.find(attention_backend)
     if spec is None:
         raise NotImplementedError(f"Attention backend {attention_backend} not registered.")
-    return concat_joint_tensors_decorator(_spec_adapter(spec))
+    return concat_joint_tensors_decorator(_spec_adapter(spec, needs_lse=needs_lse))
 
 
 def _parallel_degrees() -> Tuple[int, int]:
@@ -637,7 +637,7 @@ def _current_step() -> Optional[torch.Tensor]:
     return get_runtime_state().current_step()
 
 
-def _spec_adapter(spec):
+def _spec_adapter(spec, *, needs_lse=False):
     """Present a Spec with the calling convention ring_attn and the direct
     call sites already use.
 
@@ -663,6 +663,7 @@ def _spec_adapter(spec):
                 ring_world_size=ring_world_size,
                 step=_current_step(),
                 attention_kwargs=kwargs,
+                needs_lse=needs_lse,
             ),
         )
 
@@ -945,7 +946,7 @@ def _attention2d_usp(
     if kv_head_repeat > 1:
         key, value = _repeat_kv_heads(key, value, kv_head_repeat)
     output = attention2d_attn(
-        _get_attention_function(backend),
+        _get_attention_function(backend, needs_lse=True),
         query,
         key,
         value,

@@ -19,6 +19,18 @@ from xfuser.model_executor.models.transformers.transformer_z_image import (  # n
 )
 
 
+def _npu_host() -> bool:
+    """CPU-path fallback tests here exercise the reference (non-fused) branch; on an
+    NPU host torch_npu's transfer_to_npu aliases the complex/stack ops and changes
+    the result, so the CPU reference envelope cannot be pinned. Inert on CPU/CUDA/ROCm."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 def _attn(heads, head_dim):
     torch.manual_seed(1)
     dim = heads * head_dim
@@ -102,6 +114,9 @@ def test_processor_without_ulysses_is_unchanged(monkeypatch):
     torch.testing.assert_close(out, attn.to_out[0](attn.to_v(hidden)))
 
 
+@pytest.mark.skipif(
+    _npu_host(), reason="CPU reference envelope cannot be pinned on NPU (transfer_to_npu aliases complex/stack ops)"
+)
 def test_norm_and_rope_fall_back_into_the_send_layout():
     """Off the fused kernel's envelope (here: CPU) Q and K still leave in the layout that was asked for."""
     from xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl import _reference, flydsl_fused_qk_norm_rope

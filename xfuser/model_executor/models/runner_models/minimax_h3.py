@@ -24,7 +24,7 @@ from xfuser.core.distributed import (
 from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
-from xfuser.envs import PACKAGES_CHECKER, get_device_name
+from xfuser.envs import PACKAGES_CHECKER, get_device, get_device_name
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
@@ -650,10 +650,10 @@ class MiniMaxH3TextEncoderMixin:
                 f"{self.settings.model_name} text encoder TP degree {degree} must match world size {world_group.world_size}."
             )
 
-        device = torch.device(f"cuda:{world_group.local_rank}")
+        device = get_device(world_group.local_rank)
         language_model = text_encoder.model.language_model
         text_encoder.to(device)
-        mesh = DeviceMesh.from_group(world_group.device_group, "cuda")
+        mesh = DeviceMesh.from_group(world_group.device_group, device.type)
         parallelize_module(
             language_model,
             device_mesh=mesh,

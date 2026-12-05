@@ -1,11 +1,24 @@
 from unittest import mock
 
 import torch
+import pytest
 
 from xfuser.model_executor.layers.attention_mask import (
     MaskMetaCache,
     make_attn_mask_with_meta,
 )
+
+
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm test cannot run on an NPU host (the adapted NPU
+    path either short-circuits the probe or the feature is NEGATIVE/disabled on
+    NPU). On CUDA/ROCm hosts this guard is inert and the test runs as before."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
 
 
 def _counting_build():
@@ -75,6 +88,7 @@ def test_the_least_recently_used_mask_is_evicted():
     assert build.call_count == 4
 
 
+@pytest.mark.skipif(_npu_host(), reason="torch.compile is not supported on NPU")
 def test_the_lookup_runs_inside_a_compiled_forward():
     """Krea-2's whole transformer forward is compiled by default."""
     cache = MaskMetaCache()

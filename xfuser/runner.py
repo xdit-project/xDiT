@@ -180,12 +180,14 @@ class xFuserModelRunner:
     def cleanup(self) -> None:
         """Release the initialized pipeline, device caches, and distributed state."""
         from xfuser.core.distributed import get_runtime_state
+        from xfuser.envs import get_timing_module
 
+        timing_module = get_timing_module()
         torch.compiler.reset()
-        torch.cuda.synchronize()
+        timing_module.synchronize()
         del self.model.pipe
         gc.collect()
-        torch.cuda.empty_cache()
+        timing_module.empty_cache()
         get_runtime_state().destroy_distributed_env()
         _log("Cleaned up resources.")
 

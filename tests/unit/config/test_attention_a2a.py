@@ -1,6 +1,7 @@
 import pytest
 
 from xfuser.config.args import xFuserArgs
+from xfuser.envs import _npu_is_effective
 from xfuser.config.attention_a2a import ATTENTION_A2A_PROFILES, AttentionA2AConfig, attention_a2a_profiles_for_arch
 from xfuser.core.attention import registry
 from xfuser.core.attention.backends.aiter_mha_v4.spec import (
@@ -8,6 +9,14 @@ from xfuser.core.attention.backends.aiter_mha_v4.spec import (
     Fmt,
 )
 from xfuser.core.attention.spec import AttentionBackendType
+
+
+def _npu_host() -> bool:
+    """Attention A2A is a CUDA/ROCm-only transport and is rejected on NPU."""
+    try:
+        return _npu_is_effective()
+    except Exception:
+        return False
 
 
 @pytest.mark.parametrize(
@@ -171,16 +180,24 @@ def _output_hop_args(gemm_quantization, **kwargs):
     "gemm_quantization",
     ("fp8", "fp4", "fp6", "a6w4", "low=fp4,high=fp8", "low=fp4,high=fp6", "low=fp4,high=a6w4"),
 )
+@pytest.mark.skipif(_npu_host(), reason="Attention A2A is a CUDA/ROCm-only transport and is rejected on NPU")
 def test_output_hop_accepts_gemm_profiles_with_quantized_projections(gemm_quantization):
+    if _npu_is_effective() and "a6w4" in gemm_quantization:
+        # A6W4 is not enabled on NPU (AITER mixed-MXFP ASM is ROCm gfx950-only),
+        # so the NPU value domain rejects it and the output-hop acceptance does not
+        # apply on NPU. CUDA/ROCm/CPU value domains unchanged.
+        pytest.skip("A6W4 rejected on NPU; output-hop acceptance is a CUDA/ROCm path")
     assert _output_hop_args(gemm_quantization).attention_a2a_output == "mori"
 
 
+@pytest.mark.skipif(_npu_host(), reason="Attention A2A is a CUDA/ROCm-only transport and is rejected on NPU")
 @pytest.mark.parametrize("gemm_quantization", (None, "none", "int8"))
 def test_output_hop_rejects_gemm_profiles_without_quantized_projections(gemm_quantization):
     with pytest.raises(ValueError, match="--attention_a2a_output mori requires --gemm_quantization"):
         _output_hop_args(gemm_quantization)
 
 
+@pytest.mark.skipif(_npu_host(), reason="Attention A2A is a CUDA/ROCm-only transport and is rejected on NPU")
 def test_output_hop_rejects_sequential_cpu_offload():
     with pytest.raises(ValueError, match="does not support --enable_sequential_cpu_offload"):
         _output_hop_args("fp4", enable_sequential_cpu_offload=True)
@@ -218,6 +235,7 @@ def test_profile_scale_and_pack_contract(profile, scale_modes, v_pack):
     assert config.v_pack == v_pack
 
 
+@pytest.mark.skipif(_npu_host(), reason="Attention A2A is a CUDA/ROCm-only transport and is rejected on NPU")
 def test_explicit_profile_requires_matching_backend():
     with pytest.raises(ValueError, match="requires an explicit"):
         xFuserArgs(
@@ -243,6 +261,7 @@ def test_explicit_profile_requires_matching_backend():
         )
 
 
+@pytest.mark.skipif(_npu_host(), reason="Attention A2A is a CUDA/ROCm-only transport and is rejected on NPU")
 def test_hybrid_schedule_requires_auto_profile():
     args = xFuserArgs(
         model="test",
@@ -265,6 +284,7 @@ def test_hybrid_schedule_requires_auto_profile():
         )
 
 
+@pytest.mark.skipif(_npu_host(), reason="Attention A2A is a CUDA/ROCm-only transport and is rejected on NPU")
 def test_attention_a2a_rejects_incompatible_parallel_modes():
     with pytest.raises(ValueError, match="ring parallelism"):
         xFuserArgs(

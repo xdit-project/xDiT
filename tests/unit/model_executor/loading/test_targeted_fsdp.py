@@ -3,11 +3,25 @@
 from types import SimpleNamespace
 
 import pytest
+from xfuser.envs import get_device
 
 torch = pytest.importorskip("torch")
 
 from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 from xfuser.model_executor.models.runner_models.loading import meta_load, shard
+
+
+def _npu_host() -> bool:
+    """This test asserts the CUDA device string the fill and placement calls
+    pin (``cuda:0``). On an NPU host the device is ``npu``, so skip rather than
+    assert a CUDA device on an NPU host. On CUDA/ROCm hosts the guard is inert
+    and the test runs as before."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
 
 
 class _Component:
@@ -40,6 +54,9 @@ def test_targeted_fsdp_cli_requires_a_sharding_degree():
         xFuserArgs(fully_shard_components=["text_encoder"])
 
 
+@pytest.mark.skipif(
+    _npu_host(), reason="asserts the CUDA device string the fill/placement calls pin; on an NPU host the device is npu"
+)
 def test_targeted_fsdp_fills_excluded_meta_components_before_placement(
     monkeypatch,
 ):
@@ -113,8 +130,8 @@ def test_targeted_fsdp_fills_excluded_meta_components_before_placement(
 
     shard.shard_pipeline_components(loader)
 
-    assert fills == [(transformer, "transformer", {"wrap_attrs": ["blocks"]}, "cuda:0")]
-    assert transformer.moves == ["cuda:0"]
+    assert fills == [(transformer, "transformer", {"wrap_attrs": ["blocks"]}, get_device(0))]
+    assert transformer.moves == [get_device(0)]
     assert len(sharded) == 1
     component, wrap_attrs, kwargs = sharded[0]
     assert component is text_encoder

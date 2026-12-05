@@ -6,12 +6,25 @@ import types
 
 import pytest
 import torch
+from xfuser.envs import get_device
 from PIL import Image
 
 pytest.importorskip(
     "diffusers.models.transformers.transformer_minimax_h3",
     reason="installed diffusers does not include MiniMax-H3",
 )
+
+
+def _npu_host() -> bool:
+    """The VSA-H3 kernels and torch.compile are CUDA/ROCm-only. The plain
+    torch.cuda.is_available() guard is defeated on an NPU host because
+    torch_npu aliases torch.cuda onto the NPU device, so guard on NPU too."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
 
 
 def _tiny_config():
@@ -647,7 +660,7 @@ def test_fasth3_dense_wrapper_omits_compression_gates(monkeypatch):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA/HIP")
+@pytest.mark.skipif(_npu_host() or not torch.cuda.is_available(), reason="VSA-H3 needs a GPU; not available on NPU")
 def test_fasth3_wrapper_runs_vsa_attention(monkeypatch):
     from xfuser.model_executor.layers import usp
     from xfuser.model_executor.models.transformers import transformer_minimax_h3
@@ -1610,6 +1623,9 @@ def test_minimax_h3_model_offload_keeps_all_but_the_text_encoder_on_device(model
     assert model._offload_resident_components() == resident
 
 
+@pytest.mark.skipif(
+    _npu_host(), reason="asserts the CUDA device string the offload pins; on an NPU host the device is npu"
+)
 def test_minimax_h3_model_offload_streams_only_the_text_encoder(monkeypatch):
     from diffusers import hooks
 
@@ -1633,7 +1649,7 @@ def test_minimax_h3_model_offload_streams_only_the_text_encoder(monkeypatch):
     assert [module for module, _ in offloaded] == [text_encoder]
     kwargs = offloaded[0][1]
     assert kwargs["offload_type"] == "leaf_level"
-    assert str(kwargs["onload_device"]) == "cuda:2"
+    assert str(kwargs["onload_device"]) == str(get_device(2))
 
 
 def test_minimax_h3_patches_shared_qwen_encoder_helper(monkeypatch):
@@ -2084,6 +2100,7 @@ def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
     assert compile_calls == [{"mode": "default", "fullgraph": False}]
 
 
+@pytest.mark.skipif(_npu_host(), reason="CUDA-graph step marking is disabled on NPU")
 @pytest.mark.parametrize(
     ("runner", "rdna4", "transformer_mode", "vae_mode"),
     [
@@ -2325,7 +2342,7 @@ def test_minimax_h3_forward_increments_hybrid_step_counter(monkeypatch):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="VSA-H3 needs a GPU")
+@pytest.mark.skipif(_npu_host() or not torch.cuda.is_available(), reason="VSA-H3 needs a GPU; not available on NPU")
 @pytest.mark.parametrize("vsa_backend", ["FLEX_VSA_H3", "TRITON_VSA_H3"])
 def test_fasth3_vsa_transformer_compiles_fullgraph(monkeypatch, vsa_backend):
     """Both VSA-H3 kernels must trace without graph breaks under fullgraph."""

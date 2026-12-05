@@ -476,6 +476,7 @@ class xFuserArgs:
         if self.mha_v4_kv_splits is not None:
             self.mha_v4_kv_splits = _normalize_mha_v4_kv_splits(self.mha_v4_kv_splits)
         self._validate_ulysses_a2a()
+        self._validate_compile_flags()
         if self.warmup_steps < 0:
             raise ValueError("--warmup_steps must be greater than or equal to 0")
         if self.pipefusion_parallel_degree > 1 and self.warmup_steps < 1:
@@ -523,8 +524,34 @@ class xFuserArgs:
                 self.cache_method = "teacache"
         if self.pipefusion_parallel_degree > 1 and self.cache_method is not None and self.cache_method != "pipefusion":
             raise ValueError(f"PipeFusion step caching requires --cache_method pipefusion; got {self.cache_method!r}.")
-        if self.cache_method == "pipefusion" and self.pipefusion_parallel_degree <= 1:
-            raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+        if self.cache_method == "pipefusion":
+            # NPU value-domain: PipeFusion is pinned to pipeline_parallel_degree==1
+            # on NPU (parallel_state NPU hard constraint), so its step cache cannot
+            # run there. The NPU cache support set is teacache/fbcache/dbcache.
+            # Keyed on the effective device so a dual CUDA+NPU host running CUDA
+            # keeps the full cache set.
+            from xfuser.envs import _npu_is_effective
+
+            if _npu_is_effective():
+                raise ValueError(
+                    "--cache_method pipefusion is not available on NPU (PipeFusion requires "
+                    "pipeline_parallel_degree > 1, which NPU pins to 1); use teacache, "
+                    "fbcache, or dbcache."
+                )
+            if self.pipefusion_parallel_degree <= 1:
+                raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+
+    def _validate_compile_flags(self) -> None:
+        # NPU value-domain: onediff compiles with nexfort (O3), which has no NPU
+        # backend. NPU must not opt in; use --use_torch_compile instead (its own
+        # NPU support is kept opt-in). Effective-device keyed for dual hosts.
+        if self.use_onediff:
+            from xfuser.envs import _npu_is_effective
+
+            if _npu_is_effective():
+                raise ValueError(
+                    "--use_onediff (onediff/nexfort compile) is not supported on NPU; use --use_torch_compile instead."
+                )
 
     def _validate_ulysses_a2a(self) -> None:
         if self.ulysses_a2a not in ("default", "sdma"):
@@ -553,6 +580,16 @@ class xFuserArgs:
         self.attention_a2a_output = config.output
         if not config.enabled:
             return
+        # Attention A2A uses the AITER CUDA/ROCm transport (quantized sidestream
+        # interleave + fused collectives); it is not enabled on NPU. Reject it
+        # explicitly here so the resolution below never needs to map an NPU backend.
+        from xfuser.envs import _npu_is_effective
+
+        if _npu_is_effective():
+            raise ValueError(
+                "--attention_a2a is not enabled on NPU: Attention A2A uses the "
+                "AITER CUDA/ROCm quantized-sidestream transport."
+            )
         if self.use_hybrid_attn_schedule:
             if not config.is_auto:
                 raise ValueError(
@@ -762,12 +799,12 @@ class xFuserArgs:
         runtime_group.add_argument(
             "--use_torch_compile",
             action="store_true",
-            help="Enable torch.compile to accelerate inference in a single card",
+            help="Enable torch.compile to accelerate inference in a single card. On Ascend NPU, measured negative (dynamo incompatible with the auto-migration patch); kept opt-in and off by default.",
         )
         runtime_group.add_argument(
             "--use_onediff",
             action="store_true",
-            help="Enable onediff to accelerate inference in a single card",
+            help="Enable onediff to accelerate inference in a single card. On Ascend NPU, rejected (nexfort has no NPU backend); use --use_torch_compile.",
         )
         runtime_group.add_argument(
             "--use_teacache",
@@ -784,7 +821,7 @@ class xFuserArgs:
             type=str,
             default=None,
             choices=["teacache", "fbcache", "dbcache", "pipefusion"],
-            help="Step caching method.",
+            help="Step caching method. On Ascend NPU, pipefusion is rejected (PipeFusion pins pipeline_parallel_degree > 1, which NPU limits to 1); use teacache, fbcache, or dbcache.",
         )
         runtime_group.add_argument(
             "--cache_config",
@@ -1149,7 +1186,7 @@ class xFuserArgs:
         parser.add_argument(
             "--use_torch_compile",
             action="store_true",
-            help="Compile supported model components with torch.compile, including supported parallel configurations.",
+            help="Compile supported model components with torch.compile, including supported parallel configurations. On Ascend NPU, measured negative (dynamo incompatible with the auto-migration patch); kept opt-in and off by default.",
         )
         parser.add_argument(
             "--attention_backend",
@@ -1838,7 +1875,7 @@ class xFuserArgs:
             type=str,
             default=None,
             choices=["teacache", "fbcache", "dbcache", "pipefusion"],
-            help="Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it.",
+            help="Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. On Ascend NPU, pipefusion is rejected (PipeFusion pins pipeline_parallel_degree > 1, which NPU limits to 1); use teacache, fbcache, or dbcache.",
         )
         parser.add_argument(
             "--cache_config",

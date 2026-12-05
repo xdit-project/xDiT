@@ -19,6 +19,18 @@ from xfuser.core.sparge_attention.sparge import (
 )
 
 
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm test cannot run on an NPU host (the adapted NPU
+    path either short-circuits the probe or the feature is NEGATIVE/disabled on
+    NPU). On CUDA/ROCm hosts this guard is inert and the test runs as before."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 def _reference_jenga_mask(query, key, block_size, top_k, threshold):
     batch, heads, sequence, head_dim = query.shape
     blocks = sequence // block_size
@@ -199,6 +211,7 @@ def _install_fake_vsa_kernel(monkeypatch):
     )
 
 
+@pytest.mark.skipif(_npu_host(), reason="VSA kernels are ROCm/CUDA-only")
 def test_vsa_density_collection_is_opt_in(monkeypatch):
     _install_fake_vsa_kernel(monkeypatch)
     query = torch.randn(1, 4, 256, 128, dtype=torch.bfloat16)

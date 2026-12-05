@@ -8,6 +8,18 @@ from types import SimpleNamespace
 import pytest
 
 
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm test cannot run on an NPU host (the adapted NPU
+    path either short-circuits the probe or the feature is NEGATIVE/disabled on
+    NPU). On CUDA/ROCm hosts this guard is inert and the test runs as before."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 @pytest.fixture(scope="module")
 def runtime():
     torch = pytest.importorskip("torch")
@@ -103,6 +115,7 @@ def test_a6w4_prequantized_activation_matches_forward(runtime, fake_aiter):
         layer.forward_prequantized(payload[1:], scale, tuple(activation.shape))
 
 
+@pytest.mark.skipif(_npu_host(), reason="a6w4/compile require ROCm gfx950; not supported on NPU")
 def test_a6w4_dynamic_rows_compile_fullgraph(runtime, fake_aiter):
     torch, cls = runtime.torch, runtime.module.xFuserA6W4Linear
     if not hasattr(torch, "compile"):

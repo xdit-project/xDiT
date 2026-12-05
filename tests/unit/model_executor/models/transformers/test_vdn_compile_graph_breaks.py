@@ -12,6 +12,21 @@ from xfuser.model_executor.models.transformers.vdn_minimax_h3.linear_branch impo
 )
 
 
+import pytest
+
+
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm/CPU unit test cannot run on an NPU host: the
+    adapted NPU path either short-circuits the probe or emits NPU-only ops /
+    hits an NPU-disabled feature. On CUDA/ROCm hosts this guard is inert."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 class _IdentityGroup:
     def all_reduce(self, tensor):
         return tensor
@@ -50,6 +65,7 @@ def test_video_frame_mean_matches_full_frame_mean(monkeypatch):
     torch.testing.assert_close(total, expected)
 
 
+@pytest.mark.skipif(_npu_host(), reason="torch.compile is not supported on NPU")
 def test_video_frame_mean_traces_without_graph_breaks(monkeypatch):
     monkeypatch.setattr(attention, "get_sp_group", lambda: _IdentityGroup())
     layout = _layout()

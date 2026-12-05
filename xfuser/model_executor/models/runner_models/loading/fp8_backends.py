@@ -40,16 +40,14 @@ def _probe_torchao_fp8_conversion_api() -> tuple[bool, str | None]:
     if installed < _MIN_TORCHAO_VERSION:
         return (
             False,
-            f"torchao {installed} is older than required " f"{_MIN_TORCHAO_VERSION}",
+            f"torchao {installed} is older than required {_MIN_TORCHAO_VERSION}",
         )
 
     try:
         torchao_quant = import_module("torchao.quantization.quant_api")
         granularity = import_module("torchao.quantization.granularity")
         common = import_module("torchao.quantization.quantize_.common")
-        ao_config_cls = getattr(
-            torchao_quant, "Float8DynamicActivationFloat8WeightConfig"
-        )
+        ao_config_cls = getattr(torchao_quant, "Float8DynamicActivationFloat8WeightConfig")
         quantize = getattr(torchao_quant, "quantize_")
         is_linear = getattr(torchao_quant, "_is_linear")
         per_tensor_cls = getattr(granularity, "PerTensor")
@@ -64,7 +62,7 @@ def _probe_torchao_fp8_conversion_api() -> tuple[bool, str | None]:
     except Exception as exc:
         return (
             False,
-            f"TorchAO FP8 conversion API probe failed: " f"{type(exc).__name__}: {exc}",
+            f"TorchAO FP8 conversion API probe failed: {type(exc).__name__}: {exc}",
         )
     return True, None
 
@@ -78,15 +76,11 @@ def _probe_torchao_diffusers_streaming() -> tuple[bool, str | None]:
 
     try:
         diffusers = import_module("diffusers")
-        quantizer_module = import_module(
-            "diffusers.quantizers.torchao.torchao_quantizer"
-        )
+        quantizer_module = import_module("diffusers.quantizers.torchao.torchao_quantizer")
         torchao_quant = import_module("torchao.quantization.quant_api")
         granularity = import_module("torchao.quantization.granularity")
         config_cls = getattr(diffusers, "TorchAoConfig")
-        ao_config_cls = getattr(
-            torchao_quant, "Float8DynamicActivationFloat8WeightConfig"
-        )
+        ao_config_cls = getattr(torchao_quant, "Float8DynamicActivationFloat8WeightConfig")
         per_tensor_cls = getattr(granularity, "PerTensor")
         quantizer_cls = getattr(quantizer_module, "TorchAoHfQuantizer")
         config = config_cls(
@@ -103,17 +97,12 @@ def _probe_torchao_diffusers_streaming() -> tuple[bool, str | None]:
         )
         return (
             available,
-            (
-                None
-                if available
-                else "Diffusers TorchAO quantizer methods are unavailable"
-            ),
+            (None if available else "Diffusers TorchAO quantizer methods are unavailable"),
         )
     except Exception as exc:
         return (
             False,
-            f"Diffusers TorchAoConfig API probe failed: "
-            f"{type(exc).__name__}: {exc}",
+            f"Diffusers TorchAoConfig API probe failed: {type(exc).__name__}: {exc}",
         )
 
 
@@ -167,17 +156,12 @@ def _probe_torchao_text_encoder_streaming() -> tuple[bool, str | None]:
         )
         return (
             available,
-            (
-                None
-                if available
-                else "Transformers TorchAO quantize-on-load methods are unavailable"
-            ),
+            (None if available else "Transformers TorchAO quantize-on-load methods are unavailable"),
         )
     except Exception as exc:
         return (
             False,
-            "TorchAO text-encoder framework API probe failed: "
-            f"{type(exc).__name__}: {exc}",
+            f"TorchAO text-encoder framework API probe failed: {type(exc).__name__}: {exc}",
         )
 
 
@@ -200,7 +184,7 @@ def _probe_torchao_fsdp_patches() -> tuple[bool, str | None]:
     except Exception as exc:
         return (
             False,
-            f"TorchAO FSDP patch validation failed: " f"{type(exc).__name__}: {exc}",
+            f"TorchAO FSDP patch validation failed: {type(exc).__name__}: {exc}",
         )
 
 
@@ -236,13 +220,10 @@ def _probe_torchao_fp8_accelerator(
     except Exception as exc:
         return (
             False,
-            f"cannot query CUDA capability for TorchAO FP8: "
-            f"{type(exc).__name__}: {exc}",
+            f"cannot query CUDA capability for TorchAO FP8: {type(exc).__name__}: {exc}",
         )
     if capability is None or capability < (8, 9):
-        observed = (
-            "unknown" if capability is None else f"{capability[0]}.{capability[1]}"
-        )
+        observed = "unknown" if capability is None else f"{capability[0]}.{capability[1]}"
         return (
             False,
             f"TorchAO FP8 requires CUDA capability >= 8.9; observed {observed}",
@@ -286,9 +267,7 @@ def probe_fp8_backend_capabilities(
             False,
             "AITER FP8 backend is unavailable",
         )
-    accelerator_available, accelerator_reason = _probe_result(
-        torchao_accelerator_probe()
-    )
+    accelerator_available, accelerator_reason = _probe_result(torchao_accelerator_probe())
     if accelerator_available:
         torchao_available, torchao_reason = _probe_result(torchao_probe())
     else:
@@ -373,15 +352,9 @@ def derive_untargeted_linear_exclusions(
             ) from exc
 
     def targeted(name: str) -> bool:
-        return any(
-            name == target or name.startswith(f"{target}.") for target in targets
-        )
+        return any(name == target or name.startswith(f"{target}.") for target in targets)
 
-    return [
-        name
-        for name, module in model.named_modules()
-        if name and is_linear(module) and not targeted(name)
-    ]
+    return [name for name, module in model.named_modules() if name and is_linear(module) and not targeted(name)]
 
 
 class Fp8BackendAdapter:
@@ -482,26 +455,20 @@ class TorchaoFp8BackendAdapter(Fp8BackendAdapter):
     def transformer_stream_config(self, targets, *, model_factory=None):
         if not self.uses_native_transformer_streaming:
             raise TargetMappingUnavailable(
-                self.native_unavailable_reason
-                or "Diffusers TorchAoConfig API is unavailable"
+                self.native_unavailable_reason or "Diffusers TorchAoConfig API is unavailable"
             )
         if model_factory is None:
-            raise TargetMappingUnavailable(
-                "target mapping unavailable: no model structure factory"
-            )
+            raise TargetMappingUnavailable("target mapping unavailable: no model structure factory")
         try:
             model = model_factory()
         except Exception as exc:
-            raise TargetMappingUnavailable(
-                f"target mapping unavailable: {type(exc).__name__}: {exc}"
-            ) from exc
+            raise TargetMappingUnavailable(f"target mapping unavailable: {type(exc).__name__}: {exc}") from exc
         exclusions = derive_untargeted_linear_exclusions(model, targets)
         try:
             return self._stream_config_factory(exclusions)
         except Exception as exc:
             raise TargetMappingUnavailable(
-                "Diffusers TorchAoConfig API is unavailable: "
-                f"{type(exc).__name__}: {exc}"
+                f"Diffusers TorchAoConfig API is unavailable: {type(exc).__name__}: {exc}"
             ) from exc
 
     def convert_module(
@@ -513,9 +480,7 @@ class TorchaoFp8BackendAdapter(Fp8BackendAdapter):
         filter_fn=None,
     ):
         if offload_to_cpu:
-            raise ValueError(
-                "torchao FP8 conversion does not support immediate CPU offload"
-            )
+            raise ValueError("torchao FP8 conversion does not support immediate CPU offload")
         from xfuser.core.utils.runner_utils import quantize_linear_layers_to_fp8
 
         return quantize_linear_layers_to_fp8(module, device=device, filter_fn=filter_fn)
@@ -547,11 +512,7 @@ def select_fp8_backend(contract, *, capabilities: Fp8BackendCapabilities):
         )
     if backend_value == "torchao":
         if not capabilities.torchao_fp8:
-            reason = (
-                f": {capabilities.torchao_fp8_reason}"
-                if capabilities.torchao_fp8_reason
-                else ""
-            )
+            reason = f": {capabilities.torchao_fp8_reason}" if capabilities.torchao_fp8_reason else ""
             raise error(f"TORCHAO backend for FP8 is unavailable{reason}")
         return TorchaoFp8BackendAdapter(
             backend=contract.selected_backend,
@@ -578,11 +539,7 @@ def select_blockwise_fp8_backend(
         fp8_contract = contract
     else:
         backend_enum = contract.selected_backend.__class__
-        fp8_backend = (
-            backend_enum.AITER
-            if capabilities.aiter_block_scale
-            else backend_enum.TORCHAO
-        )
+        fp8_backend = backend_enum.AITER if capabilities.aiter_block_scale else backend_enum.TORCHAO
         fp8_contract = SimpleNamespace(
             requested_format=contract.requested_format.__class__.FP8,
             selected_backend=fp8_backend,
@@ -601,14 +558,9 @@ def validate_torchao_fsdp2_patches(
 
     if not required or capabilities.torchao_fsdp_patches:
         return
-    reason = (
-        f": {capabilities.torchao_fsdp_reason}"
-        if capabilities.torchao_fsdp_reason
-        else ""
-    )
+    reason = f": {capabilities.torchao_fsdp_reason}" if capabilities.torchao_fsdp_reason else ""
     raise _unsupported_error(contract)(
-        "TorchAO tensor subclasses under FSDP2 require "
-        f"Float8Tensor FSDP patches{reason}"
+        f"TorchAO tensor subclasses under FSDP2 require Float8Tensor FSDP patches{reason}"
     )
 
 
@@ -652,9 +604,7 @@ def prepare_native_transformer_fp8_load(
                 quantization_config=config,
             )
     return PreparedTransformerFp8Load(
-        descriptor=_descriptor(
-            adapter, component_name, streaming=False, fallback=fallback
-        )
+        descriptor=_descriptor(adapter, component_name, streaming=False, fallback=fallback)
     )
 
 
@@ -677,24 +627,18 @@ def prepare_text_encoder_fp8_load(
         fallback = "streaming disabled by the runner"
     elif not adapter.uses_native_text_encoder_streaming:
         fallback = (
-            adapter.text_encoder_unavailable_reason
-            or "text-encoder framework quantize-on-load API is unavailable"
+            adapter.text_encoder_unavailable_reason or "text-encoder framework quantize-on-load API is unavailable"
         )
     else:
         try:
             exclusions = ()
             if adapter.backend.value == "torchao":
                 if model_factory is None:
-                    raise TargetMappingUnavailable(
-                        "target mapping unavailable: no text-encoder "
-                        "structure factory"
-                    )
+                    raise TargetMappingUnavailable("target mapping unavailable: no text-encoder structure factory")
                 try:
                     model = model_factory()
                 except Exception as exc:
-                    raise TargetMappingUnavailable(
-                        "target mapping unavailable: " f"{type(exc).__name__}: {exc}"
-                    ) from exc
+                    raise TargetMappingUnavailable(f"target mapping unavailable: {type(exc).__name__}: {exc}") from exc
                 exclusions = tuple(derive_untargeted_linear_exclusions(model, targets))
             if framework_config_factory is None:
                 from .text_encoder_adapter import (
@@ -702,13 +646,14 @@ def prepare_text_encoder_fp8_load(
                 )
 
                 framework = TextEncoderFrameworkAdapter()
-                framework_config_factory = lambda backend, targets, exclusions: (
-                    framework.component_quantization_config(
+
+                def framework_config_factory(backend, targets, exclusions):
+                    return framework.component_quantization_config(
                         backend=backend,
                         targets=targets,
                         exclusions=exclusions,
                     )
-                )
+
             config = framework_config_factory(
                 adapter.backend.value,
                 targets,
@@ -717,10 +662,7 @@ def prepare_text_encoder_fp8_load(
         except TargetMappingUnavailable as exc:
             fallback = str(exc)
         except Exception as exc:
-            fallback = (
-                "text-encoder framework config unavailable: "
-                f"{type(exc).__name__}: {exc}"
-            )
+            fallback = f"text-encoder framework config unavailable: {type(exc).__name__}: {exc}"
         else:
             return PreparedTransformerFp8Load(
                 descriptor=_descriptor(adapter, component_name, streaming=True),
@@ -730,9 +672,7 @@ def prepare_text_encoder_fp8_load(
     if supports_post_load is None:
         supports_post_load = adapter.supports_text_encoder_post_load
     if targets and not supports_post_load:
-        raise RuntimeError(
-            f"{component_name} FP8 cannot fall back before allocation: " f"{fallback}"
-        )
+        raise RuntimeError(f"{component_name} FP8 cannot fall back before allocation: {fallback}")
     return PreparedTransformerFp8Load(
         descriptor=_descriptor(
             adapter,
@@ -758,11 +698,7 @@ def plan_blockwise_transformer_fp8_load(
         fallback = f"{component_name} has no FP8 targets"
     elif not wrap_attrs:
         fallback = "model has no streamed transformer blocks"
-    elif not any(
-        target == attr or target.startswith(f"{attr}.")
-        for target in targets
-        for attr in wrap_attrs
-    ):
+    elif not any(target == attr or target.startswith(f"{attr}.") for target in targets for attr in wrap_attrs):
         fallback = "FP8 targets do not align with streamed transformer blocks"
     else:
         return _descriptor(adapter, component_name, streaming=True)

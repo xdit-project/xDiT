@@ -165,3 +165,34 @@ def test_sdma_q_k_first_is_counted_only_where_it_can_run(change, counted):
     sdma = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
     processor.__class__ = sdma
     assert processor.sdma_qk_first(attn) == counted
+
+
+class _AnyCudaDevice:
+    """Stands in for the modules' device on a CPU-only run: a CUDA device equal to any other."""
+
+    type = "cuda"
+
+    def __eq__(self, other):
+        return True
+
+    def __ne__(self, other):
+        return False
+
+
+@pytest.mark.parametrize(("torchao_weights", "eligible"), [(False, True), (True, False)])
+def test_sdma_q_k_first_call_leaves_torchao_weights_to_the_standard_path(torchao_weights, eligible):
+    """torchao quantizes a weight in place: the module is still an nn.Linear that reports BF16."""
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    from xfuser.model_executor.layers import plain_linear, usp_sdma
+
+    processor = transformer_wan.xFuserWanAttnProcessor(is_cross_attention=False)
+    attn = WanAttention(64, heads=4, dim_head=16, processor=processor).to(torch.bfloat16)
+    processor.__class__ = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
+    hidden_states = SimpleNamespace(device=_AnyCudaDevice(), dtype=torch.bfloat16, shape=(1, 6, 64))
+    rotary_emb = (torch.empty(1), torch.empty(1))
+    with (
+        mock.patch.object(plain_linear, "_weight_is_torchao_quantized", return_value=torchao_weights),
+        torch.no_grad(),
+    ):
+        assert processor._qk_first_eligible(attn, hidden_states, None, rotary_emb) == eligible

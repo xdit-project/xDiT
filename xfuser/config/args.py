@@ -283,6 +283,8 @@ class xFuserArgs:
     shard_dit: Optional[bool] = False
     ulysses_degree: Optional[int] = 1
     ring_degree: Optional[int] = 1
+    attn2d_row_degree: int = 1
+    attn2d_col_degree: int = 1
     # tensor parallel
     tensor_parallel_degree: int = 1
     text_encoder_tp_degree: int = 1
@@ -830,6 +832,18 @@ class xFuserArgs:
             help="Ring sequence parallel degree. Used in attention layer.",
         )
         parallel_group.add_argument(
+            "--attn2d_row_degree",
+            type=int,
+            default=1,
+            help="Attention2D query-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parallel_group.add_argument(
+            "--attn2d_col_degree",
+            type=int,
+            default=1,
+            help="Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parallel_group.add_argument(
             "--shard_dit",
             action="store_true",
             help="Enable DiT model sharding. Used together with sequence parallelism.",
@@ -1192,6 +1206,18 @@ class xFuserArgs:
             type=int,
             default=1,
             help="Ring sequence parallel degree. Used in attention layer.",
+        )
+        parser.add_argument(
+            "--attn2d_row_degree",
+            type=int,
+            default=1,
+            help="Attention2D query-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parser.add_argument(
+            "--attn2d_col_degree",
+            type=int,
+            default=1,
+            help="Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
         )
         parser.add_argument(
             "--pipefusion_parallel_degree",
@@ -2011,6 +2037,8 @@ class xFuserArgs:
             sp_config=SequenceParallelConfig(
                 ulysses_degree=self.ulysses_degree,
                 ring_degree=self.ring_degree,
+                attn2d_row_degree=self.attn2d_row_degree,
+                attn2d_col_degree=self.attn2d_col_degree,
                 shard_dit=self.shard_dit,
                 dit_parallel_size=self.dit_parallel_size,
             ),

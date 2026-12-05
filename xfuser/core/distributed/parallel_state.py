@@ -115,6 +115,66 @@ def get_ring_parallel_group():
     return get_sp_group().ring_group
 
 
+def is_attention2d_enabled() -> bool:
+    return _SP is not None and getattr(_SP, "attention2d_row_group", None) is not None
+
+
+def get_attention2d_row_group():
+    """Ranks that share queries and reduce their disjoint KV contributions."""
+    if not is_attention2d_enabled():
+        raise RuntimeError("Attention2D process groups are not initialized")
+    return get_sp_group().attention2d_row_group
+
+
+def get_attention2d_col_group():
+    """Ranks that all-gather KV shards at a fixed grid column."""
+    if not is_attention2d_enabled():
+        raise RuntimeError("Attention2D process groups are not initialized")
+    return get_sp_group().attention2d_col_group
+
+
+def split_attention2d_parallel_ranks(sp_group_ranks, ulysses_degree, row_degree, col_degree):
+    """Split SP ranks with a row-major [row, column, Ulysses] layout."""
+    if min(ulysses_degree, row_degree, col_degree) < 1:
+        raise ValueError("Attention2D and Ulysses degrees must be greater than or equal to 1")
+    size = ulysses_degree * row_degree * col_degree
+    ulysses_groups, row_groups, col_groups = [], [], []
+    for ranks in sp_group_ranks:
+        if len(ranks) != size:
+            raise ValueError(f"Sequence-parallel group must contain {size} ranks for this Attention2D mesh")
+        ulysses_groups.extend(ranks[start : start + ulysses_degree] for start in range(0, size, ulysses_degree))
+        row_groups.extend(
+            [ranks[(row * col_degree + col) * ulysses_degree + u] for col in range(col_degree)]
+            for row in range(row_degree)
+            for u in range(ulysses_degree)
+        )
+        col_groups.extend(
+            [ranks[(row * col_degree + col) * ulysses_degree + u] for row in range(row_degree)]
+            for col in range(col_degree)
+            for u in range(ulysses_degree)
+        )
+    return ulysses_groups, row_groups, col_groups
+
+
+def _new_attention2d_subgroups(sp_group_ranks, ulysses_degree, row_degree, col_degree, backend):
+    ulysses_ranks, row_ranks, col_ranks = split_attention2d_parallel_ranks(
+        sp_group_ranks, ulysses_degree, row_degree, col_degree
+    )
+    # Ring remains disabled. Each rank still needs its one-member Ring group
+    # for existing callers of get_ring_parallel_world_size and rank.
+    ring_ranks = [[rank] for ranks in sp_group_ranks for rank in ranks]
+    rank = torch.distributed.get_rank()
+    own_groups = []
+    for rank_lists in (ulysses_ranks, ring_ranks, row_ranks, col_ranks):
+        own = None
+        for ranks in rank_lists:
+            group = torch.distributed.new_group(ranks, backend=backend)
+            if rank in ranks:
+                own = group
+        own_groups.append(own)
+    return tuple(own_groups)
+
+
 def split_sequence_parallel_ranks(
     sp_group_ranks: List[List[int]], ulysses_degree: int, ring_degree: int
 ) -> Tuple[List[List[int]], List[List[int]]]:
@@ -424,6 +484,8 @@ def initialize_model_parallel(
     vae_parallel_size: int = 0,
     use_parallel_vae: bool = False,
     backend: Optional[str] = None,
+    attn2d_row_degree: int = 1,
+    attn2d_col_degree: int = 1,
 ) -> None:
     if backend is None:
         backend = envs.get_torch_distributed_backend()
@@ -433,9 +495,11 @@ def initialize_model_parallel(
     Arguments:
         data_parallel_degree: number of data parallelism groups.
         classifier_free_guidance_degree: number of GPUs used for Classifier Free Guidance (CFG)
-        sequence_parallel_degree: number of GPUs used for sequence parallelism. sequence_parallel_degree = ulysses_degree * ring_degree
+        sequence_parallel_degree: product of Ulysses, Ring and Attention2D degrees.
         ulysses_degree: number of GPUs used for ulysses sequence parallelism.
         ring_degree: number of GPUs used for ring sequence parallelism.
+        attn2d_row_degree: Attention2D query-sequence partition count.
+        attn2d_col_degree: Attention2D key/value-sequence partition count.
         tensor_parallel_degree: number of GPUs used for tensor parallelism.
         pipeline_parallel_degree: number of GPUs used for pipeline parallelism.
         backend: distributed backend of pytorch collective comm.
@@ -471,15 +535,23 @@ def initialize_model_parallel(
     world_size: int = torch.distributed.get_world_size()
     backend = backend or torch.distributed.get_backend(get_world_group().device_group)
 
+    if min(ulysses_degree, ring_degree, attn2d_row_degree, attn2d_col_degree) < 1:
+        raise ValueError("Sequence-parallel degrees must be greater than or equal to 1")
+    attention2d_degree = attn2d_row_degree * attn2d_col_degree
+    if attention2d_degree > 1 and ring_degree > 1:
+        raise ValueError("Attention2D and Ring parallelism cannot be enabled together")
+    expected_sequence_parallel_degree = ring_degree * ulysses_degree * attention2d_degree
     if sequence_parallel_degree is None:
-        sequence_parallel_degree = ring_degree * ulysses_degree
+        sequence_parallel_degree = expected_sequence_parallel_degree
         logger.info(
-            f"sequence_parallel_degree is not provided, using ring_degree * ulysses_degree = {sequence_parallel_degree}"
+            f"sequence_parallel_degree is not provided, using the product of sequence-parallel degrees = "
+            f"{sequence_parallel_degree}"
         )
 
-    if sequence_parallel_degree != ring_degree * ulysses_degree:
+    if sequence_parallel_degree != expected_sequence_parallel_degree:
         raise ValueError(
-            f"sequence_parallel_degree is not equal to ring_degree * ulysses_degree, {sequence_parallel_degree} != {ring_degree} * {ulysses_degree}"
+            f"sequence_parallel_degree ({sequence_parallel_degree}) must equal Ulysses ({ulysses_degree}) "
+            f"x Ring ({ring_degree}) x Attention2D ({attn2d_row_degree} x {attn2d_col_degree})"
         )
 
     # FIXME: Since the async p2p communication operation of NPU is not same as cuda in torch,
@@ -558,7 +630,15 @@ def initialize_model_parallel(
     # so that they agree when other parallel degrees, for example the
     # tensor-parallel degree, put the sequence-parallel ranks apart.
     sp_group_ranks = rank_generator.get_ranks("sp")
-    ulysses_group, ring_group = _new_sequence_parallel_subgroups(sp_group_ranks, ulysses_degree, ring_degree, backend)
+    attention2d_row_group = attention2d_col_group = None
+    if attention2d_degree > 1:
+        ulysses_group, ring_group, attention2d_row_group, attention2d_col_group = _new_attention2d_subgroups(
+            sp_group_ranks, ulysses_degree, attn2d_row_degree, attn2d_col_degree, backend
+        )
+    else:
+        ulysses_group, ring_group = _new_sequence_parallel_subgroups(
+            sp_group_ranks, ulysses_degree, ring_degree, backend
+        )
     _SP = init_model_parallel_group(
         group_ranks=sp_group_ranks,
         local_rank=get_world_group().local_rank,
@@ -566,6 +646,8 @@ def initialize_model_parallel(
         parallel_mode="sequence",
         ulysses_group=ulysses_group,
         ring_group=ring_group,
+        attention2d_row_group=attention2d_row_group,
+        attention2d_col_group=attention2d_col_group,
     )
 
     global _TP

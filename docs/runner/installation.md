@@ -87,17 +87,22 @@ Check that helper's signature when using another revision. See
 
 The NPU support maps the library's `torch.cuda.*` call sites to `torch.npu.*`
 so it runs untouched on Ascend, but that auto-migration is **opt-in and off by
-default**: set `XDIT_NPU_AUTOMIGRATION=1` to enable it. Without it, a host that
-has both CUDA cards and `torch_npu` keeps its original CUDA semantics. Device
-selection is independent of the migration flag: with an NPU visible, xDiT
-selects the `npu` device and the `hccl` distributed backend whether or not the
-auto-migration is enabled.
+default**: set `XDIT_NPU_AUTOMIGRATION=1` to enable it. Device selection is
+GPU-first: `get_device()` returns `cuda`, `musa`, `mps`, or `npu` in that
+preference order, so an NPU is selected only when no CUDA/ROCm/MUSA/MPS device
+is effective. On an NPU-only host, xDiT selects the `npu` device and the `hccl`
+distributed backend whether or not the auto-migration is enabled. On a host
+that has both CUDA cards and `torch_npu`, automigration off keeps the original
+CUDA semantics (the process runs on CUDA); automigration on routes the process
+to the NPU.
 
-Single-card inference on NPU works with the migration **off** as well: the
-engine's timing, stream and synchronisation helpers pick the effective device
-(`npu` vs `cuda`) directly, so a default-off run needs no process-wide alias.
-The opt-in alias remains available for the broader engine and covers call sites
-this release has not yet made device-aware.
+Single-card FLUX.1-dev inference on NPU is verified with the migration **off**:
+the engine's timing, stream and synchronisation helpers pick the effective
+device (`npu` vs `cuda`) directly, so a default-off run needs no process-wide
+alias. The opt-in alias remains available for the broader engine and covers
+call sites this release has not yet made device-aware (a few loading-path
+`torch.cuda.empty_cache()` / `synchronize()` sites are no-ops under
+default-off, which also retains the allocator's cached memory).
 
 The NPU support was validated on the following environment (other combinations
 should work but are not end-to-end tested by this project):

@@ -654,8 +654,6 @@ class xFuserWan21T2VModel(xFuserWanModel):
     capabilities = ModelCapabilities(
         ulysses_degree=True,
         ring_degree=True,
-        attn2d_row_degree=True,
-        attn2d_col_degree=True,
         fully_shard_degree=True,
         use_fp8_gemms=True,
         use_fp8_text_encoder=True,
@@ -682,6 +680,8 @@ class xFuserWan21T2VModel(xFuserWanModel):
     capabilities = ModelCapabilities(
         ulysses_degree=True,
         ring_degree=True,
+        attn2d_row_degree=True,
+        attn2d_col_degree=True,
         fully_shard_degree=True,
         use_fp8_gemms=True,
         use_fp4_gemms=True,
@@ -936,6 +936,8 @@ class xFuserWan22TI2VModel(xFuserWan21T2VModel):
     capabilities = ModelCapabilities(
         ulysses_degree=True,
         ring_degree=True,
+        attn2d_row_degree=True,
+        attn2d_col_degree=True,
         fully_shard_degree=True,
         use_cfg_parallel=True,
         use_fp8_gemms=True,

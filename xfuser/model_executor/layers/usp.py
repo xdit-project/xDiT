@@ -916,6 +916,9 @@ def _attention2d_usp(
     from xfuser.model_executor.layers.attention2d import attention2d_attn
 
     runtime = get_runtime_state()
+    inputs = (query, key, value, joint_query, joint_key, joint_value)
+    if torch.is_grad_enabled() and any(t.requires_grad for t in inputs if t is not None):
+        raise NotImplementedError("Attention2D currently supports inference only")
     if dropout_p or is_causal:
         raise NotImplementedError("Attention2D requires noncausal attention with dropout_p=0")
     if runtime.fp8_comms is not None or usp_sdma.selected():

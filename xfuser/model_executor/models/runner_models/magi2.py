@@ -17,7 +17,7 @@ from xfuser.core.distributed import (
     get_world_group,
     get_ring_parallel_world_size,
     get_ulysses_parallel_world_size,
-    get_yunchang_process_group,
+    get_ulysses_parallel_group,
     init_distributed_environment,
     initialize_model_parallel,
     initialize_runtime_state,
@@ -44,7 +44,7 @@ from xfuser.model_executor.pipelines.pipeline_magi2 import (
 logger = init_logger(__name__)
 
 
-@register_model("sand-ai/MAGI-2-preview")
+@register_model("MAGI-2-native")
 @register_model("MAGI-2-Preview")
 class xFuserMagi2PreviewModel(xFuserModel):
     attention_heads = 24
@@ -178,9 +178,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
             initialize_model_parallel(ulysses_degree=world, ring_degree=1)
         if get_ulysses_parallel_world_size() != world or get_ring_parallel_world_size() != 1:
             raise ValueError("Existing xDiT parallel state does not match MAGI-2's Ulysses-only world.")
-        if world > 1 and torch.distributed.get_process_group_ranks(get_yunchang_process_group().ULYSSES_PG) != list(
-            range(world)
-        ):
+        if world > 1 and torch.distributed.get_process_group_ranks(get_ulysses_parallel_group()) != list(range(world)):
             raise ValueError("xDiT Ulysses rank order must match the native MAGI-2 CP/EP world.")
         initialize_runtime_state(engine_config=self.engine_config)
         initialize_native_parallel(world, self.native_config.engine_config.distributed_timeout_minutes)

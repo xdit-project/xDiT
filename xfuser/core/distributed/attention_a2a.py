@@ -3,6 +3,7 @@
 import ctypes
 import inspect
 import socket
+from dataclasses import replace
 
 import torch
 import torch.distributed as dist
@@ -11,7 +12,7 @@ from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
     fake_packed_raw_outputs,
     packed_output_views,
 )
-from xfuser.logger import init_logger
+from xfuser.logger import init_logger, warn_once
 
 try:
     from torch._higher_order_ops.effects import (
@@ -29,7 +30,7 @@ try:
 except (AttributeError, ImportError):
     has_side_effect = None
 
-from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch
+from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch, sol_input_recipe
 from xfuser.config.attention_a2a_codecs import (
     E4M3_EXTERNAL_SCALE,
     MXFP4,
@@ -489,7 +490,7 @@ def configure_attention_a2a(
         _activate_attention_a2a_config(AttentionA2AConfig() if config.enabled else config)
         return
     try:
-        resolved = config.resolve_for_backend(attention_backend)
+        resolved = _without_unserved_sol_input(config, config.resolve_for_backend(attention_backend), attention_backend)
     except ValueError:
         # A hybrid schedule installs its first concrete backend immediately
         # before the first denoising step. The initialization backend itself is
@@ -499,6 +500,25 @@ def configure_attention_a2a(
         _activate_attention_a2a_config(AttentionA2AConfig())
         return
     _activate_attention_a2a_config(resolved)
+
+
+def _without_unserved_sol_input(policy, resolved, attention_backend):
+    """``resolved``, or its output hop alone where the backend's Sol-Attn row cannot consume the
+    input hop's operands with this AITER (the MXFP4 row needs mha_v4_sol_prequantized). That holds
+    under ``auto`` with the output hop; any other policy has no hop left and refuses."""
+    recipe = sol_input_recipe(attention_backend) if resolved.enabled else None
+    if recipe is None:
+        return resolved
+    from xfuser.core.attention.sparsity.sol import sol_attn_prequantized_unavailable
+
+    reason = sol_attn_prequantized_unavailable(recipe)
+    if reason is None:
+        return resolved
+    name = attention_backend.name.lower() if hasattr(attention_backend, "name") else str(attention_backend)
+    if policy.is_auto and resolved.output_enabled:
+        warn_once(logger, "[ATTENTION_A2A] %s keeps the output hop alone: %s", name, reason)
+        return replace(resolved, profile="none", hadamard="auto")
+    raise ValueError(f"Attention A2A input hop for {name}: {reason}")
 
 
 def _clear_hip_error_left_by(what: str) -> None:
@@ -574,7 +594,11 @@ def activate_attention_a2a_backend(attention_backend) -> None:
         return
     if _INPUT_PENDING:
         raise RuntimeError("cannot switch Attention A2A recipe while Q/K/V roles are pending")
-    resolved = _ATTENTION_A2A_POLICY.resolve_for_backend(attention_backend)
+    resolved = _without_unserved_sol_input(
+        _ATTENTION_A2A_POLICY,
+        _ATTENTION_A2A_POLICY.resolve_for_backend(attention_backend),
+        attention_backend,
+    )
     _activate_attention_a2a_config(resolved)
 
 

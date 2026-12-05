@@ -442,13 +442,43 @@ def test_auto_alternates_between_both_hops_and_the_output_hop_alone():
     _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
 
-    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sol")
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_f6f4_sol")
     assert fused_a2a_integration.get_fused_a2a_profile() == "none"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
 
     fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp6")
     assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+def _sol_prequantized(reason):
+    """Make this AITER serve Sol-Attn rows over pre-quantized operands (reason None) or not."""
+    return mock.patch("xfuser.core.attention.sparsity.sol.sol_attn_prequantized_unavailable", return_value=reason)
+
+
+def test_auto_gives_the_mxfp4_sol_row_both_hops_where_aiter_serves_it():
+    with _sol_prequantized(None):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp4_sol")
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp4-mxfp4"
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+def test_auto_keeps_the_mxfp4_sol_steps_on_the_output_hop_with_an_aiter_that_cannot_serve_them():
+    with _sol_prequantized("needs AITER's mha_v4_sol_prequantized"):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+        fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sol")
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == "none"
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
+
+
+def test_an_explicit_profile_refuses_the_mxfp4_sol_row_aiter_cannot_serve():
+    with (
+        _sol_prequantized("needs AITER's mha_v4_sol_prequantized"),
+        pytest.raises(ValueError, match="input hop for aiter_mxfp4_sol: needs AITER's mha_v4_sol_prequantized"),
+    ):
+        _configure_on_tier1(AttentionA2AConfig(profile="mxfp4-mxfp4", output="mori"), "aiter_mxfp4_sol")
 
 
 def test_output_hop_follows_the_active_recipe():

@@ -335,7 +335,8 @@ def test_the_a2a_launcher_refuses_what_has_no_route_over_the_input_hop(name):
 @pytest.mark.parametrize(
     "recipe, change, match",
     [
-        ("mxfp4", {}, "'mxfp4' takes no pre-quantized operands"),
+        ("f6f6", {}, "'f6f6' takes no pre-quantized operands"),
+        ("mxfp4", {}, "needs AITER's mha_v4_sol_prequantized"),
         ("i8fp8", {"query": torch.zeros((1, 256, 2, 128), dtype=torch.bfloat16)}, "takes torch.int8 Q codes"),
         ("i8fp8", {"key_descale": torch.ones(2)}, "takes one float32 K descale"),
         ("fp8", {"value_descale": torch.ones(1, dtype=torch.bfloat16)}, "takes one float32 V descale"),
@@ -345,7 +346,7 @@ def test_prequantized_operands_are_a_per_tensor_rows_codes_and_descales(monkeypa
     """Checked before any AITER call: a mismatched view would otherwise reach the kernel as data."""
     from xfuser.core.attention.sparsity import sol
 
-    monkeypatch.setattr(sol, "_AITER", SimpleNamespace(fp8_dtype=torch.float8_e4m3fn))
+    monkeypatch.setattr(sol, "_AITER", SimpleNamespace(fp8_dtype=torch.float8_e4m3fn, prequantized=None))
     qk = torch.int8 if recipe == "i8fp8" else torch.float8_e4m3fn
     operands = {
         "query": torch.zeros((1, 256, 2, 128), dtype=qk),
@@ -359,6 +360,52 @@ def test_prequantized_operands_are_a_per_tensor_rows_codes_and_descales(monkeypa
 
     with pytest.raises(sol.SolAttnUnsupported, match=match):
         sol.sol_attn_bshd_prequantized(**operands, recipe=recipe, beta=0.5)
+
+
+def _mxfp4_operands():
+    """MXFP4 codes and E8M0 scales in the shapes the input hop's views give them."""
+    return {
+        "query": torch.zeros((1, 256, 2, 64), dtype=torch.uint8),
+        "key": torch.zeros((1, 256, 2, 64), dtype=torch.uint8),
+        "value": torch.zeros((1, 256, 2, 128), dtype=torch.uint8),
+        "query_descale": torch.zeros((1, 256, 2, 4), dtype=torch.uint8),
+        "key_descale": torch.zeros((1, 256, 2, 4), dtype=torch.uint8),
+        "value_descale": torch.zeros((1, 2, 1024), dtype=torch.uint8),
+    }
+
+
+def test_prequantized_mxfp4_codes_go_to_aiters_route_with_the_calls_settings(monkeypatch):
+    """AITER routes and pools the MXFP4 row on the codes; xDiT hands them over as they came, with
+    the call's beta and tile and the head dim's softmax scale, which the hop folded into Q."""
+    from xfuser.core.attention.sparsity import sol
+
+    seen = {}
+
+    def record(*operands, **kwargs):
+        seen.update(kwargs, operands=operands)
+        return torch.zeros((1, 256, 2, 128), dtype=torch.bfloat16)
+
+    monkeypatch.setattr(sol, "_AITER", SimpleNamespace(prequantized=record, fmt=SimpleNamespace(MXFP4="MXFP4")))
+    operands = _mxfp4_operands()
+
+    sol.sol_attn_bshd_prequantized(**operands, recipe="mxfp4", beta=0.25, block_tile=(256, 128))
+
+    assert all(actual is expected for actual, expected in zip(seen["operands"][:6], operands.values(), strict=True))
+    assert seen["operands"][6:] == ("MXFP4", "MXFP4", "MXFP4")
+    assert (seen["beta"], seen["softmax_scale"], seen["block_tile"]) == (0.25, 128**-0.5, (256, 128))
+
+
+@pytest.mark.parametrize(
+    "change, match",
+    [({"tilt_rank": 1}, "--solattn_tilt_rank needs the BF16 Q"), ({"key_seqlen": 200}, "cannot be shortened")],
+)
+def test_prequantized_mxfp4_refuses_what_its_codes_cannot_serve(monkeypatch, change, match):
+    from xfuser.core.attention.sparsity import sol
+
+    monkeypatch.setattr(sol, "_AITER", SimpleNamespace(prequantized=lambda *a, **k: None))
+
+    with pytest.raises(sol.SolAttnUnsupported, match=match):
+        sol.sol_attn_bshd_prequantized(**_mxfp4_operands(), recipe="mxfp4", beta=0.5, block_tile=(256, 128), **change)
 
 
 def test_the_backend_drops_a_declared_trailing_pad_by_length(monkeypatch):

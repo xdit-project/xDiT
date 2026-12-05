@@ -453,9 +453,14 @@ def test_a_sol_backend_zeroes_the_kv_pad_rows_its_rank_holds_before_the_input_ho
 
 @pytest.mark.parametrize(
     ("backend", "valid_kv_len"),
-    [(AttentionBackendType.AITER_I8FP8, 13), (AttentionBackendType.AITER_I8FP8_SOL, None)],
+    [
+        (AttentionBackendType.AITER_I8FP8, 13),
+        # The MXFP4 profile trims K/V at valid_kv_len itself, scales included.
+        (AttentionBackendType.AITER_MXFP4_SOL, 13),
+        (AttentionBackendType.AITER_I8FP8_SOL, None),
+    ],
 )
-def test_the_kv_pad_rows_stay_as_they_are_for_a_dense_backend_or_an_unpadded_call(backend, valid_kv_len):
+def test_the_kv_pad_rows_stay_as_they_are_unless_a_per_tensor_sol_row_takes_them(backend, valid_kv_len):
     runtime = _runtime_state()
     runtime.attention_backend = backend
     key = torch.ones(1, 8, 2, 128)

@@ -56,7 +56,7 @@ from xfuser.core.distributed.attention_a2a import (
     use_fused_a2a_output,
     use_fused_a2a_packed,
 )
-from xfuser.config.attention_a2a import sol_input_recipe
+from xfuser.config.attention_a2a import sol_input_recipe, sol_input_scales_span_kv_pad
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.ulysses_layout import from_send_layout
 from xfuser.model_executor.layers.quantized_attention_output import (
@@ -768,13 +768,13 @@ def usp_fused_a2a_input_v(input, pending, valid_kv_len=None):
 
 def _zero_trailing_kv_pad_for_sol(tensor, valid_kv_len, *, sequence_dim):
     """Zero, in place, the rows of this rank's K or V slice at or past ``valid_kv_len`` when a
-    Sol-Attn row consumes the input hop.
+    Sol-Attn per-tensor row consumes the input hop.
 
     Sol-Attn quantizes K/V over the valid tokens only, but the hop's per-tensor K/V scales span
     the whole exchanged sequence, where a pad row that is not zero could set a larger scale. The
     pad rows are dropped after the exchange, so zeroing them changes nothing else.
     """
-    if valid_kv_len is None or sol_input_recipe(get_runtime_state().attention_backend) is None:
+    if valid_kv_len is None or not sol_input_scales_span_kv_pad(get_runtime_state().attention_backend):
         return tensor
     local = tensor.shape[sequence_dim]
     start = max(valid_kv_len - get_ulysses_parallel_rank() * local, 0)

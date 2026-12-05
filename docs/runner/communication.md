@@ -163,12 +163,17 @@ Auto selects a recipe from the attention backend:
 | `aiter_mxfp6` | `mxfp6-e4m3` |
 | `aiter_f6f6` | `mxfp6-mxfp6` |
 | `aiter_f6f4` | `mxfp6-mxfp4` |
-| `aiter_mxfp4`, `aiter_f4f4` | `mxfp4-mxfp4` |
+| `aiter_mxfp4`, `aiter_f4f4`, `aiter_mxfp4_sol` | `mxfp4-mxfp4` |
 
-Sol-Attn's per-tensor rows take the dense rows' profiles: they route and pool on
-the quantized codes, so the operands the hop delivers serve them directly. Its MX
-rows route on BF16 block means, which the hop does not carry, so they have no
-input recipe.
+Sol-Attn's rows take the dense rows' profiles. The per-tensor rows route and pool
+on the quantized codes, so the operands the hop delivers serve them directly.
+The MXFP4 row routes and pools on block means, which AITER's
+`mha_v4_sol_prequantized` takes from the received codes rather than the BF16
+input; with an AITER without it, the MXFP4 steps keep the output hop alone. The
+means then carry MXFP4's rounding: a few blocks near the routing threshold land
+differently, at the same accuracy against dense attention. Sol-Attn's other MX
+rows have no input recipe, and `--solattn_tilt_rank` is not served over the
+hop.
 
 An explicit profile requires a matching attention backend from this table.
 For hybrid attention, set `--attention_a2a auto`. Every scheduled backend must
@@ -214,8 +219,9 @@ support the output hop.
 
 The output hop serves any attention backend, because it starts from the attention
 output. Without the input hop, Q/K/V take the regular Ulysses exchange and the
-attention backend runs as usual. In this Sol-Attn schedule the INT8 steps take
-both hops and the MXFP4 steps, which have no input recipe, the output hop alone:
+attention backend runs as usual. In this Sol-Attn schedule every step takes both
+hops, and the MXFP4 steps the output hop alone with an AITER that cannot serve
+their input:
 
 ```bash
 xdit --model Wan2.2-I2V --prompt "A cat on a surfboard" --ulysses_degree 8 \

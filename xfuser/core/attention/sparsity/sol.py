@@ -76,11 +76,17 @@ def _probe_aiter():
     except ImportError:
         # Predates the MXFP6 Q/K, FP8 V row, which is then reported as not served.
         quantize_v_fp8 = None
+    try:
+        from aiter.ops.mha_v4 import mha_v4_sol_prequantized
+    except ImportError:
+        # Predates routing and pooling pre-quantized MX operands from their codes.
+        mha_v4_sol_prequantized = None
     from aiter import dtypes
 
     return SimpleNamespace(
         fp8_dtype=dtypes.fp8,
         sol=mha_v4_sol,
+        prequantized=mha_v4_sol_prequantized,
         packed=mha_v4_packed,
         prepare=sol_prepare,
         native_fp8_format=native_fp8_format,
@@ -1032,16 +1038,35 @@ def _sol_attn_quantized(
 # and pooling read them directly, and codes quantized elsewhere, such as by Attention A2A's input
 # hop, serve them as well as the ones _quantize builds.
 SOL_ATTN_PER_TENSOR_RECIPES = ("fp8", "i8fp8")
+# The MX rows whose codes AITER's mha_v4_sol_prequantized routes and pools on itself.
+SOL_ATTN_PREQUANTIZED_MX_RECIPES = ("mxfp4",)
+
+
+def sol_attn_prequantized_unavailable(recipe):
+    """Why this build cannot run `recipe`'s row over pre-quantized operands, or None if it can."""
+    if _AITER is None:
+        return str(_sol_attn_unavailable())
+    recipe = _resolve_recipe(recipe)
+    if recipe.id in SOL_ATTN_PER_TENSOR_RECIPES:
+        return None
+    if recipe.id in SOL_ATTN_PREQUANTIZED_MX_RECIPES:
+        if _AITER.prequantized is None:
+            return f"Sol-Attn's '{recipe.id}' row over pre-quantized operands needs AITER's mha_v4_sol_prequantized"
+        return None
+    return (
+        f"Sol-Attn '{recipe.id}' takes no pre-quantized operands; the rows "
+        f"{', '.join(SOL_ATTN_PER_TENSOR_RECIPES + SOL_ATTN_PREQUANTIZED_MX_RECIPES)} do"
+    )
 
 
 def sol_attn_code_dtypes(recipe):
-    """The dtypes of `recipe`'s Q/K and V codes, as its quantizers return them."""
+    """The dtypes of `recipe`'s Q/K and V codes, as its quantizers return them; MX codes are bytes."""
+    reason = sol_attn_prequantized_unavailable(recipe)
+    if reason is not None:
+        raise SolAttnUnsupported(reason)
     recipe = _resolve_recipe(recipe)
-    if recipe.id not in SOL_ATTN_PER_TENSOR_RECIPES:
-        raise SolAttnUnsupported(
-            f"Sol-Attn '{recipe.id}' takes no pre-quantized operands; the per-tensor rows "
-            f"{', '.join(SOL_ATTN_PER_TENSOR_RECIPES)} do"
-        )
+    if recipe.id in SOL_ATTN_PREQUANTIZED_MX_RECIPES:
+        return torch.uint8, torch.uint8
     fp8 = _AITER.fp8_dtype
     return (torch.int8 if recipe.qk_format == "INT8" else fp8), fp8
 
@@ -1068,6 +1093,11 @@ def sol_attn_bshd_prequantized(
     them. Routing reads the codes, so the result is what sol_attn_bhsd computes over the bf16
     operands they were quantized from, wherever that happened.
 
+    For the MXFP4 row: the codes and E8M0 scales as quantize_mxfp4_q (its softmax multiplier
+    folded in), quantize_mxfp4_k and quantize_v_mxfp4_fp6_p pack them, K and V viewed at the real
+    key length. AITER routes and pools on the codes' block means where sol_attn_bhsd takes them
+    from the BF16 input, so the selection and the pooled correction differ slightly from its.
+
     key_seqlen drops a trailing key pad as in sol_attn_bhsd; the query rows are all attended.
     """
     if _AITER is None:
@@ -1077,6 +1107,31 @@ def sol_attn_bshd_prequantized(
     for name, codes, dtype in (("Q", query, qk_dtype), ("K", key, qk_dtype), ("V", value, v_dtype)):
         if codes.dtype != dtype:
             raise SolAttnUnsupported(f"Sol-Attn '{recipe.id}' takes {dtype} {name} codes, got {codes.dtype}")
+    if recipe.id in SOL_ATTN_PREQUANTIZED_MX_RECIPES:
+        if tilt_rank:
+            raise SolAttnUnsupported(
+                "--solattn_tilt_rank needs the BF16 Q and K's block variances, which pre-quantized MX operands do not carry"
+            )
+        if key_seqlen is not None and key_seqlen != key.shape[1]:
+            raise SolAttnUnsupported("pre-quantized MX K/V arrive at their real key length and cannot be shortened")
+        block_tile = sol_attn_block_tile(recipe, block_tile)
+        _warn_if_kv_too_short(key.shape[1], block_tile[1])
+        qk_format = _format(recipe.qk_format)
+        return _AITER.prequantized(
+            query,
+            key,
+            value,
+            query_descale,
+            key_descale,
+            value_descale,
+            qk_format,
+            qk_format,
+            _format(recipe.v_format),
+            beta=beta,
+            # Two E2M1 codes per byte.
+            softmax_scale=(2 * query.shape[-1]) ** -0.5 if softmax_scale is None else softmax_scale,
+            block_tile=block_tile,
+        )
     for name, descale in (("Q", query_descale), ("K", key_descale), ("V", value_descale)):
         if descale.dtype != torch.float32 or descale.numel() != 1:
             raise SolAttnUnsupported(

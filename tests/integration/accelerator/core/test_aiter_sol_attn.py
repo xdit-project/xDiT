@@ -565,6 +565,33 @@ def test_prequantized_operands_reproduce_the_raw_path(recipe, valid):
     assert torch.equal(out.permute(0, 2, 1, 3), expected)
 
 
+@pytest.mark.parametrize("valid", [1024, 1001])
+def test_prequantized_mxfp4_operands_take_aiters_route_as_they_came(valid):
+    """The MXFP4 row routes and pools on the codes inside AITER, so xDiT's part is the hand-over:
+    the codes and scales untouched, with the call's beta, the row's tile and the head dim's
+    softmax scale, which the input hop folds into Q."""
+    _require_sol_recipe("mxfp4")
+    from aiter.ops import mha_v4
+
+    if not hasattr(mha_v4, "mha_v4_sol_prequantized"):
+        pytest.skip("this AITER predates mha_v4_sol_prequantized")
+    from xfuser.core.attention.sparsity.sol import sol_attn_bshd_prequantized
+
+    query, key, value = (tensor.permute(0, 2, 1, 3).contiguous() for tensor in _operands())
+    mx = mha_v4.AttentionFormat.MXFP4
+
+    with torch.no_grad():
+        q, q_scale = mha_v4.quantize_mxfp4_q(query, mha_v4.mha_v4_q_multiplier(query.shape[-1] ** -0.5))
+        k_raw, k_scale = mha_v4.quantize_mxfp4_k(key[:, :valid])
+        v_raw, v_scale = mha_v4.quantize_v_mxfp4_fp6_p(value[:, :valid])
+        k = mha_v4.mxfp4_k_view(k_raw, k_scale)
+        v = mha_v4.mxfp4_v_view(v_raw, v_scale, valid)
+        expected = mha_v4.mha_v4_sol_prequantized(q, k, v, q_scale, k_scale, v_scale, mx, mx, mx, beta=0.5)
+        out = sol_attn_bshd_prequantized(q, k, v, q_scale, k_scale, v_scale, recipe="mxfp4", beta=0.5)
+
+    assert torch.equal(out, expected)
+
+
 @pytest.mark.parametrize("recipe", ALL_RECIPES)
 @pytest.mark.parametrize(
     ("seqlen", "head_cost"),

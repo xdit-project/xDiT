@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 from typing import Optional
 
-from xfuser.model_executor.layers.aiter_imports import load_aiter, require_aiter
+from xfuser.core.utils.aiter_imports import load_aiter, require_aiter
 
 # base_model.py reports a missing AITER before fp8 is used.
 _SHUFFLE = "aiter.ops.shuffle"

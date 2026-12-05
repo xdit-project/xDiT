@@ -1,5 +1,6 @@
 """Feature-gated MoRI fused all-to-all integration for Wan USP."""
 
+import ctypes
 import inspect
 import socket
 
@@ -468,6 +469,22 @@ def configure_attention_a2a(
     _activate_attention_a2a_config(resolved)
 
 
+def _clear_hip_error_left_by(what: str) -> None:
+    """Read and clear an error `what` left pending in HIP's per-thread last-error slot.
+
+    PyTorch reads that slot after its next kernel launch, so a stale error there fails whatever op
+    runs next.
+    """
+    try:
+        hip = ctypes.CDLL("libamdhip64.so")
+    except OSError:
+        return
+    error = hip.hipGetLastError()
+    if error:
+        hip.hipGetErrorName.restype = ctypes.c_char_p
+        logger.warning("%s left HIP error %s pending; cleared it", what, hip.hipGetErrorName(error).decode())
+
+
 def shutdown_attention_a2a() -> None:
     """Synchronously release MoRI and all process-local Attention A2A state."""
     global _ATTENTION_A2A_POLICY
@@ -489,6 +506,9 @@ def shutdown_attention_a2a() -> None:
             import mori.shmem as ms
 
             ms.shmem_finalize()
+            # Once AITER's A2A ops have used MoRI's heap, shmem_finalize returns normally with
+            # hipErrorInvalidValue still pending.
+            _clear_hip_error_left_by("MoRI's shmem_finalize")
     except Exception as exc:  # noqa: BLE001 - cleanup still has to release process state
         finalize_error = exc
     finally:

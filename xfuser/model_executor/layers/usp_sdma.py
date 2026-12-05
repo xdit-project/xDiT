@@ -742,12 +742,17 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
     return True
 
 
-def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_kwargs, group: dist.ProcessGroup):
+def grouped_qkv_attention(
+    attn, hidden_states, norm_rope, *, backend, attention_kwargs, group: dist.ProcessGroup, pack=None
+):
     """Ulysses attention with Q/K/V projected one head group at a time; returns USP's [b, H, s, d],
     or None when the call cannot take this path (the processor then runs its usual one).
 
     `norm_rope(q, k, v)` takes one group's [b, s, h, d] projections, with every rank's heads of
     the group, and returns them normed and rotated, as the model does for all heads.
+    `pack(qkv, world, head_dim)`, if given, replaces both `norm_rope` and `ulysses.pack_group` for
+    a group: from the group's [b, s, 3 * h * d] projection it returns what they would give, up to
+    rounding, or None to leave the group to them.
     """
     if not overlap_qkv():
         return None
@@ -793,9 +798,12 @@ def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_
             qkv = torch.nn.functional.linear(hidden_states, weight, bias)
         else:
             qkv = torch.ops.xfuser.sdma_ulysses_linear(token, hidden_states, weight, bias)
-        q, k, v = (x.unflatten(-1, (-1, head_dim)) for x in qkv.chunk(3, dim=-1))
-        q, k, v = norm_rope(q, k, v)
-        packed.append(ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)]))
+        group_packed = None if pack is None else pack(qkv, world, head_dim)
+        if group_packed is None:
+            q, k, v = (x.unflatten(-1, (-1, head_dim)) for x in qkv.chunk(3, dim=-1))
+            q, k, v = norm_rope(q, k, v)
+            group_packed = ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)])
+        packed.append(group_packed)
         token = send(token, packed[-1], g, [], group.group_name)
     return finish(
         token,

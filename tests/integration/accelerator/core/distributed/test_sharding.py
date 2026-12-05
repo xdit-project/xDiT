@@ -5,16 +5,12 @@ that is visible on one device: dtype conversion, a missing wrap attribute, and
 preserving the parameter count.
 """
 
-import gc
-import queue
-import traceback
-
-import pytest
 import torch
 import torch.nn as nn
 import torch.distributed as dist
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 
+from _spawn import spawn_accelerator_ranks
 from xfuser.core.distributed.sharding import shard_component
 
 
@@ -83,64 +79,14 @@ def _check_parameter_count():
     )
 
 
-def _guard(init_method, check, result_queue):
-    torch.cuda.set_device(0)
-    try:
-        dist.init_process_group(
-            backend="nccl",
-            init_method=init_method,
-            rank=0,
-            world_size=1,
-        )
-        check()
-    except Exception:
-        result_queue.put(traceback.format_exc())
-        raise
-    finally:
-        gc.collect()
-        try:
-            torch.cuda.synchronize()
-        finally:
-            if dist.is_initialized():
-                dist.destroy_process_group()
-            torch.cuda.empty_cache()
-    result_queue.put(None)
+def _worker(rank, world_size, init_method, check):
+    torch.cuda.set_device(rank)
+    dist.init_process_group(backend="nccl", init_method=init_method, rank=rank, world_size=world_size)
+    check()
 
 
 def _run_isolated(check, tmp_path):
-    if not torch.cuda.is_available():
-        pytest.skip("requires an accelerator device")
-    if not dist.is_nccl_available():
-        pytest.skip("NCCL/RCCL is unavailable")
-
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    process = context.Process(
-        target=_guard,
-        args=(f"file://{tmp_path / 'nccl-init'}", check, result_queue),
-    )
-    process.start()
-    # Include interpreter startup and cold imports on slow filesystems (#817).
-    process.join(600)
-    if process.is_alive():
-        process.terminate()
-        process.join(5)
-    if process.is_alive():
-        process.kill()
-        process.join(5)
-
-    errors = []
-    while True:
-        try:
-            item = result_queue.get(timeout=1)
-        except queue.Empty:
-            break
-        if item is not None:
-            errors.append(item)
-
-    if process.exitcode != 0 or errors:
-        details = [f"exit code: {process.exitcode}", *errors]
-        pytest.fail("\n".join(details))
+    spawn_accelerator_ranks(_worker, tmp_path, world_size=1, args=(check,))
 
 
 def test_shard_component_with_dtype(tmp_path):

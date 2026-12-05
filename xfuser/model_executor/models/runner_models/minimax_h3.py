@@ -21,6 +21,7 @@ from xfuser.core.distributed import (
     get_vae_parallel_group,
     get_world_group,
 )
+from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
 from xfuser.envs import PACKAGES_CHECKER, get_device_name
@@ -778,10 +779,9 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
             )
         for backend in _selected_attention_backends(config):
             if backend == AttentionBackendType.AITER_FP8:
-                try:
-                    from aiter import flash_attn_varlen_fp8_pertensor_func  # noqa: F401
-                except ImportError:
-                    raise RuntimeError("MiniMax-H3 FP8 attention requires AITER varlen FP8 flash attention.") from None
+                if getattr(load_aiter(), "flash_attn_varlen_fp8_pertensor_func", None) is None:
+                    reason = import_failure_reason("aiter") or "aiter has no flash_attn_varlen_fp8_pertensor_func"
+                    raise RuntimeError(f"MiniMax-H3 FP8 attention requires AITER varlen FP8 flash attention: {reason}")
 
         ulysses_degree = config.ulysses_degree or 1
         if ulysses_degree not in _SUPPORTED_ULYSSES_DEGREES:

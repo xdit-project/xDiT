@@ -5,7 +5,7 @@ import math
 from typing import Optional
 from xfuser.config.attention_a2a_codecs import MXFP4
 from xfuser.core.distributed.runtime_state import get_runtime_state
-from xfuser.model_executor.layers.aiter_imports import require_aiter
+from xfuser.core.utils.aiter_imports import require_aiter
 from xfuser.model_executor.layers.quantized_attention_output import prequantized_consumer
 
 # base_model.py reports a missing AITER before the mxfp4 GEMMs are used.

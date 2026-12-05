@@ -1,7 +1,5 @@
 """Real two-rank coverage for the circular PipeFusion transport."""
 
-import queue
-import time
 import traceback
 
 import pytest
@@ -9,7 +7,13 @@ import pytest
 pytestmark = pytest.mark.gloo
 
 
-def _worker(rank, init_method, result_queue):
+def _worker(rank, world_size, init_method, result_queue):
+    # A pool rank runs later test bodies, so the patches of this body go away after it.
+    with pytest.MonkeyPatch.context() as patches:
+        _worker_body(rank, world_size, init_method, result_queue, patches)
+
+
+def _worker_body(rank, world_size, init_method, result_queue, patches):
     import torch
     import torch.distributed as dist
 
@@ -25,10 +29,10 @@ def _worker(rank, init_method, result_queue):
             backend="gloo",
             init_method=init_method,
             rank=rank,
-            world_size=2,
+            world_size=world_size,
         )
-        group_coordinator.envs.get_device = lambda _local_rank: torch.device("cpu")
-        group_coordinator.synchronize = lambda: None
+        patches.setattr(group_coordinator.envs, "get_device", lambda _local_rank: torch.device("cpu"))
+        patches.setattr(group_coordinator, "synchronize", lambda: None)
         group = group_coordinator.PipelineGroupCoordinator([[0, 1]], rank, "gloo")
         group.set_config(torch.float32)
         seen = []
@@ -65,41 +69,15 @@ def _worker(rank, init_method, result_queue):
         result_queue.put(("ok", rank, result))
     except Exception:  # noqa: BLE001 - child traceback is returned to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist.is_initialized():
-            dist.destroy_process_group()
 
 
-def test_circular_transport_completes_without_hanging(tmp_path):
+def test_circular_transport_completes_without_hanging(tmp_path, run_spawned):
     torch = pytest.importorskip("torch")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("Gloo distributed support is unavailable")
 
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    init_method = f"file://{tmp_path / 'init'}"
-    processes = [context.Process(target=_worker, args=(rank, init_method, result_queue)) for rank in range(2)]
-    deadline = time.monotonic() + 180
-    for process in processes:
-        process.start()
-    for process in processes:
-        process.join(max(0, deadline - time.monotonic()))
+    results = run_spawned(_worker, f"file://{tmp_path / 'init'}", world_size=2, timeout=180)
 
-    hung = [process.pid for process in processes if process.is_alive()]
-    for process in processes:
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-
-    results = []
-    while len(results) < 2:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            break
-
-    assert not hung, f"PipeFusion Gloo workers hung: {hung}"
-    assert [process.exitcode for process in processes] == [0, 0]
     assert all(result[0] == "ok" for result in results), results
     seen = {rank: values for _, rank, values in results}
     assert seen[0] == (

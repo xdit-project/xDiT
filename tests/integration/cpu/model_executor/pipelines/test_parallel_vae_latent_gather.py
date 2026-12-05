@@ -1,8 +1,6 @@
 """Gathering latents for the parallel VAE creates its process group once, on every rank."""
 
 import datetime
-import queue
-import time
 import traceback
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,7 +17,6 @@ _REQUESTS = 3
 
 
 def _gather_worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         import torch
         import torch.distributed as dist
@@ -77,62 +74,24 @@ def _gather_worker(rank, world_size, init_method, result_queue):
         result_queue.put(("returned", rank, calls, gathered))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
-
-
-def _run_spawned(torch, init_method, *, timeout):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(
-            target=_gather_worker,
-            args=(rank, _WORLD_SIZE, init_method, result_queue),
-        )
-        for rank in range(_WORLD_SIZE)
-    ]
-    for process in processes:
-        process.start()
-
-    deadline = time.monotonic() + timeout
-    for process in processes:
-        process.join(max(0.0, deadline - time.monotonic()))
-
-    hung = [process.pid for process in processes if process.is_alive()]
-    for process in processes:
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-
-    results = []
-    while len(results) < _WORLD_SIZE:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            break
-    return processes, hung, results
 
 
 def _requests(*ranks):
     return [[float(10 * rank + request_idx) for rank in ranks] for request_idx in range(_REQUESTS)]
 
 
-def test_repeated_requests_create_the_vae_gather_group_once_on_every_rank(tmp_path):
+def test_repeated_requests_create_the_vae_gather_group_once_on_every_rank(tmp_path, run_spawned):
     torch = pytest.importorskip("torch")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed with the gloo backend is unavailable")
 
-    processes, hung, results = _run_spawned(
-        torch,
+    results = run_spawned(
+        _gather_worker,
         f"file://{tmp_path / 'vae-gather-init'}",
+        world_size=_WORLD_SIZE,
         timeout=120,
     )
 
-    assert not hung, f"latent gather hung; results so far: {results}"
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
     # Rank 0 is not DP-last, so it keeps its own latents; rank 1 gathers only its own.
     assert {rank: (calls, gathered) for _, rank, calls, gathered in results} == {
         0: (1, _requests(0)),

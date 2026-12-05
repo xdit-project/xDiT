@@ -21,6 +21,7 @@ import torch.distributed as dist
 
 from xfuser.logger import init_logger
 from xfuser.config.config import DEFAULT_FP8_COMMS_SAFETY_FACTOR
+from xfuser.core.utils.aiter_imports import load_aiter
 
 logger = init_logger(__name__)
 
@@ -34,11 +35,8 @@ def _fp8_dtype() -> torch.dtype:
     only on a machine without AITER, where fp8 comms cannot run. Import AITER
     here and not at module load: the import initializes the GPU runtime (#1041).
     """
-    try:
-        from aiter.dtypes import fp8
-    except Exception:  # noqa: BLE001 - absence is the answer
-        return torch.float8_e4m3fn
-    return fp8
+    fp8 = getattr(load_aiter("aiter.dtypes"), "fp8", None)
+    return torch.float8_e4m3fn if fp8 is None else fp8
 
 
 _FP8_LOG_SCALES = os.environ.get("XFUSER_FP8_LOG_SCALES", "").lower() in ("1", "true")
@@ -246,10 +244,9 @@ class Fp8CommsState:
             ],
             dim=0,
         )
-        # yunchang imports AITER, which initializes the GPU runtime (#1041).
-        from yunchang.globals import PROCESS_GROUP
+        from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group
 
-        dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=PROCESS_GROUP.ULYSSES_PG)
+        dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=get_ulysses_parallel_group())
         # A smaller safety_factor enlarges the scale so live values above the
         # calibrated amax still map below FP8_MAX -> no clipping. Free for fp8.
         scales = maxes.clamp(min=1e-6) / (dtype_max * self.safety_factor)

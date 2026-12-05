@@ -22,6 +22,8 @@ def build(monkeypatch):
         if "H3" in name:
             # MiniMax-H3 runners infer the task from input images, which these runs have none of.
             cli.setdefault("task", "t2va")
+        if "HunyuanVideo-1.5" in name:
+            cli.setdefault("task", "t2v")
         config = xFuserArgs(model=name, **cli)
         MODEL_REGISTRY[name](config)
         return config
@@ -43,6 +45,7 @@ def build(monkeypatch):
         ("Qwen/Qwen-Image-2.1", "auto"),
         ("Tongyi-MAI/Z-Image", "auto"),
         ("black-forest-labs/flux-3-image-klein-base", "auto"),
+        ("tencent/HunyuanVideo-1.5", "auto"),
     ],
 )
 def test_default_is_mha_v4_with_the_model_split(build, name, splits):
@@ -83,6 +86,7 @@ _GFX942 = "gfx942:sramecc+:xnack-"
         "black-forest-labs/FLUX.1-dev",
         "MiniMax-H3",
         "black-forest-labs/flux-3-image-klein-base",
+        "tencent/HunyuanVideo-1.5",
     ],
 )
 def test_gfx942_default_is_mha_v4_where_it_pays(build, name):

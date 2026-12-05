@@ -44,10 +44,18 @@ def build_qwen_image21(monkeypatch):
     monkeypatch.setenv("WORLD_SIZE", "1")
     runner = object.__new__(xFuserModelRunner)
 
-    def _build(name):
-        return runner._select_model(name, xFuserArgs(model=name))
+    def _build(name, **cli):
+        return runner._select_model(name, xFuserArgs(model=name, **cli))
 
     return _build
+
+
+@pytest.mark.parametrize("name", ["Qwen-Image-2.1", "Qwen-Image-2.1-Turbo"])
+def test_parallel_vae_without_tiling_is_rejected_before_loading(build_qwen_image21, name):
+    with pytest.raises(ValueError, match="add --enable_tiling"):
+        build_qwen_image21(name, use_parallel_vae=True)
+
+    build_qwen_image21(name, use_parallel_vae=True, enable_tiling=True)
 
 
 @pytest.mark.parametrize(

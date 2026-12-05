@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 
 from xfuser.config.attention_a2a_codecs import MXFP6
-from xfuser.model_executor.layers.aiter_imports import load_aiter, require_aiter
+from xfuser.core.utils.aiter_imports import load_aiter, require_aiter
 
 # The model preflight reports a detailed error if AITER does not have this API.
 _A6W6 = "aiter.ops.gemm_op_a6w6"

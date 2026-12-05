@@ -755,9 +755,9 @@ def setup_ssta(query, key, value, attn_kwargs):
     # sequence; a mask shared within the head dimension averages over all H.
     head_group = None
     if attn_mask_share_within_head and sp_size > 1:
-        from xfuser.core.distributed.parallel_state import get_sp_group
+        from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group
 
-        head_group = get_sp_group().ulysses_group
+        head_group = get_ulysses_parallel_group()
 
     q, k, v, mask_config, ssta_state = _setup_ssta(
         query,

@@ -43,7 +43,6 @@ from xfuser.core.attention.spec import Sparsity
 from xfuser.core.distributed.runtime_state import get_runtime_state
 
 from xfuser.logger import init_logger
-from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.models.transformers.register import (
     xFuserTransformerWrappersRegister,
 )
@@ -71,8 +70,6 @@ from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
 )
 
 logger = init_logger(__name__)
-
-env_info = PACKAGES_CHECKER.get_packages_info()
 
 
 @xFuserLayerWrappersRegister.register(FluxAttention)
@@ -149,11 +146,8 @@ def _sp_padding_attention_kwargs(local_kv_len: int, sp_padding: int):
 class xFuserFluxAttnProcessor(FluxAttnProcessor):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            env_info["has_long_ctx_attn"]
-            and use_long_ctx_attn_kvcache
-            and _SP  # required for pipeline parallelism
+            _SP  # required for pipeline parallelism
             and get_sequence_parallel_world_size() > 1
         )
 

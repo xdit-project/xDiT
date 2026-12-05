@@ -45,7 +45,6 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
 from xfuser.core.distributed.parallel_state import _SP
-from xfuser.envs import PACKAGES_CHECKER
 
 from xfuser.model_executor.layers.usp import USP
 from xfuser.model_executor.models.transformers.transformers_utils import (
@@ -73,8 +72,6 @@ from xfuser.model_executor.models.transformers.base_transformer import (
     xFuserTransformerBaseWrapper,
 )
 
-env_info = PACKAGES_CHECKER.get_packages_info()
-
 # diffusers 0.37 moved the modulation split into the blocks: the modulation layers
 # return one tensor, which blocks take as temb_mod_img / temb_mod_txt / temb_mod. In
 # 0.36 the layers returned the split parameter sets and blocks took them as
@@ -88,9 +85,7 @@ class xFuserFlux2AttnProcessor(Flux2AttnProcessor):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs
-        self.use_long_ctx_attn_kvcache = (
-            env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = _SP and get_sequence_parallel_world_size() > 1
 
     def __call__(
         self,
@@ -186,7 +181,7 @@ class xFuserFlux2AttnProcessor(Flux2AttnProcessor):
 
         if get_runtime_state().num_pipeline_patch > 1 and not distri_cache_updated:
             # SP+PP hybrid: split text/image QKV, pass attn_layer for KV buffer
-            # (yunchang long-context-attention manages stale-KV across SP ranks)
+            # (USP updates the stale-KV cache of attn_layer on each SP rank)
             if get_runtime_state().split_text_embed_in_sp:
                 joint_q = joint_k = joint_v = None
             else:
@@ -267,9 +262,7 @@ class xFuserFlux2ParallelSelfAttnProcessor(Flux2ParallelSelfAttnProcessor):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs
-        self.use_long_ctx_attn_kvcache = (
-            env_info["has_long_ctx_attn"] and _SP and get_sequence_parallel_world_size() > 1
-        )
+        self.use_long_ctx_attn_kvcache = _SP and get_sequence_parallel_world_size() > 1
 
     def __call__(
         self,

@@ -604,6 +604,30 @@ def test_fasth3_dense_allows_the_hybrid_attention_schedule(monkeypatch):
     xFuserFastH3DenseModel(config)
 
 
+def test_fp8_attention_reports_why_aiter_does_not_load(monkeypatch):
+    """Without a visible GPU, the AITER import raises RuntimeError, not ImportError."""
+    from xfuser import xFuserArgs
+    from xfuser.core.utils import aiter_imports
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        xFuserFastH3DenseModel,
+    )
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    monkeypatch.delitem(sys.modules, "aiter", raising=False)
+    monkeypatch.setattr(aiter_imports, "_import_errors", {"aiter": RuntimeError("No gfx arch found")})
+
+    config = xFuserArgs(
+        model="FastH3-Dense",
+        task="t2va",
+        use_hybrid_attn_schedule=True,
+        hybrid_attn_high_precision_backend="AITER",
+        hybrid_attn_low_precision_backend="AITER_FP8",
+    )
+    with pytest.raises(RuntimeError, match="requires AITER varlen FP8 .*RuntimeError: No gfx arch found"):
+        xFuserFastH3DenseModel(config)
+
+
 def test_fasth3_dense_wrapper_omits_compression_gates(monkeypatch):
     from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
         xFuserMiniMaxH3Transformer3DWrapper,

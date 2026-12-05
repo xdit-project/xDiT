@@ -8,7 +8,8 @@ from xfuser.core.distributed import (
     get_sequence_parallel_world_size,
     get_ulysses_parallel_world_size,
     get_ring_parallel_world_size,
-    get_yunchang_process_group,
+    get_ulysses_parallel_group,
+    get_ring_parallel_group,
 )
 
 from xfuser.envs import PACKAGES_CHECKER
@@ -25,7 +26,7 @@ def ring_attn(query, key, value, dropout_p=0.0, is_causal=False):
         from yunchang.ring.ring_flash_attn import ring_flash_attn_forward
 
         out, *_ = ring_flash_attn_forward(
-            get_yunchang_process_group().RING_PG,
+            get_ring_parallel_group(),
             query,
             key,
             value,
@@ -43,7 +44,7 @@ def ring_attn(query, key, value, dropout_p=0.0, is_causal=False):
             dropout_p=dropout_p,
             softmax_scale=query.shape[-1] ** (-0.5),
             causal=is_causal,
-            group=get_yunchang_process_group().RING_PG,
+            group=get_ring_parallel_group(),
         )
     out = out.transpose(1, 2).contiguous()
     return out
@@ -62,9 +63,7 @@ def _maybe_wait(tensor: torch.Tensor) -> torch.Tensor:
 def _sdpa_all_to_all_single(x):
     x_shape = x.shape
     x = x.flatten()
-    x = ft_c.all_to_all_single(
-        x, output_split_sizes=None, input_split_sizes=None, group=get_yunchang_process_group().ULYSSES_PG
-    )
+    x = ft_c.all_to_all_single(x, output_split_sizes=None, input_split_sizes=None, group=get_ulysses_parallel_group())
     x = _maybe_wait(x)
     x = x.reshape(x_shape)
     return x

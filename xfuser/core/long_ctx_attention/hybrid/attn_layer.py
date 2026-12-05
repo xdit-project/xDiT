@@ -14,7 +14,7 @@ if torch.cuda.is_available() or envs._is_npu():
         raise ImportError("Please install yunchang 0.6.0 or later")
 
     from yunchang.comm.all_to_all import SeqAllToAll4D
-    from yunchang.globals import HAS_SPARSE_SAGE_ATTENTION
+    from yunchang.globals import HAS_SPARSE_SAGE_ATTENTION, PROCESS_GROUP
 else:
     LongContextAttention = object
     AttnType = None
@@ -24,7 +24,9 @@ else:
 from xfuser.logger import init_logger
 
 from xfuser.core.distributed import (
+    get_ring_parallel_group,
     get_ring_parallel_world_size,
+    get_ulysses_parallel_group,
 )
 
 logger = init_logger(__name__)
@@ -79,6 +81,11 @@ class xFuserLongContextAttention(LongContextAttention):
 
         attn_type = _resolve_attn_type(attn_type)
 
+        # yunchang's LongContextAttention reads its process groups from
+        # yunchang's PROCESS_GROUP, and xDiT makes the groups. Thus give the
+        # groups of xDiT to yunchang before it reads them.
+        PROCESS_GROUP.ULYSSES_PG = get_ulysses_parallel_group()
+        PROCESS_GROUP.RING_PG = get_ring_parallel_group()
         super().__init__(
             scatter_idx=scatter_idx,
             gather_idx=gather_idx,

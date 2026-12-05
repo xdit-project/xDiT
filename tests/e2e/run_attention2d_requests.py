@@ -3,7 +3,6 @@
 import argparse
 from fractions import Fraction
 import json
-import os
 from pathlib import Path
 import subprocess
 import time
@@ -11,6 +10,7 @@ import time
 import numpy as np
 import torch
 import torch.distributed as dist
+from huggingface_hub.constants import HF_HUB_CACHE
 
 from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 from xfuser.runner import setup_logging, xFuserModelRunner
@@ -128,9 +128,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", choices=MODELS, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument(
-        "--download-dir", type=Path, default=os.environ.get("HF_HUB_CACHE"), required="HF_HUB_CACHE" not in os.environ
-    )
     parser.add_argument("--source-revision", help="Source commit, detected from the checkout when omitted")
     parser.add_argument("--checkpoint-revision", required=True)
     parser.add_argument("--ulysses", type=int, required=True)
@@ -150,7 +147,7 @@ def main():
     parser.add_argument("--wait-file", type=Path)
     args = parser.parse_args()
     setup_logging()
-    cache_root = Path(args.download_dir) / ("models--" + MODELS[args.model].replace("/", "--"))
+    cache_root = Path(HF_HUB_CACHE) / ("models--" + MODELS[args.model].replace("/", "--"))
     if (cache_root / "refs/main").read_text().strip() != args.checkpoint_revision:
         raise ValueError("The offline cache does not point to the requested checkpoint revision")
     flags = [

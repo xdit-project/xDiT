@@ -24,7 +24,7 @@ from xfuser.core.distributed import (
 from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
-from xfuser.envs import PACKAGES_CHECKER, get_device, get_device_name
+from xfuser.envs import PACKAGES_CHECKER, _npu_is_effective, get_device, get_device_name
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
@@ -600,7 +600,7 @@ class MiniMaxH3TextEncoderMixin:
 
         ModularPipeline has no enable_model_cpu_offload, and the 63 GB Qwen3-VL encoder is the one
         component that runs once per request, so it is the one worth leaving on the host. Leaf-level
-        group offload keeps its weights pinned there and streams them in layer by layer, so nothing
+        group offload keeps its weights there and streams them in layer by layer, so nothing
         is copied back after encoding. _validate_config refuses the other offload modes.
         """
         if not self.config.enable_model_cpu_offload:
@@ -611,7 +611,15 @@ class MiniMaxH3TextEncoderMixin:
             f"Enabling {self.settings.model_name} CPU offload: text encoder streamed from host, "
             "transformer and VAEs on device."
         )
-        apply_group_offloading(module=self.pipe.text_encoder, **self._group_offload_kwargs("leaf_level"))
+        kwargs = self._group_offload_kwargs("leaf_level")
+        if _npu_is_effective():
+            # NPU: skip pin_memory for the 66G text encoder. pin_memory() stages a full
+            # pinned copy through the CANN host allocator (aclrtMallocHost), which can
+            # exhaust the driver's host-memory pool on a shared machine and is a CUDA H2D
+            # optimization the NPU transfer path does not need. Unpinned group offload
+            # streams the same layers on demand.
+            kwargs["low_cpu_mem_usage"] = True
+        apply_group_offloading(module=self.pipe.text_encoder, **kwargs)
 
     @staticmethod
     def _build_text_encoder_tp_plan(num_layers: int):
@@ -652,6 +660,14 @@ class MiniMaxH3TextEncoderMixin:
 
         device = get_device(world_group.local_rank)
         language_model = text_encoder.model.language_model
+        if _npu_is_effective():
+            # NPU: shard on the host before the device move. The CUDA branch below moves
+            # the whole ~66 GB bf16 encoder to the device first and only then shards it,
+            # which needs ~66 GB/rank of device memory during loading and OOMs once the
+            # int8 transformer and the VAEs are already resident. Sharding on the host
+            # keeps only the local 1/degree slice on the device (16.5 GB/rank at TP4).
+            self._shard_text_encoder_on_host(text_encoder, degree)
+            return
         text_encoder.to(device)
         mesh = DeviceMesh.from_group(world_group.device_group, device.type)
         parallelize_module(
@@ -660,6 +676,84 @@ class MiniMaxH3TextEncoderMixin:
             parallelize_plan=self._build_text_encoder_tp_plan(len(language_model.layers)),
             src_data_rank=None,
         )
+        text_encoder._xfuser_tp_mesh = mesh
+        log(f"Sharded {self.settings.model_name} Qwen3-VL text encoder with TP{degree}.")
+
+    def _shard_text_encoder_on_host(self, text_encoder, degree) -> None:
+        """NPU-only host-side TP sharding of the Qwen3-VL text encoder.
+
+        The CUDA path moves the whole ~66 GB bf16 encoder to the device and only
+        then shards it (``parallelize_module``), so loading needs ~66 GB/rank of
+        device memory. On NPU the int8 transformer and the VAEs are already
+        resident at that point and the move OOMs. Instead of moving the encoder
+        first, every plan Linear is narrowed to its local 1/degree slice on the
+        host and wrapped in a DTensor with exactly the mesh/placements
+        ``parallelize_module`` would produce, so only the local shard is ever
+        copied to the device and the full host copy is dropped as the parameter
+        is replaced. ``parallelize_module`` is then re-applied to install the
+        same prepare-input/to-local forward hooks the CUDA path gets (the
+        parameters are already DTensors with matching placements, so the
+        re-distribution is a no-op). Forward semantics are therefore identical:
+        the TP all-reduce for the row-wise projections is carried by the DTensor
+        collective communication, exactly as on the CUDA path.
+        """
+        from torch import nn
+        from torch.distributed.device_mesh import DeviceMesh
+        from torch.distributed.tensor import DTensor, Replicate, Shard
+        from torch.distributed.tensor.parallel import (
+            ColwiseParallel,
+            RowwiseParallel,
+            parallelize_module,
+        )
+
+        world_group = get_world_group()
+        language_model = text_encoder.model.language_model
+        mesh = DeviceMesh.from_group(world_group.device_group, "npu")
+        plan = self._build_text_encoder_tp_plan(len(language_model.layers))
+        rank_in_group = world_group.rank_in_group
+        world_size = world_group.world_size
+
+        def _local_dtensor(tensor, placement):
+            # from_local copies only this local shard to the device (its device
+            # move uses the mesh's device type); nn.Parameter resets the DTensor
+            # to a leaf so parallelize_module's re-distribution is a no-op.
+            return nn.Parameter(DTensor.from_local(tensor, mesh, [placement], run_check=False))
+
+        for module_path, style in plan.items():
+            try:
+                submodule = language_model.get_submodule(module_path)
+            except AttributeError:
+                # Same skip behaviour as parallelize_module's fnmatch resolution:
+                # a plan key that does not resolve is not sharded.
+                continue
+            weight = submodule.weight
+            if isinstance(style, ColwiseParallel):
+                # ColwiseParallel: weight [out, in] -> Shard(0); bias [out] -> Shard(0).
+                shard_size = weight.shape[0] // world_size
+                local_weight = weight.narrow(0, rank_in_group * shard_size, shard_size).contiguous()
+                submodule.register_parameter("weight", _local_dtensor(local_weight, Shard(0)))
+                if submodule.bias is not None:
+                    local_bias = submodule.bias.narrow(0, rank_in_group * shard_size, shard_size).contiguous()
+                    submodule.register_parameter("bias", _local_dtensor(local_bias, Shard(0)))
+            elif isinstance(style, RowwiseParallel):
+                # RowwiseParallel: weight [out, in] -> Shard(1); bias [out] -> Replicate.
+                shard_size = weight.shape[1] // world_size
+                local_weight = weight.narrow(1, rank_in_group * shard_size, shard_size).contiguous()
+                submodule.register_parameter("weight", _local_dtensor(local_weight, Shard(1)))
+                if submodule.bias is not None:
+                    submodule.register_parameter("bias", _local_dtensor(submodule.bias, Replicate()))
+            else:
+                raise RuntimeError(f"Unsupported text encoder TP style {style!r}")
+
+        parallelize_module(
+            language_model,
+            device_mesh=mesh,
+            parallelize_plan=plan,
+            src_data_rank=None,
+        )
+        # Move the non-plan parameters (embed_tokens, norms, ...) to the device; the
+        # DTensor shards above are already there (from_local placed them).
+        text_encoder.to(torch.device(f"npu:{world_group.local_rank}"))
         text_encoder._xfuser_tp_mesh = mesh
         log(f"Sharded {self.settings.model_name} Qwen3-VL text encoder with TP{degree}.")
 
@@ -742,6 +836,90 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         if self._transformer_component_name == "transformer":
             return self.pipe
         return SimpleNamespace(transformer=getattr(self.pipe, self._transformer_component_name))
+
+    def _deferred_device_components(self) -> tuple[str, ...]:
+        # H3 4-card NPU load-time peak: the int8 transformer plus the TP-sharded text
+        # encoder and the multi-rank comm state already fill a 910B3 card (measured:
+        # transformer int8 ~40G + text encoder ~16.5G at TP4 ~= 59.4 GiB after placement).
+        # The VAEs are only consumed at decode time, so keep them on the host during
+        # placement and move them lazily just before the first decode. Guard config
+        # for object.__new__-built test doubles that have no config.
+        config = getattr(self, "config", None)
+        if _npu_is_effective() and config is not None and (config.text_encoder_tp_degree or 1) > 1:
+            return ("vae", "audio_vae")
+        return ()
+
+    def _onload_deferred_device_components(self) -> None:
+        """Move the components placement left on the host onto this rank's device.
+
+        Idempotent: the deferred VAEs land on the device for decode. Empty on every
+        platform where _deferred_device_components returns (), so non-NPU runners never
+        touch an NPU device string here.
+        """
+        for name in self._deferred_device_components():
+            component = getattr(self.pipe, name, None)
+            if component is not None:
+                component.to(torch.device(f"npu:{get_world_group().local_rank}"))
+
+    def _restore_deferred_steady_state(self) -> None:
+        """Swap the deferred components back to the pre-decode placement.
+
+        ``_decode_onload`` leaves the transformer on the host and the deferred VAEs
+        on the device (it offloads the former to make room for the latter). A second
+        denoise would then run the transformer on CPU and fail a device mismatch, so
+        before each run swap them back: offload the VAEs first (freeing the card),
+        then move the transformer back — restoring the placement the load step
+        produced. No-op on the first run and on every platform where nothing is
+        deferred.
+        """
+        if not self._deferred_device_components():
+            return
+        for name in self._deferred_device_components():
+            component = getattr(self.pipe, name, None)
+            if component is not None:
+                component.to("cpu")
+        transformer = getattr(self.pipe, self._transformer_component_name, None)
+        if transformer is not None:
+            transformer.to(torch.device(f"npu:{get_world_group().local_rank}"))
+        if _npu_is_effective():
+            # Release the cached blocks the offload left reserved so the
+            # transformer's fresh device allocation cannot starve HCCL.
+            torch.npu.empty_cache()
+
+    def _install_deferred_decode_onload(self) -> None:
+        """Onload the deferred VAEs at the first decode, after freeing the transformer.
+
+        The int8 transformer plus the TP-sharded text encoder already fill a 910B3 card,
+        so the VAEs cannot be resident alongside them. They stay on the host through
+        encode+denoise and are moved just before the first VAE decode; the transformer,
+        unused after the denoise loop ends, is offloaded first so the VAE fits. The text
+        encoder stays resident: ModularPipeline.device returns the first component's
+        device, so offloading it would flip _execution_device to CPU and break the later
+        audio decode. Idempotent: a component's ``decode`` is wrapped at most once.
+        """
+        for name in self._deferred_device_components():
+            component = getattr(self.pipe, name, None)
+            if component is None or getattr(component, "_xfuser_deferred_decode", False):
+                continue
+            decode = getattr(component, "decode", None)
+            if decode is None:
+                continue
+
+            def _decode_onload(*args, _decode=decode, **kwargs):
+                transformer = getattr(self.pipe, self._transformer_component_name, None)
+                if transformer is not None:
+                    transformer.to("cpu")
+                self._onload_deferred_device_components()
+                if _npu_is_effective():
+                    # The transformer offload drops ~40G of active memory but the caching
+                    # allocator keeps it reserved, starving direct HCCL allocations (e.g.
+                    # the output-owner all-reduce at save needs a fresh buffer). Release
+                    # the cached blocks back to the device.
+                    torch.npu.empty_cache()
+                return _decode(*args, **kwargs)
+
+            component.decode = _decode_onload
+            component._xfuser_deferred_decode = True
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
@@ -919,6 +1097,8 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
             pipe_args["image"] = images[0]
             pipe_args["last_image"] = images[1]
 
+        self._restore_deferred_steady_state()
+        self._install_deferred_decode_onload()
         state = self.pipe(
             **pipe_args,
         )
@@ -1502,6 +1682,8 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
         if not images:
             raise ValueError("MiniMax-H3 Ref2VA currently requires at least one image reference.")
         references = [MiniMaxH3ImageReference(image=image) for image in images]
+        self._restore_deferred_steady_state()
+        self._install_deferred_decode_onload()
         state = self.pipe(
             prompt=prompt,
             references=references,

@@ -8,6 +8,7 @@ import torch
 from xfuser.config.config import RuntimeConfig
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall, Sparsity
+from xfuser.core.attention.backends.aiter_mha_v4.spec import missing_kernel
 
 _MHA_V4_SPARGE_BACKENDS = (
     "AITER_BF16_SPARGE",
@@ -31,7 +32,7 @@ def _require(name):
     """Skip unless this machine can run the backend, per its own spec."""
     if not torch.cuda.is_available():
         pytest.skip("requires a GPU")
-    unavailable = _spec(name).unavailable()
+    unavailable = _spec(name).unavailable() or missing_kernel(AttentionBackendType[name])
     if unavailable is not None:
         pytest.skip(f"{name}: {unavailable}")
 

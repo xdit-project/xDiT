@@ -459,9 +459,7 @@ def test_input_side_stream_excludes_only_npu(monkeypatch):
     monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_SIDESTREAM", True)
     monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_PACKED", True)
     monkeypatch.setattr(fused_a2a_integration, "_INPUT_SIDE_STREAMS", {})
-    monkeypatch.setattr(
-        fused_a2a_integration, "dist", SimpleNamespace(get_rank=lambda: 0)
-    )
+    monkeypatch.setattr(fused_a2a_integration, "dist", SimpleNamespace(get_rank=lambda: 0))
 
     created = []
 
@@ -500,6 +498,4 @@ def test_input_side_stream_excludes_only_npu(monkeypatch):
 def test_input_side_stream_disabled_returns_none(monkeypatch):
     monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_SIDESTREAM", False)
     monkeypatch.setattr(fused_a2a_integration, "_INPUT_SIDE_STREAMS", {})
-    assert (
-        fused_a2a_integration._input_side_stream(SimpleNamespace(type="cuda")) is None
-    )
+    assert fused_a2a_integration._input_side_stream(SimpleNamespace(type="cuda")) is None

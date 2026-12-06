@@ -281,6 +281,18 @@ def aiter_vsa_attention(
     collect_density: bool = False,
 ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Run Jenga-mask sparse attention through AITER's CK-Tile VSA op."""
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        # Conservative NPU default: AITER's CK-Tile VSA op is ROCm/CUDA-only and
+        # the NPU sparse-semantics alignment (npu_sparse_flash_attention lightning
+        # indexer vs VSA scheduling) is not available. Refuse explicitly instead of
+        # the cryptic aiter ModuleNotFoundError. GPU/ROCm path below is untouched.
+        raise RuntimeError(
+            "AITER VSA sparse attention is not enabled on NPU: "
+            "the aiter CK-Tile VSA op is ROCm/CUDA-only. Use a dense attention "
+            "backend on NPU."
+        )
     if block_size != 128:
         raise ValueError(
             "The current AITER CK-Tile VSA build requires block_size=128"

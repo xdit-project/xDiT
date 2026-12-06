@@ -853,7 +853,12 @@ if _FLYDSL_IMPORTED:
 def _supported(query, key, cos, half: Optional[int] = None) -> bool:
     if not has_flydsl():
         return False
-    if not query.is_cuda:
+    # NPU guard: the FlyDSL fused kernel is CUDA/ROCm-only.  Under
+    # transfer_to_npu ``Tensor.is_cuda`` is aliased to True on NPU, so the
+    # device *type* check is the authoritative one -- a bare is_cuda check
+    # would let the fused kernel through on Ascend whenever flydsl is
+    # installed.  CUDA/ROCm semantics unchanged (device.type == "cuda").
+    if query.device.type != "cuda":
         return False
     if query.shape != key.shape or query.dtype != key.dtype:
         return False

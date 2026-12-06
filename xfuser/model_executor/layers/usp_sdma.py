@@ -38,6 +38,11 @@ KV cache, head balancing, sparse backends, a trailing SP pad behind rear joint t
 attention_kwargs it does not forward stay on the default all-to-all. A call made while a
 CUDA graph is being captured anyway (by torch.cuda.graph, or a torch without graph
 partitioning) exchanges the packed tensors over the default all-to-all.
+
+FP8 communication travels only where Q/K/V are projected one head group at a time and the model
+has a kernel that quantizes a group as it packs it (`grouped_qkv_attention`, `quant_pack`); the
+output is quantized before it is sent back (xfuser/core/distributed/fp8_comms.py), so the
+exchange itself is the same.
 """
 
 from typing import Dict, List, Optional, Sequence
@@ -54,6 +59,7 @@ from xfuser.core.distributed import (
     get_ulysses_parallel_world_size,
     runtime_state_is_initialized,
 )
+import xfuser.core.distributed.fp8_comms as fp8
 from xfuser.core.distributed.sdma import ulysses
 from xfuser.core.utils.runner_utils import log
 from xfuser.model_executor.layers.plain_linear import plain_linear
@@ -289,8 +295,11 @@ def finish(
     attention_kwargs,
     kv_head_repeat,
     group: dist.ProcessGroup,
+    wire_scales: Sequence[torch.Tensor] = (),
 ):
-    """Attend and exchange back; returns USP's [b, H, s, d] (a transposed view of [b, s, H, d])."""
+    """Attend and exchange back; returns USP's [b, H, s, d] (a transposed view of [b, s, H, d]).
+    `wire_scales`: an FP8 call's Q, K, V and output scales (`packed` is then FP8, and so is the
+    output returned, for the caller to dequantize)."""
     kwargs = attention_kwargs or {}
     out = _call_ops()[2](
         token,
@@ -309,6 +318,7 @@ def finish(
         int(kv_head_repeat),
         _config().group_streams,
         group.group_name,
+        list(wire_scales),
     )
     return out.transpose(1, 2)
 
@@ -362,12 +372,17 @@ def attention(
     )
 
 
-def _attend_fn(backend, dropout_p, is_causal, attention_kwargs, extra_names, joint_front, joint, kv_head_repeat):
-    """Run the backend on one head group as USP would after its input all-to-all."""
+def _attend_fn(
+    backend, dropout_p, is_causal, attention_kwargs, extra_names, joint_front, joint, kv_head_repeat, wire_scales=()
+):
+    """Run the backend on one head group as USP would after its input all-to-all. With
+    `wire_scales` (`finish`) the group is FP8 and its output is quantized for the way back."""
     from xfuser.model_executor.layers import usp
 
     attention_function = usp._get_attention_function(backend=backend)
     valid = attention_kwargs["valid_kv_len"]
+    if wire_scales:
+        attention_kwargs = {**attention_kwargs, **fp8.prequantized_kwargs(*wire_scales[:3])}
 
     def attend(q, k, v, *extras):
         kwargs = dict(attention_kwargs)
@@ -386,7 +401,7 @@ def _attend_fn(backend, dropout_p, is_causal, attention_kwargs, extra_names, joi
         out, _ = attention_function(
             q, k, v, dropout_p=dropout_p, is_causal=is_causal, joint_attn_kwargs=None, attention_kwargs=kwargs
         )
-        return out
+        return fp8.quantize_output_eager(out, wire_scales[3]) if wire_scales else out
 
     return attend
 
@@ -486,6 +501,7 @@ def _finish_fake(
     kv_head_repeat,
     concurrent,
     group_name,
+    wire_scales,
 ):
     world, batch, head_dim = spec[0], spec[1], spec[2]
     rows, heads = spec[5], spec[6]
@@ -510,6 +526,7 @@ def _sdma_ulysses_finish(
     kv_head_repeat: int,
     concurrent: bool,
     group_name: str,
+    wire_scales: List[torch.Tensor],
 ) -> torch.Tensor:
     exchange = ulysses.Exchange.decode(spec, token.dtype)
     joint_front = exchange.reserved[1][0]
@@ -528,6 +545,7 @@ def _sdma_ulysses_finish(
         joint_front,
         joint_key is not None,
         kv_head_repeat,
+        wire_scales,
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
     return ulysses.finish(_group(group_name), attend, local, concurrent)
@@ -544,6 +562,34 @@ def _sdma_ulysses_finish(
 #   in one head group (`qk_first_attention`), for models whose QK norm spans every head.
 
 _PROCESSORS: Dict[type, type] = {}
+
+
+def _overlap_backend(backend, attention_kwargs, attn=None):
+    """(The backend (`backend`, or the runtime's), the call's FP8 scales or None) of a call that
+    overlaps its projection with the exchange, or None when it cannot: for a reason `call_reason`
+    gives (warned), or under FP8 communication without the scales of `attn` (a path that does not
+    quantize, or a calibration step, which USP's path observes)."""
+    runtime = get_runtime_state()
+    if backend is None:
+        backend = runtime.attention_backend
+    scales = None
+    if runtime.fp8_comms is not None:
+        scales = None if attn is None else fp8.synced_call(runtime.fp8_comms, attn, backend)
+        if scales is None:
+            return None
+    reason = call_reason(
+        backend=backend,
+        ring_world_size=get_ring_parallel_world_size(),
+        joint_strategy=None,
+        fp8_comms=None,
+        has_kv_cache=False,
+        head_balanced=runtime.runtime_config.use_sparseattn_head_balance,
+        attention_kwargs=attention_kwargs,
+    )
+    if reason is not None:
+        warn_fallback(reason)
+        return None
+    return backend, scales
 
 
 def sdma_processor(base: type):
@@ -666,21 +712,10 @@ def qk_first_attention(
     world = dist.get_world_size(group)
     if world <= 1 or heads % world:
         return None
-    runtime = get_runtime_state()
-    if backend is None:
-        backend = runtime.attention_backend
-    reason = call_reason(
-        backend=backend,
-        ring_world_size=get_ring_parallel_world_size(),
-        joint_strategy=None,
-        fp8_comms=runtime.fp8_comms,
-        has_kv_cache=False,
-        head_balanced=runtime.runtime_config.use_sparseattn_head_balance,
-        attention_kwargs=attention_kwargs,
-    )
-    if reason is not None:
-        warn_fallback(reason)
+    found = _overlap_backend(backend, attention_kwargs)
+    if found is None:
         return None
+    backend, _ = found
     per_rank = heads // world
     spec = ulysses.encode(world, ref.shape[0], head_dim, [ref.shape[1]] * 3, [per_rank] * 3, [(0, 0)] * 3, 1)
     begin_op, send, _ = _call_ops()
@@ -743,7 +778,7 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
 
 
 def grouped_qkv_attention(
-    attn, hidden_states, norm_rope, *, backend, attention_kwargs, group: dist.ProcessGroup, pack=None
+    attn, hidden_states, norm_rope, *, backend, attention_kwargs, group: dist.ProcessGroup, pack=None, quant_pack=None
 ):
     """Ulysses attention with Q/K/V projected one head group at a time; returns USP's [b, H, s, d],
     or None when the call cannot take this path (the processor then runs its usual one).
@@ -752,7 +787,11 @@ def grouped_qkv_attention(
     the group, and returns them normed and rotated, as the model does for all heads.
     `pack(qkv, world, head_dim)`, if given, replaces both `norm_rope` and `ulysses.pack_group` for
     a group: from the group's [b, s, 3 * h * d] projection it returns what they would give, up to
-    rounding, or None to leave the group to them.
+    rounding, or None to leave the group to them. Under FP8 communication the call takes this path
+    only with `quant_pack(qkv, world, head_dim, scales, dtype)`, which then stands for `norm_rope`,
+    the FP8 quantization and the packing of a group, for a backend whose Q/K rotation is
+    hadamard.rotate_qk (`scales`: Q's, K's and V's; `dtype`: the FP8 one); a group it returns None
+    for is quantized after `norm_rope`.
     """
     if not overlap_qkv():
         return None
@@ -760,29 +799,26 @@ def grouped_qkv_attention(
     world = dist.get_world_size(group)
     if layout is None or layout[0] != world:
         return None
-    runtime = get_runtime_state()
-    if backend is None:
-        backend = runtime.attention_backend
-    reason = call_reason(
-        backend=backend,
-        ring_world_size=get_ring_parallel_world_size(),
-        joint_strategy=None,
-        fp8_comms=runtime.fp8_comms,
-        has_kv_cache=False,
-        head_balanced=runtime.runtime_config.use_sparseattn_head_balance,
-        attention_kwargs=attention_kwargs,
-    )
-    if reason is not None:
-        warn_fallback(reason)
+    found = _overlap_backend(backend, attention_kwargs, attn)
+    if found is None:
         return None
+    backend, scales = found
+    wire_dtype = None
+    if scales is not None:
+        # Quantized in torch the groups cost more than the default all-to-all saves at large sizes.
+        wire_dtype = None if quant_pack is None else fp8.hadamard_wire_dtype(backend)
+        if wire_dtype is None:
+            return None
     _, sizes, head_dim = layout
     if sizes != ulysses.head_split((sum(h for (h,) in sizes),), _config().head_groups):
         return None
     per_rank = sum(h for (h,) in sizes)
     # A view of hidden_states, not a new tensor: only that orders the call after the previous
     # block's, which Inductor could otherwise open while that one is still open.
+    ref = hidden_states[:, :1, None, :1].expand(-1, -1, -1, head_dim)
+    # The exchange takes its dtype from this tensor: FP8 under FP8 communication.
     token, spec, _ = begin(
-        hidden_states[:, :1, None, :1].expand(-1, -1, -1, head_dim),
+        ref if scales is None else fp8.quantize_output(ref, scales.o_scale),
         [hidden_states.shape[1]] * 3,
         [per_rank] * 3,
         [(0, 0)] * 3,
@@ -798,14 +834,19 @@ def grouped_qkv_attention(
             qkv = torch.nn.functional.linear(hidden_states, weight, bias)
         else:
             qkv = torch.ops.xfuser.sdma_ulysses_linear(token, hidden_states, weight, bias)
-        group_packed = None if pack is None else pack(qkv, world, head_dim)
+        if scales is None:
+            group_packed = None if pack is None else pack(qkv, world, head_dim)
+        else:
+            group_packed = quant_pack(qkv, world, head_dim, scales[:3], wire_dtype)
         if group_packed is None:
             q, k, v = (x.unflatten(-1, (-1, head_dim)) for x in qkv.chunk(3, dim=-1))
             q, k, v = norm_rope(q, k, v)
+            if scales is not None:
+                q, k, v = fp8.quantize_inputs(q, k, v, scales, backend)
             group_packed = ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)])
         packed.append(group_packed)
         token = send(token, packed[-1], g, [], group.group_name)
-    return finish(
+    out = finish(
         token,
         packed,
         spec,
@@ -818,4 +859,6 @@ def grouped_qkv_attention(
         attention_kwargs=attention_kwargs,
         kv_head_repeat=1,
         group=group,
+        wire_scales=scales or (),
     )
+    return out if scales is None else fp8.dequantize_output(out, scales.o_scale, hidden_states.dtype)

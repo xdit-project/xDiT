@@ -13,6 +13,7 @@ from xfuser.core.distributed.fp8_comms import (
     Fp8CommsState,
     fp8_attention_kwargs,
     register_fp8_comms_eligible_modules,
+    synced_call,
     validate_fp8_comms_config,
 )
 from xfuser.model_executor.models.transformers.transformer_sd3 import (
@@ -256,6 +257,23 @@ def test_fp8_attention_kwargs_returns_call_when_synced():
     assert "fp8_comms" in extras
     assert isinstance(extras["fp8_comms"], Fp8CommsCall)
     assert extras["fp8_comms"].q_scale.item() == 0.5
+
+
+def test_synced_call_gives_the_scales_only_once_calibration_has_synced():
+    fp8 = Fp8CommsState()
+    model = _FakeTransformer(num_layers=1)
+    fp8.register_model(model, num_layers=1)
+    _attach_fp8_owner(model)
+    attn = model.blocks[0].attn1
+    backend = AttentionBackendType.AITER_FLYDSL_FP8
+
+    assert synced_call(fp8, attn, backend) is None
+    fp8.get_model_state(model).synced = True
+    call = synced_call(fp8, attn, backend)
+    assert isinstance(call, Fp8CommsCall) and call.o_scale is attn.fp8_o_scale
+    # As fp8_attention_kwargs: no FP8 state, or a backend that takes no pre-quantized tensors.
+    assert synced_call(None, attn, backend) is None
+    assert synced_call(fp8, attn, AttentionBackendType.SDPA) is None
 
 
 def test_hybrid_schedule_gates_fp8_comms_by_active_backend():

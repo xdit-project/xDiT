@@ -118,3 +118,15 @@ def test_runner_exits_on_arguments_before_it_loads_the_runtime(argv, exit_code, 
     # The runner module itself can import torch, but nothing else of the runtime.
     assert set(report["runtime_modules"]) <= {"torch"}
     assert message in result.stdout + result.stderr
+
+
+def test_fast_attention_core_loads_without_model_executor():
+    _, report = _run(
+        """
+        from xfuser.core.fast_attention import FastAttnMethod, get_fast_attn_enable, xFuserFastAttention
+        from xfuser.core.fast_attention.utils import load_config_file, save_config_file
+        report()
+        """
+    )
+
+    assert "xfuser.model_executor" not in report["runtime_modules"]

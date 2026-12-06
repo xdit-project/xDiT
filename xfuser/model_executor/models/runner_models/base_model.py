@@ -218,6 +218,8 @@ class ModelCapabilities:
     # Parallelization
     ulysses_degree: bool = True  # All xDiT models support these
     ring_degree: bool = True
+    attn2d_row_degree: bool = False
+    attn2d_col_degree: bool = False
     pipefusion_parallel_degree: bool = False
     data_parallel_degree: bool = True
     tensor_parallel_degree: bool = False

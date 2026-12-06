@@ -27,6 +27,7 @@ from xfuser.core.distributed import (
     get_sequence_parallel_rank,
     get_ulysses_parallel_world_size,
     get_ring_parallel_world_size,
+    is_attention2d_enabled,
     get_sp_group,
     get_runtime_state,
     get_ulysses_parallel_group,
@@ -195,7 +196,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             raise RuntimeError("Attention A2A supports Wan self-attention only")
         if rotary_emb is None or not has_flydsl():
             raise RuntimeError("Attention A2A requires the Wan FlyDSL preprocessing path")
-        if get_ulysses_parallel_world_size() <= 1 or get_ring_parallel_world_size() != 1:
+        if get_ulysses_parallel_world_size() <= 1 or get_ring_parallel_world_size() != 1 or is_attention2d_enabled():
             raise RuntimeError("Attention A2A requires Ulysses-only sequence parallelism")
         if get_runtime_state().runtime_config.use_sparseattn_head_balance:
             raise RuntimeError("Attention A2A does not support sparse-attention head balancing")
@@ -644,6 +645,7 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
             get_fused_a2a_mode() > 0
             and get_ulysses_parallel_world_size() > 1
             and get_ring_parallel_world_size() == 1
+            and not is_attention2d_enabled()
             and not get_runtime_state().runtime_config.use_sparseattn_head_balance
         )
         pad_multiple = fused_a2a_pad_multiple(sp_world_size) if attention_a2a_padding else sp_world_size

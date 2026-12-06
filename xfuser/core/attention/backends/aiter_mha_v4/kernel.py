@@ -277,13 +277,11 @@ def _shorten_keys(key, value, call: AttnCall, fmt: MhaV4Format):
     batch, seq_len, heads, head_dim = key.shape
     flat = (batch * seq_len, heads, head_dim)
     indices = call.varlen.indices_k
-    k_packed = torch.index_select(key.reshape(flat), 0, indices)
-    v_packed = torch.index_select(value.reshape(flat), 0, indices)
 
     if batch == 1:
         return (
-            k_packed.reshape(1, -1, heads, head_dim),
-            v_packed.reshape(1, -1, heads, head_dim),
+            torch.index_select(key.reshape(flat), 0, indices).reshape(1, -1, heads, head_dim),
+            torch.index_select(value.reshape(flat), 0, indices).reshape(1, -1, heads, head_dim),
             None,
         )
 
@@ -303,25 +301,34 @@ def _shorten_keys(key, value, call: AttnCall, fmt: MhaV4Format):
             "configuration whose per-call batch is one."
         )
 
-    # Scatter the packed rows back into a [batch, max_k, ...] buffer, one
-    # sequence per row, and hand the true lengths over. The zeros are never
-    # visited, which is what makes this exact rather than approximate.
-    device = k_packed.device
-    cu_k = call.varlen.cu_seqlens_k.to(device=device, dtype=torch.int32)
-    lengths = (cu_k[1:] - cu_k[:-1]).contiguous()
-    # Each packed row's sequence is found by searching the boundaries, whose
-    # output has the shape of `rows`. repeat_interleave over the lengths gives
-    # the same indices, but its output shape depends on their values, which
-    # torch.compile cannot trace: it would split the graph at every call.
-    bounds = cu_k.to(torch.int64)
-    rows = torch.arange(k_packed.shape[0], device=device)
-    row = torch.searchsorted(bounds[1:], rows, right=True)
-    slot = rows - bounds[row]
-    shape = (batch, int(call.varlen.max_seqlen_k), heads, head_dim)
-    key, value = k_packed.new_zeros(shape), v_packed.new_zeros(shape)
-    key[row, slot] = k_packed
-    value[row, slot] = v_packed
-    return key, value, lengths
+    cu_k = call.varlen.cu_seqlens_k.to(device=key.device, dtype=torch.int64)
+    lengths = cu_k[1:] - cu_k[:-1]
+    max_k = int(call.varlen.max_seqlen_k)
+    shape = (batch, max_k, heads, head_dim)
+    if torch.compiler.is_compiling():
+        # Inductor fuses this scatter around the all-to-all; the gather below
+        # measured 0.5% slower there. searchsorted rather than repeat_interleave,
+        # whose value-dependent output shape would break the graph.
+        k_packed = torch.index_select(key.reshape(flat), 0, indices)
+        v_packed = torch.index_select(value.reshape(flat), 0, indices)
+        packed = torch.arange(k_packed.shape[0], device=key.device)
+        row = torch.searchsorted(cu_k[1:], packed, right=True)
+        slot = packed - cu_k[row]
+        key, value = k_packed.new_zeros(shape), v_packed.new_zeros(shape)
+        key[row, slot] = k_packed
+        value[row, slot] = v_packed
+        return key, value, lengths.to(torch.int32)
+
+    # Eagerly (inside the SDMA all-to-all's opaque op) each op is a kernel, so
+    # gather into [batch, max_k, ...] at once: row j of sequence b is packed row
+    # cu_k[b] + j, and rows past a length repeat a valid one. The kernel never
+    # visits rows past a length, which keeps either way exact.
+    slot = torch.arange(max_k, device=key.device)
+    packed_row = cu_k[:-1, None] + torch.minimum(slot, (lengths - 1).clamp(min=0)[:, None])
+    rows = indices[packed_row.clamp(max=max(indices.shape[0] - 1, 0)).flatten()]
+    key = torch.index_select(key.reshape(flat), 0, rows).view(shape)
+    value = torch.index_select(value.reshape(flat), 0, rows).view(shape)
+    return key, value, lengths.to(torch.int32)
 
 
 def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):

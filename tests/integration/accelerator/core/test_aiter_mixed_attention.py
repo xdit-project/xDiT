@@ -739,15 +739,18 @@ def test_mha_v4_regroups_several_packed_sequences_in_one_graph():
     explanation = torch._dynamo.explain(kernel._shorten_keys)(key, value, call, fmt)
     assert explanation.graph_break_count == 0, [str(reason.reason) for reason in explanation.break_reasons]
 
-    with torch.no_grad():
-        short_key, short_value, lengths = kernel._shorten_keys(key, value, call, fmt)
+    # Compiled it scatters, eagerly it gathers: both must regroup the same rows.
+    compiled = torch.compile(kernel._shorten_keys, fullgraph=True)
+    for regroup in (kernel._shorten_keys, compiled):
+        with torch.no_grad():
+            short_key, short_value, lengths = regroup(key, value, call, fmt)
 
-    assert lengths.tolist() == list(valid)
-    assert short_key.shape == (len(valid), max(valid), heads, head_dim)
-    for b, n in enumerate(valid):
-        assert torch.equal(short_key[b, :n], key[b, :n])
-        assert torch.equal(short_value[b, :n], value[b, :n])
-        assert not short_key[b, n:].any() and not short_value[b, n:].any()
+        assert lengths.tolist() == list(valid)
+        assert lengths.dtype == torch.int32
+        assert short_key.shape == (len(valid), max(valid), heads, head_dim)
+        for b, n in enumerate(valid):
+            assert torch.equal(short_key[b, :n], key[b, :n])
+            assert torch.equal(short_value[b, :n], value[b, :n])
 
 
 @pytest.mark.parametrize("head_dim", [64, 256])

@@ -45,7 +45,10 @@ def test_runner_applies_guidance_and_resets_the_negative_prompt(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("pipeline_fails", [False, True])
-def test_example_tears_down_collectively_only_after_success(monkeypatch, tmp_path, pipeline_fails):
+@pytest.mark.parametrize(("resolution", "width", "height"), [("272p", 448, 256), ("540p", 896, 512)])
+def test_example_tears_down_collectively_only_after_success(
+    monkeypatch, tmp_path, pipeline_fails, resolution, width, height
+):
     import sys
     from unittest.mock import Mock
 
@@ -57,10 +60,14 @@ def test_example_tears_down_collectively_only_after_success(monkeypatch, tmp_pat
     if pipeline_fails:
         pipeline.run_offline.side_effect = RuntimeError("VAE decode failed")
 
-    entry = SimpleNamespace(RESOLUTION_PRESETS={"540p": {"pw": 896, "ph": 512}})
+    entry = SimpleNamespace(RESOLUTION_PRESETS={"272p": {"pw": 448, "ph": 256}, "540p": {"pw": 896, "ph": 512}})
     monkeypatch.setitem(sys.modules, "inference.pipeline.entry", entry)
     monkeypatch.setenv("WORLD_SIZE", "1")
-    monkeypatch.setattr(sys, "argv", ["magi2_preview_usp", "--prompt", "a fox", "--output", str(tmp_path / "fox")])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["magi2_preview_usp", "--resolution", resolution, "--prompt", "a fox", "--output", str(tmp_path / "fox")],
+    )
     monkeypatch.setattr(distributed, "init_distributed_environment", Mock())
     monkeypatch.setattr(distributed, "initialize_model_parallel", Mock())
     factory = SimpleNamespace(load_preview_pipeline=Mock(return_value=pipeline))
@@ -77,19 +84,24 @@ def test_example_tears_down_collectively_only_after_success(monkeypatch, tmp_pat
         magi2_preview_usp.main()
         collectives.barrier.assert_called_once_with()
         collectives.destroy_process_group.assert_called_once_with()
+        assert pipeline.run_offline.call_args.kwargs["preview_width"] == width
+        assert pipeline.run_offline.call_args.kwargs["preview_height"] == height
+    factory.load_preview_pipeline.assert_called_once_with(1, resolution=resolution)
 
 
 @pytest.mark.parametrize(
     ("model_name", "native_config", "expected_frames"),
     [
         ("sand-ai/MAGI-2-preview", None, 125),
-        ("sand-ai/MAGI-2-preview", "native.json", 250),
-        ("MAGI-2-Preview", None, 250),
+        ("sand-ai/MAGI-2-preview", "native.json", 125),
+        ("MAGI-2-preview", None, 125),
         ("MAGI-2-preview", "native.json", 125),
         ("MAGI-2-preview-1080p", "native.json", 249),
     ],
 )
-def test_model_alias_preserves_native_configuration(monkeypatch, tmp_path, model_name, native_config, expected_frames):
+def test_model_alias_uses_usp_independent_of_native_configuration(
+    monkeypatch, tmp_path, model_name, native_config, expected_frames
+):
     from xfuser import xFuserArgs
     from xfuser.runner import xFuserModelRunner
 
@@ -102,6 +114,18 @@ def test_model_alias_preserves_native_configuration(monkeypatch, tmp_path, model
     config = xFuserArgs(model=model_name, output_directory=str(tmp_path))
     runner = xFuserModelRunner._select_model(None, model_name, config)
     assert runner.preprocess_args({"prompt": "a fox"})["num_frames"] == expected_frames
+
+
+@pytest.mark.parametrize("model_name", ["MAGI-2-native", "MAGI-2-Preview"])
+def test_removed_native_model_aliases_are_not_registered(monkeypatch, tmp_path, model_name):
+    from xfuser import xFuserArgs
+    from xfuser.runner import xFuserModelRunner
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    config = xFuserArgs(model=model_name, output_directory=str(tmp_path))
+    with pytest.raises(ValueError, match="not found in registry"):
+        xFuserModelRunner._select_model(None, model_name, config)
 
 
 @pytest.mark.parametrize("written", ["muxed", "leftover_wav", "empty", "missing"])

@@ -50,7 +50,7 @@ def main():
     preset = RESOLUTION_PRESETS[args.resolution]
     init_distributed_environment(backend="nccl")
     initialize_model_parallel(ulysses_degree=args.ulysses_degree, ring_degree=args.ring_degree)
-    pipeline = load_preview_pipeline(world_size)
+    pipeline = load_preview_pipeline(world_size, resolution=args.resolution)
     torch.manual_seed(args.seed)
     torch.cuda.manual_seed_all(args.seed)
     args.output.parent.mkdir(parents=True, exist_ok=True)

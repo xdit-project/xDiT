@@ -64,20 +64,6 @@ packing runs once when the model is loaded. The [kernel implementation](https://
 and its [tested revision](https://github.com/lishunyang12/flashinfer/commit/bd6d501c3e77f25bf04d7dbaf6843cd9ec8bceeb)
 describe the required FlashInfer and CuTe DSL dependencies.
 
-### Run with an existing native configuration
-
-The checkpoint ID `sand-ai/MAGI-2-preview` uses the Preview adapter above by
-default. If `MAGI2_CONFIG` names an explicit native JSON configuration, the
-same ID selects the original Ulysses bridge. The case-sensitive aliases
-`MAGI-2-Preview` and `MAGI-2-native` always select that bridge. Set
-`MAGI2_NATIVE_ROOT` and `PYTHONPATH` to the [native checkout with the
-construction-scoped attention factory](https://github.com/feifeibear/MAGI-2-preview/tree/895e51ba36e302e14bfa53b0a0331f4ca889be68).
-That interface uses 250 nominal frames for a 10-second request and accepts
-paired output or Refiner dimensions via the JSON file named by
-`MAGI2_RUN_OPTIONS`. Use the
-lowercase short alias `MAGI-2-preview` to select packed USP and per-instance
-attention hooks even when a native configuration is present.
-
 ### Generate the released 1080p tier
 
 Install the upstream Refiner dependencies, including Flash Attention 2 for rotary

@@ -1,6 +1,5 @@
 """MAGI-2 Preview joint audio/video generation from its upstream checkpoint."""
 
-import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,14 +43,6 @@ class xFuserMagi2PreviewUSPModel(xFuserModel):
         guidance_scale_2=7.0,
         flow_shift=7.0,
     )
-
-    def __new__(cls, config):
-        # The original checkpoint ID also accepted a user-supplied native configuration.
-        if config.model == "sand-ai/MAGI-2-preview" and os.environ.get("MAGI2_CONFIG"):
-            from .magi2 import xFuserMagi2PreviewModel
-
-            return xFuserMagi2PreviewModel(config)
-        return super().__new__(cls)
 
     def _validate_config(self, config):
         super()._validate_config(config)

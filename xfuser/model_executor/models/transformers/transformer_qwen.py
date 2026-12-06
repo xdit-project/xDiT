@@ -25,6 +25,7 @@ from xfuser.core.distributed import (
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_ulysses_parallel_world_size,
+    get_ring_parallel_world_size,
     runtime_state_is_initialized,
 )
 from xfuser.model_executor.models.transformers.transformers_utils import (
@@ -120,6 +121,28 @@ def per_sample_key_packing(
     }
 
 
+def _joint_key_mask(text_mask: torch.Tensor, image_seq_len: int, sp_size: int, replicated_text: bool) -> torch.Tensor:
+    """Mask in the rank-major key order produced by Qwen's Ulysses exchange."""
+    batch = text_mask.shape[0]
+    text_seq_len = text_mask.shape[1]
+    image_mask = torch.ones((batch, image_seq_len), dtype=torch.bool, device=text_mask.device)
+    image_pad = (-image_seq_len) % sp_size
+    if replicated_text:
+        return torch.cat([text_mask, torch.nn.functional.pad(image_mask, (0, image_pad))], dim=1)[:, None, None, :]
+    text_pad = (-text_seq_len) % sp_size
+    parts = []
+    for rank in range(sp_size):
+        image = chunk_and_pad_sequence(image_mask, rank, sp_size, image_pad, dim=1)
+        text = chunk_and_pad_sequence(text_mask, rank, sp_size, text_pad, dim=1)
+        if image_pad or text_pad:
+            image_real = image.shape[1] - local_sp_pad_rows(image_seq_len, image.shape[1], rank)
+            text_real = text.shape[1] - local_sp_pad_rows(text_seq_len, text.shape[1], rank)
+            parts.extend([image[:, :image_real], text[:, :text_real], image[:, image_real:], text[:, text_real:]])
+        else:
+            parts.extend([text, image])
+    return torch.cat(parts, dim=1)[:, None, None, :]
+
+
 @xFuserAttentionProcessorRegister.register(QwenDoubleStreamAttnProcessor2_0)
 class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
     def __init__(self, attention_kwargs=None):
@@ -127,10 +150,15 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
         self.attention_kwargs = attention_kwargs if attention_kwargs is not None else {}
         self.use_long_ctx_attn_kvcache = _SP and get_sequence_parallel_world_size() > 1
 
-    def _joint_attention(self, attn, query, key, value) -> torch.Tensor:
+    def _joint_attention(self, attn, query, key, value, attention_kwargs=None) -> torch.Tensor:
         """Ulysses attention of the joint ``[B, S/P, H, D]`` Q/K/V; returns ``[B, S/P, H, D]``."""
-        # Per-row key packing indexes a [B, S] key layout, which folding the batch into the heads would break.
-        if self.attention_kwargs.get("indices_k") is None and plain_ulysses_exchange(attn):
+        attention_kwargs = self.attention_kwargs if attention_kwargs is None else attention_kwargs
+        # Per-row masks and packing must retain the batch dimension rather than fold it into heads.
+        if (
+            attention_kwargs.get("attn_mask") is None
+            and attention_kwargs.get("indices_k") is None
+            and plain_ulysses_exchange(attn)
+        ):
             world = get_ulysses_parallel_world_size()
             send = (to_send_layout(x, world) for x in (query, key, value))
             out = USP_bshd(*send, self.attention_kwargs, batch=query.shape[0], heads=attn.heads)
@@ -142,7 +170,8 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
             dropout_p=0.0,
             is_causal=False,
             attn_layer=attn,
-            attention_kwargs=self.attention_kwargs,
+            backend=masked_attention_backend(query, key, value, attention_kwargs),
+            attention_kwargs=attention_kwargs,
         )
         return out.transpose(1, 2)
 
@@ -215,6 +244,21 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
 
         uses_pipefusion = runtime_state_is_initialized() and get_runtime_state().num_pipeline_patch > 1
         reordered_padding = False
+        attention_kwargs = self.attention_kwargs
+        if not uses_pipefusion and (attention_mask is not None or encoder_hidden_states_mask is not None):
+            if get_ring_parallel_world_size() > 1:
+                raise NotImplementedError("Qwen prompt masks require ring_degree=1; Ring rotates the key shards.")
+            if self.attention_kwargs.get("indices_k") is not None:
+                raise NotImplementedError("Qwen prompt masks cannot be combined with per-row key packing.")
+            if attention_mask is None:
+                if get_sequence_parallel_world_size() != 1:
+                    raise NotImplementedError("Sharded Qwen prompt masks must use the transformer's global key mask.")
+                attention_mask = _joint_key_mask(encoder_hidden_states_mask.to(torch.bool), seq_img, 1, False)
+            if attention_mask.ndim == 2:
+                attention_mask = attention_mask[:, None, None, :]
+            # The mask covers both arbitrary prompt holes and every SP pad row. Do not trim K/V
+            # while leaving a full-length mask behind, or pass packing to a backend that ignores it.
+            attention_kwargs = {**self.attention_kwargs, "attn_mask": attention_mask, "valid_kv_len": None}
         if uses_pipefusion:
             if self.use_long_ctx_attn_kvcache:
                 raise RuntimeError("Qwen Image PipeFusion does not support sequence parallel attention.")
@@ -267,7 +311,8 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
                 joint_value=txt_value.transpose(1, 2),
                 joint_strategy="front",
                 attn_layer=attn,
-                attention_kwargs=self.attention_kwargs,
+                backend=masked_attention_backend(img_query, img_key, img_value, attention_kwargs),
+                attention_kwargs=attention_kwargs,
             ).transpose(1, 2)
             joint_dtype = img_query.dtype
         elif self.attention_kwargs.get("sharded_padding"):
@@ -292,7 +337,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
             joint_query = torch.cat([img_q_real, txt_q_real, img_q_pad, txt_q_pad], dim=1)
             joint_key = torch.cat([img_k_real, txt_k_real, img_k_pad, txt_k_pad], dim=1)
             joint_value = torch.cat([img_v_real, txt_v_real, img_v_pad, txt_v_pad], dim=1)
-            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value)
+            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value, attention_kwargs)
             joint_dtype = joint_query.dtype
             reordered_padding = True
         else:
@@ -304,7 +349,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
             joint_key = torch.cat([txt_key, img_key], dim=1)
             joint_value = torch.cat([txt_value, img_value], dim=1)
 
-            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value)
+            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value, attention_kwargs)
             joint_dtype = joint_query.dtype
 
         # Reshape back
@@ -561,12 +606,12 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
         # Construct joint attention mask once to avoid reconstructing in every block
         # This eliminates 60 GPU syncs during training while maintaining torch.compile compatibility
         block_attention_kwargs = attention_kwargs.copy()
+        if block_attention_kwargs.get("attention_mask") is not None and sp_world_size > 1:
+            raise NotImplementedError("Use encoder_hidden_states_mask for Qwen sequence-parallel prompt masks.")
         if encoder_hidden_states_mask is not None:
-            # Build joint mask: [text_mask, all_ones_for_image]
-            batch_size, image_seq_len = hidden_states.shape[:2]
-            image_mask = torch.ones((batch_size, image_seq_len), dtype=torch.bool, device=hidden_states.device)
-            joint_attention_mask = torch.cat([encoder_hidden_states_mask, image_mask], dim=1)
-            block_attention_kwargs["attention_mask"] = joint_attention_mask
+            block_attention_kwargs["attention_mask"] = _joint_key_mask(
+                encoder_hidden_states_mask, image_seq_len, sp_world_size, replicated_text
+            )
 
         for index_block, block in enumerate(self.transformer_blocks):
             if torch.is_grad_enabled() and self.gradient_checkpointing:

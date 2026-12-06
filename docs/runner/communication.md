@@ -77,6 +77,10 @@ use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
 These options require `--ulysses_a2a sdma`. Unsupported calls fall back to regular
 collectives with a warning: Ring, FP8 communication, PipeFusion KV caching, head
 balancing, sparse kernels, attention masks, and certain padded joint-text layouts.
+FP8 communication is carried only where `--ulysses_sdma_overlap_qkv` projects Q/K/V
+one head group at a time and a kernel quantizes each group as it packs it (FLUX.3
+on `gfx950` with FlyDSL): once the scales are calibrated, the SDMA copies move FP8
+tensors.
 While SDMA is selected without `--ulysses_sdma_kernel_issue`, the runner disables
 transformer CUDA graphs because host-issued copies cannot replay; other components
 can retain their graphs.
@@ -87,7 +91,10 @@ otherwise pick by timing, which changed the image between runs, and whose form i
 would pick from the resolution compiled first and then serve from its cache to every
 resolution. Models that send Q/K first (Wan) and runs under
 CPU offload project all heads at once and compile as before.
-`XDIT_SDMA_WAIT_S` sets the wait timeout in seconds (default 30).
+`XDIT_SDMA_WAIT_S` sets the wait timeout in seconds (default 30). A rank that is still
+compiling when its peers reach an exchange counts against it: raise the timeout if a
+recompilation in the middle of a run (a new resolution, the end of the FP8 calibration)
+can take one rank that much longer than the others.
 `XDIT_SDMA_ALLOW_UNTESTED=1` permits other GPU architectures.
 With `--ulysses_a2a sdma` the runner starts ROCr with `HSA_ENABLE_SDMA_HDP_FLUSH=0`,
 which drops a flush of the host data path that ROCr otherwise queues before every SDMA

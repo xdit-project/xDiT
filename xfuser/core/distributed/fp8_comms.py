@@ -425,14 +425,23 @@ def fp8_attention_kwargs(fp8_comms, attn, query, key, value, is_cross_attention,
     synced = fp8_comms.observe_qkv(attn, query, key, value, backend)
     if not synced:
         return {}
-    return {
-        "fp8_comms": Fp8CommsCall(
-            attn.fp8_q_scale,
-            attn.fp8_k_scale,
-            attn.fp8_v_scale,
-            attn.fp8_o_scale,
-        )
-    }
+    return {"fp8_comms": _call_scales(attn)}
+
+
+def _call_scales(attn) -> Fp8CommsCall:
+    return Fp8CommsCall(attn.fp8_q_scale, attn.fp8_k_scale, attn.fp8_v_scale, attn.fp8_o_scale)
+
+
+def synced_call(fp8_comms, attn, backend) -> Optional[Fp8CommsCall]:
+    """The scales of a self-attention call once calibration has synced them, else None: for a
+    caller that has no whole Q/K/V to observe, and leaves the call to one that does until then."""
+    if fp8_comms is None or not _accepts_prequantized(backend):
+        return None
+    owner = getattr(attn, "fp8_comms_owner", None)
+    state = None if owner is None else fp8_comms.get_model_state(owner)
+    if state is None or not state.synced or not hasattr(attn, "fp8_comms_layer_idx"):
+        return None
+    return _call_scales(attn)
 
 
 def fp8_observe_output(fp8_comms, attn, out, is_cross_attention) -> None:
@@ -470,7 +479,7 @@ def _rotate_for_backend(query, key, backend):
     return spec.prequant_rotate(query, key)
 
 
-# ---- quantized all-to-all helpers (called from USP, thin) ------------------
+# ---- the codec: what an FP8 call puts on the wire, whichever all-to-all carries it ----
 
 
 def _per_tensor_quant(x: torch.Tensor, scale_t: torch.Tensor):
@@ -482,6 +491,49 @@ def _per_tensor_quant(x: torch.Tensor, scale_t: torch.Tensor):
     # Clamp before the cast: fp8 has no saturation, so overflow would cast to NaN.
     x_fp8 = (x.float() / scale_t).clamp(-dtype_max, dtype_max).to(fp8_dtype)
     return x_fp8, scale_t
+
+
+def quantize_inputs(query, key, value, call: Fp8CommsCall, backend):
+    """Q and K rotated as `backend`'s FP8 path expects, and Q/K/V quantized with the layer's scales."""
+    query, key = _rotate_for_backend(query, key, backend)
+    return tuple(_per_tensor_quant(x, s)[0] for x, s in zip((query, key, value), call[:3]))
+
+
+def hadamard_wire_dtype(backend) -> Optional[torch.dtype]:
+    """The FP8 dtype `quantize_inputs` writes when it rotates Q/K for `backend` with
+    hadamard.rotate_qk, else None: what a kernel that fuses this codec has to reproduce."""
+    import aiter
+
+    from xfuser.core.attention.numerics import hadamard
+
+    spec = _spec(backend)
+    if spec is None or spec.prequant_rotate is not hadamard.rotate_qk:
+        return None
+    return aiter.dtypes.fp8
+
+
+def prequantized_kwargs(q_descale, k_descale, v_descale) -> dict:
+    """The attention kwargs for a backend that is handed `quantize_inputs`' tensors."""
+    return {"pre_quantized": True, "q_descale": q_descale, "k_descale": k_descale, "v_descale": v_descale}
+
+
+def quantize_output(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
+    return _per_tensor_quant(out, o_scale)[0]
+
+
+def quantize_output_eager(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
+    """`quantize_output` for code that runs eagerly (inside an op): AITER's kernel writes the same
+    bytes in one pass (it saturates), where the torch ops above, fused only when traced, take four."""
+    import aiter
+
+    return aiter.per_tensor_quant(out, scale=o_scale, quant_dtype=aiter.dtypes.fp8)[0]
+
+
+def dequantize_output(out_fp8: torch.Tensor, o_scale: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    return (out_fp8.float() * o_scale).to(dtype)
+
+
+# ---- quantized all-to-all helpers (called from USP, thin) ------------------
 
 
 def fp8_comms_input_all_to_all(query, key, value, q_scale, k_scale, v_scale, backend):
@@ -498,13 +550,7 @@ def fp8_comms_input_all_to_all(query, key, value, q_scale, k_scale, v_scale, bac
     value = _ft_c_input_all_to_all(v_fp8)
 
     qkv_amaxes = (q_descale.item(), k_descale.item(), v_descale.item()) if _FP8_LOG_SCALES else None
-    attn_kwargs_update = {
-        "pre_quantized": True,
-        "q_descale": q_descale,
-        "k_descale": k_descale,
-        "v_descale": v_descale,
-    }
-    return query, key, value, attn_kwargs_update, qkv_amaxes
+    return query, key, value, prequantized_kwargs(q_descale, k_descale, v_descale), qkv_amaxes
 
 
 def fp8_comms_output_all_to_all(out: torch.Tensor, o_scale: torch.Tensor, qkv_amaxes=None):
@@ -520,8 +566,8 @@ def fp8_comms_output_all_to_all(out: torch.Tensor, o_scale: torch.Tensor, qkv_am
             f"v_amax={v_amax:.4f} out_amax={out_amax:.4f}"
         )
     restore_dtype = out.dtype
-    out_fp8, out_descale = _per_tensor_quant(out, o_scale)
-    return (_ft_c_output_all_to_all(out_fp8).float() * out_descale).to(restore_dtype)
+    out_fp8 = quantize_output(out, o_scale)
+    return dequantize_output(_ft_c_output_all_to_all(out_fp8), o_scale, restore_dtype)
 
 
 # ---- config validation (module-level, mirrors validate_vae_config) ---------

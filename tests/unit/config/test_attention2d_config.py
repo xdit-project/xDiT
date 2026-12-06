@@ -46,3 +46,29 @@ def test_nonpositive_sequence_degrees_are_refused(kwargs):
 def test_attention2d_and_ring_are_mutually_exclusive():
     with pytest.raises(ValueError, match="Attention2D and Ring"):
         SequenceParallelConfig(ring_degree=2, attn2d_row_degree=2)
+
+
+@pytest.mark.parametrize("row_degree,col_degree", [(2, 1), (1, 2), (2, 2)])
+@pytest.mark.parametrize(
+    "flags,match",
+    [
+        ({"ulysses_a2a": "sdma"}, "--ulysses_a2a sdma does not support Attention2D"),
+        (
+            {"ulysses_a2a": "sdma", "ulysses_sdma_overlap_qkv": True},
+            "--ulysses_a2a sdma does not support Attention2D",
+        ),
+        ({"attention_a2a": "auto", "attention_backend": "aiter_fp8"}, "--attention_a2a does not support Attention2D"),
+        ({"use_fp8_comms": True}, "--use_fp8_comms does not support Attention2D"),
+    ],
+)
+def test_attention2d_rejects_unsupported_transports(row_degree, col_degree, flags, match):
+    # First confirm that the same transport is valid without Attention2D.
+    xFuserArgs(model="Wan2.2-T2V-A14B", ulysses_degree=2, **flags)
+    with pytest.raises(ValueError, match=match):
+        xFuserArgs(
+            model="Wan2.2-T2V-A14B",
+            ulysses_degree=2,
+            attn2d_row_degree=row_degree,
+            attn2d_col_degree=col_degree,
+            **flags,
+        )

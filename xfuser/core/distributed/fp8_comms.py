@@ -522,10 +522,14 @@ def quantize_output(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
 
 
 def quantize_output_eager(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
-    """`quantize_output` for code that runs eagerly (inside an op): AITER's kernel writes the same
-    bytes in one pass (it saturates), where the torch ops above, fused only when traced, take four."""
+    """`quantize_output` for code that runs eagerly (inside an op), where its torch ops are four
+    passes. With float8_e4m3fn (gfx950) AITER's kernel writes the same bytes in one: its conversion
+    saturates. That of float8_e4m3fnuz (gfx942) turns a value beyond the range into NaN, so there
+    the torch ops, which clamp first, stay."""
     import aiter
 
+    if aiter.dtypes.fp8 != torch.float8_e4m3fn:
+        return quantize_output(out, o_scale)
     return aiter.per_tensor_quant(out, scale=o_scale, quant_dtype=aiter.dtypes.fp8)[0]
 
 

@@ -10,6 +10,7 @@ import functools
 import torch
 
 from xfuser.core.attention.requirements import FIRST_OF
+from xfuser.envs import get_device
 
 # The symbol moved modules between versions; both spellings are alive in the
 # wild. FIRST_OF gates on either resolving and hands back whichever does, so
@@ -47,7 +48,7 @@ def prepare(block_sizes=(128,), device=None) -> None:
     if device is None:
         if not torch.cuda.is_available():
             return
-        device = f"cuda:{torch.cuda.current_device()}"
+        device = str(get_device(torch.cuda.current_device()))
     for block_r in block_sizes:
         matrix(block_r, device)
 

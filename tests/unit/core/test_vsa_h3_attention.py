@@ -20,6 +20,19 @@ from xfuser.core.attention.backends.vsa_h3.attention import (
 )
 
 
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm test cannot run on an NPU host (the adapted NPU
+    path either short-circuits the probe or the feature is NEGATIVE/disabled on
+    NPU; the guard is _npu_is_effective()). On CUDA/ROCm hosts this guard is
+    inert and the test runs as before."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 CPU = torch.device("cpu")
 
 
@@ -277,7 +290,10 @@ def _reference_vsa_h3_attention(query, key, value, metadata, sparsity):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="FlexAttention needs a GPU")
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or _npu_host(),
+    reason="FlexAttention needs a CUDA GPU (VSA-H3 kernels are CUDA/ROCm-only)",
+)
 def test_flex_h3_vsa_attention_matches_the_dense_reference():
     torch.manual_seed(0)
     device = torch.device("cuda")
@@ -304,7 +320,10 @@ def test_flex_h3_vsa_attention_matches_the_dense_reference():
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or _npu_host(),
+    reason="needs a CUDA GPU (VSA-H3 kernels are CUDA/ROCm-only)",
+)
 def test_triton_vsa_h3_backend_falls_back_to_flex(monkeypatch):
     """TRITON_VSA_H3 must run the Flex path where the kernel cannot go."""
     from xfuser.core.attention import registry
@@ -333,7 +352,10 @@ def test_triton_vsa_h3_backend_falls_back_to_flex(monkeypatch):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or _npu_host(),
+    reason="needs a CUDA GPU (VSA-H3 kernels are CUDA/ROCm-only)",
+)
 @pytest.mark.parametrize("use_triton", [False, True])
 def test_h3_vsa_attention_backends_agree_with_the_dense_reference(use_triton):
     """Both kernels must produce the same gated, packed-order output."""
@@ -368,7 +390,10 @@ def test_h3_vsa_attention_backends_agree_with_the_dense_reference(use_triton):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or _npu_host(),
+    reason="needs a CUDA GPU (VSA-H3 kernels are CUDA/ROCm-only)",
+)
 @pytest.mark.parametrize("use_triton", [False, True])
 @pytest.mark.parametrize(
     "prefix_segments,video_shape",
@@ -445,7 +470,10 @@ def test_h3_vsa_kv_list_matches_the_block_lists(prefix_segments, video_shape, sp
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or _npu_host(),
+    reason="needs a CUDA GPU (VSA-H3 kernels are CUDA/ROCm-only)",
+)
 def test_h3_vsa_triton_pooling_selects_the_same_tiles_as_torch():
     """The gather-based pool must not move the top-k boundary.
 

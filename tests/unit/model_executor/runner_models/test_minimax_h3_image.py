@@ -1,6 +1,19 @@
 import pytest
 import torch
 
+
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm test cannot run on an NPU host (the adapted NPU
+    path either short-circuits the probe or the feature is NEGATIVE/disabled on
+    NPU). On CUDA/ROCm hosts this guard is inert and the test runs as before."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 pytest.importorskip(
     "diffusers.models.transformers.transformer_minimax_h3_image",
     reason="installed diffusers does not include MiniMax-H3-Image",
@@ -169,6 +182,7 @@ def test_wrapper_keeps_the_checkpoint_config_through_from_config(single_rank):
             assert rebuilt.config[key] == value, key
 
 
+@pytest.mark.skipif(_npu_host(), reason="torch.compile is not supported on NPU")
 def test_compiled_body_serves_every_step_with_one_graph(single_rank):
     """The output head index is a Python int; it must stay out of the compiled region."""
     from torch._dynamo.testing import CompileCounter
@@ -364,6 +378,7 @@ def _encode(text_encoder, num_tokens):
     return outputs.hidden_states[1]
 
 
+@pytest.mark.skipif(_npu_host(), reason="torch.compile is not supported on NPU")
 def test_compiled_text_encoder_serves_every_prompt_length_with_one_graph(runner_env, monkeypatch):
     """A recompile per prompt length would stall the first request of each length."""
     from types import SimpleNamespace

@@ -8,7 +8,7 @@ from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
-from xfuser.envs import PACKAGES_CHECKER, get_device_name
+from xfuser.envs import PACKAGES_CHECKER, _npu_is_effective, get_device_name
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -735,7 +735,7 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
             # (×8 for distilled stage-1, ×3 for stage-2, ×3× for full model
             # with guidance), so the hook must fire per-invocation.
             # Mirrors diffusers_adapters/flux2.py
-            if hasattr(torch.compiler, "cudagraph_mark_step_begin"):
+            if not _npu_is_effective() and hasattr(torch.compiler, "cudagraph_mark_step_begin"):
 
                 def _mark_cudagraph_step(module, args, kwargs):
                     torch.compiler.cudagraph_mark_step_begin()

@@ -117,7 +117,7 @@ enable a setting and their `--no-...` spellings disable it.
 
 | Syntax | Parser default | Description |
 | --- | --- | --- |
-| <a id="-use_torch_compile"></a><a id="--use_torch_compile"></a>`--use_torch_compile` | `False` | Compile supported model components with torch.compile, including supported parallel configurations. |
+| <a id="-use_torch_compile"></a><a id="--use_torch_compile"></a>`--use_torch_compile` | `False` | Compile supported model components with torch.compile, including supported parallel configurations. On Ascend NPU, measured negative (dynamo incompatible with the auto-migration patch); kept opt-in and off by default. |
 | <a id="-gemm_quantization"></a><a id="--gemm_quantization"></a>`--gemm_quantization` `VALUE` | `None` | Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=&lt;format&gt; pair. |
 | <a id="-gemm_config"></a><a id="--gemm_config"></a>`--gemm_config` `VALUE` | `None` | Optional YAML file with advanced GEMM target or schedule settings. |
 | <a id="-use_int8_gemms"></a><a id="--use_int8_gemms"></a>`--use_int8_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization int8 for supported transformer targets. |
@@ -191,7 +191,7 @@ enable a setting and their `--no-...` spellings disable it.
 | --- | --- | --- |
 | <a id="-use_teacache"></a><a id="--use_teacache"></a>`--use_teacache` | `False` | \[Deprecated\] Use --cache\_method teacache instead. |
 | <a id="-use_fbcache"></a><a id="--use_fbcache"></a>`--use_fbcache` | `False` | \[Deprecated\] Use --cache\_method fbcache instead. |
-| <a id="-cache_method"></a><a id="--cache_method"></a>`--cache_method` `{teacache,fbcache,dbcache,pipefusion}` | `None` | Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. |
+| <a id="-cache_method"></a><a id="--cache_method"></a>`--cache_method` `{teacache,fbcache,dbcache,pipefusion}` | `None` | Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. On Ascend NPU, pipefusion is rejected (PipeFusion pins pipeline\_parallel\_degree &gt; 1, which NPU limits to 1); use teacache, fbcache, or dbcache. |
 | <a id="-cache_config"></a><a id="--cache_config"></a>`--cache_config` `TEXT` | `None` | JSON string of advanced config overrides merged on top of preset defaults. E.g. '{"residual\_diff\_threshold": 0.5, "max\_warmup\_steps": 6}'. Cache-DiT engines use DBCacheConfig fields; in-tree TeaCache/FBCache accept only residual\_diff\_threshold. |
 
 ## Spectral Progressive Diffusion

@@ -450,3 +450,52 @@ def test_output_ops_freeze_the_policy_until_shutdown():
         fused_a2a_integration.shutdown_attention_a2a()
 
     assert fused_a2a_integration._OUTPUT_OP_CACHE == {}
+
+
+def test_input_side_stream_excludes_only_npu(monkeypatch):
+    # R06: the A2A side-stream reads the vendor .cuda_stream handle, which an
+    # NPU stream lacks. Only NPU is excluded from the side stream; CUDA/ROCm/
+    # MUSA must keep their native side-stream (upstream behaviour).
+    monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_SIDESTREAM", True)
+    monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_PACKED", True)
+    monkeypatch.setattr(fused_a2a_integration, "_INPUT_SIDE_STREAMS", {})
+    monkeypatch.setattr(fused_a2a_integration, "dist", SimpleNamespace(get_rank=lambda: 0))
+
+    created = []
+
+    class _FakeStream:
+        def __init__(self, device=None):
+            self.cuda_stream = 1
+            created.append(device)
+
+    monkeypatch.setattr(torch.cuda, "Stream", _FakeStream)
+    monkeypatch.setattr(
+        torch.cuda,
+        "current_stream",
+        lambda device=None: SimpleNamespace(cuda_stream=0),
+    )
+
+    class _Dev:
+        def __init__(self, type_):
+            self.type = type_
+            self.index = 0
+
+    npu_device = _Dev("npu")
+    musa_device = _Dev("musa")
+    cuda_device = _Dev("cuda")
+
+    # NPU: no side stream, and no torch.cuda.Stream is ever built.
+    assert fused_a2a_integration._input_side_stream(npu_device) is None
+    assert created == []
+
+    # MUSA / CUDA: the native side stream is kept (the pre-R06 behaviour for MUSA).
+    assert fused_a2a_integration._input_side_stream(musa_device) is not None
+    assert musa_device in created
+    assert fused_a2a_integration._input_side_stream(cuda_device) is not None
+    assert cuda_device in created
+
+
+def test_input_side_stream_disabled_returns_none(monkeypatch):
+    monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_SIDESTREAM", False)
+    monkeypatch.setattr(fused_a2a_integration, "_INPUT_SIDE_STREAMS", {})
+    assert fused_a2a_integration._input_side_stream(SimpleNamespace(type="cuda")) is None

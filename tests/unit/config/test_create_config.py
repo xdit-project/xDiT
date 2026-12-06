@@ -1,8 +1,18 @@
 import pytest
 
 from xfuser.config.args import xFuserArgs
+from xfuser.envs import _npu_is_effective
 
 
+def _npu_host() -> bool:
+    """--ulysses_a2a sdma (SDMA copy engines) is ROCm-only and rejected on NPU."""
+    try:
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(_npu_host(), reason="--ulysses_a2a sdma (SDMA copy engines) is ROCm-only and rejected on NPU")
 def test_per_config_builders_populate_expected_fields():
     args = xFuserArgs(
         model="black-forest-labs/FLUX.1-dev",

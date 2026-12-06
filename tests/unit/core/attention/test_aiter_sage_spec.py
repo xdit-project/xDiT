@@ -13,6 +13,14 @@ import torch
 from xfuser.core.attention import registry, requirements
 from xfuser.core.attention.requirements import ARCH, All
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall
+from xfuser.envs import _npu_is_effective
+
+# These tests assert the AITER gfx950 architecture gates by mocking the ROCm
+# device properties. On an Ascend NPU host, torch_npu's transfer_to_npu aliases
+# torch.cuda onto the NPU device, so the ROCm arch mock is not reachable; skip.
+pytestmark = pytest.mark.skipif(
+    _npu_is_effective(), reason="AITER gfx950 arch gates are ROCm-specific; not reachable on an NPU host"
+)
 
 
 def test_aiter_sage_refuses_causal_calls_and_serves_the_rest():

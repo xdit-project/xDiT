@@ -12,8 +12,9 @@ pytestmark = pytest.mark.rocm
 fused = pytest.importorskip("xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl")
 if importlib.util.find_spec("flydsl") is None or not torch.cuda.is_available():
     pytest.skip("requires FlyDSL on a ROCm device", allow_module_level=True)
-if not fused._is_gfx950(torch.empty(0, device="cuda")):
-    pytest.skip("the kernel is enabled on gfx950 only", allow_module_level=True)
+if fused._arch(torch.empty(0, device="cuda")) not in fused.FP8_FORMATS:
+    pytest.skip("the kernel is enabled on gfx950 and gfx942 only", allow_module_level=True)
+FP8_DTYPE, FP8_MAX = fused.FP8_FORMATS[fused._arch(torch.empty(0, device="cuda"))]
 
 from xfuser.core.distributed.sdma import ulysses  # noqa: E402
 from xfuser.model_executor.models.transformers.transformer_flux3 import xFuserFlux3AttnProcessor  # noqa: E402
@@ -114,7 +115,7 @@ def _quantized_reference(qkv, attn, rotary, world, scales):
     return ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)])
 
 
-def _quant_pack(qkv, attn, rotary, world, scales, dtype=fused.FP8_DTYPE):
+def _quant_pack(qkv, attn, rotary, world, scales, dtype=FP8_DTYPE):
     return fused.qkv_norm_rope_pack(
         qkv, attn.norm_q, attn.norm_k, rotary, world=world, head_dim=HEAD_DIM, scales=scales, fp8_dtype=dtype
     )
@@ -135,7 +136,7 @@ def _quantized_fp64(qkv, attn, rotary, world, scales):
                 (even * cos[..., 0::2] - odd * sin[..., 0::2], odd * cos[..., 1::2] + even * sin[..., 1::2]), -1
             ).flatten(-2)
             x = x @ hadamard.matrix(HEAD_DIM, str(x.device)).double()
-        out.append((x / scale.double()).clamp(-fused.FP8_MAX, fused.FP8_MAX))
+        out.append((x / scale.double()).clamp(-FP8_MAX, FP8_MAX))
     return ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in out])
 
 
@@ -160,9 +161,11 @@ def test_quantized_group_matches_norm_rope_quantize_then_pack(seq_len, world, he
 
     assert got is not None and got.shape == want.shape and got.dtype == want.dtype
     got, want = got.view(world, 3, -1).double(), want.view(world, 3, -1).double()
-    assert got[:, 2].abs().max() == fused.FP8_MAX
-    # The kernel rounds once: within 0.6 of an FP8 step (3 mantissa bits, 2**-9 below 2**-6) of fp64.
-    step = 2 ** (torch.floor(torch.log2(exact.abs().clamp(min=2**-6))) - 3)
+    assert got[:, 2].abs().max() == FP8_MAX
+    # The kernel rounds once: within 0.6 of an FP8 step of fp64 (3 mantissa bits; below the
+    # format's smallest normal the step stays that of the lowest binade).
+    smallest = torch.finfo(FP8_DTYPE).smallest_normal
+    step = 2 ** (torch.floor(torch.log2(exact.abs().clamp(min=smallest))) - 3)
     assert ((got - exact).abs() / step).max().item() < 0.6
     # V matches the reference but where the scale's reciprocal rounds; Q/K where its bf16 rotation does.
     v_mismatched = (got[:, 2] != want[:, 2]).double().mean().item()
@@ -181,14 +184,15 @@ def test_quantized_group_under_torch_compile_matches_eager():
     with torch.no_grad():
         eager = prologue(qkv)
         compiled = torch.compile(prologue, fullgraph=True)(qkv)
-    assert eager.dtype == fused.FP8_DTYPE and torch.equal(compiled.view(torch.uint8), eager.view(torch.uint8))
+    assert eager.dtype == FP8_DTYPE and torch.equal(compiled.view(torch.uint8), eager.view(torch.uint8))
 
 
 def test_quantized_group_outside_the_envelope_returns_none():
     qkv, attn, rotary = _inputs(64, 12)
     scales = _scales()
     with torch.no_grad():
-        assert _quant_pack(qkv, attn, rotary, 4, scales, dtype=torch.float8_e4m3fnuz) is None
+        other = next(dtype for dtype, _ in fused.FP8_FORMATS.values() if dtype != FP8_DTYPE)
+        assert _quant_pack(qkv, attn, rotary, 4, scales, dtype=other) is None
         assert _quant_pack(qkv, attn, rotary, 4, tuple(s.double() for s in scales)) is None
         assert _quant_pack(qkv, attn, rotary, 4, scales[:2]) is None
 

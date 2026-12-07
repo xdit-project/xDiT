@@ -756,9 +756,9 @@ def _rotary(generator, device, rows, head_dim=HEAD_DIM):
 
 
 def _assert_pack_engages(attn, make, generator, device, world_size, head_groups):
-    """On gfx950 the FlyDSL pack must take the call, so that a FlyDSL that is installed but does
-    not load fails the fused cases rather than passing them on the fallback; elsewhere it must
-    leave the call to the fallback."""
+    """Where its kernel runs the FlyDSL pack must take the call, so that a FlyDSL that is installed
+    but does not load fails the fused cases rather than passing them on the fallback; elsewhere it
+    must leave the call to the fallback."""
     import torch
 
     from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
@@ -770,12 +770,12 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
     _, pack = make(attn, _rotary(generator, device, rows))
     with torch.no_grad():
         packed = pack(qkv, world_size, HEAD_DIM)
-    if fused_module._is_gfx950(qkv):
+    if fused_module._arch(qkv) in fused_module.FP8_FORMATS:
         error = aiter_import_error(_TENSOR_SHIM)
         assert fused_module.has_flydsl(), f"FlyDSL is installed but does not load: {error!r}"
         assert packed is not None, "the FlyDSL pack declined the call"
     else:
-        assert packed is None, "the FlyDSL pack took a call off gfx950"
+        assert packed is None, "the FlyDSL pack took a call on an architecture it does not serve"
 
 
 def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
@@ -936,10 +936,10 @@ def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
                 qkv = torch.randn(1, rows, 3 * attn.heads // 2 * head_dim, device=device, dtype=torch.bfloat16)
                 scales = (attn.fp8_q_scale, attn.fp8_k_scale, attn.fp8_v_scale)
                 packed = quant_pack(attn, _rotary(generator, device, rows, head_dim))(
-                    qkv, world_size, head_dim, scales, fused_module.FP8_DTYPE
+                    qkv, world_size, head_dim, scales, fp8_comms.hadamard_wire_dtype(AttentionBackendType.AITER_FP8)
                 )
-                assert (packed is not None) == fused_module._is_gfx950(qkv), (
-                    "the quantizing pack takes the call on gfx950 and nowhere else"
+                assert (packed is not None) == fused_module.serves_fp8(qkv), (
+                    "the quantizing pack takes the call where its kernel runs and nowhere else"
                 )
             for compiled in (False, True):
                 fn = torch.compile(grouped) if compiled else grouped

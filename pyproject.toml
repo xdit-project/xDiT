@@ -43,7 +43,7 @@ cache-dit = [
     "cache-dit>=1.5.7,<1.6.0",  # NOTE: cache-dit is required for --cache_method dbcache
 ]
 yunchang = [
-    "yunchang>=0.6.0",  # NOTE: yunchang is necessary for StepVideo, Sana linear attention with sequence parallelism, and ring attention on NPU
+    "yunchang>=0.6.0",  # NOTE: yunchang is necessary for StepVideo and for Sana linear attention with sequence parallelism
 ]
 test = [
     "pytest",

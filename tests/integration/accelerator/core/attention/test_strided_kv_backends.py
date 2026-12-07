@@ -13,7 +13,6 @@ import torch.nn.functional as F
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall
 from xfuser.model_executor.layers import usp
-from xfuser.core.attention.backends.aiter_mha_v4.spec import missing_kernel
 
 HEADS, HEAD_DIM, SEQ_LEN, SP_PAD, TEXT_LEN = 8, 128, 1024, 4, 512
 DENSE_BACKENDS = [
@@ -24,7 +23,7 @@ DENSE_BACKENDS = [
 def _available(spec):
     if not torch.cuda.is_available():
         pytest.skip("requires an accelerator")
-    reason = spec.unavailable() or missing_kernel(spec.type)
+    reason = spec.unavailable()
     if reason is not None:
         pytest.skip(reason)
 

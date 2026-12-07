@@ -65,7 +65,6 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950, GFX950_OR_GFX942
-from xfuser.core.attention.backends.aiter_mha_v4.spec import missing_kernel as missing_mha_v4_kernel
 from xfuser.core.attention.requirements import PARAM, device_arch
 from xfuser.core.attention.spec import AttentionBackendType, Sparsity
 from xfuser.core.distributed.fp8_comms import setup_fp8_comms, validate_fp8_comms_config
@@ -346,8 +345,6 @@ def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int], *, gfx942
         (GFX950_OR_GFX942 if gfx942 else GFX950).satisfied()
         and attention_registry.available(AttentionBackendType.AITER_BF16) is None
         and _MHA_V4_KV_SPLITS.satisfied()
-        # The architecture admits it, but an older AITER has no gfx942 BF16 kernel.
-        and missing_mha_v4_kernel(AttentionBackendType.AITER_BF16) is None
     ):
         settings.default_attention_backend = AttentionBackendType.AITER_BF16.name
         settings.default_mha_v4_kv_splits = kv_splits

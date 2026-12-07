@@ -12,7 +12,6 @@ import torch
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall, Sparsity
 from xfuser.model_executor.layers import usp
-from xfuser.core.attention.backends.aiter_mha_v4.spec import missing_kernel
 
 THW, SP_PAD, HEADS, HEAD_DIM = (4, 16, 16), 4, 4, 128
 SPARSE_BACKENDS = [
@@ -49,7 +48,7 @@ def test_padded_input_gives_the_unpadded_output_plus_zero_rows(backend, layout):
         pytest.skip("requires an accelerator")
     spec = registry.get(backend)
     real, padded = _qkv()
-    reason = spec.unavailable() or missing_kernel(backend) or spec.rejects(*padded, AttnCall())
+    reason = spec.unavailable() or spec.rejects(*padded, AttnCall())
     if reason is not None:
         pytest.skip(reason)
 

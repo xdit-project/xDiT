@@ -129,11 +129,8 @@ def _sparse_geometries(fmt: MhaV4Format) -> dict[Optional[tuple[int, int]], Spar
 SPARSE_GEOMETRY = {fmt.name: _sparse_geometries(fmt) for fmt in FORMATS if fmt.sparge_on is not None}
 
 
-def _too_old(backend: str, kind: str) -> str:
-    return (
-        f"{backend}: the installed AITER has no MHA v4 {kind} kernel for this format on {device_arch()}; "
-        "it is too old for this backend on this GPU. Install a newer AITER."
-    )
+def _no_kernel(backend: str, kind: str) -> str:
+    return f"{backend}: the installed AITER has no MHA v4 {kind} kernel for this format on {device_arch()}"
 
 
 def _missing_dense_kernel(fmt: MhaV4Format) -> Optional[str]:
@@ -153,24 +150,19 @@ def _missing_dense_kernel(fmt: MhaV4Format) -> Optional[str]:
         return None  # This AITER cannot tell; the launch decides.
     except ValueError as error:  # No MHA v4 manifest at all for this GPU.
         return f"AITER_{fmt.name}: {error}"
-    return _too_old(f"AITER_{fmt.name}", "dense")
+    return _no_kernel(f"AITER_{fmt.name}", "dense")
 
 
 # Read once, here, at backend selection, for the reason SPARSE_GEOMETRY is.
-# Keyed by backend name; a backend absent from it has its kernel.
+# Keyed by backend name; a backend absent from it has its kernel. The spec's
+# requires reads it, so a backend without its kernel is unavailable.
 MISSING_KERNEL = {
     f"AITER_{fmt.name}": reason for fmt in FORMATS if fmt.dense and (reason := _missing_dense_kernel(fmt)) is not None
 } | {
-    f"AITER_{fmt.name}_SPARGE": _too_old(f"AITER_{fmt.name}_SPARGE", "sparse")
+    f"AITER_{fmt.name}_SPARGE": _no_kernel(f"AITER_{fmt.name}_SPARGE", "sparse")
     for fmt in FORMATS
     if fmt.sparge_on is not None and not SPARSE_GEOMETRY[fmt.name]
 }
-
-
-def _require_kernel(backend: str) -> None:
-    reason = MISSING_KERNEL.get(backend)
-    if reason is not None:
-        raise RuntimeError(reason)
 
 
 def check_sparse_block_size(runtime_config, *, fmt: MhaV4Format) -> None:
@@ -382,7 +374,6 @@ def _shorten_keys(key, value, call: AttnCall, fmt: MhaV4Format):
 
 
 def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
-    _require_kernel(f"AITER_{fmt.name}")
     # K/V stay views until they are shortened, so the pad is dropped in the
     # same copy that makes them contiguous rather than in one after it. Both
     # routes out of _shorten_keys are contiguous already: a slice and a gather
@@ -412,7 +403,6 @@ def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
 
 
 def mha_v4_sparge(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
-    _require_kernel(f"AITER_{fmt.name}_SPARGE")
     geometry = _sparse_geometry(fmt)
     q_tile, kv_tile = geometry.block_tile
     q, k, v, state, block_mask = build_block_mask(

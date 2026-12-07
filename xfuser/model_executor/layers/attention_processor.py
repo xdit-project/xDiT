@@ -1138,7 +1138,8 @@ class xFuserSanaLinearAttnProcessor2_0(SanaLinearAttnProcessor2_0):
             except ImportError as error:
                 raise ImportError(
                     "Sequence parallelism for Sana linear attention needs yunchang. "
-                    "Install 'yunchang' or set ulysses_degree and ring_degree to 1."
+                    "Install it with: pip install 'xfuser[yunchang]', "
+                    "or set ulysses_degree and ring_degree to 1."
                 ) from error
 
             self.hybrid_seq_parallel_attn = xFuserSanaLinearLongContextAttention(

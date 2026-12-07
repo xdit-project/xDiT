@@ -18,7 +18,6 @@ dependencies = [
     "sentencepiece>=0.1.99",
     "beautifulsoup4>=4.12.3",
     "distvae>=0.2.0",
-    "yunchang>=0.6.0",
     "einops",
     "diffusers>=0.33.0",
     "av",
@@ -42,6 +41,9 @@ opencv-python = [
 ]
 cache-dit = [
     "cache-dit>=1.5.7,<1.6.0",  # NOTE: cache-dit is required for --cache_method dbcache
+]
+yunchang = [
+    "yunchang>=0.6.0",  # NOTE: yunchang is necessary for StepVideo and for Sana linear attention with sequence parallelism
 ]
 test = [
     "pytest",

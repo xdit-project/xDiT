@@ -36,18 +36,6 @@ def _contract(modules, format_name, backend_name, mode_name="EAGER"):
     )
 
 
-def _npu_host() -> bool:
-    """CUDA/ROCm probe-routing tests cannot run on an NPU host: the NPU probe
-    branch returns before the injected cuda/hip probes are consulted."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm probe routing is not reachable on an NPU host")
 @pytest.mark.parametrize(
     (
         "cuda",
@@ -96,7 +84,6 @@ def test_hardware_routing_matrix_is_injectable(
     assert type(adapter).__name__ == adapter_name
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm probe routing is not reachable on an NPU host")
 def test_nvfp4_requires_blackwell_before_adapter_selection(modules):
     b = modules.backends
     capabilities = b.probe_format_backend_capabilities(
@@ -120,7 +107,6 @@ def test_nvfp4_requires_blackwell_before_adapter_selection(modules):
         )
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm probe routing is not reachable on an NPU host")
 def test_cuda_nvfp4_hybrid_is_rejected_before_backend_use(modules):
     b = modules.backends
     capabilities = b.probe_format_backend_capabilities(
@@ -156,7 +142,6 @@ def test_nvfp4_adapter_never_silently_ignores_hybrid(modules):
         adapter.convert_module(object(), device="cuda:0", hybrid=True)
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm probe routing is not reachable on an NPU host")
 def test_rocm_aiter_mxfp4_hybrid_adapters_remain_supported(modules):
     b = modules.backends
     capabilities = b.probe_format_backend_capabilities(
@@ -298,7 +283,6 @@ def test_aiter_fp4_kernel_probe_accepts_only_archs_with_fp4_kernels(
         assert expected_reason in reason
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm probe routing is not reachable on an NPU host")
 def test_aiter_mxfp4_capability_preserves_symbol_probe_reason(modules):
     b = modules.backends
     calls = []

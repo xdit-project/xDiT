@@ -13,7 +13,6 @@ import torch
 
 from xfuser.core.attention import registry
 from xfuser.core.attention.numerics.layout import from_bshd, pack_kv, to_bshd
-from xfuser.envs import _npu_is_effective
 from xfuser.core.attention.requirements import (
     ALWAYS,
     ARCH,
@@ -131,12 +130,11 @@ def test_device_arch_follows_the_current_device():
     requirements._arch_of.cache_clear()
     try:
         with (
-            # device_arch() guards on _npu_is_effective() (NPU has no
-            # gcnArchName); the test only exercises the CUDA branch, so
-            # simulate a non-NPU host here. Must be xfuser.envs._is_npu:
-            # device_arch() does a function-level import each call, and
-            # _npu_is_effective() consults _is_npu(); requirements has no
-            # such attribute to patch.
+            # device_arch() guards on _is_npu() (NPU has no gcnArchName); the
+            # test only exercises the CUDA branch, so simulate a non-NPU host
+            # here. Must be xfuser.envs._is_npu: device_arch() does a
+            # function-level import each call; requirements has no such
+            # attribute to patch.
             mock.patch("xfuser.envs._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", _Props),
@@ -184,9 +182,7 @@ def _qkv(batch=1, heads=4, q_len=16, kv_len=16, head_dim=128):
     )
 
 
-@pytest.mark.skipif(
-    _npu_is_effective(), reason="torch.compile unsupported on NPU; Dynamo under transfer_to_npu aborts the process"
-)
+@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_an_attn_call_built_inside_a_graph_can_have_its_degrees_read():
     """usp builds the AttnCall inside the traced region and kernels read the
     parallel degrees off it -- aiter_sage and MHA v4 both branch on

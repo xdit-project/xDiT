@@ -10,25 +10,21 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from xfuser.envs import get_device
 
 from xfuser.model_executor.models.runner_models import base_model
 from xfuser.model_executor.models.runner_models.base_model import xFuserModel
 from xfuser.model_executor.models.runner_models.loading import placement, transformer_load
 
 
-def _npu_host() -> bool:
-    """These tests assert the exact CUDA device string each offload mode pins
-    (``cuda:{local_rank}``). On an NPU host the placement code pins ``npu``, so
-    the assertions cannot hold; skip rather than assert a CUDA device on an
-    NPU host. On CUDA/ROCm hosts the guard is inert and the tests run as
-    before."""
-    try:
-        from xfuser.envs import _npu_is_effective
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
 
-        return _npu_is_effective()
-    except Exception:
-        return False
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
 
 
 @pytest.fixture(autouse=True)
@@ -80,22 +76,16 @@ def _model(*, local_rank, monkeypatch, **offload_flags):
         ("enable_model_cpu_offload", "model"),
     ],
 )
-@pytest.mark.skipif(
-    _npu_host(), reason="asserts the CUDA device string placement pins; on an NPU host the device is npu"
-)
 def test_whole_pipeline_offload_onloads_to_this_ranks_device(monkeypatch, local_rank, flag, recorded):
     """Every rank taking cuda:0 collides at the first all-to-all rather than at startup."""
     model, calls = _model(local_rank=local_rank, monkeypatch=monkeypatch, **{flag: True})
 
     xFuserModel._enable_options(model)
 
-    assert str(calls[recorded]["device"]) == str(get_device(local_rank))
+    assert str(calls[recorded]["device"]) == f"cuda:{local_rank}"
 
 
 @pytest.mark.parametrize("local_rank", [0, 3])
-@pytest.mark.skipif(
-    _npu_host(), reason="asserts the CUDA device string placement pins; on an NPU host the device is npu"
-)
 def test_group_offload_onloads_to_this_ranks_device(monkeypatch, local_rank):
     """Group offloading named the local device already; this holds it to that."""
     model, _ = _model(
@@ -115,7 +105,7 @@ def test_group_offload_onloads_to_this_ranks_device(monkeypatch, local_rank):
 
     xFuserModel._enable_options(model)
 
-    assert str(offloaded["onload_device"]) == str(get_device(local_rank))
+    assert str(offloaded["onload_device"]) == f"cuda:{local_rank}"
 
 
 def test_group_offload_splits_only_the_components_block_level_reaches(monkeypatch):
@@ -154,9 +144,6 @@ def test_group_offload_splits_only_the_components_block_level_reaches(monkeypatc
     }
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="asserts the CUDA device string placement pins; on an NPU host the device is npu"
-)
 def test_offload_places_only_the_runners_resident_components(monkeypatch):
     """A runner that offloads part of its pipeline gets the rest placed, and quantized, on device."""
     monkeypatch.setattr(placement, "get_world_group", lambda: SimpleNamespace(local_rank=3))
@@ -198,7 +185,7 @@ def test_offload_places_only_the_runners_resident_components(monkeypatch):
 
     placement.place_pipeline_components(loader)
 
-    assert moved == [("transformer", get_device(3))]
+    assert moved == [("transformer", torch.device("cuda", 3))]
 
 
 @pytest.mark.parametrize(

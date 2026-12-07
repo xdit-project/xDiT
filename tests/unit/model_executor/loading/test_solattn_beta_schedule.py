@@ -18,17 +18,6 @@ from xfuser.core.distributed.attention_schedule import SolAttnBetaSchedule
 from xfuser.core.distributed.runtime_state import DiTRuntimeState
 
 
-def _npu_host() -> bool:
-    """torch.compile / cuda-graph replay is not supported on NPU; these tests
-    exercise the compiled forward and cannot run on an NPU host."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 def _bare_runtime(**fields):
     """A runtime state with only the fields increment_step_counter touches.
 
@@ -266,7 +255,7 @@ def test_without_a_schedule_the_step_plan_installs_nothing(monkeypatch):
     assert runtime.step_counter is None
 
 
-@pytest.mark.skipif(_npu_host(), reason="torch.compile/cuda-graph is not supported on NPU")
+@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_advancing_the_step_costs_no_graph_break(installed):
     """A beta schedule alone must leave the compiled forward in one graph.
 
@@ -303,7 +292,7 @@ def test_advancing_the_step_costs_no_graph_break(installed):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(_npu_host(), reason="torch.compile/cuda-graph is not supported on NPU")
+@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_the_step_survives_cuda_graph_replay(installed):
     """Under CUDA graphs a counter rebound inside the compiled forward is an output of the graph,
     and the next replay overwrites it before the forward after that reads it back. A beta-only run
@@ -331,7 +320,7 @@ def test_the_step_survives_cuda_graph_replay(installed):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(_npu_host(), reason="torch.compile/cuda-graph is not supported on NPU")
+@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_an_installed_schedule_compiles_the_forward_once(monkeypatch):
     """The device's beta table has to exist before the forward is traced: one the forward creates
     on its first call fails the guard the trace recorded, and every rank recompiles once."""

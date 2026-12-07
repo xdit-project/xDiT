@@ -32,21 +32,6 @@ import pytest
 pytestmark = [pytest.mark.gloo, pytest.mark.slow]
 
 
-def _npu_host() -> bool:
-    """These USP tests trace torch.compile, which is not supported on an NPU host:
-    the adaptation's global transfer_to_npu aliases torch.cuda.is_available() to the
-    NPU backend even with CUDA_VISIBLE_DEVICES="", so the device-interface probe
-    returns a None compute capability and Dynamo raises. The eager-only USP test
-    (test_usp_with_joint_tokens_...) is NOT guarded -- it runs and passes on NPU.
-    On CUDA/ROCm hosts this guard is inert and the tests run as before."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 HEADS, HEAD_DIM, PADDED_LEN = 4, 16, 48
 CASES = {
     "no-pad": dict(real_len=PADDED_LEN),
@@ -282,9 +267,7 @@ def _compile_backends():
     return ["aot_eager"] + (["inductor"] if any(cxx and shutil.which(cxx) for cxx in config.cpp.cxx) else [])
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="torch.compile is not supported on NPU; transfer_to_npu leaks into the CPU path"
-)
+@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_matches_attention_over_the_real_tokens(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
@@ -332,9 +315,7 @@ def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp
             assert error <= TOLERANCE, f"rank {rank}, {case}: max error {error:.3e}"
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="torch.compile is not supported on NPU; transfer_to_npu leaks into the CPU path"
-)
+@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")

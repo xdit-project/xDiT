@@ -13,14 +13,6 @@ import torch
 from xfuser.core.attention import registry, requirements
 from xfuser.core.attention.requirements import ARCH, All
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall
-from xfuser.envs import _npu_is_effective
-
-# These tests assert the AITER gfx950 architecture gates by mocking the ROCm
-# device properties. On an Ascend NPU host, torch_npu's transfer_to_npu aliases
-# torch.cuda onto the NPU device, so the ROCm arch mock is not reachable; skip.
-pytestmark = pytest.mark.skipif(
-    _npu_is_effective(), reason="AITER gfx950 arch gates are ROCm-specific; not reachable on an NPU host"
-)
 
 
 def test_aiter_sage_refuses_causal_calls_and_serves_the_rest():
@@ -49,6 +41,10 @@ def test_sage_v2_backends_are_available_only_on_gfx950(name, arch, served):
     requirements._arch_of.cache_clear()
     try:
         with (
+            # These gates are about the ROCm device arch, so pin the process to a
+            # non-NPU host: device_arch() short-circuits to "" on an effective NPU
+            # (a real NPU host installs torch_npu), which would bypass the mock.
+            mock.patch("xfuser.envs._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
             mock.patch.object(torch.cuda, "current_device", return_value=0),

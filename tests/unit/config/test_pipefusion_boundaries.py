@@ -3,16 +3,6 @@ import pytest
 from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 
 
-def _npu_host() -> bool:
-    """PipeFusion requires pipeline_parallel_degree > 1, which NPU pins to 1."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 def test_dedicated_vae_ranks_fail_before_distributed_initialization(monkeypatch):
     import xfuser.core.distributed as distributed
 
@@ -45,7 +35,9 @@ def test_pipefusion_rejects_non_native_step_cache_methods():
         xFuserArgs(pipefusion_parallel_degree=2, cache_method="fbcache")
 
 
-@pytest.mark.skipif(_npu_host(), reason="PipeFusion needs pp>1; NPU pins pp to 1")
+@pytest.mark.not_npu(
+    reason="--cache_method pipefusion is rejected on an effective NPU (PipeFusion pins pipeline_parallel_degree to 1)"
+)
 def test_pipefusion_accepts_its_patch_aware_cache_method():
     args = xFuserArgs(
         pipefusion_parallel_degree=2,

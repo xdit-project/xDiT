@@ -9,18 +9,6 @@ from xfuser.model_executor.layers.ulysses_layout import from_send_layout
 from xfuser.model_executor.models.transformers import transformer_qwen as qwen
 
 
-def _npu_host() -> bool:
-    """This upstream CUDA/ROCm/CPU unit test cannot run on an NPU host: the
-    adapted NPU path either short-circuits the probe or emits NPU-only ops /
-    hits an NPU-disabled feature. On CUDA/ROCm hosts this guard is inert."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 def _model():
     return qwen.xFuserQwenImageTransformerWrapper(
         patch_size=2,
@@ -69,10 +57,7 @@ def _declared_kwargs(model, monkeypatch, *, sp_size, image_tokens, text_tokens):
     return seen
 
 
-@pytest.mark.skipif(
-    _npu_host(),
-    reason="torch_npu is installed so diffusers routes RMSNorm to npu_rms_norm; a CPU-tensor run fails on an NPU host",
-)
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_an_indivisible_prompt_is_sharded_with_trailing_padding(monkeypatch):
     seen = _declared_kwargs(_model(), monkeypatch, sp_size=4, image_tokens=8, text_tokens=7)
     assert seen["replicated_prompt_tokens"] == 0
@@ -80,10 +65,7 @@ def test_an_indivisible_prompt_is_sharded_with_trailing_padding(monkeypatch):
     assert seen["valid_kv_len"] == 15
 
 
-@pytest.mark.skipif(
-    _npu_host(),
-    reason="torch_npu is installed so diffusers routes RMSNorm to npu_rms_norm; a CPU-tensor run fails on an NPU host",
-)
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_a_sharded_prompt_is_declared_with_no_replicated_tokens(monkeypatch):
     seen = _declared_kwargs(_model(), monkeypatch, sp_size=4, image_tokens=8, text_tokens=8)
     assert seen["replicated_prompt_tokens"] == 0

@@ -51,18 +51,6 @@ def test_backend_selection_uses_injected_capabilities(modules):
     assert selected.storage_semantics == "block_128_scaled"
 
 
-def _npu_host() -> bool:
-    """CUDA/ROCm fp8 probe-routing tests cannot run on an NPU host: the NPU
-    probe branch returns before the injected cuda/hip probes are consulted."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_hardware_and_package_probes_are_injectable(modules):
     b = modules.backends
     calls = []
@@ -144,7 +132,6 @@ def test_either_parameter_quantization_surface_counts_as_streaming(modules, meth
     assert modules.backends._quantizes_parameter_by_parameter(quantizer) is streams
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_supported_rocm_runs_torchao_api_preflight(modules):
     b = modules.backends
     calls = []
@@ -161,7 +148,6 @@ def test_supported_rocm_runs_torchao_api_preflight(modules):
     assert capabilities.torchao_fp8 is True
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_cuda_fp8_requires_capability_89(modules):
     available, reason = modules.backends._probe_torchao_fp8_accelerator(
         cuda_probe=lambda: True,
@@ -173,7 +159,6 @@ def test_cuda_fp8_requires_capability_89(modules):
     assert "8.9" in reason
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_cuda_fp8_accepts_capability_89(modules):
     assert modules.backends._probe_torchao_fp8_accelerator(
         cuda_probe=lambda: True,
@@ -182,7 +167,6 @@ def test_cuda_fp8_accepts_capability_89(modules):
     ) == (True, None)
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_rocm_fp8_eligibility_does_not_query_cuda_capability(modules):
     assert modules.backends._probe_torchao_fp8_accelerator(
         cuda_probe=lambda: False,
@@ -191,7 +175,6 @@ def test_rocm_fp8_eligibility_does_not_query_cuda_capability(modules):
     ) == (True, None)
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_unsupported_accelerator_skips_torchao_import_probe(modules):
     b = modules.backends
 
@@ -207,7 +190,6 @@ def test_unsupported_accelerator_skips_torchao_import_probe(modules):
     assert "CUDA or HIP/ROCm" in capabilities.torchao_fp8_reason
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_torchao_preflight_preserves_exact_unavailability_reason(modules):
     b = modules.backends
 
@@ -245,7 +227,6 @@ def test_installed_torchao_fsdp_patch_preflight(modules):
     assert reason is None
 
 
-@pytest.mark.skipif(_npu_host(), reason="CUDA/ROCm fp8 probe routing is not reachable on an NPU host")
 def test_unavailable_selected_backend_fails_without_format_change(modules):
     c, b = modules.contracts, modules.backends
 

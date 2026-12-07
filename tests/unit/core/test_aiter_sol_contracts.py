@@ -16,18 +16,6 @@ from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall, Sparsity, VarlenPacking
 
 
-def _npu_host() -> bool:
-    """These upstream AITER arch-gate contracts are ROCm-gfx-specific; on an NPU
-    host device_arch() reports no arch (the _npu_is_effective guard) and the ROCm row
-    cannot be exercised. Inert on CUDA/ROCm/CPU hosts."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 def _sol_specs():
     return [registry.get(backend) for backend in sorted(registry.types_where(sparsity=Sparsity.SOL), key=str)]
 
@@ -72,7 +60,6 @@ def test_sol_backends_are_head_balanced_and_never_a_ring_rank():
     ],
     ids=["gfx942", "gfx950"],
 )
-@pytest.mark.skipif(_npu_host(), reason="AITER Sol arch gates are ROCm-only; not applicable on NPU")
 def test_each_sol_recipe_passes_the_arch_gates_where_aiter_ships_its_row(arch, served):
     """aiter ships gfx950 a mode-2 row for every recipe and gfx942 one for the BF16 and FP8 recipes,
     which has no MX formats. Both gates a Sol backend consults, its arch requirement and sol.py's
@@ -95,6 +82,10 @@ def test_each_sol_recipe_passes_the_arch_gates_where_aiter_ships_its_row(arch, s
     requirements._arch_of.cache_clear()
     try:
         with (
+            # These gates are about the ROCm device arch, so pin the process to a
+            # non-NPU host: device_arch() short-circuits to "" on an effective NPU
+            # (a real NPU host installs torch_npu), which would bypass the mock.
+            mock.patch("xfuser.envs._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
             mock.patch.object(torch.cuda, "current_device", return_value=0),

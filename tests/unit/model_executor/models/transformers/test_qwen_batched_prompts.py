@@ -8,18 +8,6 @@ from xfuser.model_executor.models.transformers.transformer_qwen import per_sampl
 from xfuser.model_executor.models.transformers.transformers_utils import local_sp_pad_rows
 
 
-def _npu_host() -> bool:
-    """This upstream CUDA/ROCm/CPU unit test cannot run on an NPU host: the
-    adapted NPU path either short-circuits the probe or emits NPU-only ops /
-    hits an NPU-disabled feature. On CUDA/ROCm hosts this guard is inert."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 def _gathered_keys(row, text_len, text_seq_len, image_seq_len, sp_size):
     """The labels of the keys USP gathers for one row, built the way the wrapper lays them out.
 
@@ -113,10 +101,7 @@ def test_the_wrapper_builds_the_packing_for_its_own_layout_and_keeps_the_last(mo
     assert model.padded_prompt_key_packing([8, 3], 5) is None
 
 
-@pytest.mark.skipif(
-    _npu_host(),
-    reason="torch_npu is installed so diffusers routes RMSNorm to npu_rms_norm; a CPU-tensor run fails on an NPU host",
-)
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_forward_hands_the_packing_to_attention_and_drops_the_uniform_pad(monkeypatch):
     from types import SimpleNamespace
 

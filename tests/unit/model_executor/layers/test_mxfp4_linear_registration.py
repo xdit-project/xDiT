@@ -6,18 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 
-def _npu_host() -> bool:
-    """This upstream CUDA/ROCm test cannot run on an NPU host (the adapted NPU
-    path either short-circuits the probe or the feature is NEGATIVE/disabled on
-    NPU). On CUDA/ROCm hosts this guard is inert and the test runs as before."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 @pytest.fixture(scope="module")
 def runtime():
     torch = pytest.importorskip("torch", reason="PyTorch is required for MXFP4 tests")
@@ -125,7 +113,6 @@ def test_cpu_quantized_state_load_preserves_destination_device(runtime, fake_ait
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(_npu_host(), reason="CUDA-specific device assertion; NPU reports npu")
 def test_cuda_quantized_state_load_keeps_destination_on_cuda(runtime, fake_aiter_quantization):
     torch = runtime.torch
     if not torch.cuda.is_available():

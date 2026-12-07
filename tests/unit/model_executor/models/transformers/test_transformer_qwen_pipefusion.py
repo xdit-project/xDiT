@@ -6,18 +6,6 @@ from torch import nn
 from torch.nn import functional as F
 
 
-def _npu_host() -> bool:
-    """This upstream CUDA/ROCm/CPU unit test cannot run on an NPU host: the
-    adapted NPU path either short-circuits the probe or emits NPU-only ops /
-    hits an NPU-disabled feature. On CUDA/ROCm hosts this guard is inert."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 pytest.importorskip("diffusers.models.transformers.transformer_qwenimage")
 
 from diffusers.models.transformers.transformer_qwenimage import QwenImageTransformer2DModel  # noqa: E402
@@ -73,7 +61,7 @@ def _install_pipefusion_processors(model, monkeypatch):
         block.attn.processor = transformer_qwen.xFuserQwenDoubleStreamAttnProcessor()
 
 
-@pytest.mark.skipif(_npu_host(), reason="PipeFusion needs pp>1; NPU pins pp to 1")
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_single_stage_pipefusion_forward_matches_diffusers(monkeypatch):
     monkeypatch.setattr(transformer_qwen, "is_pipeline_first_stage", lambda: True)
     monkeypatch.setattr(transformer_qwen, "is_pipeline_last_stage", lambda: True)
@@ -91,7 +79,7 @@ def test_single_stage_pipefusion_forward_matches_diffusers(monkeypatch):
     torch.testing.assert_close(actual, expected)
 
 
-@pytest.mark.skipif(_npu_host(), reason="PipeFusion needs pp>1; NPU pins pp to 1")
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_pipefusion_forward_accepts_patch_rotary_embeddings(monkeypatch):
     monkeypatch.setattr(transformer_qwen, "is_pipeline_first_stage", lambda: True)
     monkeypatch.setattr(transformer_qwen, "is_pipeline_last_stage", lambda: True)

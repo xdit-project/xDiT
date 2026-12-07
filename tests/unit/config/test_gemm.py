@@ -7,17 +7,6 @@ import pytest
 from xfuser.config.gemm import GemmQuantizationSpec
 
 
-def _npu_host() -> bool:
-    """A6W4 requires the AITER mixed-MXFP ASM backend on ROCm gfx950 and is
-    rejected on NPU, so the A6W4 config tests only apply off NPU."""
-    try:
-        from xfuser.envs import _npu_is_effective
-
-        return _npu_is_effective()
-    except Exception:
-        return False
-
-
 @pytest.fixture(scope="module")
 def runtime():
     pytest.importorskip("torch", reason="PyTorch is required for runner validation")
@@ -237,8 +226,6 @@ def test_explicit_hybrid_fp4_owns_conversion_without_generic_fp8_walk(runtime, m
     ],
 )
 def test_explicit_gemm_profiles_map_to_existing_flags(runtime, value, expected_flags):
-    if _npu_host() and "a6w4" in value:
-        pytest.skip("a6w4 requires ROCm gfx950 and is rejected on NPU")
     config = _args(runtime, gemm_quantization=value)
 
     assert str(config.gemm_quantization_spec) == value
@@ -276,7 +263,6 @@ def test_runner_parser_accepts_explicit_gemm_profile(runtime):
     assert config.use_fp6_gemms is True
 
 
-@pytest.mark.skipif(_npu_host(), reason="a6w4 requires ROCm gfx950 and is rejected on NPU")
 @pytest.mark.parametrize(
     "profile",
     ["a6w4", "low=fp4,high=a6w4"],
@@ -287,7 +273,6 @@ def test_a6w4_profiles_reject_cpu_offload(runtime, profile):
         config._validate_gemm_quantization_flags()
 
 
-@pytest.mark.skipif(_npu_host(), reason="a6w4 requires ROCm gfx950 and is rejected on NPU")
 def test_a6w4_schedule_requires_tiered_profile(runtime):
     pure = _args(
         runtime,
@@ -298,7 +283,6 @@ def test_a6w4_schedule_requires_tiered_profile(runtime):
         pure._validate_gemm_quantization_flags()
 
 
-@pytest.mark.skipif(_npu_host(), reason="a6w4 requires ROCm gfx950 and is rejected on NPU")
 def test_a6w4_yaml_schedule_is_accepted(runtime, tmp_path):
     path = tmp_path / "gemm.yaml"
     path.write_text("hybrid_gemm_schedule: [a6w4, fp4]\n")
@@ -428,8 +412,6 @@ def test_yaml_schedule_expands_over_wan_cfg_calls(runtime, monkeypatch, high_for
 
 @pytest.mark.parametrize("high_format", ["fp6", "a6w4"])
 def test_profile_supports_simple_hybrid_schedule(runtime, high_format):
-    if _npu_host() and high_format == "a6w4":
-        pytest.skip("a6w4 requires ROCm gfx950 and is rejected on NPU")
     config = _args(
         runtime,
         gemm_quantization=f"low=fp4,high={high_format}",
@@ -446,8 +428,6 @@ def test_profile_supports_simple_hybrid_schedule(runtime, high_format):
 )
 @pytest.mark.parametrize("profile", [None, "none", "fp4", "fp8", "fp6", "a6w4", "int8"])
 def test_fp8_override_patterns_require_a_tiered_profile(runtime, pattern_flag, profile):
-    if _npu_host() and profile == "a6w4":
-        pytest.skip("a6w4 requires ROCm gfx950 and is rejected on NPU")
     config = _args(runtime, gemm_quantization=profile, **{pattern_flag: "transformer.proj_out"})
 
     with pytest.raises(ValueError, match="Precision override patterns require a tiered GEMM quantization profile"):
@@ -461,8 +441,6 @@ def test_fp8_override_patterns_require_a_tiered_profile(runtime, pattern_flag, p
     ["fp8_precision_override_prefix_patterns", "fp8_precision_override_suffix_patterns"],
 )
 def test_fp8_override_patterns_are_accepted_with_a_high_tier(runtime, high_format, pattern_flag):
-    if _npu_host() and high_format == "a6w4":
-        pytest.skip("a6w4 requires ROCm gfx950 and is rejected on NPU")
     config = _args(
         runtime,
         gemm_quantization=f"low=fp4,high={high_format}",

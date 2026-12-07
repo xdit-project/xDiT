@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
-from xfuser.envs import get_device
+import torch
 
 from xfuser.model_executor.models.runner_models.loading import (
     placement,
@@ -25,18 +25,15 @@ from xfuser.model_executor.models.runner_models.loading.fp8_backends import (
 )
 
 
-def _npu_host() -> bool:
-    """CUDA/ROCm fp4/fp8 backend routing tests assert the device string the
-    placement code pins (``cuda:N``). On an NPU host that device is ``npu:N``,
-    and the NVFP4/AITER/torchao backends these tests route between do not exist
-    there, so skip rather than assert a CUDA device on an NPU host. On
-    CUDA/ROCm hosts the guard is inert and the tests run as before."""
-    try:
-        from xfuser.envs import _npu_is_effective
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
 
-        return _npu_is_effective()
-    except Exception:
-        return False
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
 
 
 def backends(model):
@@ -163,9 +160,6 @@ def _hybrid_model(
     )
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="CUDA/ROCm fp4/fp8 backend routing asserts a CUDA device string; not applicable on an NPU host"
-)
 def test_wan_fp8_only_second_transformer_uses_blockwise_backend(monkeypatch):
     adapter = RecordingAdapter()
     model = _hybrid_model(adapter=adapter)
@@ -174,7 +168,7 @@ def test_wan_fp8_only_second_transformer_uses_blockwise_backend(monkeypatch):
     block = object()
     quantize(block, 0)
 
-    assert adapter.calls == [(block, get_device(3))]
+    assert adapter.calls == [(block, torch.device("cuda", 3))]
     assert model.format_backend.calls == []
 
 
@@ -256,9 +250,6 @@ def test_native_int8_does_not_receive_fp4_precision_overrides(monkeypatch):
     assert observed["hybrid"] is False
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="CUDA/ROCm fp4/fp8 backend routing asserts a CUDA device string; not applicable on an NPU host"
-)
 def test_fp4_target_keeps_precision_overrides_in_fp4_owner(monkeypatch):
     adapter = RecordingAdapter()
     format_adapter = RecordingFormatAdapter()
@@ -283,7 +274,7 @@ def test_fp4_target_keeps_precision_overrides_in_fp4_owner(monkeypatch):
                 "fp8_layers": ("attn.proj",),
                 "fp8_suffix_layers": (".net.0.proj",),
                 "hybrid": False,
-                "device": get_device(1),
+                "device": torch.device("cuda", 1),
             },
         )
     ]
@@ -333,9 +324,6 @@ def test_stage_local_block_uses_global_checkpoint_path_and_policy_index():
         ),
     ],
 )
-@pytest.mark.skipif(
-    _npu_host(), reason="CUDA/ROCm fp4/fp8 backend routing asserts a CUDA device string; not applicable on an NPU host"
-)
 def test_blockwise_fp4_and_int8_route_through_format_adapter(
     format_name,
     config_flags,
@@ -365,7 +353,7 @@ def test_blockwise_fp4_and_int8_route_through_format_adapter(
     block = object()
     quantize(block, 2)
 
-    expected = {"device": get_device(2)}
+    expected = {"device": torch.device("cuda", 2)}
     if format_name == "fp4":
         expected.update(
             fp8_layers=("attn",),
@@ -378,9 +366,6 @@ def test_blockwise_fp4_and_int8_route_through_format_adapter(
     assert [(call_block, call_kwargs)] == [(block, expected)]
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="CUDA/ROCm fp4/fp8 backend routing asserts a CUDA device string; not applicable on an NPU host"
-)
 def test_blockwise_exact_component_target_routes_wrapped_blocks():
     adapter = RecordingFormatAdapter()
     model = SimpleNamespace(
@@ -408,7 +393,7 @@ def test_blockwise_exact_component_target_routes_wrapped_blocks():
     call_block, call_kwargs = adapter.calls[0]
     filter_fn = call_kwargs.pop("filter_fn")
     assert filter_fn(object(), "anything")
-    assert [(call_block, call_kwargs)] == [(block, {"device": get_device(1)})]
+    assert [(call_block, call_kwargs)] == [(block, {"device": torch.device("cuda", 1)})]
 
 
 def _targeted_block_model(*, format_adapter, fp4=(), int8=(), fp8=()):
@@ -608,9 +593,6 @@ def test_narrow_fp4_target_under_broad_fp8_requires_backend_preflight():
     assert backends(model).requires_blockwise_fp8()
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="CUDA/ROCm fp4/fp8 backend routing asserts a CUDA device string; not applicable on an NPU host"
-)
 def test_eager_narrow_fp4_target_converts_broad_fp8_remainder(
     monkeypatch,
 ):
@@ -635,7 +617,7 @@ def test_eager_narrow_fp4_target_converts_broad_fp8_remainder(
     module, kwargs = fp8_calls[0]
     filter_fn = kwargs.pop("filter_fn")
     assert module is broad_module
-    assert kwargs == {"device": get_device(1)}
+    assert kwargs == {"device": torch.device("cuda", 1)}
     assert not filter_fn(object(), "0.attn.proj")
     assert filter_fn(object(), "0.mlp.proj")
     assert filter_fn(object(), "1.attn.proj")
@@ -975,9 +957,6 @@ def test_fp4_override_under_fsdp_requires_patches_with_aiter_fp8_backend(
         ),
     ],
 )
-@pytest.mark.skipif(
-    _npu_host(), reason="CUDA/ROCm fp4/fp8 backend routing asserts a CUDA device string; not applicable on an NPU host"
-)
 def test_eager_fp4_routes_fp8_only_module_by_hardware(
     monkeypatch,
     platform,
@@ -1031,12 +1010,9 @@ def test_eager_fp4_routes_fp8_only_module_by_hardware(
 
     assert adapter.backend is expected_fp8_backend, platform
     assert [call[0] for call in fp4_calls] == [fp4_module]
-    assert fp8_calls == [(fp8_module, {"device": get_device(2)})]
+    assert fp8_calls == [(fp8_module, {"device": torch.device("cuda", 2)})]
 
 
-@pytest.mark.skipif(
-    _npu_host(), reason="CUDA/ROCm fp4/fp8 backend routing asserts a CUDA device string; not applicable on an NPU host"
-)
 def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
     monkeypatch,
 ):
@@ -1095,4 +1071,4 @@ def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
 
     placement.place_pipeline_components(runtime(model))
 
-    assert fp8_calls == [(post_load_module, {"device": get_device(0)})]
+    assert fp8_calls == [(post_load_module, {"device": torch.device("cuda", 0)})]

@@ -19,7 +19,7 @@ from xfuser.envs import (
     PACKAGES_CHECKER,
     _is_hip,
     _is_cuda,
-    _npu_is_effective,
+    _is_npu,
     bind_group_norm,
     get_device,
     get_timing_module,
@@ -101,7 +101,7 @@ def _profiler_device_activities() -> list:
     CUDA path is kept byte-for-byte for GPU hosts (CUDA-protection rule), and a
     CPU-only fallback keeps profiling usable if torch_npu.profiler is absent.
     """
-    if _npu_is_effective():
+    if _is_npu():
         try:
             import torch_npu.profiler as _npu_profiler
 
@@ -1114,7 +1114,7 @@ class xFuserModel(abc.ABC):
         sharding, which is what turns one compiled transformer into a graph per block. A pre-hook
         rather than a wrapper because pre-hooks run before the compiled forward is entered.
         """
-        if _npu_is_effective():
+        if _is_npu():
             # NPU: the Graph capture chain (Inductor + this step boundary marker)
             # has not been measured on NPU. Keep the marker off on NPU (conservative
             # default) so no unverified CUDA-graph replay is requested; the user must

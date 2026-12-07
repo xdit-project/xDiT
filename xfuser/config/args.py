@@ -530,9 +530,9 @@ class xFuserArgs:
             # run there. The NPU cache support set is teacache/fbcache/dbcache.
             # Keyed on the effective device so a dual CUDA+NPU host running CUDA
             # keeps the full cache set.
-            from xfuser.envs import _npu_is_effective
+            from xfuser.envs import _is_npu
 
-            if _npu_is_effective():
+            if _is_npu():
                 raise ValueError(
                     "--cache_method pipefusion is not available on NPU (PipeFusion requires "
                     "pipeline_parallel_degree > 1, which NPU pins to 1); use teacache, "
@@ -546,9 +546,9 @@ class xFuserArgs:
         # backend. NPU must not opt in; use --use_torch_compile instead (its own
         # NPU support is kept opt-in). Effective-device keyed for dual hosts.
         if self.use_onediff:
-            from xfuser.envs import _npu_is_effective
+            from xfuser.envs import _is_npu
 
-            if _npu_is_effective():
+            if _is_npu():
                 raise ValueError(
                     "--use_onediff (onediff/nexfort compile) is not supported on NPU; use --use_torch_compile instead."
                 )
@@ -583,9 +583,9 @@ class xFuserArgs:
         # Attention A2A uses the AITER CUDA/ROCm transport (quantized sidestream
         # interleave + fused collectives); it is not enabled on NPU. Reject it
         # explicitly here so the resolution below never needs to map an NPU backend.
-        from xfuser.envs import _npu_is_effective
+        from xfuser.envs import _is_npu
 
-        if _npu_is_effective():
+        if _is_npu():
             raise ValueError(
                 "--attention_a2a is not enabled on NPU: Attention A2A uses the "
                 "AITER CUDA/ROCm quantized-sidestream transport."

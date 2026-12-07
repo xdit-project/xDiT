@@ -136,33 +136,35 @@ class TestEnvs(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "transfer_to_npu"):
                 envs._install_npu_automigration()
 
-    def test_npu_is_effective_false_on_a_dual_host_running_cuda(self):
+    def test_is_npu_false_on_a_dual_host_running_cuda(self):
         # A host with both CUDA and NPU visible, migration off, runs on CUDA:
         # NPU is not the effective device, so GPU-only guards must not fire.
         with (
-            patch("xfuser.envs._is_npu", return_value=True),
+            patch("xfuser.envs._npu_runtime_available", return_value=True),
             patch("xfuser.envs._is_cuda", return_value=True),
             patch("xfuser.envs._is_hip", return_value=False),
             patch("xfuser.envs._is_musa", return_value=False),
             patch("xfuser.envs._is_mps", return_value=False),
         ):
-            self.assertFalse(envs._npu_is_effective())
+            self.assertFalse(envs._is_npu())
             self.assertEqual(envs.get_device(2).type, "cuda")
+            self.assertEqual(envs.get_platform(), "cuda")
 
-    def test_npu_is_effective_true_on_a_pure_npu_host(self):
+    def test_is_npu_true_on_a_pure_npu_host(self):
         # No CUDA/ROCm/MUSA/MPS visible: NPU is the effective device even when
         # the alias is off (device selection independent of automigration).
         with (
-            patch("xfuser.envs._is_npu", return_value=True),
+            patch("xfuser.envs._npu_runtime_available", return_value=True),
             patch("xfuser.envs._is_cuda", return_value=False),
             patch("xfuser.envs._is_hip", return_value=False),
             patch("xfuser.envs._is_musa", return_value=False),
             patch("xfuser.envs._is_mps", return_value=False),
         ):
-            self.assertTrue(envs._npu_is_effective())
+            self.assertTrue(envs._is_npu())
             # get_device_name() reports the effective device without building a
             # torch.device("npu", ...), which raises on a CPU torch with no npu.
             self.assertEqual(envs.get_device_name(), "npu")
+            self.assertEqual(envs.get_platform(), "npu")
 
     def test_get_device_musa(self):
         # This torch build has no musa device type, so get_device on musa must
@@ -282,28 +284,48 @@ class TestPackagesInfoIsLazy(unittest.TestCase):
 
 
 class TestIsNpuHardening(unittest.TestCase):
-    """``_is_npu()`` never raises, whatever torch_npu/CANN reports."""
+    """The NPU probes never raise, whatever torch_npu/CANN reports."""
 
     def _npu_host(self, is_available):
         return types.SimpleNamespace(npu=types.SimpleNamespace(is_available=is_available))
 
     def test_npu_available_returns_true(self):
         with patch("xfuser.envs.torch", self._npu_host(lambda: True)):
-            self.assertTrue(envs._is_npu())
+            self.assertTrue(envs._npu_runtime_available())
 
     def test_npu_unavailable_returns_false(self):
         with patch("xfuser.envs.torch", self._npu_host(lambda: False)):
-            self.assertFalse(envs._is_npu())
+            self.assertFalse(envs._npu_runtime_available())
 
     def test_no_npu_attribute_returns_false(self):
         with patch("xfuser.envs.torch", types.SimpleNamespace()):
-            self.assertFalse(envs._is_npu())
+            self.assertFalse(envs._npu_runtime_available())
 
     def test_is_available_raising_is_hardened_to_false(self):
         def boom():
             raise RuntimeError("CANN/ACL init failed")
 
         with patch("xfuser.envs.torch", self._npu_host(boom)):
+            self.assertFalse(envs._npu_runtime_available())
+
+    def test_is_npu_is_effective_narrowing(self):
+        # _is_npu() is the composite "NPU is the effective device" predicate:
+        # runtime availability minus hosts on which a preferred GPU is effective.
+        with (
+            patch("xfuser.envs._npu_runtime_available", return_value=True),
+            patch("xfuser.envs._is_cuda", return_value=False),
+            patch("xfuser.envs._is_hip", return_value=False),
+            patch("xfuser.envs._is_musa", return_value=False),
+            patch("xfuser.envs._is_mps", return_value=False),
+        ):
+            self.assertTrue(envs._is_npu())
+        with (
+            patch("xfuser.envs._npu_runtime_available", return_value=True),
+            patch("xfuser.envs._is_cuda", return_value=True),
+            patch("xfuser.envs._is_hip", return_value=False),
+            patch("xfuser.envs._is_musa", return_value=False),
+            patch("xfuser.envs._is_mps", return_value=False),
+        ):
             self.assertFalse(envs._is_npu())
 
     def test_cuda_not_preempted_when_alias_inactive(self):
@@ -311,7 +333,7 @@ class TestIsNpuHardening(unittest.TestCase):
         # semantics: NPU runtime presence alone must not preempt CUDA (a dual
         # CUDA+NPU host that opted out of automigration keeps CUDA).
         with patch("xfuser.envs._cuda_aliased", False):
-            with patch("xfuser.envs._is_npu", return_value=True):
+            with patch("xfuser.envs._npu_runtime_available", return_value=True):
                 with (
                     patch("torch.version.cuda", "13.0"),
                     patch("torch.cuda.is_available", return_value=True),
@@ -331,7 +353,7 @@ class TestIsNpuHardening(unittest.TestCase):
     def test_hip_not_preempted_when_alias_inactive(self):
         # Same for a ROCm build: without the alias the HIP probe is truthful.
         with patch("xfuser.envs._cuda_aliased", False):
-            with patch("xfuser.envs._is_npu", return_value=True):
+            with patch("xfuser.envs._npu_runtime_available", return_value=True):
                 with (
                     patch("torch.version.hip", "7.0"),
                     patch("torch.cuda.is_available", return_value=True),

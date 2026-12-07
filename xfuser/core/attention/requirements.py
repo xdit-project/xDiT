@@ -81,16 +81,16 @@ def device_arch() -> str:
     The cache is keyed on the index because the probe is about an index, not
     because ranks share one: each rank is its own process with its own cache.
     """
-    from xfuser.envs import _npu_is_effective
+    from xfuser.envs import _is_npu
 
-    # _npu_is_effective() guard: NPU has no gcnArchName (transfer_to_npu aliases
+    # _is_npu() guard: NPU has no gcnArchName (transfer_to_npu aliases
     # get_device_properties to _NPUDeviceProperties, whose gcnArchName is
     # None), so report "no arch" and let arch-gated backends fall back instead
     # of reading a None field. Keyed on the effective device (a dual CUDA+NPU
     # host that actually runs CUDA must keep its real arch). This single
     # definition replaces the previous duplicate; the CUDA/ROCm branch below is
     # byte-for-byte the original.
-    if _npu_is_effective():
+    if _is_npu():
         return ""
     if not torch.cuda.is_available():
         return ""
@@ -319,16 +319,16 @@ def _platform() -> str:
     would otherwise report itself available on a machine with no GPU, because
     torch.version.hip is None on a CPU-only build just as it is on an NVIDIA
     one.
+
+    Delegates to ``xfuser.envs.get_platform()`` so the platform a PLATFORM()
+    gate reads agrees with the device ``get_device()`` selects and the arch
+    ``device_arch()`` probes: GPU-first, NPU only when no CUDA/ROCm/MUSA/MPS
+    device is effective. The probe is re-imported each call because tests
+    patch ``xfuser.envs`` and clear this cache.
     """
-    try:
-        if hasattr(torch, "npu") and torch.npu.is_available():
-            return "npu"
-    except ModuleNotFoundError:
-        pass
-    # torch.cuda covers HIP devices too, so this one call answers for both.
-    if not torch.cuda.is_available():
-        return "cpu"
-    return "rocm" if torch.version.hip is not None else "cuda"
+    from xfuser import envs
+
+    return envs.get_platform()
 
 
 @dataclass(frozen=True)

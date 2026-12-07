@@ -15,7 +15,7 @@ from xfuser.core.distributed.parallel_state import (
     get_vae_parallel_group,
     get_vae_parallel_world_size,
 )
-from xfuser.envs import _npu_is_effective
+from xfuser.envs import _is_npu
 from xfuser.core.utils.runner_utils import (
     convert_model_convs_to_channels_last,
     log,
@@ -312,7 +312,7 @@ class VAEManager:
     def _convert_one_vae_to_channels_last(self, vae) -> None:
         if getattr(vae, "_xfuser_decode_channels_last", False):
             return
-        if _npu_is_effective():
+        if _is_npu():
             # torch_npu does not support the channels_last / channels_last_3d
             # memory format (only contiguous_format / preserve_format are accepted;
             # a conversion raises RuntimeError on NPU). Keep VAE weights and decode

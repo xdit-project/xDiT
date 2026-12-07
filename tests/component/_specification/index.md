@@ -108,9 +108,13 @@ documents in section 6 give the details.
    which data B casts to it (IB18).
 4. **Launcher.** The process that runs one instance with torchrun (TD110). It enforces the deadlines and survives
    crashes and hangs of the ranks. After the instance ends, it appends statuses to the rank logs (TD120).
-5. **Phase.** A stage in the life of a rank: initialization, loading, run, after_run or replay (RL40-RL100). The rank
-   records each change of phase in its rank log (RL20).
+5. **Phase.** A stage in the life of a rank: initialization, loading, run, after_run, replay or cleanup
+   (RL40-RL125). The rank records each change of phase in its rank log (RL20).
 6. **Deadline.** A time limit for a phase, for a call, or for the time between two records of a rank log (TD100).
+7. **Rank program.** The program that each rank of A and of B runs ([instance_a.md](instance_a.md), section 2).
+8. **Extension point.** A named step of the rank program where B adds or changes work
+   ([instance_a.md](instance_a.md), section 2.4). In A, an extension point does nothing.
+9. **Rank input.** The data that the launcher gives to each rank ([instance_a.md](instance_a.md), section 2.2).
 
 ### 3.3 Components and calls
 
@@ -211,19 +215,22 @@ documents in section 6 give the details.
    4. It exits with 0 when it worked (TD140).
 5. **Rank** of an instance:
    1. It writes `started=true` (RL30).
-   2. phase=initialization: it parses its xDiT settings as the xDiT runner does (TD50). If it cannot run the
-      configuration, it writes the instance-level status UNSUPPORTED and exits (RL40, TD200, IB80).
-   3. phase=loading: it builds and loads the model as the xDiT runner does (HL20). B loads the model with the changes
-      of IB10 and casts it to the reference dtype (IB20).
+   2. phase=initialization: it parses its xDiT settings as the xDiT runner does (TD50) and builds the xDiT runner,
+      which builds the model object without its weights (HL20). If it cannot run the configuration, it writes the
+      instance-level status UNSUPPORTED and exits (RL40, TD200, IB80).
+   3. phase=loading: it loads the model as the xDiT runner does (HL20). B loads the model with the changes of IB10
+      and casts it to the reference dtype (IB20).
    4. phase=run: it checks the paths (RL60, CP140), intercepts the calls of the tracked elements (CP85), runs the
       pipeline once and captures the calls of the cases (RL60).
    5. phase=after_run: it gives NOT_REACHED to the cases without a call. It compares the replay lists of all ranks,
       builds the final replay list and gives CASE_CALLS_MISMATCH to its calls that are not in that list (RL80). B
       also builds the list of A's calls, and gives CALL_A_NOT_FOUND to the calls that the same rank of A dumped and
       that the rank did not make, unless the case has a case-level status on the rank (RL80).
-   6. phase=replay: it runs the fidelity check of each call of the final replay list (IA40, RL100). Then B replays
-      the inputs of A for each call of the list of A's calls, cast to the reference dtype (IB50, RL90).
-   7. It writes `finished=true` (RL130).
+   6. phase=replay: it runs the fidelity check of each call of the final replay list (IA40, RL100). B gives
+      CALL_A_NOT_DUMPED to each call that is not in the list of A's calls when its fidelity check ends (RL100). Then B
+      replays the inputs of A for each call of the list of A's calls, cast to the reference dtype (IB50, RL90).
+   7. phase=cleanup: it releases its resources as the xDiT runner does at its end (RL125).
+   8. It writes `finished=true` (RL130).
 6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80). It
    skips a case that passed in an earlier run (PM30) if it works in a rerun mode, and it gives the outcome error to a case without data (PM20).
    Otherwise the test function runs.
@@ -243,7 +250,7 @@ PM10 gives the order of the rules that select the outcome of a case.
 3. `name=value` names a field and its value in a rank log record (HLS30). [files.md](files.md) defines how the
    records are encoded.
 4. Status names are in capital letters. A suffix `_A` or `_B`, for example DUMPED_A, only names the instance of the
-   rank that has the status (HLS20). The A in CALL_A_NOT_FOUND is not such a suffix (HLS20).
+   rank that has the status (HLS20). The A in CALL_A_NOT_FOUND and in CALL_A_NOT_DUMPED is not such a suffix (HLS20).
 5. Code references are links relative to each document. The line numbers in the files of the xDiT tree apply to
    commit `cfaab4d`.
 6. "Not confirmed" marks a statement that the user did not confirm.
@@ -259,8 +266,8 @@ PM10 gives the order of the rules that select the outcome of a case.
    collection.
 3. [component_paths.md](component_paths.md): path syntax, elements, calls, interception, counters, call identifiers,
    path errors.
-4. [instance_a.md](instance_a.md): the life of a rank in A: phases, model build, capture, replay list, fidelity
-   checks, exceptions of calls.
+4. [instance_a.md](instance_a.md): the rank program of A and B: rank input, extension points, phases, model build,
+   capture, replay lists, fidelity checks, exceptions, cleanup.
 5. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
    load dtype and casts, the dtype audit, the replays of the inputs of A, the deletion of the dumps of B.
 6. [checks.md](checks.md): the checks of the test function and the metric definitions.

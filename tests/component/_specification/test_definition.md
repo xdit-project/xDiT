@@ -94,7 +94,7 @@ errors during collection.
       the first error:
       1. the parameters of the configuration call and their types (section 2.2);
       2. the rules of the configuration class (item 4);
-      3. the merged xDiT settings: TD20, TD30 and HL120 (section 3.1);
+      3. the merged xDiT settings: TD20, TD30, HL120 and HL160 (section 3.1);
       4. the parameters of B (section 4), the tolerances (section 5.1), the deadlines (section 6) and the fidelity
          check override flags (section 8);
       5. the configuration name (TD80, section 7.3);
@@ -260,12 +260,14 @@ The configuration call has no `name` parameter. The configuration name is the `n
       flag (section 3.2.4).
 4. **Checks of the merged xDiT settings.**
    1. `name` is required and follows TD80 (section 7).
-   2. `model` is required and is a non-empty `str`.
+   2. `model` is required and is a non-empty `str` other than `NaN`, `Infinity` and `-Infinity` (item 4.3).
    3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also each
       value in a list or in a `dict`, is `None`, a `bool`, an `int`, a `float`, a `str`, a `list` or a `dict` with
       `str` keys. Another type is a `TypeError`. Reason: the settings go from the configuration fixture to the
       instance as JSON (HL160), and JSON keeps only these types. All entries of the CI benchmark files follow this
-      rule.
+      rule. A `str` value, also in a list or in a `dict`, is not `NaN`, `Infinity` or `-Infinity`. Reason: HL160 reads
+      these strings back as floats, so the launcher would build the flag from a float and give `nan` or `inf` in place
+      of the string of the entry. `dict` keys need no such rule, because the pre-pass of HL160 converts only values.
    4. `runner` is absent or `"xdit"`. Reason: the harness runs only the xDiT runner (HL20).
    5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). `None` means that the field is not
       set.
@@ -275,23 +277,19 @@ The configuration call has no `name` parameter. The configuration name is the `n
    2. `model`: the flag `--model` (item 6).
    3. `args`: the other flags (item 6).
    4. `runner`: only the check of item 4.4.
-   5. `num_gpus`: the number N of ranks of each instance (HL120). For the `xdit` runner, CI gives this field to `xdit`
-      as `--nproc_per_node` ([run.py:544-545](../../../../.ci/run.py#L544-L545)). Without `num_gpus`, the launcher
-      parses the flags of item 6 with `_launcher_parser()` ([cli.py:93-111](../../../xfuser/cli.py#L93-L111)) and
-      gives the result to `get_nproc_per_node()` ([cli.py:62-81](../../../xfuser/cli.py#L62-L81)), as `xdit` does
-      ([cli.py:181-194](../../../xfuser/cli.py#L181-L194)). [processes.md](processes.md) describes how the launcher
-      gets N. **Shared with CI**
+   5. `num_gpus`: the option `--nproc_per_node=<num_gpus>`, which the launcher puts before the flags of item 6, as CI
+      gives this field to `xdit` ([run.py:544-545](../../../../.ci/run.py#L544-L545)). The launcher gets N from the
+      flags as `xdit` does (HL120, item 6.4). [processes.md](processes.md) describes how. **Shared with CI**
       ([future_work/ci_refactoring.md](future_work/ci_refactoring.md), section 2.5).
    6. `tags`: no effect in version 1. The item "Hardware tags" of [future_work/index.md](future_work/index.md)
       describes a future use.
    7. `revision` and `entrypoint`: no effect. CI uses `revision` only to download the model
       ([run.py:257-263](../../../../.ci/run.py#L257-L263), [run.py:672-676](../../../../.ci/run.py#L672-L676)), and it
       does not use `entrypoint` with the `xdit` runner ([run.py:540-542](../../../../.ci/run.py#L540-L542)).
-6. **Flags** (TD50). The launcher and each rank build the command-line flags from the xDiT settings of the instance
-   (section 3.2) with the rules of CI ([run.py:581-606](../../../../.ci/run.py#L581-L606)). The launcher needs them
-   for N (item 5.5). **Shared with CI**
+6. **Flags** (TD50). The launcher builds the command-line flags from the xDiT settings of the instance (section 3.2)
+   with the rules of CI ([run.py:581-606](../../../../.ci/run.py#L581-L606)). **Shared with CI**
    ([future_work/ci_refactoring.md](future_work/ci_refactoring.md), section 2.4).
-   1. `--model <model>` comes first.
+   1. `--model <model>` comes first, after the option `--nproc_per_node` of item 5.5.
    2. Then each key of `args`, in the order of `args`, gives the flag `--<key>` as follows:
       1. a `bool`: `True` gives the flag alone, and `False` gives nothing. Thus the value `False` in
          `overrides["args"]` removes a boolean flag of the entry;
@@ -309,11 +307,14 @@ The configuration call has no `name` parameter. The configuration name is the `n
       TD90 forces one iteration. The model constructor creates the directory
       ([base_model.py:462](../../../xfuser/model_executor/models/runner_models/base_model.py#L462-L462)). The default
       `.` exists already.
-7. **Parse** (TD50). The rank parses the flags with the parser of the xDiT runner:
-   `xFuserArgs.add_runner_args(FlexibleArgumentParser(description="xFuser Arguments")).parse_args(flags)`, as
+   4. The launcher takes the torchrun options out of the flags as `xdit` does and gives them to torchrun (HL120). The
+      ranks get only the other flags. [processes.md](processes.md) describes these steps.
+7. **Parse** (TD50). The rank parses the flags that the launcher gives it (item 6.4) with the parser of the xDiT
+   runner: `xFuserArgs.add_runner_args(FlexibleArgumentParser(description="xFuser Arguments")).parse_args(flags)`, as
    `xfuser.runner.main()` does
-   ([runner.py:198-199](../../../xfuser/runner.py#L198-L199)). An error of the parser ends the rank, so the instance
-   ends as a crash (IA80). [instance_a.md](instance_a.md) describes the rank.
+   ([runner.py:198-199](../../../xfuser/runner.py#L198-L199)). The launcher parses all flags first, as `xdit` does
+   (HL120), so a flag error usually ends the launcher before a rank starts (TD140). An error of the parser of the rank
+   ends the rank, so the instance ends as a crash (IA80). [instance_a.md](instance_a.md) describes the rank.
 
 ### 3.2 The xDiT settings of an instance
 
@@ -502,6 +503,7 @@ vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
    | `phase=loading` (RL50) | `loading` | 5 minutes | 10 minutes |
    | `phase=run` (RL60) | `run` | 10 minutes | 20 minutes |
    | `phase=after_run` (RL80) | `after_run` | 2 minutes | 2 minutes |
+   | `phase=cleanup` (RL125) | `cleanup` | 2 minutes | 2 minutes |
    | Each call, from its starting status to its ending status (TD100.3) | `call` | 2 minutes | 4 minutes |
    | The time since the last record of the rank log, while no other deadline applies (TD100.4) | `since_last_record` | 5 minutes | 10 minutes |
 

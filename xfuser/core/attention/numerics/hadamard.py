@@ -49,8 +49,11 @@ def prepare(block_sizes=(128,), device=None) -> None:
         # Gate on the effective device rather than CUDA: the rotate_qk path runs
         # on whatever get_device() selects, so the guard must not skip it on an
         # NPU host. The current device comes from the timing module so the index
-        # names the real accelerator (npu vs cuda).
-        if get_device_name() == "cpu":
+        # names the real accelerator (npu vs cuda). Only CUDA/ROCm ("cuda") and
+        # NPU have a timing module that names the current device; MUSA/MPS/CPU
+        # keep the pre-existing early return (base gated on
+        # torch.cuda.is_available(), which is False on those hosts).
+        if get_device_name() not in ("cuda", "npu"):
             return
         device = str(get_device(get_timing_module().current_device()))
     for block_r in block_sizes:

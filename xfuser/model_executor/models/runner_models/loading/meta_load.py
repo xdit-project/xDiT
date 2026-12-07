@@ -1248,7 +1248,7 @@ class ModelLoader:
         """
         self._broadcast_load_component(component, component_name, offload)
 
-        if offload and get_device_name() != "cpu":
+        if offload and get_device_name() in ("cuda", "npu"):
             dev = get_device(get_world_group().local_rank)
             for buf in component.buffers():
                 if buf.device.type == "cpu":

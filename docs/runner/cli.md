@@ -78,6 +78,8 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-data_parallel_degree"></a><a id="--data_parallel_degree"></a>`--data_parallel_degree` `INT` | `1` | Data parallel degree. |
 | <a id="-ulysses_degree"></a><a id="--ulysses_degree"></a>`--ulysses_degree` `INT` | `1` | Ulysses sequence parallel degree. Used in attention layer. |
 | <a id="-ring_degree"></a><a id="--ring_degree"></a>`--ring_degree` `INT` | `1` | Ring sequence parallel degree. Used in attention layer. |
+| <a id="-attn2d_row_degree"></a><a id="--attn2d_row_degree"></a>`--attn2d_row_degree` `INT` | `1` | Attention2D query-sequence partition count. Combines with Ulysses; requires ring\_degree=1. |
+| <a id="-attn2d_col_degree"></a><a id="--attn2d_col_degree"></a>`--attn2d_col_degree` `INT` | `1` | Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring\_degree=1. |
 | <a id="-pipefusion_parallel_degree"></a><a id="--pipefusion_parallel_degree"></a>`--pipefusion_parallel_degree` `INT` | `1` | Pipefusion parallel degree. Indicates the number of pipeline stages. |
 | <a id="-num_pipeline_patch"></a><a id="--num_pipeline_patch"></a>`--num_pipeline_patch` `INT` | `None` | Number of patches used by the PipeFusion schedule. Defaults to the pipeline degree. |
 | <a id="-attn_layer_num_for_pp"></a><a id="--attn_layer_num_for_pp"></a>`--attn_layer_num_for_pp` `[INT ...]` | `None` | Number of transformer layers assigned to each PipeFusion stage. |

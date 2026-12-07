@@ -138,6 +138,8 @@ class SequenceParallelConfig:
     ring_degree: Optional[int] = None
     shard_dit: bool = False
     dit_parallel_size: int = 1
+    attn2d_row_degree: int = 1
+    attn2d_col_degree: int = 1
 
     def __post_init__(self):
         if self.ulysses_degree is None:
@@ -146,7 +148,12 @@ class SequenceParallelConfig:
         if self.ring_degree is None:
             self.ring_degree = 1
             logger.info(f"Ring degree not set, using default value {self.ring_degree}")
-        self.sp_degree = self.ulysses_degree * self.ring_degree
+        degrees = (self.ulysses_degree, self.ring_degree, self.attn2d_row_degree, self.attn2d_col_degree)
+        if any(degree < 1 for degree in degrees):
+            raise ValueError("Sequence-parallel degrees must be greater than or equal to 1")
+        if self.ring_degree > 1 and self.attn2d_row_degree * self.attn2d_col_degree > 1:
+            raise ValueError("Attention2D and Ring parallelism cannot be enabled together")
+        self.sp_degree = self.ulysses_degree * self.ring_degree * self.attn2d_row_degree * self.attn2d_col_degree
         if self.sp_degree == 1 and self.shard_dit:
             self.shard_dit = False
             logger.info("Sequence parallelism not set, model sharding disabled")
@@ -257,6 +264,8 @@ class ParallelConfig:
         self.fs_degree = self.fs_config.fs_degree
         self.ulysses_degree = self.sp_config.ulysses_degree
         self.ring_degree = self.sp_config.ring_degree
+        self.attn2d_row_degree = self.sp_config.attn2d_row_degree
+        self.attn2d_col_degree = self.sp_config.attn2d_col_degree
         self.use_parallel_vae = self.vae_config.use_parallel_vae
 
 

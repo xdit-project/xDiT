@@ -437,3 +437,26 @@ def test_a_torch_without_deterministic_mode_compiles_as_before(monkeypatch):
     _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
     monkeypatch.setattr(torch._inductor, "config", SimpleNamespace())
     assert usp_sdma.compile_kwargs("reduce-overhead", _component(True)) == {"mode": "default", "options": None}
+
+
+def test_qk_first_attention_declines_attention2d(monkeypatch):
+    monkeypatch.setattr(usp_sdma, "is_attention2d_enabled", lambda: True)
+    monkeypatch.setattr(usp_sdma, "selected", lambda: True)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The SDMA path must not construct an exchange or project Q/K/V with Attention2D")
+
+    monkeypatch.setattr(usp_sdma.dist, "get_world_size", unexpected)
+    assert (
+        usp_sdma.qk_first_attention(
+            torch.zeros(1, 4, 16, dtype=torch.bfloat16),
+            unexpected,
+            unexpected,
+            heads=2,
+            head_dim=8,
+            backend=AttentionBackendType.SDPA,
+            attention_kwargs={},
+            group=None,
+        )
+        is None
+    )

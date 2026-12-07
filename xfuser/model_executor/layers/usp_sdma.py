@@ -57,6 +57,7 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_runtime_state,
     get_ulysses_parallel_world_size,
+    is_attention2d_enabled,
     runtime_state_is_initialized,
 )
 import xfuser.core.distributed.fp8_comms as fp8
@@ -707,7 +708,8 @@ def qk_first_attention(
     `torch.ops.xfuser.sdma_ulysses_linear(token, ...)`, which keeps the projection after the Q/K
     send under torch.compile.
     """
-    if not selected():
+    # This fast path bypasses USP and cannot gather or merge Attention2D row/column shards.
+    if is_attention2d_enabled() or not selected():
         return None
     world = dist.get_world_size(group)
     if world <= 1 or heads % world:

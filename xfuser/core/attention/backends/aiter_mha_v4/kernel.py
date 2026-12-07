@@ -344,16 +344,15 @@ def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
     else:
         k, v = make_contiguous(k, v)
 
-    # Only ring needs the log-sumexp; asking for it otherwise buys a write the
-    # caller discards. The degree comes off the call rather than the process
-    # group, so this stays traceable and testable without one.
+    # Ring and Attention2D merges request softmax statistics through the call.
+    # Ordinary attention can skip the LSE write.
     output, softmax_lse = _launch(
         q,
         k,
         v,
         fmt,
         seqlens_k=seqlens_k,
-        return_lse=call.ring_world_size > 1,
+        return_lse=call.ring_world_size > 1 or call.needs_lse,
         split_kv=True,
     )
     # The kernel writes LSE as [batch, heads, Sq], already the layout the ring

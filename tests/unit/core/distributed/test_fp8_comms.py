@@ -6,6 +6,7 @@ import torch.nn as nn
 
 from xfuser.core.attention.numerics import hadamard
 from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.core.distributed import fp8_comms
 from xfuser.core.distributed.fp8_comms import _rotate_for_backend
 from xfuser.core.distributed.attention_schedule import AttentionSchedule
 from xfuser.core.distributed.fp8_comms import (
@@ -46,6 +47,17 @@ def cpu_hadamard_matrix(monkeypatch):
         return matrix.to(torch.device(device_key))
 
     monkeypatch.setattr(hadamard, "matrix", _matrix)
+
+
+def test_fp8_dtype_is_aiters(monkeypatch):
+    # As in AITER: the package binds `dtypes` (aiter/utility/dtypes.py); `aiter.dtypes` does not import.
+    package = SimpleNamespace(dtypes=SimpleNamespace(fp8=torch.float8_e4m3fnuz))
+    monkeypatch.setattr(fp8_comms, "load_aiter", lambda name="aiter": package if name == "aiter" else None)
+    fp8_comms._fp8_dtype.cache_clear()
+    try:
+        assert fp8_comms._fp8_dtype() is torch.float8_e4m3fnuz
+    finally:
+        fp8_comms._fp8_dtype.cache_clear()
 
 
 def rotate_qk_for_fp8_comms(query, key, backend):

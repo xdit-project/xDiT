@@ -34,8 +34,9 @@ def _fp8_dtype() -> torch.dtype:
     (240 vs 448), so the calibration scale depends on it. The fallback applies
     only on a machine without AITER, where fp8 comms cannot run. Import AITER
     here and not at module load: the import initializes the GPU runtime (#1041).
+    `dtypes` is an attribute of the package, not a module that imports by name.
     """
-    fp8 = getattr(load_aiter("aiter.dtypes"), "fp8", None)
+    fp8 = getattr(getattr(load_aiter(), "dtypes", None), "fp8", None)
     return torch.float8_e4m3fn if fp8 is None else fp8
 
 

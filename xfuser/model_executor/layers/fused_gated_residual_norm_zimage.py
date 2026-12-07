@@ -214,10 +214,20 @@ def fused_gated_residual_norm(
 
     if not _HAS_TRITON:
         return _ref()
+    # NPU guard: the fused kernel is a Triton (CUDA/ROCm) kernel.  Under
+    # transfer_to_npu ``Tensor.is_cuda`` is aliased to True on NPU, so the
+    # device *type* check is the authoritative one -- a bare is_cuda check
+    # would launch the Triton kernel on Ascend whenever triton is installed.
+    # On NPU we always use the torch API composition (_reference): double
+    # RMSNorm + silu gate + residual add.  CUDA/ROCm semantics unchanged.
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        return _ref()
     # Inference-only: the custom op has no autograd formula.
     if torch.is_grad_enabled():
         return _ref()
-    if not res.is_cuda or res.dtype != torch.bfloat16:
+    if res.device.type != "cuda" or res.dtype != torch.bfloat16:
         return _ref()
     if res.shape != y.shape or y.dtype != res.dtype:
         return _ref()

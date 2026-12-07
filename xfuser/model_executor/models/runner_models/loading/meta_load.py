@@ -54,7 +54,7 @@ from xfuser.core.utils.checkpoint_io import (
 )
 from xfuser.core.utils.dtype_policy import cast_preserving_fp32_modules
 from xfuser.core.utils.runner_utils import log, rgetattr, _use_aiter_fp8_rdna4
-from xfuser.envs import _is_cuda
+from xfuser.envs import _is_cuda, get_device
 from .checkpoint import CheckpointManifest, CheckpointRequest
 from .contracts import (
     LoadDeclaration,
@@ -587,7 +587,7 @@ class ModelLoader:
         """Fill all component-level eager blockwise plans before device placement."""
 
         local_rank = get_world_group().local_rank
-        device = f"cuda:{local_rank}"
+        device = get_device(local_rank)
         for name, component in self.model.pipe.components.items():
             if component_names is not None and name not in component_names:
                 continue
@@ -866,7 +866,7 @@ class ModelLoader:
         if world is None or world.world_size <= 1:
             return refusal
         local = 0 if refusal is None else 1
-        n_refused = int(world.all_reduce(torch.tensor([local], device=f"cuda:{world.local_rank}")).item())
+        n_refused = int(world.all_reduce(torch.tensor([local], device=get_device(world.local_rank))).item())
         if n_refused == 0:
             return None
         if refusal is not None:
@@ -924,7 +924,7 @@ class ModelLoader:
         from diffusers.models.model_loading_utils import set_module_tensor_to_device
 
         world = get_world_group()
-        device = f"cuda:{world.local_rank}"
+        device = get_device(world.local_rank)
         strategy = self.model.settings.fsdp_strategy
         for name in strategy:
             component = getattr(self.model.pipe, name, None)
@@ -1249,7 +1249,7 @@ class ModelLoader:
         self._broadcast_load_component(component, component_name, offload)
 
         if offload and torch.cuda.is_available():
-            dev = f"cuda:{torch.cuda.current_device()}"
+            dev = get_device(get_world_group().local_rank)
             for buf in component.buffers():
                 if buf.device.type == "cpu":
                     buf.data = buf.data.to(dev)
@@ -1482,6 +1482,11 @@ class _BlockwiseDiskFiller:
             device = torch.device(getattr(self, "device", "cpu"))
             if device.type == "cuda" and torch.cuda.is_available():
                 torch.cuda.synchronize(device)
+            elif device.type == "npu" and torch.npu.is_available():
+                # NPU parity: transfer_to_npu maps torch.cuda.* but the gate above is
+                # device.type=="cuda", which is False on NPU, so synchronise explicitly
+                # so the opt-in fill-phase timing charges real wall time on NPU too.
+                torch.npu.synchronize(device)
             # Lazily, because timing must never be the reason a fill fails: callers build this class
             # attribute-by-attribute in places, and a phase tally is not worth an AttributeError.
             phases = getattr(self, "_phase_seconds", None)

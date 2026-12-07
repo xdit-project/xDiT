@@ -54,6 +54,8 @@ from diffusers.configuration_utils import ConfigMixin, register_to_config
 from diffusers.models.modeling_utils import ModelMixin
 from torch.nn import RMSNorm
 
+from xfuser.envs import _is_npu
+
 from .sp import PrismSeqInfo, cross_backend, gathered_kv_attention, local_attention, usp_attention
 
 VIDEO = "video"
@@ -258,7 +260,11 @@ class WanModel(_TowerMixin, ModelMixin, ConfigMixin):
         self.freqs = precompute_freqs_cis_3d(dim // num_heads)
 
     def patchify(self, x):
-        x = self.patch_embedding(x.contiguous(memory_format=torch.channels_last_3d))
+        if _is_npu():
+            # torch_npu does not support channels_last_3d (raises RuntimeError); keep contiguous.
+            x = self.patch_embedding(x.contiguous())
+        else:
+            x = self.patch_embedding(x.contiguous(memory_format=torch.channels_last_3d))
         f, h, w = x.shape[2:]
         return x.flatten(2).transpose(1, 2).contiguous(), (f, h, w)
 

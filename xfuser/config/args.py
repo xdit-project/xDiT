@@ -182,7 +182,8 @@ def _add_gemm_profile_args(parser) -> None:
         type=parse_gemm_quantization,
         default=None,
         help=(
-            "Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=<format> pair."
+            "Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=<format> pair. "
+            "On Ascend NPU, fp8 (host-quantized block-scale reference path) and int8 (npu_quant_matmul, MiniMax-H3 family) are enabled; fp4/fp6/a6w4 are rejected. Keep fully_shard_degree at 1 for int8."
         ),
     )
     parser.add_argument(
@@ -476,6 +477,7 @@ class xFuserArgs:
         if self.mha_v4_kv_splits is not None:
             self.mha_v4_kv_splits = _normalize_mha_v4_kv_splits(self.mha_v4_kv_splits)
         self._validate_ulysses_a2a()
+        self._validate_compile_flags()
         if self.warmup_steps < 0:
             raise ValueError("--warmup_steps must be greater than or equal to 0")
         if self.pipefusion_parallel_degree > 1 and self.warmup_steps < 1:
@@ -506,6 +508,8 @@ class xFuserArgs:
             )
         self._resolve_gemm_quantization()
         self._validate_attention_a2a_output()
+        self._npu_sparse_attention_value_domain()
+        self._npu_vdn_window_backend_value_domain()
         if self.cache_method is None:
             if self.use_fbcache:
                 warnings.warn(
@@ -523,12 +527,92 @@ class xFuserArgs:
                 self.cache_method = "teacache"
         if self.pipefusion_parallel_degree > 1 and self.cache_method is not None and self.cache_method != "pipefusion":
             raise ValueError(f"PipeFusion step caching requires --cache_method pipefusion; got {self.cache_method!r}.")
-        if self.cache_method == "pipefusion" and self.pipefusion_parallel_degree <= 1:
-            raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+        if self.cache_method == "pipefusion":
+            # NPU value-domain: PipeFusion is pinned to pipeline_parallel_degree==1
+            # on NPU (parallel_state NPU hard constraint), so its step cache cannot
+            # run there. The NPU cache support set is teacache/fbcache/dbcache.
+            # Keyed on the effective device so a dual CUDA+NPU host running CUDA
+            # keeps the full cache set.
+            from xfuser.envs import _npu_is_effective
+
+            if _npu_is_effective():
+                raise ValueError(
+                    "--cache_method pipefusion is not available on NPU (PipeFusion requires "
+                    "pipeline_parallel_degree > 1, which NPU pins to 1); use teacache, "
+                    "fbcache, or dbcache."
+                )
+            if self.pipefusion_parallel_degree <= 1:
+                raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+
+    def _validate_compile_flags(self) -> None:
+        # NPU value-domain: onediff compiles with nexfort (O3), which has no NPU
+        # backend. NPU must not opt in; use --use_torch_compile instead (its own
+        # NPU support is kept opt-in). Effective-device keyed for dual hosts.
+        if self.use_onediff:
+            from xfuser.envs import _npu_is_effective
+
+            if _npu_is_effective():
+                raise ValueError(
+                    "--use_onediff (onediff/nexfort compile) is not supported on NPU; use --use_torch_compile instead."
+                )
+
+    def _npu_sparse_attention_value_domain(self) -> None:
+        """NPU value-domain narrowing for sparse-attention options.
+
+        Conservative default: the Sparge / VSA / SSTA sparse kernels are
+        Triton/AITER ROCm-CUDA-only and their semantics (npu_sparse_flash_attention
+        lightning indexer vs VSA scheduling) have not been aligned on NPU, so the
+        explicitly-requested sparse options are refused on NPU. Default-True tuning
+        options (spargeattn_reorder_sequence / use_spargeattn_static_block_mask) are
+        not requests to enable sparsity and stay accepted (inert without a sparse
+        backend). CUDA/ROCm/CPU unchanged.
+        """
+        from xfuser.envs import _npu_is_effective
+
+        if not _npu_is_effective():
+            return
+        if self.use_ssta_sparse_text_to_image or self.use_sparseattn_head_balance or self.use_spargeattn_head_balance:
+            raise ValueError(
+                "Sparse-attention options (--use_ssta_sparse_text_to_image, "
+                "--use_sparseattn_head_balance) are not enabled on NPU: the "
+                "Sparge/VSA/SSTA kernels are ROCm/CUDA-only and the sparse-semantics "
+                "alignment is not available on NPU."
+            )
+
+    def _npu_vdn_window_backend_value_domain(self) -> None:
+        """NPU value-domain narrowing for ``--vdn_window_backend``.
+
+        MiniMax-H3 VDN window attention: the ``aiter`` / ``aiter_ck`` /
+        ``aiter_fp8`` varlen kernels are AITER (CUDA/ROCm-only) and are not
+        available on NPU; the window softmax attention is carried by
+        ``F.scaled_dot_product_attention`` (sdpa) instead.  On NPU the value
+        domain narrows to ``sdpa``; the aiter choices remain defined for
+        CUDA/ROCm (GPU path untouched).
+        """
+        from xfuser.envs import _npu_is_effective
+
+        if not _npu_is_effective():
+            return
+        if self.vdn_window_backend is not None and self.vdn_window_backend.lower() != "sdpa":
+            raise ValueError(
+                "--vdn_window_backend must be 'sdpa' on NPU: the aiter / "
+                "aiter_ck / aiter_fp8 varlen kernels are AITER (CUDA/ROCm-only); "
+                "window attention uses F.scaled_dot_product_attention on NPU."
+            )
 
     def _validate_ulysses_a2a(self) -> None:
         if self.ulysses_a2a not in ("default", "sdma"):
             raise ValueError(f"--ulysses_a2a must be default or sdma; got {self.ulysses_a2a!r}")
+        # NPU value-domain: SDMA copy-engine transport is ROCm-only; NPU must not
+        # opt in (it would crash in the HIP transport). NPU default stays on the
+        # process group's collective (hccl A2A).
+        from xfuser.envs import _npu_is_effective
+
+        if self.ulysses_a2a == "sdma" and _npu_is_effective():
+            raise ValueError(
+                "--ulysses_a2a sdma (SDMA copy engines) is ROCm-only and not supported on NPU; "
+                "use --ulysses_a2a default (hccl A2A)."
+            )
         tuning = (
             self.ulysses_sdma_head_groups is not None
             or self.ulysses_sdma_group_streams
@@ -553,6 +637,16 @@ class xFuserArgs:
         self.attention_a2a_output = config.output
         if not config.enabled:
             return
+        # Attention A2A uses the AITER CUDA/ROCm transport (quantized sidestream
+        # interleave + fused collectives); it is not enabled on NPU. Reject it
+        # explicitly here so the resolution below never needs to map an NPU backend.
+        from xfuser.envs import _npu_is_effective
+
+        if _npu_is_effective():
+            raise ValueError(
+                "--attention_a2a is not enabled on NPU: Attention A2A uses the "
+                "AITER CUDA/ROCm quantized-sidestream transport."
+            )
         if self.use_hybrid_attn_schedule:
             if not config.is_auto:
                 raise ValueError(
@@ -711,7 +805,30 @@ class xFuserArgs:
         else:
             self._warn_deprecated_gemm_options(legacy_patterns)
 
+        self._npu_quantization_value_domain(spec)
         self.gemm_quantization = spec
+
+    @staticmethod
+    def _npu_quantization_value_domain(spec) -> None:
+        """NPU value-domain narrowing for ``--gemm_quantization``.
+
+        a6w4 is refused on NPU (A6W4 requires the AITER mixed-MXFP ASM backend on
+        ROCm gfx950; there is no validated NPU counterpart). fp8 and int8 are
+        enabled on NPU: fp8 through the host-quantized block-scale reference path,
+        int8 through npu_quant_matmul for models validated on NPU
+        (settings.int8_npu_validated, currently the MiniMax-H3 family). The backend
+        probe layer decides actual backend availability; fp4/fp6/mxfp4/mxfp6 stay
+        unavailable on NPU and the loader falls back to unquantized weights.
+        CUDA/ROCm/CPU value domains unchanged.
+        """
+        from xfuser.envs import _npu_is_effective
+
+        if _npu_is_effective() and "a6w4" in spec.formats:
+            raise ValueError(
+                "--gemm_quantization a6w4 is not enabled on NPU: A6W4 requires "
+                "the AITER mixed-MXFP ASM backend on ROCm gfx950, which has no "
+                "validated NPU counterpart."
+            )
 
     @staticmethod
     def add_cli_args(parser: FlexibleArgumentParser):
@@ -746,7 +863,8 @@ class xFuserArgs:
             choices=["sdpa", "aiter", "aiter_ck", "aiter_fp8"],
             help="VDN-H3 only: override the window-softmax varlen kernel. By default it is "
             "derived from --attention_backend (SDPA->sdpa, AITER->aiter_ck, AITER_FP8->aiter_fp8); "
-            "'aiter' selects AITER's Triton varlen bf16 kernel.",
+            "'aiter' selects AITER's Triton varlen bf16 kernel. On Ascend NPU, must be 'sdpa' "
+            "(the aiter varlen kernels are ROCm/CUDA-only).",
         )
         model_group.add_argument(
             "--trust-remote-code",
@@ -762,12 +880,12 @@ class xFuserArgs:
         runtime_group.add_argument(
             "--use_torch_compile",
             action="store_true",
-            help="Enable torch.compile to accelerate inference in a single card",
+            help="Enable torch.compile to accelerate inference in a single card. On Ascend NPU, measured negative (dynamo incompatible with the auto-migration patch); kept opt-in and off by default.",
         )
         runtime_group.add_argument(
             "--use_onediff",
             action="store_true",
-            help="Enable onediff to accelerate inference in a single card",
+            help="Enable onediff to accelerate inference in a single card. On Ascend NPU, rejected (nexfort has no NPU backend); use --use_torch_compile.",
         )
         runtime_group.add_argument(
             "--use_teacache",
@@ -784,7 +902,7 @@ class xFuserArgs:
             type=str,
             default=None,
             choices=["teacache", "fbcache", "dbcache", "pipefusion"],
-            help="Step caching method.",
+            help="Step caching method. On Ascend NPU, pipefusion is rejected (PipeFusion pins pipeline_parallel_degree > 1, which NPU limits to 1); use teacache, fbcache, or dbcache.",
         )
         runtime_group.add_argument(
             "--cache_config",
@@ -1050,7 +1168,7 @@ class xFuserArgs:
         fast_attn_group.add_argument(
             "--use_fast_attn",
             action="store_true",
-            help="Use DiTFastAttn to accelerate single inference. Only data parallelism can be used with DITFastAttn.",
+            help="Use DiTFastAttn to accelerate single inference. Only data parallelism can be used with DITFastAttn. On Ascend NPU, inner flash_attn is unavailable so attention falls back to standard SDPA (compression benefit lost).",
         )
         fast_attn_group.add_argument(
             "--n_calib",
@@ -1139,7 +1257,8 @@ class xFuserArgs:
             choices=["sdpa", "aiter", "aiter_ck", "aiter_fp8"],
             help="VDN-H3 only: override the window-softmax varlen kernel. By default it is "
             "derived from --attention_backend (SDPA->sdpa, AITER->aiter_ck, AITER_FP8->aiter_fp8); "
-            "'aiter' selects AITER's Triton varlen bf16 kernel.",
+            "'aiter' selects AITER's Triton varlen bf16 kernel. On Ascend NPU, must be 'sdpa' "
+            "(the aiter varlen kernels are ROCm/CUDA-only).",
         )
         parser.add_argument(
             "--use_parallel_vae",
@@ -1149,7 +1268,7 @@ class xFuserArgs:
         parser.add_argument(
             "--use_torch_compile",
             action="store_true",
-            help="Compile supported model components with torch.compile, including supported parallel configurations.",
+            help="Compile supported model components with torch.compile, including supported parallel configurations. On Ascend NPU, measured negative (dynamo incompatible with the auto-migration patch); kept opt-in and off by default.",
         )
         parser.add_argument(
             "--attention_backend",
@@ -1619,7 +1738,7 @@ class xFuserArgs:
             "--use_ssta_sparse_text_to_image",
             action="store_true",
             default=False,
-            help="Use sparse attention for text-to-image attention path in SSTA.",
+            help="Use sparse attention for text-to-image attention path in SSTA. On Ascend NPU, rejected (SSTA kernels are ROCm/CUDA-only).",
         )
         parser.add_argument(
             "--spargeattn_simthreshold",
@@ -1655,7 +1774,8 @@ class xFuserArgs:
             "permuting heads (block-sparse load balancing). Only has an "
             "effect with ulysses_degree>1, equal query and KV head counts, "
             "and a block-sparse attention backend that publishes a per-head "
-            "cost (the Sparge backends or the AITER Sol backends).",
+            "cost (the Sparge backends or the AITER Sol backends). On Ascend "
+            "NPU, rejected (sparse kernels are ROCm/CUDA-only).",
         )
         parser.add_argument(
             "--use_spargeattn_head_balance",
@@ -1838,7 +1958,7 @@ class xFuserArgs:
             type=str,
             default=None,
             choices=["teacache", "fbcache", "dbcache", "pipefusion"],
-            help="Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it.",
+            help="Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. On Ascend NPU, pipefusion is rejected (PipeFusion pins pipeline_parallel_degree > 1, which NPU limits to 1); use teacache, fbcache, or dbcache.",
         )
         parser.add_argument(
             "--cache_config",

@@ -31,6 +31,9 @@ class ModelEntry:
     capabilities: Mapping[str, bool]
     cache_methods: tuple[str, ...]
     inputs: str = "Not declared"
+    # NPU INT8 is a static model declaration (settings.int8_npu_validated, not the
+    # host-gated capability flags), so the reference renders "NPU" on every host.
+    int8_npu_validated: bool = False
 
 
 def resolve_model_settings(model: type, config: object) -> object:
@@ -67,6 +70,7 @@ def collect_models(
             for alias in names
         ]
         methods = {method for setting in settings for method in (setting.step_cache_config or {})}
+        int8_npu_validated = any(getattr(setting, "int8_npu_validated", False) for setting in settings)
         io = model_io[model.__name__] if model_io is not None else {}
         entries.append(
             ModelEntry(
@@ -80,6 +84,7 @@ def collect_models(
                 capabilities=asdict(model.capabilities),
                 cache_methods=tuple(sorted(methods)),
                 inputs=io["input"] if model_io is not None else "Not declared",
+                int8_npu_validated=int8_npu_validated,
             )
         )
     return sorted(entries, key=lambda entry: (entry.name.casefold(), entry.name))
@@ -94,6 +99,12 @@ def _flag(entry: ModelEntry, name: str) -> str:
 
 
 def _int8(entry: ModelEntry) -> str:
+    if entry.int8_npu_validated:
+        # NPU INT8 (npu_quant_matmul) is declared by the static
+        # settings.int8_npu_validated flag, so it renders host-independently.
+        # The CUDA/ROCm capability flags are host-gated on NPU for this family
+        # (set from _is_npu()), so they must not be rendered as CUDA/ROCm here.
+        return "NPU"
     platforms = [
         platform
         for flag, platform in (("use_int8_gemms", "CUDA"), ("use_aiter_int8_gemms", "ROCm gfx950"))
@@ -119,7 +130,7 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
         "depends on the checkpoint, inputs, hardware, kernels, and flag combinations.",
         "Follow the linked guides for restrictions; a row does not promise every feature",
         "can be enabled together. CUDA, ROCm, and Ascend availability varies by backend.",
-        "INT8 names the platform instead, because its backends differ: torchao on CUDA, AITER on ROCm gfx950.",
+        "INT8 names the platform instead, because its backends differ: torchao on CUDA, AITER on ROCm gfx950, npu_quant_matmul on Ascend NPU.",
         "",
         "- [Parallelism](#parallelism)",
         "- [Memory and precision](#memory-and-precision)",

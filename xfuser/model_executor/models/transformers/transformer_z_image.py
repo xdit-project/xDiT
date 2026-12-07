@@ -39,8 +39,146 @@ from xfuser.core.distributed import (
     get_cfg_group,
 )
 
+import diffusers.models.transformers.transformer_z_image as _dz
+import xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl as _fqk
+from xfuser.envs import _is_npu
+
 ADALN_EMBED_DIM = 256
 SEQ_MULTI_OF = 32
+
+# ===== NPU: real-valued (cos, sin) RoPE for the diffusers Z-Image internals =====
+#
+# On Ascend, diffusers' complex64 freqs_cis is fragile: ``RopeEmbedder.__call__`` does
+# ``freqs_cis[i][index]`` (aclnnIndex rejects DT_COMPLEX64) and ``apply_rotary_emb`` does
+# ``view_as_complex(x) * freqs_cis`` (a complex multiply).  Both are patched *at import
+# time* to a real rotate-half implementation when running on NPU, so the model builds and
+# runs on Ascend.  CUDA/ROCm keep the upstream complex implementation untouched -- the
+# patch is installed only when ``_is_npu()`` is true, so the GPU branch is byte-for-byte
+# unchanged.
+#
+# ``RopeEmbedder`` now returns real ``[B, D/2, 2]`` (last dim = ``(cos, sin)``) instead of
+# complex64 ``[B, D/2]``; ``apply_rotary_emb`` consumes that with the equivalent real
+# rotate-half ``out = [xr*cos - xi*sin, xr*sin + xi*cos]``, reproducing the complex product
+# ``(xr + i*xi)(cos + i*sin)`` (view_as_real lays [real, imag] adjacently) exactly.
+
+
+def _npu_apply_rotary_emb(x_in: torch.Tensor, freqs_cis: torch.Tensor) -> torch.Tensor:
+    """Real rotate-half equivalent of diffusers' complex ``x * freqs_cis``.
+
+    ``freqs_cis`` is real ``[..., D/2, 2]`` whose last dim is ``(cos, sin)``.  The
+    complex product ``(xr + i*xi)(cos + i*sin)`` has real part ``xr*cos - xi*sin`` and
+    imaginary part ``xr*sin + xi*cos``; the stack keeps that adjacent layout so the
+    flattened result matches the upstream ``view_as_real(...).flatten(3)`` exactly
+    (shape, dtype and element ordering).
+    """
+    with torch.autocast("npu", enabled=False):
+        x = x_in.float().reshape(*x_in.shape[:-1], -1, 2)
+        xr, xi = x[..., 0], x[..., 1]
+        freqs_cos = freqs_cis[..., 0].unsqueeze(2)
+        freqs_sin = freqs_cis[..., 1].unsqueeze(2)
+        x_out = torch.stack([xr * freqs_cos - xi * freqs_sin, xr * freqs_sin + xi * freqs_cos], dim=-1).flatten(-2)
+        return x_out.type_as(x_in)
+
+
+def _npu_rope_embedder_call(self, ids: torch.Tensor) -> torch.Tensor:
+    """``RopeEmbedder.__call__`` that returns a real ``(cos, sin)`` table on NPU.
+
+    ``torch.view_as_real`` reinterprets the cached complex64 row as a real
+    ``[len, d/2, 2]`` tensor (last dim = ``(cos, sin)``); indexing with the integer
+    position ids uses ordinary real indexing, avoiding the unsupported complex
+    ``aclnnIndex``.  The per-axis tables are concatenated along the ``d/2`` axis.
+    """
+    assert ids.ndim == 2
+    assert ids.shape[-1] == len(self.axes_dims)
+    device = ids.device
+    if self.freqs_cis is None:
+        self.freqs_cis = self.precompute_freqs_cis(self.axes_dims, self.axes_lens, theta=self.theta)
+        self.freqs_cis = [freqs_cis.to(device) for freqs_cis in self.freqs_cis]
+    else:
+        if self.freqs_cis[0].device != device:
+            self.freqs_cis = [freqs_cis.to(device) for freqs_cis in self.freqs_cis]
+    result = []
+    for i in range(len(self.axes_dims)):
+        index = ids[:, i]
+        result.append(torch.view_as_real(self.freqs_cis[i])[index])
+    return torch.cat(result, dim=-2)
+
+
+def _npu_z_single_stream_call(
+    self, attn, hidden_states, encoder_hidden_states=None, attention_mask=None, freqs_cis=None
+):
+    """NPU ``ZSingleStreamAttnProcessor.__call__`` using real rotate-half RoPE.
+
+    Faithful copy of the upstream method except ``apply_rotary_emb`` runs the real
+    rotate-half path above (upstream uses complex ``view_as_complex``/``view_as_real``).
+    """
+    query = attn.to_q(hidden_states)
+    key = attn.to_k(hidden_states)
+    value = attn.to_v(hidden_states)
+
+    query = query.unflatten(-1, (attn.heads, -1))
+    key = key.unflatten(-1, (attn.heads, -1))
+    value = value.unflatten(-1, (attn.heads, -1))
+
+    if attn.norm_q is not None:
+        query = attn.norm_q(query)
+    if attn.norm_k is not None:
+        key = attn.norm_k(key)
+
+    if freqs_cis is not None:
+        query = _npu_apply_rotary_emb(query, freqs_cis)
+        key = _npu_apply_rotary_emb(key, freqs_cis)
+
+    dtype = query.dtype
+    query, key = query.to(dtype), key.to(dtype)
+
+    if attention_mask is not None and attention_mask.ndim == 2:
+        attention_mask = attention_mask[:, None, None, :]
+
+    hidden_states = _dz.dispatch_attention_fn(
+        query,
+        key,
+        value,
+        attn_mask=attention_mask,
+        dropout_p=0.0,
+        is_causal=False,
+        backend=self._attention_backend,
+        parallel_config=self._parallel_config,
+    )
+
+    hidden_states = hidden_states.flatten(2, 3)
+    hidden_states = hidden_states.to(dtype)
+
+    output = attn.to_out[0](hidden_states)
+    if len(attn.to_out) > 1:
+        output = attn.to_out[1](output)
+
+    return output
+
+
+def _npu_reference(query, key, norm_q, norm_k, freqs_cis):
+    """NPU fallback for ``fused_qk_rope_zimage_flydsl._reference`` (real rotate-half).
+
+    The xDiT wrapper routes attention through ``flydsl_fused_qk_norm_rope``, which on
+    NPU always defers to ``_reference`` (the FlyDSL kernel is CUDA/ROCm-only and the
+    device-type guard rejects npu).  ``_reference``'s upstream complex ``apply_rotary_emb``
+    would break on the real ``(cos, sin)`` table, so the module's ``_reference`` is
+    replaced with this equivalent that uses ``_npu_apply_rotary_emb``.
+    """
+    if norm_q is not None:
+        query = norm_q(query)
+    if norm_k is not None:
+        key = norm_k(key)
+    if freqs_cis is not None:
+        query = _npu_apply_rotary_emb(query, freqs_cis)
+        key = _npu_apply_rotary_emb(key, freqs_cis)
+    return query, key
+
+
+if _is_npu():
+    _dz.RopeEmbedder.__call__ = _npu_rope_embedder_call
+    _dz.ZSingleStreamAttnProcessor.__call__ = _npu_z_single_stream_call
+    _fqk._reference = _npu_reference
 
 # Captured before any patching so the fused block forward can defer to the
 # genuine upstream implementation on shapes it does not handle.
@@ -500,7 +638,11 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         x = chunk_and_pad_sequence(x, sp_world_rank, sp_world_size, pad_amount, dim=-2)
         self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, x.shape[1], sp_world_rank)
         x_attn_mask = chunk_and_pad_sequence(x_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
-        x_freqs_cis_chunked = chunk_and_pad_sequence(x_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
+        # Chunk the sequence axis by index (always 1) rather than dim=-2: on NPU the
+        # real (cos, sin) table is [B, S, D/2, 2] (4-D) where dim=-2 is D/2, while on
+        # CUDA/CPU the complex table is [B, S, D/2] (3-D) where -2 == 1 == S.  Indexing
+        # dim 1 is the sequence axis in both layouts, so GPU behaviour is unchanged.
+        x_freqs_cis_chunked = chunk_and_pad_sequence(x_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=1)
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:
             for layer in self.noise_refiner:
@@ -547,7 +689,8 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         cap_feats = chunk_and_pad_sequence(cap_feats, sp_world_rank, sp_world_size, pad_amount, dim=-2)
         self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, cap_feats.shape[1], sp_world_rank)
         cap_attn_mask = chunk_and_pad_sequence(cap_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
-        cap_freqs_cis_chunked = chunk_and_pad_sequence(cap_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
+        # See the x_freqs_cis_chunked comment: sequence axis is dim 1 for both layouts.
+        cap_freqs_cis_chunked = chunk_and_pad_sequence(cap_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=1)
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:
             for layer in self.context_refiner:
@@ -584,7 +727,8 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         unified = chunk_and_pad_sequence(unified, sp_world_rank, sp_world_size, pad_amount, dim=-2)
         self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, unified.shape[1], sp_world_rank)
         unified_attn_mask = chunk_and_pad_sequence(unified_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
-        unified_freqs_cis = chunk_and_pad_sequence(unified_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
+        # See the x_freqs_cis_chunked comment: sequence axis is dim 1 for both layouts.
+        unified_freqs_cis = chunk_and_pad_sequence(unified_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=1)
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:
             for layer in self.layers:

@@ -81,6 +81,17 @@ def device_arch() -> str:
     The cache is keyed on the index because the probe is about an index, not
     because ranks share one: each rank is its own process with its own cache.
     """
+    from xfuser.envs import _npu_is_effective
+
+    # _npu_is_effective() guard: NPU has no gcnArchName (transfer_to_npu aliases
+    # get_device_properties to _NPUDeviceProperties, whose gcnArchName is
+    # None), so report "no arch" and let arch-gated backends fall back instead
+    # of reading a None field. Keyed on the effective device (a dual CUDA+NPU
+    # host that actually runs CUDA must keep its real arch). This single
+    # definition replaces the previous duplicate; the CUDA/ROCm branch below is
+    # byte-for-byte the original.
+    if _npu_is_effective():
+        return ""
     if not torch.cuda.is_available():
         return ""
     return _arch_of(torch.cuda.current_device())
@@ -333,6 +344,11 @@ class CUDA_CAPABILITY(Requirement):
         if not torch.cuda.is_available():
             return f"requires compute capability >= {self.minimum}, no GPU detected"
         found = torch.cuda.get_device_capability(torch.cuda.current_device())
+        if found is None:
+            # NPU: transfer_to_npu aliases get_device_capability to torch.npu's,
+            # which returns None (no compute-capability concept). Report the gate
+            # unmet so capability-gated CUDA backends fall back on NPU.
+            return f"requires compute capability >= {self.minimum}, unavailable on this device"
         if found < self.minimum:
             return f"requires compute capability >= {self.minimum}, found {found}"
         return None

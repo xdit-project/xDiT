@@ -35,6 +35,13 @@ _PRESHUFFLE_ENABLED = os.environ.get("XFUSER_FP8_PRESHUFFLE", "0") != "0"
 
 
 def _fp8_dtype() -> torch.dtype:
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        # AITER is ROCm-only and unavailable on NPU, so its `aiter.dtypes.fp8`
+        # alias is not reachable there. Use torch's native e4m3fn dtype, which
+        # carries the same finfo max (448.0) as AITER's fp8 alias.
+        return torch.float8_e4m3fn
     return require_aiter().dtypes.fp8
 
 
@@ -87,12 +94,109 @@ def quantize_weight_to_fp8_blockscale_plain(
     return w_q, w_scale
 
 
+_FP8_NPU_DEQUANT_CACHE: dict = {}
+_FP8_NPU_DEQUANT_CACHE_MAX = 1024
+# Cap the transient fp32 upcast of one dequantized weight to this many bytes by
+# chunking the N dimension of the NPU reference GEMM (see _fp8_blockscale_gemm_npu).
+_FP8_NPU_DEQUANT_CHUNK_BYTES = 1 << 30  # 1 GiB
+
+
+def clear_fp8_npu_dequant_cache() -> None:
+    """Clear the NPU block-128 dequant cache (loading-time guard).
+
+    The cache key mixes id()/data_ptr()/_version; inference tensors keep
+    _version == 0, so if a weight tensor is freed and a new tensor is later
+    allocated at the same address, a stale dequantized entry from a previous
+    model could be served. Steady-state inference does not trigger it, but
+    clearing at weight-load time removes the hazard.
+    """
+    _FP8_NPU_DEQUANT_CACHE.clear()
+
+
+def _tensor_version(t: torch.Tensor) -> int:
+    try:
+        return t._version
+    except RuntimeError:
+        # torch.inference_mode tensors do not track a version counter.
+        return 0
+
+
+def _fp8_blockscale_gemm_npu(
+    x: torch.Tensor,
+    w_fp8: torch.Tensor,
+    w_scale: torch.Tensor,
+) -> torch.Tensor:
+    """NPU branch: reference dequantized matmul for the block-128 FP8 GEMM.
+
+    910B3 cannot cast float8_e4m3fn on-device (the aclnn fp8 copy is unsupported
+    in this torch_npu/CANN build), so the block dequantization runs on the host
+    and the fp32 result is transferred to the NPU for the matmul. The dequantized
+    weight is cached in fp16 (same footprint as fp8) so repeated per-step calls
+    only move the layer to the device instead of re-dequantizing on every forward.
+    The matmul is chunked over N so the transient fp32 upcast of the weight stays
+    bounded on the device (a whole-layer fp32 upcast can OOM a 64G card on the
+    largest layers). This is a correctness-preserving reference path (identical
+    math to the GPU kernel modulo dtype rounding), kept as the conservative NPU
+    default until a native ``torch_npu.npu_quant_matmul`` (w8a8) hookup is wired
+    in. Never reached on GPU/CPU.
+    """
+    n_, k_ = w_fp8.shape
+    n_blocks = (n_ + _FP8_BLOCK - 1) // _FP8_BLOCK
+    k_blocks = (k_ + _FP8_BLOCK - 1) // _FP8_BLOCK
+    cache_key = (
+        id(w_fp8),
+        # Inference tensors (created under torch.inference_mode) do not track a
+        # version counter; treat them as version 0 so the key stays stable.
+        _tensor_version(w_fp8),
+        w_fp8.data_ptr(),
+        w_scale.data_ptr(),
+    )
+    w_deq16 = _FP8_NPU_DEQUANT_CACHE.get(cache_key)
+    if w_deq16 is None:
+        w = w_fp8.detach().to(device="cpu", dtype=torch.float32)
+        scale = w_scale.detach().to(device="cpu", dtype=torch.float32)
+        pad_n = n_blocks * _FP8_BLOCK - n_
+        pad_k = k_blocks * _FP8_BLOCK - k_
+        if pad_n or pad_k:
+            w = torch.nn.functional.pad(w, (0, pad_k, 0, pad_n))
+        w_blocks = w.reshape(n_blocks, _FP8_BLOCK, k_blocks, _FP8_BLOCK)
+        w_deq = (w_blocks * scale[:n_blocks, :k_blocks][:, None, :, None]).reshape(
+            n_blocks * _FP8_BLOCK, k_blocks * _FP8_BLOCK
+        )[:n_, :k_]
+        w_deq16 = w_deq.to(torch.float16).contiguous()
+        if len(_FP8_NPU_DEQUANT_CACHE) >= _FP8_NPU_DEQUANT_CACHE_MAX:
+            # FIFO: drop the oldest inserted entry instead of clearing the whole
+            # cache, so a large model keeps its hot layers resident.
+            _FP8_NPU_DEQUANT_CACHE.pop(next(iter(_FP8_NPU_DEQUANT_CACHE)))
+        _FP8_NPU_DEQUANT_CACHE[cache_key] = w_deq16
+    x32 = x.to(torch.float32)
+    # Chunk over the output (N) dimension so the fp32 upcast of the dequantized
+    # weight stays bounded on the device (this branch runs when x.device.type is
+    # "npu"). Chunking over N is mathematically identical: each output element's
+    # K-reduction is unchanged.
+    chunk = max(1, _FP8_NPU_DEQUANT_CHUNK_BYTES // max(1, k_ * 4))
+    if n_ <= chunk:
+        out = torch.matmul(x32, w_deq16.to(device=x.device, dtype=torch.float32).transpose(0, 1))
+    else:
+        parts = []
+        for start in range(0, n_, chunk):
+            end = min(start + chunk, n_)
+            w32 = w_deq16[start:end].to(device=x.device, dtype=torch.float32).transpose(0, 1)
+            parts.append(torch.matmul(x32, w32))
+        out = torch.cat(parts, dim=-1)
+    return out.to(torch.bfloat16)
+
+
 @torch.library.custom_op("xfuser::fp8_blockscale_gemm", mutates_args=())
 def _fp8_blockscale_gemm(
     x: torch.Tensor,
     w_fp8: torch.Tensor,
     w_scale: torch.Tensor,
 ) -> torch.Tensor:
+    if x.device.type == "npu":
+        # NPU: AITER's ROCm/CUDA kernel is unavailable; use the reference
+        # dequantized matmul (see _fp8_blockscale_gemm_npu). GPU path untouched.
+        return _fp8_blockscale_gemm_npu(x, w_fp8, w_scale)
     K = x.shape[1]
     x_padded, needs_pad = _pad_cols_to_multiple(x, _FP8_BLOCK)
     x_q, x_scale = _hip_quant_per_1x128()(x_padded, quant_dtype=_fp8_dtype())
@@ -122,6 +226,16 @@ def _fp8_blockscale_gemm_preshuffle(
 ) -> torch.Tensor:
     # Weight already in (N/16, K*16) fragment order from load. x_scale must be
     # transposed-contiguous — the preshuffle kernel reads it as is_x_scale_tranposed=True (sic).
+    if x.device.type == "npu":
+        # Preshuffle layout is AITER-specific (shuffle_weight fragment order); the
+        # NPU reference branch cannot dequant it without aiter. Conservative default:
+        # refuse explicitly on NPU. Unreachable in practice because preshuffle
+        # requires AITER's shuffle_weight at load time.
+        raise NotImplementedError(
+            "FP8 blockscale preshuffle GEMM is not enabled on NPU: the preshuffle "
+            "layout is AITER/ROCm-only with no NPU dequant path. Use the plain "
+            "(non-preshuffle) path or --gemm_quantization none."
+        )
     K = x.shape[1]
     if K < k_padded:
         x = torch.nn.functional.pad(x, (0, k_padded - K))

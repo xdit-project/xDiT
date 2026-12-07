@@ -72,6 +72,47 @@ def test_render_models_preserves_support_and_escapes_names():
     assert "| Text + image | image | Not declared |" in reference
 
 
+def test_int8_renders_npu_from_static_declaration_not_host_gated_flags():
+    # The NPU INT8 path is declared by the static settings.int8_npu_validated flag
+    # (R2). The CUDA/ROCm capability flags are host-gated on NPU for the validated
+    # family (set from _is_npu()), so an NPU-validated entry must render "NPU" in
+    # the INT8 column even when those flags also read True (as on an NPU host).
+    validated = ModelEntry(
+        "MiniMax-H3",
+        ("MiniMax-H3",),
+        "models/minimax_h3.py",
+        "video + audio",
+        None,
+        {"use_int8_gemms": True, "use_aiter_int8_gemms": True},
+        (),
+        "Text",
+        int8_npu_validated=True,
+    )
+    reference = render_models([validated])
+    # Precision table header lists INT8 between A6W4 and Text FP8.
+    precision_header = next(
+        i for i, line in enumerate(reference.splitlines()) if "| FP8 | FP4 | FP6 | A6W4 | INT8 |" in line
+    )
+    row = next(
+        line for line in reference.splitlines()[precision_header + 1 :] if line.lstrip().startswith("| [MiniMax-H3]")
+    )
+    cells = [cell.strip() for cell in row.strip("|").split("|")]
+    assert cells[5] == "NPU"
+
+    # A non-validated model keeps the platform flags; a plain CUDA declaration
+    # stays CUDA and a model with none renders the dash.
+    def int8_cell(entry: ModelEntry) -> str:
+        lines = render_models([entry]).splitlines()
+        header = next(i for i, line in enumerate(lines) if "| FP8 | FP4 | FP6 | A6W4 | INT8 |" in line)
+        model_line = next(line for line in lines[header + 1 :] if line.lstrip().startswith("| ["))
+        return [cell.strip() for cell in model_line.strip("|").split("|")][5]
+
+    cuda_only = ModelEntry("A", ("A",), "a.py", "image", None, {"use_int8_gemms": True}, (), "Text")
+    assert int8_cell(cuda_only) == "CUDA"
+    none_ = ModelEntry("B", ("B",), "b.py", "image", None, {}, (), "Text")
+    assert int8_cell(none_) == "—"
+
+
 @pytest.mark.parametrize("model_io", [{}, {"Adapter": {"input": "Text"}, "RetiredAdapter": {"input": "Text"}}])
 def test_collect_models_requires_current_io_metadata(model_io):
     class Adapter:

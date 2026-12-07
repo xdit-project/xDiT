@@ -21,6 +21,19 @@ through to the eager reference.
 import pytest
 import torch
 
+
+def _npu_host() -> bool:
+    """This upstream CUDA/ROCm/CPU unit test cannot run on an NPU host: the
+    adapted NPU path either short-circuits the probe or emits NPU-only ops /
+    hits an NPU-disabled feature. On CUDA/ROCm hosts this guard is inert."""
+    try:
+        from xfuser.envs import _npu_is_effective
+
+        return _npu_is_effective()
+    except Exception:
+        return False
+
+
 pytestmark = pytest.mark.accelerator
 
 from diffusers.models.transformers.transformer_z_image import ZImageTransformerBlock
@@ -155,6 +168,10 @@ def _stack_inputs(device):
 
 
 @requires_gpu
+@pytest.mark.skipif(
+    _npu_host(),
+    reason="torch_npu is installed so diffusers routes RMSNorm to npu_rms_norm; a CPU-tensor run fails on an NPU host",
+)
 def test_c_every_blocks_attention_sees_zeroed_pad_rows():
     """The plumbing test: no boundary may be left uncleared.
 
@@ -183,6 +200,10 @@ def test_c_every_blocks_attention_sees_zeroed_pad_rows():
 
 
 @requires_gpu
+@pytest.mark.skipif(
+    _npu_host(),
+    reason="torch_npu is installed so diffusers routes RMSNorm to npu_rms_norm; a CPU-tensor run fails on an NPU host",
+)
 def test_d_pipelined_stack_tracks_the_hooked_per_layer_loop():
     """End to end against the path this replaces under padding.
 

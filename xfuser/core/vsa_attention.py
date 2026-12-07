@@ -21,9 +21,7 @@ from xfuser.core.sparge_attention.sparge import (
 )
 
 _SEQSTART_CACHE: dict[tuple, torch.Tensor] = {}
-_DELTA_LUT_WORKSPACE_CACHE: dict[
-    tuple, tuple[torch.Tensor, torch.Tensor]
-] = {}
+_DELTA_LUT_WORKSPACE_CACHE: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}
 
 try:
     import triton
@@ -47,7 +45,7 @@ if triton is not None:
         q = tl.program_id(2)
         num_heads = tl.num_programs(1)
         num_q_blocks = tl.num_programs(2)
-        row = (b * num_heads * num_q_blocks + h * num_q_blocks + q)
+        row = b * num_heads * num_q_blocks + h * num_q_blocks + q
         mask_ptr += row * num_k_blocks
         lut_ptr += row * num_k_blocks
         count_ptr += row
@@ -68,19 +66,13 @@ def _block_mask_to_delta_lut_torch(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Portable reference encoder used by CPU tests and Triton-free installs."""
     num_k_blocks = block_mask.shape[-1]
-    absolute = torch.arange(
-        num_k_blocks, dtype=torch.int32, device=block_mask.device
-    ).view(1, 1, 1, -1)
+    absolute = torch.arange(num_k_blocks, dtype=torch.int32, device=block_mask.device).view(1, 1, 1, -1)
     sentinel = torch.full_like(absolute, num_k_blocks)
     selected = torch.where(block_mask, absolute, sentinel)
     selected = selected.sort(dim=-1).values
     counts = block_mask.sum(dim=-1, dtype=torch.int32)
 
-    valid = (
-        torch.arange(num_k_blocks, device=block_mask.device)
-        .view(1, 1, 1, -1)
-        < counts.unsqueeze(-1)
-    )
+    valid = torch.arange(num_k_blocks, device=block_mask.device).view(1, 1, 1, -1) < counts.unsqueeze(-1)
     selected = torch.where(valid, selected, torch.zeros_like(selected))
     deltas = selected.clone()
     if num_k_blocks > 1:
@@ -98,9 +90,7 @@ def block_mask_to_delta_lut(
     length for every ``(batch, head, query-block)`` row.
     """
     if block_mask.ndim != 4:
-        raise ValueError(
-            f"VSA block mask must have shape [B,H,Qb,Kb], got {block_mask.shape}"
-        )
+        raise ValueError(f"VSA block mask must have shape [B,H,Qb,Kb], got {block_mask.shape}")
     block_mask = block_mask.to(torch.bool).contiguous()
     b, h, q_blocks, k_blocks = block_mask.shape
     if k_blocks == 0:
@@ -134,9 +124,7 @@ def block_mask_to_delta_lut(
         )
         _DELTA_LUT_WORKSPACE_CACHE[workspace_key] = workspace
     lut, counts = workspace
-    _block_mask_to_delta_lut_kernel[(b, h, q_blocks)](
-        block_mask, lut, counts, k_blocks
-    )
+    _block_mask_to_delta_lut_kernel[(b, h, q_blocks)](block_mask, lut, counts, k_blocks)
     return lut, counts
 
 
@@ -163,17 +151,11 @@ def jenga_scheduled_drop_rate(
         base_drop_rate = float(drop_rates[1])
 
     # Jenga linearly warms the configured rate over the first 10% of steps.
-    progress_x10 = (
-        step_index / (total_steps - 1) * 10.0
-        if total_steps > 1
-        else 10.0
-    )
+    progress_x10 = step_index / (total_steps - 1) * 10.0 if total_steps > 1 else 10.0
     return min(base_drop_rate, progress_x10 * base_drop_rate)
 
 
-def _first_frame_block_count(
-    thw: tuple[int, int, int], block_size: int
-) -> int:
+def _first_frame_block_count(thw: tuple[int, int, int], block_size: int) -> int:
     """Count blocks fully contained in the first temporal slice."""
     if block_size <= 0:
         raise ValueError(f"VSA block size must be positive, got {block_size}")
@@ -203,37 +185,24 @@ def build_jenga_block_mask(
     if query.ndim != 4 or key.ndim != 4:
         raise ValueError("VSA expects query/key in [B,H,S,D] layout")
     if query.shape != key.shape:
-        raise ValueError(
-            f"VSA self-attention requires matching query/key shapes, got "
-            f"{query.shape} and {key.shape}"
-        )
+        raise ValueError(f"VSA self-attention requires matching query/key shapes, got {query.shape} and {key.shape}")
     if block_size <= 0:
         raise ValueError(f"VSA block size must be positive, got {block_size}")
     if not 0.0 <= prob_threshold <= 1.0:
-        raise ValueError(
-            f"VSA probability threshold must be in [0,1], got {prob_threshold}"
-        )
+        raise ValueError(f"VSA probability threshold must be in [0,1], got {prob_threshold}")
 
     batch, heads, sequence, head_dim = query.shape
     if sequence % block_size != 0:
-        raise ValueError(
-            f"VSA sequence length {sequence} is not divisible by {block_size}"
-        )
+        raise ValueError(f"VSA sequence length {sequence} is not divisible by {block_size}")
     num_blocks = sequence // block_size
     top_k = min(max(int(top_k), 1), num_blocks)
 
-    query_pool = query.reshape(
-        batch, heads, num_blocks, block_size, head_dim
-    ).mean(dim=-2)
-    key_pool = key.reshape(
-        batch, heads, num_blocks, block_size, head_dim
-    ).mean(dim=-2)
+    query_pool = query.reshape(batch, heads, num_blocks, block_size, head_dim).mean(dim=-2)
+    key_pool = key.reshape(batch, heads, num_blocks, block_size, head_dim).mean(dim=-2)
     scores = torch.matmul(query_pool, key_pool.transpose(-1, -2))
-    scores = scores * (head_dim ** -0.5)
+    scores = scores * (head_dim**-0.5)
     probabilities = torch.softmax(scores, dim=-1)
-    sorted_probabilities, indices = probabilities.sort(
-        dim=-1, descending=True
-    )
+    sorted_probabilities, indices = probabilities.sort(dim=-1, descending=True)
     cumulative = sorted_probabilities.cumsum(dim=-1)
     needed = (cumulative <= prob_threshold).sum(dim=-1) + 1
     needed = needed.clamp(min=top_k, max=num_blocks)
@@ -248,14 +217,10 @@ def build_jenga_block_mask(
     block_mask.scatter_(-1, indices, selected_by_rank)
 
     if static_block_mask is not None:
-        static_block_mask = static_block_mask.to(
-            device=query.device, dtype=torch.bool
-        )
+        static_block_mask = static_block_mask.to(device=query.device, dtype=torch.bool)
         q_blocks = min(num_blocks, static_block_mask.shape[0])
         k_blocks = min(num_blocks, static_block_mask.shape[1])
-        block_mask[:, :, :q_blocks, :k_blocks] |= static_block_mask[
-            None, None, :q_blocks, :k_blocks
-        ]
+        block_mask[:, :, :q_blocks, :k_blocks] |= static_block_mask[None, None, :q_blocks, :k_blocks]
 
     first_frame_blocks = min(max(int(first_frame_blocks), 0), num_blocks)
     if first_frame_blocks:
@@ -281,10 +246,20 @@ def aiter_vsa_attention(
     collect_density: bool = False,
 ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Run Jenga-mask sparse attention through AITER's CK-Tile VSA op."""
-    if block_size != 128:
-        raise ValueError(
-            "The current AITER CK-Tile VSA build requires block_size=128"
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        # Conservative NPU default: AITER's CK-Tile VSA op is ROCm/CUDA-only and
+        # the NPU sparse-semantics alignment (npu_sparse_flash_attention lightning
+        # indexer vs VSA scheduling) is not available. Refuse explicitly instead of
+        # the cryptic aiter ModuleNotFoundError. GPU/ROCm path below is untouched.
+        raise RuntimeError(
+            "AITER VSA sparse attention is not enabled on NPU: "
+            "the aiter CK-Tile VSA op is ROCm/CUDA-only. Use a dense attention "
+            "backend on NPU."
         )
+    if block_size != 128:
+        raise ValueError("The current AITER CK-Tile VSA build requires block_size=128")
     if query.dtype not in (torch.bfloat16, torch.float16):
         raise TypeError(f"AITER VSA requires BF16/FP16 QKV, got {query.dtype}")
     if not (query.shape == key.shape == value.shape):
@@ -307,9 +282,7 @@ def aiter_vsa_attention(
     key = key.contiguous()
     value = value.contiguous()
     if not 0.0 <= top_k_ratio <= 1.0:
-        raise ValueError(
-            f"VSA top-k ratio must be in [0,1], got {top_k_ratio}"
-        )
+        raise ValueError(f"VSA top-k ratio must be in [0,1], got {top_k_ratio}")
     if top_k_ratio:
         top_k = max(
             int(top_k),
@@ -349,15 +322,11 @@ def aiter_vsa_attention(
     from aiter.ops.jenga_sparse_attention import vsa_sparse_attention
 
     batch, heads, sequence, head_dim = query.shape
-    device_index = (
-        query.device.index if query.device.index is not None else -1
-    )
+    device_index = query.device.index if query.device.index is not None else -1
     seqstart_key = (query.device.type, device_index, sequence)
     seqstart = _SEQSTART_CACHE.get(seqstart_key)
     if seqstart is None:
-        seqstart = torch.tensor(
-            [0, sequence], dtype=torch.int32, device=query.device
-        ).contiguous()
+        seqstart = torch.tensor([0, sequence], dtype=torch.int32, device=query.device).contiguous()
         _SEQSTART_CACHE[seqstart_key] = seqstart
     output = torch.empty_like(query).contiguous()
     output = vsa_sparse_attention(

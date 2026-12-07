@@ -43,7 +43,7 @@ SSTA means Sparse Spatio-Temporal Attention. MHA means multi-head attention.
 | AITER VSA | `aiter_vsa` | AITER Jenga kernels and compatible model/spatial layout; no Ring. |
 | FastH3 VSA | `flex_vsa_h3`, `triton_vsa_h3` | Compatible FastH3 model; Triton path can fall back to FlexAttention. No Ring. |
 | Prism block-sparse | `triton_bsa` | Compatible model token grid and Triton; no Ring. |
-| Ascend | `npu` | Ascend runtime and PyTorch NPU fused-attention API; Ring supported. |
+| Ascend | `npu` | Ascend runtime and PyTorch NPU fused-attention API; Ring supported (requires the yunchang fork with `yunchang.ring.utils.update_npu_out`, see [installation](installation.md)). |
 
 ### Model and shape restrictions
 

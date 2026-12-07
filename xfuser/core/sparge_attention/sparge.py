@@ -347,6 +347,18 @@ def compute_sparge_block_mask(
     block_m: int = 128,
     block_n: int = 128,
 ) -> torch.Tensor:
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        # Conservative NPU default: Sparge block-map Triton kernels are
+        # ROCm/CUDA-only and the sparse-semantics alignment is not available. Refuse
+        # explicitly so a misconfigured run fails clearly instead of crashing in
+        # the Triton kernel. GPU/ROCm path below is untouched.
+        raise RuntimeError(
+            "Sparge attention is not enabled on NPU: the "
+            "block-map Triton kernels are ROCm/CUDA-only. Use a dense attention "
+            "backend on NPU."
+        )
     try:
         from xfuser.core.sparge_attention.block_mask import get_block_map_meansim
     except ModuleNotFoundError as error:

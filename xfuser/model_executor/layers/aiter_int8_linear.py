@@ -67,12 +67,53 @@ def _quantize_rows_int8(tensor: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     return quantized, scale
 
 
+def _quantize_rows_int8_host(tensor: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pure-torch per-row symmetric INT8 quantization (NPU host path).
+
+    Mirrors ``_quantize_rows_int8`` (amax/127 scale, round, clamp to [-127, 127]) without
+    Triton or AITER so it runs on the host during NPU weight loading. Returns
+    ``(q [N, K] int8, scale [N] float32)`` on CPU; the caller moves them to the device.
+    """
+    t = tensor.detach().to(device="cpu", dtype=torch.float32)
+    amax = t.abs().amax(dim=1)
+    scale = (amax / 127.0).to(torch.float32)
+    reciprocal = torch.where(amax > 0, 1.0 / scale, torch.zeros_like(scale))
+    quantized = torch.round(t * reciprocal[:, None]).clamp_(-127.0, 127.0).to(torch.int8)
+    return quantized, scale
+
+
 @torch.library.custom_op("xfuser::aiter_int8_gemm", mutates_args=())
 def _aiter_int8_gemm(
     input_2d: torch.Tensor,
     weight_preshuffled: torch.Tensor,
     weight_scale: torch.Tensor,
 ) -> torch.Tensor:
+    if input_2d.device.type == "npu":
+        # NPU true-INT8 w8a8 GEMM via torch_npu.npu_quant_matmul. NPU stores a
+        # plain (N, K) INT8 weight (no AITER preshuffle), so the GEMM needs it
+        # transposed to (K, N); the transpose view is made contiguous for the
+        # CANN kernel. Activations are quantized per-token (pertoken_scale (M,))
+        # and the weight uses a per-channel scale (N,). AITER is never imported on
+        # this path. GPU/ROCm path below is untouched.
+        import torch_npu
+
+        if input_2d.dim() != 2 or weight_preshuffled.dim() != 2:
+            raise ValueError("NPU INT8 GEMM operands must be two-dimensional")
+        k = input_2d.shape[1]
+        if weight_preshuffled.shape[1] != k:
+            raise ValueError(f"NPU INT8 GEMM K mismatch: {k} and {weight_preshuffled.shape[1]}")
+        x = input_2d.to(torch.float32)
+        amax = x.abs().amax(dim=1)
+        pertoken_scale = (amax / 127.0).to(torch.float32)
+        reciprocal = torch.where(amax > 0, 1.0 / pertoken_scale, torch.zeros_like(pertoken_scale))
+        x_int8 = torch.round(x * reciprocal[:, None]).clamp_(-127.0, 127.0).to(torch.int8)
+        return torch_npu.npu_quant_matmul(
+            x_int8,
+            weight_preshuffled.t().contiguous(),
+            weight_scale.to(torch.float32),
+            pertoken_scale=pertoken_scale,
+            output_dtype=torch.bfloat16,
+        )
     import aiter
 
     if input_2d.dim() != 2 or weight_preshuffled.dim() != 2:
@@ -120,10 +161,16 @@ class xFuserAiterInt8Linear(nn.Module):
         dtype = torch.bfloat16 if dtype is None else dtype
         if dtype != torch.bfloat16:
             raise TypeError("AITER INT8 linear supports only torch.bfloat16")
-        from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
+        from xfuser.envs import _is_npu
 
-        if not supports_4wave_int8_shape(0, out_features, in_features):
-            raise ValueError(f"AITER's INT8 GEMM does not support N={out_features}, K={in_features}")
+        if not _is_npu():
+            # ROCm/CUDA gate: AITER's 4-wave true-INT8 kernel only supports a fixed set
+            # of N/K shapes. NPU runs npu_quant_matmul, which supports general shapes,
+            # so the AITER gate (and its top-level aiter import) is skipped there.
+            from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
+
+            if not supports_4wave_int8_shape(0, out_features, in_features):
+                raise ValueError(f"AITER's INT8 GEMM does not support N={out_features}, K={in_features}")
 
         self.in_features = in_features
         self.out_features = out_features
@@ -181,8 +228,6 @@ class xFuserAiterInt8Linear(nn.Module):
         *,
         device: torch.device | str | None = None,
     ) -> None:
-        from aiter.ops.shuffle import shuffle_weight
-
         expected = (self.out_features, self.in_features)
         if tuple(weight.shape) != expected:
             raise ValueError(f"AITER INT8 weight must have shape {expected}, got {tuple(weight.shape)}")
@@ -191,6 +236,22 @@ class xFuserAiterInt8Linear(nn.Module):
         target = torch.device(device) if device is not None else weight.device
         if target.type == "meta":
             raise RuntimeError("AITER INT8 weights cannot be quantized on meta")
+        if target.type == "npu":
+            # NPU: pure-torch per-channel host quantization (bf16 -> int8, scale (N,)).
+            # The weight is quantized on the host (910B3 has no on-device int8 cast
+            # needed, and this path must not import AITER/Triton) then moved to the
+            # device; NPU stores a plain (N, K) int8 weight with no preshuffle.
+            full_weight = weight.detach().to("cpu")
+            weight_int8, weight_scale = _quantize_rows_int8_host(full_weight)
+            self._install_quantized_state(
+                weight_int8.to(target),
+                weight_scale.to(target),
+            )
+            if bias is not None and self.bias is not None:
+                self.bias = nn.Parameter(bias.detach().to(target))
+            return
+        from aiter.ops.shuffle import shuffle_weight
+
         full_weight = weight.detach().to(target)
         weight_quantized, weight_scale = _quantize_rows_int8(full_weight)
         weight_preshuffled = shuffle_weight(
@@ -207,6 +268,14 @@ class xFuserAiterInt8Linear(nn.Module):
         if input.dtype != torch.bfloat16:
             raise TypeError("AITER INT8 activations must use torch.bfloat16")
         if not hasattr(self, "weight_int8"):
+            if input.device.type == "npu":
+                # NPU layers are always quantized at load time by the runner; the lazy
+                # fallback below would re-quantize from `self.weight`, which is not kept
+                # in NPU storage, and could pull in the Triton/AITER path. Refuse instead.
+                raise RuntimeError(
+                    "NPU INT8 linear has no quantized state: xFuserAiterInt8Linear must "
+                    "be quantized through load_and_quantize_weights at load time."
+                )
             self.load_and_quantize_weights(self.weight)
 
         original_shape = input.shape

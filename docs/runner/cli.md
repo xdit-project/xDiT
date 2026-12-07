@@ -44,7 +44,7 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-lora_weight_name"></a><a id="--lora_weight_name"></a>`--lora_weight_name` `VALUE` | `None` | LoRA weight filename within --lora\_path when it names a repository or directory. |
 | <a id="-lora_scale"></a><a id="--lora_scale"></a>`--lora_scale` `FLOAT` | `1.0` | Finite scale applied when fusing a startup LoRA adapter. |
 | <a id="-vdn_transformer_dir"></a><a id="--vdn_transformer_dir"></a>`--vdn_transformer_dir` `VALUE` | `None` | Path to the materialized VDN-H3 transformer directory (must contain a transformer/ subfolder). Overrides the VDN\_H3\_TRANSFORMER\_DIR environment variable. Required when --model is OpenVDN/vdn-minimax-h3 (or VDN-H3). |
-| <a id="-vdn_window_backend"></a><a id="--vdn_window_backend"></a>`--vdn_window_backend` `{sdpa,aiter,aiter_ck,aiter_fp8}` | `None` | VDN-H3 only: override the window-softmax varlen kernel. By default it is derived from --attention\_backend (SDPA-&gt;sdpa, AITER-&gt;aiter\_ck, AITER\_FP8-&gt;aiter\_fp8); 'aiter' selects AITER's Triton varlen bf16 kernel. |
+| <a id="-vdn_window_backend"></a><a id="--vdn_window_backend"></a>`--vdn_window_backend` `{sdpa,aiter,aiter_ck,aiter_fp8}` | `None` | VDN-H3 only: override the window-softmax varlen kernel. By default it is derived from --attention\_backend (SDPA-&gt;sdpa, AITER-&gt;aiter\_ck, AITER\_FP8-&gt;aiter\_fp8); 'aiter' selects AITER's Triton varlen bf16 kernel. On Ascend NPU, must be 'sdpa' (the aiter varlen kernels are ROCm/CUDA-only). |
 | <a id="-task"></a><a id="--task"></a>`--task` `TEXT` | `None` | Task to perform. Only applicable if the model supports multiple tasks. |
 | <a id="-distilled_transformer_path"></a><a id="--distilled_transformer_path"></a>`--distilled_transformer_path` `VALUE` | `None` | Path to the high-noise distilled transformer safetensors file. |
 | <a id="-distilled_transformer_2_path"></a><a id="--distilled_transformer_2_path"></a>`--distilled_transformer_2_path` `VALUE` | `None` | Path to the low-noise distilled transformer\_2 safetensors file. |
@@ -117,8 +117,8 @@ enable a setting and their `--no-...` spellings disable it.
 
 | Syntax | Parser default | Description |
 | --- | --- | --- |
-| <a id="-use_torch_compile"></a><a id="--use_torch_compile"></a>`--use_torch_compile` | `False` | Compile supported model components with torch.compile, including supported parallel configurations. |
-| <a id="-gemm_quantization"></a><a id="--gemm_quantization"></a>`--gemm_quantization` `VALUE` | `None` | Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=&lt;format&gt; pair. |
+| <a id="-use_torch_compile"></a><a id="--use_torch_compile"></a>`--use_torch_compile` | `False` | Compile supported model components with torch.compile, including supported parallel configurations. On Ascend NPU, measured negative (dynamo incompatible with the auto-migration patch); kept opt-in and off by default. |
+| <a id="-gemm_quantization"></a><a id="--gemm_quantization"></a>`--gemm_quantization` `VALUE` | `None` | Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=&lt;format&gt; pair. On Ascend NPU, fp8 (host-quantized block-scale reference path) and int8 (npu\_quant\_matmul, MiniMax-H3 family) are enabled; fp4/fp6/a6w4 are rejected. Keep fully\_shard\_degree at 1 for int8. |
 | <a id="-gemm_config"></a><a id="--gemm_config"></a>`--gemm_config` `VALUE` | `None` | Optional YAML file with advanced GEMM target or schedule settings. |
 | <a id="-use_int8_gemms"></a><a id="--use_int8_gemms"></a>`--use_int8_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization int8 for supported transformer targets. |
 | <a id="-use_fp8_gemms"></a><a id="--use_fp8_gemms"></a>`--use_fp8_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization fp8 for supported transformer targets. |
@@ -157,12 +157,12 @@ enable a setting and their `--no-...` spellings disable it.
 
 | Syntax | Parser default | Description |
 | --- | --- | --- |
-| <a id="-use_ssta_sparse_text_to_image"></a><a id="--use_ssta_sparse_text_to_image"></a>`--use_ssta_sparse_text_to_image` | `False` | Use sparse attention for text-to-image attention path in SSTA. |
+| <a id="-use_ssta_sparse_text_to_image"></a><a id="--use_ssta_sparse_text_to_image"></a>`--use_ssta_sparse_text_to_image` | `False` | Use sparse attention for text-to-image attention path in SSTA. On Ascend NPU, rejected (SSTA kernels are ROCm/CUDA-only). |
 | <a id="-spargeattn_simthreshold"></a><a id="--spargeattn_simthreshold"></a>`--spargeattn_simthreshold` `FLOAT` | `0.3` | Similarity threshold for sparge attention. |
 | <a id="-spargeattn_cdfthreshold"></a><a id="--spargeattn_cdfthreshold"></a>`--spargeattn_cdfthreshold` `FLOAT` | `0.92` | CDF threshold for sparge attention. |
 | <a id="-spargeattn_reorder_sequence"></a><a id="--spargeattn_reorder_sequence"></a>`--spargeattn_reorder_sequence`<br>`--no-spargeattn_reorder_sequence` | `True` | Reorder image tokens via the gilbert space-filling curve before Sparge attention. Use --no-spargeattn\_reorder\_sequence to disable. |
 | <a id="-use_spargeattn_static_block_mask"></a><a id="--use_spargeattn_static_block_mask"></a>`--use_spargeattn_static_block_mask`<br>`--no-use_spargeattn_static_block_mask` | `True` | OR a static gilbert block-neighbor mask into the dynamic Sparge block mask. Only meaningful when --spargeattn\_reorder\_sequence is set. Use --no-use\_spargeattn\_static\_block\_mask to disable. |
-| <a id="-use_sparseattn_head_balance"></a><a id="--use_sparseattn_head_balance"></a>`--use_sparseattn_head_balance` | `False` | Balance per-rank attention work across Ulysses ranks by permuting heads (block-sparse load balancing). Only has an effect with ulysses\_degree&gt;1, equal query and KV head counts, and a block-sparse attention backend that publishes a per-head cost (the Sparge backends or the AITER Sol backends). |
+| <a id="-use_sparseattn_head_balance"></a><a id="--use_sparseattn_head_balance"></a>`--use_sparseattn_head_balance` | `False` | Balance per-rank attention work across Ulysses ranks by permuting heads (block-sparse load balancing). Only has an effect with ulysses\_degree&gt;1, equal query and KV head counts, and a block-sparse attention backend that publishes a per-head cost (the Sparge backends or the AITER Sol backends). On Ascend NPU, rejected (sparse kernels are ROCm/CUDA-only). |
 | <a id="-use_spargeattn_head_balance"></a><a id="--use_spargeattn_head_balance"></a>`--use_spargeattn_head_balance` | `False` | Deprecated, use --use\_sparseattn\_head\_balance. |
 | <a id="-sparseattn_block_size"></a><a id="--sparseattn_block_size"></a>`--sparseattn_block_size` `QxKV` | `None` | Block-sparse tile as QxKV, e.g. 64x64: the query rows and keys one mask entry covers. Omit to use each recipe's default tile. Honoured by the AITER MHA v4 Sparge and AITER Sol backends; the run is refused at startup if this GPU has no kernel at that tile for the selected recipe. |
 | <a id="-solattn_beta"></a><a id="--solattn_beta"></a>`--solattn_beta` `FLOAT` | `0.5` | Routing threshold for the AITER Sol backends. A KV block is computed exactly when its pooled proxy score exceeds mean + beta\*std over the blocks of that query tile, so larger beta keeps fewer blocks. |
@@ -191,7 +191,7 @@ enable a setting and their `--no-...` spellings disable it.
 | --- | --- | --- |
 | <a id="-use_teacache"></a><a id="--use_teacache"></a>`--use_teacache` | `False` | \[Deprecated\] Use --cache\_method teacache instead. |
 | <a id="-use_fbcache"></a><a id="--use_fbcache"></a>`--use_fbcache` | `False` | \[Deprecated\] Use --cache\_method fbcache instead. |
-| <a id="-cache_method"></a><a id="--cache_method"></a>`--cache_method` `{teacache,fbcache,dbcache,pipefusion}` | `None` | Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. |
+| <a id="-cache_method"></a><a id="--cache_method"></a>`--cache_method` `{teacache,fbcache,dbcache,pipefusion}` | `None` | Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. On Ascend NPU, pipefusion is rejected (PipeFusion pins pipeline\_parallel\_degree &gt; 1, which NPU limits to 1); use teacache, fbcache, or dbcache. |
 | <a id="-cache_config"></a><a id="--cache_config"></a>`--cache_config` `TEXT` | `None` | JSON string of advanced config overrides merged on top of preset defaults. E.g. '{"residual\_diff\_threshold": 0.5, "max\_warmup\_steps": 6}'. Cache-DiT engines use DBCacheConfig fields; in-tree TeaCache/FBCache accept only residual\_diff\_threshold. |
 
 ## Spectral Progressive Diffusion

@@ -19,6 +19,16 @@ def _mxfp6_gemm(
     out_features: int,
     in_features: int,
 ) -> torch.Tensor:
+    if input_2d.device.type == "npu":
+        # AITER MXFP6 (a6w6) is ROCm/CUDA-only; there is no validated NPU hookup for
+        # the MXFP6 packed layout. Conservative NPU default: refuse explicitly (the
+        # loader falls back to unquantized when its backend probe reports MXFP6 off).
+        # GPU/ROCm path below is untouched.
+        raise NotImplementedError(
+            "MXFP6 GEMM is not enabled on NPU: AITER MXFP6 is ROCm-only and there is "
+            "no validated NPU hookup for the packed layout. "
+            "Use --gemm_quantization none (unquantized loader) on NPU."
+        )
     a6w6 = require_aiter(_A6W6)
     activation_packed, activation_scale = a6w6.quant_mxfp6_gemm(input_2d)
     return a6w6.gemm_a6w6(
@@ -58,6 +68,13 @@ def _mxfp6_gemm_prequantized(
     out_features: int,
     in_features: int,
 ) -> torch.Tensor:
+    if activation_packed.device.type == "npu":
+        # Same conservative NPU refusal as the non-prequantized MXFP6 GEMM (the
+        # loader probe reports MXFP6 off on NPU, so this is defensive only).
+        raise NotImplementedError(
+            "MXFP6 GEMM is not enabled on NPU: AITER MXFP6 is ROCm-only and there is "
+            "no validated NPU hookup for the packed layout."
+        )
     return require_aiter(_A6W6).gemm_a6w6(
         activation_packed,
         weight_packed,

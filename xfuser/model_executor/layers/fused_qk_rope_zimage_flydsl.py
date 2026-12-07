@@ -577,7 +577,12 @@ def flydsl_fused_qk_norm_rope(
     if not (_norm_is_plain_rmsnorm(norm_q) and _norm_is_plain_rmsnorm(norm_k)):
         return _ref()
 
-    if not query.is_cuda or query.dim() != 4:
+    # NPU guard: the FlyDSL fused kernel is CUDA/ROCm-only.  Under
+    # transfer_to_npu ``Tensor.is_cuda`` is aliased to True on NPU, so the
+    # device *type* check is the authoritative one -- a bare is_cuda check
+    # would let the fused kernel through on Ascend whenever flydsl is
+    # installed.  CUDA/ROCm semantics unchanged (device.type == "cuda").
+    if query.device.type != "cuda" or query.dim() != 4:
         return _ref()
     if query.shape != key.shape or query.dtype != key.dtype:
         return _ref()

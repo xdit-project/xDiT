@@ -12,7 +12,7 @@ device, so it converts after.
 
 from xfuser.core.distributed import get_world_group
 from xfuser.core.utils.runner_utils import log, rgetattr
-from xfuser.envs import _is_cuda
+from xfuser.envs import _is_cuda, _is_npu, get_device
 from .format_backends import (
     module_path_is_covered,
     module_paths_overlap,
@@ -65,12 +65,20 @@ def place_pipeline_components(loader) -> None:
     if adapter is not None and adapter.converts_before_device_move:
         _convert_fp8_on_host(loader, adapter, local_rank, offload_requested)
 
+    # NPU INT8 (AITER host-rewrite, module docstring above): quantize on the host and stream the
+    # int8 weights to the device BEFORE the bf16 transformer is moved. Otherwise the bf16 module
+    # (~62G) has to be device-resident first and cannot fit on one 910B3 card (OOM at the
+    # offload-resident move below). Mirrors FP8's converts_before_device_move; ROCm/CUDA keeps the
+    # after-move walk below (AITER 4-wave shuffle needs the weights on the device).
+    if model.config.use_int8_gemms and _is_npu():
+        _convert_int8_on_device(loader, local_rank)
+
     if not offload_requested:
-        model.pipe = model.pipe.to(f"cuda:{local_rank}")
+        model.pipe = model.pipe.to(get_device(local_rank))
     else:
         # Before FP4/FP6 setup, which quantizes a resident component where it lies.
         for name in model._offload_resident_components():
-            getattr(model.pipe, name).to(f"cuda:{local_rank}")
+            getattr(model.pipe, name).to(get_device(local_rank))
 
     if model.config.use_fp4_gemms:
         if _is_cuda():
@@ -87,7 +95,7 @@ def place_pipeline_components(loader) -> None:
     if adapter is not None and not adapter.converts_before_device_move and not model.config.use_fp4_gemms:
         _convert_fp8_on_device(loader, adapter, local_rank)
 
-    if model.config.use_int8_gemms:
+    if model.config.use_int8_gemms and not _is_npu():
         _convert_int8_on_device(loader, local_rank)
 
 
@@ -112,7 +120,7 @@ def setup_mixed_mxfp_gemms(loader, local_rank) -> None:
         kwargs = {"filter_fn": filter_fn} if filter_fn is not None else {}
         adapter.convert_module(
             rgetattr(model.pipe, module_name),
-            device=f"cuda:{local_rank}",
+            device=get_device(local_rank),
             **kwargs,
         )
 
@@ -168,7 +176,7 @@ def _setup_format_gemms(loader, local_rank, *, stream_quant) -> None:
             fp8_layers=(None if pure_fp6 else model.settings.fp8_precision_overrides),
             fp8_suffix_layers=(None if pure_fp6 else model.settings.fp8_precision_override_suffixes),
             hybrid=(False if pure_fp6 else model.config.use_hybrid_gemm_schedule),
-            device=f"cuda:{local_rank}",
+            device=get_device(local_rank),
             **convert_kwargs,
         )
     if not pure_fp6:
@@ -214,7 +222,7 @@ def setup_fp8_only_gemm_modules(loader, local_rank) -> None:
             convert_kwargs["filter_fn"] = filter_fn
         adapter.convert_module(
             rgetattr(model.pipe, module_name),
-            device=f"cuda:{local_rank}",
+            device=get_device(local_rank),
             **convert_kwargs,
         )
 
@@ -234,7 +242,7 @@ def _convert_fp8_on_host(loader, adapter, local_rank, offload_requested) -> None
             convert_kwargs["filter_fn"] = filter_fn
         replaced = adapter.convert_module(
             rgetattr(model.pipe, module_name),
-            device=f"cuda:{local_rank}",
+            device=get_device(local_rank),
             offload_to_cpu=offload_requested,
             **convert_kwargs,
         )
@@ -270,7 +278,7 @@ def _convert_fp8_on_device(loader, adapter, local_rank) -> None:
             convert_kwargs["filter_fn"] = filter_fn
         adapter.convert_module(
             rgetattr(model.pipe, module_name),
-            device=f"cuda:{local_rank}",
+            device=get_device(local_rank),
             **convert_kwargs,
         )
 
@@ -278,11 +286,18 @@ def _convert_fp8_on_device(loader, adapter, local_rank) -> None:
 def _convert_int8_on_device(loader, local_rank) -> None:
     model = loader.model
     adapter = loader.backends.format
+
+    # NPU host-quantizes the INT8 weight (see load_and_quantize_weights) and then moves
+    # it to the NPU device; the device must name the NPU, not cuda, or the move
+    # targets a non-existent device. CUDA/ROCm keep their cuda device string.
+    device = get_device(local_rank)
+    exclude_substrings = tuple(getattr(model.settings, "int8_gemm_exclude_substrings", None) or ())
     for module_name in model.settings.int8_gemm_module_list:
         component_name = module_name.partition(".")[0]
-        convert, filter_fn = conversion_filter(
+        convert, base_filter = conversion_filter(
             module_name,
             loader.quantization_ledger.streaming_targets,
+            include_suffixes=getattr(model.settings, "int8_gemm_include_suffixes", None),
         )
         if not convert:
             continue
@@ -294,11 +309,23 @@ def _convert_int8_on_device(loader, local_rank) -> None:
                 stream_quant=False,
             ).descriptor
             log(descriptor.log_message())
+        filter_fn = None
+        if base_filter is not None or exclude_substrings:
+
+            def filter_fn(_module, _fqn, _module_name=module_name, _base_filter=base_filter):
+                if _base_filter is not None and not _base_filter(_module, _fqn):
+                    return False
+                if exclude_substrings:
+                    full_path = _module_name if not _fqn else f"{_module_name}.{_fqn}"
+                    if any(sub in full_path for sub in exclude_substrings):
+                        return False
+                return True
+
         convert_kwargs = {}
         if filter_fn is not None:
             convert_kwargs["filter_fn"] = filter_fn
         adapter.convert_module(
             rgetattr(model.pipe, module_name),
-            device=f"cuda:{local_rank}",
+            device=device,
             **convert_kwargs,
         )

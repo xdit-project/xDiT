@@ -15,6 +15,7 @@ from xfuser.core.distributed.parallel_state import (
     get_vae_parallel_group,
     get_vae_parallel_world_size,
 )
+from xfuser.envs import _npu_is_effective
 from xfuser.core.utils.runner_utils import (
     convert_model_convs_to_channels_last,
     log,
@@ -310,6 +311,15 @@ class VAEManager:
 
     def _convert_one_vae_to_channels_last(self, vae) -> None:
         if getattr(vae, "_xfuser_decode_channels_last", False):
+            return
+        if _npu_is_effective():
+            # torch_npu does not support the channels_last / channels_last_3d
+            # memory format (only contiguous_format / preserve_format are accepted;
+            # a conversion raises RuntimeError on NPU). Keep VAE weights and decode
+            # inputs contiguous on NPU as the equivalent fallback. GPU/ROCm paths
+            # are unchanged. Keyed on the effective device so a dual CUDA+NPU host
+            # running CUDA keeps channels_last.
+            log("channels_last VAE memory format is not supported on NPU; keeping contiguous", debug=True)
             return
         convert_model_convs_to_channels_last(vae)
 

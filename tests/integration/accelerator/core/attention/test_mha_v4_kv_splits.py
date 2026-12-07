@@ -168,7 +168,12 @@ def test_split_calls_attend_as_the_unsplit_call(backend, splits, kv_splits):
     kv_splits(1)
     unsplit, _ = spec.run(query, key, value, AttnCall())
     kv_splits(splits)
-    split, _ = spec.run(query, key, value, AttnCall())
+    try:
+        split, _ = spec.run(query, key, value, AttnCall())
+    except NotImplementedError as error:
+        # A split merges by the LSE, which AITER refuses where it has not validated it,
+        # for example on gfx942. "auto" then runs unsplit, but an explicit count raises.
+        pytest.skip(f"{backend} at kv_splits={splits}: {error}")
 
     unsplit_error = _error(unsplit, reference)
     assert _error(split, reference) <= 1.25 * unsplit_error + 1e-3, (

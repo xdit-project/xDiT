@@ -79,8 +79,8 @@ collectives with a warning: Ring, FP8 communication, PipeFusion KV caching, head
 balancing, sparse kernels, attention masks, and certain padded joint-text layouts.
 FP8 communication is carried only where `--ulysses_sdma_overlap_qkv` projects Q/K/V
 one head group at a time and a kernel quantizes each group as it packs it (FLUX.3
-on `gfx950` with FlyDSL): once the scales are calibrated, the SDMA copies move FP8
-tensors.
+on `gfx950` or `gfx942` with FlyDSL): once the scales are calibrated, the SDMA copies
+move FP8 tensors.
 While SDMA is selected without `--ulysses_sdma_kernel_issue`, the runner disables
 transformer CUDA graphs because host-issued copies cannot replay; other components
 can retain their graphs.

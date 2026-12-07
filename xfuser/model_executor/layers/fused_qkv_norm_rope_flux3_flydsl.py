@@ -32,7 +32,7 @@ rotates in bf16, so about 7% of its Q/K elements differ from the kernel's.
 
 Envelope
 --------
-gfx950 (not yet run on gfx942), bf16 activations, batch 1, ``torch.nn.RMSNorm`` over ``D`` with
+gfx950 and gfx942, bf16 activations, batch 1, ``torch.nn.RMSNorm`` over ``D`` with
 fp32 or bf16 weights, fp32 cos/sin tables of shape ``[S, D]``, whole heads per peer, 32-bit
 offsets. The checks stay traceable: a graph break between a group's projection and its send would
 reorder the kernel-issued sends. Operands the 16-byte loads cannot read in place (unaligned, or
@@ -67,10 +67,10 @@ has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 MAX_VEC_F32 = 4
 MAX_VEC_BF16 = 8
 TARGET_BLOCK_THREADS = 256
-# FP8 mode: the format gfx950's packed conversion writes, its largest value, and the one head
-# dimension whose rotation is a single Hadamard block (hadamard.rotate_qk).
-FP8_DTYPE = torch.float8_e4m3fn
-FP8_MAX = 448.0
+# The architectures the kernel runs on, each with the FP8 format its packed conversion writes
+# and that format's largest value; and the one head dimension whose rotation is a single
+# Hadamard block (hadamard.rotate_qk).
+FP8_FORMATS = {"gfx950": (torch.float8_e4m3fn, 448.0), "gfx942": (torch.float8_e4m3fnuz, 240.0)}
 FP8_HEAD_DIM = 128
 
 
@@ -104,9 +104,10 @@ if _FLYDSL_IMPORTED:
         PAIRS_PER_BLOCK: int,
         W_F32: bool,
         eps: float,
-        FP8: bool = False,
+        FP8_MAX: Optional[float] = None,
     ):
-        """Build + cache the @flyc.jit launcher for one config."""
+        """Build + cache the @flyc.jit launcher for one config; with `FP8_MAX` in FP8 mode."""
+        FP8 = FP8_MAX is not None
         LOG2_LPH = int(math.log2(LANES_PER_HEAD))
         # The Hadamard butterfly's stages inside a lane: (low, high) channel pairs per stage.
         LANE_STAGES = [
@@ -128,7 +129,7 @@ if _FLYDSL_IMPORTED:
         W_CHUNKS = F32_CHUNKS if W_F32 else [(0, VEC)]
         w_tag = "f32" if W_F32 else "bf16"
         if FP8:
-            w_tag += "_fp8"
+            w_tag += f"_fp8max{int(FP8_MAX)}"
 
         @flyc.kernel(name=f"flux3_qkv_norm_rope_pack_G{G}_h{H_PEER}_D{D}_v{VEC}_p{PAIRS_PER_BLOCK}_w{w_tag}_flydsl")
         def kernel(
@@ -302,9 +303,10 @@ if _FLYDSL_IMPORTED:
             PAIRS_PER_BLOCK=ppb,
             W_F32=wq.dtype == torch.float32,
             eps=eps,
-            FP8=scales is not None,
+            FP8_MAX=None if scales is None else FP8_FORMATS[_arch(qkv)][1],
         )
-        out = qkv.new_empty(world * 3 * s * (g // world) * head_dim, dtype=qkv.dtype if scales is None else FP8_DTYPE)
+        out_dtype = qkv.dtype if scales is None else FP8_FORMATS[_arch(qkv)][0]
+        out = qkv.new_empty(world * 3 * s * (g // world) * head_dim, dtype=out_dtype)
         run_compiled(
             launcher,
             qkv,
@@ -358,7 +360,7 @@ if _FLYDSL_IMPORTED:
 
     @_flux3_flydsl_qkv_norm_rope_quant_pack.register_fake
     def _(qkv, wq, wk, cos, sin, q_scale, k_scale, v_scale, world, head_dim, eps):
-        return qkv.new_empty(qkv.shape[0] * qkv.shape[1], dtype=FP8_DTYPE)
+        return qkv.new_empty(qkv.shape[0] * qkv.shape[1], dtype=FP8_FORMATS[_arch(qkv)][0])
 
 
 def _rmsnorm_weight(norm: torch.nn.Module, head_dim: int) -> Optional[torch.Tensor]:
@@ -370,13 +372,13 @@ def _rmsnorm_weight(norm: torch.nn.Module, head_dim: int) -> Optional[torch.Tens
     return w.contiguous()
 
 
-def _is_gfx950(t: torch.Tensor) -> bool:
-    return (torch.cuda.get_device_properties(t.device).gcnArchName or "").split(":")[0] == "gfx950"
+def _arch(t: torch.Tensor) -> str:
+    return (torch.cuda.get_device_properties(t.device).gcnArchName or "").split(":")[0]
 
 
 def serves_fp8(t: torch.Tensor) -> bool:
     """Whether `qkv_norm_rope_pack` can serve FP8 communication on the device of `t`."""
-    return t.is_cuda and has_flydsl() and _is_gfx950(t)
+    return t.is_cuda and has_flydsl() and _arch(t) in FP8_FORMATS
 
 
 def qkv_norm_rope_pack(
@@ -399,7 +401,7 @@ def qkv_norm_rope_pack(
     if not has_flydsl() or torch.is_grad_enabled() or rotary_emb is None:
         return None
     if scales is not None:
-        if head_dim != FP8_HEAD_DIM or fp8_dtype != FP8_DTYPE or len(scales) != 3:
+        if head_dim != FP8_HEAD_DIM or len(scales) != 3:
             return None
         for t in scales:
             if t.dtype != torch.float32 or t.numel() != 1:
@@ -409,7 +411,8 @@ def qkv_norm_rope_pack(
     _, s, width = qkv.shape
     if s == 0 or width % (3 * head_dim) or (width // (3 * head_dim)) % world or qkv.stride(-1) != 1:
         return None
-    if not _is_gfx950(qkv):
+    fp8_format = FP8_FORMATS.get(_arch(qkv))
+    if fp8_format is None or (scales is not None and fp8_dtype != fp8_format[0]):
         return None
     wave_size = get_device_wave_size(qkv)
     tiling = None if wave_size is None else _pick_tiling(head_dim, wave_size)

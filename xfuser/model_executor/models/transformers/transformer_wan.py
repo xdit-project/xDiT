@@ -159,6 +159,9 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         else:
             query, key, value = self._qk_norm_rope_reference(attn, query, key, value, rotary_emb)
 
+        if not self.is_cross_attention and use_fused_a2a_output():
+            return self._attend_through_output_hop(attn, query, key, value)
+
         hidden_states_img = self._call_i2v_attention(
             attn,
             query,
@@ -284,6 +287,22 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             attention_a2a_pending=pending,
         ).transpose(1, 2)
         return self._finish_attention(attn, output, activation_dtype)
+
+    def _attend_through_output_hop(self, attn: "WanAttention", query, key, value) -> torch.Tensor:
+        """Self-attention whose output alone takes the Attention A2A hop, for a backend without an
+        input recipe such as Sol-Attn: Q/K/V take USP's regular all-to-all."""
+        if self.attention_function is not USP:
+            raise RuntimeError("the Attention A2A output hop requires USP")
+        hidden_states = usp_attention_a2a_projected(
+            query.transpose(1, 2),
+            key.transpose(1, 2),
+            value.transpose(1, 2),
+            projection=attn.to_out[0],
+            attn_layer=attn,
+            attention_kwargs=self.attention_kwargs,
+            head_balance_layer=attn,
+        )
+        return attn.to_out[1](hidden_states)
 
     @staticmethod
     def _split_i2v_context(attn, encoder_hidden_states):

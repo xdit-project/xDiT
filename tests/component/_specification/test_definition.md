@@ -14,7 +14,9 @@ errors during collection.
    two test modules with the same basename stops with an error
    ([pathlib.py:597-610](../../../../../venv/lib/python3.12/site-packages/_pytest/pathlib.py#L597-L610)), and test
    modules such as [test_wan.py](../../unit/model_executor/runner_models/test_wan.py) already exist.
-3. The harness package goes into `xDiT/tests/component/harness/`.
+3. The harness package goes into `xDiT/tests/component/harness/`. `harness/__init__.py` exports its public names
+   lazily (a PEP 562 module `__getattr__`), and imports no harness module, no torch, no xfuser and no pytest at module
+   level ([instance_a.md](instance_a.md), section 2.3.3).
 4. **Configuration class.** Each configuration is one class of the test module with one call of the decorator
    `harness.configuration()`: the configuration call (TD10, section 2). The decorated object must be a class. The class
    must follow these rules:
@@ -127,8 +129,9 @@ errors during collection.
       option `--continue-on-collection-errors` changes this.
       1. The benefit: the user sees the error at once, before any GPU run.
       2. The cost: one wrong configuration stops all configurations of the session until the user corrects it.
-   6. The ranks find the other errors, for example a path error that needs a model (CP140) and an error of the xDiT
-      parser (section 3.1.7).
+   6. The launcher finds the errors of the flags: it parses all flags before the ranks start, and an error ends it
+      with a nonzero exit code (TD140, section 3.1.7). The ranks find the other errors, for example a path error that
+      needs a model (CP140).
 
 ## 2. The configuration call
 
@@ -264,10 +267,10 @@ The configuration call has no `name` parameter. The configuration name is the `n
    3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also each
       value in a list or in a `dict`, is `None`, a `bool`, an `int`, a `float`, a `str`, a `list` or a `dict` with
       `str` keys. Another type is a `TypeError`. Reason: the settings go from the configuration fixture to the
-      instance as JSON (HL160), and JSON keeps only these types. All entries of the CI benchmark files follow this
-      rule. A `str` value, also in a list or in a `dict`, is not `NaN`, `Infinity` or `-Infinity`. Reason: HL160 reads
-      these strings back as floats, so the launcher would build the flag from a float and give `nan` or `inf` in place
-      of the string of the entry. `dict` keys need no such rule, because the pre-pass of HL160 converts only values.
+      launcher, and the flags go from the launcher to the ranks, as JSON (HL160), and JSON keeps only these types. All
+      entries of the CI benchmark files follow this rule. A `str` value, also in a list or in a `dict`, is not `NaN`,
+      `Infinity` or `-Infinity`. Reason: HL160 reads these strings back as floats, so the launcher would build the flag
+      from a float and give `nan`, `inf` or `-inf` in place of the string of the entry. `dict` keys need no such rule, because the pre-pass of HL160 converts only values.
    4. `runner` is absent or `"xdit"`. Reason: the harness runs only the xDiT runner (HL20).
    5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). `None` means that the field is not
       set.
@@ -289,7 +292,7 @@ The configuration call has no `name` parameter. The configuration name is the `n
 6. **Flags** (TD50). The launcher builds the command-line flags from the xDiT settings of the instance (section 3.2)
    with the rules of CI ([run.py:581-606](../../../../.ci/run.py#L581-L606)). **Shared with CI**
    ([future_work/ci_refactoring.md](future_work/ci_refactoring.md), section 2.4).
-   1. `--model <model>` comes first, after the option `--nproc_per_node` of item 5.5.
+   1. `--model <model>` is the first flag. Only the option `--nproc_per_node` of item 5.5 comes before it.
    2. Then each key of `args`, in the order of `args`, gives the flag `--<key>` as follows:
       1. a `bool`: `True` gives the flag alone, and `False` gives nothing. Thus the value `False` in
          `overrides["args"]` removes a boolean flag of the entry;
@@ -313,7 +316,8 @@ The configuration call has no `name` parameter. The configuration name is the `n
    runner: `xFuserArgs.add_runner_args(FlexibleArgumentParser(description="xFuser Arguments")).parse_args(flags)`, as
    `xfuser.runner.main()` does
    ([runner.py:198-199](../../../xfuser/runner.py#L198-L199)). The launcher parses all flags first, as `xdit` does
-   (HL120), so a flag error usually ends the launcher before a rank starts (TD140). An error of the parser of the rank
+   (HL120). Its parser has all options of the parser of the rank ([cli.py:93-111](../../../xfuser/cli.py#L93-L111)),
+   so a flag error ends the launcher before a rank starts (TD140). If the parser of the rank still finds an error, it
    ends the rank, so the instance ends as a crash (IA80). [instance_a.md](instance_a.md) describes the rank.
 
 ### 3.2 The xDiT settings of an instance
@@ -345,7 +349,9 @@ Then:
    3. in B: the other settings of layer 3 that [instance_b.md](instance_b.md) lists.
 
    If a value differs, the rank writes the instance-level record `status=UNSUPPORTED reason=<the setting>` and exits
-   (RL40). [instance_a.md](instance_a.md) describes this check.
+   (RL40). The rank compares the parse of its flags with a parse of the flags of only the settings of layers 2 and 3,
+   which the configuration fixture gives in the rank input. [instance_a.md](instance_a.md), sections 2.2 and 3.4,
+   describes this check.
 5. **Effect of the forced settings.** The run loop of the xDiT runner runs the pipeline code of the runner once for
    each warmup call
    ([base_model.py:1449-1453](../../../xfuser/model_executor/models/runner_models/base_model.py#L1449-L1453)) and once
@@ -420,7 +426,8 @@ the same.
    of B (section 6).
 
 Checks during collection: the types of the fields, the value of `dtype`, and that each backend name is a non-empty
-`str` (or `None` for `cross_attention_backend`). The harness does not check the backend names against xDiT. xDiT reads
+`str` other than `NaN`, `Infinity` and `-Infinity` (or `None` for `cross_attention_backend`). The backend names go
+into the flags of B, so the reason of section 3.1.4.3 applies to them too. The harness does not check the backend names against xDiT. xDiT reads
 a name as the member name of `AttentionBackendType`, without regard to case
 ([base_model.py:118-124](../../../xfuser/model_executor/models/runner_models/base_model.py#L118-L124)), and
 `AttentionBackendType` is in a module that imports torch ([spec.py:14](../../../xfuser/core/attention/spec.py#L14-L14)).

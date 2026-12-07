@@ -582,8 +582,8 @@ Counting is off during the replays, so the interceptions only call the original 
    holds a component, or to `__class__`. The later calls of the element are then missing, and no record names the
    cause. The case gets NOT_REACHED or misses some calls. If this happens on some ranks only, the calls that only the
    other ranks dump get CASE_CALLS_MISMATCH (RL80). If it happens in B only, the missing calls that A dumped get
-   CALL_A_NOT_FOUND in B, unless the case has a case-level status (RL80). If it happens in A only, the calls of B that
-   A did not dump get CALL_A_NOT_DUMPED in B when their fidelity check ends (RL100).
+   CALL_A_NOT_FOUND in B, unless the case has a case-level status (RL80). If it happens in A only, the calls of the final
+   replay list of B that some rank of A did not dump get CALL_A_NOT_DUMPED in B when their fidelity check ends (RL100).
 7. [future_work/index.md](future_work/index.md), section 2.15, describes the limitation of items 2-4 and a solution.
    Section 2.23 describes a detection of the lost interceptions of item 6.
 

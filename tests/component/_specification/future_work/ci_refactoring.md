@@ -13,8 +13,8 @@ that lets CI and the harness share this code. The refactoring comes after versio
    "**Shared with CI**" and a link to its item in section 2.
 3. **Marks in the code.** The docstring or a comment of each duplicate says that the code is shared with CI and is a
    subject of the CI refactoring. It names the counterpart in `run.py` and the item of section 2.
-4. **One module.** The harness keeps the duplicates of section 2, items 1-4, in one module: `harness/ci_shared.py`.
-   The refactoring then replaces one module. Item 5 is one expression in the launcher, and a comment marks it there.
+4. **One module.** The harness keeps the duplicates of section 2, items 1-5, in one module: `harness/ci_shared.py`.
+   The refactoring then replaces one module.
 5. **Same results.** For each input that the harness accepts, a duplicate gives the same result as its counterpart in
    `run.py`, also where the behavior of CI is unusual, for example the flag `--<key> None` for a `None` value in an
    entry ([test_definition.md](../test_definition.md), section 3.1, item 6). Thus the refactoring does not change the
@@ -52,13 +52,19 @@ that lets CI and the harness share this code. The refactoring comes after versio
    3. The refactoring makes a pure function that takes the model and `args`, returns the flags, and changes none of its
       arguments. `command()` and the harness then call this function.
 5. **Number of processes.** For the `xdit` runner, CI gives `num_gpus` to `xdit` as `--nproc_per_node`, before the
-   flags of item 4 ([run.py:543-545](../../../../../.ci/run.py#L543-L545)). The launcher of the harness puts this
-   option at the same place, with the duplicate of item 4, so an `args` key `nproc_per_node` overrides `num_gpus`, as in
-   `xdit`. Then it gets N and the other torchrun options from these arguments as `xdit` does
-   ([cli.py:181-197](../../../../xfuser/cli.py#L181-L197); HL120, [processes.md](../processes.md)). The functions of
-   these steps are already in xDiT. The refactoring makes the function of item 4 also give this option, so that CI and
-   the harness build the same arguments of `xdit`. A change of the meaning of `num_gpus` in CI must also change the
-   harness.
+   flags of item 4 ([run.py:543-545](../../../../../.ci/run.py#L543-L545)). In `harness/ci_shared.py`, the function
+   that gives the arguments of `xdit` puts this option before the flags of item 4, as CI does, so an `args` key
+   `nproc_per_node` overrides `num_gpus`, as in `xdit`. Then the launcher gets N and the other torchrun options from
+   these arguments as `xdit` does ([cli.py:181-197](../../../../xfuser/cli.py#L181-L197); HL120,
+   [processes.md](../processes.md)).
+   1. The refactoring makes a second pure function that takes `num_gpus`, the model and `args`, and returns the
+      arguments of `xdit`: this option, then the flags of the function of item 4.3. `command()` and the harness then
+      call it, so that CI and the harness build the same arguments of `xdit`. A change of the meaning of `num_gpus` in
+      CI must also change the harness.
+   2. The launcher also copies the order of the steps of `main()` of `xfuser/cli.py`: the parse, the extraction of the
+      torchrun options, the check of shortened options and the computation of N. The steps call functions of
+      `cli.py`, but their order and their error exits (`parser.error()`, `sys.exit()`) are inline code of `main()`.
+      This copy is a copy of code of xDiT, not of CI, so this document does not cover it.
 
 ## 3. Code that is not shared
 

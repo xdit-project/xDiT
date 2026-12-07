@@ -115,6 +115,8 @@ documents in section 6 give the details.
 8. **Extension point.** A named step of the rank program where B adds or changes work
    ([instance_a.md](instance_a.md), section 2.4). In A, an extension point does nothing.
 9. **Rank input.** The data that the launcher gives to each rank ([instance_a.md](instance_a.md), section 2.2).
+10. **Runner flags.** The command-line flags of an instance without the torchrun options (TD50, HL120). The launcher
+    gives them to each rank in the rank input, and the rank parses them with the parser of the xDiT runner.
 
 ### 3.3 Components and calls
 
@@ -207,7 +209,10 @@ documents in section 6 give the details.
 
    Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
 4. **Launcher** of one instance:
-   1. It sets the environment (TD130), gets N (HL120) and starts torchrun with N ranks.
+   1. It checks that `PYTHONOPTIMIZE` has no non-empty value ([instance_a.md](instance_a.md), section 3.3.3.1) and sets the
+      environment (TD130). It builds the arguments of `xdit` from the xDiT settings of the instance, takes the torchrun
+      options and N out of them as `xdit` does (TD50, HL120), and starts torchrun with N ranks. An error in these
+      steps ends the launcher with a nonzero exit code and a reason on stderr (TD140).
    2. It reads the rank logs and enforces the deadlines (TD100, TD110, RL70).
    3. After the instance ends, it checks the world sizes and creates the missing rank logs (RL10). If the instance
       was UNSUPPORTED, CRASHED or HANGED, it appends the statuses of TD120. Then it checks that each case is in each
@@ -215,8 +220,8 @@ documents in section 6 give the details.
    4. It exits with 0 when it worked (TD140).
 5. **Rank** of an instance:
    1. It writes `started=true` (RL30).
-   2. phase=initialization: it parses its xDiT settings as the xDiT runner does (TD50) and builds the xDiT runner,
-      which builds the model object without its weights (HL20). If it cannot run the configuration, it writes the
+   2. phase=initialization: it parses the runner flags with the parser of the xDiT runner (TD50) and builds the xDiT
+      runner, which builds the model object without its weights (HL20, [instance_a.md](instance_a.md), section 3.3). If it cannot run the configuration, it writes the
       instance-level status UNSUPPORTED and exits (RL40, TD200, IB80).
    3. phase=loading: it loads the model as the xDiT runner does (HL20). B loads the model with the changes of IB10
       and casts it to the reference dtype (IB20).
@@ -229,9 +234,11 @@ documents in section 6 give the details.
    6. phase=replay: it runs the fidelity check of each call of the final replay list (IA40, RL100). B gives
       CALL_A_NOT_DUMPED to each call that is not in the list of A's calls when its fidelity check ends (RL100). Then B
       replays the inputs of A for each call of the list of A's calls, cast to the reference dtype (IB50, RL90).
-   7. phase=cleanup: it releases its resources as the xDiT runner does at its end (RL125).
+   7. phase=cleanup: after a barrier of all ranks at the end of phase=replay, it writes `phase=cleanup` and calls
+      `cleanup()` of the xDiT runner, as the xDiT runner does at its end (RL125).
    8. It writes `finished=true` (RL130).
-6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80). It
+6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80), and
+   a warning for each instance with the instance-level CRASHED or HANGED (PM85). It
    skips a case that passed in an earlier run (PM30) if it works in a rerun mode, and it gives the outcome error to a case without data (PM20).
    Otherwise the test function runs.
 7. **Test function**: it checks the records and the statuses of the case on all ranks of A and B, the output names
@@ -266,8 +273,8 @@ PM10 gives the order of the rules that select the outcome of a case.
    collection.
 3. [component_paths.md](component_paths.md): path syntax, elements, calls, interception, counters, call identifiers,
    path errors.
-4. [instance_a.md](instance_a.md): the rank program of A and B: rank input, extension points, phases, model build,
-   capture, replay lists, fidelity checks, exceptions, cleanup.
+4. [instance_a.md](instance_a.md): the rank program of A and B: rank input, extension points, CPU mode, phases, model
+   build, capture, replay lists, fidelity checks, exceptions, cleanup.
 5. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
    load dtype and casts, the dtype audit, the replays of the inputs of A, the deletion of the dumps of B.
 6. [checks.md](checks.md): the checks of the test function and the metric definitions.

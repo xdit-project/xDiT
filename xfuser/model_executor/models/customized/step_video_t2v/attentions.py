@@ -2,10 +2,16 @@ import torch
 import torch.nn as nn
 from einops import rearrange
 
-try:
-    from xfuser.core.long_ctx_attention import xFuserLongContextAttention
-except ImportError:
-    xFuserLongContextAttention = None
+
+def _long_context_attention():
+    """Return xFuserLongContextAttention, which needs yunchang."""
+    try:
+        from xfuser.core.long_ctx_attention import xFuserLongContextAttention
+    except ImportError as error:
+        raise ImportError(
+            "StepVideo attention needs yunchang. Install it with: pip install 'xfuser[yunchang]'"
+        ) from error
+    return xFuserLongContextAttention
 
 
 class Attention(nn.Module):
@@ -16,6 +22,8 @@ class Attention(nn.Module):
         if attn_type == 'torch':
             return self.torch_attn_func
         elif attn_type == 'parallel':
+            # Fail when the block is built, not at the first forward.
+            _long_context_attention()
             return self.parallel_attn_func
         else:
             raise Exception('Not supported attention type...')
@@ -53,9 +61,7 @@ class Attention(nn.Module):
             causal=False,
             **kwargs
     ):
-        assert xFuserLongContextAttention is not None;
-        'to use sequence parallel attention, xFuserLongContextAttention should be imported...'
-        hybrid_seq_parallel_attn = xFuserLongContextAttention()
+        hybrid_seq_parallel_attn = _long_context_attention()()
         x = hybrid_seq_parallel_attn(
             None, q, k, v, causal=causal
         )

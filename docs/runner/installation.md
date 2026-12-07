@@ -24,7 +24,7 @@ pip install -e ".[cache-dit,torchao]"
 ```
 
 Combine extras in either install command. Base dependencies
-include DistVAE, Yunchang, Diffusers, Transformers, Accelerate, and PEFT.
+include DistVAE, Diffusers, Transformers, Accelerate, and PEFT.
 A published `xfuser` release can differ from this checkout. Inspect your
 installed parser with `python -m xfuser.runner --help`.
 
@@ -33,6 +33,7 @@ installed parser with `python -m xfuser.runner --help`.
 | `cache-dit` | DBCache, stage-aware PipeFusion caching, and model adapters using Cache-DiT. Requires Python 3.11 or newer and `cache-dit>=1.5.7,<1.6.0`. |
 | `torchao` | Supported torchao GEMM and text-encoder quantization paths. AITER has separate installation requirements. |
 | `flash-attn` | FlashAttention 2 (`>=2.7.0`). Other FlashAttention generations need their corresponding package; Ring requirements depend on the selected backend. |
+| `yunchang` | Yunchang (`>=0.6.0`) for `xFuserLongContextAttention`: StepVideo, Sana linear attention with sequence parallelism, and Ascend Ring attention. Other sequence parallelism does not need it. |
 | `optimum-quanto` | FP8 T5 conversion in legacy pipeline examples; separate from the runner's GEMM/text-encoder controls. |
 | `opencv-python` | ConsisID examples; installs `opencv-python-headless`. |
 

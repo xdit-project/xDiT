@@ -8,12 +8,10 @@ from xfuser.compat import declared_floor, version_at_least
 from xfuser.config.attention_a2a import AttentionA2AConfig
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
 from xfuser.config.ulysses_a2a import UlyssesA2AConfig
-from xfuser.envs import CUDA_VERSION, PACKAGES_CHECKER, TORCH_VERSION
+from xfuser.envs import CUDA_VERSION
 from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
-
-env_info = PACKAGES_CHECKER.get_packages_info()
 
 
 def check_packages():
@@ -28,14 +26,6 @@ def check_env():
     # https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/cudagraph.html
     if CUDA_VERSION < version.parse("11.3"):
         raise RuntimeError("NCCL CUDA Graph support requires CUDA 11.3 or above")
-    if TORCH_VERSION < version.parse("2.2.0"):
-        # https://pytorch.org/blog/accelerating-pytorch-with-cuda-graphs/
-        raise RuntimeError(
-            "CUDAGraph with NCCL support requires PyTorch 2.2.0 or above. "
-            "If it is not released yet, please install nightly built PyTorch "
-            "with `pip3 install --pre torch torchvision torchaudio --index-url "
-            "https://download.pytorch.org/whl/nightly/cu121`"
-        )
 
 
 @dataclass
@@ -160,20 +150,6 @@ class SequenceParallelConfig:
         if self.sp_degree == 1 and self.shard_dit:
             self.shard_dit = False
             logger.info("Sequence parallelism not set, model sharding disabled")
-
-        # USP runs without yunchang, except the USP for PyTorch before 2.5,
-        # which uses the ring attention of yunchang. Check yunchang last,
-        # because the check imports it, and yunchang imports AITER.
-        if (
-            self.ring_degree > 1
-            and not version_at_least(torch.__version__, "2.5.0")
-            and not env_info["has_long_ctx_attn"]
-        ):
-            raise ImportError(
-                f"ring_degree is {self.ring_degree}, and ring attention with "
-                f"PyTorch {torch.__version__} needs yunchang. Install 'yunchang', "
-                "install PyTorch 2.5 or later, or set ring_degree to 1."
-            )
 
 
 @dataclass

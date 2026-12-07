@@ -1,4 +1,4 @@
-# This file implements USP with torch version >= '2.5.0'
+# This file implements USP.
 import functools
 from typing import Optional, Tuple
 

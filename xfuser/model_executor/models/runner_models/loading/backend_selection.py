@@ -14,6 +14,7 @@ answer. The cache lives on the instance, which is itself cached on the model, so
 the run and no longer.
 """
 
+import dataclasses
 import functools
 
 from .format_backends import module_path_is_covered, module_paths_overlap
@@ -72,13 +73,26 @@ class QuantizationBackends:
     def format_capabilities(self):
         """Probe format capabilities once, and only include MXFP6 when requested."""
 
-        from .format_backends import probe_format_backend_capabilities
+        from .format_backends import _NPU_INT8_NOT_VALIDATED, probe_format_backend_capabilities
+        from xfuser.envs import _is_npu
 
-        return probe_format_backend_capabilities(
+        capabilities = probe_format_backend_capabilities(
             require_mxfp6=self._uses_mxfp6_contract(),
             require_a6w4=self._uses_a6w4_contract(),
             require_aiter_int8=self._format_value() == "int8",
         )
+        if _is_npu() and capabilities.aiter_int8 and not getattr(self.model.settings, "int8_npu_validated", False):
+            # NPU int8 (npu_quant_matmul) is a hardware capability, but only models
+            # validated on NPU (settings.int8_npu_validated, currently the MiniMax-H3
+            # family) may use it. Without this filter, a model that declares AITER
+            # INT8 for ROCm (e.g. Wan2.2) would be silently routed through an
+            # untested NPU path. GPU/ROCm keep the raw probe result.
+            capabilities = dataclasses.replace(
+                capabilities,
+                aiter_int8=False,
+                aiter_int8_reason=_NPU_INT8_NOT_VALIDATED,
+            )
+        return capabilities
 
     @functools.cached_property
     def format(self):

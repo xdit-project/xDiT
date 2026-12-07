@@ -320,6 +320,13 @@ class ModelSettings:
     int8_gemm_module_list: List[str] = None
     fp8_gemm_module_list: List[str] = None
     fp8_text_encoder_module_list: List[str] = None
+    int8_gemm_include_suffixes: Optional[Tuple[str, ...]] = None
+    int8_gemm_exclude_substrings: Optional[Tuple[str, ...]] = None
+    # Whether this model's int8 path is validated on Ascend NPU. The NPU int8
+    # (npu_quant_matmul) backend probe reports aiter_int8=True only for models that
+    # set this, so declaring int8 for another platform (e.g. Wan on ROCm) does not
+    # silently expose an untested NPU path.
+    int8_npu_validated: bool = False
     fp8_gemm_include_suffixes: Optional[Tuple[str, ...]] = None
     fp4_gemm_module_list: List[str] = None
     fp8_precision_overrides: Tuple[str] = None

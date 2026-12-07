@@ -182,7 +182,8 @@ def _add_gemm_profile_args(parser) -> None:
         type=parse_gemm_quantization,
         default=None,
         help=(
-            "Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=<format> pair."
+            "Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=<format> pair. "
+            "On Ascend NPU, fp8 (host-quantized block-scale reference path) and int8 (npu_quant_matmul, MiniMax-H3 family) are enabled; fp4/fp6/a6w4 are rejected. Keep fully_shard_degree at 1 for int8."
         ),
     )
     parser.add_argument(
@@ -804,7 +805,30 @@ class xFuserArgs:
         else:
             self._warn_deprecated_gemm_options(legacy_patterns)
 
+        self._npu_quantization_value_domain(spec)
         self.gemm_quantization = spec
+
+    @staticmethod
+    def _npu_quantization_value_domain(spec) -> None:
+        """NPU value-domain narrowing for ``--gemm_quantization``.
+
+        a6w4 is refused on NPU (A6W4 requires the AITER mixed-MXFP ASM backend on
+        ROCm gfx950; there is no validated NPU counterpart). fp8 and int8 are
+        enabled on NPU: fp8 through the host-quantized block-scale reference path,
+        int8 through npu_quant_matmul for models validated on NPU
+        (settings.int8_npu_validated, currently the MiniMax-H3 family). The backend
+        probe layer decides actual backend availability; fp4/fp6/mxfp4/mxfp6 stay
+        unavailable on NPU and the loader falls back to unquantized weights.
+        CUDA/ROCm/CPU value domains unchanged.
+        """
+        from xfuser.envs import _npu_is_effective
+
+        if _npu_is_effective() and "a6w4" in spec.formats:
+            raise ValueError(
+                "--gemm_quantization a6w4 is not enabled on NPU: A6W4 requires "
+                "the AITER mixed-MXFP ASM backend on ROCm gfx950, which has no "
+                "validated NPU counterpart."
+            )
 
     @staticmethod
     def add_cli_args(parser: FlexibleArgumentParser):

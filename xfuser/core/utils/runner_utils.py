@@ -449,17 +449,25 @@ def quantize_linear_layers_to_aiter_int8(
     device: torch.device | str | None = None,
 ) -> int:
     """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear."""
-    from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
+    from xfuser.envs import _is_npu
 
     from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
 
+    if not _is_npu():
+        from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
+
     def select(module: torch.nn.Linear, name: str) -> bool:
-        return (
-            not _weight_is_torchao_quantized(module)
-            and (filter_fn is None or filter_fn(module, name))
-            # M is only known per call, where the GEMM checks it.
-            and supports_4wave_int8_shape(0, module.out_features, module.in_features)
-        )
+        if _weight_is_torchao_quantized(module):
+            return False
+        if filter_fn is not None and not filter_fn(module, name):
+            return False
+        if _is_npu():
+            # NPU: npu_quant_matmul supports general shapes, so the ROCm 4-wave shape
+            # gate (and its top-level aiter import) is skipped. Activations are
+            # quantized per call, so M is only known there, exactly like the GEMM path.
+            return True
+        # M is only known per call, where the GEMM checks it.
+        return supports_4wave_int8_shape(0, module.out_features, module.in_features)
 
     def make_layer(module: torch.nn.Linear) -> torch.nn.Module:
         layer = xFuserAiterInt8Linear(
@@ -520,6 +528,15 @@ def quantize_linear_layers_to_fp8_blockscale(
     after streaming quantize-on-load).
     """
     from xfuser.model_executor.layers.fp8_linear import xFuserFP8BlockScaleLinear
+    from xfuser.model_executor.layers.fp8_linear import clear_fp8_npu_dequant_cache
+
+    # Loading-time guard: drop any dequantized weights cached for the previous
+    # model so weight-address reuse cannot serve a stale layer. Only the NPU path
+    # populates this cache, so skip the no-op clear elsewhere.
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        clear_fp8_npu_dequant_cache()
 
     def select(module: torch.nn.Linear, name: str) -> bool:
         if filter_fn is not None:

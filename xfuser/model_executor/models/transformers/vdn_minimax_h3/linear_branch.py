@@ -170,12 +170,25 @@ def frame_statistics(
         kf32 = kf.float()
         scaled32 = (kf32 * beta.unsqueeze(-1).float()).contiguous()
         # TF32 keeps I + A well conditioned where bf16 does not; scoped here.
-        prev = torch.backends.cuda.matmul.allow_tf32
-        torch.backends.cuda.matmul.allow_tf32 = True
-        try:
-            A = torch.matmul(scaled32.transpose(-1, -2), kf32)
-        finally:
-            torch.backends.cuda.matmul.allow_tf32 = prev
+        # NPU has no TF32: transfer_to_npu leaves torch.backends.cuda.matmul.allow_tf32
+        # a CUDA-backend field (setting it does not enable HF32 on NPU), so drive the
+        # NPU equivalent torch.npu.matmul.allow_hf32 instead.
+        from xfuser.envs import _is_npu
+
+        if _is_npu():
+            prev = torch.npu.matmul.allow_hf32
+            torch.npu.matmul.allow_hf32 = True
+            try:
+                A = torch.matmul(scaled32.transpose(-1, -2), kf32)
+            finally:
+                torch.npu.matmul.allow_hf32 = prev
+        else:
+            prev = torch.backends.cuda.matmul.allow_tf32
+            torch.backends.cuda.matmul.allow_tf32 = True
+            try:
+                A = torch.matmul(scaled32.transpose(-1, -2), kf32)
+            finally:
+                torch.backends.cuda.matmul.allow_tf32 = prev
     else:
         A = torch.matmul((kf * beta.unsqueeze(-1).to(kf.dtype)).contiguous().transpose(-1, -2), kf).float()
     A = 0.5 * (A + A.transpose(-1, -2))

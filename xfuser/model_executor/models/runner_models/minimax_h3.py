@@ -24,7 +24,7 @@ from xfuser.core.distributed import (
 from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
-from xfuser.envs import PACKAGES_CHECKER, _npu_is_effective, get_device, get_device_name
+from xfuser.envs import PACKAGES_CHECKER, _is_npu, _npu_is_effective, get_device, get_device_name
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
@@ -786,6 +786,17 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         fp8_gemm_module_list=["transformer.transformer_blocks"],
         fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
         fp4_gemm_module_list=["transformer.transformer_blocks"],
+        int8_gemm_module_list=["transformer.transformer_blocks"],
+        int8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
+        # Family-level NPU int8 (npu_quant_matmul) declaration. The whole
+        # MiniMax-H3 transformer-block family (base + FastH3/Dense/V2/Turbo/VDN, via
+        # deepcopy inheritance) shares the same int8 layer coverage; VDN-H3 is the
+        # E2E-validated representative and the base-path registration is covered by
+        # the int8 model-policy unit test. Ref2VA overrides this off (separate
+        # transformer_ref pipeline, no int8_gemm_module_list). Models outside the
+        # family (e.g. Wan) keep the flag off so their ROCm AITER-INT8 intent is
+        # never routed to an untested NPU path.
+        int8_npu_validated=True,
         fp8_precision_overrides=_FP4_FP8_BLOCKS,
         fp8_precision_override_suffixes=(
             "attn.to_out.0",
@@ -816,6 +827,14 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         fully_shard_degree=True,
         use_fp8_gemms=True,
         use_fp4_gemms=True,
+        # NPU int8 w8a8 via npu_quant_matmul. Both flags are required — the
+        # load contract needs (INT8, AITER) for the NPU backend and the config
+        # validation gates on use_int8_gemms (base_model._validate_config). Gated on
+        # _is_npu(): this int8 path is validated on NPU only, so GPU/ROCm must not
+        # claim MiniMax-H3 int8 (the AITER 4-wave shape gate is ROCm-gfx950-only and
+        # the torchao INT8 path was never validated for this model).
+        use_int8_gemms=_is_npu(),
+        use_aiter_int8_gemms=_is_npu(),
         use_hybrid_attn_schedule=True,
         supports_sol_attention_backends=True,
         enable_slicing=False,
@@ -1477,6 +1496,16 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
         "attn.to_out_linear",  # linear-attention (Video-Delta) output projection
         "ff.net.2",  # FFN down projection
     )
+    # INT8 converts every transformer-block linear (including the huge adaln_proj.linear,
+    # QKV and FFN projections) EXCEPT the VDN linear_branch's custom gate subtrees, whose
+    # forward reads ``self.down.weight`` / ``self.up.weight`` directly (they must stay
+    # nn.Linear). Converting adaln_proj matters: it is the single largest weight (~24 GiB
+    # bf16) and leaving it bf16 makes the model exceed one 64G card.
+    settings.int8_gemm_include_suffixes = None
+    settings.int8_gemm_exclude_substrings = (
+        "attn.linear_attention",  # VDNFrameAlpha (alpha.down/up read .weight) + siblings
+        "attn.softmax_gate",  # VDNSoftmaxGate (small, custom)
+    )
 
     # FSDP / fp4 / hybrid-attn schedule off. Ulysses is supported via the VDN
     # processor's head-sharded all-to-all path (per-head FLOP split, correct on
@@ -1623,6 +1652,7 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
         fp8_gemm_module_list=["transformer_ref.transformer_blocks"],
         fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
         fp4_gemm_module_list=["transformer_ref.transformer_blocks"],
+        int8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
         fp8_precision_overrides=_FP4_FP8_BLOCKS,
         fp8_precision_override_suffixes=(
             "attn.to_out.0",
@@ -1636,6 +1666,17 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
             },
         },
         valid_tasks=["ref2va"],
+    )
+
+    # Ref2VA runs a separate transformer_ref pipeline whose int8 conversion is not
+    # implemented (no int8_gemm_module_list) and never validated on NPU, so its int8
+    # capability is off on every platform. Keeping the base capability would let
+    # --gemm_quantization int8 pass config validation and fail only later at load
+    # (the selection layer's int8_npu_validated filter), a two-level mismatch.
+    capabilities = dataclasses.replace(
+        xFuserMiniMaxH3Model.capabilities,
+        use_int8_gemms=False,
+        use_aiter_int8_gemms=False,
     )
 
     def _load_model(self):

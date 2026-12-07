@@ -8,7 +8,7 @@ These tables describe this source checkout; installed releases can differ.
 depends on the checkpoint, inputs, hardware, kernels, and flag combinations.
 Follow the linked guides for restrictions; a row does not promise every feature
 can be enabled together. CUDA, ROCm, and Ascend availability varies by backend.
-INT8 names the platform instead, because its backends differ: torchao on CUDA, AITER on ROCm gfx950.
+INT8 names the platform instead, because its backends differ: torchao on CUDA, AITER on ROCm gfx950, npu_quant_matmul on Ascend NPU.
 
 - [Parallelism](#parallelism)
 - [Memory and precision](#memory-and-precision)
@@ -94,9 +94,9 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — | — | — |
 | [Cosmos3-Nano](#model-cosmos3-nano) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Cosmos3-Super](#model-cosmos3-super) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [FastH3](#model-fasth3) | ✓ | ✓ | — | — | — | — | — | — |
-| [FastH3-Dense](#model-fasth3-dense) | ✓ | ✓ | — | — | — | — | — | — |
-| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | ✓ | ✓ | — | — | — | — | — | — |
+| [FastH3](#model-fasth3) | ✓ | ✓ | — | — | NPU | — | — | — |
+| [FastH3-Dense](#model-fasth3-dense) | ✓ | ✓ | — | — | NPU | — | — | — |
+| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | ✓ | ✓ | — | — | NPU | — | — | — |
 | [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | — | — | — | — | ✓ | ✓ |
 | [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | — | — | — | — | ✓ | ✓ |
 | [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
@@ -119,10 +119,10 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | — | — | ✓ | — |
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — | ✓ | ✓ |
 | [Lumina2](#model-lumina2) | — | — | — | — | — | — | ✓ | ✓ |
-| [MiniMax-H3](#model-minimax-h3) | ✓ | ✓ | — | — | — | — | — | — |
+| [MiniMax-H3](#model-minimax-h3) | ✓ | ✓ | — | — | NPU | — | — | — |
 | [MiniMax-H3-Image](#model-minimax-h3-image) | ✓ | — | — | — | — | — | — | — |
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | ✓ | — | — | — | — | — | — |
-| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | ✓ | ✓ | — | — | — | — | — | — |
+| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | ✓ | ✓ | — | — | NPU | — | — | — |
 | [MOSS-Image](#model-moss-image) | — | — | — | — | — | — | ✓ | ✓ |
 | [Prism](#model-prism) | — | — | — | — | — | — | ✓ | — |
 | [Qwen-Image](#model-qwen-image) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
@@ -132,7 +132,7 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [SD3.5](#model-sd3-5) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
 | [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | — | — | — | — | — | — | ✓ | ✓ |
 | [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — | — | ✓ | ✓ |
-| [VDN-H3](#model-vdn-h3) | ✓ | — | — | — | — | — | — | — |
+| [VDN-H3](#model-vdn-h3) | ✓ | — | — | — | NPU | — | — | — |
 | [Wan2.1-I2V](#model-wan2-1-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | [Wan2.1-T2V](#model-wan2-1-t2v) | ✓ | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |
 | [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | ✓ | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |

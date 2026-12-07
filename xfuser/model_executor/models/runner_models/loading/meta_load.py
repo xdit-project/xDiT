@@ -54,7 +54,7 @@ from xfuser.core.utils.checkpoint_io import (
 )
 from xfuser.core.utils.dtype_policy import cast_preserving_fp32_modules
 from xfuser.core.utils.runner_utils import log, rgetattr, _use_aiter_fp8_rdna4
-from xfuser.envs import _is_cuda, get_device
+from xfuser.envs import _is_cuda, get_device, get_device_name, get_timing_module
 from .checkpoint import CheckpointManifest, CheckpointRequest
 from .contracts import (
     LoadDeclaration,
@@ -1248,7 +1248,7 @@ class ModelLoader:
         """
         self._broadcast_load_component(component, component_name, offload)
 
-        if offload and torch.cuda.is_available():
+        if offload and get_device_name() != "cpu":
             dev = get_device(get_world_group().local_rank)
             for buf in component.buffers():
                 if buf.device.type == "cpu":
@@ -1480,13 +1480,12 @@ class _BlockwiseDiskFiller:
             yield
         finally:
             device = torch.device(getattr(self, "device", "cpu"))
-            if device.type == "cuda" and torch.cuda.is_available():
-                torch.cuda.synchronize(device)
-            elif device.type == "npu" and torch.npu.is_available():
-                # NPU parity: transfer_to_npu maps torch.cuda.* but the gate above is
-                # device.type=="cuda", which is False on NPU, so synchronise explicitly
-                # so the opt-in fill-phase timing charges real wall time on NPU too.
-                torch.npu.synchronize(device)
+            if device.type in ("cuda", "npu"):
+                # get_timing_module() picks torch.npu on an effective NPU and
+                # torch.cuda otherwise, so this one call syncs the device the
+                # fill runs on without a vendor branch. Other device types
+                # (MUSA/MPS) keep the pre-existing no-synchronise behaviour.
+                get_timing_module().synchronize(device)
             # Lazily, because timing must never be the reason a fill fails: callers build this class
             # attribute-by-attribute in places, and a phase tally is not worth an AttributeError.
             phases = getattr(self, "_phase_seconds", None)

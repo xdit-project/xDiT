@@ -6,7 +6,7 @@ from diffusers import AutoencoderKLWan
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from transformers import Qwen3VLForConditionalGeneration, Qwen3VLProcessor
 
-from xfuser.envs import get_device, get_device_name
+from xfuser.envs import get_device, get_device_name, get_timing_module
 from xfuser.model_executor.pipelines.pipeline_lingbot_video import (
     xFuserLingBotVideoPipeline,
     get_lingbot_video_pipeline_class,
@@ -166,7 +166,7 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
             log(
                 f"FSDP: {info.wrapped_blocks} blocks sharded, "
                 f"{info.ignored_params} FP32 params excluded, "
-                f"VRAM: {torch.cuda.memory_allocated(local_rank) / 1e9:.1f}GB"
+                f"VRAM: {get_timing_module().memory_allocated(local_rank) / 1e9:.1f}GB"
             )
             # Move remaining components to GPU
             self.pipe.vae.to(get_device(local_rank))

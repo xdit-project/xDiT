@@ -10,7 +10,7 @@ path and measure your workload before changing the transport.
 | Default | Regular Ulysses collectives | A supported model, layout, and device backend |
 | `--ulysses_a2a sdma` | Uses SDMA copy engines for eligible input and output exchanges | ROCm, one node, and supported dense attention calls |
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
-| `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM |
+| `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Also replaces the output exchange, sending the attention output already quantized for the output projection | `--attention_a2a`, Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
 
 These controls affect communication tensors. [GEMM quantization](quantization.md)

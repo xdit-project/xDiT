@@ -115,9 +115,13 @@ should work but are not end-to-end tested by this project):
 | PyTorch | 2.10.0 (`+cpu`) |
 | torch_npu | 2.10.0.post7 |
 
-NPU parallelism notes: PipeFusion pipeline parallelism is disabled on NPU
-(`pipeline_parallel_degree` is forced to 1), CFG-parallel is not available
-(`cfg_parallel_available=False`, matching upstream for guidance-distilled
-models), and the Ring attention path requires the `yunchang` fork above. See
-[communication](communication.md), [attention](attention.md), and
-[quantization](quantization.md) for the exact NPU value-domain narrowing.
+NPU parallelism notes: PipeFusion pipeline parallelism requires
+`pipeline_parallel_degree` 1 on NPU; a larger degree stops the run at startup.
+The Ring attention path requires the `yunchang` fork above. This stage rejects
+three options when an Ascend NPU is the effective device: `--use_onediff`
+(onediff/nexfort has no NPU backend), `--cache_method pipefusion` (PipeFusion
+requires a pipeline degree above 1), and `--attention_a2a` (the AITER
+CUDA/ROCm quantized-sidestream transport). The other step caches (`teacache`,
+`fbcache`, `dbcache`) remain available. See [communication](communication.md)
+for the `--attention_a2a` restriction. Sparse-attention, VSA, and quantized-GEMM
+support are not part of this stage.

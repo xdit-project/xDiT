@@ -204,7 +204,9 @@ def _add_attention_a2a_args(parser) -> None:
             "profile from the active backend, including hybrid schedules. "
             "When Tier-2 async lowering is unavailable, xDiT uses the Tier-1 "
             "ordered path; if neither path is supported, initialization fails "
-            "and this option must be disabled."
+            "and this option must be disabled. Not enabled on an Ascend NPU "
+            "(rejected at startup: the transport is the AITER CUDA/ROCm "
+            "quantized-sidestream path)."
         ),
     )
     parser.add_argument(

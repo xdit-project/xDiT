@@ -24,7 +24,7 @@ outputs and measurements. Features vary by model and hardware; start with the
 
 ### Install
 
-Install PyTorch for your device, then install xDiT:
+Install PyTorch 2.5 or newer for your device, then install xDiT:
 
 ```bash
 pip install xfuser

@@ -379,11 +379,9 @@ class xFuserPipelineBaseWrapper(xFuserBaseWrapper, metaclass=ABCMeta):
                     if "flash_attn" in sys.modules:
                         import flash_attn
 
-                        if not version_at_least(flash_attn.__version__, "2.7.0") or not version_at_least(
-                            torch.__version__, "2.4.0"
-                        ):
+                        if not version_at_least(flash_attn.__version__, "2.7.0"):
                             logger.warning(
-                                "flash-attn or torch version is too old, performance with torch.compile may be suboptimal due to too many graph breaks"
+                                "flash-attn version is too old, performance with torch.compile may be suboptimal due to too many graph breaks"
                             )
                     optimized_transformer_forward = torch.compile(getattr(transformer, "forward"))
                 elif enable_onediff:

@@ -485,6 +485,24 @@ def _(token, x, weight, bias):
     return x.new_empty(*x.shape[:-1], weight.shape[0])
 
 
+# The same for a group's MXFP6 rows; `x` is [rows, in_features].
+@torch.library.custom_op("xfuser::sdma_ulysses_mxfp6_linear", mutates_args=())
+def _sdma_ulysses_mxfp6_linear(
+    token: torch.Tensor,
+    x: torch.Tensor,
+    weight_packed: torch.Tensor,
+    weight_scale: torch.Tensor,
+    out_features: int,
+    in_features: int,
+) -> torch.Tensor:
+    return torch.ops.xfuser.mxfp6_gemm(x, weight_packed, weight_scale, out_features, in_features)
+
+
+@_sdma_ulysses_mxfp6_linear.register_fake
+def _(token, x, weight_packed, weight_scale, out_features, in_features):
+    return x.new_empty(x.shape[0], out_features)
+
+
 def _finish_fake(
     token,
     packed,
@@ -689,6 +707,18 @@ def _qkv_parts(attn):
     return [(w, m.bias) for (w, _), m in zip(found, linears)], found[0][1]
 
 
+def _mxfp6_qkv(attn):
+    """Q, K and V as quantized MXFP6 linears of one shape, or None."""
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+
+    linears = [getattr(attn, name, None) for name in ("to_q", "to_k", "to_v")]
+    if not all(type(m) is xFuserMXFP6Linear and hasattr(m, "weight_packed") for m in linears):
+        return None
+    if len({(m.in_features, m.out_features, m.bias is None) for m in linears}) != 1:
+        return None
+    return linears
+
+
 # --- Q/K sent before V is projected ------------------------------------------------------------
 #
 # A model whose QK norm spans every head (Wan) cannot project one head group at a time, but it
@@ -745,16 +775,29 @@ def qk_first_attention(
 
 
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
-    """Copy the attention module's Q/K/V weight rows per head group, for `world` Ulysses ranks
-    and the configured head groups; False if its projections cannot be split."""
+    """Copy the attention module's Q/K/V weight rows (packed ones for MXFP6 linears) per head
+    group, for `world` Ulysses ranks and the configured head groups; False if its projections
+    cannot be split."""
     found = _qkv_parts(attn)
+    mxfp6 = None if found is not None else _mxfp6_qkv(attn)
     heads = getattr(attn, "heads", None)
-    if found is None or not heads or heads % world:
+    if (found is None and mxfp6 is None) or not heads or heads % world:
         return False
-    parts, transposed = found
-    head_dim = parts[0][0].shape[0] // heads
+    parts, transposed = found if found is not None else ([(m.weight_packed, m.bias) for m in mxfp6], False)
+    out_features = parts[0][0].shape[0] if mxfp6 is None else mxfp6[0].out_features
+    head_dim = out_features // heads
     per_rank = heads // world
     sizes = ulysses.head_split((per_rank,), _config().head_groups)
+    device = parts[0][0].device
+    if mxfp6 is not None:
+        from xfuser.model_executor.layers.mxfp6_linear import gather_packed_rows, packed_row_gather_matches
+
+        # A group's rows must fill whole 256-row tiles of AITER's packed layout.
+        if any(3 * world * h * head_dim % 256 for (h,) in sizes):
+            return False
+        if not packed_row_gather_matches(device, mxfp6[0].in_features):
+            warn_once(logger, "The installed AITER packs MXFP6 rows differently: Q/K/V stay one projection.")
+            return False
     offset = 0
     with torch.no_grad():
         for g, (h,) in enumerate(sizes):
@@ -765,18 +808,37 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
                     for j in range(h)
                     for e in range(head_dim)
                 ],
-                device=parts[0][0].device,
+                device=device,
             )
-            weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
             bias = None if parts[0][1] is None else torch.cat([b.index_select(0, rows) for _, b in parts])
-            if transposed:
-                weight = weight.t().contiguous()
+            if mxfp6 is None:
+                weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
+                if transposed:
+                    weight = weight.t().contiguous()
+            else:
+                weight, scale = gather_packed_rows(
+                    [(m.weight_packed, m.weight_scale, out_features, rows) for m in mxfp6]
+                )
+                attn.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
             attn.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
             attn.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
             offset += h
     attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
     attn._xfuser_sdma_qkv_transposed = transposed
+    attn._xfuser_sdma_qkv_mxfp6 = mxfp6 is not None
     return True
+
+
+def _mxfp6_group_projection(token, x, weight_packed, weight_scale, bias, out_features):
+    """A head group's Q/K/V from its MXFP6 rows; after the previous group's send when `token`
+    is given."""
+    args = (x.reshape(-1, x.shape[-1]), weight_packed, weight_scale, out_features, x.shape[-1])
+    if token is None:
+        qkv = torch.ops.xfuser.mxfp6_gemm(*args)
+    else:
+        qkv = torch.ops.xfuser.sdma_ulysses_mxfp6_linear(token, *args)
+    qkv = qkv.reshape(*x.shape[:-1], out_features)
+    return qkv if bias is None else qkv + bias
 
 
 def grouped_qkv_attention(
@@ -832,7 +894,11 @@ def grouped_qkv_attention(
         weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
         if getattr(attn, "_xfuser_sdma_qkv_transposed", False):
             weight = weight.t()
-        if g == 0:
+        if getattr(attn, "_xfuser_sdma_qkv_mxfp6", False):
+            scale = getattr(attn, f"{_GROUPED}_s{g}")
+            out_features = 3 * world * sizes[g][0] * head_dim
+            qkv = _mxfp6_group_projection(token if g else None, hidden_states, weight, scale, bias, out_features)
+        elif g == 0:
             qkv = torch.nn.functional.linear(hidden_states, weight, bias)
         else:
             qkv = torch.ops.xfuser.sdma_ulysses_linear(token, hidden_states, weight, bias)

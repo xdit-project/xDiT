@@ -87,6 +87,81 @@ def _(
     )
 
 
+# AITER's A6W6 operand layout (gemm_op_a6w6.pack_big_torch and pack_scale_torch): tiles of 256
+# rows by 128 columns, each holding its 32-column blocks' 24 bytes split 16 + 8 into two
+# regions, then the tile's 1024 E8M0 scales in a layout of their own.
+_ROW_TILE = 256
+_TILE_BYTES = 24576
+_TILE_HEAD_BYTES = 16384
+_TILE_SCALES = 1024
+
+
+def _rows_view(packed: torch.Tensor, scale: torch.Tensor, rows: int):
+    """The packed operand as two [rows, bytes] parts and its scales as [rows, scales]."""
+    tiles = -(-rows // _ROW_TILE)
+    steps = packed.numel() // (tiles * _TILE_BYTES)
+    if packed.numel() != tiles * steps * _TILE_BYTES or scale.numel() != tiles * steps * _TILE_SCALES:
+        raise ValueError(f"MXFP6 packed sizes {(packed.numel(), scale.numel())} do not fit {rows} rows")
+    tile = packed.view(tiles, steps, _TILE_BYTES)
+    # Within a tile a block's place is (row // 16) * 64 + (block of the 128 columns) * 16 + row % 16.
+    head, tail = (
+        part.reshape(tiles, steps, 16, 4, 16, -1).permute(0, 2, 4, 1, 3, 5).reshape(tiles * _ROW_TILE, -1)
+        for part in (tile[..., :_TILE_HEAD_BYTES], tile[..., _TILE_HEAD_BYTES:])
+    )
+    # A scale's place is (row // 128) * 512 + block * 128 + (row % 16) * 8 + (row % 128) // 16.
+    scales = scale.view(tiles, steps, 2, 4, 16, 8).permute(0, 2, 5, 4, 1, 3).reshape(tiles * _ROW_TILE, -1)
+    return head, tail, scales
+
+
+def _pack_rows(head: torch.Tensor, tail: torch.Tensor, scales: torch.Tensor):
+    """Inverse of `_rows_view` for a multiple of 256 rows."""
+    tiles = head.shape[0] // _ROW_TILE
+    steps = scales.shape[1] // 4
+    head, tail = (
+        part.reshape(tiles, 16, 16, steps, 4, -1).permute(0, 3, 1, 4, 2, 5).reshape(tiles, steps, -1)
+        for part in (head, tail)
+    )
+    packed = torch.cat([head, tail], dim=-1).reshape(-1)
+    scale = scales.reshape(tiles, 2, 8, 16, steps, 4).permute(0, 4, 1, 5, 3, 2).reshape(-1)
+    return packed, scale
+
+
+def gather_packed_rows(sources) -> tuple[torch.Tensor, torch.Tensor]:
+    """MXFP6 weight state holding the selected rows of packed weights, in order, as
+    `quant_mxfp6_gemm` packs those rows. `sources`: (weight_packed, weight_scale, out_features,
+    row indices) of weights with the same in_features; the rows must total a multiple of 256."""
+    parts = []
+    for packed, scale, rows, index in sources:
+        parts.append([x.index_select(0, index) for x in _rows_view(packed, scale, rows)])
+    head, tail, scales = (torch.cat(column) for column in zip(*parts))
+    if head.shape[0] % _ROW_TILE:
+        raise ValueError(f"{head.shape[0]} MXFP6 rows are not a multiple of {_ROW_TILE}")
+    return _pack_rows(head, tail, scales)
+
+
+_GATHER_CHECKED = {}
+
+
+def packed_row_gather_matches(device: torch.device, in_features: int) -> bool:
+    """Whether `gather_packed_rows` agrees with the installed AITER's packing: a gather of
+    packed rows against packing the same rows, once per device and width."""
+    key = (str(device), in_features)
+    if key not in _GATHER_CHECKED:
+        quant = require_aiter(_A6W6).quant_mxfp6_gemm
+        generator = torch.Generator(device=device).manual_seed(0)
+        weight = torch.randn(2 * _ROW_TILE, in_features, generator=generator, device=device).to(torch.bfloat16)
+        index = torch.randperm(2 * _ROW_TILE, generator=generator, device=device)[:_ROW_TILE]
+        gathered = gather_packed_rows([(*quant(weight), weight.shape[0], index)])
+        direct = quant(weight.index_select(0, index).contiguous())
+        # Only the logical 128-column steps: AITER leaves its trailing guard steps unspecified.
+        steps = -(-in_features // 128)
+        _GATHER_CHECKED[key] = all(
+            torch.equal(a.view(1, -1, size)[:, :steps], b.view(1, -1, size)[:, :steps])
+            for a, b, size in zip(gathered, direct, (_TILE_BYTES, _TILE_SCALES))
+        )
+    return _GATHER_CHECKED[key]
+
+
 class xFuserMXFP6Linear(nn.Module):
     """Drop-in BF16 linear using AITER's MXFP6 A6W6 GEMM."""
 

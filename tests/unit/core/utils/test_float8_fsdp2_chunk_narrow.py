@@ -13,6 +13,8 @@ from torchao.quantization.quantize_.workflows.float8.float8_tensor import Float8
 
 from xfuser.core.utils import runner_utils
 
+pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="FP8 quantization needs a device")
+
 # torchao only quantizes Linear layers whose dimensions are multiples of 16.
 _ROWS, _COLS = 32, 64
 

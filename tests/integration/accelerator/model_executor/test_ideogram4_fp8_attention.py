@@ -110,7 +110,9 @@ def test_ideogram4_aiter_fp8_attention_hd256_compiles_fullgraph():
             is_causal=False,
         )[0]
 
-    compiled_attention = torch.compile(attention, fullgraph=True)
+    # This test checks only that Dynamo captures one graph. AOTAutograd traces the
+    # custom ops as Inductor does, but generates and compiles no kernels.
+    compiled_attention = torch.compile(attention, fullgraph=True, backend="aot_eager")
     output = compiled_attention(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()

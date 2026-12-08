@@ -861,6 +861,86 @@ def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel
     accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, fused))
 
 
+def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+    from xfuser.core.distributed import get_ulysses_parallel_group
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+    from xfuser.model_executor.layers.usp import USP
+
+    Attention, make = _grouped_model()
+    norm_rope = make(None, None)[0]
+
+    def plain(attn, x):
+        q, k, v = (m(x).unflatten(-1, (-1, HEAD_DIM)) for m in (attn.to_q, attn.to_k, attn.to_v))
+        return USP(*(t.transpose(1, 2) for t in norm_rope(q, k, v)))
+
+    def grouped(attn, x):
+        return usp_sdma.grouped_qkv_attention(
+            attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group()
+        )
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch._dynamo.config.recompile_limit = 64
+        _OPTIONS["kernel_issue"] = kernel_issue
+        torch.manual_seed(0)  # the same weights on every rank
+        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        for name in ("to_q", "to_k", "to_v"):
+            linear = getattr(attn, name)
+            quantized = xFuserMXFP6Linear(linear.in_features, linear.out_features, device=device)
+            quantized.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
+            setattr(attn, name, quantized)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        for groups in (2, 3):
+            previous = _configure("sdma", groups, overlap_qkv=True)
+            try:
+                usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+                assert attn._xfuser_sdma_qkv_mxfp6, "the MXFP6 Q/K/V were not split into head groups"
+                for compiled in (False, True):
+                    fn = torch.compile(grouped) if compiled else grouped
+                    for call in range(3):
+                        x = torch.randn(1, 192, 256, generator=generator, device=device, dtype=torch.bfloat16)
+                        actual = fn(attn, x)
+                        assert actual is not None, "the grouped path declined the call"
+                        _configure("default", 1)
+                        expected = plain(attn, x)
+                        _configure("sdma", groups, overlap_qkv=True)
+                        # Each group's GEMM computes its rows of the whole projection exactly;
+                        # compiled, the norm stays in fp32 where the eager reference rounds.
+                        torch.testing.assert_close(
+                            actual,
+                            expected,
+                            atol=1e-2 if compiled else 1e-5,
+                            rtol=1.6e-2,
+                            msg=lambda m: f"{groups} groups, compiled {compiled}, call {call}: {m}",
+                        )
+            finally:
+                _set_config(previous)
+        dist.barrier()
+    finally:
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_issue):
+    import importlib.util
+
+    import torch
+
+    if importlib.util.find_spec("aiter") is None or not torch.cuda.is_available():
+        pytest.skip("requires AITER on a ROCm device")
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch != "gfx950":
+        pytest.skip(f"AITER's MXFP6 GEMM requires gfx950, found {arch}")
+    accelerator_ranks(_grouped_mxfp6_worker, world_size=4, timeout=900, args=(kernel_issue,))
+
+
 def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
     from types import SimpleNamespace
 

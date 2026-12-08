@@ -298,6 +298,21 @@ def test_q_k_first_modules_are_reported_with_their_one_head_group(monkeypatch, r
     assert any("1 attention modules send Q/K before projecting V" in m for m in logged), logged
 
 
+@pytest.mark.parametrize("sharded", [False, True])
+def test_mxfp6_q_k_v_are_grouped_only_when_whole_on_this_rank(sharded):
+    """Under FSDP the packed weights are DTensors: such a module keeps its one projection."""
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+
+    attn = torch.nn.Module()
+    for name in ("to_q", "to_k", "to_v"):
+        linear = xFuserMXFP6Linear(4, 3, bias=False)
+        linear._install_packed_state(torch.ones(8, dtype=torch.uint8), torch.ones(2, dtype=torch.uint8))
+        if sharded:
+            linear.weight_packed.placements = ()
+        setattr(attn, name, linear)
+    assert (usp_sdma._mxfp6_qkv(attn) is None) == sharded
+
+
 @pytest.mark.parametrize(
     ("mode", "transport", "world", "expected"),
     [

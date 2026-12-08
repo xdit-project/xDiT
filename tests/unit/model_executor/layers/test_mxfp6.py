@@ -295,3 +295,20 @@ def test_mxfp6_linear_uses_aiter_pack_and_gemm(monkeypatch):
     meta_restored = mxfp6_linear.xFuserMXFP6Linear(4, 3, bias=False, device="meta")
     meta_restored.load_state_dict(state)
     assert meta_restored.weight_packed.device.type == "cpu"
+
+
+def test_gathered_packed_rows_pack_like_the_rows_themselves():
+    a6w6 = pytest.importorskip("aiter.ops.gemm_op_a6w6")
+    from xfuser.model_executor.layers import mxfp6_linear
+
+    generator = torch.Generator().manual_seed(0)
+    weights = [torch.randn(512, 384, generator=generator).to(torch.bfloat16) for _ in range(3)]
+    # Two 128-row heads of each weight, as a head group takes them: halves of different tiles.
+    rows = torch.cat([torch.arange(128, 256), torch.arange(384, 512)])
+    sources = [(*a6w6.quant_mxfp6_gemm(w), w.shape[0], rows) for w in weights]
+
+    gathered = mxfp6_linear.gather_packed_rows(sources)
+    direct = a6w6.quant_mxfp6_gemm(torch.cat([w.index_select(0, rows) for w in weights]))
+
+    assert all(torch.equal(a, b) for a, b in zip(gathered, direct))
+    assert mxfp6_linear.packed_row_gather_matches(torch.device("cpu"), 384)

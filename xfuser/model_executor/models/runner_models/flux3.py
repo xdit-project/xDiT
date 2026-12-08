@@ -71,6 +71,7 @@ class _Flux3Model(xFuserModel):
         ring_degree=True,
         use_cfg_parallel=False,
         use_fp8_gemms=True,
+        use_fp6_gemms=True,
         use_hybrid_gemm_schedule=True,
         use_fp8_comms=True,
         fully_shard_degree=True,

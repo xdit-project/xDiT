@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+import torch
 
 from xfuser.model_executor.models.runner_models.loading import (
     placement,
@@ -22,6 +23,17 @@ from xfuser.model_executor.models.runner_models.loading.fp8_backends import (
     Fp8BackendCapabilities,
     select_blockwise_fp8_backend,
 )
+
+
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
 
 
 def backends(model):
@@ -156,7 +168,7 @@ def test_wan_fp8_only_second_transformer_uses_blockwise_backend(monkeypatch):
     block = object()
     quantize(block, 0)
 
-    assert adapter.calls == [(block, "cuda:3")]
+    assert adapter.calls == [(block, torch.device("cuda", 3))]
     assert model.format_backend.calls == []
 
 
@@ -262,7 +274,7 @@ def test_fp4_target_keeps_precision_overrides_in_fp4_owner(monkeypatch):
                 "fp8_layers": ("attn.proj",),
                 "fp8_suffix_layers": (".net.0.proj",),
                 "hybrid": False,
-                "device": "cuda:1",
+                "device": torch.device("cuda", 1),
             },
         )
     ]
@@ -341,7 +353,7 @@ def test_blockwise_fp4_and_int8_route_through_format_adapter(
     block = object()
     quantize(block, 2)
 
-    expected = {"device": "cuda:2"}
+    expected = {"device": torch.device("cuda", 2)}
     if format_name == "fp4":
         expected.update(
             fp8_layers=("attn",),
@@ -381,7 +393,7 @@ def test_blockwise_exact_component_target_routes_wrapped_blocks():
     call_block, call_kwargs = adapter.calls[0]
     filter_fn = call_kwargs.pop("filter_fn")
     assert filter_fn(object(), "anything")
-    assert [(call_block, call_kwargs)] == [(block, {"device": "cuda:1"})]
+    assert [(call_block, call_kwargs)] == [(block, {"device": torch.device("cuda", 1)})]
 
 
 def _targeted_block_model(*, format_adapter, fp4=(), int8=(), fp8=()):
@@ -605,7 +617,7 @@ def test_eager_narrow_fp4_target_converts_broad_fp8_remainder(
     module, kwargs = fp8_calls[0]
     filter_fn = kwargs.pop("filter_fn")
     assert module is broad_module
-    assert kwargs == {"device": "cuda:1"}
+    assert kwargs == {"device": torch.device("cuda", 1)}
     assert not filter_fn(object(), "0.attn.proj")
     assert filter_fn(object(), "0.mlp.proj")
     assert filter_fn(object(), "1.attn.proj")
@@ -998,7 +1010,7 @@ def test_eager_fp4_routes_fp8_only_module_by_hardware(
 
     assert adapter.backend is expected_fp8_backend, platform
     assert [call[0] for call in fp4_calls] == [fp4_module]
-    assert fp8_calls == [(fp8_module, {"device": "cuda:2"})]
+    assert fp8_calls == [(fp8_module, {"device": torch.device("cuda", 2)})]
 
 
 def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
@@ -1059,4 +1071,4 @@ def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
 
     placement.place_pipeline_components(runtime(model))
 
-    assert fp8_calls == [(post_load_module, {"device": "cuda:0"})]
+    assert fp8_calls == [(post_load_module, {"device": torch.device("cuda", 0)})]

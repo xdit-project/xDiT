@@ -14,6 +14,17 @@ pytest.importorskip(
 )
 
 
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
+
+
 def _tiny_config():
     return {
         "num_attention_heads": 2,
@@ -647,7 +658,7 @@ def test_fasth3_dense_wrapper_omits_compression_gates(monkeypatch):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA/HIP")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="VSA-H3 needs a GPU; not available on NPU")
 def test_fasth3_wrapper_runs_vsa_attention(monkeypatch):
     from xfuser.model_executor.layers import usp
     from xfuser.model_executor.models.transformers import transformer_minimax_h3
@@ -2325,7 +2336,7 @@ def test_minimax_h3_forward_increments_hybrid_step_counter(monkeypatch):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="VSA-H3 needs a GPU")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="VSA-H3 needs a GPU; not available on NPU")
 @pytest.mark.parametrize("vsa_backend", ["FLEX_VSA_H3", "TRITON_VSA_H3"])
 def test_fasth3_vsa_transformer_compiles_fullgraph(monkeypatch, vsa_backend):
     """Both VSA-H3 kernels must trace without graph breaks under fullgraph."""

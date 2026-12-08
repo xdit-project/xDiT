@@ -17,6 +17,7 @@ from typing import Optional, Tuple
 import torch
 
 from xfuser.core.utils.aiter_imports import import_failure_reason, load_module
+from xfuser.envs import _is_npu
 
 
 # ---------------------------------------------------------------------------
@@ -81,6 +82,11 @@ def device_arch() -> str:
     The cache is keyed on the index because the probe is about an index, not
     because ranks share one: each rank is its own process with its own cache.
     """
+    # NPU has no gcnArchName (transfer_to_npu aliases get_device_properties to a
+    # type whose gcnArchName is None): report "no arch" so arch-gated backends
+    # fall back instead of reading a None field.
+    if _is_npu():
+        return ""
     if not torch.cuda.is_available():
         return ""
     return _arch_of(torch.cuda.current_device())
@@ -308,16 +314,13 @@ def _platform() -> str:
     would otherwise report itself available on a machine with no GPU, because
     torch.version.hip is None on a CPU-only build just as it is on an NVIDIA
     one.
+
+    Delegates to ``xfuser.envs.get_platform()`` so it agrees with the device
+    ``get_device()`` selects (GPU-first, NPU only when no GPU is effective).
     """
-    try:
-        if hasattr(torch, "npu") and torch.npu.is_available():
-            return "npu"
-    except ModuleNotFoundError:
-        pass
-    # torch.cuda covers HIP devices too, so this one call answers for both.
-    if not torch.cuda.is_available():
-        return "cpu"
-    return "rocm" if torch.version.hip is not None else "cuda"
+    from xfuser import envs
+
+    return envs.get_platform()
 
 
 @dataclass(frozen=True)
@@ -333,6 +336,10 @@ class CUDA_CAPABILITY(Requirement):
         if not torch.cuda.is_available():
             return f"requires compute capability >= {self.minimum}, no GPU detected"
         found = torch.cuda.get_device_capability(torch.cuda.current_device())
+        if found is None:
+            # NPU: transfer_to_npu aliases get_device_capability to torch.npu's,
+            # which is None (no compute-capability concept).
+            return f"requires compute capability >= {self.minimum}, unavailable on this device"
         if found < self.minimum:
             return f"requires compute capability >= {self.minimum}, found {found}"
         return None

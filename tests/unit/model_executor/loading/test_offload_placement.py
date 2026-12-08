@@ -17,6 +17,17 @@ from xfuser.model_executor.models.runner_models.loading import placement, transf
 
 
 @pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def _quiet_logging(monkeypatch):
     monkeypatch.setattr(base_model, "log", lambda *args, **kwargs: None)
 
@@ -174,7 +185,7 @@ def test_offload_places_only_the_runners_resident_components(monkeypatch):
 
     placement.place_pipeline_components(loader)
 
-    assert moved == [("transformer", "cuda:3")]
+    assert moved == [("transformer", torch.device("cuda", 3))]
 
 
 @pytest.mark.parametrize(

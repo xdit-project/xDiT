@@ -81,6 +81,7 @@ def _forward(model, seed, img_shapes):
         pytest.param({"zero_cond_t": True}, [(1, 2, 3), (1, 2, 2)], id="zero_cond_t"),
     ],
 )
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_sharding_keeps_the_transformer_output(config, img_shapes):
     model = _model(**config)
     expected = [_forward(model, seed, img_shapes) for seed in (1, 2)]

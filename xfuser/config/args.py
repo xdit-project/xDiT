@@ -478,6 +478,7 @@ class xFuserArgs:
         if self.mha_v4_kv_splits is not None:
             self.mha_v4_kv_splits = _normalize_mha_v4_kv_splits(self.mha_v4_kv_splits)
         self._validate_ulysses_a2a()
+        self._validate_compile_flags()
         if self.warmup_steps < 0:
             raise ValueError("--warmup_steps must be greater than or equal to 0")
         if self.pipefusion_parallel_degree > 1 and self.warmup_steps < 1:
@@ -525,8 +526,29 @@ class xFuserArgs:
                 self.cache_method = "teacache"
         if self.pipefusion_parallel_degree > 1 and self.cache_method is not None and self.cache_method != "pipefusion":
             raise ValueError(f"PipeFusion step caching requires --cache_method pipefusion; got {self.cache_method!r}.")
-        if self.cache_method == "pipefusion" and self.pipefusion_parallel_degree <= 1:
-            raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+        if self.cache_method == "pipefusion":
+            # NPU pins pipeline_parallel_degree to 1, so PipeFusion's step cache
+            # cannot run there (NPU cache set: teacache/fbcache/dbcache).
+            from xfuser.envs import _is_npu
+
+            if _is_npu():
+                raise ValueError(
+                    "--cache_method pipefusion is not available on NPU (PipeFusion requires "
+                    "pipeline_parallel_degree > 1, which NPU pins to 1); use teacache, "
+                    "fbcache, or dbcache."
+                )
+            if self.pipefusion_parallel_degree <= 1:
+                raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+
+    def _validate_compile_flags(self) -> None:
+        # onediff compiles with nexfort (O3), which has no NPU backend.
+        if self.use_onediff:
+            from xfuser.envs import _is_npu
+
+            if _is_npu():
+                raise ValueError(
+                    "--use_onediff (onediff/nexfort compile) is not supported on NPU; use --use_torch_compile instead."
+                )
 
     def _validate_ulysses_a2a(self) -> None:
         if self.ulysses_a2a not in ("default", "sdma"):
@@ -562,6 +584,14 @@ class xFuserArgs:
             return
         if self.attn2d_row_degree * self.attn2d_col_degree > 1:
             raise ValueError("--attention_a2a does not support Attention2D")
+        # The AITER CUDA/ROCm transport is not enabled on NPU.
+        from xfuser.envs import _is_npu
+
+        if _is_npu():
+            raise ValueError(
+                "--attention_a2a is not enabled on NPU: Attention A2A uses the "
+                "AITER CUDA/ROCm quantized-sidestream transport."
+            )
         if self.use_hybrid_attn_schedule:
             if not config.is_auto:
                 raise ValueError(

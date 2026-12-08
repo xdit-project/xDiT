@@ -198,6 +198,7 @@ def test_sdma_tuning_options_need_the_sdma_transport(option):
         xFuserArgs(model="test", ulysses_degree=8, **option)
 
 
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
 def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     from xfuser.config.args import xFuserArgs
 

@@ -130,6 +130,12 @@ def _probe_diffusers_config(kind: str) -> tuple[bool, str | None]:
 
 
 def _gcn_arch_name() -> str | None:
+    # Lazy import keeps this module torch-free at import time.
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        # NPU has no gcnArchName (None): report "no arch" so arch probes fall back.
+        return None
     try:
         torch = import_module("torch")
         device = torch.cuda.current_device()

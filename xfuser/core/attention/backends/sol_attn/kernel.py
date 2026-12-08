@@ -1,11 +1,14 @@
 """Sol-Attn forward.
 
 USP hands backends BHSD. Sol-Attn wants contiguous BF16 BTHD with head
-dimension 128 and equal Q, K, and V shapes. ``accepts`` refuses anything
-else, and the spec's SDPA fallback serves those calls.
+dimension 128 and equal Q, K, and V shapes. A query longer than K/V by the
+trailing pad USP sliced off them is cut to match, and the pad rows come back
+as zeros. ``accepts`` refuses anything else, and the spec's SDPA fallback
+serves those calls.
 """
 
 import torch
+import torch.nn.functional as F
 from sol_attn import sol_attn
 from torch.library import custom_op
 
@@ -115,6 +118,9 @@ def _sol_attn_fake(query, key, value, tau, thresh_type, kv_splits, sink_tokens, 
 
 
 def sol_attention(query, key, value, call: AttnCall):
+    query_pad = query.shape[2] - key.shape[2]
+    if query_pad:
+        query = query[:, :, : key.shape[2]]
     q, k, v = to_bshd(query, key, value, contiguous=True)
     runtime_config = get_runtime_state().runtime_config
     thresh = runtime_config.sol_attn_thresh_type
@@ -133,4 +139,7 @@ def sol_attention(query, key, value, call: AttnCall):
         int(runtime_config.sol_attn_sink_tokens),
         -1 if sink_start is None else int(sink_start),
     )
-    return from_bshd(out), None
+    out = from_bshd(out)
+    if query_pad:
+        out = F.pad(out, (0, 0, 0, query_pad))
+    return out, None

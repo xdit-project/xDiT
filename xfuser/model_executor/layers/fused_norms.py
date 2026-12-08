@@ -1,12 +1,12 @@
-"""Wan's residual + LayerNorm + modulation sites, each straight into the next GEMM's MXFP6 A
+"""Wan's LayerNorm + modulation sites, each straight into the next GEMM's MXFP6 A
 (``--post_attention_monokernel``).
 
-AITER's ``residual_norm_quant`` does, per row, ``r = bf16(res + x * gate)`` (stored),
-``y = bf16(LayerNorm(r) * mul + add)`` and stores ``y`` as ``quant_mxfp6_gemm`` packs it,
-in one pass. The Wan block (``transformer_wan.fused_block_forward``) uses it at three
-sites: norm1 + modulation into the pre-attention monokernel (no residual), gate +
-residual + norm2 into the cross-attention Q projection, and residual + norm3 +
-modulation into the FFN.
+AITER's ``residual_norm_quant`` kernel, without its residual, does per row
+``y = bf16(LayerNorm(res) * mul + add)`` and stores ``y`` as ``quant_mxfp6_gemm`` packs
+it, in one pass. The Wan block (``transformer_wan.fused_block_forward``) uses it at three
+sites: norm1 + modulation into the pre-attention monokernel, norm2 into the
+cross-attention Q projection, and norm3 + modulation into the FFN. The residuals before
+norm2 and norm3 run in the epilogues of the GEMMs that precede them.
 """
 
 import torch
@@ -14,13 +14,13 @@ import torch
 _KERNELS = {}
 
 
-def _kernel(d, eps, residual, add_one=False):
-    key = (d, eps, residual, add_one)
+def _kernel(d, eps, add_one):
+    key = (d, eps, add_one)
     k = _KERNELS.get(key)
     if k is None:
         from aiter.ops.flydsl.kernels.residual_norm_quant import compile_residual_norm_quant
 
-        k = _KERNELS[key] = compile_residual_norm_quant(d, eps, residual=residual, add_one=add_one)
+        k = _KERNELS[key] = compile_residual_norm_quant(d, eps, residual=False, add_one=add_one)
     return k
 
 
@@ -45,59 +45,24 @@ def _a_buffers(rows, d, device):
     return torch.empty(packed, dtype=torch.uint8, device=device), torch.empty(scale, dtype=torch.uint8, device=device)
 
 
-def _run(x, res, gate, mul, add, res_out, a, s, rows, d, eps, residual, add_one=False):
+def _run(res, mul, add, a, s, rows, d, eps, add_one):
     import flydsl.expr as fx
     from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
 
-    zero = 0
+    # The launcher's residual operands (x, gate and the residual output) stay null.
     _run_compiled(
-        _kernel(d, eps, residual, add_one),
-        x.data_ptr() if x is not None else zero,
+        _kernel(d, eps, add_one),
+        0,
         res.data_ptr(),
-        gate.data_ptr() if gate is not None else zero,
+        0,
         mul.data_ptr(),
         add.data_ptr(),
-        res_out.data_ptr() if res_out is not None else zero,
+        0,
         a.data_ptr(),
         s.data_ptr(),
         rows,
         fx.Stream(torch.cuda.current_stream()),
     )
-
-
-@torch.library.custom_op("xfuser::residual_norm_quant", mutates_args=())
-def residual_norm_quant(
-    x: torch.Tensor, res: torch.Tensor, gate: torch.Tensor, mul: torch.Tensor, add: torch.Tensor, eps: float
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """(``bf16(res + x * gate)``, MXFP6 A of ``bf16(LayerNorm(r) * mul + add)``)."""
-    d = res.shape[-1]
-    rows = res.numel() // d
-    res_out = torch.empty_like(res)
-    a, s = _a_buffers(rows, d, res.device)
-    _run(
-        x.contiguous(),
-        res.contiguous(),
-        gate.float().contiguous(),
-        mul.float().contiguous(),
-        add.float().contiguous(),
-        res_out,
-        a,
-        s,
-        rows,
-        d,
-        eps,
-        True,
-    )
-    return res_out, a, s
-
-
-@residual_norm_quant.register_fake
-def _(x, res, gate, mul, add, eps):
-    from aiter.ops.gemm_op_a6w6 import mxfp6_gemm_pack_size
-
-    d = res.shape[-1]
-    packed, scale = mxfp6_gemm_pack_size(res.numel() // d, d)
-    return torch.empty_like(res), res.new_empty(packed, dtype=torch.uint8), res.new_empty(scale, dtype=torch.uint8)
 
 
 @torch.library.custom_op("xfuser::norm_quant", mutates_args=())
@@ -108,7 +73,7 @@ def norm_quant(
     d = res.shape[-1]
     rows = res.numel() // d
     a, s = _a_buffers(rows, d, res.device)
-    _run(None, res.contiguous(), None, _f32(mul), _f32(add), None, a, s, rows, d, eps, False, add_one)
+    _run(res.contiguous(), _f32(mul), _f32(add), a, s, rows, d, eps, add_one)
     return a, s
 
 

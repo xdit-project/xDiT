@@ -218,8 +218,9 @@ documents in section 6 give the details.
 
    Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
 4. **Launcher** of one instance:
-   1. It checks that `PYTHONOPTIMIZE` has no non-empty value ([instance_a.md](instance_a.md), section 3.3.3.1) and sets the
-      environment (TD130). It builds the arguments of `xdit` from the xDiT settings of the instance, takes the torchrun
+   1. It checks that `PYTHONOPTIMIZE` has no non-empty value ([instance_a.md](instance_a.md), section 3.3.3.1), checks
+      that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
+      ([processes.md](processes.md)), and sets the environment (TD130). It builds the arguments of `xdit` from the xDiT settings of the instance, takes the torchrun
       options and N out of them as `xdit` does (TD50, HL120), and starts torchrun with N ranks. An error in these
       steps ends the launcher with a nonzero exit code and a reason on stderr (TD140).
    2. It reads the rank logs and enforces the deadlines (TD100, TD110, RL70).
@@ -236,10 +237,11 @@ documents in section 6 give the details.
       and casts it to the reference dtype (IB20).
    4. phase=run: it checks the paths (RL60, CP140), intercepts the calls of the tracked elements (CP85), runs the
       pipeline once and captures the calls of the cases (RL60).
-   5. phase=after_run: it gives NOT_REACHED to the cases without a call. It compares the replay lists of all ranks,
-      builds the final replay list and gives CASE_CALLS_MISMATCH to its calls that are not in that list (RL80). B
-      also builds the list of A's calls, and gives CALL_A_NOT_FOUND to the calls that the same rank of A dumped and
-      that the rank did not make, unless the case has a case-level status on the rank (RL80).
+   5. phase=after_run: after a barrier of all ranks at the end of phase=run, it writes `phase=after_run`, gives
+      NOT_REACHED to the cases without a call, compares the replay lists of all ranks, builds the final replay list and
+      gives CASE_CALLS_MISMATCH to its calls that are not in that list (RL80). B also builds the list of A's calls,
+      and gives CALL_A_NOT_FOUND to the calls that the same rank of A dumped and that the rank did not make, unless
+      the case has a case-level status on the rank (RL80).
    6. phase=replay: it runs the fidelity check of each call of the final replay list (IA40, RL100). B gives
       CALL_A_NOT_DUMPED to each call that is not in the list of A's calls when its fidelity check ends (RL100). Then B
       replays the inputs of A for each call of the list of A's calls, cast to the reference dtype (IB50, RL90).

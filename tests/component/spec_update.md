@@ -111,12 +111,12 @@ writes. S4 verifies the whole file (S4.2.4).
        and the tensors that the cast of B makes (FD30.4). A difference adds a warning that names the input, both remainders and the alignment. The
        warnings of a replay go into the next status record of the call: the status of step 6 or 7, or the failure
        status of RL100 (FD30.6).
-   14. The input of section 7 from phase=after_run: the final replay list and `ListsOfA` (instance_a.md section
-       6.1.9). Section 7 writes CALL_A_NOT_DUMPED for the keys of `ListsOfA.not_dumped`, not for the calls that are
-       missing in `ListsOfA.calls`, so A, with empty lists, writes none. The replay of the inputs of A needs the paths
-       of the data files of A for each call of `ListsOfA.calls`. Recommendation: the read of instance_a.md section
-       6.4.1 also keeps the field `files=` of each DUMPED record of A, so that B needs no second copy of the rules of
-       the file names (as instance_a.md section 2.4, item 3, gives for `dumped_call_settled()`).
+   14. The input of section 7 from phase=after_run: the 3-tuple `(final_replay_list, calls_of_a, not_dumped_in_a)`
+       (instance_a.md section 6.1.8). Section 7 writes CALL_A_NOT_DUMPED for the keys of `not_dumped_in_a`, not for the
+       calls that are missing in `calls_of_a`, so A, with `[]` and `{}`, writes none. The replay of the inputs of A
+       needs the paths of the data files of A for each call of `calls_of_a`. Recommendation: the read of instance_a.md
+       section 6.4.1 also keeps the field `files=` of each DUMPED record of A, so that B needs no second copy of the
+       rules of the file names (as instance_a.md section 2.4.3 gives for `dumped_call_settled()`).
 4. Decisions:
    1. A difference of the strides or of the memory format of a tensor output. Recommendation: not a FIDELITY_FAILED,
       because RL100 step 6 compares "each of the elements" of the output, and FD30.2 keeps only the dtype, the sizes
@@ -133,55 +133,6 @@ Coverage: IA10-IA40, IA80, HL20, HL50, HL80, HL100 (the modules), HL120 (the che
 parsing), TD200, CP90, HLS17 rows 19, 20 and 26, RL10 (what the rank writes), RL20, RL30, RL40, RL50, RL60, RL65, RL70,
 RL80 (also the variant of B), RL90 (the fidelity check), RL100, RL125, RL130, FD30 (the save and the read of the data of
 a call).
-
-### Implemented
-
-**S3. phase=after_run: NOT_REACHED and the comparison of the replay lists.**
-
-1. Requirements: RL80 (also the variant of B), HL50, IA30 (NOT_REACHED), HLS17 rows 19, 20 and 26.
-2. Items: 14.2, 14.4 and 14.5; item 8 for NOT_REACHED.
-3. Content:
-   1. NOT_REACHED for each case of the unseen cases set (RL80).
-   2. The one `all_gather_object()` call and what each rank shares, in A and in B (RL80).
-   3. The pure function of item 14.5: its inputs, and its outputs (the final replay list and the marks of each rank,
-      with `reason=` only on the mark of the current call), also for B (the call identifiers with DUMPED in the rank
-      log of rank r of A, and the list of A's calls).
-   4. The CASE_CALLS_MISMATCH records of the rank (item 14.2), and the CALL_A_NOT_FOUND records of B (RL80, HLS17 row
-      26; decision S3.4.1).
-   5. The limitations (item 14.4).
-   6. In B, the pure function of item 14.5 also returns the calls of the final replay list that are not in the list of
-      A's calls, each with the ranks of A that have no DUMPED for it. phase=replay needs them for CALL_A_NOT_DUMPED
-      (RL100, HLS17 row 27).
-   7. Write the extension points of S3 into the table of instance_a.md section 2.4 and into the instance_b.md section
-      of this document (R2). They include the variant of B of RL80 (instance_a.md section 2.4, item 1).
-   8. The call of `dumped_call_settled()` (instance_a.md section 2.4) after each CASE_CALLS_MISMATCH of a DUMPED call.
-   9. Fill the dependencies of `harness/replay_lists.py` in the table of instance_a.md section 2.3, and name the
-      module of the pure function of decision S3.4.1.
-4. Decisions:
-   1. CALL_A_NOT_FOUND as a second pure function. Its inputs: the DUMPED records of rank r of A, the call identifiers
-      that have a record in the rank log of rank r of B, and the cases with a case-level status on that rank.
-      Recommendation: yes, so that the tests of the harness_tests.md section, item 10, need no ranks.
-5. Work for other sections of this document: instance_b.md (items 12.1, 12.2, 12.4 and 12.6 of its section change to
-   say what instance_b.md refers to in instance_a.md, R2); harness_tests.md (item 10 of its section: the
-   reference, and the tests of decision S3.4.1); the Coverage lines of this section and of the instance_b.md section
-   (R2).
-
-The items that S3.2 names:
-
-8. Add RL80 (NOT_REACHED; item 14 gives the comparison of the replay lists).
-14. RL80 and RL100.
-    2. phase=after_run: after the NOT_REACHED records, the ranks compare their replay lists with one
-       `all_gather_object()` call. Each shared item is a call identifier with its case identifier. The steps with the
-       current call of each rank build the final replay list (RL80; index.md section 3.4.2). A rank logs only the
-       marks of its own calls. Only the mark of its own current call has `reason=`, which names the call identifiers
-       of the current calls of all ranks and the ranks without a current call. The marks of the other calls of the
-       cases of the step have no `reason=`. CASE_CALLS_MISMATCH is a call-level settled status (HLS16, HLS17 row 20).
-    4. The limitations of RL80 and HL50: the same calls do not guarantee the same code in the calls, and a case can get
-       CASE_CALLS_MISMATCH only because another rank has a call of another case as its current call in the same step.
-    5. Make the comparison a pure function of the shared lists that returns the final replay list and the marks of
-       each rank, with the variant of B of the instance_b.md section, item 12. Reason: the comparison has many edge
-       cases, and a pure function lets the tests of the harness check them without ranks and without
-       `torch.distributed` (harness_tests.md section, item 10).
 
 ## instance_b.md
 
@@ -235,7 +186,7 @@ RL100 (the replays of the inputs of A), RL120, FD30.1 and FD30.4 (the cast of th
        describes the read (`InstanceB.after_run_shared()`), and instance_b.md refers to it.
     3. The list of A's calls (index.md section 3.4.2.2) is the same on all ranks of B. B replays the inputs of A in its
        order, in the lock step of RL100.
-    4. CALL_A_NOT_FOUND (HLS17 row 26): instance_a.md sections 6.1.8, 6.4.2.2 and 6.4.3 describe it, and
+    4. CALL_A_NOT_FOUND (HLS17 row 26): instance_a.md sections 6.1.7, 6.4.2.2 and 6.4.3 describe it, and
        instance_b.md refers to them. The A in the name is not an instance suffix (HLS20).
     5. A call of the final replay list of B that some rank of A did not dump is not in the list of A's calls. When its
        fidelity check ends, it gets CALL_A_NOT_DUMPED (RL100, HLS17 row 27), so its case cannot pass (IB10.6).
@@ -255,7 +206,7 @@ RL100 (the replays of the inputs of A), RL120, FD30.1 and FD30.4 (the cast of th
        deletion does: an exception of an extension point ends the rank (instance_a.md section 2.4.2). The launcher
        deletes the files that remain after B ends (TD150);
     6. `after_run_shared(rank)`: the read of the rank log of rank r of A (instance_a.md section 6.4.1);
-    7. `lists_of_a(final_replay_list, shared, recorded_calls, case_level_cases)`: the list of A's calls, the calls for
+    7. `lists_of_a(final_replay_list, gathered_shared, recorded_calls, case_level_cases)`: the list of A's calls, the calls for
        CALL_A_NOT_DUMPED, and the calls for CALL_A_NOT_FOUND (instance_a.md section 6.4.2).
 
     instance_a.md section 6.4 describes items 13.6 and 13.7 in full (R2), so instance_b.md only refers to it.
@@ -494,8 +445,10 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     2. `PET_VIRTUAL_LOCAL_RANK` sets `LOCAL_RANK` to 0 on each rank, so all ranks use the same rank log name
        (instance_a.md section 2.2, item 5).
 
-    User decisions (2026-12-08): the launcher fails (TD140) when `PET_VIRTUAL_LOCAL_RANK` or `PET_MAX_RESTARTS` is
-    set and `int()` does not read its value as 0, as for `PYTHONOPTIMIZE` (item 11.1). The message names the variable.
+    User decisions (2026-12-08): the launcher fails (TD140) instead of removing the variable (as for `PYTHONOPTIMIZE`,
+    item 11.1) when `PET_VIRTUAL_LOCAL_RANK` or `PET_MAX_RESTARTS` is set and `int()` does not read its value as 0.
+    Unlike `PYTHONOPTIMIZE` (which rejects every non-empty value including `0` and allows empty), these two variables
+    allow values that `int()` reads as 0 and reject empty or non-integer values. The message names the variable.
     torchrun reads both variables with `int()`, so it also fails on a value that `int()` rejects, but its message does
     not name the rule of the harness. Reasons: items 17.1 and 17.2. Without the check of `PET_VIRTUAL_LOCAL_RANK`, all
     ranks but one fail to create the rank log, and the reason of the crash does not name the variable.
@@ -694,7 +647,7 @@ format), UC6.
 20. The records of instance_a.md section 6: `status=NOT_REACHED case=<case_id>`; `status=CASE_CALLS_MISMATCH
     case=<case_id> call=<call_id>`, with `reason=` only on the mark of the current call of the rank (instance_a.md
     section 6.3); and `status=CALL_A_NOT_FOUND case=<case_id> call=<call_id>`. For the field `warnings=`, the call
-    records follow item 17 for a record without warnings (instance_a.md section 6.1.10). Add them to the fields of the
+    records follow item 17 for a record without warnings (instance_a.md section 6.1.9). Add them to the fields of the
     records (item 14).
 
 ## unsupported.md
@@ -898,14 +851,17 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
       the encoded form, and the limit of 255 bytes with CJK names.
 10. Tests of the pure functions of RL80 (instance_a.md sections 6.2 and 6.4.2: `compare_replay_lists()`,
     `calls_of_a()` and `calls_not_found()`), without ranks: the order of the marks of a rank, and `reason=` only on the
-    mark of its current call (instance_a.md section 6.3); equal lists; a call that one rank does not have; a call that only one rank has; two calls in different
-    orders on two ranks; a rank with an empty list; a case that gets CASE_CALLS_MISMATCH only because of the current
-    call of another rank (HL50); the marks of the later calls of the cases of a step, and the calls of these cases that
-    are already in the final replay list and keep their place. In B: the list of A's calls when some rank of A did not
-    dump a call; CALL_A_NOT_FOUND for a call that B did not make, and no CALL_A_NOT_FOUND for a call that is open in B
-    (component_paths.md section 5.5, item 6) or for a call of a case with a case-level status in B. In B also: the calls of
-    the final replay list that are not in the list of A's calls, with the ranks of A that did not dump them (RL100,
-    HLS17 row 27).
+    mark of its current call (instance_a.md section 6.3); interleaved items of multiple cases marked in one mismatch
+    step on a rank (verifying `lists[i]` order rather than case-grouped order); a matching call appended to `final`
+    after a mismatch step; equal lists; a call that one rank does not have; a call that only one rank has; two calls in
+    different orders on two ranks; a rank with an empty list; all-empty replay lists; single-rank input (`W == 1`);
+    empty `lists` to `compare_replay_lists()` and empty `dumped_in_a` to `calls_of_a()` raising `ValueError`; a case
+    that gets CASE_CALLS_MISMATCH only because of the current call of another rank (HL50); the marks of the later calls
+    of the cases of a step, and the calls of these cases that are already in the final replay list and keep their
+    place. In B: the list of A's calls when some rank of A did not dump a call; CALL_A_NOT_FOUND for a call that B did
+    not make, and no CALL_A_NOT_FOUND for a call that is open in B (component_paths.md section 5.5, item 6) or for a
+    call of a case with a case-level status in B. In B also: the calls of the final replay list that are not in the
+    list of A's calls, with the ranks of A that did not dump them (RL100, HLS17 row 27).
 11. The runner factory and its contract
     ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 2.2, item 6). The fake runner
     of item 4 follows this contract.
@@ -915,8 +871,8 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     spelled with `-` in place of `_` (UNSUPPORTED, instance_a.md section 3.4, item 3); `profile: true` (UNSUPPORTED,
     TD200); `help: true` in `args`, for a rank that the test starts directly, without the launcher, because the
     launcher rejects it first (item 13); the record `runner_factory=`; a fake runner that initializes the default
-    process group with rank numbers other than `LOCAL_RANK` (the check of instance_a.md section 6.1.2: the record
-    `exception=` with `RuntimeError`, and exit code 1).
+    process group with rank numbers other than `LOCAL_RANK` or with a world size other than W (the check of
+    instance_a.md section 4.3: the record `exception=` with `RuntimeError`, and exit code 1).
 13. Tests of the launcher steps of HL120 (the processes.md section, item 9): `nproc_per_node` in `args` together with
     `num_gpus` (the value in `args` wins); `nproc_per_node: auto`; `nnodes: 2`; `node_rank: 1`; a shortened option, for
     example `nnode`; a flag error; and `help: true`. Each error is a launcher failure (TD140).

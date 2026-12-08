@@ -143,7 +143,7 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
 | `harness/support.py` | `unsupported_reasons()`: the support check of section 3.4. It is a pure function of `runner.config`, of the facts that `support_facts()` gives, of the two parses of section 3.4.3, and of `expected_fields`. | None. |
 | `harness/capture.py` | `run_phase()` and `Capture`, the steps of phase=run (section 5). | `call_tracking.py` ([component_paths.md](component_paths.md), section 1.4), `data_files.py`, `device.py`, `rank_log.py` (the writer and `end_with_exception()`), and `data_file_name()` and `check_basename_length()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). No pytest. |
 | `harness/data_files.py` | The data files of a call (FD30): `save_inputs()` and `save_outputs()` (sections 5.3 and 5.4), the reads of section 7, the walk over the inputs and the outputs, and the content identifiers (TD75.4). [files.md](files.md) gives the format of the files. | torch. No rank log, no pytest and no xfuser. |
-| `harness/after_run.py` | `after_run_phase()`, the steps of phase=after_run (section 6.1). | `replay_lists.py`, `rank_log.py` (the writer) and `torch.distributed`. No pytest. |
+| `harness/after_run.py` | `after_run_phase()`, the steps of phase=after_run (section 6.1). | `replay_lists.py`, `capture.py`, `extension_points.py`, `rank_log.py` (the writer) and `torch.distributed`. No pytest. |
 | `harness/replay_lists.py` | The pure functions of RL80: `compare_replay_lists()` with `Comparison` and `Mark` (section 6.2), and `calls_of_a()` and `calls_not_found()` with `ListsOfA` (section 6.4). | None: no torch, no xfuser, no rank log and no pytest (section 6.2). |
 | `harness/replay.py` | The replays (section 7). | Section 7 gives them. |
 
@@ -154,8 +154,8 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    class objects. For this reason, the base class of `InstanceB` is in `extension_points.py`.
 3. **Imports before `process_setup()`** (IB10.4). The rank program imports no torch and no xfuser before it calls
    `process_setup()`. B's `process_setup()` imports torch itself, after it blocks the vendor packages (IB10.4). Thus `harness/__init__.py`, which the start of `harness.instance_rank` imports first,
-   `instance_rank.py`, `rank_input.py`, `extension_points.py`, `instance_b.py`, `rank_log.py`, `support.py`, and the
-   modules that they import at module level do not import torch or xfuser. [test_definition.md](test_definition.md),
+   `instance_rank.py`, `rank_input.py`, `extension_points.py`, `instance_b.py`, `rank_log.py`, `support.py`,
+   `replay_lists.py`, and the modules that they import at module level do not import torch or xfuser. [test_definition.md](test_definition.md),
    section 1.3, states the rule for `harness/__init__.py`. `xfuser.runner` imports torch at module level
    ([runner.py:3](../../../xfuser/runner.py#L3-L3)), so the rank imports `xdit_runner.py`, `device.py`,
    `call_tracking.py`, `capture.py`, `data_files.py` and `after_run.py` only after `process_setup()`.
@@ -185,8 +185,8 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    | `support_reasons(config) -> list[str]` | The support check (section 3.4). | Returns `[]`. | Returns the reasons of IB80. |
    | `after_load(runner)` | The end of phase=loading (section 4). | Nothing. | Casts the model (IB20). |
    | `run_to_replay_context()` | Returns a context manager. The rank enters it directly after the record `phase=run`, and leaves it after the last record of phase=replay, before the barrier of section 8.1. | Returns `contextlib.nullcontext()`. | The dtype audit (IB30). |
-   | `after_run_shared(rank) -> object` | Before the gather of RL80 (section 6.1.3). `rank` is `int(LOCAL_RANK)`. The result goes into the gather, so pickle must be able to save it. | Returns `None`. | Reads the rank log of rank `rank` of A and returns the call identifiers of its DUMPED records (section 6.4.1). |
-   | `lists_of_a(final_replay_list, shared, recorded_calls, case_level_cases) -> ListsOfA` | After the CASE_CALLS_MISMATCH records (section 6.1.7). `shared` holds the results of `after_run_shared()` of all ranks, in the order of the ranks. | Returns `ListsOfA([], {}, [])`. | Returns the list of A's calls, the calls for CALL_A_NOT_DUMPED, and the calls for CALL_A_NOT_FOUND (section 6.4.2). |
+   | `after_run_shared(rank) -> object` | Before the gather of RL80 (section 6.1.2). `rank` is `int(LOCAL_RANK)`. The result goes into the gather, so pickle must be able to save it. | Returns `None`. | Reads the rank log of rank `rank` of A, stores its DUMPED `(call_id, case_id)` items on `self` for `lists_of_a()`, and returns the call identifiers (section 6.4.1). |
+   | `lists_of_a(final_replay_list, gathered_shared, recorded_calls, case_level_cases) -> ListsOfA` | After the CASE_CALLS_MISMATCH records (section 6.1.6). `gathered_shared` holds the results of `after_run_shared()` of all ranks, in the order of the ranks. Must be called only after `after_run_shared(rank)` on the same object; in B, calling it earlier raises `RuntimeError` (section 6.4.2). | Returns `ListsOfA([], {}, [])`. | Returns the list of A's calls, the calls for CALL_A_NOT_DUMPED, and the calls for CALL_A_NOT_FOUND (section 6.4.2). |
    | `dumped_call_settled(call_id, paths)` | Directly after each of these records of a call with DUMPED: CASE_CALLS_MISMATCH (section 6.3), REPLAYED, a failure status of the replay of the inputs of A, and CALL_A_NOT_DUMPED (section 7). In B, these are the records that settle such a call (HLS16). The statuses of the fidelity check, which settle the call in A, are not places of this method. `paths` are the absolute paths of the files in the field `files=` of the DUMPED record (section 5.8). No DUMPED call settles in phase=run (HLS17 rows 5 and 20). | Nothing. | Deletes the files of `paths` (RL120). |
 
 2. An exception of an extension point ends the rank, as section 2.7 says.
@@ -471,8 +471,45 @@ The rank writes `phase=initialization` and does the steps of this section in thi
    calls `initialize()` of the runner model object, which loads the pipeline with its weights
    ([base_model.py:518-538](../../../xfuser/model_executor/models/runner_models/base_model.py#L518-L538)). The rank
    keeps `input_args` for `runner.run(input_args)` in phase=run.
-3. Then the rank calls `after_load(runner)` (section 2.4).
-4. This phase has no statuses (RL50). An exception ends the rank (section 2.7).
+3. **Check of the rank numbers and world size.** Directly after `load_model()`, the rank checks that
+   `torch.distributed.get_rank()` is equal to `int(LOCAL_RANK)` and that `torch.distributed.get_world_size()` is equal
+   to W (section 2.6.1.2). If not, it raises `RuntimeError` with these four values, and the rank ends as a crash
+   (section 2.7.2, IA80).
+   1. Reason: the contract of the runner initializes the default process group by the end of `initialize()`
+      (section 2.2.6.1.3), and the later phases rely on this identity—in `runner.run()`, in the barrier before
+      phase=after_run (section 6), and in the gather of section 6.1.3, where item i comes from rank i of the default
+      process group and sections 6.2-6.4 use i as the rank number of the rank logs (in `reason=` of CASE_CALLS_MISMATCH
+      and in B to pair rank r of B with rank r of A). Checking here fails fast before `after_load()`, `runner.run()`,
+      and any collective of section 6, and prevents silent status corruption.
+   2. With the xDiT runner on one node, the check passes. `create_config()` calls `init_distributed_environment()`
+      without arguments ([args.py:1901](../../../xfuser/config/args.py#L1901-L1901)), so it uses the defaults
+      `world_size=-1`, `rank=-1` and `distributed_init_method="env://"`
+      ([parallel_state.py:238-241](../../../xfuser/core/distributed/parallel_state.py#L238-L241)). It gives them to
+      `torch.distributed.init_process_group()`
+      ([parallel_state.py:278-283](../../../xfuser/core/distributed/parallel_state.py#L278-L283)), so torch takes the
+      rank from `RANK` and the world size from `WORLD_SIZE` (`_env_rendezvous_handler()`,
+      [rendezvous.py:269-274](../../../../../venv/lib/python3.12/site-packages/torch/distributed/rendezvous.py#L269-L274),
+      torch 2.13). torchrun constructs each `Worker` with `global_rank = base_global_rank + local_rank` and
+      `world_size = global_world_size`
+      ([api.py:681-688](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L681-L688),
+      torch 2.13), and sets `RANK`, `LOCAL_WORLD_SIZE`, and `WORLD_SIZE` from those fields
+      ([local_elastic_agent.py:416](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/local_elastic_agent.py#L416-L416),
+      [local_elastic_agent.py:420-421](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/local_elastic_agent.py#L420-L421)).
+      `_set_local_rank_env()` sets `LOCAL_RANK` to `str(local_rank)` when `virtual_local_rank` is false, and forces
+      `"0"` when `virtual_local_rank` is true
+      ([local_elastic_agent.py:484-512](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/local_elastic_agent.py#L484-L512));
+      the launcher rejects non-zero `PET_VIRTUAL_LOCAL_RANK` ([processes.md](processes.md)). On one node
+      (`--nnodes=1 --node_rank=0`, HL120), `group_world_size` is 1 and `group_rank` is 0, so `base_global_rank` is 0
+      ([api.py:621](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L621-L621)
+      when `TORCH_ELASTIC_WORKER_IDENTICAL=1`;
+      [api.py:649](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L649-L649)
+      otherwise) and `global_world_size` equals `LOCAL_WORLD_SIZE`
+      ([api.py:620](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L620-L620),
+      [api.py:647](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L647-L647)).
+      Thus only a defect fails the check, for example a fake runner (section 2.2.6) that initializes the default
+      process group with other rank numbers or another world size.
+4. Then the rank calls `after_load(runner)` (section 2.4).
+5. This phase has no statuses (RL50). An exception ends the rank (section 2.7).
 
 ## 5. phase=run and the capture
 
@@ -501,9 +538,9 @@ for each call (TD100.3). Directly after the record, the rank enters the context 
    `save()` ([runner.py:211-212](../../../xfuser/runner.py#L211-L212)), and the rank calls no saver (section 2.1.3.6).
 5. **After the run.** The capture keeps its state for phase=after_run and phase=replay (section 5.8). The tracker stays
    until the rank ends: section 7 uses `replay_target()`, and the interceptions stay installed (component_paths.md
-   section 5.1.4). `run_phase()` returns the capture, the tracker, and the case identifiers of the UNRESOLVABLE_PATH
-   records of item 1. `main()` gives the capture to sections 6 and 7, the case identifiers to section 6, and the
-   tracker to section 7.
+   section 5.1.4). `run_phase()` returns the capture, the tracker, and the `set[str]` of case identifiers of the
+   UNRESOLVABLE_PATH records of item 1. `main()` gives the capture to sections 6 and 7, the `set[str]` of case
+   identifiers to section 6, and the tracker to section 7.
 6. **Errors.** An exception of items 1-3 ends the rank as section 2.7 says. This is a crash (IA80; component_paths.md
    sections 4.1.6 and 5.1.5). Section 5.5.5 describes an exception that leaves `runner.run()`.
 
@@ -796,118 +833,115 @@ data parallel group, only the last rank of the group decodes the video
 ([pipeline_cogvideox.py:334-343](../../../xfuser/model_executor/pipelines/pipeline_cogvideox.py#L334-L343),
 [parallel_state.py:188-195](../../../xfuser/core/distributed/parallel_state.py#L188-L195)), and `run()` ends without a
 collective ([base_model.py:1919-1920](../../../xfuser/model_executor/models/runner_models/base_model.py#L1919-L1920)).
-Without the barrier, a rank that ends early waits for the other ranks in the gather of section 6.1.4 under the deadline
+Without the barrier, a rank that ends early waits for the other ranks in the gather of section 6.1.3 under the deadline
 `after_run`, while the other ranks still run the pipeline under the deadline `run`. A slow decode could then end the
 instance as a hang, and the reason of HANGED would name the deadline `after_run` of a rank that did nothing wrong.
 
 ### 6.1 Steps of the phase
 
-`after_run_phase()` gets the capture with its state after the run (section 5.8), the case identifiers of the
-UNRESOLVABLE_PATH records (section 5.1.5), the object of the extension points (section 2.4), the writer of the rank log
-(section 2.5), the rank number `int(LOCAL_RANK)`, and W (section 2.6.1.2). It does these steps in this order:
+`after_run_phase()` gets the capture with its state after the run (section 5.8), the `set[str]` of case identifiers of
+the UNRESOLVABLE_PATH records (section 5.1.5), the object of the extension points (section 2.4), the writer of the rank
+log (section 2.5), the rank number `int(LOCAL_RANK)`, and W (section 2.6.1.2). It does these steps in this order:
 
 1. **NOT_REACHED** (RL80, IA30, HLS17 row 19). For each case of the unseen cases set (section 5.8.1.1), in the order
    of `cases`, the rank writes `status=NOT_REACHED case=<case_id>`. A case with UNRESOLVABLE_PATH is not in this set
    (section 5.1.1), so it gets no NOT_REACHED (RL60).
-2. **Check of the rank numbers.** The rank checks that `torch.distributed.get_rank()` is equal to the rank number and
-   that `torch.distributed.get_world_size()` is equal to W. If not, it raises `RuntimeError` with these four values,
-   and the rank ends as a crash (section 2.7.2, IA80).
-   1. Reason: after the gather of item 4, item i of the result comes from the rank with the number i in the default
-      process group. Sections 6.2-6.4 use i as the rank number of the rank logs: in `reason=` of CASE_CALLS_MISMATCH,
-      and in B to pair rank r of B with rank r of A. Without the check, a difference of the two numbers would give
-      wrong statuses without an error.
-   2. With the xDiT runner on one node, the check passes. `create_config()` calls `init_distributed_environment()`
-      without arguments ([args.py:1901](../../../xfuser/config/args.py#L1901-L1901)), so it uses the defaults
-      `world_size=-1`, `rank=-1` and `distributed_init_method="env://"`
-      ([parallel_state.py:238-241](../../../xfuser/core/distributed/parallel_state.py#L238-L241)). It gives them to
-      `torch.distributed.init_process_group()`
-      ([parallel_state.py:278-283](../../../xfuser/core/distributed/parallel_state.py#L278-L283)), so torch takes the
-      rank from `RANK` and the world size from `WORLD_SIZE` (`_env_rendezvous_handler()`,
-      [rendezvous.py:269-274](../../../../../venv/lib/python3.12/site-packages/torch/distributed/rendezvous.py#L269-L274),
-      torch 2.13). torchrun gives each rank the global rank `RANK` = the base rank of its node + `LOCAL_RANK`
-      ([api.py:681-684](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L681-L684),
-      torch 2.13), and `WORLD_SIZE` = the sum of the local world sizes of all nodes
-      ([api.py:620](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L620-L620),
-      [api.py:647](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L647-L647),
-      [local_elastic_agent.py:421](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/local_elastic_agent.py#L421-L421)).
-      On the only node, the base rank is 0
-      ([api.py:621](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L621-L621),
-      [api.py:649](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L649-L649)),
-      and the sum is `LOCAL_WORLD_SIZE`. Thus only a defect fails the check, for example a fake runner (section 2.2.6) that initializes the default
-      process group with other rank numbers.
-3. **What the rank shares.** `replay_items` is the replay list (section 5.8.1.3) as a list of `(call_id, case_id)`
-   tuples, with the case identifier from the call-to-case map (RL60.1, RL80). `shared` is the result of
+2. **What the rank shares.** `replay_items` is the replay list (section 5.8.1.3) as a list of `(call_id, case_id)`
+   tuples, with the case identifier from the call-to-case map (RL60.1, RL80). `local_shared` is the result of
    `after_run_shared(rank)` (section 2.4): `None` in A, and in B the call identifiers of section 6.4.1.
-4. **Gather** (RL80). The rank calls `torch.distributed.all_gather_object(gathered, (replay_items, shared))` once,
-   with the default process group. `gathered` is a list of W items `None`. After the call, `gathered[i]` is the pair
-   of rank i.
+3. **Gather** (RL80). The rank calls `torch.distributed.all_gather_object(gathered, (replay_items, local_shared))` once,
+   with the default process group (whose rank numbers and world size W were verified in section 4.3). `gathered` is a
+   list of W items `None`. After the call, `gathered[i]` is the pair of rank i.
    1. Reason for one pair: RL80 requires one `all_gather_object()` call, also in B.
    2. Reason for the default process group: the contract of the runner initializes it, and it holds all ranks of the
       instance (section 2.2.6.1.3). xDiT also makes other groups (section 2.8.2.3), but a fake runner has only the
       default group.
    3. `all_gather_object()`
       ([distributed_c10d.py:3439](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L3439-L3439),
-      torch 2.13) packs each object into a `uint8` tensor with pickle (`_object_to_tensor()`,
-      [distributed_c10d.py:3402](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L3402-L3402)).
-      With NCCL, these tensors go to `torch.cuda.current_device()`
-      ([distributed_c10d.py:3463-3468](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L3463-L3468)),
-      which the runner sets by the end of `initialize()` (section 2.2.6.1.3; the xDiT runner sets it at
-      [parallel_state.py:271](../../../xfuser/core/distributed/parallel_state.py#L271-L271)). With `gloo`, they stay
-      on the CPU (section 2.8.2.2). A probe with torch 2.13, `gloo` and 2 ranks on the CPU, inside
-      `torch.inference_mode()`, gathered lists of tuples of `str`, and the tuples stayed tuples.
+      torch 2.13) chooses the tensor device with `_get_object_coll_device(group)`
+      ([distributed_c10d.py:3500-3501](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L3500-L3501),
+      [distributed_c10d.py:865-928](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L865-L928))
+      and packs each object into a `uint8` payload tensor and an `int64` size tensor with pickle in
+      `_object_to_tensor()`
+      ([distributed_c10d.py:3402-3421](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L3402-L3421)),
+      moving both tensors to that device
+      ([distributed_c10d.py:3410](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L3410-L3410),
+      [distributed_c10d.py:3420](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L3420-L3420)).
+      For a single-backend NCCL group, `_get_object_coll_device()` returns `"cuda"`
+      ([distributed_c10d.py:913-915](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L913-L915)),
+      so the tensors go to `torch.cuda.current_device()`, which the runner sets by the end of `initialize()`
+      (section 2.2.6.1.3; the xDiT runner sets it at
+      [parallel_state.py:271](../../../xfuser/core/distributed/parallel_state.py#L271-L271)). For `gloo` (or when `cpu`
+      is among multiple backends,
+      [distributed_c10d.py:921-925](../../../../../venv/lib/python3.12/site-packages/torch/distributed/distributed_c10d.py#L921-L925)),
+      it returns `"cpu"`, so the tensors stay on the CPU (section 2.8.2.2). A probe with torch 2.13, `gloo` and 2 ranks
+      on the CPU, inside `torch.inference_mode()`, gathered lists of tuples of `str`, and the tuples stayed tuples.
    4. The gather runs inside the context manager of `run_to_replay_context()`, so in B the dtype audit (IB30) sees
       its tensors ([instance_b.md](instance_b.md)).
-5. **Comparison.** `comparison = compare_replay_lists([pair[0] for pair in gathered])` (section 6.2).
-6. **CASE_CALLS_MISMATCH.** For each mark of `comparison.marks[rank]`, in order, the rank writes the record of
-   section 6.3 and then calls `dumped_call_settled(call_id, capture.dumped_paths(call_id))` (sections 2.4 and 5.8).
-7. **Lists of A.** The rank calls `lists = lists_of_a(comparison.final, [pair[1] for pair in gathered],
+4. **Comparison.** `comparison = compare_replay_lists([pair[0] for pair in gathered])` (section 6.2).
+5. **CASE_CALLS_MISMATCH.** For each `mark` of `comparison.marks[rank]`, in order, the rank writes the record of
+   section 6.3 and then calls `dumped_call_settled(mark.call_id, capture.dumped_paths(mark.call_id))` (sections 2.4 and
+   5.8).
+6. **Lists of A.** The rank calls `lists = lists_of_a(comparison.final, [pair[1] for pair in gathered],
    recorded_calls, case_level_cases)` (section 2.4):
    1. `recorded_calls` is the set of the keys of the call-to-case map (section 5.8.1.2);
    2. `case_level_cases` is the set of the case identifiers of the UNRESOLVABLE_PATH and NOT_REACHED records of the
       rank (section 6.4.3.2).
 
    In A, `lists` is `ListsOfA([], {}, [])`. Section 6.4.2 gives the result in B.
-8. **CALL_A_NOT_FOUND** (RL80, HLS17 row 26). For each `(call_id, case_id)` of `lists.not_found`, in its order, the
+7. **CALL_A_NOT_FOUND** (RL80, HLS17 row 26). For each `(call_id, case_id)` of `lists.not_found`, in its order, the
    rank writes `status=CALL_A_NOT_FOUND case=<case_id> call=<call_id>`. These are the last records of the phase
    (RL80). These calls have no DUMPED in B, so the rank calls no `dumped_call_settled()` for them.
-9. **Result.** `after_run_phase()` returns `comparison.final` and `lists`, and `main()` gives them to section 7.
-   Section 7 runs the fidelity checks over `comparison.final` (RL90, RL100), replays the inputs of A over
-   `lists.calls`, and writes CALL_A_NOT_DUMPED for the keys of `lists.not_dumped`, not for the calls that are missing
-   in `lists.calls`. Thus A, with the empty lists of item 7, replays no inputs of A and writes no CALL_A_NOT_DUMPED,
+8. **Result.** `after_run_phase()` returns the 3-tuple `(comparison.final, lists.calls, lists.not_dumped)`, and `main()`
+   gives it to section 7. `lists.not_found` was already consumed in item 7, so it is not passed to section 7. Section 7
+   runs the fidelity checks over `comparison.final` (RL90, RL100), replays the inputs of A over `lists.calls`, and
+   writes CALL_A_NOT_DUMPED for the keys of `lists.not_dumped`, not for the calls that are missing in `lists.calls`.
+   Thus A, with the empty `ListsOfA` of item 6 (`[]` and `{}`), replays no inputs of A and writes no CALL_A_NOT_DUMPED,
    without a check of the instance (section 2.4.1).
-10. **Warnings.** The records of this phase carry no warnings: the list of the warnings of a call is empty after its
-    DUMPED record (section 5.2.4, FD30.6), and this phase adds no warning. [files.md](files.md) gives the form of the
-    field `warnings=` for a call without warnings.
-11. **Errors.** An exception of these steps ends the rank as a crash (sections 2.4.2 and 2.7.2, IA80), for example an
+9. **Warnings.** None of the records of this phase carry warnings:
+   1. `NOT_REACHED` is a case-level status, so it has no `warnings=` field (FD30.6 defines `warnings=` only on
+      call-level status records).
+   2. `CASE_CALLS_MISMATCH` carries no warnings because the call's warning list was emptied after its `DUMPED` record
+      (section 5.2.4, FD30.6) and this phase adds no warning.
+   3. `CALL_A_NOT_FOUND` carries no warnings because the call never ran in B and thus collected no warnings.
+
+   For `CASE_CALLS_MISMATCH` and `CALL_A_NOT_FOUND`, [files.md](files.md) gives the form of the field `warnings=` for a
+   call record without warnings.
+10. **Errors.** An exception of these steps ends the rank as a crash (sections 2.4.2 and 2.7.2, IA80), for example an
     exception of the gather, of the read of section 6.4.1 or of `dumped_call_settled()`. A rank that hangs, for
-    example in the gather, misses the deadline `after_run`, and the instance ends as a hang (TD120.2). In this phase,
-    the rank program has no open call. Thus the launcher gives CRASHED or HANGED only to a call of section 8.4.2
-    (TD120.2.2), and FAILED_TO_START to the cases of TD120.2.3, for example a case with a DUMPED call without
-    CASE_CALLS_MISMATCH, or a case without a record when the crash comes before its NOT_REACHED record.
+    example in the gather, misses the deadline `after_run`, and the instance ends as a hang (TD120.2). This phase
+    opens no call, so a call can be open only from phase=run in the case of section 8.4.2 (a non-`Exception`
+    `BaseException` caught by the pipeline). Thus the launcher gives CRASHED or HANGED only to such a call (TD120.2.2),
+    and FAILED_TO_START to the cases of TD120.2.3, for example a case with a DUMPED call without CASE_CALLS_MISMATCH,
+    or an unseen case without a record when the rank ends before its NOT_REACHED record.
 
 ### 6.2 Comparison of the replay lists
 
-`compare_replay_lists(lists) -> Comparison` of `harness/replay_lists.py` is a pure function: it uses only its
-argument, and it uses no torch, no rank log and no process group.
+`compare_replay_lists(lists: list[list[tuple[str, str]]]) -> Comparison` of `harness/replay_lists.py` is a pure
+function: it uses only its argument, and it uses no torch, no rank log and no process group.
 
-1. **Input.** `lists[i]` is the list of the `(call_id, case_id)` items of rank i, in the order of its replay list.
-2. **Output.** `Comparison(final, marks)`:
+1. **Input.** `lists` must have at least one rank (`len(lists) >= 1`); if `lists` is empty, the function raises
+   `ValueError`. `lists[i]` is the list of the `(call_id, case_id)` items of rank i, in the order of its replay list.
+2. **Output.** `Comparison` and `Mark` are dataclasses of `harness/replay_lists.py`. `Comparison(final, marks)` has:
    1. `final: list[str]`: the final replay list ([index.md](index.md), section 3.4.2.1), as call identifiers in the
       order in which the steps of item 3 add them. On each rank, the case of a call of `final` comes from the
       call-to-case map of the rank (section 5.8.1.2).
    2. `marks: list[list[Mark]]`: for each rank i, the CASE_CALLS_MISMATCH marks of the calls of `lists[i]`, in the
-      order in which rank i writes them (section 6.3). `Mark(call_id, case_id, reason)` has `reason: str | None`.
-3. **Steps** (RL80). The function runs the steps of RL80 on the lists of all ranks. In each step, the current call of
-   rank i is the first item of `lists[i]` that is not in `final` and has no mark. If no such item exists, rank i has
-   no current call.
+      order in which rank i writes them (section 6.3). `Mark` has the fields `call_id: str`, `case_id: str`, and
+      `reason: str | None`.
+3. **Steps** (RL80). The function runs the steps of RL80 on the lists of all ranks. At the start of each step, the
+   current call of rank i is the first item of `lists[i]` that is not in `final` and has no mark (if no such item
+   exists, rank i has no current call). If no rank has a current call, the steps end and the function returns.
+   Otherwise:
    1. If each rank has a current call and all current calls have the same call identifier, the function appends this
       call identifier to `final`.
    2. Otherwise, for each rank i, the function marks the current call of rank i, if it exists, with the reason of
       item 4. Then it marks, without a reason, each other item of `lists[i]` that is not in `final`, has no mark, and
       has the case identifier of the current call of some rank, in the order of `lists[i]`.
-   3. The steps end when no rank has a current call.
 
-   Item 3.1 compares only the call identifiers (RL80). The case identifiers select the items that item 3.2 marks.
+   Item 3.1 compares only the call identifiers (RL80). The case identifiers select the items that item 3.2 marks. When
+   every list in `lists` is empty, the loop ends immediately before item 3.1 and returns
+   `Comparison([], [[] for _ in lists])`.
 4. **Reason.** `RL80: the current calls of the ranks differ: rank 0: <call_id>; rank 1: no current call; ...`, with
    one part for each rank, in the order of the ranks (RL80). All marks with a reason in one step have the same text. A
    call identifier contains no space and no `;` (CP30, CP100), so the separators and the text `no current call` cannot
@@ -921,9 +955,15 @@ argument, and it uses no torch, no rank log and no process group.
    4. A step of item 3.2 marks, on all ranks, each item of the cases of its current calls that is not in `final`.
       Thus the current calls of a later step belong to other cases, and each case takes part in at most one step of
       item 3.2.
-   5. Thus an implementation with one position for each list, which skips the items that are in `final` or have a
-      mark, and with an index from each case identifier to its items in each list, does work linear in the total
-      number of items.
+   5. Because item 3.2 marks a rank's non-current items of the step's cases in the order of `lists[i]`, an
+      implementation that indexes each rank's items by case identifier must emit those items in ascending index order
+      within `lists[i]` (for example, by merging or sorting the index lists of the step's cases for that rank), not
+      case by case: walking a per-case index case by case emits marks grouped by case when multiple cases interleave
+      in `lists[i]`. With one advancing position per list and a per-rank case index, each case enters at most one
+      mismatch step and each item is marked at most once, so total work (including inspecting all W ranks and
+      constructing the `reason` string in each mismatch step) is bounded by `O(W * (C + 1) + M * (1 + log W))` when
+      merging per-case index lists, or `O(W * (C + 1) + M * (1 + log M))` when sorting them, where W is the number of
+      ranks, M is the total number of items across all lists, and C is the number of distinct cases.
    6. The first mark of a rank has a reason. In a step of item 3.2, a rank without a current call has no item that is
       not in `final` and has no mark, so the step marks no item of that rank. In a step that marks items of a rank,
       the mark of its current call comes first. Thus the first CASE_CALLS_MISMATCH record of a rank names the first
@@ -935,12 +975,13 @@ argument, and it uses no torch, no rank log and no process group.
 ### 6.3 CASE_CALLS_MISMATCH records
 
 1. For each mark of `comparison.marks[rank]`, in order, the rank writes
-   `status=CASE_CALLS_MISMATCH case=<case_id> call=<call_id>`, and `reason=<reason>` if the mark has a reason (RL80,
-   HLS17 row 20). A rank writes only the marks of its own calls (RL80).
+   `status=CASE_CALLS_MISMATCH case=<case_id> call=<call_id>`, adding `reason=<reason>` when `mark.reason is not None`
+   and omitting the `reason=` field (not writing `reason=null`) when `mark.reason is None` (RL80, HLS17 row 20). A rank
+   writes only the marks of its own calls (RL80).
 2. In each step of section 6.2.3.2, the mark of the current call of the rank comes first, with the reason. The other
    marks of the step follow without a reason, in the order of the replay list of the rank.
 3. Each marked call has DUMPED, because it is in the replay list (section 5.2.4.4). After each record, the rank calls
-   `dumped_call_settled()` (section 6.1.6). In B, this deletes the data files of the call (RL120).
+   `dumped_call_settled()` (section 6.1.5). In B, this deletes the data files of the call (RL120).
 4. CASE_CALLS_MISMATCH settles the call in A and in B (HLS16, HLS17 row 20). The call gets no fidelity check and, in
    B, no replay of the inputs of A. Its case cannot pass.
 
@@ -949,30 +990,34 @@ argument, and it uses no torch, no rank log and no process group.
 `InstanceB` of `harness/instance_b.py` does the work of B in RL80 at two extension points (section 2.4).
 Reasons for two extension points: RL80 requires one gather, so B needs one place before the gather, for the data that
 it shares, and one place after it, for the lists that it computes from the gathered data. A has no data of its own
-for these places, so its methods return `None` and empty lists.
+for these places, so its methods return `None` and an empty `ListsOfA`.
 
 1. **`after_run_shared(rank)`.** B reads the rank log of rank `rank` of A with the reader of the rank logs of
    [files.md](files.md). The path of the file is `config_dir` joined with `rank_log_name("A", rank)` of
    [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases).
-   1. B keeps the DUMPED records of the file as a list of `(call_id, case_id)` items, in the order of the file, for
-      item 2.2. The method returns the list of their call identifiers, which goes into the gather (RL80).
+   1. B filters the records of the file for those with `status == "DUMPED"` and keeps their
+      `(record["call"], record["case"])` pairs as a list of `(call_id, case_id)` items in file order on `self` for
+      item 2.2 (so rank `rank`'s log of A is read once and `case_id` stays local instead of going into the gather).
+      The method returns the list of their call identifiers, which goes into the gather (RL80).
    2. If the read fails, the method raises, and the rank ends as a crash (section 2.4.2). A and B have the same N
       (IB10, HL120), and the launcher of A creates each rank log of A that a rank of A did not create (RL10). Thus the
       file of rank `rank` of A exists.
-2. **`lists_of_a(final_replay_list, shared, recorded_calls, case_level_cases)`.** B calls two pure functions of
-   `replay_lists.py` and returns `ListsOfA(calls, not_dumped, not_found)`:
-   1. `calls_of_a(final_replay_list, dumped_in_a) -> tuple[list[str], dict[str, list[int]]]`, with `shared` as
-      `dumped_in_a`: `dumped_in_a[r]` holds the call identifiers with DUMPED in the rank log of rank r of A. The first
-      result is the list of A's calls: the calls of `final_replay_list` that are in `dumped_in_a[r]` for each r, in the
-      order of `final_replay_list` (RL80; [index.md](index.md), section 3.4.2.2). The second result maps each other
-      call of `final_replay_list`, in its order, to the ranks of A whose list does not have the call, in ascending
-      order. Section 7 writes CALL_A_NOT_DUMPED for these calls, and its `reason=` names these ranks (RL100, HLS17
-      row 27).
-   2. `calls_not_found(dumped_of_a, recorded_calls, case_level_cases) -> list[tuple[str, str]]`, with the DUMPED
-      records of item 1.1 as `dumped_of_a`. The result is the items of `dumped_of_a` whose call identifier is not in
-      `recorded_calls` and whose case identifier is not in `case_level_cases`, in the order of `dumped_of_a`. The case
-      identifier comes from the DUMPED record of A, because the call-to-case map of B has no entry for such a call
-      (RL80).
+2. **`lists_of_a(final_replay_list, gathered_shared, recorded_calls, case_level_cases)`.** This method must be called
+   only after `after_run_shared(rank)` on the same `InstanceB` object; if called before `after_run_shared()`, it raises
+   `RuntimeError`. B calls two pure functions of `replay_lists.py` and returns `ListsOfA(calls, not_dumped, not_found)`:
+   1. `calls_of_a(final_replay_list: list[str], dumped_in_a: list[list[str]]) -> tuple[list[str], dict[str, list[int]]]`,
+      with `gathered_shared` as `dumped_in_a`: `dumped_in_a` must have at least one rank (`len(dumped_in_a) >= 1`); if
+      `dumped_in_a` is empty, the function raises `ValueError`. `dumped_in_a[r]` holds the call identifiers with DUMPED
+      in the rank log of rank r of A. The first result is the list of A's calls: the calls of `final_replay_list` that
+      are in `dumped_in_a[r]` for each r, in the order of `final_replay_list` (RL80; [index.md](index.md), section
+      3.4.2.2). The second result maps each other call of `final_replay_list`, in its order, to the ranks of A whose
+      list does not have the call, in ascending order. Section 7 writes CALL_A_NOT_DUMPED for these calls, and its
+      `reason=` names these ranks (RL100, HLS17 row 27).
+   2. `calls_not_found(dumped_of_a: list[tuple[str, str]], recorded_calls: set[str], case_level_cases: set[str]) -> list[tuple[str, str]]`,
+      with the DUMPED records stored on `self` in item 1.1 as `dumped_of_a`. The result is the items of `dumped_of_a`
+      whose call identifier is not in `recorded_calls` and whose case identifier is not in `case_level_cases`, in the
+      order of `dumped_of_a`. The case identifier comes from the DUMPED record of A, because the call-to-case map of B
+      has no entry for such a call (RL80).
 3. **Inputs of item 2.2.**
    1. A call without a record in the rank log of B is a call identifier that is not a key of the call-to-case map:
       the rank adds each call to the map before it writes its ABOUT_TO_START (section 5.2.3.2), and each other record
@@ -981,8 +1026,8 @@ for these places, so its methods return `None` and empty lists.
    2. When the rank is in phase=after_run, the case-level statuses in its rank log are UNRESOLVABLE_PATH and
       NOT_REACHED (HLS15.2). The launcher writes FAILED_TO_START and the case-level UNSUPPORTED only after the
       instance ends (TD120; HLS17 rows 21 and 22).
-4. The list of A's calls is the same on all ranks of B, because `final_replay_list` and `shared` are the same on all
-   ranks (RL80).
+4. The list of A's calls is the same on all ranks of B, because `final_replay_list` and `gathered_shared` are the same
+   on all ranks (RL80).
 5. RL80 uses the DUMPED records of A, so the list of A's calls can contain a call that A later marked with
    CASE_CALLS_MISMATCH. B replays the inputs of A also for such a call. Its case cannot pass, because of the
    CASE_CALLS_MISMATCH of A (HLS17 row 20).

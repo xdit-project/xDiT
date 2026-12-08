@@ -10,6 +10,8 @@ from xfuser.model_executor.layers.usp import (
     USP,
     _ft_c_output_all_to_all,
     attention,
+    output_hop_codec,
+    output_hop_projected,
     usp_fused_a2a_input_k,
     usp_fused_a2a_input_q,
     usp_fused_a2a_input_v,
@@ -234,6 +236,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             # heads, interleaved RoPE, the projection's bias and the profile's Q/K Hadamard),
             # the scale exchange, the profile's quantization and the input hop; then the
             # packed MHA.
+            output_codec = output_hop_codec(attn.to_out[0]) if use_fused_a2a_output() else None
             if mono_gemm == "a6w6":
                 weight, weight_scale = qkv.weight_packed_host, qkv.weight_scale_host
             else:
@@ -258,6 +261,14 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 get_fused_a2a_profile(),
                 mono_gemm,
             )
+            if output_codec is not None:
+                hidden_states = output_hop_projected(
+                    output,
+                    projection=attn.to_out[0],
+                    codec=output_codec,
+                    logical_shape=(*hidden_states.shape[:-1], qkv.out_features // 3),
+                )
+                return attn.to_out[1](hidden_states)
             output = _ft_c_output_all_to_all(output.transpose(1, 2)).transpose(1, 2)
             return self._finish_attention(attn, output, activation_dtype)
 

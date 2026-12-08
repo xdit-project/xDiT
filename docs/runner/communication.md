@@ -260,7 +260,8 @@ xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
 and has the same requirements. It also needs INT8 or MXFP6 Q/K/V GEMMs: the runner
 fuses each self-attention's Q/K/V projections into one GEMM when it quantizes the
 weights to `int8` or `fp6`. With a `low=...,high=...` profile it runs only where the
-format is one of those two. Layers it cannot serve keep the Attention A2A path.
+format is one of those two. Layers it cannot serve keep the Attention A2A path. With
+`--attention_a2a_output mori`, the monokernel's attention output takes the output hop.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

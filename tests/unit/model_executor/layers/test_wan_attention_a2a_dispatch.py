@@ -167,8 +167,9 @@ class _HostProjection(_Projection):
         self.weight_scale_host = torch.zeros(1, dtype=torch.uint8)
 
 
-def _monokernel_layer(monkeypatch, projection, pre_attention):
+def _monokernel_layer(monkeypatch, projection, pre_attention, output_hop=False):
     """A fused Wan self-attention under Attention A2A, with --pre_attention_monokernel set or not."""
+    monkeypatch.setattr(transformer_wan, "use_fused_a2a_output", lambda: output_hop)
     monkeypatch.setattr(transformer_wan, "xFuserAiterInt8Linear", _Int8Projection)
     monkeypatch.setattr(transformer_wan, "xFuserMXFP6Linear", _HostProjection)
     monkeypatch.setattr(transformer_wan, "has_flydsl", lambda: True)
@@ -211,6 +212,41 @@ def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, proj
     assert args[5].shape == (4, 128)
     assert args[6:11] == (2, "rms_across_heads", "interleaved", True, 1e-6)
     assert args[-2:] == ("e4m3-e4m3", gemm)
+
+
+def test_wan_monokernel_sends_its_attention_output_through_the_output_hop(monkeypatch):
+    attn = _monokernel_layer(monkeypatch, _HostProjection(), pre_attention=True, output_hop=True)
+    out_projection, dropout = object(), mock.Mock(side_effect=lambda hidden: hidden + 1)
+    attn.to_out = [out_projection, dropout]
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    attention_output = torch.zeros(1, 32, 1, 128)
+    hops = []
+
+    def output_hop_projected(output, *, projection, codec, logical_shape):
+        hops.append((output, projection, codec, logical_shape))
+        return torch.zeros(logical_shape)
+
+    monkeypatch.setattr(transformer_wan, "output_hop_codec", lambda projection: "mxfp6")
+    monkeypatch.setattr(transformer_wan, "output_hop_projected", output_hop_projected)
+    monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention", lambda *args: attention_output)
+    monkeypatch.setattr(transformer_wan, "_ft_c_output_all_to_all", mock.Mock(side_effect=AssertionError))
+
+    result = processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
+
+    ((output, projection, codec, logical_shape),) = hops
+    assert output is attention_output and projection is out_projection and codec == "mxfp6"
+    assert logical_shape == (1, 4, 256)
+    assert torch.equal(result, torch.ones(1, 4, 256))
+
+
+def test_wan_monokernel_checks_the_output_projection_before_its_launch(monkeypatch):
+    attn = _monokernel_layer(monkeypatch, _HostProjection(), pre_attention=True, output_hop=True)
+    attn.to_out = [torch.nn.Linear(256, 16), torch.nn.Identity()]
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention", mock.Mock(side_effect=AssertionError))
+
+    with pytest.raises(RuntimeError, match="requires a quantized output projection; Linear consumes"):
+        processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
 
 
 def test_wan_self_attention_keeps_the_a2a_path_without_monokernel(monkeypatch):

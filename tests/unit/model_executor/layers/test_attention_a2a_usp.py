@@ -432,11 +432,24 @@ def test_a_sol_backend_runs_its_own_row_over_the_packed_input():
     assert kwargs == {"recipe": "i8fp8"}
 
 
+@pytest.mark.parametrize(
+    "backend",
+    [
+        AttentionBackendType.AITER_I8FP8_SOL,
+        # A per-tensor V scale.
+        AttentionBackendType.AITER_MXFP8_SOL,
+        # A per-tensor K scale.
+        AttentionBackendType.AITER_F8F6_SOL,
+        # A per-channel V scale.
+        AttentionBackendType.AITER_MXFP6_SOL,
+    ],
+)
 @pytest.mark.parametrize(("rank", "zeroed"), [(1, slice(5, 8)), (0, slice(0, 0))])
-def test_a_sol_backend_zeroes_the_kv_pad_rows_its_rank_holds_before_the_input_hop(rank, zeroed):
-    """Sol-Attn quantizes K/V over the valid tokens; the hop's per-tensor scales span every row."""
+def test_a_sol_backend_zeroes_the_kv_pad_rows_its_rank_holds_before_the_input_hop(backend, rank, zeroed):
+    """Sol-Attn quantizes K/V over the valid tokens; the hop's per-tensor and per-channel scales
+    span every row."""
     runtime = _runtime_state()
-    runtime.attention_backend = AttentionBackendType.AITER_I8FP8_SOL
+    runtime.attention_backend = backend
     key = torch.ones(1, 8, 2, 128)
 
     with (
@@ -455,12 +468,14 @@ def test_a_sol_backend_zeroes_the_kv_pad_rows_its_rank_holds_before_the_input_ho
     ("backend", "valid_kv_len"),
     [
         (AttentionBackendType.AITER_I8FP8, 13),
-        # The MXFP4 profile trims K/V at valid_kv_len itself, scales included.
+        # E8M0 scales throughout, and K/V trimmed at valid_kv_len by the hop itself.
         (AttentionBackendType.AITER_MXFP4_SOL, 13),
+        (AttentionBackendType.AITER_F6F6_SOL, 13),
+        (AttentionBackendType.AITER_F6F4_SOL, 13),
         (AttentionBackendType.AITER_I8FP8_SOL, None),
     ],
 )
-def test_the_kv_pad_rows_stay_as_they_are_unless_a_per_tensor_sol_row_takes_them(backend, valid_kv_len):
+def test_the_kv_pad_rows_stay_as_they_are_unless_a_sol_rows_scales_span_them(backend, valid_kv_len):
     runtime = _runtime_state()
     runtime.attention_backend = backend
     key = torch.ones(1, 8, 2, 128)

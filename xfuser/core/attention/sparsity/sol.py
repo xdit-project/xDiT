@@ -77,16 +77,17 @@ def _probe_aiter():
         # Predates the MXFP6 Q/K, FP8 V row, which is then reported as not served.
         quantize_v_fp8 = None
     try:
-        from aiter.ops.mha_v4 import mha_v4_sol_prequantized
+        from aiter.ops.mha_v4 import MHA_V4_SOL_PREQUANTIZED_RECIPES, mha_v4_sol_prequantized
     except ImportError:
         # Predates routing and pooling pre-quantized MX operands from their codes.
-        mha_v4_sol_prequantized = None
+        MHA_V4_SOL_PREQUANTIZED_RECIPES, mha_v4_sol_prequantized = (), None
     from aiter import dtypes
 
     return SimpleNamespace(
         fp8_dtype=dtypes.fp8,
         sol=mha_v4_sol,
         prequantized=mha_v4_sol_prequantized,
+        prequantized_recipes=MHA_V4_SOL_PREQUANTIZED_RECIPES,
         packed=mha_v4_packed,
         prepare=sol_prepare,
         native_fp8_format=native_fp8_format,
@@ -1038,8 +1039,12 @@ def _sol_attn_quantized(
 # and pooling read them directly, and codes quantized elsewhere, such as by Attention A2A's input
 # hop, serve them as well as the ones _quantize builds.
 SOL_ATTN_PER_TENSOR_RECIPES = ("fp8", "i8fp8")
-# The MX rows whose codes AITER's mha_v4_sol_prequantized routes and pools on itself.
-SOL_ATTN_PREQUANTIZED_MX_RECIPES = ("mxfp4",)
+# The MXFP8 row: FP8 codes, addressable as the per-tensor rows' are, under E8M0 1x32 Q/K scales,
+# which routing and pooling are handed along.
+SOL_ATTN_BLOCK_SCALED_RECIPES = ("mxfp8",)
+# The rows with an MXFP4 or MXFP6 operand, whose codes AITER's mha_v4_sol_prequantized routes and
+# pools on itself.
+SOL_ATTN_PREQUANTIZED_MX_RECIPES = ("f8f6", "mxfp6", "f6f6", "f6f4", "mxfp4")
 
 
 def sol_attn_prequantized_unavailable(recipe):
@@ -1047,28 +1052,30 @@ def sol_attn_prequantized_unavailable(recipe):
     if _AITER is None:
         return str(_sol_attn_unavailable())
     recipe = _resolve_recipe(recipe)
-    if recipe.id in SOL_ATTN_PER_TENSOR_RECIPES:
+    if recipe.id in SOL_ATTN_PER_TENSOR_RECIPES + SOL_ATTN_BLOCK_SCALED_RECIPES:
         return None
     if recipe.id in SOL_ATTN_PREQUANTIZED_MX_RECIPES:
-        if _AITER.prequantized is None:
-            return f"Sol-Attn's '{recipe.id}' row over pre-quantized operands needs AITER's mha_v4_sol_prequantized"
+        qk_format = _format(recipe.qk_format)
+        if (qk_format, qk_format, _format(recipe.v_format)) not in _AITER.prequantized_recipes:
+            return (
+                f"Sol-Attn's '{recipe.id}' row over pre-quantized operands needs an AITER whose "
+                "mha_v4_sol_prequantized serves it"
+            )
         return None
-    return (
-        f"Sol-Attn '{recipe.id}' takes no pre-quantized operands; the rows "
-        f"{', '.join(SOL_ATTN_PER_TENSOR_RECIPES + SOL_ATTN_PREQUANTIZED_MX_RECIPES)} do"
-    )
+    served = SOL_ATTN_PER_TENSOR_RECIPES + SOL_ATTN_BLOCK_SCALED_RECIPES + SOL_ATTN_PREQUANTIZED_MX_RECIPES
+    return f"Sol-Attn '{recipe.id}' takes no pre-quantized operands; the rows {', '.join(served)} do"
 
 
 def sol_attn_code_dtypes(recipe):
-    """The dtypes of `recipe`'s Q/K and V codes, as its quantizers return them; MX codes are bytes."""
+    """The dtypes of `recipe`'s Q/K and V codes, as its quantizers return them; MXFP4 and MXFP6
+    codes are bytes."""
     reason = sol_attn_prequantized_unavailable(recipe)
     if reason is not None:
         raise SolAttnUnsupported(reason)
     recipe = _resolve_recipe(recipe)
-    if recipe.id in SOL_ATTN_PREQUANTIZED_MX_RECIPES:
-        return torch.uint8, torch.uint8
     fp8 = _AITER.fp8_dtype
-    return (torch.int8 if recipe.qk_format == "INT8" else fp8), fp8
+    dtypes = {"INT8": torch.int8, "MXFP4": torch.uint8, "MXFP6": torch.uint8}
+    return dtypes.get(recipe.qk_format, fp8), dtypes.get(recipe.v_format, fp8)
 
 
 def sol_attn_bshd_prequantized(
@@ -1090,13 +1097,19 @@ def sol_attn_bshd_prequantized(
 
     For the per-tensor rows (SOL_ATTN_PER_TENSOR_RECIPES): BSHD codes of the dtypes
     sol_attn_code_dtypes gives and one float32 descale each, as the recipe's quantizers return
-    them. Routing reads the codes, so the result is what sol_attn_bhsd computes over the bf16
-    operands they were quantized from, wherever that happened.
+    them; for the MXFP8 row (SOL_ATTN_BLOCK_SCALED_RECIPES), Q's and K's E8M0 scale images in
+    place of theirs (Q's softmax multiplier folded in). Routing reads the codes, so the result is
+    what sol_attn_bhsd computes over the bf16 operands they were quantized from, wherever that
+    happened, but for K smoothing: codes quantized elsewhere keep K's shared component, which
+    sol_attn_bhsd's raw route (the per-tensor rows without head costs or a tilt) removes once it
+    passes AITER's smoothing gate, so past that gate the two differ, as _quantize notes for its
+    own path.
 
-    For the MXFP4 row: the codes and E8M0 scales as quantize_mxfp4_q (its softmax multiplier
-    folded in), quantize_mxfp4_k and quantize_v_mxfp4_fp6_p pack them, K and V viewed at the real
-    key length. AITER routes and pools on the codes' block means where sol_attn_bhsd takes them
-    from the BF16 input, so the selection and the pooled correction differ slightly from its.
+    For the rows with an MXFP4 or MXFP6 operand (SOL_ATTN_PREQUANTIZED_MX_RECIPES): the codes and
+    scales as the recipe's quantizers pack them (an MX Q's softmax multiplier folded in), K and V
+    viewed at the real key length. AITER routes and pools on the codes' block means where
+    sol_attn_bhsd takes them from the BF16 input, so the selection and the pooled correction
+    differ slightly from its.
 
     key_seqlen drops a trailing key pad as in sol_attn_bhsd; the query rows are all attended.
     """
@@ -1128,12 +1141,20 @@ def sol_attn_bshd_prequantized(
             qk_format,
             _format(recipe.v_format),
             beta=beta,
-            # Two E2M1 codes per byte.
-            softmax_scale=(2 * query.shape[-1]) ** -0.5 if softmax_scale is None else softmax_scale,
+            # None is AITER's 1/sqrt(128), the head dimension of every row.
+            softmax_scale=softmax_scale,
             block_tile=block_tile,
         )
-    for name, descale in (("Q", query_descale), ("K", key_descale), ("V", value_descale)):
-        if descale.dtype != torch.float32 or descale.numel() != 1:
+    block_scaled = recipe.id in SOL_ATTN_BLOCK_SCALED_RECIPES
+    for name, codes, descale in (("Q", query, query_descale), ("K", key, key_descale), ("V", value, value_descale)):
+        if block_scaled and name != "V":
+            expected = (*codes.shape[:3], codes.shape[-1] // 32)
+            if descale.dtype != torch.uint8 or tuple(descale.shape) != expected:
+                raise SolAttnUnsupported(
+                    f"Sol-Attn '{recipe.id}' takes {name}'s E8M0 scales as uint8 {expected}, got "
+                    f"{descale.dtype} {tuple(descale.shape)}"
+                )
+        elif descale.dtype != torch.float32 or descale.numel() != 1:
             raise SolAttnUnsupported(
                 f"Sol-Attn '{recipe.id}' takes one float32 {name} descale, got {descale.dtype} {tuple(descale.shape)}"
             )
@@ -1141,7 +1162,9 @@ def sol_attn_bshd_prequantized(
     block_tile = sol_attn_block_tile(recipe, block_tile)
     if key_seqlen is not None and key_seqlen < key.shape[1]:
         key, value = key[:, :key_seqlen], value[:, :key_seqlen]
-    key, value = _pad_codes_to_tile(key, value, recipe, block_tile)
+        if block_scaled:
+            key_descale = key_descale[:, :key_seqlen]
+    key, value, key_descale = _pad_codes_to_tile(key, value, key_descale, recipe, block_tile)
     _warn_if_kv_too_short(key.shape[1], block_tile[1])
     if softmax_scale is None:
         softmax_scale = query.shape[-1] ** -0.5
@@ -1159,14 +1182,18 @@ def sol_attn_bshd_prequantized(
     return out
 
 
-def _pad_codes_to_tile(key, value, recipe, block_tile):
-    """_pad_kv_to_tile for per-tensor K/V codes. A zero byte is a zero value in INT8 and both FP8
-    formats under any scale, and zero tokens leave the per-tensor amax as it was."""
+def _pad_codes_to_tile(key, value, key_descale, recipe, block_tile):
+    """_pad_kv_to_tile for addressable K/V codes. A zero byte is a zero value in INT8 and both FP8
+    formats under any scale, and zero tokens leave the per-tensor amax as it was. An E8M0 K scale
+    image gains the pad's rows too, in the storage AITER's scale reads run past."""
     pad = -key.shape[1] % block_tile[1]
     if pad == 0 or _takes_ragged_kv(recipe, block_tile):
-        return key, value
+        return key, value, key_descale
     widths = (0, 0, 0, 0, 0, pad)
-    return tuple(torch.nn.functional.pad(codes.view(torch.uint8), widths).view(codes.dtype) for codes in (key, value))
+    key, value = (torch.nn.functional.pad(codes.view(torch.uint8), widths).view(codes.dtype) for codes in (key, value))
+    if key_descale.dim() == 4:
+        key_descale = _with_scale_lookahead(torch.nn.functional.pad(key_descale, widths))
+    return key, value, key_descale
 
 
 def _restore_pad_rows(out, pad):

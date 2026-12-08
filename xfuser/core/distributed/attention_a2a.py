@@ -504,8 +504,9 @@ def configure_attention_a2a(
 
 def _without_unserved_sol_input(policy, resolved, attention_backend):
     """``resolved``, or its output hop alone where the backend's Sol-Attn row cannot consume the
-    input hop's operands with this AITER (the MXFP4 row needs mha_v4_sol_prequantized). That holds
-    under ``auto`` with the output hop; any other policy has no hop left and refuses."""
+    input hop's operands with this AITER (a row with an MXFP4 or MXFP6 operand needs an
+    mha_v4_sol_prequantized that serves it). That holds under ``auto`` with the output hop; any
+    other policy has no hop left and refuses."""
     recipe = sol_input_recipe(attention_backend) if resolved.enabled else None
     if recipe is None:
         return resolved

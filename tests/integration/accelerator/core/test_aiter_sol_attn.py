@@ -538,56 +538,55 @@ def test_sol_attn_publishes_a_head_cost_without_changing_the_output(recipe):
     assert (cost_sink <= num_q_tiles * _kv_blocks(key, recipe)).all()
 
 
-@pytest.mark.parametrize("recipe", ["fp8", "i8fp8"])
+@pytest.mark.parametrize("recipe", ["fp8", "i8fp8", "mxfp8"])
 @pytest.mark.parametrize("valid", [1024, 1001])
 def test_prequantized_operands_reproduce_the_raw_path(recipe, valid):
     """Attention A2A's input hop quantizes Q/K/V with the recipe's own quantizers before the
-    exchange. Handed those codes, the prequantized entry point has to compute exactly what the raw
-    one computes from the bf16 operands, a trailing key pad dropped by length included."""
+    exchange. Handed those codes (and MXFP8's E8M0 scales), the prequantized entry point has to
+    compute exactly what the raw one computes from the bf16 operands, a trailing key pad dropped by
+    length included."""
     _require_sol_recipe(recipe)
-    from aiter.ops.mha_v4 import quantize_fp8, quantize_fp8_rotated, quantize_int8
-
-    from xfuser.core.attention.sparsity.sol import sol_attn_bhsd, sol_attn_bshd_prequantized
+    from xfuser.core.attention.sparsity import sol
 
     query, key, value = _operands()
-    quantize_qk = quantize_int8 if recipe == "i8fp8" else quantize_fp8_rotated
 
     def bshd(tensor):
         return tensor.permute(0, 2, 1, 3).contiguous()
 
     with torch.no_grad():
-        q, q_descale = quantize_qk(bshd(query))
-        k, k_descale = quantize_qk(bshd(key)[:, :valid])
-        v, v_descale = quantize_fp8(bshd(value)[:, :valid])
-        expected, _ = sol_attn_bhsd(query, key, value, beta=0.5, recipe=recipe, key_seqlen=valid)
-        out = sol_attn_bshd_prequantized(q, k, v, q_descale, k_descale, v_descale, recipe=recipe, beta=0.5)
+        operands = sol._quantize(
+            sol._RECIPES[recipe], bshd(query), bshd(key)[:, :valid], bshd(value)[:, :valid], query.shape[-1] ** -0.5
+        )
+        (q, q_descale, _), (k, k_descale, _), (v, v_descale, _) = operands
+        expected, _ = sol.sol_attn_bhsd(query, key, value, beta=0.5, recipe=recipe, key_seqlen=valid)
+        out = sol.sol_attn_bshd_prequantized(q, k, v, q_descale, k_descale, v_descale, recipe=recipe, beta=0.5)
 
     assert torch.equal(out.permute(0, 2, 1, 3), expected)
 
 
+@pytest.mark.parametrize("recipe", ["f8f6", "mxfp6", "f6f6", "f6f4", "mxfp4"])
 @pytest.mark.parametrize("valid", [1024, 1001])
-def test_prequantized_mxfp4_operands_take_aiters_route_as_they_came(valid):
-    """The MXFP4 row routes and pools on the codes inside AITER, so xDiT's part is the hand-over:
-    the codes and scales untouched, with the call's beta, the row's tile and the head dim's
-    softmax scale, which the input hop folds into Q."""
-    _require_sol_recipe("mxfp4")
-    from aiter.ops import mha_v4
+def test_prequantized_mx_operands_take_aiters_route_as_they_came(recipe, valid):
+    """A row with an MXFP4 or MXFP6 operand routes and pools on the codes inside AITER, so xDiT's
+    part is the hand-over: the codes and scales untouched, with the call's beta, the row's tile and
+    the head dim's softmax scale, which the input hop folds into an MX Q."""
+    _require_sol_recipe(recipe)
+    from xfuser.core.attention.sparsity import sol
 
-    if not hasattr(mha_v4, "mha_v4_sol_prequantized"):
-        pytest.skip("this AITER predates mha_v4_sol_prequantized")
-    from xfuser.core.attention.sparsity.sol import sol_attn_bshd_prequantized
-
+    reason = sol.sol_attn_prequantized_unavailable(recipe)
+    if reason is not None:
+        pytest.skip(reason)
     query, key, value = (tensor.permute(0, 2, 1, 3).contiguous() for tensor in _operands())
-    mx = mha_v4.AttentionFormat.MXFP4
+    row = sol._RECIPES[recipe]
+    qk_format = sol._format(row.qk_format)
 
     with torch.no_grad():
-        q, q_scale = mha_v4.quantize_mxfp4_q(query, mha_v4.mha_v4_q_multiplier(query.shape[-1] ** -0.5))
-        k_raw, k_scale = mha_v4.quantize_mxfp4_k(key[:, :valid])
-        v_raw, v_scale = mha_v4.quantize_v_mxfp4_fp6_p(value[:, :valid])
-        k = mha_v4.mxfp4_k_view(k_raw, k_scale)
-        v = mha_v4.mxfp4_v_view(v_raw, v_scale, valid)
-        expected = mha_v4.mha_v4_sol_prequantized(q, k, v, q_scale, k_scale, v_scale, mx, mx, mx, beta=0.5)
-        out = sol_attn_bshd_prequantized(q, k, v, q_scale, k_scale, v_scale, recipe="mxfp4", beta=0.5)
+        operands = sol._quantize(row, query, key[:, :valid], value[:, :valid], query.shape[-1] ** -0.5)
+        (q, q_descale, _), (k, k_descale, _), (v, v_descale, _) = operands
+        expected = sol._AITER.prequantized(
+            q, k, v, q_descale, k_descale, v_descale, qk_format, qk_format, sol._format(row.v_format), beta=0.5
+        )
+        out = sol.sol_attn_bshd_prequantized(q, k, v, q_descale, k_descale, v_descale, recipe=recipe, beta=0.5)
 
     assert torch.equal(out, expected)
 

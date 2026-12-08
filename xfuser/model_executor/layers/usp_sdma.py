@@ -90,7 +90,7 @@ def _config() -> UlyssesA2AConfig:
 
 def selected() -> bool:
     """Whether Ulysses calls take this path (SDMA, or its layout over the default all-to-all)."""
-    return _config().mode != "default"
+    return _config().mode in ("sdma", "packed")
 
 
 def uses_sdma() -> bool:

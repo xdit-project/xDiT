@@ -9,16 +9,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# default: the process group's all-to-all (NCCL / RCCL); sdma: the copy engines; packed: the
-# SDMA path's layout and head groups over the default all-to-all (internal: tests and
-# diagnostics, to tell the transport's share of a gain from the layout's).
-ULYSSES_A2A_MODES = ("default", "sdma", "packed")
+# default: the process group's all-to-all (NCCL / RCCL); sdma: the copy engines; flydsl: AITER's
+# FlyDSL attention all-to-all; packed: the SDMA path's layout and head groups over the default
+# all-to-all (internal: tests and diagnostics, to tell the transport's share of a gain from the layout's).
+ULYSSES_A2A_MODES = ("default", "sdma", "flydsl", "packed")
 
 
 @dataclass(frozen=True)
 class UlyssesA2AConfig:
     """The Ulysses all-to-all (--ulysses_a2a) and its SDMA options (--ulysses_sdma_*), read by
-    xfuser/model_executor/layers/usp_sdma.py from the runtime config."""
+    xfuser/model_executor/layers/usp_sdma.py and xfuser/core/distributed/flydsl_ulysses.py
+    from the runtime config."""
 
     mode: str = "default"
     head_groups: int = 2

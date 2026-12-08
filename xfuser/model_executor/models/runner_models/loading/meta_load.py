@@ -1481,10 +1481,7 @@ class _BlockwiseDiskFiller:
         finally:
             device = torch.device(getattr(self, "device", "cpu"))
             if device.type in ("cuda", "npu"):
-                # get_timing_module() picks torch.npu on an effective NPU and
-                # torch.cuda otherwise, so this one call syncs the device the
-                # fill runs on without a vendor branch. Other device types
-                # (MUSA/MPS) keep the pre-existing no-synchronise behaviour.
+                # The timing module syncs the device the fill runs on.
                 get_timing_module().synchronize(device)
             # Lazily, because timing must never be the reason a fill fails: callers build this class
             # attribute-by-attribute in places, and a phase tally is not worth an AttributeError.

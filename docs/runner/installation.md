@@ -123,11 +123,13 @@ NPU parallelism notes: PipeFusion pipeline parallelism requires
 `pipeline_parallel_degree` 1 on NPU; a larger degree stops the run at startup.
 The `xFuserLongContextAttention` path (StepVideo, and Sana linear attention
 with sequence parallelism) requires the `yunchang` fork above; Ring attention on
-Ascend uses USP and does not need it. This stage rejects
-three options when an Ascend NPU is the effective device: `--use_onediff`
-(onediff/nexfort has no NPU backend), `--cache_method pipefusion` (PipeFusion
-requires a pipeline degree above 1), and `--attention_a2a` (the AITER
-CUDA/ROCm quantized-sidestream transport). The other step caches (`teacache`,
-`fbcache`, `dbcache`) remain available. See [communication](communication.md)
-for the `--attention_a2a` restriction. Sparse-attention, VSA, and quantized-GEMM
-support are not part of this stage.
+Ascend uses USP and does not need it.
+
+When an Ascend NPU is the effective device, three options are rejected at
+startup: `--use_onediff` (onediff/nexfort has no NPU backend), `--cache_method
+pipefusion` (PipeFusion requires a pipeline degree above 1), and
+`--attention_a2a` (the AITER CUDA/ROCm quantized-sidestream transport). The
+other step caches (`teacache`, `fbcache`, `dbcache`) remain available.
+`--use_torch_compile` stays opt-in and off by default; it is not recommended on
+NPU because the auto-migration patch breaks dynamo tracing. Sparse-attention,
+VSA, and quantized-GEMM support are not part of this stage.

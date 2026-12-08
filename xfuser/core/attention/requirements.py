@@ -17,6 +17,7 @@ from typing import Optional, Tuple
 import torch
 
 from xfuser.core.utils.aiter_imports import import_failure_reason, load_module
+from xfuser.envs import _is_npu
 
 
 # ---------------------------------------------------------------------------
@@ -81,15 +82,9 @@ def device_arch() -> str:
     The cache is keyed on the index because the probe is about an index, not
     because ranks share one: each rank is its own process with its own cache.
     """
-    from xfuser.envs import _is_npu
-
-    # _is_npu() guard: NPU has no gcnArchName (transfer_to_npu aliases
-    # get_device_properties to _NPUDeviceProperties, whose gcnArchName is
-    # None), so report "no arch" and let arch-gated backends fall back instead
-    # of reading a None field. Keyed on the effective device (a dual CUDA+NPU
-    # host that actually runs CUDA must keep its real arch). This single
-    # definition replaces the previous duplicate; the CUDA/ROCm branch below is
-    # byte-for-byte the original.
+    # NPU has no gcnArchName (transfer_to_npu aliases get_device_properties to a
+    # type whose gcnArchName is None): report "no arch" so arch-gated backends
+    # fall back instead of reading a None field.
     if _is_npu():
         return ""
     if not torch.cuda.is_available():
@@ -320,11 +315,8 @@ def _platform() -> str:
     torch.version.hip is None on a CPU-only build just as it is on an NVIDIA
     one.
 
-    Delegates to ``xfuser.envs.get_platform()`` so the platform a PLATFORM()
-    gate reads agrees with the device ``get_device()`` selects and the arch
-    ``device_arch()`` probes: GPU-first, NPU only when no CUDA/ROCm/MUSA/MPS
-    device is effective. The probe is re-imported each call because tests
-    patch ``xfuser.envs`` and clear this cache.
+    Delegates to ``xfuser.envs.get_platform()`` so it agrees with the device
+    ``get_device()`` selects (GPU-first, NPU only when no GPU is effective).
     """
     from xfuser import envs
 
@@ -346,8 +338,7 @@ class CUDA_CAPABILITY(Requirement):
         found = torch.cuda.get_device_capability(torch.cuda.current_device())
         if found is None:
             # NPU: transfer_to_npu aliases get_device_capability to torch.npu's,
-            # which returns None (no compute-capability concept). Report the gate
-            # unmet so capability-gated CUDA backends fall back on NPU.
+            # which is None (no compute-capability concept).
             return f"requires compute capability >= {self.minimum}, unavailable on this device"
         if found < self.minimum:
             return f"requires compute capability >= {self.minimum}, found {found}"

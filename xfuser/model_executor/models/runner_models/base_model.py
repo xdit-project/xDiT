@@ -94,13 +94,7 @@ packages_info = PACKAGES_CHECKER.get_packages_info()
 
 
 def _profiler_device_activities() -> list:
-    """Return the device-appropriate profiler activity pair.
-
-    On NPU, ``torch.profiler.ProfilerActivity.CUDA`` does not trace NPU kernels;
-    ``torch_npu.profiler.ProfilerActivity.NPU`` is the matching activity. The
-    CUDA path is kept byte-for-byte for GPU hosts (CUDA-protection rule), and a
-    CPU-only fallback keeps profiling usable if torch_npu.profiler is absent.
-    """
+    """The profiler activity pair for the effective device (NPU or CUDA)."""
     if _is_npu():
         try:
             import torch_npu.profiler as _npu_profiler
@@ -1117,10 +1111,7 @@ class xFuserModel(abc.ABC):
         rather than a wrapper because pre-hooks run before the compiled forward is entered.
         """
         if _is_npu():
-            # NPU: the Graph capture chain (Inductor + this step boundary marker)
-            # has not been measured on NPU. Keep the marker off on NPU (conservative
-            # default) so no unverified CUDA-graph replay is requested; the user must
-            # decide before enabling it.
+            # CUDA-graph replay is unmeasured on NPU; keep the marker off.
             return
         if getattr(component, "_xfuser_marks_cudagraph_steps", False):
             return

@@ -7,6 +7,7 @@ import weakref
 
 import torch
 
+from xfuser.envs import _is_npu
 from xfuser.model_executor.layers.ltx2.na3d_eager_attn import (
     LTX2VideoVaeEagerSdpaAttnProcessor,
 )
@@ -32,13 +33,8 @@ class LTX2VideoVaeMfmaAttnProcessor:
     def __init__(self):
         from aiter.ops.triton.attention.na3d_flash import na3d_flash_attn
 
-        from xfuser.envs import _is_npu
-
-        # transfer_to_npu aliases torch.cuda.is_available() to True on NPU and
-        # get_device_properties().gcnArchName to None, so without the explicit NPU
-        # gate this would fall past the CUDA check and crash on None.split(). AITER
-        # flash-NA3D is CUDA/ROCm-only: raise so callers fall back on NPU. Keyed on
-        # the effective device so a dual CUDA+NPU host running CUDA still uses it.
+        # AITER flash-NA3D is CUDA/ROCm-only; the alias makes torch.cuda report the
+        # NPU and gcnArchName None, so gate on the effective device explicitly.
         if not torch.cuda.is_available() or _is_npu():
             raise RuntimeError("AITER flash-NA3D requires a ROCm device.")
         arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]

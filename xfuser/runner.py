@@ -78,9 +78,7 @@ def _select_output_owner(output: DiffusionOutput | None) -> int:
     if backend == "nccl":
         device = torch.device("cuda", torch.cuda.current_device())
     elif backend == "hccl":
-        # NPU collective backend: hccl only all-reduces NPU tensors — a CPU
-        # candidate raises "RuntimeError: No backend type associated with device
-        # type cpu" at the all_reduce below. Mirror the nccl branch on npu.
+        # hccl only all-reduces NPU tensors; mirror the nccl branch on npu.
         from xfuser.envs import _is_npu
 
         if not _is_npu():

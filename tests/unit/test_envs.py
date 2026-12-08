@@ -351,7 +351,9 @@ class TestIsNpuHardening(unittest.TestCase):
                 self.assertFalse(envs._is_cuda())
 
     def test_hip_not_preempted_when_alias_inactive(self):
-        # Same for a ROCm build: without the alias the HIP probe is truthful.
+        # A ROCm build with the alias inactive keeps its ROCm semantics: NPU
+        # runtime presence alone must not preempt ROCm (a dual ROCm+NPU host that
+        # opted out of automigration keeps ROCm).
         with patch("xfuser.envs._cuda_aliased", False):
             with patch("xfuser.envs._npu_runtime_available", return_value=True):
                 with (
@@ -359,6 +361,16 @@ class TestIsNpuHardening(unittest.TestCase):
                     patch("torch.cuda.is_available", return_value=True),
                 ):
                     self.assertTrue(envs._is_hip())
+
+    def test_hip_preempted_only_while_alias_active(self):
+        # While the transfer_to_npu alias is active, torch.cuda.is_available()
+        # reports the NPU backend, so the HIP probe must not treat it as a GPU.
+        with patch("xfuser.envs._cuda_aliased", True):
+            with (
+                patch("torch.version.hip", "7.0"),
+                patch("torch.cuda.is_available", return_value=True),
+            ):
+                self.assertFalse(envs._is_hip())
 
 
 if __name__ == "__main__":

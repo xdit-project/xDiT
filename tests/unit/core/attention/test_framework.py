@@ -131,11 +131,8 @@ def test_device_arch_follows_the_current_device():
     try:
         with (
             # device_arch() guards on _is_npu() (NPU has no gcnArchName); the
-            # test only exercises the CUDA branch, so simulate a non-NPU host
-            # here. Must be xfuser.envs._is_npu: device_arch() does a
-            # function-level import each call; requirements has no such
-            # attribute to patch.
-            mock.patch("xfuser.envs._is_npu", return_value=False),
+            # test only exercises the CUDA branch, so simulate a non-NPU host.
+            mock.patch("xfuser.core.attention.requirements._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", _Props),
             mock.patch.object(torch.cuda, "current_device") as current,

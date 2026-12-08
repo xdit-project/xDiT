@@ -1,77 +1,30 @@
 import os
 import torch
 
-# NPU auto-migration: when torch_npu is installed, globally map torch.cuda.* ->
-# torch.npu.* (synchronize / empty_cache / Stream / Event / memory_* /
-# current_device / device_count / pin_memory / device-generating torch functions ...),
-# so the whole library's mechanical torch.cuda.* call sites run on NPU untouched.
-# This is a guarded conditional import: on CUDA/CPU hosts without torch_npu it is a
-# no-op, and the GPU code path runs byte-for-byte unchanged (CUDA-protection rule).
-# It must be imported before any other module touches torch device APIs, hence the
-# position at the very top of envs (the first device-probing module the library
-# imports).
-#
-# Dual gate: activate the auto-migration only when it is opted in with the exact
-# value "1" (XDIT_NPU_AUTOMIGRATION=1) AND torch_npu is importable AND an NPU
-# device is actually present. A host that sets the variable to anything other
-# than "1" (e.g. "false", "0", or unset), that has torch_npu installed but no
-# NPU hardware (torch.npu.is_available() is False), or that did not opt in keeps
-# its original device semantics untouched instead of being mis-mapped to a
-# non-existent npu backend.
-#
-# Opt-in and default-off: the migration is on only for the exact value "1". A
-# host that has both CUDA cards and torch_npu therefore keeps its original CUDA
-# semantics by default instead of silently preferring NPU. A default-off host
-# never probes the NPU runtime at import time (torch.npu.is_available() runs
-# only after an explicit opt-in), so importing xfuser on a CUDA/CPU host does not
-# initialise a CANN/ACL runtime it is not going to use.
-#
-# Device *selection* (get_device / get_torch_distributed_backend / get_platform)
-# is independent of the alias: it reflects NPU runtime availability whether or
-# not auto-migration is opted in, so an NPU-only host is still selected as NPU
-# (npu / hccl) even though the process-wide alias is off by default. `_is_npu()`
-# is the single "NPU is the effective device" predicate: it is
-# `_npu_runtime_available()` minus hosts on which a GPU get_device prefers is
-# effective, so a dual CUDA+NPU host running CUDA keeps its GPU path.
+# Opt-in torch.cuda.* -> torch.npu.* auto-migration: with XDIT_NPU_AUTOMIGRATION=1
+# and torch_npu present, importing torch_npu.contrib.transfer_to_npu aliases the
+# device APIs so the library's torch.cuda.* call sites run on NPU untouched. It is
+# imported before any other device probe, and is off by default so a CUDA host with
+# torch_npu keeps CUDA semantics. Device selection (get_device/get_platform) does
+# not depend on the alias.
 
 
 def _automigration_opt_in() -> bool:
-    """Whether the cuda->npu auto-migration is explicitly requested.
-
-    Only the exact value ``"1"`` opts in; ``"false"``/``"0"``/unset keep the
-    process on its original device semantics. A default-off host never probes
-    the NPU runtime at import time (see ``_install_npu_automigration``).
-    """
+    """Whether the cuda->npu alias was requested (only the exact value "1")."""
     return os.environ.get("XDIT_NPU_AUTOMIGRATION", "0") == "1"
 
 
 def _npu_runtime_available() -> bool:
-    """Whether an Ascend NPU runtime is importable, present and usable.
-
-    Runtime availability, independent of the opt-in migration alias: with
-    ``XDIT_NPU_AUTOMIGRATION=0`` an NPU host is still an NPU host and must
-    select ``npu`` / ``hccl``; it simply does not globally alias
-    ``torch.cuda.*`` -> ``torch.npu.*``. This is the probe ``_is_npu()``
-    consults; it never raises whatever torch_npu/CANN reports.
-    """
+    """Whether an Ascend NPU runtime is importable and usable; never raises."""
     try:
         return bool(hasattr(torch, "npu") and torch.npu.is_available())
     except Exception:
-        # torch_npu importable but CANN/ACL init raised (version mismatch,
-        # missing runtime): behave as no NPU rather than crashing callers.
+        # torch_npu importable but CANN/ACL init raised: treat as no NPU.
         return False
 
 
 def _install_npu_automigration() -> bool:
-    """Install the process-wide cuda->npu alias when opted in and possible.
-
-    Returns True only when the alias was actually installed, so ``_cuda_aliased``
-    can never disagree with the real migration state. Probes the NPU runtime only
-    after an explicit opt-in (a default-off host keeps CUDA semantics untouched
-    and never initialises CANN/ACL at import). An opt-in whose transfer_to_npu
-    cannot be imported raises a clear error instead of silently proceeding with a
-    stale ``_cuda_aliased``.
-    """
+    """Install the cuda->npu alias when opted in on an NPU host; True only if installed."""
     if not _automigration_opt_in():
         return False
     if not _npu_runtime_available():
@@ -131,8 +84,7 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     "CUDA_VISIBLE_DEVICES": lambda: os.environ.get("CUDA_VISIBLE_DEVICES", None),
     # this is used for configuring the default logging level
     "XDIT_LOGGING_LEVEL": lambda: os.getenv("XDIT_LOGGING_LEVEL", "INFO"),
-    # opt in to the torch.cuda.* -> torch.npu.* auto-migration (off by default;
-    # set to 1 to migrate torch.cuda.* call sites to an available NPU device)
+    # opt in to the torch.cuda.* -> torch.npu.* auto-migration (off by default)
     "XDIT_NPU_AUTOMIGRATION": lambda: os.environ.get("XDIT_NPU_AUTOMIGRATION", "0"),
     # this is used to set the static scale for AITER FP8 attention when descale vectors are used
     "AITER_FP8_STATIC_SCALE_WITH_DESCALE": lambda: os.environ.get("XFUSER_AITER_FP8_STATIC_SCALE_WITH_DESCALE", None),
@@ -161,21 +113,16 @@ environment_variables: Dict[str, Callable[[], Any]] = {
 
 
 def _is_hip():
-    # A ROCm or CUDA build of torch can run with no visible GPU.
-    # Gate on the migration alias rather than on _is_npu(): only while the
-    # transfer_to_npu alias is active does torch.cuda.is_available() lie (report
-    # True for NPU). Without the alias the ROCm probe is truthful, so a ROCm
-    # build that also has torch_npu keeps its ROCm semantics when the user opted
-    # out of automigration (no NPU preemption).
+    # A ROCm or CUDA build of torch can run with no visible GPU. The transfer_to_npu
+    # alias makes torch.cuda.is_available() report the NPU, so a ROCm-build torch with
+    # torch_npu would look like an AMD GPU; exclude it while aliased, as for _is_cuda().
     return torch.version.hip is not None and torch.cuda.is_available() and not _cuda_aliased
 
 
 def _is_cuda():
-    # Gate on the migration alias rather than on _is_npu(): only while the
-    # transfer_to_npu alias is active does torch.cuda.is_available() lie (report
-    # True for NPU). Without the alias the CUDA probe is truthful, so a CUDA
-    # build that also has torch_npu keeps its CUDA semantics when the user opted
-    # out of automigration (no NPU preemption).
+    # The transfer_to_npu alias makes torch.cuda.is_available() report the NPU, so
+    # a CUDA-build torch with torch_npu would look like an NVIDIA GPU; exclude it
+    # while aliased. Device selection stays truthful without the alias.
     return torch.version.cuda is not None and torch.cuda.is_available() and not _cuda_aliased
 
 
@@ -192,29 +139,12 @@ def _is_mps():
 
 
 def _is_npu() -> bool:
-    """Whether NPU is the device this process will actually run on.
-
-    One predicate for the whole library. ``_npu_runtime_available()`` answers
-    "an NPU runtime is reachable"; ``_is_npu()`` narrows it to "NPU is the
-    device this process runs on" by excluding hosts on which a GPU that
-    ``get_device`` prefers is effective (CUDA/ROCm/MUSA/MPS). Guards that
-    narrow GPU-only behaviour (arch probes, value-domain rejections,
-    torch.compile/CUDA-graph opt-outs) key on this single predicate, so a dual
-    CUDA+NPU host running CUDA keeps its GPU path. It matches
-    ``get_device()``'s ordering: an accelerator that ``get_device`` prefers
-    over NPU makes NPU non-effective.
-    """
+    """Whether NPU is the effective device (runtime available, no GPU preferred)."""
     return _npu_runtime_available() and not (_is_cuda() or _is_hip() or _is_musa() or _is_mps())
 
 
 def get_timing_module():
-    """The torch submodule whose Event/synchronize time the effective device.
-
-    On an effective NPU host, ``torch.cuda.Event`` is a dummy on a CPU-only
-    build and ``torch.npu.Event`` is the real one; a default-off run (no
-    process-wide cuda->npu alias) routes its timing through here so single-card
-    inference needs no alias. The CUDA/ROCm path is the original module.
-    """
+    """The torch submodule whose Event/synchronize/memory_* the effective device uses."""
     if _is_npu():
         return torch.npu
     return torch.cuda
@@ -388,9 +318,7 @@ class PackagesEnvChecker:
     def check_aiter(self):
         """Return True if the device has an AITER architecture and AITER loads."""
         if _is_npu():
-            # AITER is a ROCm/CUDA library. On NPU the ROCm arch probes below would
-            # hit torch.cuda.get_device_properties(...).gcnArchName == None (the
-            # transfer_to_npu alias), so never enter them on NPU.
+            # AITER is ROCm/CUDA-only; its arch probes read gcnArchName (None on NPU).
             return False
         if not torch.cuda.is_available():
             return False
@@ -475,10 +403,7 @@ class PackagesEnvChecker:
 
     def _on_mi3xx(self):
         if _is_npu():
-            # NPU has no gcnArchName (transfer_to_npu aliases
-            # torch.cuda.get_device_properties(device).gcnArchName to None), and
-            # no ROCm generation. The ROCm arch probes below would raise
-            # TypeError (None is not iterable), so short-circuit on NPU.
+            # NPU has no gcnArchName/ROCm generation.
             return False
         device = torch.cuda.current_device()
         gcn_arch_name = torch.cuda.get_device_properties(device).gcnArchName
@@ -486,7 +411,7 @@ class PackagesEnvChecker:
 
     def _on_rdna4(self):
         if _is_npu():
-            # NPU has no gcnArchName / no ROCm generation: never report RDNA4.
+            # NPU has no gcnArchName/ROCm generation.
             return False
         device = torch.cuda.current_device()
         gcn_arch_name = torch.cuda.get_device_properties(device).gcnArchName
@@ -494,7 +419,7 @@ class PackagesEnvChecker:
 
     def _on_gfx1250(self):
         if _is_npu():
-            # NPU has no gcnArchName / no ROCm generation: never report gfx1250.
+            # NPU has no gcnArchName/ROCm generation.
             return False
         device = torch.cuda.current_device()
         gcn_arch_name = torch.cuda.get_device_properties(device).gcnArchName

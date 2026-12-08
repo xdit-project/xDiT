@@ -90,9 +90,8 @@ def test_mxfp8_sparge_refuses_gfx942_while_fp8_sparge_accepts_it():
     try:
         with (
             # These gates are about the ROCm device arch, so pin the process to a
-            # non-NPU host: device_arch() short-circuits to "" on an effective NPU
-            # (a real NPU host installs torch_npu), which would bypass the mock.
-            mock.patch("xfuser.envs._is_npu", return_value=False),
+            # non-NPU host: device_arch() short-circuits to "" on an effective NPU.
+            mock.patch("xfuser.core.attention.requirements._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
             mock.patch.object(torch.cuda, "current_device", return_value=0),

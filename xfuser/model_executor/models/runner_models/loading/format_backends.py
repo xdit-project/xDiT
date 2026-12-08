@@ -130,16 +130,11 @@ def _probe_diffusers_config(kind: str) -> tuple[bool, str | None]:
 
 
 def _gcn_arch_name() -> str | None:
-    # Lazy import keeps this dependency-light module from pulling xfuser.envs at
-    # module scope; envs is the first module imported anyway, so no cycle.
+    # Lazy import keeps this module torch-free at import time.
     from xfuser.envs import _is_npu
 
     if _is_npu():
-        # NPU has no gcnArchName field (transfer_to_npu aliases get_device_properties
-        # to _NPUDeviceProperties, whose gcnArchName is None): the AITER/ROCm arch
-        # probes must not read it on NPU — report "no arch" so the probes fall back.
-        # Keyed on the effective device: a dual CUDA+NPU host running CUDA keeps its
-        # real gcnArchName.
+        # NPU has no gcnArchName (None): report "no arch" so arch probes fall back.
         return None
     try:
         torch = import_module("torch")

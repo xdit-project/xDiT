@@ -1,10 +1,10 @@
-"""Behavioral regression tests for the NPU guards (PR #1098, review R5).
+"""Behavioral regression tests for the NPU guards.
 
 Each test pins the device predicate at its module boundary and asserts the real
 observable behavior a guard produces, so a refactor that drops any of these
 guards fails here on the CPU CI host -- no Ascend NPU hardware is needed. The
 probe is mocked; the value-domain rejections, arch fallbacks and step-marker
-opt-outs are the externally observable behavior the PR adds.
+opt-outs are the externally observable behavior under test.
 """
 
 from unittest import mock
@@ -39,7 +39,8 @@ def test_pipefusion_cache_method_is_rejected_on_npu(npu_effective):
         xFuserArgs(model="test", cache_method="pipefusion")
 
 
-def test_device_arch_reports_no_arch_on_npu(npu_effective):
+def test_device_arch_reports_no_arch_on_npu(monkeypatch):
+    monkeypatch.setattr(requirements, "_is_npu", lambda: True)
     requirements._arch_of.cache_clear()
     try:
         assert requirements.device_arch() == ""
@@ -153,7 +154,7 @@ def test_platform_and_device_agree_on_an_effective_npu(npu_effective):
 
 
 # ---------------------------------------------------------------------------
-# R6: device routing (hadamard.prepare / broadcast_load / _timed)
+# device routing (hadamard.prepare / broadcast_load / _timed)
 #
 # The default-off NPU path must actually enter the device work, and MUSA/MPS
 # must keep the behaviour the base code had (a torch.cuda.is_available() gate is

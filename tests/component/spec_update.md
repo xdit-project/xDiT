@@ -21,17 +21,12 @@ Coverage: CP10-CP150, HL10 (the kinds of components), UC5, UC9.
 
 ### Split of the work into sessions
 
-Four sessions update instance_a.md, one after another: S1, S2, S3 and S4. The rules have the labels R1-R5. These
-labels are not numbers, so that a reference such as "item 14" always means an item of the subsection "Coverage and
-items".
+Four sessions update instance_a.md, one after another: S1, S2, S3 and S4. The rules have the labels R1-R5.
 
-**R1. Handover between the sessions.** Each session does only the work of its entry. At its end, it deletes its entry
-and the items of the subsection "Coverage and items" that it addressed. For an item that it addressed in part, it
-deletes only that part. The other items keep their numbers. If another section of this document refers to a deleted
-item, the session changes the reference to the section of instance_a.md that now has the content. These references
-exist: item 14 (the instance_b.md section, item 12.1) and item 14.5 (the harness_tests.md section, item 10). A session
-that deletes its entry also changes the references to that entry: S4.3.1 refers to S3.3.6, so S3 writes the content of S3.3.6 into S4.3.1. S4 also deletes the subsection "Split of the work into sessions", and changes the references to
-R2 (the instance_b.md section, item 13) to instance_a.md section 2.4. S4.3.13 has references from the instance_b.md
+**R1. Handover between the sessions.** Each session does only the work of its entry. At its end, it moves its entry to
+the subsection "Implemented". If another section of this document refers to the entry, the session changes the
+reference to the section of instance_a.md that now has the content. S4 also deletes the subsection "Split of the work
+into sessions", and changes the references to R2 (the instance_b.md section, item 13) to instance_a.md section 2.4. S4.3.13 has references from the instance_b.md
 section (item 19.5) and the harness_tests.md section (item 21). S4 changes these references to the sections of
 instance_a.md that then have the content.
 
@@ -53,7 +48,93 @@ uses one of them, and before it changes a file that is up to date: index.md, tes
 requirements.md and requirements_appendix_a.md.
 
 **R5. Code links.** The links follow index.md section 5.5. Each session verifies the links of the sections that it
-writes. S4 verifies the whole file (item 10).
+writes. S4 verifies the whole file (S4.2.4).
+
+**S4. phase=replay: the fidelity check and the lock step.**
+
+1. Requirements: RL90, RL100 (also the replay of the inputs of A in B), RL65 (in the replays), IA40, IA50 and IA60
+   (the flag changes only the outcome, not the run), CP85.5, HLS17 (the statuses that a rank writes), FD30.1, FD30.2,
+   FD30.4 and FD30.6 (the read of the data of a call and the warnings of the replays).
+2. Items:
+   1. Old section 4.3: two replays, with NON_DETERMINISTIC_A and REPLAY_MISMATCH_A. IA40 and RL100: one fidelity check
+      replay, which gives FIDELITY_PASSED or FIDELITY_FAILED. The flag of IA50 changes only the outcome.
+   2. Old section 2, item 7: the synchronization at the end of each case. RL100: lock step for each call, with a device
+      synchronization and a barrier before and after each replay.
+   3. Old section 6: the old statuses. Use the statuses of HLS17.
+   4. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3 (rank log, call
+      identifier, fidelity check override flag).
+   5. The replays call the component through `replay_target()` of
+      [component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 5.7. Counting is off
+      during the replays (component_paths.md section 5.1.3).
+   6. RL80 and RL100. phase=replay: the fidelity checks run over the final replay list (instance_a.md section 6.2), in
+      its order and in the lock step of RL100.
+3. Content:
+   1. The procedure of RL100 for a list of calls, in the lock step: steps 1-7, the failure statuses, the
+      synchronizations and the barriers also after a failure, RL65.2, and the end at once of RL65.4 with
+      `end_with_exception()` (instance_a.md section 2.7.2). It runs the fidelity checks over the final
+      replay list (RL90) and, in B, the replay of the inputs of A over the list of A's calls (R2). The cast to the
+      reference dtype in step 2 is an extension point (IB18). In B, when the fidelity check of a call that is not in
+      the list of A's calls ends, the rank writes CALL_A_NOT_DUMPED (RL100, HLS17 row 27; instance_a.md section 6.4.2.1 gives the calls
+      and the ranks of A for `reason=`).
+   2. The random-number states: save, restore, and restore again also after a failure (RL100 step 4). They and the
+      synchronizations of steps 3 and 5 and of RL65 go through `harness/device.py` (instance_a.md section 2.8). In CPU
+      mode, only the CPU state exists, and the synchronizations do nothing (HL140).
+   3. The inputs as new tensors with the memory layout of the run (FD30.1): `torch.load()` with `weights_only=False`
+      (the data files are not a security boundary, FD30) and without `map_location`, so each tensor gets the device of
+      the run (instance_a.md section 2.8, item 3). A replay never refills old tensors (Old section 4.1, item 1;
+      `MaskMetaCache` still matches by identity,
+      [attention_mask.py:75](../../../xDiT/xfuser/model_executor/layers/attention_mask.py#L75-L75)). The call goes
+      through `replay_target()` (component_paths.md section 5.7) with counting off (CP80.1). Decide what the harness
+      does about the environment variable `TORCH_FORCE_WEIGHTS_ONLY_LOAD`: it makes `torch.load()` use
+      `weights_only=True` also when the call passes `weights_only=False`
+      ([serialization.py:1480-1494](../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1480-L1494),
+      torch 2.13), and then the read of a file with a type that the weights-only unpickler rejects fails with
+      FIDELITY_READ_FAILED or REPLAY_READ_FAILED.
+   4. The bitwise comparison (Old section 4.2; decision S4.4.1).
+   5. The outputs that the test compares (Old section 5), in instance_a.md section 9. checks.md describes the checks.
+   6. The statuses that a rank writes, as a list that refers to HLS17 (Old section 6, item 4), in instance_a.md
+      section 10.
+   7. Delete Old sections 4.3 and 4.4 (S4.2.1).
+   8. The replays, with the reads and the casts of RL100 step 2, run inside the `torch.inference_mode()` block of
+      instance_a.md section 2.6, item 1.4 (RL90).
+   9. Write the extension points of S4 into the table of instance_a.md section 2.4 and into the instance_b.md section
+      of this document (R2). They include the variant of B of RL100 (instance_a.md section 2.4, item 1).
+   10. The call of `dumped_call_settled()` (instance_a.md section 2.4) after REPLAYED, after each failure status of
+       the replay of the inputs of A, and after CALL_A_NOT_DUMPED.
+   11. The barrier at the end of phase=replay (instance_a.md section 8, item 1) comes after the last record of
+       phase=replay of the rank, also after the deletions of RL120 in B. Keep section 7 consistent with it.
+   12. Fill the dependencies of `harness/replay.py` in the table of instance_a.md section 2.3.
+   13. The alignment check of FD30.4, after the read of step 2, and in the replay of the inputs of A, after the
+       cast: for each input tensor with at least one element, the rank compares the remainders of the data pointer of
+       the run (instance_a.md section 5.3.6) and of the restored tensor modulo the alignment of the device of the tensor (instance_a.md
+       section 2.8, item 3.4). The check skips tensors with 0 elements, because a kernel reads no memory through them,
+       and the tensors that the cast of B makes (FD30.4). A difference adds a warning that names the input, both remainders and the alignment. The
+       warnings of a replay go into the next status record of the call: the status of step 6 or 7, or the failure
+       status of RL100 (FD30.6).
+   14. The input of section 7 from phase=after_run: the final replay list and `ListsOfA` (instance_a.md section
+       6.1.9). Section 7 writes CALL_A_NOT_DUMPED for the keys of `ListsOfA.not_dumped`, not for the calls that are
+       missing in `ListsOfA.calls`, so A, with empty lists, writes none. The replay of the inputs of A needs the paths
+       of the data files of A for each call of `ListsOfA.calls`. Recommendation: the read of instance_a.md section
+       6.4.1 also keeps the field `files=` of each DUMPED record of A, so that B needs no second copy of the rules of
+       the file names (as instance_a.md section 2.4, item 3, gives for `dumped_call_settled()`).
+4. Decisions:
+   1. A difference of the strides or of the memory format of a tensor output. Recommendation: not a FIDELITY_FAILED,
+      because RL100 step 6 compares "each of the elements" of the output, and FD30.2 keeps only the dtype, the sizes
+      and the values of an output.
+5. Work for other sections of this document: future_work/index.md (items 3 and 7 of its section: Old section 4.3, and
+   the limitation of RL100); checks.md (the output file of the replay in B, and the captured output of A); statuses.md
+   (the statuses that a rank writes); instance_b.md (item 12.3 of its section refers to S4.3.1, and item 12.5 to the
+   CALL_A_NOT_DUMPED records of S4.3.1; the Coverage line, R2); harness_tests.md (HL140: a random rank fails a fidelity check, raises in a replay or hangs in a replay); the
+   index.md section, item 2: ask the user about the line of instance_a.md in index.md section 6.4 (R4).
+
+### Coverage
+
+Coverage: IA10-IA40, IA80, HL20, HL50, HL80, HL100 (the modules), HL120 (the check of N), HL140 (CPU mode), TD50 (the
+parsing), TD200, CP90, HLS17 rows 19, 20 and 26, RL10 (what the rank writes), RL20, RL30, RL40, RL50, RL60, RL65, RL70,
+RL80 (also the variant of B), RL90 (the fidelity check), RL100, RL125, RL130, FD30 (the save and the read of the data of
+a call).
+
+### Implemented
 
 **S3. phase=after_run: NOT_REACHED and the comparison of the replay lists.**
 
@@ -85,82 +166,9 @@ writes. S4 verifies the whole file (item 10).
    reference, and the tests of decision S3.4.1); the Coverage lines of this section and of the instance_b.md section
    (R2).
 
-**S4. phase=replay: the fidelity check and the lock step.**
+The items that S3.2 names:
 
-1. Requirements: RL90, RL100 (also the replay of the inputs of A in B), RL65 (in the replays), IA40, IA50 and IA60
-   (the flag changes only the outcome, not the run), CP85.5, HLS17 (the statuses that a rank writes), FD30.1, FD30.2,
-   FD30.4 and FD30.6 (the read of the data of a call and the warnings of the replays).
-2. Items: 2, 3, 13 (`replay_target()`), 14.3; item 4 for Old section 6; item 10 for the whole file.
-3. Content:
-   1. The procedure of RL100 for a list of calls, in the lock step: steps 1-7, the failure statuses, the
-      synchronizations and the barriers also after a failure, RL65.2, and the end at once of RL65.4 with
-      `end_with_exception()` (instance_a.md section 2.7.2). It runs the fidelity checks over the final
-      replay list (RL90) and, in B, the replay of the inputs of A over the list of A's calls (R2). The cast to the
-      reference dtype in step 2 is an extension point (IB18). In B, when the fidelity check of a call that is not in
-      the list of A's calls ends, the rank writes CALL_A_NOT_DUMPED (RL100, HLS17 row 27; S3.3.6 gives the calls and
-      the ranks of A for `reason=`).
-   2. The random-number states: save, restore, and restore again also after a failure (RL100 step 4). They and the
-      synchronizations of steps 3 and 5 and of RL65 go through `harness/device.py` (instance_a.md section 2.8). In CPU
-      mode, only the CPU state exists, and the synchronizations do nothing (HL140).
-   3. The inputs as new tensors with the memory layout of the run (FD30.1): `torch.load()` with `weights_only=False`
-      (the data files are not a security boundary, FD30) and without `map_location`, so each tensor gets the device of
-      the run (instance_a.md section 2.8, item 3). A replay never refills old tensors (Old section 4.1, item 1;
-      `MaskMetaCache` still matches by identity,
-      [attention_mask.py:75](../../../xDiT/xfuser/model_executor/layers/attention_mask.py#L75-L75)). The call goes
-      through `replay_target()` (component_paths.md section 5.7) with counting off (CP80.1). Decide what the harness
-      does about the environment variable `TORCH_FORCE_WEIGHTS_ONLY_LOAD`: it makes `torch.load()` use
-      `weights_only=True` also when the call passes `weights_only=False`
-      ([serialization.py:1480-1494](../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1480-L1494),
-      torch 2.13), and then the read of a file with a type that the weights-only unpickler rejects fails with
-      FIDELITY_READ_FAILED or REPLAY_READ_FAILED.
-   4. The bitwise comparison (Old section 4.2; decision S4.4.1).
-   5. The outputs that the test compares (Old section 5), in instance_a.md section 9. checks.md describes the checks.
-   6. The statuses that a rank writes, as a list that refers to HLS17 (Old section 6, item 4), in instance_a.md
-      section 10.
-   7. Delete Old sections 4.3 and 4.4 (item 2).
-   8. The replays, with the reads and the casts of RL100 step 2, run inside the `torch.inference_mode()` block of
-      instance_a.md section 2.6, item 1.4 (RL90).
-   9. Write the extension points of S4 into the table of instance_a.md section 2.4 and into the instance_b.md section
-      of this document (R2). They include the variant of B of RL100 (instance_a.md section 2.4, item 1).
-   10. The call of `dumped_call_settled()` (instance_a.md section 2.4) after REPLAYED, after each failure status of
-       the replay of the inputs of A, and after CALL_A_NOT_DUMPED.
-   11. The barrier at the end of phase=replay (instance_a.md section 8, item 1) comes after the last record of
-       phase=replay of the rank, also after the deletions of RL120 in B. Keep section 7 consistent with it.
-   12. Fill the dependencies of `harness/replay.py` in the table of instance_a.md section 2.3.
-   13. The alignment check of FD30.4, after the read of step 2, and in the replay of the inputs of A, after the
-       cast: for each input tensor with at least one element, the rank compares the remainders of the data pointer of
-       the run (instance_a.md section 5.3.6) and of the restored tensor modulo the alignment of the device of the tensor (instance_a.md
-       section 2.8, item 3.4). The check skips tensors with 0 elements, because a kernel reads no memory through them,
-       and the tensors that the cast of B makes (FD30.4). A difference adds a warning that names the input, both remainders and the alignment. The
-       warnings of a replay go into the next status record of the call: the status of step 6 or 7, or the failure
-       status of RL100 (FD30.6).
-4. Decisions:
-   1. A difference of the strides or of the memory format of a tensor output. Recommendation: not a FIDELITY_FAILED,
-      because RL100 step 6 compares "each of the elements" of the output, and FD30.2 keeps only the dtype, the sizes
-      and the values of an output.
-5. Work for other sections of this document: future_work/index.md (items 3 and 7 of its section: Old section 4.3, and
-   the limitation of RL100); checks.md (the output file of the replay in B, and the captured output of A); statuses.md
-   (the statuses that a rank writes); instance_b.md (item 12.3 of its section refers to S4.3.1, and item 12.5 to the
-   CALL_A_NOT_DUMPED records of S4.3.1; the Coverage line, R2); harness_tests.md (HL140: a random rank fails a fidelity check, raises in a replay or hangs in a replay); the
-   index.md section, item 2: ask the user about the line of instance_a.md in index.md section 6.4 (R4).
-
-### Coverage and items
-
-Coverage: IA10-IA40, IA80, HL20, HL80, HL100 (the modules), HL120 (the check of N), HL140 (CPU mode), TD50 (the
-parsing), TD200, CP90, RL10 (what the rank writes), RL20, RL30, RL40, RL50, RL60, RL65, RL70, RL80, RL90 (the fidelity
-check), RL100, RL125, RL130, FD30 (the save and the read of the data of a call).
-
-2. Old section 4.3: two replays, with NON_DETERMINISTIC_A and REPLAY_MISMATCH_A. IA40 and RL100: one fidelity check
-   replay, which gives FIDELITY_PASSED or FIDELITY_FAILED. The flag of IA50 changes only the outcome.
-3. Old section 2, item 7: the synchronization at the end of each case. RL100: lock step for each call, with a device
-   synchronization and a barrier before and after each replay.
-4. Old section 6: the old statuses. Use the statuses of HLS17.
 8. Add RL80 (NOT_REACHED; item 14 gives the comparison of the replay lists).
-10. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3 (rank log, call
-    identifier, fidelity check override flag).
-13. The replays call the component through `replay_target()` of
-    [component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 5.7. Counting is off
-    during the replays (component_paths.md section 5.1.3).
 14. RL80 and RL100.
     2. phase=after_run: after the NOT_REACHED records, the ranks compare their replay lists with one
        `all_gather_object()` call. Each shared item is a call identifier with its case identifier. The steps with the
@@ -168,7 +176,6 @@ check), RL100, RL125, RL130, FD30 (the save and the read of the data of a call).
        marks of its own calls. Only the mark of its own current call has `reason=`, which names the call identifiers
        of the current calls of all ranks and the ranks without a current call. The marks of the other calls of the
        cases of the step have no `reason=`. CASE_CALLS_MISMATCH is a call-level settled status (HLS16, HLS17 row 20).
-    3. phase=replay: the fidelity checks run over the final replay list, in its order and in the lock step of RL100.
     4. The limitations of RL80 and HL50: the same calls do not guarantee the same code in the calls, and a case can get
        CASE_CALLS_MISMATCH only because another rank has a call of another case as its current call in the same step.
     5. Make the comparison a pure function of the shared lists that returns the final replay list and the marks of
@@ -178,8 +185,8 @@ check), RL100, RL125, RL130, FD30 (the save and the read of the data of a call).
 
 ## instance_b.md
 
-Coverage: IB10-IB80, HL40, RL80 (the comparison in B, the list of A's calls, CALL_A_NOT_FOUND), RL90 and RL100 (the
-replays of the inputs of A), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
+Coverage: IB10-IB80, HL40, RL80 (a reference to instance_a.md section 6, which describes the variant of B), RL90 and
+RL100 (the replays of the inputs of A), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
 
 1. Default backends: IB80 makes `sdpa_efficient` the default self-attention backend of B. If
    the user sets the cross-attention backend of B, B passes it to xDiT. Otherwise B removes `cross_attention_backend`
@@ -221,23 +228,20 @@ replays of the inputs of A), RL120, FD30.1 and FD30.4 (the cast of the inputs of
     `reference` (instance_a.md section 2.2): define its fields, which are only the parameters of B that the rank uses.
     They include the reference dtype.
 12. RL80, RL90 and RL100 in B.
-    1. B runs the comparison of the instance_a.md section, item 14, on its own replay lists. Its fidelity checks use its
-       final replay list.
+    1. B runs the comparison of instance_a.md section 6.2 on its own replay lists. Its fidelity checks use its final
+       replay list. instance_b.md refers to instance_a.md section 6 for phase=after_run of B.
     2. In the same `all_gather_object()` call, rank r of B also shares the call identifiers that have `status=DUMPED`
-       in the rank log of rank r of A. Thus rank r of B reads that log in phase=after_run.
+       in the rank log of rank r of A. Thus rank r of B reads that log in phase=after_run. instance_a.md section 6.4.1
+       describes the read (`InstanceB.after_run_shared()`), and instance_b.md refers to it.
     3. The list of A's calls (index.md section 3.4.2.2) is the same on all ranks of B. B replays the inputs of A in its
        order, in the lock step of RL100.
-    4. CALL_A_NOT_FOUND (HLS17 row 26): rank r of B writes it after all other records of phase=after_run, for each call
-       that has DUMPED in the rank log of rank r of A and has no record in the rank log of rank r of B, unless the case
-       has a case-level status (RL80). The rank adds each call that it starts to its call-to-case map (RL60.1), and
-       each record of a call follows its ABOUT_TO_START (HLS17), so a call without a record is a call identifier that
-       is not a key of the map. `case=` comes from the DUMPED record of A, because the map has no entry for the call.
-       The A in the name is not an instance suffix (HLS20).
+    4. CALL_A_NOT_FOUND (HLS17 row 26): instance_a.md sections 6.1.8, 6.4.2.2 and 6.4.3 describe it, and
+       instance_b.md refers to them. The A in the name is not an instance suffix (HLS20).
     5. A call of the final replay list of B that some rank of A did not dump is not in the list of A's calls. When its
        fidelity check ends, it gets CALL_A_NOT_DUMPED (RL100, HLS17 row 27), so its case cannot pass (IB10.6).
-    6. RL80 uses the DUMPED records of A, so the list of A's calls can contain a call that A later marked with
-       CASE_CALLS_MISMATCH. B replays the inputs of A also for such a call. Its case cannot pass, but the test function
-       can compute its metrics.
+    6. instance_a.md section 6.4.5 describes a call of the list of A's calls that A marked with CASE_CALLS_MISMATCH.
+       Where instance_b.md describes the replay of the inputs of A, it refers to that section. Such a case cannot pass,
+       but the test function can compute its metrics.
 13. B shares the rank program of A (instance_a.md, R2). Its steps are at the extension points of instance_a.md section
     2.4, in `InstanceB(ExtensionPoints)` of `harness/instance_b.py`, which imports no torch and no xfuser at module
     level (instance_a.md section 2.3, item 3):
@@ -249,7 +253,12 @@ replays of the inputs of A), RL120, FD30.1 and FD30.4 (the cast of the inputs of
        phase=replay, before the barrier of instance_a.md section 8, item 1;
     5. `dumped_call_settled(call_id, paths)`: the deletion of the files of `paths` (RL120). Decide what a failed
        deletion does: an exception of an extension point ends the rank (instance_a.md section 2.4.2). The launcher
-       deletes the files that remain after B ends (TD150).
+       deletes the files that remain after B ends (TD150);
+    6. `after_run_shared(rank)`: the read of the rank log of rank r of A (instance_a.md section 6.4.1);
+    7. `lists_of_a(final_replay_list, shared, recorded_calls, case_level_cases)`: the list of A's calls, the calls for
+       CALL_A_NOT_DUMPED, and the calls for CALL_A_NOT_FOUND (instance_a.md section 6.4.2).
+
+    instance_a.md section 6.4 describes items 13.6 and 13.7 in full (R2), so instance_b.md only refers to it.
 14. The load dtype (item 5). B builds and loads the model with the code of A (instance_a.md sections 3.3 and 4), so
     the weights load in the dtypes that the runner model uses. Example: the Wan runner loads its transformers with
     `load_transformer()` without a dtype
@@ -288,7 +297,11 @@ replays of the inputs of A), RL120, FD30.1 and FD30.4 (the cast of the inputs of
     section 5.7.1), the reads with
     `torch.load()`, the cast of RL100 step 2 (item 19), the comparisons of the replays, and the tensors of
     `all_gather_object()` in phase=after_run: the `uint8` tensors into which it packs the shared objects (`_object_to_tensor()` of
-    `torch.distributed.distributed_c10d`, torch 2.13), and the `int64` tensors of the sizes of these objects. Decide how the audit leaves them out, for example with a pause during these blocks.
+    `torch.distributed.distributed_c10d`, torch 2.13), and the `int64` tensors of the sizes of these objects. The barrier
+    before phase=after_run (instance_a.md section 6) and the barriers of RL100 also run inside it. Decide how the audit
+    leaves them out, for example with a pause during these blocks. If the decision needs a step of the shared rank
+    program, for example a pause, add an extension point to instance_a.md section 2.4 and its calls at the places of
+    these blocks (R2).
 18. The links at instance_b.md:100 (instance_a.md section 2, item 1) change to instance_a.md sections 3 and 4. The link
     at instance_b.md:117 (instance_a.md section 4.3, the algorithm of the fidelity check) changes to instance_a.md
     section 7. Section 7 keeps Old section 4.3 until S4 rewrites it, and RL100 has one fidelity check replay (item 3).
@@ -481,8 +494,11 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     2. `PET_VIRTUAL_LOCAL_RANK` sets `LOCAL_RANK` to 0 on each rank, so all ranks use the same rank log name
        (instance_a.md section 2.2, item 5).
 
-    Recommendation, as for `PYTHONOPTIMIZE` (item 11.1): the launcher fails (TD140) if one of these variables is set.
-    Ask the user.
+    User decisions (2026-12-08): the launcher fails (TD140) when `PET_VIRTUAL_LOCAL_RANK` or `PET_MAX_RESTARTS` is
+    set and `int()` does not read its value as 0, as for `PYTHONOPTIMIZE` (item 11.1). The message names the variable.
+    torchrun reads both variables with `int()`, so it also fails on a value that `int()` rejects, but its message does
+    not name the rule of the harness. Reasons: items 17.1 and 17.2. Without the check of `PET_VIRTUAL_LOCAL_RANK`, all
+    ranks but one fail to create the rank log, and the reason of the crash does not name the variable.
 18. The launcher checks the size of the rank input: encoded as UTF-8, with its terminating NUL byte, it must not be
     longer than `MAX_ARG_STRLEN` (instance_a.md section 2.2, item 2). A longer rank input is a launcher failure
     (TD140), because the start of the rank would fail with `E2BIG`.
@@ -654,8 +670,10 @@ format), UC6.
 16. After a kill, the last line of a rank log can have no `\n`, and the launcher starts its records on a new line (the
     processes.md section, item 15). The line of the rank then ends with `\n` but is not a valid record. Define how each
     reader treats it: the launcher, the pytest part, and rank r of B, which reads the log of rank r of A in
-    phase=after_run (the instance_b.md section, item 12.2). Example: the launcher writes a record that names the line
-    it ended, and a reader skips only that line.
+    phase=after_run (instance_a.md section 6.4.1). Example: the launcher writes a record that names the line
+    it ended, and a reader skips only that line. One reader of the rank logs serves the launcher, the pytest part and
+    `InstanceB`. Its module imports no torch at module level, as the module of the encoding (item 14), because
+    `harness/instance_b.py` uses it (instance_a.md section 2.3, item 3).
 17. The field `warnings=` (FD30.6): a list of `str` on a status record of a call. Add it to the fields of the records.
     Recommendation, Not confirmed: a record without warnings has no field `warnings=`, so that most records stay
     short.
@@ -673,6 +691,11 @@ format), UC6.
     (instance_a.md sections 5.5.2 and 5.5.3); `warnings=` (item 17); and the fields `call_rule`,
     `mechanism`, `element` and `cases` of the CP85.6 records (component_paths.md section 5.6). Add them to the fields
     of the records (item 14).
+20. The records of instance_a.md section 6: `status=NOT_REACHED case=<case_id>`; `status=CASE_CALLS_MISMATCH
+    case=<case_id> call=<call_id>`, with `reason=` only on the mark of the current call of the rank (instance_a.md
+    section 6.3); and `status=CALL_A_NOT_FOUND case=<case_id> call=<call_id>`. For the field `warnings=`, the call
+    records follow item 17 for a record without warnings (instance_a.md section 6.1.10). Add them to the fields of the
+    records (item 14).
 
 ## unsupported.md
 
@@ -795,6 +818,8 @@ requirements accept.
    6). A possible solution for the last one: the pre-hook also stores the `__traceback__` of the exception. A probe
    with torch 2.13 and Python 3.12 showed that a raise inside the module replaces this object, and that a module that
    returns keeps it. This changes CP85.1.2. Check each against the existing items first. index.md section 2.3.12 says that this file lists the future work for the limitations of version 1.
+   After you add the items of the two limitations of RL80, link them from
+   [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 6.5.
 8. Section 2.20: name the harness code that benchmarks will use (HL100), for example the model build (TD50, HL20),
    the path resolution and interception (CP10-CP140), and the serialization of data files (FD30). The path code is in
    the modules `harness/component_paths.py` and `harness/call_tracking.py`
@@ -871,8 +896,9 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
       run never calls, calls from outside the call of the parent, and unique identifiers.
    5. Names that are not ASCII: the round trips of `tstcase_id()` and `path_id_to_file_part()`, selection with `-k` by
       the encoded form, and the limit of 255 bytes with CJK names.
-10. Tests of the comparison of RL80 (the instance_a.md section, item 14.5), without
-    ranks: equal lists; a call that one rank does not have; a call that only one rank has; two calls in different
+10. Tests of the pure functions of RL80 (instance_a.md sections 6.2 and 6.4.2: `compare_replay_lists()`,
+    `calls_of_a()` and `calls_not_found()`), without ranks: the order of the marks of a rank, and `reason=` only on the
+    mark of its current call (instance_a.md section 6.3); equal lists; a call that one rank does not have; a call that only one rank has; two calls in different
     orders on two ranks; a rank with an empty list; a case that gets CASE_CALLS_MISMATCH only because of the current
     call of another rank (HL50); the marks of the later calls of the cases of a step, and the calls of these cases that
     are already in the final replay list and keep their place. In B: the list of A's calls when some rank of A did not
@@ -888,7 +914,9 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     the instance-level UNSUPPORTED and for the end after `finished=true` (instance_a.md section 2.7); a forced setting
     spelled with `-` in place of `_` (UNSUPPORTED, instance_a.md section 3.4, item 3); `profile: true` (UNSUPPORTED,
     TD200); `help: true` in `args`, for a rank that the test starts directly, without the launcher, because the
-    launcher rejects it first (item 13); the record `runner_factory=`.
+    launcher rejects it first (item 13); the record `runner_factory=`; a fake runner that initializes the default
+    process group with rank numbers other than `LOCAL_RANK` (the check of instance_a.md section 6.1.2: the record
+    `exception=` with `RuntimeError`, and exit code 1).
 13. Tests of the launcher steps of HL120 (the processes.md section, item 9): `nproc_per_node` in `args` together with
     `num_gpus` (the value in `args` wins); `nproc_per_node: auto`; `nnodes: 2`; `node_rank: 1`; a shortened option, for
     example `nnode`; a flag error; and `help: true`. Each error is a launcher failure (TD140).
@@ -907,7 +935,8 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     3). In another new interpreter, `import harness.support` and `import harness.rank_input`, then check that
     `sys.modules` has no `pytest` module (instance_a.md section 2.3, item 4; test_definition.md section 1.3).
 18. `PYTHONOPTIMIZE`: a non-empty value, also `0`, is a launcher failure (TD140), and an empty value is not (the
-    processes.md section, item 11.1).
+    processes.md section, item 11.1). `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS`: the value `1` and a value that
+    `int()` rejects are launcher failures, and `0` is not (the processes.md section, item 17).
 19. The check of the expected settings (instance_a.md section 3.4, item 3): an `args` key with `-` in place of `_`,
     and an abbreviation of the flag of a forced setting, give UNSUPPORTED. In B, `gemm_quantization` `none` and a
     removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives UNSUPPORTED.
@@ -956,3 +985,9 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     11. the clones of section 5.3.5.2 for views of one storage with different dtypes: an input with the conj bit (the
         read gives the conj bit and the values of the input), an input of the type `torch.nn.Parameter` (the read gives
         this type and `requires_grad` of the input), and an input with the neg bit (UNSUPPORTED).
+23. Tests of phase=after_run with a fake runner, `gloo` and 2 ranks
+    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 6): replay lists that differ
+    between the ranks give the CASE_CALLS_MISMATCH records of section 6.3 on each rank, with `reason=` only on the mark
+    of the current call; NOT_REACHED comes before them; in B, CALL_A_NOT_FOUND comes after all other records of the
+    phase; with the deadlines of the configuration made short for the test, a rank that ends `runner.run()` later than
+    the deadline `after_run` after the other rank does not end the instance as a hang (the barrier of section 6).

@@ -488,6 +488,9 @@ Imprecise timing of the dumps in progress and nested calls in progress, which mi
 3. the whole case never had a single call; the case is in the "unseen cases set" (RL60)
 4. the call raised an exception that the pipeline handled, and got `status=CALL_EXCEPTION` (RL60). It makes the call excluded from replays.
 
+Before it writes `phase=after_run` (RL20), the rank waits in a barrier of all ranks of the instance, so it is still in phase=run while it waits.
+*Rationale:* ranks can end the pipeline run at different times, for example when only one rank decodes the output of the pipeline. Without the barrier, a rank that ends early would wait for the other ranks in the `all_gather_object()` call below, under the deadline of phase=after_run (TD100). That deadline is much shorter than the deadline of phase=run that applies to the ranks that still run the pipeline.
+
 For each case in the "unseen cases set" the rank logs `status=NOT_REACHED case=<case_id>`.
 The user is responsible for choosing components that run equally successfully (in terms of statuses) on all ranks simultaneously.
 

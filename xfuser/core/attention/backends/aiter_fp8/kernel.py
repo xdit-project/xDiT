@@ -9,6 +9,7 @@ Three paths, picked by what the call carries:
 
 """
 
+import functools
 from dataclasses import replace
 from typing import Optional
 
@@ -79,6 +80,73 @@ if _USE_MHA_V4:
 
     from xfuser.core.attention.backends.aiter_mha_v4.kernel import kv_splits_kwargs
 
+# MHA v4 runs one work-group per (batch, head, 256-row query tile).
+_Q_TILE = 256
+# Measured on gfx950 only, where FP8 MHA v4 exports the LSE the merge needs. The range helpers
+# are AITER's own for kv_splits.
+_SPLIT_LONE_TAIL = (
+    _USE_MHA_V4
+    and (
+        ARCH("gfx950")
+        & SYMBOL("aiter.ops.mha_v4:mha_v4_kv_splits")
+        & SYMBOL("aiter.ops.mha_v4:_repeat_queries")
+        & SYMBOL("aiter.ops.mha_v4:_fold_key_ranges")
+        & SYMBOL("aiter.ops.mha_v4:_merge_kv_splits")
+    ).satisfied()
+)
+if _SPLIT_LONE_TAIL:
+    from aiter.ops.mha_v4 import _fold_key_ranges, _merge_kv_splits, _repeat_queries, mha_v4_kv_splits
+
+
+@functools.lru_cache(maxsize=None)
+def _compute_units(device: torch.device) -> int:
+    return torch.cuda.get_device_properties(device).multi_processor_count
+
+
+def _lone_tail_rows(q) -> int:
+    """Rows of a last, partial query tile whose work-groups would run a round of their own, else 0.
+
+    Then the tail costs nearly as long as a full round over all the keys (65,664 rows of 3 heads:
+    771 work-groups on 256 CUs, 3.2 ms instead of 2.8).
+    """
+    batch, rows, heads = q.shape[:3]
+    tail = rows % _Q_TILE
+    if batch != 1 or not tail:
+        return 0
+    full, cus = heads * (rows // _Q_TILE), _compute_units(q.device)
+    if full < cus or -(-(full + heads) // cus) == -(-full // cus):
+        return 0
+    return tail
+
+
+def _packed_fp8(q, k, v, descales, softmax_scale, **kwargs):
+    fp8 = native_fp8_format()
+    per_tensor = AttentionScaleMode.F32_PER_TENSOR
+    return mha_v4_packed(
+        q, k, v, *descales, fp8, fp8, fp8, per_tensor, per_tensor, per_tensor, softmax_scale=softmax_scale, **kwargs
+    )
+
+
+def _packed_fp8_tail_split(q, k, v, descales, softmax_scale):
+    """MHA v4 on pre-quantized FP8, with a lone tail tile run apart over ranges of the keys."""
+    tail = _lone_tail_rows(q) if _SPLIT_LONE_TAIL else 0
+    splits = mha_v4_kv_splits(1, tail, q.shape[2], k.shape[1], q.device) if tail else 1
+    if splits == 1:
+        return _packed_fp8(q, k, v, descales, softmax_scale)
+    main = q.shape[1] - tail
+    out = torch.empty((*q.shape[:3], v.shape[-1]), dtype=torch.bfloat16, device=q.device)
+    _packed_fp8(q[:, :main], k, v, descales, softmax_scale, out=out[:, :main])
+    partial, lse = _packed_fp8(
+        _repeat_queries(q[:, main:], splits),
+        _fold_key_ranges(k, splits),
+        _fold_key_ranges(v, splits),
+        descales,
+        softmax_scale,
+        return_lse=True,
+    )
+    _merge_kv_splits(partial, lse, out[:, main:], None)
+    return out
+
 
 def _mha_v4_eligible(query, call: AttnCall) -> bool:
     return _USE_MHA_V4 and call.varlen is None and query.is_cuda and query.shape[-1] == 128 and not call.is_causal
@@ -98,23 +166,8 @@ def _pre_quantized(query, key, value, call: AttnCall):
     if _mha_v4_eligible(query, call):
         # Already fp8 with per-tensor descales, which is exactly what the
         # packed entry point takes -- no quantisation step in between.
-        fp8 = native_fp8_format()
-        per_tensor = AttentionScaleMode.F32_PER_TENSOR
-        out = mha_v4_packed(
-            q,
-            k,
-            v,
-            kwargs["q_descale"],
-            kwargs["k_descale"],
-            kwargs["v_descale"],
-            fp8,
-            fp8,
-            fp8,
-            per_tensor,
-            per_tensor,
-            per_tensor,
-            softmax_scale=softmax_scale,
-        )
+        descales = (kwargs["q_descale"], kwargs["k_descale"], kwargs["v_descale"])
+        out = _packed_fp8_tail_split(q, k, v, descales, softmax_scale)
     else:
         out = aiter.flash_attn_fp8_pertensor_func(
             q,

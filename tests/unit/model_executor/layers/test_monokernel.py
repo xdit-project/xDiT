@@ -255,6 +255,53 @@ def test_shutdown_closes_every_session_and_drops_the_columns(monkeypatch):
     assert closed == ["a", "b"]
 
 
+_FP6_MONOKERNEL = dict(
+    model="test",
+    ulysses_degree=8,
+    attention_backend="aiter_fp8",
+    gemm_quantization="fp6",
+    pre_attention_monokernel=True,
+)
+
+
+def test_post_attention_monokernel_and_the_text_kv_cache_reach_the_runtime_config():
+    from xfuser.config.args import xFuserArgs
+
+    runtime = xFuserArgs(post_attention_monokernel=True, text_kv_cache=True, **_FP6_MONOKERNEL)._build_runtime_config()
+
+    assert runtime.post_attention_monokernel and runtime.text_kv_cache
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (dict(pre_attention_monokernel=False), "--post_attention_monokernel requires --pre_attention_monokernel"),
+        (dict(gemm_quantization="int8"), "--post_attention_monokernel requires --gemm_quantization fp6"),
+        (dict(attention_a2a_output="mori"), "does not take --attention_a2a_output"),
+        (dict(enable_sequential_cpu_offload=True), "does not support --enable_sequential_cpu_offload"),
+    ],
+)
+def test_post_attention_monokernel_requirements(change, message):
+    from xfuser.config.args import xFuserArgs
+
+    with pytest.raises(ValueError, match=message):
+        xFuserArgs(post_attention_monokernel=True, **{**_FP6_MONOKERNEL, **change})
+
+
+def test_text_kv_cache_requires_the_post_attention_monokernel():
+    from xfuser.config.args import xFuserArgs
+
+    with pytest.raises(ValueError, match="--text_kv_cache requires --post_attention_monokernel"):
+        xFuserArgs(text_kv_cache=True, **_FP6_MONOKERNEL)
+
+
+def test_post_attention_monokernel_fails_fast_without_aiters_kernels(monkeypatch):
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.kernels.residual_norm_quant", None)
+
+    with pytest.raises(RuntimeError, match="needs AITER's post-attention kernels"):
+        monokernel.require_post_attention_monokernel()
+
+
 class _StubInt8Linear(torch.nn.Module):
     def __init__(self, in_features, out_features, bias=True, device=None, dtype=None):
         super().__init__()

@@ -1,4 +1,4 @@
-"""Cross-attention text K/V across denoising steps (XDIT_CROSS_KV_CACHE=1, opt-in).
+"""Cross-attention text K/V across denoising steps (``--text_kv_cache``).
 
 The text conditioning is the same for every step of a generation, so each block's cross-attention K (after its
 norm) and V are too. With the cache on:
@@ -6,8 +6,8 @@ norm) and V are too. With the cache on:
 - The transformer (compiled block by block, so its own forward runs eagerly) keeps, per raw prompt tensor and
   transformer, the first text states its condition embedder made in this generation and passes those on every
   later step. Their address then names the prompt for the rest of the generation.
-- ``xfuser::cross_kv_cached`` projects and normalizes K/V on the first call of a block for those text states and
-  returns copies of the stored result afterwards.
+- ``xfuser::cross_kv_cached`` projects and normalizes K/V on the first call of a registered block for those text
+  states and returns copies of the stored result afterwards.
 
 ``clear()`` runs before every pipeline call (``prepare_run``), so a generation never sees another's text.
 """
@@ -16,7 +16,6 @@ import os
 
 import torch
 
-CROSS_KV_CACHE = os.environ.get("XDIT_CROSS_KV_CACHE", "0") == "1"
 # XDIT_CROSS_KV_CACHE_CHECK=1 (debug): every hit also recomputes K/V and counts bitwise mismatches.
 _CHECK = os.environ.get("XDIT_CROSS_KV_CACHE_CHECK", "0") == "1"
 STATS = {"hits": 0, "misses": 0, "mismatches": 0}

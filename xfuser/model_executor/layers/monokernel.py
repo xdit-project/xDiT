@@ -9,11 +9,15 @@ received buffers as it reads Attention A2A's.
 A model supplies its Q/K prep as the fields of AITER's ``PrepSpec`` (norm, RoPE, Hadamard
 and eps), its projection's bias, Q's and K's column vectors in the spec's order (such as the
 norm weights), and the spec's per-token tables side by side (``rope_tables``).
+
+With ``--post_attention_monokernel``, ``monokernel_attention_projected`` also runs the
+post-attention monokernel (``core/distributed/sdma/post_attn.py``): the attention output
+quantized to MXFP6 and pushed to its rows' owners on the SDMA engines, and the output
+projection as one persistent A6W6 GEMM that consumes it as it lands.
 """
 
 import functools
 import operator
-import os
 from typing import List, Optional
 
 import torch
@@ -21,11 +25,6 @@ import torch
 from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
-
-# XDIT_POST_ATTN_MONO=1: the post-attention monokernel (core/distributed/sdma/post_attn.py): the attention by head, each
-# head quantized to MXFP6 and pushed to its rows' owners on the SDMA engines, and the output projection as one persistent
-# A6W6 GEMM that consumes them as they land (xfuser::monokernel_attention_projected).
-POST_ATTN_MONO = os.environ.get("XDIT_POST_ATTN_MONO", "0") == "1"
 
 # Q/K Hadamard placements the GEMM epilogue reproduces.
 MONOKERNEL_HADAMARD = ("preprocess", "none")
@@ -56,6 +55,16 @@ def require_pre_attention_monokernel() -> None:
             "--pre_attention_monokernel needs AITER's pre-attention monokernel "
             "(aiter.ops.flydsl.pre_attention_monokernel)"
         )
+
+
+def require_post_attention_monokernel() -> None:
+    try:
+        from aiter.ops.flydsl.kernels.residual_norm_quant import compile_residual_norm_quant  # noqa: F401
+    except ImportError as error:
+        raise RuntimeError(
+            "--post_attention_monokernel needs AITER's post-attention kernels "
+            "(aiter.ops.flydsl.kernels.residual_norm_quant)"
+        ) from error
 
 
 def rope_tables(freqs_cos: torch.Tensor, freqs_sin: torch.Tensor, head_dim: int):
@@ -395,7 +404,7 @@ def monokernel_attention_projected(
     out_residual: Optional[torch.Tensor] = None,
     out_gate: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """XDIT_POST_ATTN_MONO=1: ``monokernel_attention``, then the post-attention monokernel: the output exchange and
+    """``monokernel_attention``, then the post-attention monokernel: the output exchange and
     the output projection (``xFuserMXFP6Linear.weight_packed_host``, ``weight_scale_host``, its bias):
     [1, rows, out_features] BF16; with ``out_residual`` and ``out_gate``, ``bf16(out_residual + out_gate * out)``."""
     from xfuser.core.distributed import get_ulysses_parallel_group

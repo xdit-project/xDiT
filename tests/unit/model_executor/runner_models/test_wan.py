@@ -200,3 +200,31 @@ def test_wan22_compile_warmup_runs_the_full_schedule_under_vsa(model_name, backe
     model.pipe = _wan22_pipe(0.9, 5.0)
 
     assert (model._compile_warmup_steps({"num_inference_steps": 40}) is None) == full_cycle
+
+
+@pytest.mark.parametrize("text_kv_cache", [False, True])
+def test_post_attention_monokernel_is_enabled_for_wan22_t2v(text_kv_cache):
+    runner = _build(
+        "Wan2.2-T2V",
+        ulysses_degree=8,
+        attention_backend="aiter_fp8",
+        gemm_quantization="fp6",
+        pre_attention_monokernel=True,
+        post_attention_monokernel=True,
+        text_kv_cache=text_kv_cache,
+    )
+
+    assert runner._prefer_blockwise_compile()
+
+
+def test_wan22_t2v_compiles_whole_transformers_without_the_post_attention_monokernel(monkeypatch):
+    monkeypatch.delenv("XDIT_BLOCKWISE_COMPILE", raising=False)
+    runner = _build(
+        "Wan2.2-T2V",
+        ulysses_degree=8,
+        attention_backend="aiter_fp8",
+        gemm_quantization="fp6",
+        pre_attention_monokernel=True,
+    )
+
+    assert not runner._prefer_blockwise_compile()

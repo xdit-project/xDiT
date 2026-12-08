@@ -98,6 +98,10 @@ class xFuserWanModel(xFuserModel):
     def prepare_run(self, input_args: dict) -> None:
         super().prepare_run(input_args)
         get_runtime_state().reset_vsa_schedule_state(int(input_args["num_inference_steps"]))
+        if getattr(self.config, "text_kv_cache", False):
+            from xfuser.model_executor.layers import cross_kv_cache
+
+            cross_kv_cache.clear()  # a generation never reuses another's text K/V
 
     def _compile_warmup_steps(self, input_args: dict) -> Optional[int]:
         # Jenga's drop-rate schedule scales with the run length and stays dense through a
@@ -855,6 +859,8 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         supports_attention_a2a=True,
         supports_attention_a2a_output=True,
         pre_attention_monokernel=True,
+        post_attention_monokernel=True,
+        text_kv_cache=True,
     )
 
     def _customize_settings(self, config: xFuserArgs) -> None:
@@ -931,6 +937,9 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         transformer_2 = self.loader.load_transformer(
             xFuserWanTransformer3DWrapper, subfolder="transformer_2", init_kwargs=attn_kwargs
         )
+        if getattr(self.config, "post_attention_monokernel", False):
+            for expert in (transformer, transformer_2):
+                expert.use_post_attention_monokernel(text_kv_cache=self.config.text_kv_cache)
         te_kwargs, te_quant = self.loader.plan_text_encoders()
         pipe = WanPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
@@ -955,6 +964,13 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
         return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
+
+    def _prefer_blockwise_compile(self) -> bool:
+        # The post-attention stack compiles block by block: torch 2.14's Inductor makes the whole
+        # transformer about 0.8 s per video slower with aiter_fp8 attention. The text K/V cache
+        # also needs it, as it keys on the text states each transformer's own forward, left
+        # eager, keeps per prompt.
+        return getattr(self.config, "post_attention_monokernel", False) or super()._prefer_blockwise_compile()
 
 
 @register_model("Wan-AI/Wan2.2-TI2V-5B-Diffusers")

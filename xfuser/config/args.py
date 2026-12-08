@@ -245,6 +245,26 @@ def _add_attention_a2a_args(parser) -> None:
             "is refused."
         ),
     )
+    parser.add_argument(
+        "--post_attention_monokernel",
+        action="store_true",
+        help=(
+            "With --pre_attention_monokernel and --gemm_quantization fp6, also run the rest of each "
+            "Wan2.2 T2V block on AITER's A6W6 host GEMM: the attention output's exchange "
+            "and the output projection as one GEMM that consumes the output as it lands, "
+            "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
+            "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
+            "the residuals in the GEMM epilogues. The transformers compile block by block."
+        ),
+    )
+    parser.add_argument(
+        "--text_kv_cache",
+        action="store_true",
+        help=(
+            "With --post_attention_monokernel, keep each block's cross-attention K and V "
+            "of the text across the denoising steps of a generation."
+        ),
+    )
 
 
 def _add_spd_args(parser) -> None:
@@ -378,6 +398,8 @@ class xFuserArgs:
     attention_a2a_hadamard: str = "auto"
     attention_a2a_output: str = "none"
     pre_attention_monokernel: bool = False
+    post_attention_monokernel: bool = False
+    text_kv_cache: bool = False
     # Ulysses all-to-all transport (xfuser/model_executor/layers/usp_sdma.py). The head-group
     # count is None when not given (2 with --ulysses_a2a sdma), so an explicit one is checked.
     ulysses_a2a: str = "default"
@@ -534,6 +556,7 @@ class xFuserArgs:
         self._resolve_gemm_quantization()
         self._validate_attention_a2a_output()
         self._validate_pre_attention_monokernel()
+        self._validate_post_attention_monokernel()
         if self.cache_method is None:
             if self.use_fbcache:
                 warnings.warn(
@@ -747,6 +770,28 @@ class xFuserArgs:
             raise ValueError(
                 f"--pre_attention_monokernel does not support {', '.join(moved)}: it keeps each layer's "
                 "packed column operand by the parameters' addresses, which these free and reuse"
+            )
+
+    def _validate_post_attention_monokernel(self) -> None:
+        if self.text_kv_cache and not self.post_attention_monokernel:
+            raise ValueError("--text_kv_cache requires --post_attention_monokernel")
+        if not self.post_attention_monokernel:
+            return
+        if not self.pre_attention_monokernel:
+            raise ValueError("--post_attention_monokernel requires --pre_attention_monokernel")
+        if not self.gemm_quantization_spec.is_pure("fp6"):
+            raise ValueError(
+                f"--post_attention_monokernel requires --gemm_quantization fp6; got {self.gemm_quantization_spec}"
+            )
+        if self.attention_a2a_output != "none":
+            raise ValueError(
+                "--post_attention_monokernel exchanges the attention output itself and does not "
+                "take --attention_a2a_output"
+            )
+        if self.enable_sequential_cpu_offload:
+            raise ValueError(
+                "--post_attention_monokernel does not support --enable_sequential_cpu_offload: "
+                "its GEMMs read the packed weights outside the layers' offload hooks"
             )
 
     @property
@@ -2179,6 +2224,8 @@ class xFuserArgs:
                 output=self.attention_a2a_output,
             ),
             pre_attention_monokernel=self.pre_attention_monokernel,
+            post_attention_monokernel=self.post_attention_monokernel,
+            text_kv_cache=self.text_kv_cache,
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
                 head_groups=self.ulysses_sdma_head_groups,

@@ -1,4 +1,4 @@
-"""Wan's FFN as two A6W6 host GEMMs (XDIT_FUSED_FFN=1, with MXFP6 GEMMs).
+"""Wan's FFN as two A6W6 host GEMMs (``--post_attention_monokernel``).
 
 FFN up applies its bias and the tanh GELU in its epilogue and stores the result straight
 as FFN down's MXFP6 A (bit for bit ``quant_mxfp6_gemm`` of the BF16 GELU output); FFN
@@ -7,20 +7,13 @@ quantize between them. Both projections are packed in the host's row order
 (``xFuserMXFP6Linear.weight_packed_host``).
 """
 
-import os
 from typing import Optional
 
 import torch
 
-FUSED_FFN = os.environ.get("XDIT_FUSED_FFN", "0") == "1"
 _KERNELS = {}
 _BUFFERS = {}
 _COLUMNS = {}
-
-
-def is_fused_ffn_layer(full_name: str) -> bool:
-    """The FFN projections to pack in the host layout (``runner_utils``)."""
-    return FUSED_FFN and (full_name.endswith("ffn.net.0.proj") or full_name.endswith("ffn.net.2"))
 
 
 def _kernel(k, **kw):
@@ -185,11 +178,11 @@ def _in_features(w_up, b_up):
 
 
 def fused_ffn_prequantized(ffn, a, a_scale, like, residual=None, gate=None):
-    """The FFN on its input already packed (XDIT_FUSED_NORMS): shaped like ``like``; with
-    ``residual`` and ``gate`` (a [D] FP32 vector), ``bf16(residual + gate * FFN)``."""
+    """The FFN on its input already packed: shaped like ``like``; with ``residual`` and ``gate``
+    (a [D] FP32 vector), ``bf16(residual + gate * FFN)``."""
     up, down = ffn.net[0].proj, ffn.net[2]
     if not (hasattr(up, "weight_packed_host") and hasattr(down, "weight_packed_host")):
-        raise RuntimeError("XDIT_FUSED_NORMS needs the FFN in the A6W6 host layout (XDIT_FUSED_FFN=1)")
+        raise RuntimeError("a packed FFN input needs the FFN in the A6W6 host layout (--post_attention_monokernel)")
     rows = like.numel() // like.shape[-1]
     out = torch.ops.xfuser.fused_ffn_a6w6_prequantized(
         a,

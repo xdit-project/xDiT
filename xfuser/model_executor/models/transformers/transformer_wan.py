@@ -56,7 +56,6 @@ from xfuser.core.attention.requirements import device_arch
 from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
 from xfuser.model_executor.layers.monokernel import (
     MONOKERNEL_HADAMARD,
-    POST_ATTN_MONO,
     ROWS_MULTIPLE,
     monokernel_profiles,
     require_monokernel,
@@ -105,7 +104,7 @@ def _norm_affine(norm, mul, add):
 
 def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary_emb):
     """WanTransformerBlock.forward with its residual + LayerNorm sites straight into the next
-    GEMM's MXFP6 A (XDIT_FUSED_NORMS=1): norm1 + modulation into the pre-attention
+    GEMM's MXFP6 A (--post_attention_monokernel): norm1 + modulation into the pre-attention
     monokernel, norm2 into the cross-attention Q projection, norm3 + modulation into the
     fused FFN (``layers/fused_norms.py``). The three residuals run in GEMM epilogues: the
     self-attention output projection's (with the post-attention monokernel; otherwise in
@@ -171,6 +170,9 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
 
 @xFuserAttentionProcessorRegister.register(WanAttnProcessor)
 class xFuserWanAttnProcessor(WanAttnProcessor):
+    # --text_kv_cache sets it on the cross-attention processors whose modules it registered.
+    text_kv_cache = False
+
     def __init__(
         self,
         use_ulysses_parallel_attention: bool = True,
@@ -207,7 +209,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         prequantized=None,
     ):
         if prequantized is not None:
-            # Cross-attention with its Q input packed (XDIT_FUSED_NORMS): K/V from the text.
+            # Cross-attention with its Q input packed (the fused block): K/V from the text.
             if encoder_hidden_states is None:
                 raise RuntimeError("a prequantized input is for the MXFP6 cross-attention Q projection")
             query = self._project_query(attn, hidden_states, prequantized)
@@ -252,7 +254,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         prequantized: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
         residual_gate: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
-        """``prequantized`` (XDIT_FUSED_NORMS): the projection input as ``quant_mxfp6_gemm``
+        """``prequantized`` (the fused block): the projection input as ``quant_mxfp6_gemm``
         packs it; ``hidden_states`` then only gives the shape. ``residual_gate`` ``(res,
         gate)`` (self-attention on the monokernel only): returns ``bf16(res + gate * out)``,
         in the post-attention monokernel's epilogue when it runs."""
@@ -301,16 +303,8 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             attn,
             encoder_hidden_states,
         )
-        from xfuser.model_executor.layers.cross_kv_cache import CROSS_KV_CACHE, _MODULES
-
-        if (
-            CROSS_KV_CACHE
-            and self.is_cross_attention
-            and encoder_hidden_states is not None
-            and rotary_emb is None
-            and id(attn) in _MODULES
-        ):
-            # XDIT_CROSS_KV_CACHE: the text K (normalized) and V are the same every step.
+        if self.text_kv_cache and self.is_cross_attention and encoder_hidden_states is not None and rotary_emb is None:
+            # --text_kv_cache: the text K (normalized) and V are the same every step.
             query = self._project_query(attn, hidden_states, prequantized)
             key, value = torch.ops.xfuser.cross_kv_cached(encoder_hidden_states, id(attn))
             query = attn.norm_q(query).unflatten(2, (attn.heads, -1))
@@ -446,12 +440,14 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 if prequantized is not None:
                     raise RuntimeError("a prequantized MXFP6 input needs the A6W6 monokernel")
                 weight, weight_scale = qkv.weight_int8, qkv.weight_scale
-            # XDIT_FUSED_NORMS: the input packed as quant_mxfp6_gemm packs it; hidden_states gives the shape.
+            # The input packed as quant_mxfp6_gemm packs it (the fused block); hidden_states gives the shape.
             x_packed, x_packed_scale = prequantized if prequantized is not None else (None, None)
             tables = self.attention_kwargs.get("rope_tables")
             if tables is None:
                 tables = rope_tables(rotary_emb[0], rotary_emb[1], qkv.out_features // (3 * attn.heads))
-            if POST_ATTN_MONO and hasattr(attn.to_out[0], "weight_packed_host"):
+            if getattr(get_runtime_state().runtime_config, "post_attention_monokernel", False) and hasattr(
+                attn.to_out[0], "weight_packed_host"
+            ):
                 # The post-attention monokernel: the output exchange and the output projection, bias included.
                 out = attn.to_out[0]
                 hidden_states = torch.ops.xfuser.monokernel_attention_projected(
@@ -511,7 +507,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             return self._finish_attention(attn, output, activation_dtype, None, residual_gate)
 
         if prequantized is not None:
-            raise RuntimeError("a prequantized input needs the A6W6 monokernel path (XDIT_FUSED_NORMS)")
+            raise RuntimeError("a prequantized input needs the A6W6 monokernel path (--post_attention_monokernel)")
         if interleave:
             # Submit each role on the transport stream while the next
             # projection is still running on the compute stream.
@@ -644,7 +640,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
     @staticmethod
     def _finish_attention(attn, hidden_states, activation_dtype, hidden_states_img=None, residual_gate=None):
         """``residual_gate`` ``(res, gate)``: returns ``bf16(res + gate * out)``, in the output projection's
-        epilogue when it is an MXFP6 layer in the host layout (XDIT_FUSED_NORMS)."""
+        epilogue when it is an MXFP6 layer in the host layout (--post_attention_monokernel)."""
         hidden_states = hidden_states.flatten(2, 3)
         hidden_states = hidden_states.to(activation_dtype)
 
@@ -902,27 +898,29 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         self._sp_pad = {"local_rows": 0}
         for block in self.blocks:
             block.register_forward_hook(zero_sp_pad_rows_hook(self._sp_pad))
-        from xfuser.model_executor.layers.fused_ffn import FUSED_FFN, fused_ffn_forward
+        self._text_kv_cache = False
 
-        from xfuser.model_executor.layers import cross_kv_cache
-        from xfuser.model_executor.layers.fused_norms import FUSED_NORMS
+    def use_post_attention_monokernel(self, text_kv_cache: bool = False) -> None:
+        """--post_attention_monokernel: every block runs ``fused_block_forward`` and its FFN the fused
+        FFN. ``text_kv_cache`` (--text_kv_cache) also registers each cross-attention with the text K/V
+        cache, which keys on the text states this forward keeps per prompt."""
+        import types
 
-        if cross_kv_cache.CROSS_KV_CACHE:
-            for block in self.blocks:
+        # fused_norms registers xfuser::adaln_modulation and xfuser::norm_quant, which
+        # fused_block_forward calls.
+        from xfuser.model_executor.layers import cross_kv_cache, fused_norms  # noqa: F401
+        from xfuser.model_executor.layers.fused_ffn import fused_ffn_forward
+
+        for block in self.blocks:
+            ffn = block.ffn
+            ffn._unfused_forward = ffn.forward
+            ffn.forward = types.MethodType(fused_ffn_forward, ffn)
+            block._unfused_forward = block.forward
+            block.forward = types.MethodType(fused_block_forward, block)
+            if text_kv_cache:
                 cross_kv_cache.register(block.attn2)
-
-        if FUSED_NORMS and not FUSED_FFN:
-            raise RuntimeError("XDIT_FUSED_NORMS=1 needs XDIT_FUSED_FFN=1")
-        if FUSED_FFN:
-            import types
-
-            for block in self.blocks:
-                ffn = block.ffn
-                ffn._unfused_forward = ffn.forward
-                ffn.forward = types.MethodType(fused_ffn_forward, ffn)
-                if FUSED_NORMS:
-                    block._unfused_forward = block.forward
-                    block.forward = types.MethodType(fused_block_forward, block)
+                block.attn2.processor.text_kv_cache = True
+        self._text_kv_cache = text_kv_cache
 
     def _update_vsa_attention_kwargs(self, timestep: torch.LongTensor) -> None:
         """Publish the current AITER VSA schedule values to its backend."""
@@ -1013,9 +1011,9 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         temb, timestep_proj, encoder_hidden_states, encoder_hidden_states_image = self.condition_embedder(
             timestep, encoder_hidden_states, encoder_hidden_states_image, timestep_seq_len=ts_seq_len
         )
-        from xfuser.model_executor.layers import cross_kv_cache
+        if self._text_kv_cache and not torch.compiler.is_compiling():
+            from xfuser.model_executor.layers import cross_kv_cache
 
-        if cross_kv_cache.CROSS_KV_CACHE and not torch.compiler.is_compiling():
             # One text-state tensor per prompt for the generation: its address keys the K/V cache.
             encoder_hidden_states = cross_kv_cache.text_states(raw_encoder_hidden_states, encoder_hidden_states, self)
         if ts_seq_len is not None:

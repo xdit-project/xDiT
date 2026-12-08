@@ -89,6 +89,8 @@ def _category(action: argparse.Action) -> str:
     ) or name in {
         "ulysses_a2a",
         "pre_attention_monokernel",
+        "post_attention_monokernel",
+        "text_kv_cache",
         "use_hybrid_attn_schedule",
         "num_hybrid_attn_high_precision_steps",
         "use_fp8_comms",

@@ -1,5 +1,5 @@
 """Wan's residual + LayerNorm + modulation sites, each straight into the next GEMM's MXFP6 A
-(XDIT_FUSED_NORMS=1, with the monokernel and MXFP6 GEMMs).
+(``--post_attention_monokernel``).
 
 AITER's ``residual_norm_quant`` does, per row, ``r = bf16(res + x * gate)`` (stored),
 ``y = bf16(LayerNorm(r) * mul + add)`` and stores ``y`` as ``quant_mxfp6_gemm`` packs it,
@@ -9,11 +9,8 @@ residual + norm2 into the cross-attention Q projection, and residual + norm3 +
 modulation into the FFN.
 """
 
-import os
-
 import torch
 
-FUSED_NORMS = os.environ.get("XDIT_FUSED_NORMS", "0") == "1"
 _KERNELS = {}
 
 

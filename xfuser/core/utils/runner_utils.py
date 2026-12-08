@@ -644,20 +644,10 @@ def _layer_uses_fp8_override(
     return False
 
 
-def _post_attn_projection(full_name: str, fuse_qkv: bool) -> bool:
-    """With the monokernel's fused Q/K/V, the projections that run on the A6W6 host and so are also packed in its
-    layout: a self-attention's output projection with XDIT_POST_ATTN_MONO=1 (the post-attention monokernel), and a
-    cross-attention's Q and output projections with XDIT_FUSED_NORMS=1."""
-    import os
-
-    if not fuse_qkv:
-        return False
-    if os.environ.get("XDIT_POST_ATTN_MONO", "0") == "1" and full_name.endswith("attn1.to_out.0"):
-        return True
-    # XDIT_FUSED_NORMS: the cross-attention projections run on the host GEMM (bias, residual in the epilogue).
-    return os.environ.get("XDIT_FUSED_NORMS", "0") == "1" and (
-        full_name.endswith("attn2.to_q") or full_name.endswith("attn2.to_out.0")
-    )
+# The Wan block's projections --post_attention_monokernel runs on the A6W6 host: the self-attention's
+# output projection (the post-attention monokernel), the cross-attention's Q and output projections,
+# and the FFN's two.
+_POST_ATTENTION_HOST_PROJECTIONS = ("attn1.to_out.0", "attn2.to_q", "attn2.to_out.0", "ffn.net.0.proj", "ffn.net.2")
 
 
 def quantize_linear_layers_to_fp6(
@@ -667,6 +657,7 @@ def quantize_linear_layers_to_fp6(
     device: torch.device | None = None,
     offload_to_cpu: bool = False,
     fuse_qkv: bool = False,
+    post_attention: bool = False,
 ) -> int:
     """Replace selected ``nn.Linear`` leaves with AITER MXFP6 linears.
 
@@ -675,10 +666,11 @@ def quantize_linear_layers_to_fp6(
     ``offload_to_cpu`` evicts each converted leaf immediately after packing.
     ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, and also
     packs each fused projection for the pre-attention monokernel's A6W6 host.
+    ``post_attention`` also packs the Wan block's other projections that
+    ``--post_attention_monokernel`` runs on that host.
     Returns the number of leaves replaced.
     """
 
-    from xfuser.model_executor.layers.fused_ffn import is_fused_ffn_layer
     from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
     if fuse_qkv:
@@ -699,8 +691,7 @@ def quantize_linear_layers_to_fp6(
                 device="meta",
                 dtype=weight.dtype,
                 host_layout=(fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0)
-                or _post_attn_projection(full_name, fuse_qkv)
-                or is_fused_ffn_layer(full_name),
+                or (post_attention and full_name.endswith(_POST_ATTENTION_HOST_PROJECTIONS)),
             )
             fp6_layer.train(module.training)
             fp6_layer.load_and_quantize_weights(weight, bias, device=device)
@@ -716,6 +707,7 @@ def quantize_linear_layers_to_fp6(
                 device=device,
                 offload_to_cpu=offload_to_cpu,
                 fuse_qkv=fuse_qkv,
+                post_attention=post_attention,
             )
     return replaced
 

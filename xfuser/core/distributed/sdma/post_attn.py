@@ -1,4 +1,4 @@
-"""The post-attention monokernel (XDIT_POST_ATTN_MONO=1, under the pre-attention monokernel).
+"""The post-attention monokernel (``--post_attention_monokernel``, after the pre-attention monokernel).
 
 After the pre-attention monokernel and the packed MHA's views, each rank attends its local heads and quantizes the
 output to MXFP6 for the output projection right away, as one [W * rows, heads_local * 128] block. Every peer's rows of

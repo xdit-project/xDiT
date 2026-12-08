@@ -135,8 +135,9 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
     1. Init-time aten op bugs:
        FSDP2 calls torch.chunk which passes aten.split.Tensor with dim as a kwarg,
        but the existing Float8Tensor handler expects 3 positional args which raises
-       a ValueError. We fix split and add new_empty/new_zeros/copy_/view handlers for
-       the param-management ops FSDP2 calls during _init_sharded_param.
+       a ValueError. On inference tensors torch.chunk and narrow arrive undecomposed.
+       We fix split, add chunk/narrow, and add new_empty/new_zeros/copy_/view handlers
+       for the param-management ops FSDP2 calls during _init_sharded_param.
 
     2. Forward-time subclass loss:
        FSDP2 all-gather reconstructs sharded params as plain torch.Tensors,
@@ -193,6 +194,28 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
 
     table[split_op] = _split
     patched.append("aten.split.Tensor")
+
+    # aten.chunk.default: chunk decomposes to split only when autograd is active. On inference
+    # tensors (the runner loads under torch.inference_mode) FSDP2's torch.chunk reaches here
+    # undecomposed, and the fallthrough below would shard the raw qdata without its scale.
+    def _chunk(func, types, args, kwargs):
+        tensor, chunks = args[0], args[1]
+        dim = args[2] if len(args) > 2 else kwargs.get("dim", 0)
+        split_size = max(-(-tensor.size(dim) // chunks), 1)
+        return _split(split_op, types, (tensor, split_size, dim), {})
+
+    table[aten.chunk.default] = _chunk
+    patched.append("aten.chunk.default")
+
+    # aten.narrow.default: likewise undecomposed on inference tensors. FSDP2 narrows the padded
+    # shard buffer and copy_s into it, so the result must be a view sharing the buffer's qdata.
+    def _narrow(func, types, args, kwargs):
+        tensor, dim, start, length = args
+        new_qdata = aten.narrow.default(tensor.qdata, dim, start, length)
+        return _make_float8(tensor, new_qdata, list(new_qdata.shape))
+
+    table[aten.narrow.default] = _narrow
+    patched.append("aten.narrow.default")
 
     # aten.new_empty: FSDP2 calls _chunk_with_empty which pads short chunk lists with size-0 tensors
     def _new_empty(_, _t, args, kwargs):
@@ -309,6 +332,8 @@ _TORCHAO_FLOAT8_FSDP2_PATCHES: list[str] = []
 _REQUIRED_TORCHAO_FLOAT8_FSDP2_PATCHES = frozenset(
     {
         "aten.split.Tensor",
+        "aten.chunk.default",
+        "aten.narrow.default",
         "aten.new_empty.default",
         "aten.new_zeros.default",
         "aten.copy_.default",

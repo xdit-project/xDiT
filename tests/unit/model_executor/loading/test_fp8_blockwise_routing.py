@@ -1019,6 +1019,7 @@ def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
             encoder=post_load_module,
         )
     )
+    pipe.components = {}
     pipe.to = lambda _device: pipe
     model = SimpleNamespace(
         config=SimpleNamespace(

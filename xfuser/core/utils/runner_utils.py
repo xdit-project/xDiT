@@ -806,6 +806,47 @@ def quantize_linear_layers_to_fp4(
             )
 
 
+def module_has_nvfp4_weights(module: torch.nn.Module) -> bool:
+    return any(
+        type(param).__name__ == "NVFP4Tensor" and type(param).__module__.startswith("torchao.")
+        for param in module.parameters()
+    )
+
+
+def move_module_to_device(module: torch.nn.Module, device) -> torch.nn.Module:
+    """``module.to(device)``, except for modules holding torchao NVFP4 weights.
+
+    ``Module.to`` cannot be used once NVFP4 weights are present: ``Module._apply`` asks every
+    parameter for ``aten._has_compatible_shallow_copy_type``, which ``NVFP4Tensor`` does not
+    implement. Such modules have each off-device parameter and buffer moved on its own instead;
+    tensors already on ``device`` are left untouched, and tied parameters stay tied.
+    """
+    if device is None:
+        return module
+    if not module_has_nvfp4_weights(module):
+        return module.to(device)
+    target = torch.device(device)
+
+    def on_target(tensor):
+        return tensor.device.type == target.type and (target.index is None or tensor.device.index == target.index)
+
+    moved = {}
+    for submodule in module.modules():
+        for name, param in list(submodule._parameters.items()):
+            if param is None or on_target(param):
+                continue
+            if id(param) not in moved:
+                moved[id(param)] = torch.nn.Parameter(param.detach().to(target), requires_grad=param.requires_grad)
+            submodule._parameters[name] = moved[id(param)]
+        for name, buffer in list(submodule._buffers.items()):
+            if buffer is None or on_target(buffer):
+                continue
+            if id(buffer) not in moved:
+                moved[id(buffer)] = buffer.to(target)
+            submodule._buffers[name] = moved[id(buffer)]
+    return module
+
+
 def quantize_linear_layers_to_nvfp4(
     module_or_module_list_to_quantize: torch.nn.Module | torch.nn.ModuleList,
     fp8_layers: tuple[str] = None,
@@ -844,6 +885,8 @@ def quantize_linear_layers_to_nvfp4(
     skipped_small_count = 0
 
     for module in module_or_module_list_to_quantize:
+        # quantize_(device=...) would call .to(device) on the parent after converting its children.
+        move_module_to_device(module, device)
         for fqn, submodule in module.named_modules():
             if not isinstance(submodule, torch.nn.Linear):
                 continue
@@ -876,7 +919,7 @@ def quantize_linear_layers_to_nvfp4(
                     return False
             return True
 
-        quantize_(module, config=nvfp4_config, filter_fn=nvfp4_filter_fn, device=device)
+        quantize_(module, config=nvfp4_config, filter_fn=nvfp4_filter_fn)
 
         if fp8_layers or fp8_suffix_layers:
             from torchao.quantization.granularity import PerTensor
@@ -896,7 +939,7 @@ def quantize_linear_layers_to_nvfp4(
                     return False
                 return _layer_uses_fp8_override(fqn, fp8_layers, fp8_suffix_layers)
 
-            quantize_(module, config=fp8_config, filter_fn=fp8_filter_fn, device=device)
+            quantize_(module, config=fp8_config, filter_fn=fp8_filter_fn)
 
     log(
         f"  [NVFP4] Summary: {quantized_count} layers quantized to NVFP4, "

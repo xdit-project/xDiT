@@ -712,7 +712,13 @@ def _mxfp6_qkv(attn):
     from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
     linears = [getattr(attn, name, None) for name in ("to_q", "to_k", "to_v")]
-    if not all(type(m) is xFuserMXFP6Linear and hasattr(m, "weight_packed") for m in linears):
+    if not all(
+        type(m) is xFuserMXFP6Linear
+        and hasattr(m, "weight_packed")
+        # Sharded (FSDP) weights are DTensors with placements, as in plain_linear.
+        and not hasattr(m.weight_packed, "placements")
+        for m in linears
+    ):
         return None
     if len({(m.in_features, m.out_features, m.bias is None) for m in linears}) != 1:
         return None

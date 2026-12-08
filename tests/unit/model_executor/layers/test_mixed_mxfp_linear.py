@@ -103,7 +103,6 @@ def test_a6w4_prequantized_activation_matches_forward(runtime, fake_aiter):
         layer.forward_prequantized(payload[1:], scale, tuple(activation.shape))
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_a6w4_dynamic_rows_compile_fullgraph(runtime, fake_aiter):
     torch, cls = runtime.torch, runtime.module.xFuserA6W4Linear
     if not hasattr(torch, "compile"):

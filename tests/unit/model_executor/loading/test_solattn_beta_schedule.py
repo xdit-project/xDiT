@@ -255,7 +255,6 @@ def test_without_a_schedule_the_step_plan_installs_nothing(monkeypatch):
     assert runtime.step_counter is None
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_advancing_the_step_costs_no_graph_break(installed):
     """A beta schedule alone must leave the compiled forward in one graph.
 
@@ -292,7 +291,6 @@ def test_advancing_the_step_costs_no_graph_break(installed):
 
 
 @pytest.mark.accelerator
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_the_step_survives_cuda_graph_replay(installed):
     """Under CUDA graphs a counter rebound inside the compiled forward is an output of the graph,
     and the next replay overwrites it before the forward after that reads it back. A beta-only run
@@ -320,7 +318,6 @@ def test_the_step_survives_cuda_graph_replay(installed):
 
 
 @pytest.mark.accelerator
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_an_installed_schedule_compiles_the_forward_once(monkeypatch):
     """The device's beta table has to exist before the forward is traced: one the forward creates
     on its first call fails the guard the trace recorded, and every rank recompiles once."""

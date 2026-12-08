@@ -12,9 +12,6 @@ from xfuser.model_executor.models.transformers.vdn_minimax_h3.linear_branch impo
 )
 
 
-import pytest
-
-
 class _IdentityGroup:
     def all_reduce(self, tensor):
         return tensor
@@ -53,7 +50,6 @@ def test_video_frame_mean_matches_full_frame_mean(monkeypatch):
     torch.testing.assert_close(total, expected)
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_video_frame_mean_traces_without_graph_breaks(monkeypatch):
     monkeypatch.setattr(attention, "get_sp_group", lambda: _IdentityGroup())
     layout = _layout()

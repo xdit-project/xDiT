@@ -182,7 +182,6 @@ def _qkv(batch=1, heads=4, q_len=16, kv_len=16, head_dim=128):
     )
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_an_attn_call_built_inside_a_graph_can_have_its_degrees_read():
     """usp builds the AttnCall inside the traced region and kernels read the
     parallel degrees off it -- aiter_sage and MHA v4 both branch on

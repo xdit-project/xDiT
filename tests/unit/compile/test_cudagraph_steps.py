@@ -45,7 +45,9 @@ def _model(mode: str, *, fully_shard_degree: int):
     return model, transformer
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
+@pytest.mark.not_npu(
+    reason="the CUDA-graph step marker is deliberately not registered on an effective NPU (conservative default)"
+)
 def test_blockwise_compilation_under_cuda_graphs_marks_step_boundaries():
     model, transformer = _model("reduce-overhead", fully_shard_degree=8)
 
@@ -55,7 +57,9 @@ def test_blockwise_compilation_under_cuda_graphs_marks_step_boundaries():
     assert len(transformer._forward_pre_hooks) == 1
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
+@pytest.mark.not_npu(
+    reason="the CUDA-graph step marker is deliberately not registered on an effective NPU (conservative default)"
+)
 def test_the_marker_actually_announces_the_step_to_torch(monkeypatch):
     model, transformer = _model("reduce-overhead", fully_shard_degree=8)
     announced = []
@@ -86,7 +90,9 @@ def test_no_marker_where_there_is_nothing_to_mark(mode, fully_shard_degree):
     assert not transformer._forward_pre_hooks
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
+@pytest.mark.not_npu(
+    reason="the CUDA-graph step marker is deliberately not registered on an effective NPU (conservative default)"
+)
 def test_marking_a_component_twice_leaves_one_marker():
     """Two announcements per step would be harmless but would hide who registered them."""
     model, transformer = _model("reduce-overhead", fully_shard_degree=8)

@@ -2095,7 +2095,6 @@ def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
     assert compile_calls == [{"mode": "default", "fullgraph": False}]
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 @pytest.mark.parametrize(
     ("runner", "rdna4", "transformer_mode", "vae_mode"),
     [

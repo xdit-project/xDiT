@@ -267,7 +267,6 @@ def _compile_backends():
     return ["aot_eager"] + (["inductor"] if any(cxx and shutil.which(cxx) for cxx in config.cpp.cxx) else [])
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_matches_attention_over_the_real_tokens(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
@@ -315,7 +314,6 @@ def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp
             assert error <= TOLERANCE, f"rank {rank}, {case}: max error {error:.3e}"
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 @pytest.mark.parametrize("mode", MODES)
 def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")

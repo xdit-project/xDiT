@@ -57,7 +57,6 @@ def sdpa_backend(monkeypatch):
 
 
 @pytest.mark.parametrize("capture_scalar_outputs", [False, True])
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_sdpa_window_compiles_fullgraph(sdpa_backend, capture_scalar_outputs):
     with torch._dynamo.config.patch(capture_scalar_outputs=capture_scalar_outputs):
         _assert_window_compiles_fullgraph(*_case("cpu", torch.float32, 2, 8))

@@ -1,5 +1,4 @@
 import torch
-import pytest
 
 from xfuser.core.cache_manager import cache_manager
 
@@ -46,7 +45,6 @@ def test_cache_state_context_isolates_branch_buffers():
     assert second_branch[layer] is second_value
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_compiled_update_writes_the_module_cache_buffer(monkeypatch):
     monkeypatch.setattr(
         cache_manager,
@@ -67,7 +65,6 @@ def test_compiled_update_writes_the_module_cache_buffer(monkeypatch):
     assert layer._xdit_kv_cache is key_value
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_compiled_update_reuses_graph_after_cache_initialization(monkeypatch):
     monkeypatch.setattr(
         cache_manager,
@@ -94,7 +91,6 @@ def test_compiled_update_reuses_graph_after_cache_initialization(monkeypatch):
     assert layer._xdit_kv_cache is third
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_compiled_sequence_parallel_update_reuses_graph(monkeypatch):
     from xfuser.core import distributed
 
@@ -177,7 +173,6 @@ def test_sequence_parallel_patch_update_uses_the_module_cache_buffer(
     assert layer._xdit_kv_cache is updated
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_compiled_sequence_parallel_patch_update_reuses_graph(monkeypatch):
     from xfuser.core import distributed
 

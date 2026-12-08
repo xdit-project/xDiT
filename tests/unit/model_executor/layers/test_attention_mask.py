@@ -1,7 +1,6 @@
 from unittest import mock
 
 import torch
-import pytest
 
 from xfuser.model_executor.layers.attention_mask import (
     MaskMetaCache,
@@ -76,7 +75,6 @@ def test_the_least_recently_used_mask_is_evicted():
     assert build.call_count == 4
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_the_lookup_runs_inside_a_compiled_forward():
     """Krea-2's whole transformer forward is compiled by default."""
     cache = MaskMetaCache()

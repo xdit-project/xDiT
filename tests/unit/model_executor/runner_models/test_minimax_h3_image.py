@@ -170,7 +170,6 @@ def test_wrapper_keeps_the_checkpoint_config_through_from_config(single_rank):
             assert rebuilt.config[key] == value, key
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_compiled_body_serves_every_step_with_one_graph(single_rank):
     """The output head index is a Python int; it must stay out of the compiled region."""
     from torch._dynamo.testing import CompileCounter
@@ -366,7 +365,6 @@ def _encode(text_encoder, num_tokens):
     return outputs.hidden_states[1]
 
 
-@pytest.mark.not_npu(reason="torch.compile / CUDA-graph is unsupported on the Ascend NPU backend")
 def test_compiled_text_encoder_serves_every_prompt_length_with_one_graph(runner_env, monkeypatch):
     """A recompile per prompt length would stall the first request of each length."""
     from types import SimpleNamespace

@@ -74,7 +74,7 @@ documents in section 6 give the details.
 10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
 11. pytest markers and CI integration.
 12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5,
-    IB15, IB30, RL70, RL80 and RL100. [future_work/index.md](future_work/index.md) lists the future work for the
+    IB15, IB30, RL70, RL80, RL100, FD30.3, FD30.5 and FD30.7. [future_work/index.md](future_work/index.md) lists the future work for the
     limitations of version 1.
 
 ## 3. Terms
@@ -154,7 +154,12 @@ documents in section 6 give the details.
       order of the final replay list of B. B replays the inputs of A in the order of this list (RL80, RL90, RL100).
 3. **Replay.** A new execution of a captured call with its saved inputs and random-number states, after the pipeline
    run (RL100). There are two kinds (RL90): the fidelity check replay in A and in B, and the replay of the inputs of
-   A in B.
+   A in B. A replay gets each tensor of the inputs with the same dtype, device, sizes, strides, storage offset,
+   storage size and storage content as in the pipeline run that captured the call. The tensors of the inputs that
+   share a storage in that run share one storage, except in the cases of FD30.5 (FD30.1). The data pointer can have
+   another alignment (FD30.4), and the sharing with objects that are not inputs is lost (FD30.7). In B, the cast of
+   the inputs of A keeps the sizes, the strides, the storage offsets and the storage sharing, counted in elements
+   (RL100 step 2).
 4. **Fidelity check.** A bitwise comparison of the output of a replay with the captured output of the same call in
    the same instance (IA40, RL100 step 6).
 5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in
@@ -172,6 +177,10 @@ documents in section 6 give the details.
 4. **Configuration directory.** The subdirectory of a configuration in `--xdit_data_dir` and in `--xdit_metrics_dir`.
    Its name is the configuration name (FD20).
 5. **Metrics file.** The file that collects the metric records of one case across runs (TM60, PI20.2.2).
+6. **Warning of a call.** A text that a rank adds to a call, for example when a replay cannot restore the memory
+   layout of the run exactly (FD30.4, FD30.5). The rank writes the warnings of a call into the field `warnings=` of the
+   next status record of the call (FD30.6), and the case fixture issues one pytest warning for each call, instance and
+   text (PM90).
 
 ### 3.6 pytest
 
@@ -237,8 +246,9 @@ documents in section 6 give the details.
    7. phase=cleanup: after a barrier of all ranks at the end of phase=replay, it writes `phase=cleanup` and calls
       `cleanup()` of the xDiT runner, as the xDiT runner does at its end (RL125).
    8. It writes `finished=true` (RL130).
-6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80), and
-   a warning for each instance with the instance-level CRASHED or HANGED (PM85). It
+6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80), a
+   warning for each instance with the instance-level CRASHED or HANGED (PM85), and one warning for each call,
+   instance and text of the warnings of a call (PM90). It
    skips a case that passed in an earlier run (PM30) if it works in a rerun mode, and it gives the outcome error to a case without data (PM20).
    Otherwise the test function runs.
 7. **Test function**: it checks the records and the statuses of the case on all ranks of A and B, the output names

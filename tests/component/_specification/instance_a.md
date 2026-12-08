@@ -237,7 +237,7 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    4. It runs phase=initialization (section 3). `process_setup()` is the first step of this phase. Directly after
       `process_setup()`, the rank enters `torch.inference_mode()`, as `main()` of the xDiT runner runs inside it
       ([runner.py:217-219](../../../xfuser/runner.py#L217-L219)). The block stays until the rank ends, so the pipeline
-      run, the replays and the cleanup run inside it. Reason: `run()` of the model also runs under
+      run, the replays with the reads and the casts of RL100 step 2, and the cleanup run inside it (RL90). Reason: `run()` of the model also runs under
       `torch.inference_mode()`
       ([base_model.py:1434-1435](../../../xfuser/model_executor/models/runner_models/base_model.py#L1434-L1435)), so
       the replays run in the autograd mode in which `run()` starts the pipeline. Code inside `run()` can still change
@@ -306,16 +306,25 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
       process group.
    4. A CUDA call in CPU mode would create a device context on a GPU of the machine, also in a test that must run on
       CPU only.
-3. **The steps that depend on the device.** `harness/device.py` gives them, and sections 5 and 7 use them:
+3. **The steps and the values that depend on the device.** `harness/device.py` gives them, and sections 5 and 7 use them:
    1. the stream synchronization directly after a call (RL65.1), and the stream synchronizations of RL100 steps 3
       and 5;
    2. the synchronization of the device after an exception of a call (RL65.2);
    3. the save and the restore of the random-number states (IA20, RL100 step 4): the CPU state and, outside CPU mode,
       the CUDA state of the device of the rank;
-   4. the device of the inputs of a replay (RL100 step 2).
+   4. the alignment that the allocator of a device guarantees for the data pointer of a storage (FD30.4): 64 bytes for
+      a `cpu` device (`gAlignment` in `c10/core/alignment.h`) and 512 bytes for a `cuda` device. The caching allocator
+      rounds the size of each block up to a multiple of `kMinBlockSize`, 512 (`c10/core/AllocatorConfig.h`,
+      `round_size()` in `c10/cuda/CUDACachingAllocator.cpp`; torch 2.13), so the blocks of a segment start at
+      multiples of 512 bytes from the start of the segment. The code does not show that a segment starts at such an
+      address. A probe with ROCm found the data pointers of its storages 0 modulo 512, before and after
+      `torch.load()`.
 
-   In CPU mode, items 3.1 and 3.2 do nothing, and item 3.3 uses only the CPU state (HL140). In CPU mode, the device
-   of item 3.4 is the CPU, because the rank uses no other device (item 1). The barriers of RL100 work with `gloo`.
+   In CPU mode, items 3.1 and 3.2 do nothing, and item 3.3 uses only the CPU state (HL140). Item 3.4 depends on the
+   device of each tensor, not on the mode. The barriers of RL100 work with `gloo`. The placement of the inputs of a replay
+   on a device needs no step of this module: `torch.load()` puts each tensor on the device of the run (FD30.1), and rank r of A and rank r of B
+   use the same device, because the xDiT runner selects the device of a rank by its local rank
+   ([parallel_state.py:258-271](../../../xfuser/core/distributed/parallel_state.py#L258-L271)).
 
 ## 3. phase=initialization
 

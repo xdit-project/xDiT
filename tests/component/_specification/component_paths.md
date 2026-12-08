@@ -12,6 +12,12 @@ calls, the path checks at the rank, the interception of calls, the counters, the
    3. a method or a function, for example `pipe.vae.decode` or `pipe.scheduler.step`.
 
    Section 3 gives the rules. Call numbers select single calls, for example `pipe.transformer:3` (section 6).
+
+   A path can lead to any of these components, but a call whose inputs contain an object that FD30.3 does not permit
+   is UNSUPPORTED (RL60). For example, each call of a diffusers attention processor is UNSUPPORTED in version 1,
+   because the attention module, an `nn.Module`, passes itself to the processor as its argument `attn`
+   ([attention_processor.py:607-613](../../../../external/diffusers/src/diffusers/models/attention_processor.py#L607-L613),
+   diffusers 0.41.0.dev0).
 2. **Components on all ranks** (HL10). Version 1 supports only components that run on all ranks at the same time.
    The user is responsible for this (RL80). The harness does not check this rule directly. The comparison of the
    replay lists after the run finds the violations that change the dumped calls: if the ranks dump different calls,

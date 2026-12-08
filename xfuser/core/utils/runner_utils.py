@@ -94,12 +94,13 @@ def resize_and_crop_image(image: Image, target_height: int, target_width: int, m
 def _get_fp8_kernel_preference():
     """Select FP8 kernel preference based on GPU architecture.
 
-    AUTO selects CUTLASS sm90a kernels which crash on Blackwell (sm100a)
-    under torch.compile, so we force TORCH (_scaled_mm) on Blackwell+.
+    AUTO selects CUTLASS sm90a kernels, which crash under torch.compile on
+    Blackwell (sm100a). Hopper runs crashed unless TORCH was forced, so force
+    TORCH (_scaled_mm) from Hopper (capability 9.0, sm_90) up.
     """
     from torchao.quantization.quantize_.common import KernelPreference
 
-    if torch.cuda.is_available() and _is_cuda() and torch.cuda.get_device_capability()[0] >= 10:
+    if torch.cuda.is_available() and _is_cuda() and torch.cuda.get_device_capability()[0] >= 9:
         return KernelPreference.TORCH
     return KernelPreference.AUTO
 

@@ -79,6 +79,35 @@ xdit --model Wan2.2-TI2V --task t2v --attention_backend CUDNN \
     --prompt "A red fox walks through a snowy forest"
 ```
 
+### Fused key/value gather on ROCm
+
+On gfx950 with an AITER build that provides `FusedGatherAttention`, Attention2D
+runs the grid inside the attention kernel instead of the generic gathers and
+merge. Each rank puts its key/value chunk to the peers of its key/value group
+on SDMA copy engines while MHA v4 attends the chunks that have already arrived.
+Query groups exchange query chunks and merge the partial outputs by their
+log-sum-exp. The kernel lays out its own grid over the ranks of each Ulysses
+index: its key/value groups are `--attn2d_row_degree` consecutive ranks, which
+must be on one host, and its query groups have `--attn2d_col_degree` ranks.
+
+The attention backend selects the precision. `AITER_BF16` runs BF16.
+`AITER_FP8`, `AITER_I8FP8`, the MX formats, and the mixed formats such as
+`AITER_F6F4` quantize Q, K, and V per call with scales agreed across the grid,
+and move them quantized. `AITER_FP8` returns no log-sum-exp, so it runs with
+Attention2D only on this path. Calls with joint tensors, masks, packed keys, other
+head dimensions than 128, or grouped key/value heads take the generic path.
+Set `MORI_ENABLE_SDMA=1` and `HSA_ENABLE_IPC_MODE_LEGACY=1`. With
+`XDIT_ATTENTION2D_CHECK=1`, a peer chunk that misses the arrival timeout raises
+an error, at the cost of a host synchronization per call. Besides Wan
+text-to-video, this path covers Wan image-to-video and MiniMax-H3.
+
+```bash
+MORI_ENABLE_SDMA=1 HSA_ENABLE_IPC_MODE_LEGACY=1 \
+xdit --model Wan2.2-I2V --attention_backend AITER_MXFP4 \
+    --attn2d_row_degree 8 --attn2d_col_degree 1 \
+    --prompt "A red fox walks through a snowy forest"
+```
+
 ### Compare generated videos and request latency
 
 Install FFmpeg and FFprobe. Use a complete Hugging Face checkpoint cache with

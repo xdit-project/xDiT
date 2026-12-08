@@ -120,14 +120,19 @@ if _FLYDSL_IMPORTED:
         single_role: bool,
         apply_hadamard: bool,
         pack_world: int = 1,
+        head_major: bool = False,
     ):
         """Build + cache the @flyc.jit launcher for one config.
 
         Shape/flag constants are captured by closure (not module globals) so
-        launchers for different configs coexist in the lru cache.
+        launchers for different configs coexist in the lru cache.  ``head_major``
+        (single role only) stores token ``t`` of head ``h`` at ``h * k_out_off +
+        t * D``: ``k_out_off`` carries the output's head stride instead.
         """
         if pack_world < 1 or HD % (pack_world * D) or (pack_world > 1 and single_role):
             raise ValueError("packed Q/K output requires whole heads and paired roles")
+        if head_major and not single_role:
+            raise ValueError("head-major output is single-role only")
         LOG2_BT = int(math.log2(BLOCK_THREADS))
         PAIRS = VEC // 2
         TILE = BLOCK_THREADS * VEC
@@ -150,7 +155,8 @@ if _FLYDSL_IMPORTED:
             f"wan_fused_qk_norm_rope_HD{HD}_D{D}_v{VEC}"
             f"{'_single' if single_role else ''}"
             f"{'_hadamard' if apply_hadamard else ''}"
-            f"{'_pack' + str(pack_world) if pack_world > 1 else ''}_flydsl"
+            f"{'_pack' + str(pack_world) if pack_world > 1 else ''}"
+            f"{'_headmajor' if head_major else ''}_flydsl"
         )
 
         @flyc.kernel(name=_kname)
@@ -274,6 +280,9 @@ if _FLYDSL_IMPORTED:
                             + tok * peer_width
                             + column % peer_width
                         )
+                    if const_expr(head_major):
+                        column = base_c + tid * VEC
+                        store_offset = (column // D) * k_out_off + tok * D + column % D
                     out_.store(store_offset, out_v.truncf(T.vec(VEC, T.bf16)))
 
             # q reads strided rows (tok * q_rs) -> contiguous out rows [0, S);
@@ -700,3 +709,77 @@ def fused_qk_norm_rope_packed(
     if world < 1 or heads % world:
         raise ValueError("packed Wan Q/K requires whole heads per peer")
     return _fused_qk_norm_rope(query, key, norm_q, norm_k, freqs_cos, freqs_sin, heads, pack_world=world)
+
+
+def wan_norm_rope_head_major_into(
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    eps: float,
+    freqs_cos: torch.Tensor,
+    freqs_sin: torch.Tensor,
+    heads: int,
+    dst: torch.Tensor,
+    head_stride: int,
+) -> None:
+    """RMSNorm (``weight``, ``eps``, across heads) + rotate one role and store it head-major into
+    ``dst``. ``x`` is the raw ``[1, S, H*D]`` projection (rows may be strided); ``dst`` is a
+    flat contiguous bf16 buffer in which head ``h`` occupies ``[h * head_stride, h * head_stride
+    + S * D)``. Not a custom op: callers run it inside an op of their own (the fused ring
+    attention writes K straight into its SDMA send buffer). Falls back to the reference when
+    the kernel's envelope does not hold."""
+    _, S, HD = x.shape
+    D = HD // heads
+    if dst.dim() != 1 or not dst.is_contiguous() or (heads - 1) * head_stride + S * D > dst.numel():
+        raise ValueError("dst must be a flat contiguous buffer holding every head")
+
+    def _ref():
+        def norm(t):
+            return torch.nn.functional.rms_norm(t, (HD,), weight, eps)
+
+        out, _ = _reference(x, x, norm, norm, freqs_cos, freqs_sin, heads)
+        dst.as_strided((heads, S, D), (head_stride, D, 1)).copy_(out[0].transpose(0, 1))
+
+    wave_size = get_device_wave_size(x) if has_flydsl() else None
+    tiling = _pick_tiling(heads, D, wave_size) if wave_size is not None else None
+    if (
+        tiling is None
+        or weight.dtype != x.dtype
+        or x.dtype != torch.bfloat16
+        or x.stride(-1) != 1
+        or tuple(freqs_cos.shape) != (1, S, 1, D)
+        or freqs_cos.dtype not in (torch.float32, torch.bfloat16)
+        or (S - 1) * x.stride(1) + HD >= (1 << 31)
+        or (heads - 1) * head_stride + S * D >= (1 << 31)
+    ):
+        _ref()
+        return
+    bt, vec, n_tiles = tiling
+    launcher = _build_kernel(
+        HD=HD,
+        D=D,
+        BLOCK_THREADS=bt,
+        VEC=vec,
+        N_TILES=n_tiles,
+        eps=float(eps),
+        cos_is_f32=(freqs_cos.dtype == torch.float32),
+        single_role=True,
+        apply_hadamard=False,
+        head_major=True,
+    )
+    x2 = x.reshape(S, HD)
+    w = weight.contiguous()
+    run_compiled(
+        launcher,
+        x2,
+        x2,
+        dst,
+        w,
+        w,
+        freqs_cos.reshape(S, D).contiguous(),
+        freqs_sin.reshape(S, D).contiguous(),
+        S,
+        head_stride,
+        x2.stride(0),
+        x2.stride(0),
+        torch.cuda.current_stream(x.device),
+    )

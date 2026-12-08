@@ -197,22 +197,22 @@ Auto selects a recipe from the attention backend:
 | --- | --- |
 | `aiter_fp8`, `aiter_fp8_sol` | `e4m3-e4m3` |
 | `aiter_i8fp8`, `aiter_i8fp8_sol` | `int8-e4m3` |
-| `aiter_mxfp8` | `mxfp8-e4m3` |
-| `aiter_f8f6` | `e4m3-mxfp6` |
-| `aiter_f6f8` | `mxfp6-e4m3` |
-| `aiter_mxfp6`, `aiter_f6f6` | `mxfp6-mxfp6` |
-| `aiter_f6f4` | `mxfp6-mxfp4` |
+| `aiter_mxfp8`, `aiter_mxfp8_sol` | `mxfp8-e4m3` |
+| `aiter_f8f6`, `aiter_f8f6_sol` | `e4m3-mxfp6` |
+| `aiter_f6f8`, `aiter_f6f8_sol` | `mxfp6-e4m3` |
+| `aiter_mxfp6`, `aiter_f6f6`, `aiter_mxfp6_sol`, `aiter_f6f6_sol` | `mxfp6-mxfp6` |
+| `aiter_f6f4`, `aiter_f6f4_sol` | `mxfp6-mxfp4` |
 | `aiter_mxfp4`, `aiter_f4f4`, `aiter_mxfp4_sol` | `mxfp4-mxfp4` |
 
-Sol-Attn's rows take the dense rows' profiles. The per-tensor rows route and pool
-on the quantized codes, so the operands the hop delivers serve them directly.
-The MXFP4 row routes and pools on block means, which AITER's
-`mha_v4_sol_prequantized` takes from the received codes rather than the BF16
-input; with an AITER without it, the MXFP4 steps keep the output hop alone. The
-means then carry MXFP4's rounding: a few blocks near the routing threshold land
-differently, at the same accuracy against dense attention. Sol-Attn's other MX
-rows have no input recipe, and `--solattn_tilt_rank` is not served over the
-hop.
+Sol-Attn's rows take the dense rows' profiles. The FP8, INT8 and MXFP8 rows
+route and pool on the quantized codes (MXFP8's under their block scales), so the
+operands the hop delivers serve them directly. The rows with an MXFP4 or MXFP6
+operand route and pool on block means, which AITER's `mha_v4_sol_prequantized`
+takes from the received codes rather than the BF16 input; with an AITER without
+it, their steps keep the output hop alone. The means then carry the codes'
+rounding: a few blocks near the routing threshold land differently, at the same
+accuracy against dense attention. Over the hop, `--solattn_tilt_rank` is served
+by the FP8, INT8 and MXFP8 rows only.
 
 An explicit profile requires a matching attention backend from this table.
 For hybrid attention, set `--attention_a2a auto`. Every scheduled backend must
@@ -305,8 +305,8 @@ where Attention A2A serves it. It needs:
 - `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
   one GEMM; other formats, `low=...,high=...` pairs included, are refused.
 - a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
-  schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
-  `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.
+  schedules included. Sol-Attn backends are refused: they run on Attention A2A's
+  input hop.
 - `--attention_a2a_hadamard auto` or `preprocess`; the monokernel applies the Q/K
   Hadamard in its GEMM epilogue. `auto` follows each profile's recipe, so `int8-e4m3`
   runs without the rotation; `preprocess` rotates Q and K on every profile,

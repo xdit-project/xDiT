@@ -165,7 +165,7 @@ def test_auto_resolution_keeps_the_output_hop():
     assert resolved.output_enabled
 
 
-@pytest.mark.parametrize("backend", ["aiter_f6f4_sol", "aiter_f6f6_sol", "aiter_mxfp4_sparge", "aiter_bf16"])
+@pytest.mark.parametrize("backend", ["aiter_mxfp4_sparge", "aiter_bf16"])
 def test_auto_keeps_only_the_output_hop_for_a_backend_without_an_input_recipe(backend):
     policy = AttentionA2AConfig(profile="auto", hadamard="preprocess", output="mori")
 
@@ -175,22 +175,27 @@ def test_auto_keeps_only_the_output_hop_for_a_backend_without_an_input_recipe(ba
 
 
 def test_auto_without_the_output_hop_refuses_a_backend_without_an_input_recipe():
-    with pytest.raises(
-        ValueError, match="'aiter_f6f6_sol' has no packed Attention A2A recipe: .* block means of their BF16 input"
-    ):
-        AttentionA2AConfig(profile="auto").resolve_for_backend("aiter_f6f6_sol")
+    with pytest.raises(ValueError, match="'aiter_bf16' has no packed Attention A2A recipe$"):
+        AttentionA2AConfig(profile="auto").resolve_for_backend("aiter_bf16")
     with pytest.raises(ValueError, match="supports dense MHA-v4 only"):
         AttentionA2AConfig(profile="auto").resolve_for_backend("aiter_mxfp4_sparge")
 
 
-@pytest.mark.parametrize(
-    ("backend", "profile", "hadamard"),
-    [
-        ("aiter_i8fp8_sol", "int8-e4m3", "none"),
-        ("aiter_fp8_sol", "e4m3-e4m3", "preprocess"),
-        ("aiter_mxfp4_sol", "mxfp4-mxfp4", "preprocess"),
-    ],
-)
+# Every Sol-Attn row, with the profile of the dense row of its formats and that profile's rotation.
+_SOL_PROFILES = [
+    ("aiter_i8fp8_sol", "int8-e4m3", "none"),
+    ("aiter_fp8_sol", "e4m3-e4m3", "preprocess"),
+    ("aiter_mxfp8_sol", "mxfp8-e4m3", "preprocess"),
+    ("aiter_f8f6_sol", "e4m3-mxfp6", "preprocess"),
+    ("aiter_f6f8_sol", "mxfp6-e4m3", "preprocess"),
+    ("aiter_mxfp6_sol", "mxfp6-mxfp6", "preprocess"),
+    ("aiter_f6f6_sol", "mxfp6-mxfp6", "preprocess"),
+    ("aiter_f6f4_sol", "mxfp6-mxfp4", "preprocess"),
+    ("aiter_mxfp4_sol", "mxfp4-mxfp4", "preprocess"),
+]
+
+
+@pytest.mark.parametrize(("backend", "profile", "hadamard"), _SOL_PROFILES)
 def test_auto_gives_sols_rows_the_dense_rows_profiles(backend, profile, hadamard):
     resolved = AttentionA2AConfig(profile="auto", output="mori").resolve_for_backend(backend)
 
@@ -202,7 +207,11 @@ def test_auto_gives_sols_rows_the_dense_rows_profiles(backend, profile, hadamard
     [
         ("int8-e4m3", ("aiter_i8fp8", "aiter_i8fp8_sol")),
         ("e4m3-e4m3", ("aiter_fp8", "aiter_fp8_sol")),
-        ("mxfp6-mxfp6", ("aiter_mxfp6", "aiter_f6f6")),
+        ("mxfp8-e4m3", ("aiter_mxfp8", "aiter_mxfp8_sol")),
+        ("e4m3-mxfp6", ("aiter_f8f6", "aiter_f8f6_sol")),
+        ("mxfp6-e4m3", ("aiter_f6f8", "aiter_f6f8_sol")),
+        ("mxfp6-mxfp6", ("aiter_mxfp6", "aiter_f6f6", "aiter_mxfp6_sol", "aiter_f6f6_sol")),
+        ("mxfp6-mxfp4", ("aiter_f6f4", "aiter_f6f4_sol")),
         ("mxfp4-mxfp4", ("aiter_mxfp4", "aiter_f4f4", "aiter_mxfp4_sol")),
     ],
 )
@@ -215,21 +224,40 @@ def test_an_explicit_profile_accepts_every_backend_it_serves(profile, backends):
         policy.resolve_for_backend("aiter_bf16")
 
 
-def test_sol_input_recipe_names_the_row_that_consumes_the_input_hop():
-    assert sol_input_recipe("aiter_i8fp8_sol") == "i8fp8"
+@pytest.mark.parametrize(("backend", "profile", "hadamard"), _SOL_PROFILES)
+def test_sol_input_recipe_names_the_row_that_consumes_the_input_hop(backend, profile, hadamard):
+    # aiter_f6f6_sol is another name for aiter_mxfp6_sol.
+    row = backend.removeprefix("aiter_").removesuffix("_sol")
+    assert sol_input_recipe(backend) == {"f6f6": "mxfp6"}.get(row, row)
+
+
+def test_sol_input_recipe_ignores_the_dense_backends():
     assert sol_input_recipe(AttentionBackendType.AITER_FP8_SOL) == "fp8"
-    assert sol_input_recipe("aiter_mxfp4_sol") == "mxfp4"
-    assert sol_input_recipe("aiter_f6f6_sol") is None
     assert sol_input_recipe(AttentionBackendType.AITER_I8FP8) is None
+    assert sol_input_recipe("aiter_mxfp4") is None
 
 
-def test_only_the_per_tensor_sol_rows_take_k_v_scales_over_the_pad():
-    """The MXFP4 profile trims K/V at valid_kv_len itself; the per-tensor ones exchange the pad."""
-    assert sol_input_scales_span_kv_pad("aiter_i8fp8_sol")
-    assert sol_input_scales_span_kv_pad(AttentionBackendType.AITER_FP8_SOL)
-    assert not sol_input_scales_span_kv_pad("aiter_mxfp4_sol")
-    assert not sol_input_scales_span_kv_pad("aiter_i8fp8")
-    assert not sol_input_scales_span_kv_pad("aiter_f6f6_sol")
+@pytest.mark.parametrize(
+    ("backend", "spans"),
+    [
+        ("aiter_i8fp8_sol", True),
+        ("aiter_fp8_sol", True),
+        # A per-tensor V.
+        ("aiter_mxfp8_sol", True),
+        # A per-tensor K.
+        ("aiter_f8f6_sol", True),
+        # A per-channel V.
+        ("aiter_f6f8_sol", True),
+        # E8M0 scales throughout, and K/V trimmed at valid_kv_len by the hop itself.
+        ("aiter_mxfp6_sol", False),
+        ("aiter_f6f6_sol", False),
+        ("aiter_f6f4_sol", False),
+        ("aiter_mxfp4_sol", False),
+        ("aiter_i8fp8", False),
+    ],
+)
+def test_the_sol_rows_with_a_k_or_v_scale_along_the_sequence_take_it_over_the_pad(backend, spans):
+    assert sol_input_scales_span_kv_pad(backend) is spans
 
 
 def test_an_output_only_policy_serves_every_backend():
@@ -287,22 +315,18 @@ def _sol_hybrid_args(attention_a2a="auto", attention_a2a_output="mori", **kwargs
 
 @pytest.mark.parametrize("attention_a2a", ["auto", "none"])
 def test_a_sol_hybrid_schedule_takes_the_output_hop(attention_a2a):
-    """Under auto every step also takes the input hop, except the MXFP4 steps where AITER cannot
+    """Under auto every step also takes the input hop, except the MX steps where AITER cannot
     serve their input (the runtime decides that)."""
     args = _sol_hybrid_args(attention_a2a=attention_a2a)
 
     assert (args.attention_a2a, args.attention_a2a_output) == (attention_a2a, "mori")
 
 
-def test_a_sol_hybrid_schedule_without_the_output_hop_takes_the_input_hop_alone():
-    args = _sol_hybrid_args(attention_a2a_output="none")
+@pytest.mark.parametrize("low", [backend for backend, _, _ in _SOL_PROFILES if backend != "aiter_i8fp8_sol"])
+def test_a_sol_hybrid_schedule_without_the_output_hop_takes_the_input_hop_alone(low):
+    args = _sol_hybrid_args(attention_a2a_output="none", hybrid_attn_low_precision_backend=low)
 
     assert (args.attention_a2a, args.attention_a2a_output) == ("auto", "none")
-
-
-def test_a_sol_mxfp6_schedule_without_the_output_hop_has_no_hop_to_run():
-    with pytest.raises(ValueError, match="'aiter_f6f4_sol' has no packed Attention A2A recipe"):
-        _sol_hybrid_args(attention_a2a_output="none", hybrid_attn_low_precision_backend="aiter_f6f4_sol")
 
 
 @pytest.mark.parametrize(

@@ -48,6 +48,7 @@ def test_attention2d_and_ring_are_mutually_exclusive():
         SequenceParallelConfig(ring_degree=2, attn2d_row_degree=2)
 
 
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
 @pytest.mark.parametrize("row_degree,col_degree", [(2, 1), (1, 2), (2, 2)])
 @pytest.mark.parametrize(
     "flags,match",

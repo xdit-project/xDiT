@@ -92,7 +92,13 @@ def test_ideogram4_aiter_fp8_attention_hd256(sequence_length):
 def test_ideogram4_aiter_fp8_attention_hd256_compiles_fullgraph():
     _require_gfx950_aiter()
 
+    from xfuser.core.attention import registry
     from xfuser.core.attention.spec import AttentionBackendType
+
+    # Resolve the kernel before the compile, as runtime_state does when it selects a
+    # backend. Without this, Dynamo traces the lazy kernel import and fails, unless an
+    # earlier test resolved the backend.
+    registry.get(AttentionBackendType.AITER_FP8).resolved()
 
     torch.manual_seed(1234)
     shape = (1, 18, 256, 256)

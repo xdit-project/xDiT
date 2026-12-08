@@ -48,7 +48,6 @@ def test_attention2d_and_ring_are_mutually_exclusive():
         SequenceParallelConfig(ring_degree=2, attn2d_row_degree=2)
 
 
-@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
 @pytest.mark.parametrize("row_degree,col_degree", [(2, 1), (1, 2), (2, 2)])
 @pytest.mark.parametrize(
     "flags,match",
@@ -62,7 +61,12 @@ def test_attention2d_and_ring_are_mutually_exclusive():
         ({"use_fp8_comms": True}, "--use_fp8_comms does not support Attention2D"),
     ],
 )
-def test_attention2d_rejects_unsupported_transports(row_degree, col_degree, flags, match):
+def test_attention2d_rejects_unsupported_transports(row_degree, col_degree, flags, match, monkeypatch):
+    # Pin the non-NPU device premise: only the attention_a2a parametrisation
+    # consults the effective device, and on an NPU it is rejected there before
+    # the Attention2D check runs. The rejection under test is device-agnostic,
+    # so mock the probe off to exercise it on every host (including an NPU).
+    monkeypatch.setattr("xfuser.envs._is_npu", lambda: False)
     # First confirm that the same transport is valid without Attention2D.
     xFuserArgs(model="Wan2.2-T2V-A14B", ulysses_degree=2, **flags)
     with pytest.raises(ValueError, match=match):

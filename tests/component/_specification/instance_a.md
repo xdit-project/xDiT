@@ -12,9 +12,9 @@ instance A. B runs the same program, with its own steps at the extension points 
    the communication that these settings select.
 3. A differs from production in these points:
    1. the overrides of the configuration (TD30) and the forced settings (TD90);
-   2. the interception and the capture of the calls of the cases (CP85, RL60). The capture includes the stream
-      synchronization directly after each captured call (RL60.3, RL65.1), which changes the asynchronous timing
-      around these calls;
+   2. the interception and the capture of the calls of the cases (CP85, RL60). The capture includes the device
+      synchronizations before and directly after each captured call (RL65.1, RL65.3), which change the asynchronous
+      timing around these calls;
    3. the differences of the rank program from `main()` of the xDiT runner (section 2.1.3);
    4. phase=after_run, phase=replay and the barrier before phase=cleanup, after the pipeline run (RL80-RL125);
    5. the environment that the launcher sets (TD130).
@@ -135,11 +135,12 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
 | `harness/rank_input.py` | `RankInput`: the fields of section 2.2, `to_json()` and `from_json()` with the encoding of HL160, and the check of section 2.2.4. | The encoding of [files.md](files.md). No torch, no xfuser and no pytest. |
 | `harness/extension_points.py` | `ExtensionPoints`: one method for each extension point (section 2.4). | No torch and no xfuser at module level. |
 | `harness/instance_b.py` | `InstanceB(ExtensionPoints)`: the steps of B ([instance_b.md](instance_b.md)). | `extension_points.py`. No torch and no xfuser at module level. |
-| `harness/rank_log.py` | The writer of the rank log (section 2.5) and `end_rank()` (section 2.7). | The encoding of [files.md](files.md) and the names of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). |
+| `harness/rank_log.py` | The writer of the rank log (section 2.5), `end_rank()` and `end_with_exception()` (section 2.7). | The encoding of [files.md](files.md) and the names of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). |
 | `harness/device.py` | The steps that depend on the device, and CPU mode (section 2.8). | torch. |
 | `harness/xdit_runner.py` | `parse_flags()`, `load_factory()`, `build_runner()`, `support_facts()` and `load_model()`, and the calls of `setup_logging()` and `print_args()` of the xDiT runner (sections 2.2, 3 and 4). | `xfuser`. It uses neither the rank log nor pytest. |
 | `harness/support.py` | `unsupported_reasons()`: the support check of section 3.4. It is a pure function of `runner.config`, of the facts that `support_facts()` gives, of the two parses of section 3.4.3, and of `expected_fields`. | None. |
-| `harness/capture.py` | The capture (section 5). | Section 5 gives them. |
+| `harness/capture.py` | `run_phase()` and `Capture`, the steps of phase=run (section 5). | `call_tracking.py` ([component_paths.md](component_paths.md), section 1.4), `data_files.py`, `device.py`, `rank_log.py` (the writer and `end_with_exception()`), and `data_file_name()` and `check_basename_length()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). No pytest. |
+| `harness/data_files.py` | The data files of a call (FD30): `save_inputs()` and `save_outputs()` (sections 5.3 and 5.4), the reads of section 7, the walk over the inputs and the outputs, and the content identifiers (TD75.4). [files.md](files.md) gives the format of the files. | torch. No rank log, no pytest and no xfuser. |
 | `harness/replay_lists.py` | The comparison of the replay lists, a pure function (section 6). | Section 6 gives them. |
 | `harness/replay.py` | The replays (section 7). | Section 7 gives them. |
 
@@ -153,15 +154,15 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    `instance_rank.py`, `rank_input.py`, `extension_points.py`, `instance_b.py`, `rank_log.py`, `support.py`, and the
    modules that they import at module level do not import torch or xfuser. [test_definition.md](test_definition.md),
    section 1.3, states the rule for `harness/__init__.py`. `xfuser.runner` imports torch at module level
-   ([runner.py:3](../../../xfuser/runner.py#L3-L3)), so the rank imports `xdit_runner.py` and `device.py` only after
-   `process_setup()`.
+   ([runner.py:3](../../../xfuser/runner.py#L3-L3)), so the rank imports `xdit_runner.py`, `device.py`,
+   `call_tracking.py`, `capture.py` and `data_files.py` only after `process_setup()`.
    1. Reason for the rule for torch: `import torch` loads the device backends that installed packages register as
       entry points of the group `torch.backends`
       ([torch/__init__.py:3017-3054](../../../../../venv/lib/python3.12/site-packages/torch/__init__.py#L3017-L3054),
       [torch/__init__.py:3076-3077](../../../../../venv/lib/python3.12/site-packages/torch/__init__.py#L3076-L3077),
       torch 2.13). Thus torch can import other packages before `process_setup()` blocks them.
-4. **Benchmarks** (HL100). `xdit_runner.py` and `support.py`, like `component_paths.py` and `call_tracking.py`
-   ([component_paths.md](component_paths.md), section 1.4), use neither the rank log nor pytest. Benchmark scripts can
+4. **Benchmarks** (HL100). `xdit_runner.py`, `support.py` and `data_files.py`, like `component_paths.py` and
+   `call_tracking.py` ([component_paths.md](component_paths.md), section 1.4), use neither the rank log nor pytest. Benchmark scripts can
    use them. `harness/__init__.py` imports no harness module and no pytest at module level
    ([test_definition.md](test_definition.md), section 1.3), so an import of these modules imports no pytest.
 
@@ -181,8 +182,12 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    | `support_reasons(config) -> list[str]` | The support check (section 3.4). | Returns `[]`. | Returns the reasons of IB80. |
    | `after_load(runner)` | The end of phase=loading (section 4). | Nothing. | Casts the model (IB20). |
    | `run_to_replay_context()` | Returns a context manager. The rank enters it directly after the record `phase=run`, and leaves it after the last record of phase=replay, before the barrier of section 8.1. | Returns `contextlib.nullcontext()`. | The dtype audit (IB30). |
+   | `dumped_call_settled(call_id, paths)` | Directly after each of these records of a call with DUMPED: CASE_CALLS_MISMATCH (section 6), REPLAYED, a failure status of the replay of the inputs of A, and CALL_A_NOT_DUMPED (section 7). In B, these are the records that settle such a call (HLS16). The statuses of the fidelity check, which settle the call in A, are not places of this method. `paths` are the absolute paths of the files in the field `files=` of the DUMPED record (section 5.8). No DUMPED call settles in phase=run (HLS17 rows 5 and 20). | Nothing. | Deletes the files of `paths` (RL120). |
 
 2. An exception of an extension point ends the rank, as section 2.7 says.
+3. Reason for the parameters of `dumped_call_settled()`: the rank keeps the paths of the files of each DUMPED call
+   (section 5.8), so B needs no second copy of the rules of the file names, and the call identifier lets B name the
+   call in a message.
 
 ### 2.5 Writer of the rank log
 
@@ -215,7 +220,7 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    2. Each later record of phase=run has the current value. The records of the other phases have no such field.
    3. The context manager `excluded()` of the writer adds the duration of its block to the counter, in a `finally`
       clause, so also when the block raises. Nested blocks count once: only the outermost block adds its duration.
-      Outside phase=run, `excluded()` adds nothing. Section 5 tells which code runs inside `excluded()`.
+      Outside phase=run, `excluded()` adds nothing. Section 5.7 tells which code runs inside `excluded()`.
 5. The writer does not check the rules of HLS30. Reason: such a check could raise inside `call_started()`, which must
    not raise ([component_paths.md](component_paths.md), section 5.5). The tests of the harness check the records.
 6. **Errors.** The writer accepts only field values that the encoding of HL160 accepts: `str`, `int`, `float`,
@@ -263,23 +268,29 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    ignores the errors of the close and of the flushes, so that `os._exit()` always runs. `main()` returns its exit code,
    and the top level of `instance_rank.py` gives it to `end_rank()`. The ends that the rank program intends, for
    example the instance-level UNSUPPORTED (section 3.4) and the end after `finished=true` (section 8), return from
-   `main()` and raise no exception.
+   `main()` and raise no exception. Some ends do not return from `main()`: the writer of the rank log calls
+   `end_rank(1)` on an error (section 2.5.6), and the ends at once of RL65 and of the capture call
+   `end_with_exception()` (item 2).
    1. Reason for `os._exit()`: it skips the shutdown of the interpreter, with its exit handlers and finalizers. While
       the process group is live and other ranks wait in a collective, this shutdown can block (assumption, not verified
       by a run). The instance would then end as a hang after a deadline, not as a crash. After `finished=true`,
       `cleanup()` has already released the resources (section 8).
 2. **Exceptions.** The top level catches every `BaseException` that leaves `main()`, also `SystemExit` and
-   `KeyboardInterrupt`. The rank prints the traceback to stderr. Then, if the rank log is open, it writes the record
-   `exception=<type>: <message> traceback=<text>`, without `case=` and without `status=` (HL80, HLS30). Then it calls
-   `end_rank(1)`. If the write fails, the writer ends the rank (section 2.5.6), and the traceback is already on
-   stderr.
+   `KeyboardInterrupt`, and calls `end_with_exception(exception)` of `rank_log.py`. This function prints the traceback
+   to stderr. Then, if the rank log is open, it writes the record `exception=<type>: <message> traceback=<text>`,
+   without `case=` and without `status=` (HL80, HLS30). Then it calls `end_rank(1)`. If the write fails, the writer
+   ends the rank (section 2.5.6), and the traceback is already on stderr. The ends at once of RL65.2 (sections 5 and 7),
+   RL65.3 (section 5) and RL65.4 (section 7) also call `end_with_exception()`, with the exception that the
+   synchronization of the device raised. The capture calls it also for a defect of the harness (section 5.2.5).
+   Reason: one implementation for all these ends, and the rank log names the exception that ended the rank (HL80).
 3. **Exit codes.** The exit code is 0 only after `finished=true`. Every other end of the rank has the exit code 1.
    Examples:
    1. the instance-level UNSUPPORTED (RL40, section 3.4);
    2. an exception that ends the rank, also `SystemExit(0)`. For example, the flag `--help` makes argparse print the
       help and raise `SystemExit(0)`. The launcher parses the flags first and stops on `--help` (HL120), so only a
       rank that gets its flags without the launcher, for example in a test of the harness, sees it;
-   3. the end at once of RL65.2 (sections 5 and 7);
+   3. the ends at once of RL65.2 (sections 5 and 7), RL65.3 (section 5) and RL65.4 (section 7), and the end for a
+      defect of the harness in the capture (section 5.2.5);
    4. an error of the rank input (section 2.2.4) or of the rank log (sections 2.5.1 and 2.5.6).
 4. When a rank exits with a nonzero code, torchrun stops the other ranks (RL40). The launcher sees only the exit code
    of torchrun ([processes.md](processes.md)). The instance ends as a crash (IA80, TD120.2), unless a rank log has the
@@ -307,9 +318,11 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    4. A CUDA call in CPU mode would create a device context on a GPU of the machine, also in a test that must run on
       CPU only.
 3. **The steps and the values that depend on the device.** `harness/device.py` gives them, and sections 5 and 7 use them:
-   1. the stream synchronization directly after a call (RL65.1), and the stream synchronizations of RL100 steps 3
-      and 5;
-   2. the synchronization of the device after an exception of a call (RL65.2);
+   1. the synchronization of the device before RL60 step 1 (RL65.3), directly after a call (RL65.1), and in RL100
+      steps 3 and 5 (RL65.4);
+   2. the synchronization of the device after CALL_EXCEPTION or a failure status of RL100 (RL65.2). It is the same
+      function as item 3.1. The text names the two items separately, because an exception of the synchronization has
+      different effects in RL65.1-RL65.4;
    3. the save and the restore of the random-number states (IA20, RL100 step 4): the CPU state and, outside CPU mode,
       the CUDA state of the device of the rank;
    4. the alignment that the allocator of a device guarantees for the data pointer of a storage (FD30.4): 64 bytes for
@@ -458,32 +471,310 @@ The rank writes `phase=initialization` and does the steps of this section in thi
 
 ## 5. phase=run and the capture
 
-Outdated: session S2 rewrites this section (spec_update.md, instance_a.md section).
+The rank writes `phase=run` with `start_phase("run")` (RL20). The deadlines are `run` (TD100.1, TD100.2) and `call`
+for each call (TD100.3). Directly after the record, the rank enters the context manager of `run_to_replay_context()`
+(section 2.4). Then `run_phase()` of `harness/capture.py` does the steps of section 5.1.
 
-### Old section 2, items 3-5
+### 5.1 Steps of the phase
 
-3. **Resolve paths.** The worker resolves the paths of the selected cases
-   ([component_paths.md](component_paths.md), section 3).
-4. **Install hooks** ([component_paths.md](component_paths.md), section 4).
-5. **Pipeline run.** The worker calls `runner.run(input_args)` one time. The hooks capture each selected call
-   (section 3).
+1. **Path checks** (RL60). `run_phase()` calls `resolve_paths(runner.model, cases)` of `call_tracking.py`
+   ([component_paths.md](component_paths.md), section 4.1). `cases` is the field `cases` of the rank input: the
+   selected cases in the order of `components` (section 2.2.3). For each case of `cases` that has an entry in
+   `PathResolution.errors`, in the order of `cases`, the rank writes
+   `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` (CP140, HLS17 row 18). Such a case gets no interception
+   and no NOT_REACHED (RL60), because it is not in the unseen cases set (section 5.2.1.1).
+2. **Capture and tracker.** The rank makes the capture (section 5.2) with the cases without a path error. Then it makes
+   `CallTracker(resolution, capture)`, which installs the interceptions (component_paths.md section 5.1.1).
+3. **Interception records** (CP85.6). For each record of `tracker.interception_records()`, in its order, the rank
+   writes `call_rule=<rule> mechanism=<mechanism> element=<element> cases=<list of case identifiers>`, without `case=`
+   (component_paths.md section 5.6). The rank with `LOCAL_RANK` 0 also prints each record to stdout
+   (component_paths.md section 5.6.2).
+4. **Pipeline run** (IA30). The rank calls `runner.run(input_args)` once, inside `with tracker.counting():`, with the
+   `input_args` of phase=loading (section 4.2). `counting()` is around this call only (component_paths.md section
+   5.1.3). The rank ignores the return value `(output, timings)`
+   ([runner.py:122-133](../../../xfuser/runner.py#L122-L133)). `main()` of the xDiT runner gives this value only to
+   `save()` ([runner.py:211-212](../../../xfuser/runner.py#L211-L212)), and the rank calls no saver (section 2.1.3.6).
+5. **After the run.** The capture keeps its state for phase=after_run and phase=replay (section 5.8). The tracker stays
+   until the rank ends: section 7 uses `replay_target()`, and the interceptions stay installed (component_paths.md
+   section 5.1.4). `run_phase()` returns the capture and the tracker, and `main()` gives the capture to sections 6
+   and 7 and the tracker to section 7.
+6. **Errors.** An exception of items 1-3 ends the rank as section 2.7 says. This is a crash (IA80; component_paths.md
+   sections 4.1.6 and 5.1.5). Section 5.5.5 describes an exception that leaves `runner.run()`.
 
-### Old section 3. Capture
+### 5.2 Capture
 
-1. The capture saves each selected call at once. Call numbers are non-negative, so the hooks know at once whether
-   a call is selected. Several cases can list the same object with entries that do not overlap
-   ([component_paths.md](component_paths.md), section 3, item 4). The capture saves a call of such an object into
-   the case whose selection contains the address of the call. At most one case matches.
-2. For each call and rank, the capture saves:
-   1. the positional and keyword arguments, before the component runs;
-   2. the CPU and CUDA random number generator states, before the component runs;
-   3. the output, after the component runs.
-3. The capture copies tensors to the host and writes them with the serializer ([files.md](files.md), section 7).
-4. If a call has an argument that the serializer does not support, or an fp8 or MX-format tensor argument, the
-   case gets UNSUPPORTED with a message that names the argument. The capture stops for that case. The other cases
-   continue.
-5. The capture records the address of every call of a listed component, also of calls that the selection does not
-   include. The test function needs these addresses to report calls that did not occur.
+1. `Capture` of `capture.py` is the observer of the tracker (`CallObserver`, component_paths.md section 5.5). It keeps:
+   1. the unseen cases set (RL60): at the start, the cases without a path error, in the order of `cases`;
+   2. the call-to-case map (RL60.1): the call identifier and the case identifier of each call for which
+      `call_started()` wrote ABOUT_TO_START;
+   3. the replay list (RL60.5): the call identifiers of the calls with DUMPED, in the order of their DUMPED records;
+   4. the basenames of the data files of each call of the call-to-case map (item 3.2), for `dumped_paths()` (section
+      5.8).
+2. Only the selected calls reach the capture (component_paths.md sections 5.5.1 and 6.2). The rank writes no record
+   for a call that no case selects. Reason: no requirement needs such records. RL60 writes records only for the
+   selected calls, and PM40.4 uses only the calls that have records.
+3. **`call_started(case_id, call_id, args, kwargs)`** does these steps:
+   1. It synchronizes the device (RL65.3, section 5.6.2).
+   2. RL60 step 1: it removes the case from the unseen cases set, if the case is in it, and adds the call to the
+      call-to-case map. It makes the basenames of the two data files of the call with
+      `data_file_name(instance, rank, call_id, content_id)` of
+      [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases), with the content
+      identifier of the inputs file and of the outputs file ([files.md](files.md)). Then it writes
+      `status=ABOUT_TO_START case=<case_id> call=<call_id> files=[[<inputs file>], [<outputs file>]]`.
+   3. RL60 step 2: inside `excluded()` of the writer (section 2.5.4.3), it checks the basenames (section 5.3.2.1),
+      gets the random-number states from `device.py` (section 5.3.1.3) and saves the inputs with `save_inputs()`
+      (section 5.3). It catches every `Exception` of this step as a problem of the call (section 5.5.2). The rank
+      writes the UNSUPPORTED record of the problem when the call returns (RL60).
+   4. It returns a token with the case identifier, the call identifier, the basenames, the problem of step 2 or
+      `None`, and the list of the warnings of the call (FD30.6).
+4. **`call_ended(token, result, exception)`** does these steps:
+   1. If the call returned (`exception` is `None`), it synchronizes the device (RL60 step 3, RL65.1, section 5.6.3). An
+      exception of this synchronization becomes the exception of the call.
+   2. If the call raised, or the synchronization of item 4.1 raised, it writes CALL_EXCEPTION (section 5.5.3) and
+      then synchronizes the device (RL65.2, section 5.6.4). It does not do RL60 steps 4 and 5. If the call
+      raised, `call_ended()` returns, and the exception of the call goes on to the caller (component_paths.md
+      sections 5.2.4, 5.3.4 and 5.4.3). If the synchronization of item 4.1 raised, `call_ended()`
+      raises that exception, and the interception raises it to the caller (component_paths.md section 5.5.5).
+   3. Otherwise, if step 3.3 found a problem, it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
+      reason=<problem>`, with `traceback=` as section 5.5.2 says, and does not save the outputs (RL60).
+   4. Otherwise, RL60 step 4: inside `excluded()`, it saves the outputs (section 5.4). If the save finds a problem,
+      it writes UNSUPPORTED with that problem. Otherwise, RL60 step 5: it writes
+      `status=DUMPED case=<case_id> call=<call_id> files=<files>`, with the value of `files=` of the ABOUT_TO_START
+      record, and appends the call identifier to the replay list.
+
+   The record of items 4.2-4.4 comes after the `excluded()` blocks of the call, so its `duration_excluded` includes the
+   saves of the call. The record carries the warnings of the call, and then the list of the warnings is empty (FD30.6).
+   [files.md](files.md) gives the form of the field `warnings=`, also for a call without warnings.
+5. **Exceptions inside the capture.** `call_started()` must not raise, and `call_ended()` raises only the exception of
+   the synchronization of item 4.1 (component_paths.md sections 5.5.4 and 5.5.5). The capture keeps this contract
+   as follows:
+   1. An error of a write of the rank log ends the rank (section 2.5.6).
+   2. An exception of step 3.3 or of the save of the outputs in item 4.4 is a problem of the call (section 5.5.2).
+   3. An exception of the synchronization of RL65.2 or RL65.3 ends the rank (sections 5.6.2 and 5.6.4).
+   4. Each other `Exception` of `call_started()` or `call_ended()` is a defect of the harness, for example a
+      `ValueError` of `data_file_name()` in step 3.2. The capture catches it and calls `end_with_exception()` (section
+      2.7.2), which ends the rank with exit code 1. The exception of item 4.1, which `call_ended()` raises at the end
+      of item 4.2, is not such an exception.
+   5. Reason for the end at once: an exception of `call_started()` breaks the contract of the tracker, and code of the
+      pipeline can catch an exception of `call_ended()`, so that the call stays open without a sign of the defect. The
+      record `exception=` names the defect instead (HL80).
+
+### 5.3 Save of the inputs
+
+`save_inputs(path, args, kwargs, rng_states) -> list[str]` of `data_files.py` saves the inputs of the call (RL60
+step 2). It returns the warnings of FD30.5 and raises `UnsupportedData(reason)` for a problem of the data (section
+5.5.2). A save that raises returns no warnings, so the warnings that it found are lost. Reason: the call then has no
+inputs file to which they apply, and its record gives the problem (section 5.5).
+
+1. **One file and one `torch.save()` call.** The file holds the arguments `args` and `kwargs`, the random-number
+   states, and the data pointers of item 6. [files.md](files.md) gives the format and the content identifier.
+   1. Reason for one `torch.save()` call: `torch.save()` deduplicates the storages with a map that exists only during
+      one call (`id_map`,
+      [serialization.py:1234](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1234-L1234),
+      torch 2.13). Thus the storage sharing among the inputs (FD30.1) survives only inside one call.
+   2. Reason for the random-number states in the same file: RL60.1 lists them with the inputs, as the data that starts
+      the call, and one file for this data is the simplest form.
+   3. `device.py` gives the random-number states (section 2.8.3.3): the CPU state and, outside CPU mode, the CUDA
+      state of the device of the rank (IA20).
+2. **Checks before the save.** Each check that fails makes the call UNSUPPORTED (RL60):
+   1. The length of the basenames (FD40). `call_started()` calls `check_basename_length()` of
+      [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases) for both basenames
+      of the call before it calls `save_inputs()`. Reason for the check of the outputs file in RL60 step 2: the two
+      basenames differ only in the content identifier, and the check in step 2 avoids a save of the inputs that step 4
+      could not use.
+   2. The types of the inputs (FD30.3): the walk of item 7 checks each value against the types that [files.md](files.md)
+      lists.
+   3. The dtype of each input tensor (item 3).
+3. **Permitted dtypes** (RL60). An input tensor must have one of these dtypes: `torch.bool`, `torch.uint8`,
+   `torch.int8`, `torch.int16`, `torch.int32`, `torch.int64`, `torch.uint16`, `torch.uint32`, `torch.uint64`,
+   `torch.float16`, `torch.bfloat16`, `torch.float32`, `torch.float64`, `torch.complex32`, `torch.complex64` and
+   `torch.complex128`. Each other dtype makes the call UNSUPPORTED, for example the `float8` dtypes,
+   `torch.float8_e8m0fnu`, `torch.float4_e2m1fn_x2`, the quantized dtypes (`torch.qint8`, `torch.quint8`,
+   `torch.qint32`, `torch.quint4x2`, `torch.quint2x4`), the `bits` dtypes, and `torch.int1`-`torch.int7` and
+   `torch.uint1`-`torch.uint7`.
+   1. Reasons for a list of the permitted dtypes, and not of the forbidden ones. RL60 makes a quantized tensor
+      UNSUPPORTED, because B cannot de-quantize it without special knowledge, for example the scale of `float8` data.
+      The dtypes outside the list are such dtypes, or dtypes for which the harness does not define how B uses the
+      data, for example the `bits` dtypes and the integer dtypes of less than 8 bits. With a list of the permitted
+      dtypes, a new dtype of torch stays UNSUPPORTED until the harness defines how B treats it. A check of the kind of
+      the dtype is not enough: a probe with torch 2.13 showed that `is_floating_point` is true for the `float8` dtypes,
+      for `torch.float8_e8m0fnu` and for `torch.float4_e2m1fn_x2`.
+   2. The rule applies to the inputs only. Reason: RL60 rejects a quantized dtype because B cannot use the data as
+      its input. The outputs go to the comparisons of TM10 and TM30 ([checks.md](checks.md)).
+   3. MX data that is packed into `torch.uint8` has a permitted dtype, so the check does not find it
+      ([future_work/index.md](future_work/index.md), section 2.14).
+4. **Storages that overlap** (FD30.5).
+   1. The check uses the distinct storages of the input tensors of the run, as `torch.save()` counts them: by the
+      storage behind the Python object (`storage._cdata`,
+      [serialization.py:1234](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1234-L1234)),
+      not by the Python object, because
+      `Tensor.untyped_storage()` returns a new Python object at each call.
+   2. For each device, the check sorts the byte ranges `[data_ptr, data_ptr + nbytes)` of these storages by their
+      start addresses, and skips the storages of 0 bytes. It goes through the ranges in this order and keeps the
+      largest end so far. A range that starts below that end joins the current group, and another range starts a new
+      group. A comparison of neighbors only is not enough: for the ranges [0, 100), [10, 20) and [30, 40), it misses
+      the overlap of [0, 100) and [30, 40).
+   3. For each group of two or more storages, `save_inputs()` adds one warning that names the inputs on these
+      storages. The save keeps these storages as separate storages, so they do not share memory in the replay
+      (FD30.5).
+   4. The check runs before item 5, on the storages of the run, so it also finds the overlap of the storages that
+      item 5 clones.
+5. **Views of one storage with different dtypes** (FD30.5).
+   1. `torch.save()` raises `RuntimeError` "Cannot save multiple tensors or storages that view the same data as
+      different types" for them
+      ([serialization.py:1224-1232](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1224-L1232),
+      torch 2.13). Its check keys the storages by the data pointer of the storage and skips the data pointer 0 and the
+      device `meta`, so it also raises for different storages that start at the same address.
+   2. `save_inputs()` groups the input tensors in the same way. In a group with several dtypes, the tensors of the
+      dtype of the first tensor of the group, in the order of the walk, keep their storages. For each other dtype, it
+      clones each storage of the tensors of that dtype once (`UntypedStorage.clone()`, which keeps the device,
+      [storage.py:253-255](../../../../../venv/lib/python3.12/site-packages/torch/storage.py#L253-L255)), and makes new
+      tensors on the clone: `torch.empty(0, dtype=t.dtype, device=t.device).set_(clone, t.storage_offset(), t.size(),
+      t.stride())`. Thus the tensors of one dtype still share one storage. The tensor that `set_()` makes has no conj
+      bit and no neg bit and has the type `torch.Tensor`, while `torch.save()` keeps these properties of a tensor that
+      it saves without a clone. Thus `save_inputs()` handles them for each tensor `t` that gets a clone:
+      1. If `t.is_conj()`, the new tensor is `.conj()` of the tensor that `set_()` makes. `.conj()` sets the conj bit
+         and does not change the data, so the new tensor has the values of `t`.
+      2. If `t.is_neg()`, the call is UNSUPPORTED. Reason: only the private function `torch._neg_view()` sets the neg
+         bit, and such an input is rare, for example `x.conj().imag` of a complex tensor `x`.
+      3. If `type(t)` is `torch.nn.Parameter`, the new tensor is `torch.nn.Parameter(new, requires_grad=t.requires_grad)`,
+         where `new` is the tensor of section 5.3.5.2.1 or the tensor that `set_()` makes. A probe with torch 2.13 on the CPU
+         made such a parameter inside `torch.inference_mode()`.
+   3. The new tensors replace these tensors in a copy of the input structure that only the save uses. The inputs of
+      the call stay unchanged, because the component runs on them in RL60 step 3. The memo of the walk (item 7) makes
+      one new tensor for a tensor that the inputs contain several times (FD30.1).
+   4. `save_inputs()` adds a warning that names the inputs of each dtype that got a clone.
+   5. If a clone fails, for example for lack of device memory, the call is UNSUPPORTED (section 5.5.1).
+   6. A probe with torch 2.13 on the CPU, inside `torch.inference_mode()`, with two `torch.bfloat16` views and one
+      `torch.int16` view of one storage, showed the save without an error, and after the read the `torch.bfloat16`
+      views on one shared storage and the `torch.int16` view on its own storage, with equal values.
+6. **Data pointers** (FD30.4). The file holds the data pointer of each input tensor of the run, taken before the
+   clones of item 5, with the name of the input (item 7). The alignment check of section 7 compares them with the data
+   pointers after the read.
+7. **Walk and names.** One walk over `args` and `kwargs` checks the types of FD30.3 and finds the tensors for items
+   2-6. It keeps one object for an object that the inputs contain several times, with a memo keyed by `id()` (FD30.1).
+   It names each value with the syntax of the output names of TM40 ([test_definition.md](test_definition.md), section
+   5.2), relative to the arguments: for example `args[0]`, `kwargs["hidden_states"]` or `kwargs["x"][1].sample`. A
+   reason or a warning names the inputs with these names. Reason: the warnings reach the user through PM90, and one
+   syntax for the inputs and the outputs is easier to read. [files.md](files.md) lists the containers that the walk
+   enters.
+8. **Write.** `save_inputs()` opens the file with the mode `"xb"` and gives the file object to `torch.save()`.
+   1. Reason for `"xb"`: a call identifier is unique in a run (CP100), and a fresh run deletes the configuration
+      directory before it starts A (PI60.2.3). Thus an existing file comes from a defect of the harness or from a
+      parallel session (FD10), and an overwrite would mix the data of two runs without a sign.
+   2. An existing file, a full disk, or another error of the open or of the write makes the call UNSUPPORTED with the
+      reason (section 5.5.2).
+
+### 5.4 Save of the outputs
+
+`save_outputs(path, result)` of `data_files.py` saves the return value of the call (RL60 step 4):
+
+1. It walks the return value with the walk of TM40 ([test_definition.md](test_definition.md), section 5.2). A mapping
+   with a key that is not a `str`, or a value that is not a leaf, a `tuple`, a `list`, a mapping or a dataclass
+   instance, raises `UnsupportedData` with a reason that names the output, so the call is UNSUPPORTED (TM40, RL60).
+2. One `torch.save()` call writes one file, opened with the mode `"xb"` (section 5.3.8.1). [files.md](files.md) gives
+   the format and the content identifier. FD30.2 needs only the dtype, the sizes and the values of each output.
+3. An exception of the save makes the call UNSUPPORTED with the reason (section 5.5.2).
+4. The outputs have no dtype rule (section 5.3.3.2).
+
+### 5.5 UNSUPPORTED and CALL_EXCEPTION
+
+1. **Conditions of UNSUPPORTED** (RL60, HLS17 row 3).
+
+   | RL60 step | Condition | Section |
+   |---|---|---|
+   | 2 | A basename of the data files of the call is longer than 255 bytes (FD40). | 5.3.2.1 |
+   | 2 | An input has a type that FD30.3 does not permit. | 5.3.2.2 |
+   | 2 | An input tensor has a dtype that is not permitted. | 5.3.3 |
+   | 2 | A clone for the views with different dtypes fails. | 5.3.5.5 |
+   | 2 | An input tensor that needs a clone for the views with different dtypes has the neg bit. | 5.3.5.2.2 |
+   | 2 | The open or the write of the inputs file fails, also for an existing file. | 5.3.8.2 |
+   | 4 | The walk of TM40 rejects an output. | 5.4.1 |
+   | 4 | The open or the write of the outputs file fails. | 5.4.3 |
+
+   The rank writes `status=UNSUPPORTED case=<case_id> call=<call_id> reason=<reason>` when the call returns, also for
+   a problem of step 2 (RL60). The reason names the problem, and the input or the output if there is one (section
+   5.3.7). For an exception that is not a problem of the data, the record also has `traceback=` (item 2). If the call
+   raises, CALL_EXCEPTION replaces this record (item 3).
+2. **Exceptions of the saves.** `save_inputs()` and `save_outputs()` raise `UnsupportedData` for the problems of the
+   data, and `check_basename_length()` raises `ValueError` for a basename that is too long (section 5.3.2.1). The
+   capture catches this `ValueError` around the call of `check_basename_length()` only, and the reason is its
+   message. `capture.py` turns every other `Exception` of a save into the reason of UNSUPPORTED, also an exception
+   that is not `UnsupportedData`, for example an `OSError` or an out-of-memory error. The reason then has the type and
+   the message of the exception, and the record also has the field `traceback=` with the formatted traceback of the
+   exception, as CALL_EXCEPTION has (item 3). Reasons: HLS17 row 3 covers each call whose data the rank cannot dump,
+   and `call_started()` must not raise (component_paths.md section 5.5.4). An exception that is not a problem of the
+   data can come from a defect of the harness or from the environment, and the traceback helps to find it (HL80).
+3. **CALL_EXCEPTION** (RL60, RL65.1). The record is `status=CALL_EXCEPTION case=<case_id> call=<call_id>
+   reason=<type>: <message> traceback=<text>`, with the type and the message of the exception, as in the record
+   `exception=` (section 2.6.2). If step 2 found a problem, the reason also names it, and the record replaces
+   UNSUPPORTED (RL60). The field `traceback=` has the formatted traceback of the exception. Reason for a separate
+   field: the traceback helps to debug the call (HL80), and the reason goes into the message of PM70, where a long
+   traceback would make the message hard to read.
+4. **Nested calls.** If an exception passes through several open calls of selected cases, each of them gets its own
+   `call_ended()` (component_paths.md section 5.5.7), and thus its own CALL_EXCEPTION record and its own
+   synchronization of RL65.2 (RL60).
+5. **An exception that the pipeline does not handle.** After the record, the exception goes on to the caller, so the
+   pipeline handles it as it does without the harness (RL60). If the pipeline does not handle it, the exception
+   leaves `runner.run()` and ends the rank through section 2.7.2: the record `exception=`, exit code 1, a crash
+   (IA80). The call keeps CALL_EXCEPTION, which is settled (HLS16), so TD120.2.2 appends nothing to it (section
+   2.7.5).
+
+### 5.6 Synchronizations of the device (RL65)
+
+1. Each synchronization of this section synchronizes the device through `device.py` (sections 2.8.3.1 and 2.8.3.2),
+   not only the current stream. The rationale of RL65 gives the reason: the work of other streams. In CPU mode, the
+   synchronizations do nothing (section 2.8.3).
+2. **Before RL60 step 1** (RL65.3). `call_started()` synchronizes before it writes ABOUT_TO_START. The synchronization
+   waits for the work that the pipeline queued before the call, so the inputs are ready for the save. If it raises,
+   the capture adds the note `before the call <call_id> of the case <case_id> (RL65.3)` to the exception with
+   `add_note()`, and calls `end_with_exception()` (section 2.7.2), which ends the rank with exit code 1. The call has
+   no record, so the launcher does not give it CRASHED (TD120.2.2). It gives CRASHED to the open calls, for example to
+   the outer call of a nested component, whose work can be the cause.
+   1. Reason for the note: the record `exception=` cannot name the call with `case=` and `call=`, because HLS30
+      permits `case=` and `call=` together only with `status=`. The formatted traceback in `traceback=` shows the notes of the
+      exception; `<message>` does not.
+3. **After a return** (RL65.1). `call_ended()` synchronizes before the save of the outputs. An exception of this
+   synchronization is the exception of the call: CALL_EXCEPTION, and the interception raises it to the caller
+   (section 5.2.4.2).
+4. **After CALL_EXCEPTION** (RL65.2). `call_ended()` synchronizes after the record. If the synchronization raises,
+   the rank calls `end_with_exception()`. Reasons for the end at once with `os._exit()` (section 2.7.1): code of the
+   pipeline can catch an exception, so an exception does not surely end the rank, and the normal exit path can use
+   the broken device again.
+5. The deadline `run` applies to a synchronization that hangs. The synchronization of RL65.1 runs while the call is
+   open, so the deadline `call` (TD100.3) also applies to it, and the launcher gives HANGED to the open call
+   (TD120.2.2).
+
+### 5.7 `duration_excluded` (RL70)
+
+1. Only the saves run inside `excluded()` (section 2.5.4.3): the checks, the clones and the write of section 5.3, with
+   the random-number states, and the walk and the write of section 5.4. Besides the synchronizations of section 5.6,
+   all torch calls of the capture run inside these blocks.
+2. These steps run outside `excluded()`:
+   1. the records;
+   2. the path checks, the installation of the interceptions and the interception records of section 5.1, which take
+      little time compared to the pipeline;
+   3. the synchronizations of section 5.6, because they wait for the device work of the pipeline (RL65, rationale).
+3. Effects:
+   1. The counter grows only when a block ends (section 2.5.4.3). Thus the deadline `run` still applies to a rank
+      that hangs inside a block.
+   2. ABOUT_TO_START comes before the save of the inputs (RL60), so the launcher sees the duration of this save only
+      in the next record of the rank. Until then, it counts the save toward the deadline `run`. A long save near the
+      end of this deadline can thus give HANGED. RL70 accepts such imprecise timing of the dumps in progress as a
+      limitation of version 1.
+
+### 5.8 State after the run
+
+1. After `runner.run()` returns, the capture gives phase=after_run and phase=replay:
+   1. the unseen cases set, in the order of `cases` (RL80);
+   2. the call-to-case map (RL60.1);
+   3. the replay list (RL60.5, RL80);
+   4. `dumped_paths(call_id)`: the absolute paths of the files in the field `files=` of the DUMPED record of the call,
+      that is `config_dir` (section 2.2.3) joined with each basename. `dumped_call_settled()` gets them (section 2.4).
+2. No DUMPED call settles in phase=run (HLS17 rows 5 and 20), so the rank does not call `dumped_call_settled()` in
+   this phase.
+3. The files of a call without DUMPED, also a partial file of a failed write, stay until a fresh run deletes the
+   configuration directory (PI60.2.3). RL120 and TD150 delete only the files of the DUMPED calls of B.
 
 ## 6. phase=after_run
 

@@ -449,9 +449,10 @@ class CallObserver(Protocol):
 3. The interception calls `call_ended()` exactly once for each `call_started()`: when the call returns, with the
    return value as `result` and `None` as `exception`; when the call raises, with `None` as `result` and the
    exception.
-4. `call_started()` must not raise. The capture records its own problems as statuses (RL60).
+4. `call_started()` must not raise. The capture records its own problems as statuses (RL60). `call_started()` can end
+   the rank (RL65.3).
 5. `call_ended()` must not raise when the call raised. When the call returned, an exception of `call_ended()`, for
-   example from the stream synchronization of RL65.1, becomes the exception of the call: the interception raises it
+   example from the device synchronization of RL65.1, becomes the exception of the call: the interception raises it
    to the caller (CP85.1.3, RL60). `call_ended()` can also end the rank (RL65.2).
 6. The three mechanisms handle only `Exception`, as torch does for an `always_call` hook. Another exception, for
    example `KeyboardInterrupt`, passes without `call_ended()`. It usually ends the rank. If code catches it, the call

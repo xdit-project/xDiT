@@ -11,7 +11,7 @@ path and measure your workload before changing the transport.
 | `--ulysses_a2a sdma` | Uses SDMA copy engines for eligible input and output exchanges | ROCm, one node, and supported dense attention calls |
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
-| `--attention_a2a_output mori` | Also replaces the output exchange, sending the attention output already quantized for the output projection | `--attention_a2a`, Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
+| `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
 
 These controls affect communication tensors. [GEMM quantization](quantization.md)
 controls linear-layer compute precision. [Attention backend selection](attention.md)
@@ -152,12 +152,12 @@ dimension 128, and intranode Ulysses degree 2, 4, or 8. Ring and sparse-attentio
 head balancing are unsupported. **MX profiles require `gfx950`**; on `gfx942`,
 `e4m3-e4m3` and `int8-e4m3` run either explicitly or through auto.
 
-Auto selects a recipe from the dense attention backend:
+Auto selects a recipe from the attention backend:
 
 | Backend | Profile |
 | --- | --- |
-| `aiter_fp8` | `e4m3-e4m3` |
-| `aiter_i8fp8` | `int8-e4m3` |
+| `aiter_fp8`, `aiter_fp8_sol` | `e4m3-e4m3` |
+| `aiter_i8fp8`, `aiter_i8fp8_sol` | `int8-e4m3` |
 | `aiter_mxfp8` | `mxfp8-e4m3` |
 | `aiter_f8f6` | `e4m3-mxfp6` |
 | `aiter_mxfp6` | `mxfp6-e4m3` |
@@ -165,11 +165,18 @@ Auto selects a recipe from the dense attention backend:
 | `aiter_f6f4` | `mxfp6-mxfp4` |
 | `aiter_mxfp4`, `aiter_f4f4` | `mxfp4-mxfp4` |
 
-An explicit profile requires the matching attention backend from this table.
+Sol-Attn's per-tensor rows take the dense rows' profiles: they route and pool on
+the quantized codes, so the operands the hop delivers serve them directly. Its MX
+rows route on BF16 block means, which the hop does not carry, so they have no
+input recipe.
+
+An explicit profile requires a matching attention backend from this table.
 For hybrid attention, set `--attention_a2a auto`. Every scheduled backend must
-have an A2A recipe. A BF16 endpoint such as `aiter` has no recipe, so the ordinary
-BF16/FP8 hybrid example cannot also enable A2A. These transport requirements are
-stricter than selecting the attention kernel alone.
+have an A2A recipe, unless the [output hop](#output-hop) is enabled: a backend
+without a recipe then keeps the output hop alone for its steps. A BF16 endpoint
+such as `aiter` has no recipe, so the ordinary BF16/FP8 hybrid example cannot
+enable the input hop on its BF16 steps. These transport requirements are stricter
+than selecting the attention kernel alone.
 
 `--attention_a2a_hadamard auto` uses the recipe's validated rotation placement.
 Overrides are `preprocess`, `transport`, `epilogue`, and `none`.
@@ -199,11 +206,30 @@ Each block transports the format its output projection consumes:
 | MXFP4 (`fp4`) | `mxfp4`: E2M1 with E8M0 per-1x32 scales in the A4W4 layout |
 | MXFP6 (`fp6`) and A6W4 (`a6w4`) | `mxfp6`: packed values and scales in the A6W6/A6W4 layout |
 
-The output hop requires an enabled `--attention_a2a` profile, `gfx950`, and a
-`--gemm_quantization` profile built from `fp8`, `fp4`, `fp6`, or `a6w4`,
-including the `low=fp4` pairs and `--use_hybrid_gemm_schedule`. A projection that
-consumes BF16 is an error rather than a silent fallback to the regular
-collective. Wan2.2 T2V and Wan2.1/2.2 I2V support the output hop.
+The output hop requires `gfx950` and a `--gemm_quantization` profile built from
+`fp8`, `fp4`, `fp6`, or `a6w4`, including the `low=fp4` pairs and
+`--use_hybrid_gemm_schedule`. A projection that consumes BF16 is an error rather
+than a silent fallback to the regular collective. Wan2.2 T2V and Wan2.1/2.2 I2V
+support the output hop.
+
+The output hop serves any attention backend, because it starts from the attention
+output. Without the input hop, Q/K/V take the regular Ulysses exchange and the
+attention backend runs as usual. In this Sol-Attn schedule the INT8 steps take
+both hops and the MXFP4 steps, which have no input recipe, the output hop alone:
+
+```bash
+xdit --model Wan2.2-I2V --prompt "A cat on a surfboard" --ulysses_degree 8 \
+    --use_hybrid_attn_schedule --hybrid_attn_low_precision_backend aiter_mxfp4_sol \
+    --hybrid_attn_high_precision_backend aiter_i8fp8_sol --solattn_beta 0.5 \
+    --attention_a2a auto --attention_a2a_output mori \
+    --gemm_quantization low=fp4,high=fp6 --use_torch_compile
+```
+
+Under `--attention_a2a auto`, a step whose backend has an input recipe takes both
+hops and a step whose backend has none takes the output hop alone.
+`--attention_a2a none --attention_a2a_output mori` runs the output hop alone for
+every step. Either way the batch size 1, Ulysses-only, intranode and
+no-FP8-communication requirements above still apply.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

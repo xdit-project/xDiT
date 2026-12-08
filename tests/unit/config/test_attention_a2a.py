@@ -1,7 +1,12 @@
 import pytest
 
 from xfuser.config.args import xFuserArgs
-from xfuser.config.attention_a2a import ATTENTION_A2A_PROFILES, AttentionA2AConfig, attention_a2a_profiles_for_arch
+from xfuser.config.attention_a2a import (
+    ATTENTION_A2A_PROFILES,
+    AttentionA2AConfig,
+    attention_a2a_profiles_for_arch,
+    sol_input_recipe,
+)
 from xfuser.core.attention import registry
 from xfuser.core.attention.backends.aiter_mha_v4.spec import (
     DENSE_BACKENDS,
@@ -139,13 +144,16 @@ def test_profiles_use_validated_wan_launch_geometry():
         assert AttentionA2AConfig(profile=profile).block_num == 512
 
 
-def test_output_hop_requires_an_enabled_profile():
+def test_output_hop_runs_without_the_input_hop():
     assert AttentionA2AConfig(profile="auto", output=" MORI ").output == "mori"
+    output_only = AttentionA2AConfig(output="mori")
 
-    with pytest.raises(ValueError, match="requires an enabled --attention_a2a profile"):
-        AttentionA2AConfig(output="mori")
+    assert (output_only.enabled, output_only.output_enabled, output_only.any_enabled) == (False, True, True)
+    assert not AttentionA2AConfig().any_enabled
     with pytest.raises(ValueError, match="unsupported Attention A2A output hop"):
         AttentionA2AConfig(profile="auto", output="rccl")
+    with pytest.raises(ValueError, match="--attention_a2a_hadamard requires an enabled --attention_a2a profile"):
+        AttentionA2AConfig(hadamard="preprocess", output="mori")
 
 
 def test_auto_resolution_keeps_the_output_hop():
@@ -153,6 +161,63 @@ def test_auto_resolution_keeps_the_output_hop():
 
     assert (resolved.profile, resolved.output) == ("mxfp6-e4m3", "mori")
     assert resolved.output_enabled
+
+
+@pytest.mark.parametrize("backend", ["aiter_mxfp4_sol", "aiter_f6f6_sol", "aiter_mxfp4_sparge", "aiter_bf16"])
+def test_auto_keeps_only_the_output_hop_for_a_backend_without_an_input_recipe(backend):
+    policy = AttentionA2AConfig(profile="auto", hadamard="preprocess", output="mori")
+
+    resolved = policy.resolve_for_backend(backend)
+
+    assert (resolved.profile, resolved.hadamard, resolved.output) == ("none", "auto", "mori")
+
+
+def test_auto_without_the_output_hop_refuses_a_backend_without_an_input_recipe():
+    with pytest.raises(ValueError, match="'aiter_mxfp4_sol' has no packed Attention A2A recipe: .* BF16 block means"):
+        AttentionA2AConfig(profile="auto").resolve_for_backend("aiter_mxfp4_sol")
+    with pytest.raises(ValueError, match="supports dense MHA-v4 only"):
+        AttentionA2AConfig(profile="auto").resolve_for_backend("aiter_mxfp4_sparge")
+
+
+@pytest.mark.parametrize(
+    ("backend", "profile", "hadamard"),
+    [("aiter_i8fp8_sol", "int8-e4m3", "none"), ("aiter_fp8_sol", "e4m3-e4m3", "preprocess")],
+)
+def test_auto_gives_sols_per_tensor_rows_the_dense_rows_profiles(backend, profile, hadamard):
+    resolved = AttentionA2AConfig(profile="auto", output="mori").resolve_for_backend(backend)
+
+    assert (resolved.profile, resolved.hadamard_placement, resolved.output) == (profile, hadamard, "mori")
+
+
+@pytest.mark.parametrize(
+    ("profile", "backends"),
+    [
+        ("int8-e4m3", ("aiter_i8fp8", "aiter_i8fp8_sol")),
+        ("e4m3-e4m3", ("aiter_fp8", "aiter_fp8_sol")),
+        ("mxfp4-mxfp4", ("aiter_mxfp4", "aiter_f4f4")),
+    ],
+)
+def test_an_explicit_profile_accepts_every_backend_it_serves(profile, backends):
+    policy = AttentionA2AConfig(profile=profile)
+
+    for backend in backends:
+        assert policy.resolve_for_backend(backend) is policy
+    with pytest.raises(ValueError, match=f"requires backend {' or '.join(sorted(backends))}, got aiter_bf16"):
+        policy.resolve_for_backend("aiter_bf16")
+
+
+def test_sol_input_recipe_names_the_row_that_consumes_the_input_hop():
+    assert sol_input_recipe("aiter_i8fp8_sol") == "i8fp8"
+    assert sol_input_recipe(AttentionBackendType.AITER_FP8_SOL) == "fp8"
+    assert sol_input_recipe("aiter_mxfp4_sol") is None
+    assert sol_input_recipe(AttentionBackendType.AITER_I8FP8) is None
+
+
+def test_an_output_only_policy_serves_every_backend():
+    policy = AttentionA2AConfig(output="mori")
+
+    assert policy.resolve_for_backend("aiter_mxfp4_sol") is policy
+    assert policy.resolve_for_backend("aiter_mxfp6") is policy
 
 
 def _output_hop_args(gemm_quantization, **kwargs):
@@ -187,6 +252,59 @@ def test_output_hop_rejects_gemm_profiles_without_quantized_projections(gemm_qua
 def test_output_hop_rejects_sequential_cpu_offload():
     with pytest.raises(ValueError, match="does not support --enable_sequential_cpu_offload"):
         _output_hop_args("fp4", enable_sequential_cpu_offload=True)
+
+
+def _sol_hybrid_args(attention_a2a="auto", attention_a2a_output="mori", **kwargs):
+    return xFuserArgs(
+        model="test",
+        ulysses_degree=8,
+        use_hybrid_attn_schedule=True,
+        hybrid_attn_low_precision_backend="aiter_mxfp4_sol",
+        hybrid_attn_high_precision_backend="aiter_i8fp8_sol",
+        attention_a2a=attention_a2a,
+        attention_a2a_output=attention_a2a_output,
+        gemm_quantization="low=fp4,high=fp6",
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("attention_a2a", ["auto", "none"])
+def test_a_sol_hybrid_schedule_takes_the_output_hop(attention_a2a):
+    """Under auto the INT8 steps also take the input hop, and the MXFP4 steps the output hop alone."""
+    args = _sol_hybrid_args(attention_a2a=attention_a2a)
+
+    assert (args.attention_a2a, args.attention_a2a_output) == (attention_a2a, "mori")
+
+
+def test_a_sol_hybrid_schedule_without_the_output_hop_has_no_hop_to_run():
+    with pytest.raises(ValueError, match="'aiter_mxfp4_sol' has no packed Attention A2A recipe"):
+        _sol_hybrid_args(attention_a2a_output="none")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"use_fp8_comms": True}, "--attention_a2a_output mori and --use_fp8_comms are mutually exclusive"),
+        ({"ulysses_a2a": "sdma"}, "--attention_a2a_output mori and --ulysses_a2a sdma are mutually exclusive"),
+        ({"batch_size": 2}, "--attention_a2a_output mori currently requires batch size 1"),
+        ({"use_sparseattn_head_balance": True}, "does not support sparse-attention head balancing"),
+    ],
+)
+def test_the_output_hop_alone_keeps_the_transport_requirements(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        _sol_hybrid_args(attention_a2a="none", **kwargs)
+
+
+def test_the_output_hop_alone_does_not_support_ring_parallelism():
+    with pytest.raises(ValueError, match="--attention_a2a_output mori does not support ring parallelism"):
+        xFuserArgs(
+            model="test",
+            ulysses_degree=4,
+            ring_degree=2,
+            attention_backend="aiter_mxfp4_sol",
+            attention_a2a_output="mori",
+            gemm_quantization="fp4",
+        )
 
 
 @pytest.mark.parametrize(

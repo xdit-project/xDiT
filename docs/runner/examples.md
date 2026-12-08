@@ -16,6 +16,74 @@ xdit --model Wan2.2-T2V \
     --ulysses_degree 8
 ```
 
+## MAGI-2 Preview text or image to video with audio
+
+Install xDiT in a Python 3.12
+[MAGI-2 Preview inference environment](https://github.com/SandAI-org/MAGI-2-preview).
+Install the matching MagiCompiler package and use the [tested MAGI-2 revision](https://github.com/feifeibear/MAGI-2-preview/commit/411e8ec28754ae82ee524b98c9191670cde38894),
+which exposes `Attention.attention_fn`. Put the checkout on `PYTHONPATH` and set
+`MAGI2_CKPT_ROOT` to the directory containing `preview`, `text_encoder`,
+`vae`, `turbo_vae`, and `stable-audio-open-1.0`. Install FFmpeg and Python's
+`soundfile` package to save the audio track.
+
+The following four-rank smoke run uses dense cuDNN attention for each packed
+sample and the upstream compiled model with its default TurboVAE. It was tested
+with PyTorch 2.9.1 and cuDNN 9.15.1. The first request includes compilation.
+
+```bash
+export PYTHONPATH=/path/to/MAGI-2-preview
+export MAGI2_CKPT_ROOT=/path/to/MAGI-2-weights
+export MAGI_COMPILE_COMPILE_MODE=MAGI_COMPILE
+export MAGI2_TEXT_ENC_OFFLOAD_MODE=cpu
+export MAGI2_PREVIEW_OFFLOAD_MODE=gpu
+export MAGI2_VAE_OFFLOAD_MODE=gpu
+prompt="A red fox with a white-tipped tail walks from left to right across a snowy clearing."
+prompt="$prompt Its paws leave tracks. A fixed camera frames the full animal in daylight."
+prompt="$prompt Soft wind and quiet footsteps are audible."
+xdit --model MAGI-2-preview --ulysses_degree 4 --ring_degree 1 \
+    --attention_backend CUDNN --height 512 --width 896 --num_frames 125 \
+    --num_inference_steps 4 --seed 42 --prompt "$prompt" \
+    --warmup_calls 0 --num_iterations 1 --output_directory ./output
+```
+
+Omit `--num_inference_steps` for the checkpoint's 100-step Preview preset.
+The output is a 10-second, 12.5 fps clip with generated audio. Add
+`--input_images reference.png` for image-to-video. The default attention
+backend, `SDPA_FLASH`, uses PyTorch's packed FlashAttention when the ring
+degree is one. For a hybrid four-rank run, use `--ulysses_degree 2` and
+`--ring_degree 2`. The Ulysses degree must divide 24 attention heads, and
+the sequence parallel degree must divide the 48-token packing alignment.
+Each rank loads its expert-parallel shard from the same checkpoint.
+
+The default routed MoE implementation uses the upstream Triton kernel. To use
+FlashInfer for the local expert computation, use a FlashInfer build that exports
+`multi_head_latent_moe` and `prepare_multi_head_latent_moe_weights`, then set
+`MAGI2_MOE_BACKEND=flashinfer` before running the same command. The integration
+uses BF16 expert weights and the checkpoint's effective router bias. Weight
+packing runs once when the model is loaded. The [kernel implementation](https://github.com/flashinfer-ai/flashinfer/pull/10199)
+and its [tested revision](https://github.com/lishunyang12/flashinfer/commit/bd6d501c3e77f25bf04d7dbaf6843cd9ec8bceeb)
+describe the required FlashInfer and CuTe DSL dependencies.
+
+### Generate the released 1080p tier
+
+Install the upstream Refiner dependencies, including Flash Attention 2 for rotary
+embeddings. The MAGI-2 checkout must expose `magi2_refiner.Attention.window_attention_fn`.
+Include the `refiner` subdirectory in the same checkpoint root. This preset uses
+the default 100-step 896 × 512 Preview and applies the released five-step windowed
+Refiner. It writes 249 frames at 25 fps at the upstream aligned size of 1920 × 1088
+with the Preview audio. The Ulysses degree must divide the eight Refiner KV heads. The configured
+attention backend applies to Preview. The Refiner runs the native layers eagerly
+so Flash Attention 2 rotary can execute. Its window attention uses compiled
+PyTorch FlexAttention after the Ulysses exchange.
+
+```bash
+export MAGI2_PREVIEW_OFFLOAD_MODE=roundtrip
+export MAGI2_REFINER_OFFLOAD_MODE=roundtrip
+export MAGI2_VAE_OFFLOAD_MODE=roundtrip
+xdit --model MAGI-2-preview-1080p --ulysses_degree 4 --ring_degree 1 \
+    --prompt "A red fox crosses a snowy field" --output_directory ./refined
+```
+
 ## Distilled image-to-video
 
 ```bash

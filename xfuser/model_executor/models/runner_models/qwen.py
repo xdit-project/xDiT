@@ -544,18 +544,12 @@ class xFuserQwenImage21Model(xFuserModel):
 
     def _compile_model(self, input_args: dict) -> None:
         # flex_attention is only efficient compiled, so the one-call prefill is set up here, not at load.
-        from xfuser.model_executor.models.transformers.transformer_qwenimage21 import (
-            flex_attention_available,
-            xFuserQwenImage21FlexAttnProcessor,
-        )
+        from xfuser.model_executor.models.transformers.transformer_qwenimage21 import xFuserQwenImage21FlexAttnProcessor
 
-        if flex_attention_available():
-            blocks = self.pipe.transformer.transformer_blocks
-            for block in blocks:
-                block.attn.set_processor(xFuserQwenImage21FlexAttnProcessor())
-            log(f"Qwen-Image-2.1: block-causal prefill uses flex_attention on {len(blocks)} blocks.")
-        else:
-            log("Qwen-Image-2.1: flex_attention unavailable; block-causal prefill uses per-segment SDPA.")
+        blocks = self.pipe.transformer.transformer_blocks
+        for block in blocks:
+            block.attn.set_processor(xFuserQwenImage21FlexAttnProcessor())
+        log(f"Qwen-Image-2.1: block-causal prefill uses flex_attention on {len(blocks)} blocks.")
         self.pipe.vae.decoder.compile(mode=self._get_compile_mode(), dynamic=self._get_compile_dynamic())
         log("Qwen-Image-2.1: torch.compile enabled for the VAE decoder.")
         super()._compile_model(input_args)

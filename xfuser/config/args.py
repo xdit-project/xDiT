@@ -285,6 +285,8 @@ class xFuserArgs:
     shard_dit: Optional[bool] = False
     ulysses_degree: Optional[int] = 1
     ring_degree: Optional[int] = 1
+    attn2d_row_degree: int = 1
+    attn2d_col_degree: int = 1
     # tensor parallel
     tensor_parallel_degree: int = 1
     text_encoder_tp_degree: int = 1
@@ -568,6 +570,11 @@ class xFuserArgs:
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
         if self.ulysses_sdma_head_groups is not None and self.ulysses_sdma_head_groups < 1:
             raise ValueError("--ulysses_sdma_head_groups must be at least 1")
+        if self.attn2d_row_degree * self.attn2d_col_degree > 1:
+            if self.ulysses_a2a == "sdma":
+                raise ValueError("--ulysses_a2a sdma does not support Attention2D")
+            if self.use_fp8_comms:
+                raise ValueError("--use_fp8_comms does not support Attention2D")
 
     def _resolve_attention_a2a(self) -> None:
         config = AttentionA2AConfig(
@@ -582,6 +589,8 @@ class xFuserArgs:
         self.attention_a2a_output = config.output
         if not config.enabled:
             return
+        if self.attn2d_row_degree * self.attn2d_col_degree > 1:
+            raise ValueError("--attention_a2a does not support Attention2D")
         # Attention A2A uses the AITER CUDA/ROCm transport (quantized sidestream
         # interleave + fused collectives); it is not enabled on NPU. Reject it
         # explicitly here so the resolution below never needs to map an NPU backend.
@@ -867,6 +876,18 @@ class xFuserArgs:
             type=int,
             default=1,
             help="Ring sequence parallel degree. Used in attention layer.",
+        )
+        parallel_group.add_argument(
+            "--attn2d_row_degree",
+            type=int,
+            default=1,
+            help="Attention2D query-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parallel_group.add_argument(
+            "--attn2d_col_degree",
+            type=int,
+            default=1,
+            help="Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
         )
         parallel_group.add_argument(
             "--shard_dit",
@@ -1231,6 +1252,18 @@ class xFuserArgs:
             type=int,
             default=1,
             help="Ring sequence parallel degree. Used in attention layer.",
+        )
+        parser.add_argument(
+            "--attn2d_row_degree",
+            type=int,
+            default=1,
+            help="Attention2D query-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parser.add_argument(
+            "--attn2d_col_degree",
+            type=int,
+            default=1,
+            help="Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
         )
         parser.add_argument(
             "--pipefusion_parallel_degree",
@@ -2050,6 +2083,8 @@ class xFuserArgs:
             sp_config=SequenceParallelConfig(
                 ulysses_degree=self.ulysses_degree,
                 ring_degree=self.ring_degree,
+                attn2d_row_degree=self.attn2d_row_degree,
+                attn2d_col_degree=self.attn2d_col_degree,
                 shard_dit=self.shard_dit,
                 dit_parallel_size=self.dit_parallel_size,
             ),

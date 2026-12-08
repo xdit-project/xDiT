@@ -1,7 +1,7 @@
 # Installation and containers
 
-Use Python 3.11 or newer and a PyTorch build matching your device: CUDA, ROCm,
-or Ascend. Some [registered models](models.md) require newer Diffusers and Transformers
+Use Python 3.11 or newer and PyTorch 2.5 or newer, built for your device: CUDA,
+ROCm, or Ascend. Some [registered models](models.md) require newer Diffusers and Transformers
 versions than the package minimum. Use an environment or container that supports
 your selected checkpoint.
 
@@ -24,7 +24,7 @@ pip install -e ".[cache-dit,torchao]"
 ```
 
 Combine extras in either install command. Base dependencies
-include DistVAE, Yunchang, Diffusers, Transformers, Accelerate, and PEFT.
+include DistVAE, Diffusers, Transformers, Accelerate, and PEFT.
 A published `xfuser` release can differ from this checkout. Inspect your
 installed parser with `python -m xfuser.runner --help`.
 
@@ -33,6 +33,7 @@ installed parser with `python -m xfuser.runner --help`.
 | `cache-dit` | DBCache, stage-aware PipeFusion caching, and model adapters using Cache-DiT. Requires Python 3.11 or newer and `cache-dit>=1.5.7,<1.6.0`. |
 | `torchao` | Supported torchao GEMM and text-encoder quantization paths. AITER has separate installation requirements. |
 | `flash-attn` | FlashAttention 2 (`>=2.7.0`). Other FlashAttention generations need their corresponding package; Ring requirements depend on the selected backend. |
+| `yunchang` | Yunchang (`>=0.6.0`) for `xFuserLongContextAttention`: StepVideo and Sana linear attention with sequence parallelism. Other sequence parallelism, including Ring on Ascend, does not need it. |
 | `optimum-quanto` | FP8 T5 conversion in legacy pipeline examples; separate from the runner's GEMM/text-encoder controls. |
 | `opencv-python` | ConsisID examples; installs `opencv-python-headless`. |
 
@@ -75,8 +76,11 @@ Install a compatible Ascend runtime and PyTorch NPU environment. Use a
 CPU-only PyTorch base, install `torch` with the CPU wheel index
 (`pip install torch --index-url https://download.pytorch.org/whl/cpu`) before
 the matching `torch_npu`. Restrict the visible cards with
-`ASCEND_RT_VISIBLE_DEVICES` (comma-separated indices). The Ring path
-also needs `yunchang.ring.utils.update_npu_out`; one compatible helper revision is:
+`ASCEND_RT_VISIBLE_DEVICES` (comma-separated indices). On Ascend, the features
+that need the `yunchang` extra (StepVideo and Sana linear attention with
+sequence parallelism) also need `yunchang.ring.utils.update_npu_out`, which no
+PyPI release provides; Ring attention on Ascend uses USP and does not need it.
+One compatible revision is:
 
 ```bash
 pip install "yunchang @ git+https://github.com/feifeibear/long-context-attention.git@56118e0"
@@ -117,7 +121,9 @@ should work but are not end-to-end tested by this project):
 
 NPU parallelism notes: PipeFusion pipeline parallelism requires
 `pipeline_parallel_degree` 1 on NPU; a larger degree stops the run at startup.
-The Ring attention path requires the `yunchang` fork above. This stage rejects
+The `xFuserLongContextAttention` path (StepVideo, and Sana linear attention
+with sequence parallelism) requires the `yunchang` fork above; Ring attention on
+Ascend uses USP and does not need it. This stage rejects
 three options when an Ascend NPU is the effective device: `--use_onediff`
 (onediff/nexfort has no NPU backend), `--cache_method pipefusion` (PipeFusion
 requires a pipeline degree above 1), and `--attention_a2a` (the AITER

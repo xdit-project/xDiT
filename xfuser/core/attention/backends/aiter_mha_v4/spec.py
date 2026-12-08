@@ -164,6 +164,23 @@ def _scale_modes(fmt: MhaV4Format) -> Requirement:
     return PARAM(_MHA_V4, "q_scale_mode")
 
 
+@dataclass(frozen=True)
+class _KernelRow(Requirement):
+    """The installed AITER has this backend's kernel row for this GPU.
+
+    The architecture admits a device, but a given AITER need not have every row
+    for it. Put this part last: All stops at the first unmet part, so the kernel
+    module, and with it AITER, is imported only where the architecture admits.
+    """
+
+    backend: str
+
+    def unmet(self) -> Optional[str]:
+        from . import kernel
+
+        return kernel.MISSING_KERNEL.get(self.backend)
+
+
 def _dense_spec(fmt: MhaV4Format) -> Spec:
     return Spec(
         AttentionBackendType[f"AITER_{fmt.name}"],
@@ -178,7 +195,7 @@ def _dense_spec(fmt: MhaV4Format) -> Spec:
         # LSE -- on a ring run that would hand the merge a partial from the
         # 128-wide blocks and nothing from the rest.
         fallback=AttentionBackendType.AITER,
-        requires=SYMBOL(_MHA_V4) & fmt.dense_on & _scale_modes(fmt),
+        requires=SYMBOL(_MHA_V4) & fmt.dense_on & _scale_modes(fmt) & _KernelRow(f"AITER_{fmt.name}"),
     )
 
 
@@ -194,7 +211,13 @@ def _sparge_spec(fmt: MhaV4Format) -> Spec:
         # variant before BF16 gained one, which is why it used to be a literal.
         low_precision=fmt.qk is not Fmt.BF16,
         accepts=SPARGE_CALLS,
-        requires=SYMBOL(_MHA_V4) & PARAM(_MHA_V4, "block_mask") & _scale_modes(fmt) & fmt.sparge_on,
+        requires=(
+            SYMBOL(_MHA_V4)
+            & PARAM(_MHA_V4, "block_mask")
+            & _scale_modes(fmt)
+            & fmt.sparge_on
+            & _KernelRow(f"AITER_{fmt.name}_SPARGE")
+        ),
         validates=Impl("kernel:check_sparse_block_size", {"fmt": fmt}),
         options=("sparseattn_block_size",),
     )

@@ -21,7 +21,7 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.model_executor.layers import usp_sdma
-from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack
+from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
 from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
@@ -153,6 +153,20 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
                 pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
                     qkv, attn.norm_q, attn.norm_k, image_rotary_emb, world=world, head_dim=head_dim
                 ),
+                quant_pack=(
+                    lambda qkv, world, head_dim, scales, dtype: qkv_norm_rope_pack(
+                        qkv,
+                        attn.norm_q,
+                        attn.norm_k,
+                        image_rotary_emb,
+                        world=world,
+                        head_dim=head_dim,
+                        scales=scales,
+                        fp8_dtype=dtype,
+                    )
+                )
+                if serves_fp8(hidden_states)
+                else None,
             )
             if grouped is not None:
                 hidden_states = grouped.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype)

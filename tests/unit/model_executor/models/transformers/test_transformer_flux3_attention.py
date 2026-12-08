@@ -110,7 +110,9 @@ def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypa
     monkeypatch.setattr(parallel_state, "_SP", SimpleNamespace(ulysses_group=group))
     groups = []
 
-    def grouped_qkv_attention(attn, hidden_states, norm_rope, *, backend, attention_kwargs, group, pack=None):
+    def grouped_qkv_attention(
+        attn, hidden_states, norm_rope, *, backend, attention_kwargs, group, pack=None, quant_pack=None
+    ):
         groups.append(group)
         return torch.zeros(1, 2, 3, 4)
 

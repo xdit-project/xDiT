@@ -30,6 +30,8 @@ DEGREE_ARGS = (
     "--ulysses_degree",
     "--tensor_parallel_degree",
     "--ring_degree",
+    "--attn2d_row_degree",
+    "--attn2d_col_degree",
     "--pipefusion_parallel_degree",
     "--data_parallel_degree",
 )

@@ -381,7 +381,6 @@ class PackagesEnvChecker:
                 "has_flash_attn": self.check_flash_attn,
                 "has_flash_attn_3": self._check_flash_attn_3,
                 "has_flash_attn_4": self._check_flash_attn_4,
-                "has_long_ctx_attn": self.check_long_ctx_attn,
                 "has_npu_flash_attn": self.check_npu_flash_attn,
             }
         )
@@ -451,17 +450,6 @@ class PackagesEnvChecker:
 
             return True
         except:
-            return False
-
-    def check_long_ctx_attn(self):
-        if not (torch.cuda.is_available() or _is_npu()):
-            return False
-        try:
-            from yunchang import LongContextAttention
-
-            return True
-        except ImportError:
-            # Each caller raises an error that names the feature that needs yunchang.
             return False
 
     def check_diffusers_version(self):

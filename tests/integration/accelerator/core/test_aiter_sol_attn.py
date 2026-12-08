@@ -539,7 +539,11 @@ def test_sol_attn_publishes_a_head_cost_without_changing_the_output(recipe):
 
 
 @pytest.mark.parametrize("recipe", ALL_RECIPES)
-@pytest.mark.parametrize(("seqlen", "head_cost"), [(1024, False), (1008, True)], ids=["whole-raw", "ragged-head-cost"])
+@pytest.mark.parametrize(
+    ("seqlen", "head_cost"),
+    [(1024, False), (1008, False), (1008, True)],
+    ids=["whole-raw", "ragged-raw", "ragged-head-cost"],
+)
 def test_sol_attn_holds_one_graph(recipe, seqlen, head_cost):
     """fullgraph=True, because a break here lands in the middle of every attention layer.
 
@@ -549,8 +553,9 @@ def test_sol_attn_holds_one_graph(recipe, seqlen, head_cost):
     tail, the head cost swaps the raw entry point for the packed one, and the MX rows carry their
     own quantizers, packed views and pooled scales through it.
 
-    Two cases per row reach each branch. The K/V tail pad comes before the entry point is chosen,
-    so a ragged call reaches the raw entry point with the same tile-aligned shapes as a whole one.
+    Three cases per row reach each branch. A ragged call gets a K/V tail pad, or ragged K/V on a
+    row whose kernel masks a short last block itself. Ragged K/V reaches the raw and the packed
+    entry points with shapes that a whole call does not give, so each entry point gets a ragged call.
     """
     _require_sol_recipe(recipe)
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd

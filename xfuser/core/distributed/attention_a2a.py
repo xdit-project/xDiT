@@ -232,6 +232,10 @@ def _register_input_collective():
         "fused_a2a_input_wait(Tensor input) -> Tensor",
         tags=(torch.Tag.cudagraph_unsafe,),
     )
+    lib.define(
+        "fused_a2a_input_wait_kernel(Tensor input) -> ()",
+        tags=(torch.Tag.cudagraph_unsafe,),
+    )
 
     def submit(input, lifetime, previous, role, profile, rank, world_size, valid_kv_len, group_name):
         del lifetime, previous, world_size
@@ -275,12 +279,18 @@ def _register_input_collective():
     def wait(input):
         return _consume_input_collective_wait(input)
 
+    def wait_kernel(input):
+        _consume_input_collective_wait(input)
+
     lib.impl("fused_a2a_input_collective", submit, "CUDA")
     lib.impl("fused_a2a_input_wait", wait, "CUDA")
+    lib.impl("fused_a2a_input_wait_kernel", wait_kernel, "CUDA")
     torch.library.register_fake("xfuser::fused_a2a_input_collective", submit_fake)
     torch.library.register_fake("xfuser::fused_a2a_input_wait", lambda input: input)
+    torch.library.register_fake("xfuser::fused_a2a_input_wait_kernel", lambda input: None)
     submit_op = torch.ops.xfuser.fused_a2a_input_collective.default
     wait_op = torch.ops.xfuser.fused_a2a_input_wait.default
+    wait_kernel_op = torch.ops.xfuser.fused_a2a_input_wait_kernel.default
     for op in (submit_op, wait_op):
         add_layout_constraint(op, constrain_to_fx_strides)
         has_side_effect(op)
@@ -305,7 +315,9 @@ def _register_input_collective():
     def lower_wait(input):
         if config.cpp_wrapper:
             raise RuntimeError("Attention A2A Tier-2 wait does not support the C++ wrapper")
-        ir._WaitKernel.create_wait(wait_op, input)
+        # Compiled graphs reject a custom op that returns its input (always when the CI
+        # environment variable is set), so the generated code calls the variant that returns nothing.
+        ir._WaitKernel.create_wait(wait_kernel_op, input)
         return input
 
     return lib

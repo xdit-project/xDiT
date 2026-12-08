@@ -27,8 +27,8 @@ instance A. B runs the same program, with its own steps at the extension points 
    one command-line argument, the rank input (section 2.2). [processes.md](processes.md) describes the command. The
    rank input holds the runner flags: the command-line flags of the instance without the torchrun options
    ([index.md](index.md), section 3.2).
-2. A rank goes through these phases in this order. All ranks go through all phases (RL10). Each phase starts with the
-   record `phase=<name>` (RL20).
+2. A rank goes through these phases in this order. All ranks take part in each phase (RL10). A rank that ends early
+   ends the instance (section 2.7.4). Each phase starts with the record `phase=<name>` (RL20).
 
    | Phase | Requirements | What the rank does | Section | Deadline |
    |---|---|---|---|---|
@@ -148,8 +148,8 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
 2. No module imports `instance_rank.py`. Reason: `python -m harness.instance_rank` runs the file as the module
    `__main__`. An import of `harness.instance_rank` would run the file a second time as another module, with other
    class objects. For this reason, the base class of `InstanceB` is in `extension_points.py`.
-3. **Imports before `process_setup()`** (IB10.4). The rank program imports no torch and no xfuser before
-   `process_setup()` returns. Thus `harness/__init__.py`, which the start of `harness.instance_rank` imports first,
+3. **Imports before `process_setup()`** (IB10.4). The rank program imports no torch and no xfuser before it calls
+   `process_setup()`. B's `process_setup()` imports torch itself, after it blocks the vendor packages (IB10.4). Thus `harness/__init__.py`, which the start of `harness.instance_rank` imports first,
    `instance_rank.py`, `rank_input.py`, `extension_points.py`, `instance_b.py`, `rank_log.py`, `support.py`, and the
    modules that they import at module level do not import torch or xfuser. [test_definition.md](test_definition.md),
    section 1.3, states the rule for `harness/__init__.py`. `xfuser.runner` imports torch at module level
@@ -167,7 +167,7 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
 
 ### 2.4 Extension points
 
-1. An extension point is a named place in the rank program where B adds or changes a step. `instance_rank.py` makes
+1. [index.md](index.md), section 3.2.8, defines the extension points. `instance_rank.py` makes
    one object for the instance of the rank: `ExtensionPoints(rank_input)` in A and `InstanceB(rank_input)` in B. It
    calls the methods of the table below at their places. Each method of `ExtensionPoints` does what A does, and its
    docstring states the contract for B. Reasons: the shared program has no checks of the instance, and the code of B
@@ -365,7 +365,8 @@ The rank writes `phase=initialization` and does the steps of this section in thi
       ([base_model.py:457](../../../xfuser/model_executor/models/runner_models/base_model.py#L457-L457)). It does not
       load the weights. `initialize()` loads them (section 4).
 3. **N** (HL120). xDiT checks that N matches the parallel degrees. `create_config()` sets `dit_parallel_size` to the
-   world size ([args.py:1904-1905](../../../xfuser/config/args.py#L1904-L1905)). Then the parallel configurations
+   world size if `--dit_parallel_size` is 0 (the default), and otherwise asserts that it is equal to the world size
+   ([args.py:1904-1908](../../../xfuser/config/args.py#L1904-L1908)). Then the parallel configurations
    check their degrees against it: `DataParallelConfig`
    ([config.py:140-145](../../../xfuser/config/config.py#L140-L145)), `TensorParallelConfig`
    ([config.py:183](../../../xfuser/config/config.py#L183-L183)), `FullyShardConfig`
@@ -373,9 +374,7 @@ The rank writes `phase=initialization` and does the steps of this section in thi
    ([config.py:217-218](../../../xfuser/config/config.py#L217-L218)), and `ParallelConfig`, which requires that the
    product of the degrees is equal to the world size ([config.py:254-264](../../../xfuser/config/config.py#L254-L264)).
    The `AssertionError` or `ValueError` ends the rank (section 2.7), so the instance ends as a crash (IA80). The
-   harness has no check of its own (HL120). The assertion of `create_config()` at
-   [args.py:1906-1908](../../../xfuser/config/args.py#L1906-L1908) cannot fail under the xDiT runner, because of the
-   assignment above, so the harness does not rely on it.
+   harness has no check of its own (HL120).
    1. **`PYTHONOPTIMIZE`.** Most of these checks are `assert` statements. Python removes them when `PYTHONOPTIMIZE`
       has a non-empty value other than the integer 0. torchrun gives the environment to the ranks. Thus the launcher
       stops with an error of the launcher (TD140) when `PYTHONOPTIMIZE` has any non-empty value in its environment, and

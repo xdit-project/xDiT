@@ -588,7 +588,7 @@ format), UC6.
     9.3, item 2.5, proposes a field `yaml_entry` for the metrics records. If `overrides` changes `name`, the YAML
     entry can have the name `NaN`, and the reader then gets a float. The strings of the record `flags=` and of the
     field `expected_flags` of the rank input cannot be `NaN`, `Infinity` or `-Infinity`, because test_definition.md
-    section 3.1, item 4.3, rejects such strings in `args` and in `model`, and test_definition.md section 4 rejects them
+    section 3.1, items 4.2 (`model`) and 4.3 (`args`), rejects such strings, and test_definition.md section 4 rejects them
     in the backend names of B.
 12. TD75 and RL100 step 1: in B, the rank logs one field `file=` for the outputs of a replay of the inputs of A. Thus
     the outputs of one call are one data file, although TD75.4 permits several files for one call identifier. Choose

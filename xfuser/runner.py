@@ -126,6 +126,11 @@ class xFuserModelRunner:
         model = _model_registry().get(model_name, None)
         if not model:
             raise ValueError(f"Model {model_name} not found in registry.")
+        if 1 not in model.config_versions:
+            raise ValueError(
+                f"Model {model_name} runs with a v2 config and a request file: "
+                f"xdit run --config <config.yaml> --request <request.json> (see xdit describe {model_name})."
+            )
         return model(config)
 
     def initialize(self, input_args: dict) -> None:

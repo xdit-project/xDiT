@@ -24,6 +24,7 @@ dependencies = [
     "peft",
     "numpy",
     "PyYAML>=6.0",
+    "pydantic>=2.6",
 ]
 
 [project.optional-dependencies]

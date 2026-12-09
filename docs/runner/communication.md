@@ -13,6 +13,10 @@ path and measure your workload before changing the transport.
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
 
+On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
+use the default HCCL all-to-all. The AITER transport options above stay unavailable
+on NPU.
+
 These controls affect communication tensors. [GEMM quantization](quantization.md)
 controls linear-layer compute precision. [Attention backend selection](attention.md)
 controls the attention kernel. Check the [model tables](models.md) before combining features.

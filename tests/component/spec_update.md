@@ -99,12 +99,14 @@ Coverage: CP10-CP150, HL10 (the kinds of components), UC5, UC9.
    index.md section, item 2: ask the user about the line of instance_a.md in index.md section 6.4 (index.md is up to
    date).
 6. User decisions (2026-12-09):
-   1. An output tensor that is nested, or does not have the strided layout on a `cpu` or `cuda` device, makes the call
-      UNSUPPORTED in RL60 step 4 (instance_a.md sections 5.4.1 and 5.5.1). In the replay of the inputs of A, the same
-      check of `save_outputs()` gives REPLAY_WRITE_FAILED (instance_a.md section 5.4.5). Reason: the comparisons
-      cannot use such a tensor, and the replays need the outputs of the capture.
+   1. An output tensor that is nested, does not have the strided layout on a `cpu` or `cuda` device, or has a
+      quantized dtype (`t.is_quantized`), makes the call UNSUPPORTED in RL60 step 4 (instance_a.md sections 5.4.1 and
+      5.5.1). In the replay of the inputs of A, the same check of `save_outputs()` gives REPLAY_WRITE_FAILED
+      (instance_a.md section 5.4.5). Reason: the comparisons cannot use such a tensor, and the replays need the outputs
+      of the capture. The byte view of a quantized tensor can end the process with a segmentation fault
+      ([torch-quantized-tensors-byte-view-crash.md](../../../xDiT/tests/component/_specification/_notes/torch-quantized-tensors-byte-view-crash.md)).
    2. In a fidelity check, such a tensor in the output of the replay is a difference: FIDELITY_FAILED (instance_a.md
-      section 7.7.2.2).
+      section 7.7.2.2; a quantized tensor differs in its dtype, section 7.7.2.3).
    3. `TORCH_FORCE_WEIGHTS_ONLY_LOAD` (S4.3.3): the launcher fails (TD140) when torch reads the value of the variable as
       true, and a read of a data file that fails while the variable has such a value raises an error that names the
       variable (instance_a.md sections 7.4.4 and 7.4.5).
@@ -113,6 +115,9 @@ Coverage: CP10-CP150, HL10 (the kinds of components), UC5, UC9.
    5. S4.4.1: the comparison of instance_a.md section 7.7. The strides and the memory format of an output are not
       compared.
    6. index.md section 6: the lines of instance_a.md and instance_b.md (S4.5).
+   7. The fidelity check does not compare the types of the containers of an output, for example a `tuple` and a
+      `list` (instance_a.md section 7.7.3): the structure that RL100 step 6 compares is the set of the output names of
+      TM40.
 
 ### Coverage
 
@@ -200,9 +205,10 @@ the cast of RL100 step 2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A
     7. `lists_of_a(final_replay_list, gathered_shared, recorded_calls, case_level_cases)`: the list of A's calls, the calls for
        CALL_A_NOT_DUMPED, and the calls for CALL_A_NOT_FOUND (instance_a.md section 6.4.2);
     8. `cast_inputs_of_a(args, kwargs)`: the cast of RL100 step 2 (IB18, item 19). instance_a.md section 2.4 gives the
-       contract: the result has the structure of the arguments, each tensor that the method does not cast stays the
-       same object, so the alignment check skips exactly the tensors of the cast (instance_a.md section 7.5), and an
-       `Exception` of the method gives REPLAY_CAST_FAILED (instance_a.md section 7.3).
+       contract: the method does not change the arguments or the objects in them, the result has the structure of the
+       arguments with one object for each object that they contain several times (FD30.1), and each tensor that the
+       method does not cast stays the same object, so the alignment check skips exactly the tensors of the cast
+       (instance_a.md section 7.5). An `Exception` of the method gives REPLAY_CAST_FAILED (instance_a.md section 7.3).
 
     instance_a.md section 6.4 describes items 13.6 and 13.7 in full (instance_a.md section 2.4), so instance_b.md only
     refers to it.
@@ -315,17 +321,19 @@ function writes).
     (TM70, user decision 2026-12-01). Reason: a comparison with NaN is false, so a NaN metric fails. Do not use a negated
     comparison such as `not (metric > tolerance)`, which is true for NaN. A tolerance of 0 thus never passes; the user
     is responsible for it (test_definition.md section 5.1, item 4).
-11. The outputs of a call have no dtype rule
+11. The outputs of a call have no list of the permitted dtypes
     ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 5.3.3.2), so an output can
-    have a `float8` dtype or a quantized dtype. TM30 computes the metrics in float64. Say how the test function
-    converts such an output, for example `dequantize()` for a quantized tensor, or what it does when the conversion
-    fails.
+    have a `float8` dtype. An output with a quantized dtype makes the call UNSUPPORTED (instance_a.md section 5.4.1),
+    so the test function gets none. TM30 computes the metrics in float64. Say how the test function converts such an
+    output, or what it does when the conversion fails.
 12. The outputs that the test function compares
     ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 9): for each call and rank r,
     the outputs file of the capture of rank r of A (the second list of `files=` of its DUMPED record) and the outputs
     file of the replay of the inputs of A on rank r of B (`file=` of its REPLAYED record). The test function reads both
     with `read_outputs()` of `harness/data_files.py` (instance_a.md section 7.4.2), which gives a `dict` from the
-    output names of TM40 to the leaves, on the CPU. A read that fails while `TORCH_FORCE_WEIGHTS_ONLY_LOAD` has a value
+    output names of TM40 to the leaves, on the CPU. This mapping does not keep the types of the containers, so the
+    structure of TM35 is the set of the output names, as in the fidelity check (instance_a.md section 7.7.3; user
+    decision, 2026-12-09). A read that fails while `TORCH_FORCE_WEIGHTS_ONLY_LOAD` has a value
     that torch reads as true raises an error that names the variable (instance_a.md section 7.4.4). Say what the test
     function does when a read fails.
 
@@ -619,7 +627,8 @@ format), UC6.
     1. The check of a tensor uses the exact type, `type(value) in (torch.Tensor, torch.nn.Parameter)`, because
        `isinstance()` accepts every subclass. It also checks `is_supported_tensor(value)` of `harness/data_files.py`
        (instance_a.md section 5.4.1): `value.layout == torch.strided`, `not value.is_nested` and
-       `value.device.type in ("cpu", "cuda")`. The outputs use the same function without the check of the exact type.
+       `value.device.type in ("cpu", "cuda")`. The outputs use the same function without the check of the exact type,
+       and they also reject the quantized dtypes (`t.is_quantized`, instance_a.md section 5.4.1).
        A probe with torch 2.13 showed that a nested tensor made with
        `layout=torch.strided` has the layout `torch.strided`, so the layout check alone does not reject it.
     2. Decide whether the list has `PIL.Image.Image` and `torch.Generator` values. A probe with torch 2.13 showed a
@@ -811,13 +820,11 @@ requirements accept.
    handles ([component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 5.2, item
    6). A possible solution for the last one: the pre-hook also stores the `__traceback__` of the exception. A probe
    with torch 2.13 and Python 3.12 showed that a raise inside the module replaces this object, and that a module that
-   returns keeps it. This changes CP85.1.2. Also add an item for the quantized outputs, whose comparison sees only
-   their integer values ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 7.8,
-   item 4). Check each against the existing items first. index.md section 2.3.12 says that this file lists the future work for the limitations of version 1.
+   returns keeps it. This changes CP85.1.2. Check each against the existing items first. index.md section 2.3.12 says that this file lists the future work for the limitations of version 1.
    After you add the items of the two limitations of RL80, link them from
    [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 6.5. After you add the items of
-   the failures on some ranks during the replays (RL100), of the storage sharing of FD30.7 and of the quantized
-   outputs, link them from instance_a.md section 7.8.
+   the failures on some ranks during the replays (RL100) and of the storage sharing of FD30.7, link them from
+   instance_a.md section 7.8.
 8. Section 2.20: name the harness code that benchmarks will use (HL100), for example the model build (TD50, HL20),
    the path resolution and interception (CP10-CP140), and the serialization of data files (FD30). The path code is in
    the modules `harness/component_paths.py` and `harness/call_tracking.py`
@@ -982,8 +989,8 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
        `replay.py` calls it in the same way;
     7. ABOUT_TO_START and DUMPED with the same `files=`, and the warnings in the record that ends the call (section
        5.2.4);
-    8. UNSUPPORTED for a basename longer than 255 bytes, for an input dtype that is not permitted, and for a data file
-       that exists already (section 5.5.1);
+    8. UNSUPPORTED for a basename longer than 255 bytes, for an input dtype that is not permitted, for an output
+       tensor with a quantized dtype, and for a data file that exists already (section 5.5.1);
     9. the order of the UNRESOLVABLE_PATH records and the CP85.6 records, and no record for a call that no case
        selects (sections 5.1 and 5.2.2);
     10. `duration_excluded` grows only by the saves (section 5.7);
@@ -1013,11 +1020,15 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     5. `compare_outputs()` without ranks (section 7.7): the same NaN payload is equal, and 0.0 and -0.0 differ, as
        tensors and as `float` values; other strides, a conj view, another device and another `requires_grad` are
        equal; another dtype, other sizes, other leaf types, a missing or an extra name, a value that the walk of TM40
-       rejects, and a sparse, a nested or a `meta` tensor in the result are differences;
+       rejects, and a sparse, a nested or a `meta` tensor in the result are differences; a quantized tensor in the
+       result is a difference of the dtype, and the process does not crash; a `list` in place of a `tuple` is equal;
     6. the warnings of the alignment check (section 7.5; item 21.3 tests the check itself) are in the record that ends
        the procedure, and PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_DUMPED have none (section 7.2.8);
     7. a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in the environment of a rank that the test starts directly: the
-       `reason=` of the failure status names the variable (section 7.4.4);
+       `reason=` of the failure status names the variable and the error of `torch.load()` (section 7.4.4). The inputs
+       file of the test must hold a type that the weights-only unpickler rejects, for example a `torch.Generator`: a
+       file with only tensors and values of the built-in types loads also with `weights_only=True`
+       ([torch-weights-only-env-override.md](../../../xDiT/tests/component/_specification/_notes/torch-weights-only-env-override.md));
     8. an exception of the synchronization of step 3 and of step 5: the record `exception=` with the note of section
        7.3.4 in `traceback=`, and exit code 1. The tests replace the synchronization as item 22.6 says;
     9. A writes no PRE_REPLAY and no CALL_A_NOT_DUMPED (section 7.1.4).

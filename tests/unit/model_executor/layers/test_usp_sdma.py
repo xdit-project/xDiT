@@ -115,6 +115,7 @@ def _reason(**overrides):
         {"joint_strategy": "front"},
         {"joint_strategy": "rear", "attention_kwargs": {}},
         {"extra_inputs": [("gate", torch.zeros(1, 8, 4, 16))]},
+        {"fp8_comms": object()},
         # Grouped-query K/V, and joint Q rows: other heads or rows than Q.
         {"key": torch.zeros(1, 2, 4, 16), "value": torch.zeros(1, 2, 4, 16)},
         {"query": torch.zeros(1, 8, 6, 16)},
@@ -128,7 +129,7 @@ def test_ulysses_calls_the_sdma_path_covers(rocm, overrides):
     "overrides",
     [
         {"ring_world_size": 2},
-        {"fp8_comms": object()},
+        {"fp8_comms": object(), "extra_inputs": [("gate", torch.zeros(1, 8, 4, 16))]},
         {"has_kv_cache": True},
         {"head_balanced": True},
         {"value": torch.zeros(1, 8, 4, 32)},

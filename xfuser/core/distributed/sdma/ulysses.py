@@ -57,7 +57,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import torch
 import torch.distributed as dist
 
-from xfuser.core.distributed.sdma import interface, transport
+from xfuser.core.distributed.sdma import interface, transport, unpack
 from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
@@ -513,8 +513,7 @@ def finish(
     result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=inbox.local.device)
     for gi in range(G):
         c.call.wait(MAX_HEAD_GROUPS + gi, stream, last=gi == G - 1)
-        off, h = ex.head_offset(gi, 0), ex.sizes[gi][0]
-        result[:, :, :, off : off + h].copy_(_outbox(outbox, ex, gi, elt).permute(1, 2, 0, 3, 4))
+        unpack.place_heads(result, _outbox(outbox, ex, gi, elt), ex.head_offset(gi, 0))
     # Unless the transport waits for the engines to have read them, the outputs are held for one
     # call. The previous call's have been read by every peer's engines: each peer sent this
     # call's data only after receiving them, and the waits above are behind that data.

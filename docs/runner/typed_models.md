@@ -8,16 +8,17 @@ and robot policies. These models declare a typed interface instead:
 - optionally, **sessions** for closed-loop use: the engine keeps state between steps.
 
 You run them with a version 2 (v2) deployment config and a request file, not with
-runner flags. `xdit models` lists them. The runner flags (`xdit --model ...`) refuse
-them, and v2 commands refuse models that only run with flags.
+runner flags. `xdit models` lists them. A model that has only a typed interface refuses
+the runner flags (`xdit --model ...`), and v2 commands refuse models that only run with
+flags. Some models, such as Cosmos3, run both ways.
 
 ## Find out what a model needs
 
 ```bash
 xdit models
-xdit describe <model>           # fields, shapes, units, frames, outputs, options
-xdit describe <model> --schema  # JSON Schema of the request types
-xdit example <model> ./example  # a config and a request that run as written
+xdit describe nvidia/Cosmos3-Super           # fields, shapes, units, frames, outputs, options
+xdit describe nvidia/Cosmos3-Super --schema  # JSON Schema of the request types
+xdit example nvidia/Cosmos3-Super ./example  # a config and a request that run as written
 ```
 
 `xdit example` writes `config.yaml`, `request.json` and the files that the request
@@ -31,7 +32,7 @@ is in the request, not in the config.
 
 ```yaml
 version: 2
-model: <model>
+model: nvidia/Cosmos3-Super
 model_options: {}       # model-specific; xdit describe lists them
 parallel: {}            # ulysses_degree, ring_degree, tensor_parallel_degree, ...
 runtime:
@@ -74,6 +75,44 @@ only collect history, are not timed.
 Set `XDIT_DUMP_STACKS_AFTER=<seconds>` to make every process write the stacks of all its
 threads after that time, and again at that interval, to find where a hung run waits.
 
+## Cosmos3 action tasks
+
+Cosmos3-Super and Cosmos3-Nano run with the runner flags as before, and also with a v2
+config. With a v2 config, the `task` field of a request selects one of:
+
+| Task | Input | Output |
+| --- | --- | --- |
+| `generate` | prompt, optional first frame | video |
+| `policy` | first frame | video and an action chunk |
+| `forward_dynamics` | first frame and an action chunk | video |
+| `inverse_dynamics` | video of `chunk_size + 1` frames | action chunk |
+
+An action task also sets `embodiment` (for example `av`, `camera_pose`, `droid_lerobot`,
+`agibotworld`), `chunk_size`, `fps`, `resolution_tier` and `view_point`. The embodiment
+sets the action width, and requests with a different width or a different number of steps
+are refused. `xdit describe nvidia/Cosmos3-Super` lists every field.
+
+Actions are in the model's space, not in physical units: row t is the motion from frame t
+to frame t+1 in the frame-t coordinates, a pose block is a translation followed by the
+first two columns of the rotation matrix, and most embodiments were trained with
+per-dataset quantile normalization. Convert to and from physical units with the
+statistics of the dataset that you use.
+
+```json
+{"task": "inverse_dynamics", "prompt": "You are an autonomous vehicle planning system.",
+ "embodiment": "av", "chunk_size": 60, "fps": 10, "resolution_tier": 480,
+ "video": "clip.mp4", "num_inference_steps": 30, "guidance_scale": 1.0, "seed": 0}
+```
+
+`tests/e2e/cosmos3_action_assets.py` runs the action examples that ship with the
+checkpoint and compares the results with the reference outputs in the checkpoint:
+
+```bash
+python tests/e2e/cosmos3_action_assets.py prepare ./cosmos3
+xdit run --config ./cosmos3/config.yaml --request ./cosmos3/requests.json
+python tests/e2e/cosmos3_action_assets.py compare ./cosmos3
+```
+
 ## Give a model a typed interface
 
 A new model subclasses `xFuserInterfaceModel`
@@ -84,5 +123,7 @@ A new model subclasses `xFuserInterfaceModel`
 An existing flag-based runner can also run with a v2 config: put `TypedDiffusionModel`
 before the runner class. The runner keeps its flags and its `DiffusionOutput`; the
 default `infer` runs a `GenerationRequest` through the flag path and converts the result
-with `DiffusionOutput.to_model_output`. `tests/unit/interface/test_interface_contract.py`
-checks that every registered v2 model documents its fields and has a valid example.
+with `DiffusionOutput.to_model_output`. `cosmos3_interface.py` does this for Cosmos3 and
+replaces the default `infer` to add the action tasks.
+`tests/unit/interface/test_interface_contract.py` checks that every registered v2 model
+documents its fields and has a valid example.

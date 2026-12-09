@@ -17,6 +17,7 @@ from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     STANDARD_LOAD_ROUTES,
 )
+from xfuser.model_executor.models.runner_models.cosmos3_interface import Cosmos3TypedModel
 
 # Only full-precision attention backends produce correct results on Cosmos3.
 # Quantized backends (FP8, MXFP4, MLA) cause >50% relative error per layer
@@ -45,7 +46,7 @@ COSMOS3_FSDP_STRATEGY = {
 
 @register_model("nvidia/Cosmos3-Super")
 @register_model("Cosmos3-Super")
-class xFuserCosmos3SuperModel(xFuserModel):
+class xFuserCosmos3SuperModel(Cosmos3TypedModel, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 64
     # KV heads remain compact through the Ulysses exchange.

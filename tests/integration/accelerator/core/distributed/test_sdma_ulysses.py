@@ -510,7 +510,7 @@ def _qk_first_compiled_worker(rank, world_size, init_method):
                     [ulysses.pieces_from_heads(tensor, world_size, 0, 5) for tensor in (query, key)]
                 )
                 token = torch.ops.xfuser.sdma_ulysses_send(token, packed_qk, 0, [0, 1], group.group_name)
-                value = torch.ops.xfuser.sdma_ulysses_linear(token, hidden, weight, None) * 3
+                value = usp_sdma.after(token, linear, hidden) * 3
                 value = value.unflatten(-1, (-1, HEAD_DIM)).transpose(1, 2)
                 packed_value = ulysses.pack_group([ulysses.pieces_from_heads(value, world_size, 0, 5)])
                 token = torch.ops.xfuser.sdma_ulysses_send(token, packed_value, 0, [2], group.group_name)
@@ -535,6 +535,10 @@ def _qk_first_compiled_worker(rank, world_size, init_method):
         weight = (
             torch.randn(5 * world_size * HEAD_DIM, 128, generator=generator, device=device, dtype=torch.bfloat16) * 0.05
         )
+        linear = torch.nn.Linear(128, weight.shape[0], bias=False)
+        linear.weight = torch.nn.Parameter(weight, requires_grad=False)
+        linear._xfuser_sdma_after = "weight"
+        usp_sdma._order(linear, "weight")
         for call in range(8):
             hidden = torch.randn(1, 256, 128, generator=generator, device=device, dtype=torch.bfloat16)
             expected = _usp_call(lambda inputs, weights: layer(inputs, weights, False), hidden, weight, "packed", 1)

@@ -47,6 +47,7 @@ that quantizes a group as it packs it (`grouped_qkv_attention`, `quant_pack`).
 
 from typing import Dict, List, Optional, Sequence
 import math
+import weakref
 
 import torch
 import torch.distributed as dist
@@ -289,7 +290,7 @@ def staged(stages, spec, *, group: dist.ProcessGroup, **finish_kwargs):
     `stages`: (head group, the group's tensors the stage sends, in order (empty: the rest),
     `produce(token)`) in send order. `produce` returns the stage's packed tensor in the wire's
     dtype; `token` is None for the first stage, else the previous send's, for the ops that must
-    run after that send (`sdma_ulysses_linear`). The call is opened on the first stage's tensor:
+    run after that send (`after`). The call is opened on the first stage's tensor:
     under torch.compile it is armed once that exists, after the previous call."""
     begin_op, send, _ = _call_ops()
     token, packed = None, []
@@ -497,37 +498,39 @@ def _sdma_ulysses_send(
     return token.new_empty(0)
 
 
-# A head group's Q/K/V projection after the previous group's send. Inductor would otherwise
-# run every group's GEMM first (it fuses the groups' norm kernels into one) and start no send
-# until the last projection is done. The GEMM is an extern kernel under Inductor either way.
-@torch.library.custom_op("xfuser::sdma_ulysses_linear", mutates_args=())
-def _sdma_ulysses_linear(
-    token: torch.Tensor, x: torch.Tensor, weight: torch.Tensor, bias: Optional[torch.Tensor]
-) -> torch.Tensor:
-    return torch.nn.functional.linear(x, weight, bias)
+# Projections that run after a send. Inductor runs a GEMM, an extern kernel, as soon as its
+# inputs exist: it would run every projection first (and fuse the groups' norm kernels into
+# one) and start no send until the last one is done. `prepare` registers each such projection
+# before compilation; the op runs it eagerly, whatever module or kernels it is made of. It is
+# found by the address of a tensor its module owns: a graph input, where a key of its own would
+# be a constant that differs per block, and every block would compile again.
+_ORDERED: List[tuple] = []
 
 
-@_sdma_ulysses_linear.register_fake
-def _(token, x, weight, bias):
-    return x.new_empty(*x.shape[:-1], weight.shape[0])
+def _order(owner: torch.nn.Module, anchor: str, project=torch.nn.Module.__call__) -> None:
+    """Register `project(owner, x)` for the op, found by `owner`'s tensor named `anchor`."""
+    _ORDERED.append((weakref.ref(owner), anchor, project))
 
 
-# The same for a group's MXFP6 rows; `x` is [rows, in_features].
-@torch.library.custom_op("xfuser::sdma_ulysses_mxfp6_linear", mutates_args=())
-def _sdma_ulysses_mxfp6_linear(
-    token: torch.Tensor,
-    x: torch.Tensor,
-    weight_packed: torch.Tensor,
-    weight_scale: torch.Tensor,
-    out_features: int,
-    in_features: int,
-) -> torch.Tensor:
-    return torch.ops.xfuser.mxfp6_gemm(x, weight_packed, weight_scale, out_features, in_features)
+def after(token, module: torch.nn.Module, x):
+    """`module(x)` after the send that returned `token` (a module `prepare` registered)."""
+    anchor = getattr(module, module._xfuser_sdma_after)
+    return torch.ops.xfuser.sdma_ulysses_after(token, x, anchor, module.out_features)
 
 
-@_sdma_ulysses_mxfp6_linear.register_fake
-def _(token, x, weight_packed, weight_scale, out_features, in_features):
-    return x.new_empty(x.shape[0], out_features)
+@torch.library.custom_op("xfuser::sdma_ulysses_after", mutates_args=())
+def _sdma_ulysses_after(token: torch.Tensor, x: torch.Tensor, anchor: torch.Tensor, out_features: int) -> torch.Tensor:
+    # Addresses as of this call: a loader or a move may have replaced the tensor since `prepare`.
+    for ref, name, project in _ORDERED:
+        tensor = getattr(ref(), name, None)
+        if tensor is not None and tensor.data_ptr() == anchor.data_ptr():
+            return project(ref(), x)
+    raise LookupError("no SDMA projection is registered for this tensor")
+
+
+@_sdma_ulysses_after.register_fake
+def _(token, x, anchor, out_features):
+    return x.new_empty(*x.shape[:-1], out_features)
 
 
 def _finish_fake(
@@ -681,7 +684,14 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                 else:
                     grouped += _prepare_grouped_qkv(attn, world)
             check = getattr(processor, "sdma_qk_first", None)
-            qk_first += check is not None and check(attn)
+            if check is not None and check(attn):
+                # Its first parameter or buffer, by name: the same constant in every block.
+                v = attn.to_v
+                v._xfuser_sdma_after = next(
+                    n for n, t in (*v._parameters.items(), *v._buffers.items()) if t is not None
+                )
+                _order(v, v._xfuser_sdma_after)
+                qk_first += 1
         if grouped:
             log(f"{name}: {grouped} attention modules project Q/K/V one head group at a time.")
         if offloaded:
@@ -767,8 +777,8 @@ def qk_first_attention(
     `ref` is the [b, s, ...] input (batch, rows, dtype). `project_qk()` returns Q and K packed
     peer by peer: for each rank p, Q's then K's [b, s, H/P, d] slice of rank p's heads.
     `project_v(token)` returns V as [b, H, s, d]; it should project through
-    `torch.ops.xfuser.sdma_ulysses_linear(token, ...)`, which keeps the projection after the Q/K
-    send under torch.compile.
+    `after(token, attn.to_v, ...)`, which keeps the projection after the Q/K send under
+    torch.compile, whatever module `attn.to_v` is (`prepare` registers it).
     """
     # This fast path bypasses USP and cannot gather or merge Attention2D row/column shards.
     if is_attention2d_enabled() or not selected():
@@ -841,17 +851,20 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
     attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
     attn._xfuser_sdma_qkv_transposed = transposed
     attn._xfuser_sdma_qkv_mxfp6 = mxfp6 is not None
+    for g in range(len(sizes)):
+        _order(attn, f"{_GROUPED}_w{g}", lambda attn, x, g=g: _group_projection(attn, x, g))
     return True
 
 
-def _mxfp6_group_projection(token, x, weight_packed, weight_scale, bias, out_features):
-    """A head group's Q/K/V from its MXFP6 rows; after the previous group's send when `token`
-    is given."""
-    args = (x.reshape(-1, x.shape[-1]), weight_packed, weight_scale, out_features, x.shape[-1])
-    if token is None:
-        qkv = torch.ops.xfuser.mxfp6_gemm(*args)
-    else:
-        qkv = torch.ops.xfuser.sdma_ulysses_mxfp6_linear(token, *args)
+def _group_projection(attn, x, g):
+    """Head group `g`'s Q/K/V projection of `x`, from the rows `_prepare_grouped_qkv` copied."""
+    weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
+    if not attn._xfuser_sdma_qkv_mxfp6:
+        return torch.nn.functional.linear(x, weight.t() if attn._xfuser_sdma_qkv_transposed else weight, bias)
+    world, sizes, head_dim = attn._xfuser_sdma_qkv_layout
+    out_features = 3 * world * sizes[g][0] * head_dim
+    scale = getattr(attn, f"{_GROUPED}_s{g}")
+    qkv = torch.ops.xfuser.mxfp6_gemm(x.reshape(-1, x.shape[-1]), weight, scale, out_features, x.shape[-1])
     qkv = qkv.reshape(*x.shape[:-1], out_features)
     return qkv if bias is None else qkv + bias
 
@@ -897,17 +910,12 @@ def grouped_qkv_attention(
     spec = ulysses.encode(world, batch, head_dim, [rows] * 3, [per_rank] * 3, [(0, 0)] * 3, groups)
 
     def produce(token, g):
-        weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
-        if getattr(attn, "_xfuser_sdma_qkv_transposed", False):
-            weight = weight.t()
-        if getattr(attn, "_xfuser_sdma_qkv_mxfp6", False):
-            scale = getattr(attn, f"{_GROUPED}_s{g}")
-            out_features = 3 * world * sizes[g][0] * head_dim
-            qkv = _mxfp6_group_projection(token, hidden_states, weight, scale, bias, out_features)
-        elif token is None:
-            qkv = torch.nn.functional.linear(hidden_states, weight, bias)
+        if token is None:
+            qkv = _group_projection(attn, hidden_states, g)
         else:
-            qkv = torch.ops.xfuser.sdma_ulysses_linear(token, hidden_states, weight, bias)
+            anchor = getattr(attn, f"{_GROUPED}_w{g}")
+            out_features = 3 * world * sizes[g][0] * head_dim
+            qkv = torch.ops.xfuser.sdma_ulysses_after(token, hidden_states, anchor, out_features)
         if scales is None:
             group_packed = None if pack is None else pack(qkv, world, head_dim)
         else:

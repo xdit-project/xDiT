@@ -109,7 +109,7 @@ def test_two_formats_divide_the_targets_by_keep_high():
     assert plan.formats == ("fp4", "fp6")
 
 
-def test_only_limits_the_low_format_and_keep_high_adds_high_layers():
+def test_only_limits_a_run_with_one_format_and_not_a_run_with_two():
     targets = GemmTargets(
         transformer=Select(roots=(BLOCKS,), only=("attn.to_qkv",)),
         keep_high=Select(roots=(f"{BLOCKS}.0",), suffixes=("attn.to_out.0",)),
@@ -123,8 +123,25 @@ def test_only_limits_the_low_format_and_keep_high_adds_high_layers():
 
     assert tiered.format_for(f"{BLOCKS}.4.attn.to_qkv") == "fp4"
     assert tiered.format_for(f"{BLOCKS}.4.attn.to_out.0") == "fp8"
-    assert tiered.format_for(f"{BLOCKS}.4.ff.net.2") is None
+    assert tiered.format_for(f"{BLOCKS}.4.ff.net.2") == "fp4"
     assert tiered.format_for(f"{BLOCKS}.0.ff.net.2") == "fp8"
+
+
+def test_only_limits_a_pinned_component_in_a_run_with_two_formats():
+    targets = GemmTargets(
+        transformer=Select(roots=(BLOCKS,)),
+        text_encoder=Select(roots=(TEXT_ENCODER,), only=("q",)),
+    )
+    plan = _plan(
+        targets,
+        "low=fp4,high=fp6",
+        enable=("transformer", "text_encoder"),
+        component_formats={"text_encoder": ("fp8",)},
+    )
+
+    assert plan.format_for(f"{TEXT_ENCODER}.0.q") == "fp8"
+    assert plan.format_for(f"{TEXT_ENCODER}.0.v") is None
+    assert plan.whole_format(TEXT_ENCODER) is None
 
 
 def test_the_text_encoder_is_quantized_only_when_the_run_enables_it():
@@ -239,7 +256,8 @@ def test_whole_format_names_a_root_whose_layers_all_take_one_format():
     assert plan.whole_format(BLOCKS) == "fp4"
     assert plan.whole_format("transformer_2.blocks") == "fp8"
     assert plan.whole_format("transformer.other") is None
-    narrowed = _plan(GemmTargets(transformer=Select(roots=(BLOCKS,), only=("to_q",))), "fp8")
-    assert narrowed.whole_format(BLOCKS) is None
+    narrowed = GemmTargets(transformer=Select(roots=(BLOCKS,), only=("to_q",)))
+    assert _plan(narrowed, "fp8").whole_format(BLOCKS) is None
+    assert _plan(narrowed, "low=fp4,high=fp8").whole_format(BLOCKS) == "fp4"
     hybrid = _plan(GemmTargets(transformer=Select(roots=(BLOCKS,))), "low=fp4,high=fp8", hybrid=True)
     assert hybrid.whole_format(BLOCKS) is None

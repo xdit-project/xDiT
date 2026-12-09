@@ -16,15 +16,16 @@ def _csv(raw) -> tuple:
     return tuple(part.strip() for part in str(raw).split(",") if part.strip())
 
 
-def _absolute_prefixes(prefixes, targets) -> tuple:
+def _absolute_prefixes(prefixes, targets, high_roots) -> tuple:
     """Change the prefix patterns of a GEMM config into pipeline paths.
 
-    A pattern is relative to each transformer target that the model does not hold high as a
-    whole, such as ``3.`` for block 3 of ``transformer.blocks``. A pattern that is already a
-    path below a declared target stays as it is.
+    A pattern is relative to each transformer target that the run does not hold high as a
+    whole, such as ``3.`` for block 3 of ``transformer.blocks``. ``high_roots`` are the paths
+    that the run holds high. A pattern that is already a path below a declared target stays as
+    it is.
     """
     declared = [root for select in targets.components.values() for root in select.roots]
-    low_roots = [root for root in targets.transformer.roots if not targets.keep_high.matches(root)]
+    low_roots = [root for root in targets.transformer.roots if not any(is_under(root, held) for held in high_roots)]
     found = []
     for prefix in prefixes:
         path = prefix.strip(".")
@@ -53,15 +54,16 @@ def with_config_overrides(targets, config):
     if unknown:
         raise ValueError(f"GEMM high-precision modules must exactly match declared model targets; unknown: {unknown}")
     prefixes = _csv(getattr(config, "gemm_high_precision_prefix_patterns", None))
-    if prefixes and getattr(config, "_gemm_prefix_patterns_replace", False):
+    if getattr(config, "_gemm_prefix_patterns_replace", False):
         roots = tuple(root for root in roots if root in declared)
     added_suffixes = tuple(
         suffix.strip(".") for suffix in _csv(getattr(config, "gemm_high_precision_suffix_patterns", None))
     )
-    if added_suffixes and getattr(config, "_gemm_suffix_patterns_replace", False):
+    if getattr(config, "_gemm_suffix_patterns_replace", False):
         suffixes = ()
 
-    keep = Select(roots=roots + modules + _absolute_prefixes(prefixes, targets), suffixes=suffixes + added_suffixes)
+    roots = roots + modules
+    keep = Select(roots=roots + _absolute_prefixes(prefixes, targets, roots), suffixes=suffixes + added_suffixes)
     if keep == targets.keep_high:
         return targets
     return replace(targets, keep_high=keep)

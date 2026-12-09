@@ -47,6 +47,7 @@ class Select:
     itself and the modules below it.
     ``suffixes`` select each module whose path ends with one of them.
     ``only`` limits the selection to the modules whose path ends with one of these names.
+    ``GemmTargets`` tells when a run applies it.
     """
 
     roots: Tuple[str, ...] = ()
@@ -81,11 +82,13 @@ class GemmTargets:
     """The quantization targets of one model.
 
     ``transformer`` and ``text_encoder`` name the modules that a run can quantize. A component
-    selection names subtrees, so it uses ``roots`` and optionally ``only``.
+    selection names subtrees, so it uses ``roots`` and optionally ``only``. ``only`` names the
+    modules that are safe at one format: a run with one format quantizes no other module. A run
+    with two formats quantizes each module below the roots, because it holds the others at the
+    high format through ``keep_high``.
 
     ``keep_high`` names the modules that take the high format when the run has two formats.
     It has no effect when the run has one format. It selects modules below the component roots.
-    A module that ``keep_high`` names takes the high format although ``only`` does not list it.
 
     ``short_sequence`` names the targets whose GEMMs can get only some tokens when sequence
     parallelism divides the sequence. A format whose implementation needs more rows does not
@@ -156,11 +159,9 @@ class GemmPlan:
             if not any(is_under(path, root) for root in select.roots):
                 continue
             pin = self.pinned.get(kind)
-            if pin is not None:
-                return pin if select.matches(path) else None
-            if self.high is not None and self.keep_high.matches(path):
-                return self.high
-            return self.low if select.matches(path) else None
+            if pin is None and self.high is not None:
+                return self.high if self.keep_high.matches(path) else self.low
+            return (pin or self.low) if select.matches(path) else None
         return None
 
     def roots(self, kind: Optional[str] = None) -> Tuple[str, ...]:
@@ -198,7 +199,8 @@ class GemmPlan:
         """
         for kind, select in self.targeted.items():
             if root in select.roots:
-                if select.only:
+                one_format = self.high is None or kind in self.pinned
+                if select.only and one_format:
                     return None
                 formats = self._formats_within(kind, root)
                 return formats[0] if len(formats) == 1 else None

@@ -875,8 +875,8 @@ def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
         def from_pretrained(cls, *args, **kwargs):
             pytest.fail("local blockwise plan must bypass eager from_pretrained")
 
-    def plan_eager_blockwise_fallback(adapter, prepared, targets, wrap_attrs):
-        asked.append((adapter, prepared.descriptor.materialization_mode, targets, wrap_attrs))
+    def plan_eager_blockwise_fallback(prepared, targets, wrap_attrs):
+        asked.append((prepared.descriptor.materialization_mode, targets, wrap_attrs))
         return SimpleNamespace(enabled=True)
 
     loader = SimpleNamespace(
@@ -902,7 +902,7 @@ def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
 
     assert result is meta_component
     assert marked == [meta_component]
-    assert asked == [(adapter, "post_load", ("blocks",), ("blocks",))]
+    assert asked == [("post_load", ("blocks",), ("blocks",))]
     assert runner.quantization_ledger.already_quantized() == {"transformer.blocks"}
 
 
@@ -931,6 +931,46 @@ def test_build_transformer_preserves_aiter_native_streaming(monkeypatch):
 
     assert result == "loaded"
     assert calls[0]["quantization_config"] is sentinel
+
+
+def test_a_per_step_schedule_still_streams_a_component_that_takes_only_the_high_format(monkeypatch):
+    """The schedule pairs the layers of the low format, and this component has none."""
+    calls = []
+
+    class Wrapper:
+        @classmethod
+        def from_pretrained(cls, model_name, **kwargs):
+            calls.append(kwargs)
+            return "loaded"
+
+    high = _fp8_adapter("aiter", streams=True)
+    sentinel = object()
+    monkeypatch.setattr(high, "transformer_stream_config", lambda targets: sentinel)
+    monkeypatch.setattr(transformer_load, "native_quantization_device_map", lambda *args: {"": 0})
+    monkeypatch.setattr(transformer_load, "log", lambda message: None)
+    runner = SimpleNamespace(
+        profile="low=fp4,high=fp8",
+        config=SimpleNamespace(use_hybrid_gemm_schedule=True),
+        _memory_efficient_fsdp_load=lambda: False,
+        _replicated_broadcast_load=lambda: False,
+        adapters={"fp4": _adapter("fp4", "aiter"), "fp8": high},
+        settings=SimpleNamespace(
+            fsdp_strategy={},
+            gemm_targets=GemmTargets(
+                transformer=Select(roots=("transformer.blocks", "transformer_2.blocks")),
+                keep_high=Select(roots=("transformer_2.blocks",)),
+            ),
+        ),
+        _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
+    )
+    loader = loader_for(runner)
+
+    transformer_load.load_transformer(loader, Wrapper, subfolder="transformer_2")
+    transformer_load.load_transformer(loader, Wrapper, subfolder="transformer")
+
+    assert calls[0]["quantization_config"] is sentinel
+    assert calls[1]["quantization_config"] is None
+    assert runner.quantization_ledger.already_quantized() == {"transformer_2.blocks"}
 
 
 @pytest.mark.parametrize("format_name", ["fp4", "int8"])

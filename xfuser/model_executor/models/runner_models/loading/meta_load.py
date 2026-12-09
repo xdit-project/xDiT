@@ -478,7 +478,7 @@ class ModelLoader:
         """
         return component in self._blockwise_sources
 
-    def plan_eager_blockwise_fallback(self, adapter, prepared, targets, wrap_attrs):
+    def plan_eager_blockwise_fallback(self, prepared, targets, wrap_attrs):
         """Return the component-level local fallback decision."""
 
         from .quant_adapter import plan_eager_blockwise_fallback
@@ -494,8 +494,10 @@ class ModelLoader:
         )
         component_name = prepared.descriptor.component_name
         declaration = self.load_declaration
+        formats = self.quantization_plan.gemm_plan.formats_under(component_name)
+        eager_only_reasons = (self.backends.adapter_for(name).eager_only_reason for name in formats)
         return plan_eager_blockwise_fallback(
-            adapter=adapter,
+            eager_only_reason=next(filter(None, eager_only_reasons), None),
             prepared=prepared,
             targets=targets,
             wrap_attrs=wrap_attrs,

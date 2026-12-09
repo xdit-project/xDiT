@@ -315,10 +315,10 @@ def test_profile_supports_simple_hybrid_schedule(runtime, high_format):
 
 def test_the_registry_has_a_backend_for_each_format_of_the_parser():
     from xfuser.config.gemm import GEMM_FORMATS
-    from xfuser.model_executor.models.runner_models.loading.quant_adapter import implementations, registered_formats
+    from xfuser.model_executor.models.runner_models.loading import backend_adapters  # noqa: F401
+    from xfuser.model_executor.models.runner_models.loading.quant_adapter import REGISTRY
 
-    assert set(registered_formats()) == set(GEMM_FORMATS)
-    assert all(implementations(name) for name in GEMM_FORMATS)
+    assert {format_name for format_name, _ in REGISTRY} == set(GEMM_FORMATS)
 
 
 @pytest.mark.parametrize(

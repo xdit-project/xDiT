@@ -353,7 +353,12 @@ class _TorchaoAdapter(QuantAdapter):
         return tuple(exclusions), (tuple(streamed) if other_format else tuple(roots))
 
     def transformer_stream_config(self, names):
-        return self.build_stream_config(names)
+        try:
+            return self.build_stream_config(names)
+        except Exception as exc:
+            raise TargetMappingUnavailable(
+                f"Diffusers TorchAoConfig API is unavailable: {type(exc).__name__}: {exc}"
+            ) from exc
 
 
 @register("fp8", "torchao")

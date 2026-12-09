@@ -98,10 +98,6 @@ def _registry() -> Mapping[Tuple[str, str], Type["QuantAdapter"]]:
     return REGISTRY
 
 
-def registered_formats() -> Tuple[str, ...]:
-    return tuple(dict.fromkeys(format_name for format_name, _ in _registry()))
-
-
 def implementations(format_name: str) -> Tuple[str, ...]:
     """The implementations of a format, in order of preference."""
     return tuple(impl for name, impl in _registry() if name == format_name)
@@ -328,7 +324,7 @@ def prepare_native_load(
                 whole=whole,
                 model_factory=model_factory,
             )
-        except Exception as exc:
+        except TargetMappingUnavailable as exc:
             fallback = str(exc)
     return PreparedQuantLoad(descriptor=descriptor_for(adapter, component_name, "post_load", fallback))
 
@@ -407,19 +403,22 @@ class EagerBlockwisePlan:
 
 def plan_eager_blockwise_fallback(
     *,
-    adapter,
     prepared,
     targets,
     wrap_attrs,
     world_size: int,
     standard_loader: bool,
     offload_requested: bool,
+    eager_only_reason: Optional[str] = None,
 ) -> EagerBlockwisePlan:
-    """Decide whether an eager load that converts after the load can fill its blocks locally."""
+    """Decide whether an eager load that converts after the load can fill its blocks locally.
+
+    ``eager_only_reason`` is set when a backend of the component cannot convert during a fill.
+    """
     if prepared.descriptor.materialization_mode != "post_load":
         return EagerBlockwisePlan(False, "native loading already owns materialization")
-    if adapter.eager_only_reason:
-        return EagerBlockwisePlan(False, adapter.eager_only_reason)
+    if eager_only_reason:
+        return EagerBlockwisePlan(False, eager_only_reason)
     if world_size != 1:
         return EagerBlockwisePlan(False, "local blockwise loading requires one rank")
     if not standard_loader:

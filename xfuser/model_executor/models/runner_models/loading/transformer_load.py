@@ -88,7 +88,8 @@ def _prepare_native_load(loader, adapter, component_name, targets, stream_quant,
         ),
         stream_quant=stream_quant,
         model_factory=model_factory,
-        hybrid=plan.hybrid_high is not None,
+        # A per-step schedule makes two layers from each weight of the low format.
+        hybrid=plan.hybrid_high is not None and adapter.format_name == plan.low,
     )
 
 
@@ -172,7 +173,7 @@ def load_transformer(
             stream_quant,
             lambda: build_transformer_structure(wrapper_cls, request, init_kwargs),
         )
-        local_plan = loader.plan_eager_blockwise_fallback(adapter, prepared, targets, wrap_attrs)
+        local_plan = loader.plan_eager_blockwise_fallback(prepared, targets, wrap_attrs)
         if local_plan is not None and local_plan.enabled:
             _record_blockwise(loader, adapter, component_name, targets, wrap_attrs)
             component = loader.build_meta_transformer(

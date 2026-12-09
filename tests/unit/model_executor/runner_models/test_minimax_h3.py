@@ -858,7 +858,7 @@ def test_fasth3_rejects_unsupported_compile_modes(unsupported, backend):
     ],
 )
 def test_minimax_h3_quantization_policy(runner, root):
-    """One format quantizes two projections of each block. A tiered run also holds three more layer kinds high."""
+    """One format quantizes two projections of each block. A tiered run quantizes each layer and holds three kinds high."""
     from xfuser.config.gemm import GemmQuantizationSpec
     from xfuser.model_executor.models.runner_models import minimax_h3
     from xfuser.model_executor.quant.targets import resolve
@@ -871,8 +871,11 @@ def test_minimax_h3_quantization_policy(runner, root):
     assert pure.format_for(f"{root}.10.ff.net.0.proj") == "fp8"
     assert pure.format_for(f"{root}.10.attn.to_out.0") is None
     assert pure.format_for(f"{root}.0.attn.to_out.0") is None
+    assert pure.format_for(f"{root}.10.attn.to_gate_compress") is None
 
     assert tiered.format_for(f"{root}.10.attn.to_qkv") == "fp4"
+    # A layer that the model does not name takes the low format, such as the FastH3 gate.
+    assert tiered.format_for(f"{root}.10.attn.to_gate_compress") == "fp4"
     assert tiered.format_for(f"{root}.10.attn.to_out.0") == "fp8"
     assert tiered.format_for(f"{root}.10.ff.net.2") == "fp8"
     assert tiered.format_for(f"{root}.10.adaln_proj.linear") == "fp8"
@@ -1092,7 +1095,7 @@ def test_turbo_accepts_fp8_gemms_but_the_base_runners_refuse_lora(tmp_path, monk
     monkeypatch.setenv("RANK", "0")
     monkeypatch.setenv("WORLD_SIZE", "1")
     model = _turbo_model(tmp_path, gemm_quantization="fp8")
-    assert not model.config.gemm_quantization_spec.is_pure("none")
+    assert model.config.gemm_quantization_spec.enabled
     for runner in (xFuserMiniMaxH3Model, xFuserFastH3V2Model):
         with pytest.raises(ValueError, match="does not support startup LoRA"):
             runner(xFuserArgs(lora_path="adapter", input_images=[], output_directory=str(tmp_path)))

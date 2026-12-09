@@ -106,9 +106,6 @@ class GemmQuantizationSpec:
     def formats(self) -> frozenset[str]:
         return frozenset({self.low} if self.high is None else {self.low, self.high})
 
-    def is_pure(self, format_name: str) -> bool:
-        return self.high is None and self.low == format_name
-
     def __str__(self) -> str:
         if self.high is None:
             return self.low

@@ -17,6 +17,8 @@ from xfuser.model_executor.models.runner_models.loading.quant_adapter import (
     TargetMappingUnavailable,
     adapter_class,
     implementations,
+    plan_eager_blockwise_fallback,
+    prepare_native_load,
     text_encoder_formats,
 )
 from xfuser.model_executor.quant.targets import GemmTargets, Select, resolve
@@ -552,6 +554,111 @@ def test_a_torchao_load_names_its_layers_when_another_format_takes_some_of_them(
 def test_a_torchao_load_without_a_usable_structure_is_unavailable(kwargs, message):
     with pytest.raises(TargetMappingUnavailable, match=message):
         _stream_names(_adapter("fp8", "torchao"), _below_blocks("fp8"), **kwargs)
+
+
+def _native_load(adapter, **options):
+    return prepare_native_load(
+        adapter,
+        component_name="transformer",
+        roots=("blocks",),
+        leaf_format=_below_blocks(adapter.format_name),
+        whole=True,
+        stream_quant=True,
+        model_factory=_Structure,
+        **options,
+    )
+
+
+def test_a_load_falls_back_when_the_backend_cannot_express_the_targets(monkeypatch):
+    adapter = _adapter("fp8", "aiter")
+
+    def unavailable(roots, **kwargs):
+        raise TargetMappingUnavailable("the targets have no mapping")
+
+    monkeypatch.setattr(adapter, "stream_names", unavailable)
+
+    prepared = _native_load(adapter)
+
+    assert prepared.quantization_config is None
+    assert prepared.descriptor.materialization_mode == "post_load"
+    assert prepared.descriptor.fallback_reason == "the targets have no mapping"
+
+
+def test_a_load_does_not_hide_an_unexpected_failure_of_the_stream_config(monkeypatch):
+    adapter = _adapter("fp8", "aiter")
+
+    def broken(names):
+        raise KeyError("registration")
+
+    monkeypatch.setattr(adapter, "transformer_stream_config", broken)
+
+    with pytest.raises(KeyError, match="registration"):
+        _native_load(adapter)
+
+
+def test_a_torchao_config_that_diffusers_refuses_is_a_fallback(monkeypatch):
+    adapter = _adapter("fp8", "torchao")
+
+    def refused(exclusions):
+        raise ValueError("unknown argument")
+
+    monkeypatch.setattr(type(adapter), "build_stream_config", staticmethod(refused))
+
+    prepared = _native_load(adapter)
+
+    assert prepared.descriptor.materialization_mode == "post_load"
+    assert prepared.descriptor.fallback_reason == (
+        "Diffusers TorchAoConfig API is unavailable: ValueError: unknown argument"
+    )
+
+
+def test_a_per_step_schedule_stops_the_quantize_on_load_of_its_format():
+    prepared = _native_load(_adapter("fp8", "aiter"), hybrid=True)
+
+    assert prepared.quantization_config is None
+    assert "per-step GEMM schedule" in prepared.descriptor.fallback_reason
+
+
+def _post_load():
+    return SimpleNamespace(descriptor=SimpleNamespace(materialization_mode="post_load"))
+
+
+def _local_fill(prepared=None, **options):
+    arguments = {
+        "prepared": prepared or _post_load(),
+        "targets": ("blocks",),
+        "wrap_attrs": ("blocks",),
+        "world_size": 1,
+        "standard_loader": True,
+        "offload_requested": False,
+    }
+    return plan_eager_blockwise_fallback(**{**arguments, **options})
+
+
+def test_a_one_rank_load_that_converts_later_can_fill_its_blocks_locally():
+    plan = _local_fill()
+
+    assert plan.enabled is True
+    assert plan.reason is None
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"prepared": SimpleNamespace(descriptor=SimpleNamespace(materialization_mode="streaming"))},
+        {"targets": ("tail",)},
+        {"targets": ()},
+        {"world_size": 2},
+        {"standard_loader": False},
+        {"offload_requested": True},
+        {"eager_only_reason": "A6W4 currently requires eager materialization"},
+    ],
+)
+def test_a_local_block_fill_refuses_a_load_that_it_cannot_do(options):
+    plan = _local_fill(**options)
+
+    assert plan.enabled is False
+    assert plan.reason
 
 
 def test_an_aiter_fp8_load_names_whole_targets_only():

@@ -692,9 +692,9 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         model_output_type="video",
         fps=24,
         resolution_divisor=32,
-        # A run with one format quantizes the two projections of ``only``. A tiered run also
-        # quantizes the high-precision blocks and the three layer kinds of ``keep_high`` to the
-        # high format.
+        # A run with one format quantizes the two projections of ``only``. A tiered run quantizes
+        # each linear layer, and the high-precision blocks and the three layer kinds of
+        # ``keep_high`` take the high format.
         gemm_targets=GemmTargets(
             transformer=Select(
                 roots=("transformer.transformer_blocks",),

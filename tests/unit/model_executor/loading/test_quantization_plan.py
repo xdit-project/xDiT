@@ -116,6 +116,35 @@ def test_the_baseline_none_removes_the_entries_of_the_model():
     assert plan.formats == ("fp4",)
 
 
+def test_prefix_patterns_reach_each_target_after_the_baseline_none():
+    plan = _tiered(gemm_high_precision_targets="none", gemm_high_precision_prefix_patterns="0.")
+
+    assert plan.format_for(f"{BLOCKS}.0.attn.to_q") == "fp8"
+    assert plan.format_for("transformer_2.blocks.0.attn.to_q") == "fp8"
+    assert plan.format_for("transformer_2.blocks.1.attn.to_q") == "fp4"
+
+
+def test_prefix_patterns_skip_a_target_that_a_module_pattern_holds_high():
+    plan = _tiered(
+        gemm_high_precision_targets="none",
+        gemm_high_precision_module_patterns=BLOCKS,
+        gemm_high_precision_prefix_patterns="0.",
+    )
+
+    assert plan.keep_high.roots == (BLOCKS, "transformer_2.blocks.0")
+    assert plan.format_for("transformer_2.blocks.1.attn.to_q") == "fp4"
+
+
+def test_an_empty_deprecated_pattern_option_removes_the_entries_of_the_model():
+    prefixes = _tiered(gemm_high_precision_prefix_patterns="", _gemm_prefix_patterns_replace=True)
+    suffixes = _tiered(gemm_high_precision_suffix_patterns=",", _gemm_suffix_patterns_replace=True)
+
+    assert prefixes.format_for(f"{BLOCKS}.0.attn.to_q") == "fp4"
+    assert prefixes.format_for("transformer_2.blocks.0.attn.to_q") == "fp8"
+    assert suffixes.format_for(f"{BLOCKS}.9.ffn.net.2") == "fp4"
+    assert suffixes.format_for(f"{BLOCKS}.0.attn.to_q") == "fp8"
+
+
 def test_a_deprecated_pattern_option_replaces_the_entries_of_the_model():
     prefixes = _tiered(gemm_high_precision_prefix_patterns="5.", _gemm_prefix_patterns_replace=True)
     suffixes = _tiered(gemm_high_precision_suffix_patterns=".proj", _gemm_suffix_patterns_replace=True)

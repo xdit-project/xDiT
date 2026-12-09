@@ -1079,9 +1079,8 @@ def test_the_meta_text_encoder_swap_builds_the_declared_fp8_layout():
 
     with torch.device("meta"):
         encoder = Encoder()
-    loader = object.__new__(ModelLoader)
 
-    loader._swap_meta_te_to_fp8(encoder, ["block"])
+    _fp8_adapter("aiter").apply_meta_layout(encoder, ["block"])
 
     swapped = encoder.block[0]
     assert isinstance(swapped, xFuserFP8BlockScaleLinear)
@@ -1138,7 +1137,7 @@ def test_eager_te_adapter_maps_multiple_components_and_logs_each(monkeypatch):
                 )
             )
         ),
-        _loader=SimpleNamespace(build_meta_component=lambda name, fp8=False: (name, fp8)),
+        _loader=SimpleNamespace(build_meta_component=lambda name, storage_layout=False: (name, storage_layout)),
     )
     calls = []
 
@@ -1197,7 +1196,7 @@ def test_a_non_fp8_run_still_stores_the_encoder_at_fp8(monkeypatch, profile):
     runner = _encoder_runner(
         adapter=adapter,
         profile=profile,
-        _loader=SimpleNamespace(build_meta_component=lambda name, fp8=False: object()),
+        _loader=SimpleNamespace(build_meta_component=lambda name, storage_layout=False: object()),
     )
     observed = []
 
@@ -1226,7 +1225,7 @@ def test_meta_te_placement_disables_torchao_native_pipeline_streaming(
         adapter=_fp8_adapter("torchao"),
         _loader=SimpleNamespace(
             meta_te_kwargs=lambda: ({"text_encoder": "meta"}, None),
-            build_meta_component=lambda name, fp8=False: object(),
+            build_meta_component=lambda name, storage_layout=False: object(),
             will_fill_blockwise=lambda name: False,
         ),
     )
@@ -1252,7 +1251,7 @@ def test_meta_te_placement_keeps_quantize_on_load_for_a_backend_with_the_meta_la
         adapter=_fp8_adapter("aiter"),
         _loader=SimpleNamespace(
             meta_te_kwargs_replicated=lambda config: ({"text_encoder": "meta"}, config),
-            build_meta_component=lambda name, fp8=False: object(),
+            build_meta_component=lambda name, storage_layout=False: object(),
         ),
     )
     observed = []
@@ -1280,7 +1279,7 @@ def test_a_blockwise_filled_text_encoder_needs_no_post_load_fallback(monkeypatch
         adapter=_fp8_adapter("torchao"),
         _loader=SimpleNamespace(
             meta_te_kwargs=lambda: ({"text_encoder": "meta"}, None),
-            build_meta_component=lambda name, fp8=False: object(),
+            build_meta_component=lambda name, storage_layout=False: object(),
             will_fill_blockwise=lambda name: True,
         ),
     )
@@ -1305,7 +1304,7 @@ def test_meta_fsdp_rejects_text_encoder_post_load_fallback():
         fsdp_meta=True,
         adapter=_fp8_adapter("aiter", te_streams_reason="transformers>=5.0 is required"),
         _loader=SimpleNamespace(
-            build_meta_component=lambda name, fp8=False: object(),
+            build_meta_component=lambda name, storage_layout=False: object(),
             will_fill_blockwise=lambda name: False,
         ),
     )

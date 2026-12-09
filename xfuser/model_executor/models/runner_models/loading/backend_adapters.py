@@ -93,6 +93,24 @@ class AiterFp8Adapter(_AiterPackedAdapter):
     def _construction_device(self, weight):
         return weight.device
 
+    def apply_meta_layout(self, module, targets) -> None:
+        from torch import nn
+
+        from xfuser.model_executor.layers.fp8_linear import _fp8_dtype
+        from xfuser.model_executor.quant.aiter_fp8_quantizer import _swap_linears_to_fp8
+
+        for target in targets:
+            _swap_linears_to_fp8(module.get_submodule(target), preshuffle=False, add_scale_buffer=True)
+        fp8 = _fp8_dtype()
+        for layer in module.modules():
+            if isinstance(layer, self.layer_class()) and layer.weight is not None and layer.weight.is_meta:
+                # The placeholder weight takes the FP8 dtype of the state that rank 0 sends.
+                layer.weight = nn.Parameter(layer.weight.to(fp8), requires_grad=False)
+                # The quantize-on-load of rank 0 keeps the FP8 weight in ``weight_fp8`` and the scale
+                # in the ``weight_scale`` buffer. The meta layers get the same names, order and
+                # shapes, which the broadcast and the state-dict fill both need.
+                layer.absorb_fp8_weight_from_weight_attr()
+
     def stream_names(self, roots, *, leaf_format, whole, model_factory):
         if not whole:
             raise TargetMappingUnavailable(

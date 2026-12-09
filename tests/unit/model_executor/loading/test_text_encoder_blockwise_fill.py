@@ -115,7 +115,7 @@ def install(
     monkeypatch.setattr(
         meta_load.ModelLoader,
         "build_meta_component",
-        lambda self, name, fp8=True: built,
+        lambda self, name, storage_layout=True: built,
     )
 
     def resolve(component, request):
@@ -129,7 +129,7 @@ def install(
     )
     monkeypatch.setattr(
         meta_load.ModelLoader,
-        "apply_meta_te_fp8",
+        "apply_meta_storage_layout",
         lambda self, component, name: component.swapped.append(name) or True,
     )
     monkeypatch.setattr(meta_load, "log", lambda *a, **k: None)
@@ -278,17 +278,17 @@ def test_an_encoder_that_cannot_be_rebuilt_leaves_the_caller_its_normal_load(mon
     monkeypatch.setattr(
         meta_load.ModelLoader,
         "build_meta_component",
-        lambda self, name, fp8=True: None,
+        lambda self, name, storage_layout=True: None,
     )
 
     assert loader.meta_te_kwargs() is None
     assert not loader.will_fill_blockwise("text_encoder")
 
 
-def test_the_fp8_swap_is_applied_only_where_the_component_has_targets(meta_load):
-    """apply_meta_te_fp8 reports whether it changed anything, which is what defers it safely."""
+def test_the_layout_swap_is_applied_only_where_the_component_has_targets(meta_load):
+    """apply_meta_storage_layout reports whether it changed anything, which is what defers it safely."""
     loader = make_loader(meta_load)
 
-    assert loader._meta_te_fp8_targets("text_encoder") == ("model.layers",)
-    assert loader._meta_te_fp8_targets("text_encoder_2") == ()
-    assert loader.apply_meta_te_fp8(object(), "text_encoder_2") is False
+    assert loader._streamed_te_targets("text_encoder") == ("model.layers",)
+    assert loader._streamed_te_targets("text_encoder_2") == ()
+    assert loader.apply_meta_storage_layout(object(), "text_encoder_2") is False

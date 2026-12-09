@@ -74,7 +74,7 @@ def plan_text_encoders(loader, existing_quantization_config=None):
             # memory-efficient FSDP path refuses.
             stream_quant=not (replicated_meta or fsdp_meta) or adapter.meta_layout_matches_storage,
             supports_post_load=not fsdp_meta,
-            model_factory=lambda name=component_name: loader.build_meta_component(name, fp8=False),
+            model_factory=lambda name=component_name: loader.build_meta_component(name, storage_layout=False),
         )
         log(prepared.descriptor.log_message())
         ledger.describe(component_name, format_name=encoder_format)

@@ -188,6 +188,13 @@ class QuantAdapter:
         """Return the quantized replacement of ``linear``. The call can change ``linear``."""
         raise NotImplementedError
 
+    def apply_meta_layout(self, module, targets) -> None:
+        """Give the linear layers below ``targets`` of a meta module the layout that this backend stores.
+
+        A backend implements this only when it sets ``meta_layout_matches_storage``.
+        """
+        raise NotImplementedError(f"{self.impl} {self.format_name} has no meta layout")
+
     def stream_names(self, roots, *, leaf_format, whole, model_factory):
         """The module names for a quantize-on-load configuration, and the paths that it quantizes.
 

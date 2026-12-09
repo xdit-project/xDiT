@@ -113,6 +113,11 @@ processes every `serve.heartbeat_s` seconds.
 | `POST /v1/sessions` | Open a session with options; returns `session_id` |
 | `POST /v1/sessions/<id>/step` | One call within a session |
 | `DELETE /v1/sessions/<id>` | Close a session |
+| `GET /v1/sessions`, `GET /v1/sessions/<id>` | Open sessions and their stream status |
+| `GET /v1/sessions/<id>/stream.m3u8` | HLS playlist of the video that the session's steps returned |
+| `POST /v1/sessions/<id>/live` | `{"live": true}`: the server runs the steps by itself |
+| `POST /v1/sessions/<id>/prompt` | `{"prompt": "..."}`: the next step steers to this prompt |
+| `GET /` | Viewer page: start a stream, watch it, steer it |
 
 A response is `{"outputs": {<name>: {...}}, "metadata": {...}}`. Arrays in outputs use
 the `{"dtype", "shape", "data"}` form; `metadata.time_s` is the model time of the call.
@@ -129,6 +134,29 @@ Ctrl-C stops the server cleanly: rank 0 finishes the current call, stops the oth
 processes, and all of them exit with code 0. Calls that still wait get status 503. While
 the model loads, Ctrl-C stops at once: rank 0 exits with code 1 and torchrun stops the
 other processes. A second Ctrl-C, or no exit within 60 seconds, terminates all processes.
+
+### Watch and steer a stream
+
+Each session step that returns video adds one segment to the session's HLS playlist,
+with an AAC audio track when the step also returns audio. The playlist keeps every
+segment and ends when the last chunk is written, so a player can start at the beginning
+while the stream still grows. Open it in VLC (Media, Open Network Stream) or in a
+browser, or open the viewer page at `/`: it starts a stream from the model's example
+options, plays it, and has a box for a new prompt.
+
+A live session advances by itself, one step at a time, while no other request waits.
+Live mode needs a step type whose fields are all optional, and steering needs a `prompt`
+field in the step type. When generation is slower than playback, the player waits
+between segments; let a few segments build up before you press play.
+
+To watch a server on a remote node, forward its port first:
+
+```bash
+ssh -L 8000:127.0.0.1:8000 <node>
+```
+
+`tests/e2e/stream_session.py` drives a live, steered stream through the HTTP API and
+records it from the playlist with ffmpeg, as a player reads it.
 
 To replay a request file against a server and measure the latency of each call:
 

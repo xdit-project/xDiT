@@ -213,7 +213,7 @@ xdit --model black-forest-labs/FLUX.1-dev \
     --max_sequence_length 256 \
     --attention_backend aiter_flydsl_fp8 \
     --gemm_quantization fp8 \
-    --use_fp8_text_encoder \
+    --quantize_text_encoder \
     --cache_method dbcache \
     --cache_config '{"residual_diff_threshold": 0.16}' \
     --use_torch_compile

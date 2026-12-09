@@ -213,7 +213,9 @@ class GemmPlan:
         if any(is_under(subtree, root) for root in self.keep_high.roots):
             return (self.high,)
         has_high = (
-            self.hybrid or bool(self.keep_high.suffixes) or any(is_under(root, subtree) for root in self.keep_high.roots)
+            self.hybrid
+            or bool(self.keep_high.suffixes)
+            or any(is_under(root, subtree) for root in self.keep_high.roots)
         )
         return (self.low, self.high) if has_high else (self.low,)
 

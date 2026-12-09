@@ -87,10 +87,10 @@ Text-encoder TP is separate; see the **Text TP** column.
 ## Memory and precision
 
 [GEMM formats](quantization.md) apply to declared linear-layer targets,
-not the entire model. Text FP8 is a separate opt-in for supported encoders.
+not the entire model. Text encoder means `--quantize_text_encoder`, a separate opt-in for supported encoders.
 [VAE tiling and slicing](../methods/parallel_vae.md) are independent memory controls.
 
-| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text FP8 | Tiling | Slicing |
+| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text encoder | Tiling | Slicing |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [CausalWan](#model-causalwan) | — | — | — | — | — | — | ✓ | ✓ |
 | [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — | — | — |

@@ -64,9 +64,7 @@ def gcn_arch_name() -> str | None:
         return None
 
 
-def _on_gfx950(
-    backend: str, kernels: str, gcn_arch_probe: Callable[[], str | None] | None
-) -> tuple[bool, str | None]:
+def _on_gfx950(backend: str, kernels: str, gcn_arch_probe: Callable[[], str | None] | None) -> tuple[bool, str | None]:
     arch = (gcn_arch_probe or gcn_arch_name)()
     if arch is None:
         return False, f"cannot determine the ROCm architecture for {backend} support"

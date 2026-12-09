@@ -120,15 +120,16 @@ enable a setting and their `--no-...` spellings disable it.
 | Syntax | Parser default | Description |
 | --- | --- | --- |
 | <a id="-use_torch_compile"></a><a id="--use_torch_compile"></a>`--use_torch_compile` | `False` | Compile supported model components with torch.compile, including supported parallel configurations. |
-| <a id="-gemm_quantization"></a><a id="--gemm_quantization"></a>`--gemm_quantization` `VALUE` | `None` | Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=&lt;format&gt; pair. |
+| <a id="-gemm_quantization"></a><a id="--gemm_quantization"></a>`--gemm_quantization` `VALUE` | `None` | GEMM precision of the transformer: none, fp8, fp4, fp6, a6w4, int8, or two formats as low=&lt;format&gt;,high=&lt;format&gt;. The model declares the modules that take the high format. The loader checks that the model supports each format and that this machine can store it. |
 | <a id="-gemm_config"></a><a id="--gemm_config"></a>`--gemm_config` `VALUE` | `None` | Optional YAML file with advanced GEMM target or schedule settings. |
 | <a id="-use_int8_gemms"></a><a id="--use_int8_gemms"></a>`--use_int8_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization int8 for supported transformer targets. |
 | <a id="-use_fp8_gemms"></a><a id="--use_fp8_gemms"></a>`--use_fp8_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization fp8 for supported transformer targets. |
-| <a id="-use_fp8_text_encoder"></a><a id="--use_fp8_text_encoder"></a>`--use_fp8_text_encoder` | `False` | Quantize supported text-encoder linear layers to FP8. Requires a GEMM profile containing FP8; reduces weight memory and may change output quality. |
+| <a id="-quantize_text_encoder"></a><a id="--quantize_text_encoder"></a>`--quantize_text_encoder` | `False` | Also quantize the linear layers of supported text encoders. Requires --gemm\_quantization. The text encoder takes the format of the run where its loader can place that format, and FP8 otherwise. Reduces weight memory and may change output quality. |
+| <a id="-use_fp8_text_encoder"></a><a id="--use_fp8_text_encoder"></a>`--use_fp8_text_encoder` | `False` | \[Deprecated\] Use --quantize\_text\_encoder. |
 | <a id="-use_fp4_gemms"></a><a id="--use_fp4_gemms"></a>`--use_fp4_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization low=fp4,high=fp8 for supported transformer targets. |
 | <a id="-fp8_precision_override_prefix_patterns"></a><a id="--fp8_precision_override_prefix_patterns"></a>`--fp8_precision_override_prefix_patterns` `VALUE` | `None` | \[Deprecated\] Comma-delimited high-precision target prefixes for a tiered GEMM profile. Prefer --gemm\_config. |
 | <a id="-fp8_precision_override_suffix_patterns"></a><a id="--fp8_precision_override_suffix_patterns"></a>`--fp8_precision_override_suffix_patterns` `VALUE` | `None` | \[Deprecated\] Comma-delimited high-precision target suffixes for a tiered GEMM profile. Prefer --gemm\_config. |
-| <a id="-use_hybrid_gemm_schedule"></a><a id="--use_hybrid_gemm_schedule"></a>`--use_hybrid_gemm_schedule` | `False` | Use the profile's high format at denoising endpoints and FP4 in the middle. |
+| <a id="-use_hybrid_gemm_schedule"></a><a id="--use_hybrid_gemm_schedule"></a>`--use_hybrid_gemm_schedule` | `False` | Run the high format at the first and last denoising steps and the low format in between. Requires a tiered --gemm\_quantization. |
 | <a id="-num_hybrid_gemm_high_precision_steps"></a><a id="--num_hybrid_gemm_high_precision_steps"></a>`--num_hybrid_gemm_high_precision_steps` `INT` | `None` | Number of high-precision GEMM steps at both the start and end of denoising. |
 
 ## Attention backends and communication

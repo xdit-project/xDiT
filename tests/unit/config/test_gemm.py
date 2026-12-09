@@ -1,4 +1,4 @@
-"""Regression tests for mutually-owned generic FP8/FP4 GEMM modes."""
+"""Tests for the GEMM quantization options: the profile, the deprecated aliases and the YAML file."""
 
 from types import SimpleNamespace
 
@@ -52,25 +52,87 @@ def _args(runtime, **overrides):
 
 
 @pytest.mark.parametrize(
-    ("option", "replacement"),
+    ("option", "profile"),
     [
-        ("removed_use_fp8_gemms", "--gemm_quantization fp8"),
-        ("removed_use_fp4_gemms", "--gemm_quantization fp4"),
-        ("removed_use_int8_gemms", "--gemm_quantization int8"),
+        ("use_fp8_gemms", "fp8"),
+        ("use_fp4_gemms", "low=fp4,high=fp8"),
+        ("use_int8_gemms", "int8"),
+    ],
+)
+def test_a_deprecated_format_option_selects_its_profile(runtime, option, profile):
+    with pytest.warns(FutureWarning, match=f"--{option}"):
+        config = _args(runtime, **{option: True})
+
+    assert str(config.gemm_quantization_spec) == profile
+    assert not getattr(config, option)
+
+
+def test_explicit_profile_wins_over_deprecated_format_option(runtime):
+    with pytest.warns(FutureWarning, match="ignored"):
+        config = _args(runtime, gemm_quantization="fp6", use_fp8_gemms=True)
+
+    assert str(config.gemm_quantization_spec) == "fp6"
+
+
+@pytest.mark.parametrize("other", ["use_fp8_gemms", "use_fp4_gemms"])
+def test_deprecated_int8_option_cannot_combine_with_another_format_option(runtime, other):
+    with pytest.raises(ValueError, match="cannot be combined"):
+        _args(runtime, use_int8_gemms=True, **{other: True})
+
+
+def test_deprecated_text_encoder_option_is_an_alias(runtime):
+    with pytest.warns(FutureWarning, match="--use_fp8_text_encoder"):
+        config = _args(runtime, gemm_quantization="fp8", use_fp8_text_encoder=True)
+
+    assert config.quantize_text_encoder
+    assert not config.use_fp8_text_encoder
+
+
+@pytest.mark.parametrize(
+    ("option", "setting", "replace"),
+    [
         (
-            "removed_fp8_precision_override_prefix_patterns",
-            "--gemm_config with gemm_high_precision_prefix_patterns",
+            "fp8_precision_override_prefix_patterns",
+            "gemm_high_precision_prefix_patterns",
+            "_gemm_prefix_patterns_replace",
+        ),
+        (
+            "fp8_precision_override_suffix_patterns",
+            "gemm_high_precision_suffix_patterns",
+            "_gemm_suffix_patterns_replace",
         ),
     ],
 )
-def test_a_removed_option_says_what_replaces_it(runtime, option, replacement):
-    """Still registered, so argparse accepts it and we can name the successor
-    instead of leaving the reader an "unrecognized arguments" message."""
-    value = "x" if "patterns" in option else True
+def test_a_deprecated_pattern_option_sets_the_high_precision_patterns(runtime, option, setting, replace):
+    with pytest.warns(FutureWarning, match=f"--{option}"):
+        config = _args(runtime, gemm_quantization="low=fp4,high=fp8", **{option: "0.,1."})
 
-    with pytest.raises(ValueError, match="no longer supported") as refusal:
-        _args(runtime, **{option: value})
-    assert replacement in str(refusal.value)
+    assert getattr(config, setting) == "0.,1."
+    assert getattr(config, replace)
+    assert getattr(config, option) is None
+    config._validate_gemm_quantization_flags()
+
+
+@pytest.mark.parametrize("profile", [None, "none", "fp4", "fp8"])
+def test_deprecated_pattern_options_require_a_tiered_profile(runtime, profile):
+    with pytest.raises(ValueError, match="require a tiered GEMM quantization profile"), pytest.warns(FutureWarning):
+        _args(runtime, gemm_quantization=profile, fp8_precision_override_prefix_patterns="0.")
+
+
+def test_gemm_config_wins_over_deprecated_pattern_options(runtime, tmp_path):
+    path = tmp_path / "gemm.yaml"
+    path.write_text("gemm_high_precision_prefix_patterns: ['5.']\n")
+
+    with pytest.warns(FutureWarning, match="ignored"):
+        config = _args(
+            runtime,
+            gemm_quantization="low=fp4,high=fp8",
+            gemm_config=str(path),
+            fp8_precision_override_prefix_patterns="0.",
+        )
+
+    assert config.gemm_high_precision_prefix_patterns == "5."
+    assert not config._gemm_prefix_patterns_replace
 
 
 @pytest.mark.parametrize(
@@ -85,13 +147,7 @@ def test_a_removed_option_says_what_replaces_it(runtime, option, replacement):
     ],
 )
 def test_any_distinct_pair_is_accepted(runtime, raw):
-    """No list of acceptable combinations.
-
-    Each named format is one registry lookup at load time, against what the
-    probes measured. A pair nobody has run is therefore allowed and unverified
-    rather than refused here -- the structure does not forbid it, and a
-    hardcoded list is not evidence that it fails.
-    """
+    """The options accept each pair of formats. The model and the loader check what they support."""
     config = _args(runtime, gemm_quantization=raw)
 
     config._validate_gemm_quantization_flags()
@@ -99,14 +155,7 @@ def test_any_distinct_pair_is_accepted(runtime, raw):
 
 @pytest.mark.parametrize("raw", ["low=int8,high=fp8", "low=int8,high=fp4", "low=fp4,high=fp8"])
 def test_a_runner_declaring_both_formats_accepts_the_tiered_pair(runtime, raw):
-    """The runner gate asks the capability set, not a list of banned pairs.
-
-    `_validate_config` used to carry its own copy of the rules -- refusing int8
-    beside fp8 or fp4, and refusing tiers on hardware grounds it restated from
-    the probes. Both were removed in favour of one question: does this runner
-    declare the formats the profile names. A runner that declares them is
-    therefore accepted for any tiering of them.
-    """
+    """A runner accepts each profile whose formats it declares."""
     spec = GemmQuantizationSpec.parse(raw)
     model = object.__new__(runtime.model_cls)
     model.settings = SimpleNamespace(
@@ -160,10 +209,6 @@ def test_supported_runner_logs_when_text_encoder_targets_remain_bf16(runtime, mo
     assert "text-encoder target(s) stay bf16" in messages[0]
 
 
-# There is one walk now, so no generic FP8 pass can follow the FP4 one
-# and re-quantize inside its wrappers; the premise this guarded is gone.
-
-
 @pytest.mark.parametrize(
     ("value", "formats"),
     [
@@ -176,7 +221,6 @@ def test_supported_runner_logs_when_text_encoder_targets_remain_bf16(runtime, mo
     ],
 )
 def test_the_profile_is_the_representation(runtime, value, formats):
-    """There is no second, derived form of "which quant": the spec is it."""
     config = _args(runtime, gemm_quantization=value)
 
     assert str(config.gemm_quantization_spec) == value
@@ -205,22 +249,12 @@ def test_any_profile_can_include_the_text_encoder(runtime):
 
 
 def test_including_the_text_encoder_needs_a_profile(runtime):
-    with pytest.raises(ValueError, match="needs a gemm_quantization profile"):
+    with pytest.raises(ValueError, match="requires a --gemm_quantization profile"):
         _args(
             runtime,
             gemm_quantization="none",
             quantize_text_encoder=True,
         )._validate_gemm_quantization_flags()
-
-
-# The advanced YAML no longer rewrites per-format lists; it overrides
-# `keep_high` directly, which test_flux2_gemm_equivalence covers under
-# "a config file can hold extra modules high".
-
-
-# A pure low-format run quantizing every declared target is now the
-# resolver's own rule, checked for every model by
-# tests/quant/test_migrated_models.py against the recorded lists.
 
 
 def test_yaml_schedule_conflicts_with_simple_schedule_flags(runtime, tmp_path):
@@ -279,33 +313,30 @@ def test_profile_supports_simple_hybrid_schedule(runtime, high_format):
     config._validate_gemm_quantization_flags()
 
 
-def test_the_parser_knows_exactly_the_formats_the_registry_does():
-    """The one list the parser keeps cannot drift from the registry.
+def test_the_registry_has_a_backend_for_each_format_of_the_parser():
+    from xfuser.config.gemm import GEMM_FORMATS
+    from xfuser.model_executor.models.runner_models.loading.quant_adapter import implementations, registered_formats
 
-    Argument parsing must not import the registry -- that pulls in torch -- so
-    `_KNOWN_FORMATS` is a second copy of the format names, kept only to catch a
-    typo at the command line. This is what stops the two from diverging: add a
-    format to one and this fails until the other has it too.
-    """
-    from xfuser.config.gemm import _KNOWN_FORMATS
-    from xfuser.model_executor.models.runner_models.loading.backend_selection import (
-        _IMPL_PREFERENCE,
-    )
-
-    assert _KNOWN_FORMATS - {"none"} == set(_IMPL_PREFERENCE)
+    assert set(registered_formats()) == set(GEMM_FORMATS)
+    assert all(implementations(name) for name in GEMM_FORMATS)
 
 
-def test_every_known_format_has_a_registered_adapter():
-    """And every name the registry offers is a pair something implements."""
-    from xfuser.model_executor.models.runner_models.loading import (  # noqa: F401
-        backend_adapters,
-    )
-    from xfuser.model_executor.models.runner_models.loading.backend_selection import (
-        _IMPL_PREFERENCE,
-    )
-    from xfuser.model_executor.models.runner_models.loading.quant_adapter import (
-        REGISTRY,
-    )
+@pytest.mark.parametrize(
+    "raw", ["fp5", "low=fp4,high=fp5", "low=fp4,high=fp4", "low=fp4,high=none", "fp4,fp8", "low=fp4"]
+)
+def test_the_profile_refuses_an_unknown_or_malformed_value(raw):
+    with pytest.raises(ValueError):
+        GemmQuantizationSpec.parse(raw)
 
-    declared = {(format_name, impl) for format_name, impls in _IMPL_PREFERENCE.items() for impl in impls}
-    assert declared == set(REGISTRY)
+
+def test_a_yaml_schedule_can_name_each_format(tmp_path):
+    from xfuser.config.gemm import GEMM_FORMATS, load_gemm_config
+
+    path = tmp_path / "gemm.yaml"
+    path.write_text("hybrid_gemm_schedule: [" + ", ".join(GEMM_FORMATS) + "]\n")
+
+    assert load_gemm_config(str(path)).settings["hybrid_gemm_schedule"] == ",".join(GEMM_FORMATS)
+
+    path.write_text("hybrid_gemm_schedule: [fp8, bf16]\n")
+    with pytest.raises(ValueError, match="must name a quantization format"):
+        load_gemm_config(str(path))

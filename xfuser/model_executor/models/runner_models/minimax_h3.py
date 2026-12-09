@@ -93,15 +93,14 @@ _VDN_WINDOW_BACKEND_FOR_ATTENTION = {
 }
 _SUPPORTED_ULYSSES_DEGREES = frozenset({1, 2, 4, 8})
 _SUPPORTED_TASKS = frozenset({"t2va", "i2va", "l2va", "fl2va", "ref2va"})
-# Transformer blocks that FP4 runs keep whole at FP8. MXFP4 error is spread over all
-# 50 blocks rather than concentrated in a few, so no small set fixes it; blocks 0 and 1
-# and the back half of the stack carry the most of it. Holding those at FP8 brings the
-# FP4 output close to the FP8 profile's while the rest keeps most of the FP4 speedup.
+# Transformer blocks that a tiered run keeps whole at the high format. The error of the low
+# format is spread over all 50 blocks rather than concentrated in a few, so no small set fixes
+# it; blocks 0 and 1 and the back half of the stack carry the most of it. Holding those at the
+# high format brings the output close to that of the high format alone, while the rest keeps
+# most of the speedup of the low format.
 # Written for the 50-block transformer and transformer_ref (num_layers in their configs);
-# a deeper variant would leave its extra blocks at FP4, since prefixes match by index.
-#: The blocks a tiered run holds at the better format. The first two and
-#: the last twenty-five carry more of the output quality than the middle
-#: ones, so a tiered run gives only the middle blocks to the low format.
+# a deeper variant would leave its extra blocks at the low format, since the entries name
+# blocks by index.
 _HIGH_PRECISION_BLOCKS = (0, 1, *range(25, 50))
 FASTH3_V1_DATAFREE_MODEL_ID = "FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-DataFree"
 # Dense-attention ablation of the same 4-step preview: distilled without VSA
@@ -693,6 +692,9 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         model_output_type="video",
         fps=24,
         resolution_divisor=32,
+        # A run with one format quantizes the two projections of ``only``. A tiered run also
+        # quantizes the high-precision blocks and the three layer kinds of ``keep_high`` to the
+        # high format.
         gemm_targets=GemmTargets(
             transformer=Select(
                 roots=("transformer.transformer_blocks",),
@@ -834,7 +836,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         return args
 
     def _load_model(self):
-        if not self.config.gemm_quantization_spec.is_pure("none") and self.loader.replicated_broadcast_load():
+        if self.config.gemm_quantization_spec.enabled and self.loader.replicated_broadcast_load():
             raise ValueError(
                 "MiniMax-H3 --memory_efficient_replicated_load does not support quantized GEMMs: "
                 "checkpoint materialization must finish before QKV fusion."
@@ -1148,16 +1150,6 @@ class xFuserFastH3DenseModel(xFuserFastH3Model):
     backend.
     """
 
-    #: Same as MiniMax-H3's, declared rather than inherited: a registered
-    #: runner states its own load paths so a change to the parent cannot move
-    #: them silently.
-    load_support = LoadSupport(
-        meta_transformers=(),
-        meta_text_encoders=(),
-        replicated_meta=False,
-        routes=LoadRoute.NONE,
-    )
-
     settings = copy.deepcopy(xFuserFastH3Model.settings)
     settings.model_name = FASTH3_V1_DENSE_DATAFREE_MODEL_ID
     settings.output_name = "fasth3_dense"
@@ -1176,16 +1168,6 @@ class xFuserFastH3DenseModel(xFuserFastH3Model):
 class xFuserFastH3V2Model(xFuserFastH3Model):
     """FastH3 V2 runner. Same VSA-H3 attention backend as V1 but trained for 8
     transformer forwards."""
-
-    #: Same as MiniMax-H3's, declared rather than inherited: a registered
-    #: runner states its own load paths so a change to the parent cannot move
-    #: them silently.
-    load_support = LoadSupport(
-        meta_transformers=(),
-        meta_text_encoders=(),
-        replicated_meta=False,
-        routes=LoadRoute.NONE,
-    )
 
     default_input_values = DefaultInputValues(
         height=768,

@@ -146,13 +146,7 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
     )
 
     def _quantizes_blocks(self) -> bool:
-        """Whether this run replaces the blocks' nn.Linear leaves at all.
-
-        Asked of the plan rather than of a format list: every format removes
-        ``.weight`` from the leaves it converts, which is the only thing the
-        callers of this care about, and the list was missing a format the model
-        now declares the moment one was added.
-        """
+        """Whether this run replaces the linear layers of the blocks. A replaced layer can have no ``weight``."""
         plan = self.loader.quantization_plan.gemm_plan
         return plan is not None and plan.quantizes
 
@@ -249,12 +243,15 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
                     if w is not None:
                         block._cached_bulk_dtype = w.dtype
             device = get_device(local_rank)
-            # The refiner takes the low format of the run, from the same backend as each other target.
-            # It gets no per-step companion, because the plan does not name the refiner.
-            low = self.loader.quantization_plan.gemm_plan.low
-            adapter = self.loader.backends.adapter_for(low)
-            log(f"Quantizing refiner blocks to {low.upper()}...")
-            adapter.convert_module(refiner_transformer.blocks, device=device)
+            # The refiner has the structure of the base transformer, so it takes the formats that
+            # the plan gives the blocks of the base transformer.
+            log("Quantizing refiner blocks...")
+            self.loader.backends.quantize(
+                refiner_transformer.blocks,
+                "transformer.blocks",
+                device=device,
+                skip_recorded=False,
+            )
             # Patch blocks that lost .weight.dtype
             for block in refiner_transformer.blocks:
                 if hasattr(block, "_cached_bulk_dtype"):

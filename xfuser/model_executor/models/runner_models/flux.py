@@ -382,9 +382,8 @@ class xFuserFlux2Model(xFuserModel):
                 )
             ),
             text_encoder=Select(roots=("text_encoder.model.language_model.layers",)),
-            # The text encoder is held at the better precision: it is
-            # quantized to save host RAM at load, not to chase the smallest
-            # format, and a tiered run should not drag it down with the DiT.
+            # The text encoder is quantized to save host memory during the load. A tiered run
+            # holds it at the high format.
             keep_high=Select(roots=("text_encoder.model.language_model.layers",)),
         ),
         fsdp_strategy={

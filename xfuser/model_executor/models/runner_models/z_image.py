@@ -194,11 +194,8 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
                 )
             ),
             text_encoder=Select(roots=("text_encoder.layers",)),
-            # context_refiner refines the caption embeddings, and sequence
-            # parallelism chunks that sequence before those layers run, so
-            # their GEMMs can see an M of a handful of tokens. A format whose
-            # kernel refuses a small M leaves them alone; the rest are
-            # unaffected, and so is a run on one rank.
+            # context_refiner processes the caption features. Sequence parallelism divides that
+            # short sequence between the ranks, so its GEMMs can get only some rows.
             short_sequence=Select(roots=("transformer.context_refiner",)),
         ),
         step_cache_config={
@@ -306,11 +303,8 @@ class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
                 )
             ),
             text_encoder=Select(roots=("text_encoder.layers",)),
-            # context_refiner refines the caption embeddings, and sequence
-            # parallelism chunks that sequence before those layers run, so
-            # their GEMMs can see an M of a handful of tokens. A format whose
-            # kernel refuses a small M leaves them alone; the rest are
-            # unaffected, and so is a run on one rank.
+            # context_refiner processes the caption features. Sequence parallelism divides that
+            # short sequence between the ranks, so its GEMMs can get only some rows.
             short_sequence=Select(roots=("transformer.context_refiner",)),
         ),
     )

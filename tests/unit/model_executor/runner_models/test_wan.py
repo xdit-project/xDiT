@@ -120,5 +120,5 @@ def test_int8_gemms_are_enabled_for_wan22_t2v():
 
 
 def test_int8_gemms_are_rejected_for_unvalidated_wan_runners():
-    with pytest.raises(ValueError, match="does not support use_int8_gemms"):
+    with pytest.raises(ValueError, match=r"does not support GEMM format\(s\) int8"):
         _build("Wan2.1-T2V", gemm_quantization="int8")

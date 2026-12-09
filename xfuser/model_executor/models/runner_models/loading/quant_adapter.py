@@ -1,250 +1,226 @@
-"""One adapter type for every quantization format, and how a load describes itself.
+"""The interface of a GEMM quantization backend, and the registry of the backends.
 
-An adapter names one concrete thing: a *format* stored by an *implementation*.
-"fp8 via aiter" is block-128 scales through ``gemm_a8w8_blockscale``; "fp8 via
-torchao" is per-tensor dynamic scaling. Same format, different implementations,
-so the pair is what identifies an adapter -- never the format alone.
+A backend stores one format with one implementation. ("fp8", "aiter") is block-128 FP8 through
+AITER, and ("fp8", "torchao") is per-tensor dynamic FP8 through TorchAO. The pair identifies the
+backend.
 
-Everything an implementation differs by is declared here as an attribute, so a
-caller never asks which format it is holding. Which side of the device move it
-converts on, whether it can quantize on the way in from disk, what kind of
-parameter it leaves behind: all data. The only format-specific code is the
-layer each adapter finally installs.
-
-``materialization_mode`` is *derived*, not declared. It follows from what the
-implementation can do, what the run needs, and whether the declaration narrows
-to particular leaves -- see ``prepare_native_load``.
-
-The concrete classes live in ``backend_adapters`` and the probes that say what
-this machine can store live in ``backend_capabilities``. What stays here is
-what reads the same for every one of them: the base class, the registry, the
-path helpers, and the load seams -- ``prepare_native_load``,
-``prepare_text_encoder_load`` and ``plan_eager_blockwise_fallback`` -- which
-ask an adapter what it can do rather than knowing which one they hold.
+The loader knows a backend only through ``QuantAdapter``. It reads the declared properties, asks
+``unsupported_reason``, and calls ``quantize_linear``. Only the adapter classes in
+``backend_adapters`` know which format they store, so a new format or a new implementation is
+one more registered class.
 """
 
-from dataclasses import dataclass, field
-from typing import Callable, Mapping, Tuple, Type
+from dataclasses import dataclass
+from typing import Callable, Mapping, Optional, Tuple, Type
 
+from xfuser.model_executor.quant.targets import is_under, paths_overlap
+from .contracts import UnsupportedLoadContract
 
-def module_paths_overlap(left: str, right: str) -> bool:
-    """Whether two module paths are equal or one is a dotted ancestor."""
-
-    if not left or not right:
-        return True
-    return left == right or left.startswith(f"{right}.") or right.startswith(f"{left}.")
-
-
-def module_path_is_covered(path: str, owner: str) -> bool:
-    """Whether ``owner`` is the same dotted path as, or an ancestor of, ``path``."""
-
-    return not owner or path == owner or path.startswith(f"{owner}.")
+_Probe = Callable[[], Tuple[bool, Optional[str]]]
 
 
 @dataclass(frozen=True)
-class FormatCapability:
-    """What one implementation of one format can do on this machine.
-
-    One record per ``(format, implementation)``. Every question the loading
-    layer asks about a format -- can this machine store it, can it be quantized
-    on the way in from disk, can FSDP2 shard what it leaves behind -- is a field
-    here, so adding an implementation is adding a record rather than four more
-    flat fields named after it.
-
-    Each ``reason`` is what the probe measured, kept so a refusal can say what
-    was actually missing rather than "unavailable".
-    """
+class Capability:
+    """What one backend can do on this machine, with the reason for each thing that it cannot do."""
 
     available: bool = False
-    reason: str | None = None
-    #: Per-weight quantization through the framework's own checkpoint loader.
+    reason: Optional[str] = None
+    # Diffusers can quantize each weight of a transformer during the load.
     streams: bool = False
-    streams_reason: str | None = None
-    #: The same for a text encoder, which comes in through a different loader.
+    streams_reason: Optional[str] = None
+    # Transformers can quantize each weight of a text encoder during the load.
     te_streams: bool = False
-    te_streams_reason: str | None = None
-    #: Whether what this leaves in a module survives being sharded by FSDP2.
-    #: A plain packed parameter does; a tensor subclass needs patches.
+    te_streams_reason: Optional[str] = None
+    # FSDP2 can shard the parameters that the backend stores.
     fsdp_safe: bool = False
-    fsdp_reason: str | None = None
+    fsdp_reason: Optional[str] = None
 
+    @classmethod
+    def probed(
+        cls,
+        available: Tuple[bool, Optional[str]],
+        *,
+        streams: Optional[_Probe] = None,
+        te_streams: Optional[_Probe] = None,
+        fsdp: Optional[_Probe] = None,
+    ) -> "Capability":
+        """Make the record of one backend.
 
-@dataclass(frozen=True)
-class Capabilities:
-    """Every ``(format, implementation)`` pair this machine was probed for."""
+        ``streams``, ``te_streams`` and ``fsdp`` run only when the backend is available. Without
+        a probe, the backend does not have that ability.
+        """
+        ok, reason = available
+        if not ok:
+            return cls(reason=reason, streams_reason=reason, te_streams_reason=reason, fsdp_reason=reason)
 
-    records: Mapping[Tuple[str, str], FormatCapability] = field(default_factory=dict)
+        def ask(probe: Optional[_Probe], default: str) -> Tuple[bool, Optional[str]]:
+            if probe is None:
+                return False, default
+            result, result_reason = probe()
+            return bool(result), result_reason
 
-    def of(self, format_name: str, impl: str) -> FormatCapability:
-        """This machine's record for one pair, absent meaning "never probed"."""
-
-        return self.records.get(
-            (format_name, impl),
-            FormatCapability(reason=f"no {impl} implementation of {format_name} was probed"),
+        streams_ok, streams_reason = ask(streams, "this backend has no quantize-on-load for a transformer")
+        te_ok, te_reason = ask(te_streams, "this backend has no quantize-on-load for a text encoder")
+        fsdp_ok, fsdp_reason = ask(fsdp, "this backend does not support FSDP2")
+        return cls(
+            available=True,
+            reason=reason,
+            streams=streams_ok,
+            streams_reason=streams_reason,
+            te_streams=te_ok,
+            te_streams_reason=te_reason,
+            fsdp_safe=fsdp_ok,
+            fsdp_reason=fsdp_reason,
         )
 
-    def merged(self, other: "Capabilities") -> "Capabilities":
-        return Capabilities({**self.records, **other.records})
+
+# The adapter class of each (format, implementation) pair. The order in which the implementations
+# of one format register is the order of preference between them.
+REGISTRY: dict[Tuple[str, str], Type["QuantAdapter"]] = {}
 
 
-#: Every adapter class, keyed by the pair it stores. Populated by ``stores``
-#: at import, so adding an implementation is adding a decorated class.
-REGISTRY: dict[Tuple[str, str], Type] = {}
+def register(format_name: str, impl: str):
+    """Register the adapter class that stores ``format_name`` with ``impl``."""
 
-
-def stores(format_name: str, impl: str):
-    """Register the one class that stores `format_name` through `impl`."""
-
-    def register(cls):
+    def decorate(cls):
         cls.format_name = format_name
         cls.impl = impl
         REGISTRY[(format_name, impl)] = cls
         return cls
 
-    return register
+    return decorate
+
+
+def _registry() -> Mapping[Tuple[str, str], Type["QuantAdapter"]]:
+    # The adapter classes register when their module loads.
+    from . import backend_adapters  # noqa: F401
+
+    return REGISTRY
+
+
+def registered_formats() -> Tuple[str, ...]:
+    return tuple(dict.fromkeys(format_name for format_name, _ in _registry()))
+
+
+def implementations(format_name: str) -> Tuple[str, ...]:
+    """The implementations of a format, in order of preference."""
+    return tuple(impl for name, impl in _registry() if name == format_name)
+
+
+def adapter_class(format_name: str, impl: str) -> Optional[Type["QuantAdapter"]]:
+    return _registry().get((format_name, impl))
 
 
 def text_encoder_formats() -> Tuple[str, ...]:
-    """The formats some implementation can place in a text encoder.
-
-    In ``IMPL_PREFERENCE`` order, so a caller choosing among several gets a
-    stable answer. Read off the registry rather than listed, so wiring up a new
-    encoder format is flipping one attribute on one class.
-    """
-
-    # Imported for their registrations, the same way `_select` does it.
-    from . import backend_adapters  # noqa: F401
-    from .contracts import IMPL_PREFERENCE
-
-    return tuple(
-        format_name
-        for format_name, impls in IMPL_PREFERENCE.items()
-        if any(REGISTRY[(format_name, impl)].places_text_encoder for impl in impls if (format_name, impl) in REGISTRY)
-    )
+    """The formats that some backend can place in a text encoder."""
+    return tuple(dict.fromkeys(name for (name, _), cls in _registry().items() if cls.places_text_encoder))
 
 
-def build_adapter(format_name: str, impl: str, *, capability, hybrid: bool = False):
-    """The adapter for one pair, built from what this machine measured.
+class Capabilities:
+    """The capability of each backend on this machine. A backend is probed on first use."""
 
-    Uniform: no class gets its flags from anywhere but its own record, and the
-    only thing that can refuse a pair is the record being unavailable or the
-    implementation declaring it cannot drive a per-step schedule.
-    """
+    def __init__(self, records: Optional[Mapping[Tuple[str, str], Capability]] = None) -> None:
+        self._records = dict(records or {})
 
-    from .contracts import (
-        QuantizationBackend,
-        QuantizationFormat,
-        UnsupportedLoadContract,
-    )
-
-    cls = REGISTRY.get((format_name, impl))
-    if cls is None:
-        raise UnsupportedLoadContract(f"no {impl} implementation of {format_name} exists")
-    if not capability.available:
-        reason = capability.reason or "backend unavailable"
-        raise UnsupportedLoadContract(f"{impl} {format_name} is unavailable on this machine: {reason}")
-    if hybrid and not cls.leads_a_pair():
-        raise UnsupportedLoadContract(
-            f"{impl} {format_name} cannot install a pair at a leaf, so it "
-            "cannot be the low half of a per-step GEMM schedule; drop "
-            "--use_hybrid_gemm_schedule or name a low format that can"
-        )
-    return cls(
-        backend=QuantizationBackend(impl),
-        format_=QuantizationFormat(format_name),
-        native_transformer_streaming=capability.streams,
-        native_unavailable_reason=capability.streams_reason,
-        native_text_encoder_streaming=capability.te_streams,
-        text_encoder_unavailable_reason=capability.te_streams_reason,
-    )
-
-
-def validate_fsdp_placement(adapter, *, capability, required: bool) -> None:
-    """Refuse a placement whose stored parameter kind FSDP2 cannot shard.
-
-    One rule for every implementation: the adapter says what it leaves in a
-    wrapped block, the record says whether that survives sharding here. No
-    ladder, because there is nothing to dispatch on.
-    """
-
-    from .contracts import UnsupportedLoadContract
-
-    if not required or adapter is None or capability.fsdp_safe:
-        return
-    suffix = f": {capability.fsdp_reason}" if capability.fsdp_reason else ""
-    raise UnsupportedLoadContract(
-        f"{adapter.parameter_semantics} stored by {adapter.impl} "
-        f"{adapter.format_name} cannot be placed under FSDP2{suffix}"
-    )
+    def of(self, format_name: str, impl: str) -> Capability:
+        key = (format_name, impl)
+        if key not in self._records:
+            cls = adapter_class(format_name, impl)
+            self._records[key] = (
+                cls.probe() if cls is not None else Capability(reason=f"no {impl} implementation of {format_name}")
+            )
+        return self._records[key]
 
 
 class TargetMappingUnavailable(RuntimeError):
-    """The config-built model cannot safely express xDiT target prefixes."""
+    """A quantize-on-load configuration cannot express the targets of this component."""
 
 
-@dataclass(frozen=True)
-class LinearOwnership:
-    exclusions: tuple[str, ...]
-    streamed: tuple[str, ...]
-    residual: tuple[str, ...] = ()
+class QuantAdapter:
+    """One format stored by one implementation. Subclasses register with ``register``."""
+
+    format_name = ""
+    impl = ""
+
+    # The fields of the load log line.
+    storage_semantics = ""
+    parameter_semantics = "tensor_subclass_parameter"
+    auxiliary_state_semantics = "backend_managed"
+    trainability = "inference_only"
+    serialization = "torchao_version_dependent"
+
+    # Convert while the pipeline is on the host, before it moves to the device.
+    converts_before_device_move = False
+    # With CPU offload, move each converted layer to the CPU immediately.
+    evicts_under_offload = False
+    # With CPU offload, a quantize-on-load leaves each weight on the host.
+    loads_to_host_under_offload = False
+    # The converted layers hold tensor-subclass weights, which must be on their final device.
+    # The conversion moves the layer and then its parent module to the device.
+    moves_module_to_device = False
+    # A component built on the meta device already has the parameter layout that this backend
+    # stores, so a broadcast fill or a block fill can quantize during the load.
+    meta_layout_matches_storage = False
+    # This backend can quantize a text encoder.
+    places_text_encoder = False
+    # The GEMM kernel needs more rows than a sequence divided by sequence parallelism can have.
+    needs_long_sequences = False
+    # The reason that the backend cannot use a materialization other than an eager load, or None.
+    eager_only_reason: Optional[str] = None
+
+    def __init__(self, capability: Capability) -> None:
+        self.capability = capability
+
+    @classmethod
+    def probe(cls) -> Capability:
+        """Probe the packages and the hardware that this backend needs."""
+        raise NotImplementedError
+
+    def unsupported_reason(self, config, plan) -> Optional[str]:
+        """The reason that this backend cannot run with this configuration and plan, or None."""
+        return None
+
+    def accepts(self, linear) -> bool:
+        """Whether this backend quantizes a linear layer of this shape."""
+        return True
+
+    def quantize_linear(self, linear, *, device):
+        """Return the quantized replacement of ``linear``. The call can change ``linear``."""
+        raise NotImplementedError
+
+    def stream_names(self, roots, *, leaf_format, whole, model_factory):
+        """The module names for a quantize-on-load configuration, and the paths that it quantizes.
+
+        ``roots`` are the declared targets relative to the component. ``leaf_format`` gives the
+        format of a module name, or None. ``whole`` is set when each linear layer below the roots
+        takes this format. ``model_factory`` builds the component on the meta device.
+        """
+        raise TargetMappingUnavailable(self.capability.streams_reason or "quantize-on-load is unavailable")
+
+    def transformer_stream_config(self, names):
+        """The Diffusers quantization configuration for the names from ``stream_names``."""
+        raise TargetMappingUnavailable(self.capability.streams_reason or "quantize-on-load is unavailable")
+
+    def text_encoder_stream_config(self, names):
+        """The Transformers quantization configuration for the names from ``stream_names``."""
+        raise TargetMappingUnavailable(self.capability.te_streams_reason or "quantize-on-load is unavailable")
 
 
-def derive_linear_ownership(
-    model,
-    targets,
-    *,
-    min_layer_size: int = 0,
-    residual_match: Callable[[str], bool] | None = None,
-    is_linear=None,
-) -> LinearOwnership:
-    """Classify linear leaves for native streaming and post-load ownership.
-
-    An empty target means the component itself, so it covers every leaf -- the
-    form ``relative_to`` produces for a whole-component target.
-    """
-
-    if is_linear is None:
-        from torch import nn
-
-        def is_linear(module):
-            return isinstance(module, nn.Linear)
-
-    targets = tuple(dict.fromkeys(targets))
-    for target in targets:
-        try:
-            model.get_submodule(target)
-        except (AttributeError, KeyError) as exc:
-            raise TargetMappingUnavailable(
-                f"target mapping unavailable: model structure is missing '{target}'"
-            ) from exc
-
-    def targeted(name):
-        return any(not target or name == target or name.startswith(f"{target}.") for target in targets)
-
-    exclusions = []
-    streamed = []
-    residual = []
-    for name, module in model.named_modules():
-        if not name or not is_linear(module):
-            continue
-        too_small = min_layer_size > 0 and min(module.in_features, module.out_features) < min_layer_size
-        if not targeted(name) or too_small:
-            exclusions.append(name)
-        elif residual_match is not None and residual_match(name):
-            exclusions.append(name)
-            residual.append(name)
-        else:
-            streamed.append(name)
-    return LinearOwnership(
-        exclusions=tuple(exclusions),
-        streamed=tuple(streamed),
-        residual=tuple(residual),
+def validate_fsdp_placement(adapter, *, required: bool) -> None:
+    """Refuse a backend whose stored parameters FSDP2 cannot shard, when FSDP2 wraps them."""
+    capability = adapter.capability
+    if not required or capability.fsdp_safe:
+        return
+    suffix = f": {capability.fsdp_reason}" if capability.fsdp_reason else ""
+    raise UnsupportedLoadContract(
+        f"{adapter.parameter_semantics} stored by {adapter.impl} {adapter.format_name} "
+        f"cannot be placed under FSDP2{suffix}"
     )
 
 
 @dataclass(frozen=True)
 class QuantLoadDescriptor:
-    """What one component's quantized load will do, for logging and ownership."""
+    """How the load quantizes one component, for the log and for the ledger."""
 
     requested_format: str
     selected_backend: str
@@ -254,9 +230,8 @@ class QuantLoadDescriptor:
     auxiliary_state_semantics: str
     trainability: str
     serialization: str
-    fallback_reason: str | None = None
+    fallback_reason: Optional[str] = None
     component_name: str = "transformer"
-    fills_blocks_locally: bool = True
 
     def log_message(self) -> str:
         message = (
@@ -277,210 +252,18 @@ class QuantLoadDescriptor:
 
 @dataclass(frozen=True)
 class PreparedQuantLoad:
+    """The descriptor of a load, and its quantize-on-load configuration when it has one."""
+
     descriptor: QuantLoadDescriptor
-    quantization_config: object | None = None
-    streamed_targets: tuple[str, ...] = ()
-    residual_targets: tuple[str, ...] = ()
-
-
-class QuantAdapter:
-    """One format stored by one implementation.
-
-    Subclasses declare what they are and install their own layer; nothing above
-    them branches on which format that is.
-    """
-
-    #: How the weights are stored numerically, for the log.
-    storage_semantics = ""
-    #: What FSDP2 would find in a wrapped block. A plain parameter shards; a
-    #: tensor subclass needs patches the environment may not have.
-    parameter_semantics = "tensor_subclass_parameter"
-    auxiliary_state_semantics = "backend_managed"
-    trainability = "inference_only"
-    serialization = "torchao_version_dependent"
-    #: Leaves smaller than this in either dimension are left alone.
-    min_layer_size = 0
-    #: Whether this converter can hold selected leaves at another format while
-    #: it converts the rest of a block.
-    supports_precision_overrides = False
-    #: AITER rewrites a module on the host; torchao swaps in subclasses that
-    #: want their final device. Decides which side of ``pipe.to`` a walk runs.
-    converts_before_device_move = False
-    #: Whether the checkpoint can be loaded straight to host memory because this
-    #: converter packs there anyway. Only meaningful under CPU offload, where it
-    #: saves a device round trip.
-    loads_to_host_under_offload = False
-    #: Whether a meta-built component already has the layout this stores, so a
-    #: broadcast or per-block fill can quantize on the way in. A packed weight
-    #: plus a scale buffer does; a tensor subclass has to be converted after,
-    #: which the memory-efficient FSDP path refuses.
-    meta_layout_matches_storage = False
-    #: Whether a per-block fill can quantize on the way in, or this converter
-    #: has to run once over the finished component. A converter that captures
-    #: more than the leaf's own weight -- A6W4 pairs an FP4 weight with an FP6
-    #: activation layout -- has nothing to read when it is handed one block at
-    #: a time, so the local blockwise fallback must not claim it.
-    fills_blocks_locally = True
-    #: Whether a native streaming config is expressed by *excluding* the leaves
-    #: it must not touch, which needs the model's structure to enumerate. A
-    #: converter that takes the targets positively needs no structure at all.
-    streams_by_exclusion = True
-    supports_text_encoder_post_load = True
-    #: Whether this pair can be placed in a text encoder at all: whether a
-    #: framework quantization config exists to stream a checkpoint through,
-    #: and a meta layout exists for the broadcast fill to land in.
-    #:
-    #: Per pair rather than per format, because that wiring is written per
-    #: implementation -- `component_quantization_config` dispatches on the
-    #: backend, so "fp8 through aiter" and "fp8 through torchao" are two
-    #: independent pieces of code that happen to both exist.
-    #:
-    #: Declared rather than probed: it says which code was written, not what
-    #: this machine can run. `FormatCapability.te_streams` asks the second
-    #: question, and only for a pair that answers True here.
-    places_text_encoder = False
-    #: Why this implementation's weights do not survive the host round trip a
-    #: group-offload hook performs, keyed by whether the hook pins each tensor
-    #: first. None means they do, or that nothing has measured otherwise --
-    #: refusing on a guess would assert a claim no one has tested.
-    group_offload_refusal = None
-    #: Whether packing reads the source weight on the device it will compute
-    #: on. An implementation that does cannot pack a host-resident parameter,
-    #: so every offload mode is refused rather than only the group hook.
-    packs_from_device_resident_source = False
-    #: Filled in by ``stores`` at registration.
-    format_name = ""
-    impl = ""
-    #: What to say when this implementation cannot stream per weight and the
-    #: probe recorded no reason of its own. Each implementation names the API
-    #: it would have streamed through, so the log says which one was missing.
-    default_unavailable_reason = "native per-weight streaming is unavailable"
-
-    def __init__(
-        self,
-        *,
-        backend,
-        format_,
-        native_transformer_streaming: bool = False,
-        native_unavailable_reason: str | None = None,
-        native_text_encoder_streaming: bool = False,
-        text_encoder_unavailable_reason: str | None = None,
-    ) -> None:
-        self.backend = backend
-        self.format = format_
-        self.uses_native_transformer_streaming = native_transformer_streaming
-        self.native_unavailable_reason = native_unavailable_reason
-        self.uses_native_text_encoder_streaming = native_text_encoder_streaming
-        self.text_encoder_unavailable_reason = text_encoder_unavailable_reason
-
-    def _stream_config_factory(self, exclusions):
-        raise TargetMappingUnavailable(f"{type(self).__name__} cannot build a native streaming config")
-
-    def transformer_stream_plan(
-        self,
-        targets,
-        *,
-        model_factory=None,
-        residual_match: Callable[[str], bool] | None = None,
-    ):
-        """The native config for this component, and which leaves it owns."""
-
-        if not self.uses_native_transformer_streaming:
-            raise TargetMappingUnavailable(self.native_unavailable_reason or self.default_unavailable_reason)
-        if model_factory is None:
-            raise TargetMappingUnavailable("target mapping unavailable: no model structure factory")
-        try:
-            model = model_factory()
-        except Exception as exc:
-            raise TargetMappingUnavailable(f"target mapping unavailable: {type(exc).__name__}: {exc}") from exc
-        ownership = derive_linear_ownership(
-            model,
-            targets,
-            min_layer_size=self.min_layer_size,
-            residual_match=residual_match,
-        )
-        try:
-            config = self._stream_config_factory(ownership.exclusions)
-        except TargetMappingUnavailable:
-            raise
-        except Exception as exc:
-            raise TargetMappingUnavailable(f"{self.default_unavailable_reason}: {type(exc).__name__}: {exc}") from exc
-        return config, ownership
-
-    def transformer_stream_config(self, targets, *, model_factory=None):
-        config, _ = self.transformer_stream_plan(targets, model_factory=model_factory)
-        return config
-
-    def _single_layer_factory(self, *, device):
-        """Build one layer at a time, which a per-step pair is made of.
-
-        Overridden by every implementation with a single-leaf seam. One that
-        has none is neither half of a pair, and says so.
-        """
-
-        from .contracts import UnsupportedLoadContract
-
-        raise UnsupportedLoadContract(
-            f"{self.impl} {self.format_name} cannot install one layer at a "
-            "time, so it cannot be either half of a low/high GEMM schedule"
-        )
-
-    def layer_factory(self, *, device, companion=None):
-        """One layer, or a per-step pair when the run supplies a companion.
-
-        The pairing is done here rather than in any format's own factory, so
-        no implementation has to know it can be half of a pair, and none is
-        excluded by having been written before the schedule existed.
-        """
-
-        from xfuser.core.utils.runner_utils import paired_layer_factory
-
-        return paired_layer_factory(self._single_layer_factory(device=device), companion)
-
-    @classmethod
-    def builds_one_layer(cls) -> bool:
-        """Whether this implementation can be the *high* half of a pair.
-
-        It needs a single-leaf seam, because the companion is built one leaf
-        at a time inside the low half's walk.
-        """
-
-        return cls._single_layer_factory is not QuantAdapter._single_layer_factory
-
-    @classmethod
-    def leads_a_pair(cls) -> bool:
-        """Whether this implementation can be the *low* half of a pair.
-
-        It has to hand a companion to ``layer_factory`` as it converts, which
-        means taking one. Read off the converter's own signature rather than
-        declared, so it cannot drift from what the code does -- an
-        implementation that does not take one raises TypeError at the first
-        converted leaf, long past the point this is asked.
-
-        ``builds_one_layer`` used to stand in for this, which refused nothing:
-        every implementation has a single-leaf seam, and that is the other
-        half's requirement.
-        """
-
-        import inspect
-
-        try:
-            parameters = inspect.signature(cls.convert_module).parameters
-        except (TypeError, ValueError):
-            return False
-        return "companion" in parameters
-
-    def convert_module(self, module, *, device, filter_fn=None, offload_to_cpu=False):
-        raise NotImplementedError
-
-    def convert_block(self, block, *, device, **kwargs):
-        return self.convert_module(block, device=device, **kwargs)
+    quantization_config: Optional[object] = None
+    # The component-relative paths that the configuration quantizes during the load.
+    streamed_targets: Tuple[str, ...] = ()
 
 
 def descriptor_for(adapter, component_name, mode, fallback=None) -> QuantLoadDescriptor:
     return QuantLoadDescriptor(
-        requested_format=adapter.format.value,
-        selected_backend=adapter.backend.value,
+        requested_format=adapter.format_name,
+        selected_backend=adapter.impl,
         storage_semantics=adapter.storage_semantics,
         materialization_mode=mode,
         parameter_semantics=adapter.parameter_semantics,
@@ -489,7 +272,20 @@ def descriptor_for(adapter, component_name, mode, fallback=None) -> QuantLoadDes
         serialization=adapter.serialization,
         fallback_reason=fallback,
         component_name=component_name,
-        fills_blocks_locally=adapter.fills_blocks_locally,
+    )
+
+
+def _prepare_stream(adapter, component_name, config_factory, *, roots, leaf_format, whole, model_factory):
+    names, streamed = adapter.stream_names(
+        roots,
+        leaf_format=leaf_format,
+        whole=whole,
+        model_factory=model_factory,
+    )
+    return PreparedQuantLoad(
+        descriptor=descriptor_for(adapter, component_name, "streaming"),
+        quantization_config=config_factory(names),
+        streamed_targets=tuple(streamed),
     )
 
 
@@ -497,64 +293,86 @@ def prepare_native_load(
     adapter,
     *,
     component_name,
-    targets,
+    roots,
+    leaf_format,
+    whole,
     stream_quant,
     model_factory=None,
-    residual_match: Callable[[str], bool] | None = None,
-    hybrid: bool = False,
+    hybrid=False,
 ) -> PreparedQuantLoad:
-    """Quantize on the way in from disk, or say why this load cannot.
-
-    This is where ``materialization_mode`` is decided: streaming when the run
-    asked for it, the implementation can express these targets, and the targets
-    are non-empty; post-load otherwise, with the reason recorded.
-    """
-
-    targets = tuple(targets)
+    """Plan a quantize-on-load of a transformer, or give the reason that the load converts later."""
+    roots = tuple(roots)
     if not stream_quant:
         fallback = "streaming disabled by the runner"
-    elif not targets:
-        fallback = f"{component_name} has no {adapter.format.value.upper()} targets"
+    elif not roots:
+        fallback = f"{component_name} has no {adapter.format_name.upper()} targets"
     elif hybrid:
-        # Not a property of any one implementation: a streamed load quantizes
-        # every targeted leaf on the way in, and the per-step pair needs those
-        # leaves still in bf16 so both precisions can be built from them. This
-        # was an attribute, set on the one format that happened to be the low
-        # half when the schedule was written, so every other low format
-        # streamed and the schedule it asked for was never built.
-        fallback = (
-            "a per-step pair needs both precisions built from each leaf, and a streamed load has already quantized them"
-        )
+        fallback = "a per-step GEMM schedule builds two layers from each full-precision weight"
+    elif not adapter.capability.streams:
+        fallback = adapter.capability.streams_reason or "quantize-on-load is unavailable"
     else:
         try:
-            config, ownership = adapter.transformer_stream_plan(
-                targets,
+            return _prepare_stream(
+                adapter,
+                component_name,
+                adapter.transformer_stream_config,
+                roots=roots,
+                leaf_format=leaf_format,
+                whole=whole,
                 model_factory=model_factory,
-                # Only a converter that can hold leaves back at another format
-                # has a residual to keep out of the stream.
-                residual_match=(residual_match if adapter.supports_precision_overrides else None),
             )
         except Exception as exc:
             fallback = str(exc)
-        else:
-            return PreparedQuantLoad(
-                descriptor=descriptor_for(adapter, component_name, "streaming"),
-                quantization_config=config,
-                streamed_targets=(ownership.streamed if ownership.residual else targets),
-                residual_targets=ownership.residual,
-            )
     return PreparedQuantLoad(descriptor=descriptor_for(adapter, component_name, "post_load", fallback))
 
 
-def describe_blockwise_load(
+def prepare_text_encoder_load(
     adapter,
     *,
     component_name,
-    targets,
-    wrap_attrs,
-) -> QuantLoadDescriptor:
-    """How a per-block fill will quantize one component, or why it cannot."""
+    roots,
+    leaf_format,
+    whole,
+    model_factory=None,
+    stream_quant=True,
+    supports_post_load=True,
+) -> PreparedQuantLoad:
+    """Plan a quantize-on-load of a text encoder, or give the reason that the load converts later.
 
+    ``supports_post_load`` is not set for a materialization that cannot convert after the load.
+    Then a load that cannot quantize during the load is an error.
+    """
+    roots = tuple(roots)
+    label = adapter.format_name.upper()
+    if not roots:
+        fallback = f"{component_name} has no {label} targets"
+    elif not stream_quant:
+        fallback = "streaming disabled by the runner"
+    elif not adapter.capability.te_streams:
+        fallback = adapter.capability.te_streams_reason or "text-encoder quantize-on-load is unavailable"
+    else:
+        try:
+            return _prepare_stream(
+                adapter,
+                component_name,
+                adapter.text_encoder_stream_config,
+                roots=roots,
+                leaf_format=leaf_format,
+                whole=whole,
+                model_factory=model_factory,
+            )
+        except TargetMappingUnavailable as exc:
+            fallback = str(exc)
+        except Exception as exc:
+            fallback = f"text-encoder framework config unavailable: {type(exc).__name__}: {exc}"
+
+    if roots and not supports_post_load:
+        raise RuntimeError(f"{component_name} {label} cannot fall back before allocation: {fallback}")
+    return PreparedQuantLoad(descriptor=descriptor_for(adapter, component_name, "post_load", fallback))
+
+
+def describe_blockwise_load(adapter, *, component_name, targets, wrap_attrs) -> QuantLoadDescriptor:
+    """Describe a load that fills a component block by block and quantizes each block."""
     targets = tuple(targets)
     wrap_attrs = tuple(wrap_attrs)
     if not targets:
@@ -562,9 +380,9 @@ def describe_blockwise_load(
             adapter,
             component_name,
             "post_load",
-            f"{component_name} has no {adapter.format.value.upper()} targets",
+            f"{component_name} has no {adapter.format_name.upper()} targets",
         )
-    if not wrap_attrs or not any(module_paths_overlap(target, attr) for target in targets for attr in wrap_attrs):
+    if not any(paths_overlap(target, attr) for target in targets for attr in wrap_attrs):
         return descriptor_for(
             adapter,
             component_name,
@@ -577,29 +395,12 @@ def describe_blockwise_load(
 @dataclass(frozen=True)
 class EagerBlockwisePlan:
     enabled: bool
-    reason: str | None = None
-
-
-def derive_linear_exclusions(
-    model,
-    targets,
-    *,
-    min_layer_size: int = 0,
-    is_linear=None,
-) -> list[str]:
-    """Translate positive target prefixes and size gates to Diffusers exclusions."""
-
-    ownership = derive_linear_ownership(
-        model,
-        targets,
-        min_layer_size=min_layer_size,
-        is_linear=is_linear,
-    )
-    return list(ownership.exclusions)
+    reason: Optional[str] = None
 
 
 def plan_eager_blockwise_fallback(
     *,
+    adapter,
     prepared,
     targets,
     wrap_attrs,
@@ -607,12 +408,11 @@ def plan_eager_blockwise_fallback(
     standard_loader: bool,
     offload_requested: bool,
 ) -> EagerBlockwisePlan:
-    """Decide whether an eager post-load fallback can use local block filling."""
-
+    """Decide whether an eager load that converts after the load can fill its blocks locally."""
     if prepared.descriptor.materialization_mode != "post_load":
         return EagerBlockwisePlan(False, "native loading already owns materialization")
-    if not prepared.descriptor.fills_blocks_locally:
-        return EagerBlockwisePlan(False, "this format requires ordinary eager post-load conversion")
+    if adapter.eager_only_reason:
+        return EagerBlockwisePlan(False, adapter.eager_only_reason)
     if world_size != 1:
         return EagerBlockwisePlan(False, "local blockwise loading requires one rank")
     if not standard_loader:
@@ -623,76 +423,9 @@ def plan_eager_blockwise_fallback(
     wrap_attrs = tuple(wrap_attrs)
     if not targets or not wrap_attrs:
         return EagerBlockwisePlan(False, "quantization targets or wrap attributes are empty")
-    if not all(any(module_path_is_covered(target, attr) for attr in wrap_attrs) for target in targets):
+    if not all(any(is_under(target, attr) for attr in wrap_attrs) for target in targets):
         return EagerBlockwisePlan(
             False,
             "quantization targets are not fully owned by streamed transformer blocks",
         )
     return EagerBlockwisePlan(True)
-
-
-def prepare_text_encoder_load(
-    adapter,
-    *,
-    component_name: str,
-    targets,
-    model_factory=None,
-    stream_quant: bool = True,
-    supports_post_load: bool | None = None,
-    framework_config_factory=None,
-) -> PreparedQuantLoad:
-    """Plan one TE load, keeping framework construction behind its adapter."""
-
-    targets = tuple(targets)
-    label = adapter.format.value.upper()
-    if not targets:
-        fallback = f"{component_name} has no {label} targets"
-    elif not stream_quant:
-        fallback = "streaming disabled by the runner"
-    elif not adapter.uses_native_text_encoder_streaming:
-        fallback = (
-            adapter.text_encoder_unavailable_reason or "text-encoder framework quantize-on-load API is unavailable"
-        )
-    else:
-        try:
-            exclusions = ()
-            if adapter.streams_by_exclusion:
-                if model_factory is None:
-                    raise TargetMappingUnavailable("target mapping unavailable: no text-encoder structure factory")
-                try:
-                    model = model_factory()
-                except Exception as exc:
-                    raise TargetMappingUnavailable(f"target mapping unavailable: {type(exc).__name__}: {exc}") from exc
-                exclusions = derive_linear_ownership(model, targets).exclusions
-            if framework_config_factory is None:
-                from .text_encoder_adapter import TextEncoderFrameworkAdapter
-
-                framework = TextEncoderFrameworkAdapter()
-
-                def framework_config_factory(backend, targets, exclusions):
-                    return framework.component_quantization_config(
-                        backend=backend,
-                        targets=targets,
-                        exclusions=exclusions,
-                    )
-
-            config = framework_config_factory(
-                adapter.backend.value,
-                targets,
-                exclusions,
-            )
-        except TargetMappingUnavailable as exc:
-            fallback = str(exc)
-        except Exception as exc:
-            fallback = f"text-encoder framework config unavailable: {type(exc).__name__}: {exc}"
-        else:
-            return PreparedQuantLoad(
-                descriptor=descriptor_for(adapter, component_name, "streaming"),
-                quantization_config=config,
-            )
-
-    if supports_post_load is None:
-        supports_post_load = adapter.supports_text_encoder_post_load
-    if targets and not supports_post_load:
-        raise RuntimeError(f"{component_name} {label} cannot fall back before allocation: {fallback}")
-    return PreparedQuantLoad(descriptor=descriptor_for(adapter, component_name, "post_load", fallback))

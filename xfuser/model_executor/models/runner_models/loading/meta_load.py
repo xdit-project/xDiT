@@ -55,6 +55,7 @@ from xfuser.core.utils.checkpoint_io import (
 from xfuser.core.utils.dtype_policy import cast_preserving_fp32_modules
 from xfuser.core.utils.runner_utils import log, rgetattr
 from xfuser.envs import get_device, get_device_name, get_timing_module
+from xfuser.model_executor.quant.targets import relative_to
 from .checkpoint import CheckpointManifest, CheckpointRequest
 from .contracts import (
     LoadDeclaration,
@@ -65,7 +66,6 @@ from .contracts import (
     assert_requested_materialization_is_honoured,
     select_effective_materialization_mode,
     select_load_contract,
-    select_runtime_quantization,
     validate_materialization_contract,
 )
 from .backend_selection import QuantizationBackends
@@ -353,7 +353,7 @@ class ModelLoader:
         )
         self.load_contract = None
         self.quantization_ledger = QuantizationLedger()
-        self.quantization_plan = QuantizationPlan(model)
+        self.quantization_plan = QuantizationPlan(model, self)
         self.backends = QuantizationBackends(self)
         # Meta components that can fill themselves per block, mapped to where their weights come
         # from: a CheckpointRequest for transformers this loader built, a CheckpointManifest for text
@@ -384,23 +384,13 @@ class ModelLoader:
         assert_requested_materialization_is_honoured(config, world_size=world_size)
         assert_offload_is_compatible_with_sharding(config)
         mode = select_effective_materialization_mode(config, world_size=world_size)
-        requested_format, backend = select_runtime_quantization(
-            config.gemm_quantization_spec,
-            # The same registry the converters resolve through, so the contract
-            # and the adapters cannot reach different answers about a format.
-            impl_for=self.backends.impl_for,
-            why_not=self.backends.why_not,
-        )
         self.load_contract = select_load_contract(
-            requested_format=requested_format,
-            selected_backend=backend,
             materialization_mode=mode,
             declaration=self.load_declaration,
             fsdp_strategy=self.model.settings.fsdp_strategy,
             runner_name=type(self.model).__name__,
         )
         self.backends.preflight()
-        self.backends.assert_offload_is_compatible()
 
     def transformer_quantization_adapter(self, component_name: str):
         return self.backends.transformer_adapter(component_name)
@@ -488,7 +478,7 @@ class ModelLoader:
         """
         return component in self._blockwise_sources
 
-    def plan_eager_blockwise_fallback(self, prepared, targets, wrap_attrs):
+    def plan_eager_blockwise_fallback(self, adapter, prepared, targets, wrap_attrs):
         """Return the component-level local fallback decision."""
 
         from .quant_adapter import plan_eager_blockwise_fallback
@@ -505,6 +495,7 @@ class ModelLoader:
         component_name = prepared.descriptor.component_name
         declaration = self.load_declaration
         return plan_eager_blockwise_fallback(
+            adapter=adapter,
             prepared=prepared,
             targets=targets,
             wrap_attrs=wrap_attrs,
@@ -727,15 +718,10 @@ class ModelLoader:
         return component
 
     def _meta_te_fp8_targets(self, component_name: str) -> tuple:
-        """This component's streamed target paths, at the format it was given."""
+        """The targets of this component that the load quantizes during the load, relative to the component."""
         encoder_format = self.quantization_plan.component_format(component_name)
         streamed_targets = self.quantization_ledger.streamed_at(encoder_format) if encoder_format else set()
-        prefix = f"{component_name}."
-        return tuple(
-            "" if target == component_name else target[len(prefix) :]
-            for target in streamed_targets
-            if target == component_name or target.startswith(prefix)
-        )
+        return relative_to(component_name, streamed_targets)
 
     def apply_meta_te_fp8(self, component, component_name: str) -> bool:
         """Swap this component's targeted meta Linears to fp8, reporting whether anything changed.

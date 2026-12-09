@@ -850,28 +850,35 @@ def test_fasth3_rejects_unsupported_compile_modes(unsupported, backend):
         xFuserFastH3Model(config)
 
 
-def test_minimax_h3_quantization_policy():
-    """The two leaves per block this model quantizes, for every format.
+@pytest.mark.parametrize(
+    "runner, root",
+    [
+        ("xFuserMiniMaxH3Model", "transformer.transformer_blocks"),
+        ("xFuserMiniMaxH3Ref2VAModel", "transformer_ref.transformer_blocks"),
+    ],
+)
+def test_minimax_h3_quantization_policy(runner, root):
+    """One format quantizes two projections of each block. A tiered run also holds three more layer kinds high."""
+    from xfuser.config.gemm import GemmQuantizationSpec
+    from xfuser.model_executor.models.runner_models import minimax_h3
+    from xfuser.model_executor.quant.targets import resolve
 
-    It used to say this twice -- `fp8_gemm_include_suffixes` to pick the
-    leaves, `fp8_precision_override_suffixes` to name three it had already
-    excluded -- and the second only ever did anything because the FP4 walk
-    ignored the first. One `only` now narrows every format alike; see
-    tests/quant/test_migrated_models.py::test_only_narrows_every_format_the_same_way.
-    """
-    from xfuser.model_executor.models.runner_models.minimax_h3 import (
-        xFuserMiniMaxH3Model,
-        xFuserMiniMaxH3Ref2VAModel,
-    )
+    targets = getattr(minimax_h3, runner).settings.gemm_targets
+    pure = resolve(targets, GemmQuantizationSpec("fp8"))
+    tiered = resolve(targets, GemmQuantizationSpec("fp4", "fp8"))
 
-    expected = ("attn.to_qkv", "ff.net.0.proj")
-    for cls, root in (
-        (xFuserMiniMaxH3Model, "transformer.transformer_blocks"),
-        (xFuserMiniMaxH3Ref2VAModel, "transformer_ref.transformer_blocks"),
-    ):
-        select = cls.settings.gemm_targets.transformer
-        assert select.only == expected
-        assert select.roots == (root,)
+    assert pure.format_for(f"{root}.10.attn.to_qkv") == "fp8"
+    assert pure.format_for(f"{root}.10.ff.net.0.proj") == "fp8"
+    assert pure.format_for(f"{root}.10.attn.to_out.0") is None
+    assert pure.format_for(f"{root}.0.attn.to_out.0") is None
+
+    assert tiered.format_for(f"{root}.10.attn.to_qkv") == "fp4"
+    assert tiered.format_for(f"{root}.10.attn.to_out.0") == "fp8"
+    assert tiered.format_for(f"{root}.10.ff.net.2") == "fp8"
+    assert tiered.format_for(f"{root}.10.adaln_proj.linear") == "fp8"
+    # The first two blocks and the back half of the stack stay whole at the high format.
+    assert tiered.format_for(f"{root}.1.attn.to_qkv") == "fp8"
+    assert tiered.format_for(f"{root}.30.ff.net.0.proj") == "fp8"
 
 
 def _tiny_lora_target():
@@ -1709,9 +1716,10 @@ def _attach_online_loader(model, monkeypatch):
     model.loader = object.__new__(ModelLoader)
     model.loader.model = model
     model.loader._replicated_decision = False
-    for field in ("use_fp8_gemms", "use_fp4_gemms"):
-        if not hasattr(model.config, field):
-            setattr(model.config, field, False)
+    if not hasattr(model.config, "gemm_quantization_spec"):
+        from xfuser.config.gemm import GemmQuantizationSpec
+
+        model.config.gemm_quantization_spec = GemmQuantizationSpec()
 
 
 class _FakeMiniMaxPipe:
@@ -2676,19 +2684,21 @@ def test_minimax_h3_replicated_load_fuses_materialized_weights(monkeypatch, repl
     assert transformer.qkv_fused is replicated
 
 
-@pytest.mark.parametrize("quantization", ["use_fp8_gemms", "use_fp4_gemms"])
+@pytest.mark.parametrize("quantization", ["fp8", "fp4"])
 def test_minimax_h3_replicated_load_refuses_quantization_before_fusion(quantization, monkeypatch):
     from xfuser.config import xFuserArgs
     from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserMiniMaxH3Model
 
-    config = xFuserArgs(model="MiniMax-H3", task="t2va", memory_efficient_replicated_load=True, **{quantization: True})
+    config = xFuserArgs(
+        model="MiniMax-H3", task="t2va", memory_efficient_replicated_load=True, gemm_quantization=quantization
+    )
     from xfuser.model_executor.models.runner_models.loading import meta_load
 
     monkeypatch.setenv("RANK", "0")
     monkeypatch.setenv("WORLD_SIZE", "1")
     model = xFuserMiniMaxH3Model(config)
     monkeypatch.setattr(meta_load, "get_world_group", lambda: SimpleNamespace(world_size=8))
-    with pytest.raises(ValueError, match="does not support FP8/FP4 GEMMs"):
+    with pytest.raises(ValueError, match="does not support quantized GEMMs"):
         model._load_model()
 
 

@@ -306,8 +306,8 @@ class ModelSettings:
     model_output_type: Optional[str] = None
     mod_value: Optional[int] = None
     fps: Optional[int] = None
-    #: Which modules this model quantizes, and which of them stay at the better
-    #: precision. Never a format: the run supplies those.
+    # The modules that a run can quantize, and the subset that takes the high format of a tiered run.
+    # The run names the formats with --gemm_quantization.
     gemm_targets: Optional[GemmTargets] = None
     fbcache_thresh: float = 0.12
     step_cache_config: Optional[ModelCacheConfig] = None
@@ -506,13 +506,10 @@ class xFuserModel(abc.ABC):
 
     def _update_model_settings(self, config: xFuserArgs) -> None:
         targets = self.settings.gemm_targets
-
         te_targets = targets.text_encoder.roots if targets is not None else ()
-        spec = getattr(config, "gemm_quantization_spec", None)
-        quantizing = spec is not None and not spec.is_pure("none")
-        if te_targets and quantizing and not config.quantize_text_encoder:
-            # Said out loud because quantizing the encoder is opt-in: one left bf16 is otherwise
-            # indistinguishable from --gemm_quantization failing to take effect.
+        if te_targets and config.gemm_quantization_spec.enabled and not config.quantize_text_encoder:
+            # The text encoder is quantized only on request. Without this message, an encoder that
+            # stays bf16 looks like a --gemm_quantization that has no effect.
             log(
                 f"--gemm_quantization covers the transformer; {type(self).__name__}'s "
                 f"{len(te_targets)} text-encoder target(s) stay bf16. Add --quantize_text_encoder "
@@ -937,10 +934,7 @@ class xFuserModel(abc.ABC):
                 or config.memory_efficient_replicated_load
             ):
                 raise ValueError("Startup LoRA fusion requires eager, unquantized loading without FSDP or PipeFusion.")
-            if (
-                not config.gemm_quantization_spec.is_pure("none")
-                and not self.capabilities.supports_lora_with_quantized_gemms
-            ):
+            if config.gemm_quantization_spec.enabled and not self.capabilities.supports_lora_with_quantized_gemms:
                 raise ValueError(
                     f"Model {self.settings.model_name} requires eager, unquantized loading for startup LoRA fusion."
                 )

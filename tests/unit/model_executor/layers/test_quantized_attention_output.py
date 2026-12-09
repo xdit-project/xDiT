@@ -7,7 +7,13 @@ import pytest
 import torch
 from torch import nn
 
-from xfuser.model_executor.layers import mixed_mxfp_linear, mxfp4_linear, mxfp6_linear, quantized_attention_output
+from xfuser.model_executor.layers import (
+    hybrid_linear,
+    mixed_mxfp_linear,
+    mxfp4_linear,
+    mxfp6_linear,
+    quantized_attention_output,
+)
 from xfuser.config.attention_a2a_codecs import E4M3_EXTERNAL_SCALE, e4m3_external_scale_from_amax
 from xfuser.model_executor.layers.quantized_attention_output import (
     QuantizedAttentionOutput,
@@ -113,12 +119,12 @@ def test_codec_is_the_activation_format_of_the_projection_gemm(layer, codec):
 @pytest.mark.parametrize(("use_high_precision", "codec"), [(True, "mxfp6"), (False, "mxfp4")])
 def test_hybrid_projection_follows_the_active_linear(monkeypatch, use_high_precision, codec):
     monkeypatch.setattr(
-        mxfp4_linear,
+        hybrid_linear,
         "get_runtime_state",
         lambda: SimpleNamespace(use_high_precision_gemm=use_high_precision),
     )
     high, low = _Consumer("mxfp6"), _Consumer("mxfp4")
-    hybrid = mxfp4_linear.xFuserHybridMXFP4Linear(high, low)
+    hybrid = hybrid_linear.xFuserHybridLinear(high, low)
     payload, scale = torch.zeros(2, dtype=torch.uint8), torch.ones(1, dtype=torch.uint8)
 
     assert attention_output_codec(hybrid) == codec

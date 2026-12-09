@@ -1,388 +1,462 @@
-"""One registered adapter class per ``(format, implementation)`` pair.
+"""The GEMM quantization backends: one registered adapter class for each (format, implementation).
 
-An adapter names the concrete thing a format is stored as here, and installs
-it: the layer each format finally swaps in, the config a streamed load carries,
-which side of the device move it converts on. ``QuantAdapter`` in
-``quant_adapter`` declares what every adapter has to answer; this module
-answers it, once per pair, and registers the class under that pair.
+An adapter states what its backend stores, probes what this machine can run, and converts one
+linear layer. ``QuantAdapter`` in ``quant_adapter`` defines the interface, and the rest of the
+loader uses only that interface.
 
-Whether this machine can store a pair at all is ``backend_capabilities``'
-question. Nothing here imports torch, AITER or torchao at module scope: each
-adapter reaches for its kernels when it converts.
+The order of the classes of one format is the order of preference between its implementations.
+Nothing here imports torch, AITER or TorchAO at module level. An adapter imports its kernels when
+it probes or converts.
 """
 
-from .contracts import AITER_FP8, TORCHAO_FP8
-from .quant_adapter import LinearOwnership, QuantAdapter, stores
+import functools
+from typing import Optional
 
-MXFP4_STREAMING_FALLBACK = (
-    "AITER MXFP4 conversion requires each full-precision weight before creating "
-    "xFuserMXFP4Linear packed state; no safe Diffusers per-weight loader exists"
+from . import backend_capabilities as probes
+from .quant_adapter import Capability, QuantAdapter, TargetMappingUnavailable, register
+
+_OFFLOAD_FLAGS = (
+    "enable_model_cpu_offload",
+    "enable_sequential_cpu_offload",
+    "enable_group_cpu_offload",
 )
 
 
-@stores("fp8", AITER_FP8)
-class AiterFp8BackendAdapter(QuantAdapter):
-    # AiterFp8BlockScaleTEConfig to stream through, and the
-    # xFuserFP8BlockScaleLinear layout _swap_meta_te_to_fp8 fills.
-    places_text_encoder = True
-    storage_semantics = "block_128_scaled"
-    # A plain nn.Parameter, which is why this one needs no FSDP2 patches.
+def _offload_flags(config) -> str:
+    """The CPU offload options that the configuration sets, as command-line text."""
+    return ", ".join(f"--{flag}" for flag in _OFFLOAD_FLAGS if getattr(config, flag, False))
+
+
+# ---------------------------------------------------------------------------
+# AITER
+# ---------------------------------------------------------------------------
+
+
+class _AiterPackedAdapter(QuantAdapter):
+    """A backend that replaces a linear layer with an AITER layer that packs the weight."""
+
     parameter_semantics = "packed_weight_parameter"
-    auxiliary_state_semantics = "persistent_scale_buffer"
     serialization = "packed_state_supported_not_portable"
+
+    def layer_class(self):
+        raise NotImplementedError
+
+    def quantize_linear(self, linear, *, device):
+        weight = linear.weight.data
+        bias = linear.bias.data if linear.bias is not None else None
+        layer = self.layer_class()(
+            linear.in_features,
+            linear.out_features,
+            bias=bias is not None,
+            device=self._construction_device(weight),
+            dtype=weight.dtype,
+        )
+        layer.train(linear.training)
+        # Release the weight from the source layer before the quantization, so that the device
+        # holds one full-precision copy at most.
+        linear.weight = None
+        linear.bias = None
+        layer.load_and_quantize_weights(weight, bias, device=device)
+        return layer
+
+    def _construction_device(self, weight):
+        # The layer allocates its packed weight in load_and_quantize_weights.
+        return "meta"
+
+
+@register("fp8", "aiter")
+class AiterFp8Adapter(_AiterPackedAdapter):
+    """Block-128 FP8 through AITER's ``gemm_a8w8_blockscale``."""
+
+    storage_semantics = "block_128_scaled"
+    auxiliary_state_semantics = "persistent_scale_buffer"
     converts_before_device_move = True
+    evicts_under_offload = True
     loads_to_host_under_offload = True
     meta_layout_matches_storage = True
-    streams_by_exclusion = False
+    places_text_encoder = True
 
-    def _stream_config_factory(self, targets):
-        from xfuser.model_executor.quant.aiter_load import stream_config
-
-        return stream_config(list(targets))
-
-    def transformer_stream_plan(self, targets, *, model_factory=None, residual_match=None):
-        """Built from the targets themselves; this one needs no model structure."""
-        targets = tuple(targets)
-        return self._stream_config_factory(targets), LinearOwnership(exclusions=(), streamed=targets)
-
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import packed_layer_factory
-        from xfuser.model_executor.layers.fp8_linear import xFuserFP8BlockScaleLinear
-
-        return packed_layer_factory(xFuserFP8BlockScaleLinear, device)
-
-    def convert_module(
-        self,
-        module,
-        *,
-        device,
-        offload_to_cpu=False,
-        filter_fn=None,
-        companion=None,
-    ):
-        from xfuser.core.utils.runner_utils import replace_linears
-
-        return replace_linears(
-            module,
-            self.layer_factory(device=device, companion=companion),
-            filter_fn=filter_fn,
-            offload_to_cpu=offload_to_cpu,
+    @classmethod
+    def probe(cls) -> Capability:
+        return Capability.probed(
+            probes.probe_aiter_fp8(),
+            streams=lambda: (True, None),
+            te_streams=probes.probe_aiter_transformers_streaming,
+            fsdp=lambda: (True, None),
         )
 
+    def layer_class(self):
+        from xfuser.model_executor.layers.fp8_linear import xFuserFP8BlockScaleLinear
 
-@stores("fp8", TORCHAO_FP8)
-class TorchaoFp8BackendAdapter(QuantAdapter):
-    # a Transformers TorchAoConfig carrying the same
-    # Float8DynamicActivationFloat8WeightConfig this stores a transformer with.
-    places_text_encoder = True
-    default_unavailable_reason = "Diffusers TorchAoConfig API is unavailable"
-    storage_semantics = "tensorwise_dynamic"
-    parameter_semantics = "torchao_float8_tensor_subclass"
+        return xFuserFP8BlockScaleLinear
 
-    def _quant_config(self):
-        return _torchao_quant_config("fp8")
+    def _construction_device(self, weight):
+        return weight.device
 
-    def _stream_config_factory(self, exclusions):
-        return torchao_stream_config("fp8", exclusions)
-
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import torchao_layer_factory
-
-        return torchao_layer_factory(self._quant_config(), device)
-
-    def convert_module(
-        self,
-        module,
-        *,
-        device,
-        offload_to_cpu=False,
-        filter_fn=None,
-        companion=None,
-    ):
-        if offload_to_cpu:
-            raise ValueError("torchao FP8 conversion does not support immediate CPU offload")
-        if companion is not None:
-            from xfuser.core.utils.runner_utils import replace_linears
-
-            return replace_linears(
-                module,
-                self.layer_factory(device=device, companion=companion),
-                filter_fn=filter_fn,
+    def stream_names(self, roots, *, leaf_format, whole, model_factory):
+        if not whole:
+            raise TargetMappingUnavailable(
+                "AITER FP8 quantize-on-load converts each linear layer below a target, "
+                "and this run does not give all of them FP8"
             )
-        from xfuser.core.utils.runner_utils import quantize_linear_layers_to_fp8
+        return tuple(roots), tuple(roots)
 
-        return quantize_linear_layers_to_fp8(module, device=device, filter_fn=filter_fn)
+    def transformer_stream_config(self, names):
+        from xfuser.model_executor.quant.aiter_load import stream_config
 
+        return stream_config(list(names))
 
-@stores("fp4", "torchao")
-class TorchaoNvfp4BackendAdapter(QuantAdapter):
-    default_unavailable_reason = "Diffusers TorchAoConfig API is unavailable"
-    storage_semantics = "torchao_nvfp4_dynamic_per_tensor"
-    parameter_semantics = "torchao_nvfp4_tensor_subclass"
-    supports_precision_overrides = True
+    def text_encoder_stream_config(self, names):
+        from .text_encoder_adapter import TextEncoderFrameworkAdapter
 
-    def _stream_config_factory(self, exclusions):
-        return torchao_stream_config("nvfp4", exclusions)
-
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import torchao_layer_factory
-
-        return torchao_layer_factory(_torchao_quant_config("nvfp4"), device)
-
-    def convert_module(self, module, *, device, filter_fn=None, offload_to_cpu=False, companion=None):
-        if companion is not None:
-            from xfuser.core.utils.runner_utils import replace_linears
-
-            return replace_linears(
-                module,
-                self.layer_factory(device=device, companion=companion),
-                filter_fn=filter_fn,
-                offload_to_cpu=offload_to_cpu,
-            )
-        from xfuser.core.utils.runner_utils import quantize_linear_layers_to_nvfp4
-
-        return quantize_linear_layers_to_nvfp4(module, device=device, filter_fn=filter_fn)
+        return TextEncoderFrameworkAdapter().component_quantization_config(backend="aiter", targets=names)
 
 
-@stores("fp4", "aiter")
-class AiterMxfp4BackendAdapter(QuantAdapter):
-    meta_layout_matches_storage = True
-    streams_by_exclusion = False
-    # Group offloading moves a module's parameters between host and device
-    # around each call, and these weights survive neither leg. Both failures
-    # land below Python -- one inside the hook, one as AITER's own abort with
-    # no traceback -- so neither can be caught where it happens.
-    group_offload_refusal = {
-        "pinned": "torch cannot pin a Float4_e2m1fn_x2 tensor",
-        "unpinned": (
-            "AITER binds a device from the parameter it is given, and a host parameter resolves to an invalid ordinal"
-        ),
-    }
+@register("fp4", "aiter")
+class AiterMxfp4Adapter(QuantAdapter):
+    """MXFP4 through AITER's ``gemm_a4w4``."""
+
     storage_semantics = "aiter_mxfp4_per_1x32"
     parameter_semantics = "packed_weight_parameter"
     auxiliary_state_semantics = "replicated_scale_buffer"
     serialization = "packed_state_supported_not_portable"
-    supports_precision_overrides = True
 
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import mxfp4_layer_factory
-
-        return mxfp4_layer_factory(device)
-
-    def convert_module(self, module, *, device, filter_fn=None, offload_to_cpu=False, companion=None):
-        from xfuser.core.utils.runner_utils import replace_linears
-
-        return replace_linears(
-            module,
-            self.layer_factory(device=device, companion=companion),
-            filter_fn=filter_fn,
-            offload_to_cpu=offload_to_cpu,
+    @classmethod
+    def probe(cls) -> Capability:
+        available = probes.probe_aiter_mxfp4_apis() if probes.on_hip() else (False, "AITER MXFP4 requires ROCm")
+        return Capability.probed(
+            available,
+            streams=lambda: (
+                False,
+                "AITER MXFP4 conversion requires each full-precision weight before creating "
+                "xFuserMXFP4Linear packed state; no safe Diffusers per-weight loader exists",
+            ),
+            fsdp=probes.probe_fsdp_non_float_parameters,
         )
 
+    def unsupported_reason(self, config, plan) -> Optional[str]:
+        # Group offload moves the parameters of a module between the host and the device around
+        # each call, and the packed FP4 weights cannot make either move.
+        if not getattr(config, "enable_group_cpu_offload", False):
+            return None
+        detail = (
+            "torch cannot pin a Float4_e2m1fn_x2 tensor"
+            if getattr(config, "group_offload_low_cpu_mem", False)
+            else "AITER binds a device from the parameter it is given, and a host parameter resolves to an invalid ordinal"
+        )
+        return (
+            f"--enable_group_cpu_offload cannot be combined with FP4 on the AITER backend: {detail}. "
+            "Offload the model at FP8 or bf16, or run FP4 without offload."
+        )
 
-@stores("fp6", "aiter")
-class AiterMxfp6BackendAdapter(QuantAdapter):
-    meta_layout_matches_storage = True
-    streams_by_exclusion = False
+    def quantize_linear(self, linear, *, device):
+        import torch
+
+        from xfuser.model_executor.layers.mxfp4_linear import xFuserMXFP4Linear
+
+        # The layer packs the weight on the device of the source weight.
+        layer = xFuserMXFP4Linear(
+            linear.in_features,
+            linear.out_features,
+            bias=linear.bias is not None,
+            device=linear.weight.device,
+            dtype=linear.weight.dtype,
+        )
+        with torch.no_grad():
+            layer.load_and_quantize_weights(linear.weight, linear.bias)
+        return layer
+
+
+@register("fp6", "aiter")
+class AiterMxfp6Adapter(_AiterPackedAdapter):
+    """MXFP6 through AITER's ``gemm_a6w6``."""
+
     storage_semantics = "aiter_mxfp6_e2m3_per_1x32"
-    parameter_semantics = "packed_weight_parameter"
     auxiliary_state_semantics = "persistent_scale_buffer"
-    serialization = "packed_state_supported_not_portable"
+    evicts_under_offload = True
 
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import packed_layer_factory
+    @classmethod
+    def probe(cls) -> Capability:
+        available = probes.probe_aiter_mxfp6_apis() if probes.on_hip() else (False, "AITER MXFP6 requires ROCm")
+        return Capability.probed(
+            available,
+            streams=lambda: (
+                False,
+                "AITER MXFP6 conversion requires each full-precision weight before creating "
+                "xFuserMXFP6Linear packed state; no native Diffusers per-weight loader exists",
+            ),
+            fsdp=probes.probe_fsdp_non_float_parameters,
+        )
+
+    def unsupported_reason(self, config, plan) -> Optional[str]:
+        flags = _offload_flags(config)
+        if flags and plan.high is not None:
+            return (
+                f"{flags} cannot be combined with low={plan.low},high={plan.high} on the AITER backend: "
+                "mixed-MXFP packing requires GPU-resident source weights."
+            )
+        return None
+
+    def layer_class(self):
         from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
-        return packed_layer_factory(xFuserMXFP6Linear, device)
-
-    def convert_module(
-        self,
-        module,
-        *,
-        device,
-        filter_fn=None,
-        offload_to_cpu=False,
-        companion=None,
-        **kwargs,
-    ):
-        from xfuser.core.utils.runner_utils import replace_linears
-
-        return replace_linears(
-            module,
-            self.layer_factory(device=device, companion=companion),
-            filter_fn=filter_fn,
-            offload_to_cpu=offload_to_cpu,
-        )
+        return xFuserMXFP6Linear
 
 
-@stores("a6w4", "aiter")
-class AiterA6W4BackendAdapter(QuantAdapter):
-    meta_layout_matches_storage = True
-    streams_by_exclusion = False
-    # Deliberately takes no ``companion``: the kernel computes one leaf's FP4
-    # weight against its own FP6 activation and has no seam for a second
-    # layer, so ``leads_a_pair`` reads False off this signature and a per-step
-    # schedule asking A6W4 to lead is refused where every other pair is.
-    fills_blocks_locally = False
-    # Neither leg survives the hook: packing reads the source weight on the
-    # device it will compute on, and a host-resident parameter has nothing to
-    # pack from. Pinning is not what fails, so both legs carry one reason.
-    group_offload_refusal = {
-        "pinned": "mixed-MXFP packing requires GPU-resident source weights",
-        "unpinned": "mixed-MXFP packing requires GPU-resident source weights",
-    }
-    packs_from_device_resident_source = True
+@register("a6w4", "aiter")
+class AiterA6w4Adapter(_AiterPackedAdapter):
+    """MXFP4 weights with MXFP6 activations through AITER's ``gemm_a6w4``."""
+
     storage_semantics = "aiter_a6w4_per_1x32"
-    parameter_semantics = "packed_weight_parameter"
     auxiliary_state_semantics = "persistent_scale_buffer"
-    serialization = "packed_state_supported_not_portable"
+    eager_only_reason = "A6W4 currently requires eager materialization"
 
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import packed_layer_factory
+    @classmethod
+    def probe(cls) -> Capability:
+        available = probes.probe_aiter_a6w4_apis() if probes.on_hip() else (False, "AITER A6W4 requires ROCm")
+        return Capability.probed(available, fsdp=lambda: (False, cls.eager_only_reason))
+
+    def unsupported_reason(self, config, plan) -> Optional[str]:
+        flags = _offload_flags(config)
+        if flags:
+            return (
+                f"{flags} cannot be combined with a6w4 on the AITER backend: "
+                "mixed-MXFP packing requires GPU-resident source weights."
+            )
+        return None
+
+    def layer_class(self):
         from xfuser.model_executor.layers.mixed_mxfp_linear import xFuserA6W4Linear
 
-        return packed_layer_factory(xFuserA6W4Linear, device)
-
-    def convert_module(self, module, *, device, filter_fn=None, offload_to_cpu=False, **kwargs):
-        from xfuser.core.utils.runner_utils import replace_linears
-
-        return replace_linears(
-            module,
-            self.layer_factory(device=device),
-            filter_fn=filter_fn,
-            offload_to_cpu=offload_to_cpu,
-        )
+        return xFuserA6W4Linear
 
 
-@stores("int8", "torchao")
-class TorchaoInt8BackendAdapter(QuantAdapter):
-    default_unavailable_reason = "Diffusers TorchAoConfig API is unavailable"
-    storage_semantics = "torchao_w8a8_dynamic_per_row_symmetric"
-    parameter_semantics = "torchao_int8_tensor_subclass"
-    min_layer_size = 512
+@register("int8", "aiter")
+class AiterInt8Adapter(_AiterPackedAdapter):
+    """Signed INT8 through AITER's 4-wave ``gemm_a8w8_bpreshuffle``."""
 
-    def _stream_config_factory(self, exclusions):
-        return torchao_stream_config("int8", exclusions)
-
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import torchao_layer_factory
-
-        return torchao_layer_factory(_torchao_quant_config("int8"), device)
-
-    def convert_module(self, module, *, device, filter_fn=None, companion=None, **kwargs):
-        if companion is not None:
-            from xfuser.core.utils.runner_utils import replace_linears
-
-            return replace_linears(
-                module,
-                self.layer_factory(device=device, companion=companion),
-                filter_fn=filter_fn,
-            )
-        from xfuser.core.utils.runner_utils import quantize_linear_layers_to_int8
-
-        return quantize_linear_layers_to_int8(
-            module,
-            device=device,
-            min_layer_size=self.min_layer_size,
-            filter_fn=filter_fn,
-        )
-
-
-@stores("int8", "aiter")
-class AiterInt8BackendAdapter(QuantAdapter):
-    meta_layout_matches_storage = True
-    streams_by_exclusion = False
     storage_semantics = "aiter_int8_per_row_preshuffled"
-    parameter_semantics = "packed_weight_parameter"
     auxiliary_state_semantics = "replicated_scale_buffer"
     serialization = "runtime_conversion_only"
 
-    def _single_layer_factory(self, *, device):
-        from xfuser.core.utils.runner_utils import packed_layer_factory
-        from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
+    @classmethod
+    def probe(cls) -> Capability:
+        available = probes.probe_aiter_int8_apis() if probes.on_hip() else (False, "AITER INT8 requires ROCm gfx950")
+        return Capability.probed(
+            available,
+            streams=lambda: (
+                False,
+                "AITER INT8 conversion requires each full-precision weight before creating "
+                "preshuffled signed-INT8 state; no native Diffusers per-weight loader exists",
+            ),
+            fsdp=probes.probe_fsdp_non_float_parameters,
+        )
 
-        return packed_layer_factory(xFuserAiterInt8Linear, device)
-
-    def convert_module(self, module, *, device, filter_fn=None, offload_to_cpu=False, companion=None):
+    def accepts(self, linear) -> bool:
         from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
 
-        from xfuser.core.utils.runner_utils import replace_linears
+        # The number of rows is known only at each call, where the GEMM checks it.
+        return bool(supports_4wave_int8_shape(0, linear.out_features, linear.in_features))
 
-        def supported(linear, fqn):
-            # M is only known per call, where the GEMM checks it.
-            return (filter_fn is None or filter_fn(linear, fqn)) and supports_4wave_int8_shape(
-                0, linear.out_features, linear.in_features
-            )
+    def layer_class(self):
+        from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
 
-        return replace_linears(
-            module,
-            self.layer_factory(device=device, companion=companion),
-            filter_fn=supported,
-            offload_to_cpu=offload_to_cpu,
-        )
+        return xFuserAiterInt8Linear
 
 
-def torchao_stream_config(kind: str, exclusions):
-    """The Diffusers wrapper around the quant config, for a module-wide load.
-
-    Public because the Diffusers API probe builds one too: what it measures is
-    whether Diffusers accepts the config a streamed load would carry, so it
-    has to ask for that config rather than for a stand-in.
-    """
-
-    from diffusers import TorchAoConfig
-
-    return TorchAoConfig(_torchao_quant_config(kind), modules_to_not_convert=list(exclusions))
+# ---------------------------------------------------------------------------
+# TorchAO
+# ---------------------------------------------------------------------------
 
 
-def _torchao_quant_config(kind: str):
-    """The torchao config itself, which `quantize_` takes for one leaf or a tree.
+class _TorchaoAdapter(QuantAdapter):
+    """A backend that quantizes a linear layer in place with a TorchAO config."""
 
-    Split out so a single leaf can be built with exactly the settings a
-    module-wide load would have used -- that is what gives each torchao format
-    a per-leaf seam, and with it a place in a per-step pair.
-    """
+    moves_module_to_device = True
+    # The name of the format in the probe messages.
+    label = ""
 
-    from xfuser.model_executor.quant.torchao_quantizer import (
-        register_torchao_fp32_policy,
-    )
+    @staticmethod
+    def build_quant_config():
+        raise NotImplementedError
 
-    register_torchao_fp32_policy()
-    if kind == "fp8":
+    @functools.cached_property
+    def quant_config(self):
+        return self.build_quant_config()
+
+    @classmethod
+    def build_stream_config(cls, exclusions):
+        from diffusers import TorchAoConfig
+
+        from xfuser.model_executor.quant.torchao_quantizer import register_torchao_fp32_policy
+
+        register_torchao_fp32_policy()
+        return TorchAoConfig(cls.build_quant_config(), modules_to_not_convert=list(exclusions))
+
+    def quantize_linear(self, linear, *, device):
+        from torchao.quantization.quant_api import quantize_
+
+        # Move one full-precision layer at a time. TorchAO then makes the quantized weight on the device.
+        if device is not None:
+            linear.to(device)
+        quantize_(linear, config=self.quant_config)
+        return linear
+
+    def stream_names(self, roots, *, leaf_format, whole, model_factory):
+        """Name the linear layers that the load must not quantize. A TorchAO config excludes modules."""
+        from torch import nn
+
+        if model_factory is None:
+            raise TargetMappingUnavailable("target mapping unavailable: no model structure factory")
+        try:
+            model = model_factory()
+        except Exception as exc:
+            raise TargetMappingUnavailable(f"target mapping unavailable: {type(exc).__name__}: {exc}") from exc
+        for root in roots:
+            try:
+                model.get_submodule(root)
+            except (AttributeError, KeyError) as exc:
+                raise TargetMappingUnavailable(
+                    f"target mapping unavailable: model structure is missing '{root}'"
+                ) from exc
+
+        exclusions, streamed = [], []
+        other_format = False
+        for name, module in model.named_modules():
+            if not name or not isinstance(module, nn.Linear):
+                continue
+            format_name = leaf_format(name)
+            if format_name == self.format_name and self.accepts(module):
+                streamed.append(name)
+            else:
+                exclusions.append(name)
+                other_format = other_format or format_name not in (None, self.format_name)
+        # The post-load conversion must still reach the layers that take another format.
+        return tuple(exclusions), (tuple(streamed) if other_format else tuple(roots))
+
+    def transformer_stream_config(self, names):
+        return self.build_stream_config(names)
+
+
+@register("fp8", "torchao")
+class TorchaoFp8Adapter(_TorchaoAdapter):
+    """Per-tensor dynamic FP8 through TorchAO."""
+
+    label = "FP8 conversion"
+    storage_semantics = "tensorwise_dynamic"
+    parameter_semantics = "torchao_float8_tensor_subclass"
+    places_text_encoder = True
+
+    @staticmethod
+    def build_quant_config():
         from torchao.quantization.granularity import PerTensor
-        from torchao.quantization.quant_api import (
-            Float8DynamicActivationFloat8WeightConfig,
-        )
-        from xfuser.core.utils.runner_utils import (
-            FP8_ACTIVATION_SCALE_FLOOR,
-            _get_fp8_kernel_preference,
-        )
+        from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig
 
-        config = Float8DynamicActivationFloat8WeightConfig(
+        from xfuser.core.utils.runner_utils import FP8_ACTIVATION_SCALE_FLOOR, _get_fp8_kernel_preference
+
+        return Float8DynamicActivationFloat8WeightConfig(
             granularity=PerTensor(),
             set_inductor_config=False,
             kernel_preference=_get_fp8_kernel_preference(),
             activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
         )
-    elif kind == "nvfp4":
-        from torchao.prototype.mx_formats.inference_workflow import (
-            NVFP4DynamicActivationNVFP4WeightConfig,
+
+    @classmethod
+    def probe(cls) -> Capability:
+        available, reason = probes.probe_torchao_fp8_accelerator()
+        if available:
+            available, reason = probes.probe_torchao_config(cls.label, cls.build_quant_config)
+        return Capability.probed(
+            (available, reason),
+            streams=lambda: probes.probe_diffusers_config(cls.build_stream_config),
+            te_streams=probes.probe_torchao_text_encoder_streaming,
+            fsdp=probes.probe_torchao_float8_fsdp,
         )
 
-        config = NVFP4DynamicActivationNVFP4WeightConfig(
+    def text_encoder_stream_config(self, names):
+        from .text_encoder_adapter import TextEncoderFrameworkAdapter
+
+        return TextEncoderFrameworkAdapter().component_quantization_config(
+            backend="torchao",
+            targets=(),
+            exclusions=names,
+        )
+
+
+@register("fp4", "torchao")
+class TorchaoNvfp4Adapter(_TorchaoAdapter):
+    """NVFP4 through TorchAO, on CUDA."""
+
+    label = "NVFP4"
+    storage_semantics = "torchao_nvfp4_dynamic_per_tensor"
+    parameter_semantics = "torchao_nvfp4_tensor_subclass"
+
+    @staticmethod
+    def build_quant_config():
+        from torchao.prototype.mx_formats.inference_workflow import NVFP4DynamicActivationNVFP4WeightConfig
+
+        return NVFP4DynamicActivationNVFP4WeightConfig(
             use_dynamic_per_tensor_scale=True,
             use_triton_kernel=True,
         )
-    else:
-        from torchao.quantization.granularity import PerRow
-        from torchao.quantization.quant_primitives import MappingType
-        from torchao.quantization.quant_api import (
-            Int8DynamicActivationInt8WeightConfig,
+
+    @classmethod
+    def probe(cls) -> Capability:
+        capability = probes.cuda_capability()
+        if capability is not None and capability >= (10, 0):
+            available = probes.probe_torchao_config(cls.label, cls.build_quant_config)
+        else:
+            available = (False, "NVFP4 requires CUDA capability >= 10.0")
+        return Capability.probed(
+            available,
+            streams=lambda: probes.probe_diffusers_config(cls.build_stream_config),
+            fsdp=lambda: (False, "NVFP4 tensor-subclass FSDP gather/scatter support is not validated"),
         )
 
-        config = Int8DynamicActivationInt8WeightConfig(
+    def unsupported_reason(self, config, plan) -> Optional[str]:
+        if plan.hybrid_high is not None and plan.low == self.format_name:
+            return (
+                "CUDA NVFP4 does not implement the per-step GEMM schedule; "
+                "disable --use_hybrid_gemm_schedule or use ROCm with AITER MXFP4"
+            )
+        return None
+
+
+@register("int8", "torchao")
+class TorchaoInt8Adapter(_TorchaoAdapter):
+    """Per-row dynamic INT8 through TorchAO, on CUDA."""
+
+    label = "INT8"
+    storage_semantics = "torchao_w8a8_dynamic_per_row_symmetric"
+    parameter_semantics = "torchao_int8_tensor_subclass"
+    # Under torch.compile the GEMM lowers to torch._int_mm, which needs at least 16 rows.
+    needs_long_sequences = True
+    # The quantization overhead of a smaller layer is more than the GEMM saves.
+    min_layer_size = 512
+
+    @staticmethod
+    def build_quant_config():
+        from torchao.quantization.granularity import PerRow
+        from torchao.quantization.quant_api import Int8DynamicActivationInt8WeightConfig
+        from torchao.quantization.quant_primitives import MappingType
+
+        return Int8DynamicActivationInt8WeightConfig(
             granularity=PerRow(),
             act_mapping_type=MappingType.SYMMETRIC,
             set_inductor_config=False,
         )
-    return config
+
+    @classmethod
+    def probe(cls) -> Capability:
+        if probes.on_cuda():
+            available = probes.probe_torchao_config(cls.label, cls.build_quant_config)
+        else:
+            available = (False, "TorchAO INT8 is supported only on CUDA")
+        return Capability.probed(
+            available,
+            streams=lambda: probes.probe_diffusers_config(cls.build_stream_config),
+            fsdp=lambda: probes.probe_torchao_int8_fsdp(cls.build_quant_config),
+        )
+
+    def accepts(self, linear) -> bool:
+        return min(linear.out_features, linear.in_features) >= self.min_layer_size

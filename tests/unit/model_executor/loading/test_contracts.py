@@ -1,4 +1,4 @@
-"""Dependency-light tests for load/quantization contract selection."""
+"""Dependency-light tests for load contract selection."""
 
 import importlib.util
 from pathlib import Path
@@ -27,7 +27,6 @@ def test_declaration_defaults_are_explicitly_unsupported(contracts):
     assert declaration.meta_transformers == ()
     assert declaration.meta_text_encoders == ()
     assert declaration.materialization_modes == frozenset({contracts.MaterializationMode.EAGER})
-    assert declaration.quantization_backends == frozenset({contracts.QuantizationBackend.NONE})
 
 
 def test_load_support_is_frozen_static_intent(contracts):
@@ -75,160 +74,32 @@ def test_declared_meta_mode_requires_a_construction_seam(contracts):
         )
 
 
-def test_contract_selection_accepts_only_declared_backend_and_mode(contracts):
-    declaration = contracts.LoadDeclaration.meta(
-        "transformer",
-        replicated=True,
-        quantization_backends={
-            contracts.QuantizationBackend.NONE,
-            contracts.QuantizationBackend.AITER,
-        },
-        quantization_formats={
-            contracts.QuantizationFormat.NONE,
-            contracts.QuantizationFormat.FP8,
-        },
-    )
+def test_contract_selection_accepts_a_declared_mode(contracts):
+    declaration = contracts.LoadDeclaration.meta("transformer", replicated=True)
 
     selected = contracts.select_load_contract(
-        requested_format=contracts.QuantizationFormat.FP8,
-        selected_backend=contracts.QuantizationBackend.AITER,
         materialization_mode=contracts.MaterializationMode.REPLICATED_META,
         declaration=declaration,
         fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
         runner_name="ExampleRunner",
     )
 
-    assert selected.requested_format is contracts.QuantizationFormat.FP8
-    assert selected.selected_backend is contracts.QuantizationBackend.AITER
     assert selected.materialization_mode is contracts.MaterializationMode.REPLICATED_META
 
 
-def test_contract_selection_rejects_unsupported_pair_before_runtime(contracts):
+def test_contract_selection_rejects_an_undeclared_mode_before_runtime(contracts):
     declaration = contracts.LoadDeclaration.meta("transformer")
 
     with pytest.raises(
         contracts.UnsupportedLoadContract,
-        match=r"TORCHAO.*FP8.*ExampleRunner",
+        match=r"ExampleRunner does not support replicated_meta",
     ):
         contracts.select_load_contract(
-            requested_format=contracts.QuantizationFormat.FP8,
-            selected_backend=contracts.QuantizationBackend.TORCHAO,
-            materialization_mode=contracts.MaterializationMode.FSDP_META,
+            materialization_mode=contracts.MaterializationMode.REPLICATED_META,
             declaration=declaration,
             fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
             runner_name="ExampleRunner",
         )
-
-
-def test_runner_declaration_derives_quantization_contracts(contracts):
-    model_capabilities = type(
-        "ModelCapabilities",
-        (),
-        {
-            "gemm_formats": frozenset({"fp8", "int8"}),
-        },
-    )()
-
-    declaration = contracts.LoadDeclaration.for_runner(
-        model_capabilities,
-        load_support=contracts.LoadSupport(
-            meta_transformers=("transformer",),
-            meta_text_encoders=("text_encoder",),
-            replicated_meta=True,
-            routes=contracts.STANDARD_LOAD_ROUTES,
-        ),
-        fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
-    )
-
-    assert declaration.quantization_contracts == frozenset(
-        {
-            (
-                contracts.QuantizationFormat.NONE,
-                contracts.QuantizationBackend.NONE,
-            ),
-            (
-                contracts.QuantizationFormat.FP8,
-                contracts.QuantizationBackend.AITER,
-            ),
-            (
-                contracts.QuantizationFormat.FP8,
-                contracts.QuantizationBackend.TORCHAO,
-            ),
-            (
-                contracts.QuantizationFormat.INT8,
-                contracts.QuantizationBackend.TORCHAO,
-            ),
-            (
-                contracts.QuantizationFormat.INT8,
-                contracts.QuantizationBackend.AITER,
-            ),
-        }
-    )
-    assert declaration.meta_text_encoders == ("text_encoder",)
-
-
-@pytest.mark.parametrize(
-    ("declared", "requested"),
-    [("use_int8_gemms", "AITER"), ("use_aiter_int8_gemms", "TORCHAO")],
-)
-def test_runner_declaration_does_not_allow_cross_product_backend_pairs(contracts, declared, requested):
-    model_capabilities = type(
-        "ModelCapabilities",
-        (),
-        {
-            "gemm_formats": frozenset({"int8"}),
-        },
-    )()
-    declaration = contracts.LoadDeclaration.for_runner(model_capabilities)
-
-    with pytest.raises(
-        contracts.UnsupportedLoadContract,
-        match=rf"{requested}.*INT8.*ExampleRunner",
-    ):
-        contracts.select_load_contract(
-            requested_format=contracts.QuantizationFormat.INT8,
-            selected_backend=getattr(contracts.QuantizationBackend, requested),
-            materialization_mode=contracts.MaterializationMode.EAGER,
-            declaration=declaration,
-            fsdp_strategy={},
-            runner_name="ExampleRunner",
-        )
-
-
-def test_fp8_fp4_hybrid_is_an_explicit_valid_contract(contracts):
-    model_capabilities = type(
-        "ModelCapabilities",
-        (),
-        {
-            "gemm_formats": frozenset({"fp8", "fp4"}),
-            "fully_shard_degree": False,
-        },
-    )()
-    declaration = contracts.LoadDeclaration.for_runner(model_capabilities)
-
-    # FP8 and FP4 are separate contracts: a tiered run takes the FP4 one and
-    # places its FP8 tier through the blockwise converter.
-    assert (
-        contracts.QuantizationFormat.FP4,
-        contracts.QuantizationBackend.AITER,
-    ) in declaration.quantization_contracts
-    assert (
-        contracts.QuantizationFormat.FP8,
-        contracts.QuantizationBackend.TORCHAO,
-    ) in declaration.quantization_contracts
-
-
-def test_any_distinct_pair_is_accepted():
-    """No list of acceptable combinations anywhere.
-
-    Whether a format can be stored is a registry lookup against what was
-    probed, so a pair nobody has tried is allowed and unverified rather than
-    refused by a hardcoded list.
-    """
-    from xfuser.config.args import xFuserArgs
-
-    args = xFuserArgs(model="m", gemm_quantization="low=int8,high=fp8")
-    args._validate_gemm_quantization_flags()
 
 
 def test_fsdp_and_replicated_meta_support_are_derived_separately(contracts):
@@ -430,40 +301,3 @@ def test_offload_that_was_measured_working_is_allowed(contracts, flags, shard_de
     config = _offload_config(fully_shard_degree=shard_degree, **flags)
 
     contracts.assert_offload_is_compatible_with_sharding(config)
-
-
-@pytest.mark.parametrize(
-    ("raw", "impl", "expected"),
-    [
-        ("none", "torchao", ("NONE", "NONE")),
-        ("fp8", "aiter", ("FP8", "AITER")),
-        ("fp8", "torchao", ("FP8", "TORCHAO")),
-        ("fp4", "aiter", ("FP4", "AITER")),
-        ("fp4", "torchao", ("FP4", "TORCHAO")),
-        # Only the low format reaches the contract; the high tier is resolved
-        # by name wherever the plan puts it.
-        ("low=fp4,high=fp8", "aiter", ("FP4", "AITER")),
-        ("low=int8,high=fp8", "torchao", ("INT8", "TORCHAO")),
-        ("int8", "torchao", ("INT8", "TORCHAO")),
-        ("fp6", "aiter", ("FP6", "AITER")),
-    ],
-)
-def test_the_contract_names_the_low_format_and_what_stores_it(contracts, raw, impl, expected):
-    from xfuser.config.gemm import GemmQuantizationSpec
-
-    requested, backend = contracts.select_runtime_quantization(
-        GemmQuantizationSpec.parse(raw),
-        impl_for=lambda _format: impl,
-    )
-
-    assert (requested.name, backend.name) == expected
-
-
-def test_a_format_nothing_can_store_is_refused_before_the_contract(contracts):
-    from xfuser.config.gemm import GemmQuantizationSpec
-
-    with pytest.raises(contracts.UnsupportedLoadContract, match="nothing here"):
-        contracts.select_runtime_quantization(
-            GemmQuantizationSpec.parse("fp6"),
-            impl_for=lambda _format: None,
-        )

@@ -78,12 +78,12 @@ def test_hunyuanvideo15_distilled_keeps_its_own_checkpoint(build):
 
 
 @pytest.mark.parametrize(
-    "requested, world_size, use_fp8_gemms",
-    [(False, 1, False), (True, 1, False), (True, 8, False), (False, 1, True), (True, 1, True)],
+    "requested, world_size, gemm_quantization",
+    [(False, 1, None), (True, 1, None), (True, 8, None), (False, 1, "fp8"), (True, 1, "fp8")],
 )
 @pytest.mark.parametrize("task", ["t2v", "i2v"])
 def test_hunyuanvideo15_load_preserves_task_and_transformer_identity(
-    build, monkeypatch, requested, world_size, use_fp8_gemms, task
+    build, monkeypatch, requested, world_size, gemm_quantization, task
 ):
     import diffusers
     import torch
@@ -91,7 +91,9 @@ def test_hunyuanvideo15_load_preserves_task_and_transformer_identity(
     from types import SimpleNamespace
     from xfuser.model_executor.models.runner_models.loading import meta_load
 
-    model = build("Hunyuanvideo-1.5", task, memory_efficient_replicated_load=requested, use_fp8_gemms=use_fp8_gemms)
+    model = build(
+        "Hunyuanvideo-1.5", task, memory_efficient_replicated_load=requested, gemm_quantization=gemm_quantization
+    )
     monkeypatch.setattr(meta_load, "get_world_group", lambda: SimpleNamespace(world_size=world_size))
     transformer = object()
     wrapper = mock.Mock()
@@ -128,11 +130,9 @@ def test_hunyuanvideo15_load_preserves_task_and_transformer_identity(
         )
 
 
-def test_hunyuanvideo15_replicated_preflight_accepts_unquantized_sequence_parallel(build, monkeypatch):
-    from xfuser.model_executor.models.runner_models.loading import meta_load
+def test_hunyuanvideo15_replicated_preflight_accepts_unquantized_sequence_parallel(build):
     from xfuser.model_executor.models.runner_models.loading.contracts import MaterializationMode
 
-    monkeypatch.setattr(meta_load, "_is_cuda", lambda: False)
     model = build("Hunyuanvideo-1.5", "t2v", ulysses_degree=8, memory_efficient_replicated_load=True)
 
     model.loader.preflight(world_size=8)
@@ -144,11 +144,9 @@ def test_hunyuanvideo15_replicated_preflight_accepts_unquantized_sequence_parall
     "name, attention_backend",
     [("Hunyuanvideo-1.5-Distilled", "SDPA"), ("Hunyuanvideo-1.5-Sparse", "FLEX_BLOCK_ATTN")],
 )
-def test_hunyuanvideo15_specialized_weights_refuse_replicated_preflight(build, name, attention_backend, monkeypatch):
-    from xfuser.model_executor.models.runner_models.loading import meta_load
+def test_hunyuanvideo15_specialized_weights_refuse_replicated_preflight(build, name, attention_backend):
     from xfuser.model_executor.models.runner_models.loading.contracts import UnsupportedLoadContract
 
-    monkeypatch.setattr(meta_load, "_is_cuda", lambda: False)
     model = build(name, "i2v", memory_efficient_replicated_load=True, attention_backend=attention_backend)
 
     with pytest.raises(UnsupportedLoadContract, match="does not support replicated_meta"):
@@ -159,7 +157,7 @@ def test_hunyuanvideo15_replicated_load_refuses_fp8_before_allocation(build, mon
     from types import SimpleNamespace
     from xfuser.model_executor.models.runner_models.loading import meta_load
 
-    model = build("Hunyuanvideo-1.5", "t2v", memory_efficient_replicated_load=True, use_fp8_gemms=True)
+    model = build("Hunyuanvideo-1.5", "t2v", memory_efficient_replicated_load=True, gemm_quantization="fp8")
     monkeypatch.setattr(meta_load, "get_world_group", lambda: SimpleNamespace(world_size=8))
     with pytest.raises(ValueError, match="requires unquantized GEMMs"):
         model._load_model()

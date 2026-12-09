@@ -13,109 +13,73 @@ its own route.
 """
 
 from xfuser.core.utils.runner_utils import log
-from .blockwise_ownership import (
-    blockwise_transformer_descriptor,
-    record_blockwise_ownership,
-)
+from xfuser.model_executor.quant.targets import relative_to
+from .blockwise_ownership import record_blockwise_ownership
+from .quant_adapter import prepare_text_encoder_load
 
 
 def _declared_components(model):
-    """The encoders with declared targets, in declaration order, no repeats.
-
-    The declaration rather than the run's plan: this lists the encoders to
-    plan for, which is the same set whether or not the run quantizes them.
-    """
+    """The pipeline components that have declared text-encoder targets, in declaration order."""
 
     targets = model.settings.gemm_targets
     entries = targets.text_encoder.roots if targets is not None else ()
-    # No "only dotted paths" filter: a declaration naming a whole component is
-    # legal -- `relative_to` turns it into "", which every consumer reads as
-    # all of it -- and filtering those out dropped the encoder silently.
     return tuple(dict.fromkeys(entry.partition(".")[0] for entry in entries))
 
 
 def plan_text_encoders(loader, existing_quantization_config=None):
     """Plan every declared text encoder, returning pipeline kwargs and a quantization config.
 
-    Each encoder takes the format the plan gives its targets, which for a
-    run whose format the encoder's loaders cannot follow is a pinned one.
-    The framework-level config is assembled last and only if some
-    encoder needs one, because constructing it registers the Transformers
-    quantizer process-globally and the meta paths have no use for that.
+    Each encoder takes the format that the plan gives its targets. The framework-level config
+    is assembled last and only if some encoder needs one, because constructing it registers the
+    Transformers quantizer process-globally and the meta paths have no use for that.
     """
     model = loader.model
     ledger = loader.quantization_ledger
+    plan = loader.quantization_plan.gemm_plan
     replicated_meta = loader.replicated_broadcast_load()
     fsdp_meta = False if replicated_meta else loader.fsdp_meta_load()
 
     component_configs = {}
 
     for component_name in _declared_components(model):
-        # The declared encoder targets, not the targets of whatever format
-        # the run named: this route places one format and the plan's answer
-        # for these paths may be a different one.
-        plan = loader.quantization_plan.gemm_plan
-        targets = (
-            plan.relative_to(component_name, plan.declared_roots(component="text_encoder")) if plan is not None else ()
-        )
+        # Empty when the run does not quantize the text encoder.
+        targets = relative_to(component_name, plan.roots("text_encoder")) if plan is not None else ()
         if not targets:
             continue
-        from .quant_adapter import prepare_text_encoder_load
-
-        # The plan's answer, not this route's own. The plan already knows the
-        # encoder's loaders carry one format and has pinned it, so asking is
-        # enough -- and every other walk asks the same way, which is what stops
-        # them from disagreeing.
-        #
-        # Asked here rather than before the loop on two counts: up front it
-        # asks this machine to store a format a run that quantizes nothing
-        # never named, and once per encoder it cannot hand one encoder the
-        # answer that belonged to another. `adapter_for` caches, so the second
-        # costs nothing.
         encoder_format = loader.quantization_plan.component_format(component_name)
         adapter = loader.backends.adapter_for(encoder_format)
         if adapter is None:
             continue
         # A blockwise-filled encoder is quantized per block on the way in from disk, before
         # FSDP wraps that block, so it needs neither a streaming config nor a post-load walk.
-        # That is what lets TorchAO quantize a text encoder on the FSDP meta path at all: the
-        # objection below is to converting a layout after wrapping, which this never does.
+        # That is what lets a tensor-subclass backend quantize a text encoder on the FSDP meta
+        # path at all: the objection below is to converting a layout after wrapping, which this
+        # never does.
         if fsdp_meta and loader.will_fill_blockwise(component_name):
             wrap_attrs = tuple(model.settings.fsdp_strategy.get(component_name, {}).get("wrap_attrs", ()))
-            # Same bookkeeping the transformer's blockwise route records, so the post-load
-            # walk knows these targets were already quantized during the fill.
-            record_blockwise_ownership(
-                ledger,
-                adapter,
-                component_name,
-                targets,
-                wrap_attrs,
-                blockwise_transformer_descriptor(adapter, component_name, targets, wrap_attrs),
-            )
+            record_blockwise_ownership(ledger, adapter, component_name, targets, wrap_attrs)
             continue
-        # A meta component only carries the layout a converter that packs
-        # in place would produce. Anything that swaps in a tensor subclass
-        # has to convert after the broadcast, which the memory-efficient
-        # FSDP path refuses -- so it does not claim quantize-on-load.
-        stream_quant = not (replicated_meta or fsdp_meta) or adapter.meta_layout_matches_storage
+
+        def pipeline_path(name, component_name=component_name):
+            return f"{component_name}.{name}" if name else component_name
+
         prepared = prepare_text_encoder_load(
             adapter,
             component_name=component_name,
-            targets=targets,
-            stream_quant=stream_quant,
+            roots=targets,
+            leaf_format=lambda name: plan.format_for(pipeline_path(name)),
+            whole=all(plan.whole_format(pipeline_path(target)) == encoder_format for target in targets),
+            # A meta component has only the layout of a backend that packs in place. A backend
+            # that stores a tensor subclass converts after the broadcast, which the
+            # memory-efficient FSDP path refuses.
+            stream_quant=not (replicated_meta or fsdp_meta) or adapter.meta_layout_matches_storage,
             supports_post_load=not fsdp_meta,
-            model_factory=lambda name=component_name: (loader.build_meta_component(name, fp8=False)),
+            model_factory=lambda name=component_name: loader.build_meta_component(name, fp8=False),
         )
-        # No "but the run asked for something else" note any more: nothing
-        # is substituted here, because the plan decided it and said so on its
-        # own line.
         log(prepared.descriptor.log_message())
-        # A declared encoder is part of the plan the format-agnostic walks
-        # iterate, so it is recorded under the format the plan gave it and
-        # they leave it where this route put it.
         ledger.describe(component_name, format_name=encoder_format)
         if prepared.descriptor.materialization_mode == "streaming":
-            ledger.record_streamed(component_name, targets, format_name=encoder_format)
+            ledger.record_streamed(component_name, prepared.streamed_targets, format_name=encoder_format)
         if prepared.quantization_config is not None:
             component_configs[component_name] = prepared.quantization_config
 

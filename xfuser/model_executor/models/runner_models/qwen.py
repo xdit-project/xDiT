@@ -456,9 +456,6 @@ class xFuserQwenImage21Model(xFuserModel):
         output_name="qwen_image_21",
         model_output_type="image",
         gemm_targets=GemmTargets(
-            # No text-encoder target: this runner does not declare the
-            # quantize_text_encoder capability, so the flag is refused and a
-            # declared encoder target could never be reached.
             transformer=Select(roots=("transformer.transformer_blocks",)),
         ),
         fsdp_strategy={

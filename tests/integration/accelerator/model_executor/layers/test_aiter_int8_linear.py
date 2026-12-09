@@ -2,10 +2,10 @@ import pytest
 import torch
 
 from xfuser.model_executor.layers.aiter_int8_linear import _quantize_rows_int8, xFuserAiterInt8Linear
-from xfuser.model_executor.models.runner_models.loading.format_backends import _probe_aiter_int8_apis
+from xfuser.model_executor.models.runner_models.loading.backend_capabilities import probe_aiter_int8_apis
 
 _AVAILABLE, _REASON = (
-    _probe_aiter_int8_apis() if torch.cuda.is_available() and torch.version.hip else (False, "requires ROCm")
+    probe_aiter_int8_apis() if torch.cuda.is_available() and torch.version.hip else (False, "requires ROCm")
 )
 pytestmark = pytest.mark.skipif(not _AVAILABLE, reason=f"AITER INT8 GEMMs unavailable: {_REASON}")
 

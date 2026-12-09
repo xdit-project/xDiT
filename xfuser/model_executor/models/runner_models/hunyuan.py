@@ -252,7 +252,7 @@ class xFuserHunyuanvideo15Model(xFuserModel):
             self.default_input_values = dataclasses.replace(self.default_input_values, height=480, width=848)
 
     def _load_model(self) -> DiffusionPipeline:
-        if not self.config.gemm_quantization_spec.is_pure("none") and self.loader.replicated_broadcast_load():
+        if self.config.gemm_quantization_spec.enabled and self.loader.replicated_broadcast_load():
             raise UnsupportedLoadContract(
                 "HunyuanVideo-1.5 --memory_efficient_replicated_load requires unquantized GEMMs; "
                 "the quantized loading route is unverified."

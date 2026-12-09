@@ -1,45 +1,8 @@
-"""Dependency-light contracts for checkpoint materialization and quantization."""
+"""Dependency-light contracts for checkpoint materialization."""
 
 from dataclasses import dataclass
 from enum import Enum, Flag, auto
 from typing import FrozenSet, Mapping, Protocol, runtime_checkable
-
-
-class QuantizationFormat(str, Enum):
-    NONE = "none"
-    FP8 = "fp8"
-    FP4 = "fp4"
-    FP6 = "fp6"
-    A6W4 = "a6w4"
-    INT8 = "int8"
-
-
-#: Which implementations can store each format, best first. The one table that
-#: names a format: a new one is a row here plus a registered adapter class, and
-#: nothing between them changes. Kept in this dependency-light module so both
-#: the registry and the per-model contract list read the same rows rather than
-#: each keeping their own copy.
-IMPL_PREFERENCE = {
-    "fp8": ("aiter", "torchao"),
-    "fp4": ("torchao", "aiter"),
-    "fp6": ("aiter",),
-    "a6w4": ("aiter",),
-    "int8": ("torchao", "aiter"),
-}
-
-
-class QuantizationBackend(str, Enum):
-    NONE = "none"
-    AITER = "aiter"
-    TORCHAO = "torchao"
-
-
-#: The two FP8 implementations, spelled as QuantizationBackend values so a
-#: caller maps the answer onto its own enum without a second table. Here
-#: rather than beside either of them, so the probes and the adapters name the
-#: same implementation without one importing the other.
-AITER_FP8 = QuantizationBackend.AITER.value
-TORCHAO_FP8 = QuantizationBackend.TORCHAO.value
 
 
 class MaterializationMode(str, Enum):
@@ -88,9 +51,8 @@ class CheckpointTensorReader(Protocol):
 class LoadDeclaration:
     """What one runner has declared it can construct before weights are allocated.
 
-    This is a derived instance view over the three objects a runner carries:
-    ``quantization_contracts`` comes from ``ModelCapabilities`` (its fp8/fp4/int8 flags)
-    and ``materialization_modes`` from the final ``ModelSettings.fsdp_strategy``. Static
+    This is a derived instance view over the objects a runner carries:
+    ``materialization_modes`` comes from the final ``ModelSettings.fsdp_strategy``. Static
     component intent, replicated-meta support, and load routes come from the runner's
     frozen ``LoadSupport``.
 
@@ -107,11 +69,6 @@ class LoadDeclaration:
     materialization_modes: FrozenSet[MaterializationMode] = frozenset({MaterializationMode.EAGER})
     construction_seam: ConstructionSeam | None = None
     routes: LoadRoute = STANDARD_LOAD_ROUTES
-    quantization_formats: FrozenSet[QuantizationFormat] = frozenset({QuantizationFormat.NONE})
-    quantization_backends: FrozenSet[QuantizationBackend] = frozenset({QuantizationBackend.NONE})
-    quantization_contracts: FrozenSet[tuple[QuantizationFormat, QuantizationBackend]] = frozenset(
-        {(QuantizationFormat.NONE, QuantizationBackend.NONE)}
-    )
 
     @property
     def meta_transformers(self) -> tuple[str, ...]:
@@ -122,39 +79,16 @@ class LoadDeclaration:
         return tuple(dict.fromkeys(self.meta_transformers + self.local_meta_transformers))
 
     @classmethod
-    def meta(
-        cls,
-        *transformers: str,
-        replicated: bool = False,
-        quantization_formats=(),
-        quantization_backends=(),
-    ) -> "LoadDeclaration":
+    def meta(cls, *transformers: str, replicated: bool = False) -> "LoadDeclaration":
         modes = {MaterializationMode.EAGER, MaterializationMode.FSDP_META}
         if replicated:
             modes.add(MaterializationMode.REPLICATED_META)
-        formats = frozenset(quantization_formats or {QuantizationFormat.NONE})
-        backends = frozenset(quantization_backends or {QuantizationBackend.NONE})
-        # From the one table, like `for_runner`: this was the same rows written
-        # out again, with a hand-written carve-out saying FP6 is AITER-only --
-        # which IMPL_PREFERENCE already says, and says for every other format
-        # too, so the restated version was both a duplicate and incomplete.
-        contracts = {
-            (format_, backend)
-            for format_ in formats
-            for backend in backends
-            if backend.value in IMPL_PREFERENCE.get(format_.value, ())
-        }
-        if QuantizationFormat.NONE in formats and QuantizationBackend.NONE in backends:
-            contracts.add((QuantizationFormat.NONE, QuantizationBackend.NONE))
         return cls(
             fsdp_meta_transformers=tuple(transformers),
             replicated_meta_transformers=(tuple(transformers) if replicated else ()),
             local_meta_transformers=tuple(transformers),
             materialization_modes=frozenset(modes),
             construction_seam=ConstructionSeam.LOAD_TRANSFORMER,
-            quantization_formats=formats,
-            quantization_backends=backends,
-            quantization_contracts=frozenset(contracts),
         )
 
     @classmethod
@@ -166,22 +100,6 @@ class LoadDeclaration:
         fsdp_strategy: Mapping[str, Mapping] | None = None,
     ) -> "LoadDeclaration":
         """Resolve one model's static spec against final instance settings."""
-
-        # Read off the field rather than through ModelCapabilities' accessor:
-        # this takes any object that describes a model's capabilities, and a
-        # caller that declares no GEMM formats supports none.
-        supported = frozenset(getattr(model_capabilities, "gemm_formats", ()) or ())
-
-        # Generated from the one table rather than restated per format: the
-        # hand-written version was the same rows a second time, and a format
-        # added to one and not the other would have been accepted by the
-        # registry and then refused by the contract, or the reverse.
-        contracts = {(QuantizationFormat.NONE, QuantizationBackend.NONE)}
-        contracts.update(
-            (QuantizationFormat(format_name), QuantizationBackend(impl))
-            for format_name in supported
-            for impl in IMPL_PREFERENCE.get(format_name, ())
-        )
 
         modes = {MaterializationMode.EAGER}
         seam = None
@@ -206,8 +124,6 @@ class LoadDeclaration:
             seam = ConstructionSeam.LOAD_TRANSFORMER
         if replicated_transformers:
             modes.add(MaterializationMode.REPLICATED_META)
-        formats = frozenset(format_ for format_, _ in contracts)
-        backends = frozenset(backend for _, backend in contracts)
         return cls(
             fsdp_meta_transformers=fsdp_transformers,
             replicated_meta_transformers=replicated_transformers,
@@ -216,16 +132,11 @@ class LoadDeclaration:
             materialization_modes=frozenset(modes),
             construction_seam=seam,
             routes=load_support.routes,
-            quantization_formats=formats,
-            quantization_backends=backends,
-            quantization_contracts=frozenset(contracts),
         )
 
 
 @dataclass(frozen=True)
 class LoadContract:
-    requested_format: QuantizationFormat
-    selected_backend: QuantizationBackend
     materialization_mode: MaterializationMode
 
 
@@ -370,8 +281,6 @@ def validate_materialization_contract(
 
 def select_load_contract(
     *,
-    requested_format: QuantizationFormat,
-    selected_backend: QuantizationBackend,
     materialization_mode: MaterializationMode,
     declaration: LoadDeclaration,
     fsdp_strategy: Mapping[str, Mapping],
@@ -379,52 +288,10 @@ def select_load_contract(
 ) -> LoadContract:
     """Validate a complete contract before model allocation or collectives."""
 
-    if (
-        requested_format,
-        selected_backend,
-    ) not in declaration.quantization_contracts:
-        raise UnsupportedLoadContract(
-            f"{selected_backend.name} backend for {requested_format.name} is not declared by {runner_name}"
-        )
-    if (requested_format is QuantizationFormat.NONE) != (selected_backend is QuantizationBackend.NONE):
-        raise UnsupportedLoadContract(f"{runner_name} cannot pair {requested_format.name} with {selected_backend.name}")
-    if requested_format is QuantizationFormat.A6W4 and materialization_mode is not MaterializationMode.EAGER:
-        raise UnsupportedLoadContract(f"{requested_format.value} currently requires eager materialization")
     validate_materialization_contract(
         declaration,
         materialization_mode,
         fsdp_strategy,
         runner_name=runner_name,
     )
-    return LoadContract(
-        requested_format=requested_format,
-        selected_backend=selected_backend,
-        materialization_mode=materialization_mode,
-    )
-
-
-def select_runtime_quantization(
-    spec,
-    *,
-    impl_for,
-    why_not=None,
-) -> tuple[QuantizationFormat, QuantizationBackend]:
-    """Name the contract: the run's low format, and what stores it here.
-
-    The high tier gets no contract of its own. It is resolved by name through
-    the same registry wherever the plan puts it, so a pair is never a contract
-    in itself and no list of acceptable pairs has to be kept anywhere.
-    """
-
-    if spec.low in (None, "none"):
-        return QuantizationFormat.NONE, QuantizationBackend.NONE
-    impl = impl_for(spec.low)
-    if impl is None:
-        # The same measured reasons the adapter refusal carries: "unavailable"
-        # on its own sends the reader to the source to find out which probe
-        # failed and why.
-        detail = f": {why_not(spec.low)}" if why_not is not None else ""
-        raise UnsupportedLoadContract(
-            f"--gemm_quantization {spec} asks for {spec.low}, which nothing here can store{detail}"
-        )
-    return QuantizationFormat(spec.low), QuantizationBackend(impl)
+    return LoadContract(materialization_mode=materialization_mode)

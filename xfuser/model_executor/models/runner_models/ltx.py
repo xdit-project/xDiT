@@ -480,7 +480,7 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
     )
 
     def _load_model(self) -> DiffusionPipeline:
-        if not self.config.gemm_quantization_spec.is_pure("none") and self.loader.replicated_broadcast_load():
+        if self.config.gemm_quantization_spec.enabled and self.loader.replicated_broadcast_load():
             raise ValueError("LTX-2.5 distilled replicated loading currently requires unquantized GEMMs.")
         from diffusers import (
             LTX2ImageToVideoPipeline,

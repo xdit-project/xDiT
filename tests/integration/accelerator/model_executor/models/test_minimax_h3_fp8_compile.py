@@ -4,8 +4,8 @@ A MiniMax-H3 step packs rows at up to four noise levels and hands the transforme
 ones, so the timestep's length changes between steps. FP4 runs keep ``adaln_proj.linear`` (the GEMM
 the timestep embedding feeds) in torchao FP8 with a per-tensor activation scale, and torchao's
 quantizer compares every activation dimension with 1. When the runner marked that length unbacked,
-dynamo could not answer the comparison and ``--use_fp4_gemms --use_torch_compile`` failed with
-``Could not guard on data-dependent expression Ne(u0, 1)``.
+dynamo could not answer the comparison and ``--gemm_quantization low=fp4,high=fp8 --use_torch_compile``
+failed with ``Could not guard on data-dependent expression Ne(u0, 1)``.
 """
 
 import math

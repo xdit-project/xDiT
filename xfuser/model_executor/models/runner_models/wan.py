@@ -218,11 +218,9 @@ class xFuserWan21I2VModel(xFuserWanModel):
         gemm_targets=GemmTargets(
             transformer=Select(roots=("transformer.blocks",)),
             text_encoder=Select(roots=("text_encoder.encoder.block",)),
-            # The first and last ten blocks carry more of the output quality
-            # than the middle ones, and the text encoder is quantized to save
-            # host RAM rather than to chase the smallest format; a tiered run
-            # holds all of them at the better one. Absolute paths, matched on
-            # segment boundaries, so blocks.3 cannot take blocks.30 with it.
+            # The first and last ten blocks have the largest effect on the output quality, and the
+            # text encoder is quantized to save host memory during the load. A tiered run holds
+            # them at the high format.
             keep_high=Select(
                 roots=("text_encoder.encoder.block",)
                 + tuple(f"transformer.blocks.{index}" for index in (*range(10), *range(30, 40))),
@@ -365,11 +363,7 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
             "wrap_attrs": ["blocks"],
             "dtype": torch.bfloat16,
         }
-        # Both denoisers are quantized, but only the high-noise pass takes the
-        # low format: the low-noise refiner generates the fine detail, so it is
-        # held at the better one. That replaces the inherited declaration
-        # outright, endpoint blocks and all -- this model splits by denoiser,
-        # not by block depth.
+        # The low-noise transformer generates the fine detail, so a tiered run holds it at the high format.
         self.settings.gemm_targets = GemmTargets(
             transformer=Select(roots=("transformer.blocks", "transformer_2.blocks")),
             text_encoder=Select(roots=("text_encoder.encoder.block",)),
@@ -682,13 +676,8 @@ class xFuserWan21T2VModel(xFuserWanModel):
         output_name="wan2.1_t2v",
         gemm_targets=GemmTargets(
             transformer=Select(roots=("transformer.blocks",)),
-            # No text-encoder target: this runner does not declare the
-            # quantize_text_encoder capability, so the flag is refused and a
-            # declared encoder target could never be reached.
-            # The first and last ten blocks carry more of the output quality
-            # than the middle ones, so a tiered run holds them at the better
-            # format. Absolute paths, matched on segment boundaries, so
-            # blocks.3 cannot take blocks.30 with it.
+            # The first and last ten blocks have the largest effect on the output quality, so a
+            # tiered run holds them at the high format.
             keep_high=Select(
                 roots=tuple(f"transformer.blocks.{index}" for index in (*range(10), *range(30, 40))),
             ),
@@ -770,10 +759,8 @@ class xFuserWan21T2V1_3BModel(xFuserWan21T2VModel):
         super()._customize_settings(config)
         self.settings.model_name = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
         self.settings.output_name = "wan2.1_t2v_1.3b"
-        # The 14B declaration holds its first and last ten blocks at the high
-        # format and names blocks 30-39, which do not exist in this 30-block
-        # checkpoint. Same rule, renumbered; the transformer and text-encoder
-        # selections it inherits are unchanged.
+        # The 14B model holds its first and last ten blocks at the high format. This checkpoint
+        # has 30 blocks, so the last ten are blocks 20 to 29.
         self.settings.gemm_targets = replace(
             self.settings.gemm_targets,
             keep_high=Select(roots=tuple(f"transformer.blocks.{index}" for index in (*range(10), *range(20, 30)))),
@@ -953,9 +940,8 @@ class xFuserWan22TI2VModel(xFuserWan21T2VModel):
         gemm_targets=GemmTargets(
             transformer=Select(roots=("transformer.blocks",)),
             text_encoder=Select(roots=("text_encoder.encoder.block",)),
-            # Endpoint blocks and the text encoder as elsewhere in the family,
-            # and additionally the two feed-forward projections in every block,
-            # wherever they occur -- a suffix belongs to no subtree of its own.
+            # A tiered run holds the first and last two blocks, the text encoder, and the two
+            # feed-forward projections of each block at the high format.
             keep_high=Select(
                 roots=("text_encoder.encoder.block",)
                 + tuple(f"transformer.blocks.{index}" for index in (0, 1, 28, 29)),

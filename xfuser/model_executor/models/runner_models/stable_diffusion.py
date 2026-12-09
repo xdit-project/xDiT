@@ -92,7 +92,7 @@ class xFuserStableDiffusionModel(xFuserModel):
             raise ValueError("SD3.5 stage-local replicated loading does not support FSDP.")
         if config.memory_efficient_sharding and config.fully_shard_degree > 1:
             raise ValueError("SD3.5 does not support --memory_efficient_sharding.")
-        if uses_pipeline_stage_meta(config) and not config.gemm_quantization_spec.is_pure("none"):
+        if uses_pipeline_stage_meta(config) and config.gemm_quantization_spec.enabled:
             raise ValueError("SD3.5 replicated loading does not support quantized GEMMs.")
 
     def _load_model(self) -> DiffusionPipeline:

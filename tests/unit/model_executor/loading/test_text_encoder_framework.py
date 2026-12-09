@@ -11,15 +11,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 ADAPTER_PATH = ROOT / "xfuser/model_executor/models/runner_models/loading/text_encoder_adapter.py"
 LOADING_DIR = ROOT / "xfuser/model_executor/models/runner_models/loading"
-ADAPTERS_PATH = LOADING_DIR / "backend_adapters.py"
-CONTRACTS_PATH = ROOT / "xfuser/model_executor/models/runner_models/loading/contracts.py"
-QUANT_ADAPTER_PATH = ROOT / "xfuser/model_executor/models/runner_models/loading/quant_adapter.py"
 
 
-#: A synthetic package over the loading directory. These modules are meant to
-#: be importable without the rest of the app, and they share a dependency-light
-#: base, so the loader gives relative imports somewhere to resolve rather than
-#: forcing the shared code to be duplicated or imported absolutely.
+# A synthetic package over the loading directory, so that the adapter module loads without the
+# rest of the app and its relative imports resolve.
 _PKG = "te_framework_pkg"
 
 
@@ -43,25 +38,38 @@ def _load_module(path, name):
 
 @pytest.fixture(scope="module")
 def modules():
-    quant = _load_module(QUANT_ADAPTER_PATH, "quant_adapter")
-    # After `quant`, and for its registrations: `build_adapter` reads the
-    # registry the adapter classes fill as they are defined, and loading them
-    # first would fill a copy that loading `quant` then replaces.
-    _load_module(ADAPTERS_PATH, "backend_adapters")
-    return SimpleNamespace(
-        quant=quant,
-        adapter=_load_module(ADAPTER_PATH, "te_framework_adapter"),
-        contracts=_load_module(CONTRACTS_PATH, "te_framework_contracts"),
+    return SimpleNamespace(adapter=_load_module(ADAPTER_PATH, "te_framework_adapter"))
+
+
+def _backend(impl, **measured):
+    """The FP8 adapter of one implementation, with the given capability."""
+    from xfuser.model_executor.models.runner_models.loading.quant_adapter import Capability, adapter_class
+
+    return adapter_class("fp8", impl)(Capability(available=True, **measured))
+
+
+def _prepare(adapter, **overrides):
+    from xfuser.model_executor.models.runner_models.loading.quant_adapter import prepare_text_encoder_load
+
+    options = dict(
+        component_name="text_encoder",
+        roots=("encoder.block",),
+        leaf_format=lambda name: "fp8" if name.startswith("encoder.block.") else None,
+        whole=True,
     )
+    options.update(overrides)
+    return prepare_text_encoder_load(adapter, **options)
 
 
-def _backend(modules, name, **measured):
-    """The FP8 adapter one implementation gives, from a measured record."""
-    q = modules.quant
-    return q.build_adapter(
-        "fp8",
-        name.lower(),
-        capability=q.FormatCapability(available=True, **measured),
+def _encoder_structure():
+    from torch import nn
+
+    return nn.ModuleDict(
+        {
+            "encoder": nn.ModuleDict({"block": nn.ModuleList([nn.Linear(4, 4)])}),
+            "shared": nn.Linear(4, 4),
+            "lm_head": nn.Linear(4, 4),
+        }
     )
 
 
@@ -182,59 +190,45 @@ def test_combined_mapping_rejects_component_overwrite(modules):
         )
 
 
-def test_torchao_te_native_plan_derives_safe_negative_mapping(modules, monkeypatch):
-    b = modules.quant
-    adapter = _backend(
-        modules,
-        "TORCHAO",
-        streams=True,
-        te_streams=True,
-    )
+def test_torchao_te_native_plan_derives_safe_negative_mapping(monkeypatch):
+    adapter = _backend("torchao", te_streams=True)
     sentinel = object()
     captured = []
+    monkeypatch.setattr(adapter, "text_encoder_stream_config", lambda names: captured.append(names) or sentinel)
 
-    monkeypatch.setattr(
-        b,
-        "derive_linear_ownership",
-        lambda model, targets: SimpleNamespace(exclusions=("shared", "lm_head"), streamed=(), residual=()),
-    )
-
-    prepared = b.prepare_text_encoder_load(
-        adapter,
-        component_name="text_encoder",
-        targets=("encoder.block",),
-        model_factory=lambda: object(),
-        framework_config_factory=lambda backend, targets, exclusions: (
-            captured.append((backend, targets, exclusions)) or sentinel
-        ),
-    )
+    prepared = _prepare(adapter, model_factory=_encoder_structure)
 
     assert prepared.quantization_config is sentinel
-    assert captured == [
-        (
-            "torchao",
-            ("encoder.block",),
-            ("shared", "lm_head"),
-        )
-    ]
+    assert captured == [("shared", "lm_head")]
     assert prepared.descriptor.materialization_mode == "streaming"
+    assert prepared.streamed_targets == ("encoder.block",)
 
 
-def test_transformers_4_aiter_falls_back_to_post_load(modules):
-    b = modules.quant
+def test_aiter_te_native_plan_names_its_targets(monkeypatch):
+    adapter = _backend("aiter", te_streams=True)
+    sentinel = object()
+    captured = []
+    monkeypatch.setattr(adapter, "text_encoder_stream_config", lambda names: captured.append(names) or sentinel)
+
+    prepared = _prepare(adapter, model_factory=lambda: pytest.fail("must not inspect structure"))
+
+    assert prepared.quantization_config is sentinel
+    assert captured == [("encoder.block",)]
+    assert prepared.streamed_targets == ("encoder.block",)
+
+    partial = _prepare(adapter, whole=False)
+    assert partial.quantization_config is None
+    assert partial.descriptor.materialization_mode == "post_load"
+
+
+def test_transformers_4_aiter_falls_back_to_post_load():
     adapter = _backend(
-        modules,
-        "AITER",
+        "aiter",
         te_streams=False,
         te_streams_reason="transformers>=5.0 streaming loader is unavailable",
     )
 
-    prepared = b.prepare_text_encoder_load(
-        adapter,
-        component_name="text_encoder",
-        targets=("encoder.block",),
-        model_factory=lambda: pytest.fail("must not inspect structure"),
-    )
+    prepared = _prepare(adapter, model_factory=lambda: pytest.fail("must not inspect structure"))
 
     assert prepared.quantization_config is None
     assert prepared.descriptor.materialization_mode == "post_load"
@@ -242,46 +236,33 @@ def test_transformers_4_aiter_falls_back_to_post_load(modules):
     assert "text_encoder" in prepared.descriptor.log_message()
 
 
-def test_transformers_4_raises_before_allocation_without_post_load(modules):
-    b = modules.quant
+def test_transformers_4_raises_before_allocation_without_post_load():
     adapter = _backend(
-        modules,
-        "AITER",
+        "aiter",
         te_streams=False,
         te_streams_reason="transformers>=5.0 is required",
     )
     with pytest.raises(RuntimeError, match="before allocation"):
-        b.prepare_text_encoder_load(
-            adapter,
-            component_name="text_encoder",
-            targets=("encoder.block",),
-            supports_post_load=False,
-            model_factory=lambda: pytest.fail("must not allocate"),
-        )
+        _prepare(adapter, supports_post_load=False, model_factory=lambda: pytest.fail("must not allocate"))
 
 
-def test_missing_te_target_never_quantizes_all_linears(modules, monkeypatch):
-    b = modules.quant
-    adapter = _backend(
-        modules,
-        "TORCHAO",
-        te_streams=True,
-    )
+def test_missing_te_target_never_quantizes_all_linears():
+    adapter = _backend("torchao", te_streams=True)
 
-    def unavailable(model, targets):
-        raise b.TargetMappingUnavailable("target mapping unavailable: missing")
-
-    monkeypatch.setattr(b, "derive_linear_ownership", unavailable)
-    prepared = b.prepare_text_encoder_load(
-        adapter,
-        component_name="text_encoder",
-        targets=("missing",),
-        model_factory=lambda: object(),
-    )
+    prepared = _prepare(adapter, roots=("missing",), model_factory=_encoder_structure)
 
     assert prepared.quantization_config is None
     assert prepared.descriptor.materialization_mode == "post_load"
     assert "target mapping unavailable" in prepared.descriptor.fallback_reason
+
+
+def test_a_text_encoder_load_that_the_runner_does_not_stream_converts_later():
+    adapter = _backend("torchao", te_streams=True)
+
+    prepared = _prepare(adapter, stream_quant=False, model_factory=lambda: pytest.fail("must not inspect structure"))
+
+    assert prepared.descriptor.materialization_mode == "post_load"
+    assert prepared.descriptor.fallback_reason == "streaming disabled by the runner"
 
 
 def test_installed_torchao_te_pipeline_uses_transformers_config(modules):

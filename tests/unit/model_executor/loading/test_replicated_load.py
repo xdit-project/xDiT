@@ -21,21 +21,24 @@ torch = pytest.importorskip("torch")
 from xfuser.config.gemm import GemmQuantizationSpec
 from xfuser.model_executor.quant.targets import GemmTargets, Select, resolve
 
-#: Two transformer targets, both held at the better format, so an FP4 block
-#: fill is handed them as its remainder.
-_REMAINDER = GemmTargets(
+# One transformer target.
+_BLOCKS = GemmTargets(transformer=Select(roots=("transformer.blocks",)))
+
+# Two transformer targets. A tiered run holds the second one at the high format.
+_TWO_TARGETS = GemmTargets(
     transformer=Select(roots=("transformer.blocks", "transformer.encoder")),
-    keep_high=Select(roots=("transformer.blocks", "transformer.encoder")),
+    keep_high=Select(roots=("transformer.encoder",)),
 )
 
-#: One block-local leaf held at the better format, the rest streamed.
+# One layer of a block that a tiered run holds at the high format.
 _CARVED = GemmTargets(
     transformer=Select(roots=("transformer.blocks",)),
     keep_high=Select(roots=("transformer.blocks.0.override",)),
 )
+
+# One text encoder target.
+_ENCODER = GemmTargets(text_encoder=Select(roots=("text_encoder.encoder.block",)))
 from xfuser.model_executor.models.runner_models.loading import (
-    quant_adapter,
-    backend_adapters,
     meta_load,
     text_encoder_plan,
     transformer_load,
@@ -56,6 +59,7 @@ from xfuser.model_executor.models.runner_models.loading.contracts import (
     STANDARD_LOAD_ROUTES,
     UnsupportedLoadContract,
 )
+from xfuser.model_executor.models.runner_models.loading.quant_adapter import Capability, adapter_class
 from xfuser.model_executor.models.runner_models.loading.quantization_ledger import (
     QuantizationLedger,
 )
@@ -92,39 +96,31 @@ def loader_for(runner):
     runner.quantization_ledger = ledger
     if not hasattr(runner, "config"):
         runner.config = SimpleNamespace()
-    if not hasattr(runner.config, "use_hybrid_gemm_schedule"):
-        runner.config.use_hybrid_gemm_schedule = False
+    if not hasattr(runner.config, "fully_shard_degree"):
+        runner.config.fully_shard_degree = 1
     if not hasattr(runner.settings, "gemm_targets"):
         runner.settings.gemm_targets = None
-    plan = getattr(runner, "fp8", SimpleNamespace(component_targets=lambda name: ()))
-    if not hasattr(plan, "gemm_plan"):
-        # The routes ask the plan before they ask anything else. A fixture that
-        # declares targets gets a resolved one, with every declared component
-        # enabled -- these fixtures exist to drive those routes.
-        declared = getattr(runner.settings, "gemm_targets", None)
-        plan.gemm_plan = (
+    # The load routes ask the plan first. A runner that declares targets gets the plan of its
+    # ``profile``, with each declared component enabled unless the runner sets ``enable``.
+    declared = runner.settings.gemm_targets
+    plan = SimpleNamespace(
+        gemm_plan=(
             resolve(
                 declared,
-                GemmQuantizationSpec.parse("fp8"),
-                enable=tuple(declared.components),
+                GemmQuantizationSpec.parse(getattr(runner, "profile", "fp8")),
+                enable=getattr(runner, "enable", tuple(declared.components)),
+                component_formats={"text_encoder": ("fp8",)},
+                hybrid=getattr(runner.config, "use_hybrid_gemm_schedule", False),
             )
             if declared is not None
             else None
         )
-    if not hasattr(plan, "component_format"):
-        # Borrowed from the real QuantizationPlan rather than written out
-        # again: the encoder route asks it which format a component takes, and
-        # a copy here could answer differently from the one under test.
-        plan.component_format = partial(QuantizationPlan.component_format, plan)
-    backends = getattr(runner, "backends", SimpleNamespace())
-    transformer_adapter = getattr(
-        runner,
-        "_transformer_quantization_adapter",
-        lambda component_name: (
-            getattr(runner, "fp8_backend", None),
-            plan.component_targets(component_name),
-        ),
     )
+    plan.component_format = partial(QuantizationPlan.component_format, plan)
+    backends = QuantizationBackends(SimpleNamespace(model=runner, quantization_plan=plan, quantization_ledger=ledger))
+    # The adapters come from the runner, by format name, and not from a probe of this machine.
+    backends.adapter_for = getattr(runner, "adapter_for", lambda name: getattr(runner, "adapters", {}).get(name))
+    transformer_adapter = backends.transformer_adapter
     loader = SimpleNamespace(
         model=runner,
         load_contract=getattr(runner, "load_contract", None),
@@ -157,25 +153,14 @@ def preflight_loader(runner):
         # These stubs describe a model that declares nothing; the routes ask
         # for the declaration before they ask it anything.
         runner.settings.gemm_targets = None
-    if not hasattr(runner.config, "quantize_text_encoder"):
-        runner.config.quantize_text_encoder = False
-    if not hasattr(runner.config, "use_hybrid_gemm_schedule"):
-        runner.config.use_hybrid_gemm_schedule = False
     loader = object.__new__(ModelLoader)
     loader.model = runner
     loader.load_declaration = runner.load_declaration
     loader.load_contract = None
     loader.quantization_plan = QuantizationPlan(runner)
-    # A stub registry: these tests are about the contract preflight builds,
-    # not about which implementation this machine happens to offer, so the
-    # answer is whatever the test set on the runner.
-    loader.backends = SimpleNamespace(
-        impl_for=lambda _fmt: getattr(runner, "fp8_impl", "torchao"),
-        why_not=lambda _fmt: "stub registry",
-        adapter_for=lambda _fmt: None,
-        preflight=lambda: None,
-        assert_offload_is_compatible=lambda: None,
-    )
+    # These tests check the materialization that the preflight selects, and not the backends
+    # of this machine.
+    loader.backends = SimpleNamespace(preflight=lambda: None)
     return loader
 
 
@@ -463,28 +448,6 @@ def test_dual_meta_transformers_keep_distinct_checkpoint_requests(monkeypatch):
     assert captured == [(first, first_request), (second, second_request)]
 
 
-def resolved_class_load_declaration(cls):
-    return LoadDeclaration.for_runner(
-        cls.capabilities,
-        load_support=cls.load_support,
-        fsdp_strategy=cls.settings.fsdp_strategy,
-    )
-
-
-def test_runner_load_declarations_match_model_quantization_capabilities():
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
-
-    mismatched = []
-    for cls in dict.fromkeys(MODEL_REGISTRY.values()):
-        expected = LoadDeclaration.for_runner(cls.capabilities).quantization_contracts
-        if resolved_class_load_declaration(cls).quantization_contracts != expected:
-            mismatched.append(cls.__name__)
-
-    assert not mismatched, "load_declaration quantization contracts disagree with ModelCapabilities: " + ", ".join(
-        sorted(mismatched)
-    )
-
-
 def test_base_runner_selects_the_production_contract_before_loading(monkeypatch):
     from xfuser.model_executor.models.runner_models import base_model
 
@@ -493,7 +456,6 @@ def test_base_runner_selects_the_production_contract_before_loading(monkeypatch)
         gemm_formats=frozenset({"fp8"}),
     )
     runner = SimpleNamespace(
-        fp8_impl="aiter",
         config=SimpleNamespace(
             fully_shard_degree=2,
             pipefusion_parallel_degree=1,
@@ -518,8 +480,6 @@ def test_base_runner_selects_the_production_contract_before_loading(monkeypatch)
     loader.preflight(world_size=2)
     selected = loader.load_contract
 
-    assert selected.requested_format.name == "FP8"
-    assert selected.selected_backend.name == "AITER"
     assert selected.materialization_mode.name == "FSDP_META"
 
 
@@ -593,16 +553,9 @@ def test_wan22_spec_resolves_after_dynamic_instance_settings(monkeypatch):
         gemm_quantization_spec=GemmQuantizationSpec.parse("fp8"),
     )
     runner._customize_settings(SimpleNamespace())
-    runner.fp8_impl = "aiter"
 
     loader = ModelLoader(runner)
-    loader.backends = SimpleNamespace(
-        impl_for=lambda _fmt: getattr(runner, "fp8_impl", "torchao"),
-        why_not=lambda _fmt: "stub registry",
-        adapter_for=lambda _fmt: None,
-        preflight=lambda: None,
-        assert_offload_is_compatible=lambda: None,
-    )
+    loader.backends = SimpleNamespace(preflight=lambda: None)
     loader.preflight(world_size=2)
     fsdp_selected = loader.load_contract
 
@@ -621,13 +574,7 @@ def test_wan22_spec_resolves_after_dynamic_instance_settings(monkeypatch):
     runner.config.memory_efficient_replicated_load = True
     # One loader owns one immutable preflight result; a changed run gets a new loader.
     loader = ModelLoader(runner)
-    loader.backends = SimpleNamespace(
-        impl_for=lambda _fmt: getattr(runner, "fp8_impl", "torchao"),
-        why_not=lambda _fmt: "stub registry",
-        adapter_for=lambda _fmt: None,
-        preflight=lambda: None,
-        assert_offload_is_compatible=lambda: None,
-    )
+    loader.backends = SimpleNamespace(preflight=lambda: None)
     loader.preflight(world_size=2)
     replicated_selected = loader.load_contract
 
@@ -651,8 +598,6 @@ def test_build_transformer_preserves_request_subfolder_without_override():
     runner = SimpleNamespace(
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        fp8=SimpleNamespace(component_targets=lambda name: []),
-        fp8_backend=None,
         settings=SimpleNamespace(fsdp_strategy={}),
     )
 
@@ -777,11 +722,7 @@ def test_build_transformer_routes_torchao_fp8_to_native_diffusers_config(
             calls.append(kwargs)
             return "streamed"
 
-    monkeypatch.setattr(
-        adapter,
-        "_stream_config_factory",
-        lambda exclusions: sentinel,
-    )
+    monkeypatch.setattr(adapter, "transformer_stream_config", lambda exclusions: sentinel)
 
     def structure_factory(*args, **kwargs):
         return SimpleNamespace(
@@ -798,9 +739,8 @@ def test_build_transformer_routes_torchao_fp8_to_native_diffusers_config(
     runner = SimpleNamespace(
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        fp8=SimpleNamespace(component_targets=lambda name: ["blocks"]),
-        fp8_backend=adapter,
-        settings=SimpleNamespace(fsdp_strategy={}),
+        adapters={"fp8": adapter},
+        settings=SimpleNamespace(fsdp_strategy={}, gemm_targets=_BLOCKS),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
     )
 
@@ -811,65 +751,15 @@ def test_build_transformer_routes_torchao_fp8_to_native_diffusers_config(
     assert runner.quantization_ledger.streamed_at("fp8") == {"transformer.blocks"}
 
 
-def test_blockwise_transformer_marks_only_wrapped_target_as_streamed(
-    monkeypatch,
-):
-    adapter = SimpleNamespace(format=SimpleNamespace(value="fp8"))
-    descriptor = SimpleNamespace(
-        materialization_mode="blockwise",
-        log_message=lambda: "blockwise fp8",
-    )
-    monkeypatch.setattr(
-        quant_adapter,
-        "describe_blockwise_load",
-        lambda *args, **kwargs: descriptor,
-    )
+def test_blockwise_transformer_marks_only_wrapped_target_as_streamed(monkeypatch):
+    monkeypatch.setattr(transformer_load, "log", lambda message: None)
     runner = SimpleNamespace(
         _memory_efficient_fsdp_load=lambda: True,
         _replicated_broadcast_load=lambda: False,
-        fp8=SimpleNamespace(component_targets=lambda name: ["blocks", "encoder"]),
-        fp8_backend=adapter,
-        settings=SimpleNamespace(fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}}),
-        _loader=SimpleNamespace(build_meta_transformer=lambda *args, **kwargs: "meta"),
-        _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
-    )
-
-    result = transformer_load.load_transformer(loader_for(runner), SimpleNamespace())
-
-    assert result == "meta"
-    assert runner.quantization_ledger.streamed_at("fp8") == {"transformer.blocks"}
-    assert runner.quantization_ledger.streaming_targets == {"transformer.blocks"}
-
-
-def test_blockwise_fp4_marks_only_wrapped_fp8_remainder_as_streamed(
-    monkeypatch,
-):
-    adapter = SimpleNamespace(format=SimpleNamespace(value="fp4"))
-    descriptor = SimpleNamespace(
-        materialization_mode="blockwise",
-        log_message=lambda: "blockwise fp4",
-    )
-    monkeypatch.setattr(
-        quant_adapter,
-        "describe_blockwise_load",
-        lambda *args, **kwargs: descriptor,
-    )
-    runner = SimpleNamespace(
-        _memory_efficient_fsdp_load=lambda: False,
-        _replicated_broadcast_load=lambda: True,
-        _transformer_quantization_adapter=lambda name: (
-            adapter,
-            ("blocks",),
-        ),
-        fp8=SimpleNamespace(
-            component_targets=lambda name: ["blocks", "encoder"],
-            # A tiered run, so the FP4 block fill has an FP8 remainder to be
-            # told about; only the wrapped target is recorded as streamed.
-            gemm_plan=resolve(_REMAINDER, GemmQuantizationSpec.parse("low=fp4,high=fp8")),
-        ),
+        adapters={"fp8": _fp8_adapter("torchao")},
         settings=SimpleNamespace(
             fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
-            gemm_targets=_REMAINDER,
+            gemm_targets=_TWO_TARGETS,
         ),
         _loader=SimpleNamespace(build_meta_transformer=lambda *args, **kwargs: "meta"),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
@@ -879,7 +769,30 @@ def test_blockwise_fp4_marks_only_wrapped_fp8_remainder_as_streamed(
 
     assert result == "meta"
     assert runner.quantization_ledger.streamed_at("fp8") == {"transformer.blocks"}
-    assert runner.quantization_ledger.streaming_targets == {"transformer.blocks"}
+    assert runner.quantization_ledger.already_quantized() == {"transformer.blocks"}
+
+
+def test_blockwise_fill_of_a_tiered_component_is_recorded_for_each_format(monkeypatch):
+    monkeypatch.setattr(transformer_load, "log", lambda message: None)
+    runner = SimpleNamespace(
+        profile="low=fp4,high=fp8",
+        _memory_efficient_fsdp_load=lambda: False,
+        _replicated_broadcast_load=lambda: True,
+        adapters={"fp4": _adapter("fp4", "aiter"), "fp8": _fp8_adapter("torchao")},
+        settings=SimpleNamespace(
+            fsdp_strategy={"transformer": {"wrap_attrs": ["blocks", "encoder"]}},
+            gemm_targets=_TWO_TARGETS,
+        ),
+        _loader=SimpleNamespace(build_meta_transformer=lambda *args, **kwargs: "meta"),
+        _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
+    )
+
+    result = transformer_load.load_transformer(loader_for(runner), SimpleNamespace())
+
+    assert result == "meta"
+    # The fill converts each block one time for both formats, so the later conversion leaves both.
+    assert runner.quantization_ledger.already_quantized() == {"transformer.blocks", "transformer.encoder"}
+    assert runner.quantization_ledger.described == {("transformer", "fp4"), ("transformer", "fp8")}
 
 
 def test_build_transformer_logs_explicit_torchao_post_load_fallback(monkeypatch):
@@ -896,9 +809,8 @@ def test_build_transformer_logs_explicit_torchao_post_load_fallback(monkeypatch)
     runner = SimpleNamespace(
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        fp8=SimpleNamespace(component_targets=lambda name: ["blocks"]),
-        fp8_backend=adapter,
-        settings=SimpleNamespace(fsdp_strategy={}),
+        adapters={"fp8": adapter},
+        settings=SimpleNamespace(fsdp_strategy={}, gemm_targets=_BLOCKS),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
     )
     monkeypatch.setattr(transformer_load, "log", logs.append)
@@ -929,9 +841,8 @@ def test_build_transformer_mapping_failure_falls_back_without_streaming_claim(
     runner = SimpleNamespace(
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        fp8=SimpleNamespace(component_targets=lambda name: ["blocks"]),
-        fp8_backend=adapter,
-        settings=SimpleNamespace(fsdp_strategy={}),
+        adapters={"fp8": adapter},
+        settings=SimpleNamespace(fsdp_strategy={}, gemm_targets=_BLOCKS),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
     )
 
@@ -954,44 +865,34 @@ def test_build_transformer_mapping_failure_falls_back_without_streaming_claim(
 
 
 def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
-    from xfuser.model_executor.models.runner_models.loading.contracts import (
-        QuantizationBackend,
-        QuantizationFormat,
-    )
-
-    adapter = backend_adapters.AiterMxfp4BackendAdapter(
-        backend=QuantizationBackend.AITER,
-        format_=QuantizationFormat.FP4,
-        native_unavailable_reason="requires full-precision block",
-    )
+    adapter = _adapter("fp4", "aiter", streams_reason="requires full-precision block")
     meta_component = object()
     marked = []
+    asked = []
 
     class Wrapper:
         @classmethod
         def from_pretrained(cls, *args, **kwargs):
             pytest.fail("local blockwise plan must bypass eager from_pretrained")
 
+    def plan_eager_blockwise_fallback(adapter, prepared, targets, wrap_attrs):
+        asked.append((adapter, prepared.descriptor.materialization_mode, targets, wrap_attrs))
+        return SimpleNamespace(enabled=True)
+
     loader = SimpleNamespace(
-        plan_eager_blockwise_fallback=lambda prepared, targets, wrap_attrs: SimpleNamespace(enabled=True),
+        plan_eager_blockwise_fallback=plan_eager_blockwise_fallback,
         build_meta_transformer=lambda *args, **kwargs: meta_component,
         mark_local_blockwise=marked.append,
     )
     runner = SimpleNamespace(
+        profile="fp4",
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        _transformer_quantization_adapter=lambda component: (
-            adapter,
-            ("blocks",),
-        ),
+        adapters={"fp4": adapter},
         _loader=loader,
-        fp8=SimpleNamespace(component_targets=lambda component: ()),
         settings=SimpleNamespace(
             fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
-        ),
-        config=SimpleNamespace(
-            gemm_formats=frozenset({"fp4"}),
-            use_hybrid_gemm_schedule=False,
+            gemm_targets=_BLOCKS,
         ),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
     )
@@ -1001,7 +902,8 @@ def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
 
     assert result is meta_component
     assert marked == [meta_component]
-    assert runner.quantization_ledger.streaming_targets == {"transformer.blocks"}
+    assert asked == [(adapter, "post_load", ("blocks",), ("blocks",))]
+    assert runner.quantization_ledger.already_quantized() == {"transformer.blocks"}
 
 
 def test_build_transformer_preserves_aiter_native_streaming(monkeypatch):
@@ -1015,14 +917,13 @@ def test_build_transformer_preserves_aiter_native_streaming(monkeypatch):
 
     adapter = _fp8_adapter("aiter", streams=True)
     sentinel = object()
-    monkeypatch.setattr(adapter, "_stream_config_factory", lambda targets: sentinel)
+    monkeypatch.setattr(adapter, "transformer_stream_config", lambda targets: sentinel)
     monkeypatch.setattr(transformer_load, "native_quantization_device_map", lambda *args: {"": 0})
     runner = SimpleNamespace(
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        fp8=SimpleNamespace(component_targets=lambda name: ["blocks"]),
-        fp8_backend=adapter,
-        settings=SimpleNamespace(fsdp_strategy={}),
+        adapters={"fp8": adapter},
+        settings=SimpleNamespace(fsdp_strategy={}, gemm_targets=_BLOCKS),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
     )
 
@@ -1032,33 +933,11 @@ def test_build_transformer_preserves_aiter_native_streaming(monkeypatch):
     assert calls[0]["quantization_config"] is sentinel
 
 
-@pytest.mark.parametrize(
-    ("format_name", "adapter_name"),
-    [
-        ("FP4", "TorchaoNvfp4BackendAdapter"),
-        ("INT8", "TorchaoInt8BackendAdapter"),
-    ],
-)
-def test_build_transformer_streams_native_fp4_and_int8_configs(
-    monkeypatch,
-    format_name,
-    adapter_name,
-):
-    from xfuser.model_executor.models.runner_models.loading.contracts import (
-        QuantizationBackend,
-        QuantizationFormat,
-    )
-    from xfuser.model_executor.models.runner_models.loading import (
-        backend_adapters,
-    )
-
-    adapter = getattr(backend_adapters, adapter_name)(
-        backend=QuantizationBackend.TORCHAO,
-        format_=getattr(QuantizationFormat, format_name),
-        native_transformer_streaming=True,
-    )
+@pytest.mark.parametrize("format_name", ["fp4", "int8"])
+def test_build_transformer_streams_native_fp4_and_int8_configs(monkeypatch, format_name):
+    adapter = _adapter(format_name, "torchao", streams=True)
     sentinel = object()
-    monkeypatch.setattr(adapter, "_stream_config_factory", lambda exclusions: sentinel)
+    monkeypatch.setattr(adapter, "transformer_stream_config", lambda exclusions: sentinel)
     calls = []
 
     class Wrapper:
@@ -1081,16 +960,11 @@ def test_build_transformer_streams_native_fp4_and_int8_configs(
     )
     monkeypatch.setattr(transformer_load, "native_quantization_device_map", lambda *args: {"": 0})
     runner = SimpleNamespace(
+        profile=format_name,
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        _transformer_quantization_adapter=lambda component: (
-            adapter,
-            ("blocks",),
-        ),
-        settings=SimpleNamespace(
-            fsdp_strategy={},
-        ),
-        config=SimpleNamespace(use_hybrid_gemm_schedule=False),
+        adapters={format_name: adapter},
+        settings=SimpleNamespace(fsdp_strategy={}, gemm_targets=_BLOCKS),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
     )
 
@@ -1099,22 +973,15 @@ def test_build_transformer_streams_native_fp4_and_int8_configs(
     assert result == "streamed"
     assert calls[0]["quantization_config"] is sentinel
     assert calls[0]["device_map"] == {"": 0}
-    assert runner.quantization_ledger.streaming_targets == {"transformer.blocks"}
+    assert runner.quantization_ledger.already_quantized() == {"transformer.blocks"}
 
 
 def test_build_transformer_records_only_streamed_nvfp4_leaves(monkeypatch):
-    from xfuser.model_executor.models.runner_models.loading.contracts import (
-        QuantizationBackend,
-        QuantizationFormat,
+    adapter = _adapter("fp4", "torchao", streams=True)
+    excluded = []
+    monkeypatch.setattr(
+        adapter, "transformer_stream_config", lambda exclusions: excluded.extend(exclusions) or object()
     )
-
-    adapter = backend_adapters.TorchaoNvfp4BackendAdapter(
-        backend=QuantizationBackend.TORCHAO,
-        format_=QuantizationFormat.FP4,
-        native_transformer_streaming=True,
-    )
-    sentinel = object()
-    monkeypatch.setattr(adapter, "_stream_config_factory", lambda exclusions: sentinel)
 
     class Wrapper:
         @classmethod
@@ -1134,70 +1001,73 @@ def test_build_transformer_records_only_streamed_nvfp4_leaves(monkeypatch):
     monkeypatch.setattr(transformer_load, "build_transformer_structure", lambda *args, **kwargs: structure)
     monkeypatch.setattr(transformer_load, "native_quantization_device_map", lambda *args: {"": 0})
     runner = SimpleNamespace(
+        profile="low=fp4,high=fp8",
         _memory_efficient_fsdp_load=lambda: False,
         _replicated_broadcast_load=lambda: False,
-        _transformer_quantization_adapter=lambda component: (
-            adapter,
-            ("blocks",),
-        ),
+        adapters={"fp4": adapter},
         settings=SimpleNamespace(fsdp_strategy={}, gemm_targets=_CARVED),
-        config=SimpleNamespace(use_hybrid_gemm_schedule=False),
         _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
-    )
-    # The stream plan asks the resolved plan which leaves the high format keeps,
-    # so the fixture has to carry one rather than a pattern on settings.
-    runner.fp8 = SimpleNamespace(
-        component_targets=lambda name: ("blocks",),
-        gemm_plan=resolve(_CARVED, GemmQuantizationSpec.parse("low=fp4,high=fp8")),
     )
 
     result = transformer_load.load_transformer(loader_for(runner), Wrapper)
 
     assert result == "streamed"
-    assert runner.quantization_ledger.streaming_targets == {"transformer.blocks.0.keep"}
+    # The layer that takes the high format stays for the conversion after the load.
+    assert excluded == ["blocks.0.override", "input_proj"]
+    assert runner.quantization_ledger.already_quantized() == {"transformer.blocks.0.keep"}
+
+
+@pytest.mark.parametrize(
+    ("targets", "config", "reason"),
+    [
+        (_BLOCKS, {"use_hybrid_gemm_schedule": True}, "per-step GEMM schedule"),
+        (
+            GemmTargets(transformer=Select(roots=("transformer.blocks",), only=("attn.to_qkv",))),
+            {},
+            "does not give all of them FP8",
+        ),
+    ],
+)
+def test_a_load_that_cannot_quantize_each_layer_during_the_load_converts_later(monkeypatch, targets, config, reason):
+    calls, logs = [], []
+
+    class Wrapper:
+        @classmethod
+        def from_pretrained(cls, model_name, **kwargs):
+            calls.append(kwargs)
+            return "loaded"
+
+    monkeypatch.setattr(transformer_load, "log", logs.append)
+    runner = SimpleNamespace(
+        profile="low=fp8,high=fp6" if config else "fp8",
+        _memory_efficient_fsdp_load=lambda: False,
+        _replicated_broadcast_load=lambda: False,
+        adapters={"fp8": _fp8_adapter("aiter", streams=True)},
+        config=SimpleNamespace(**config),
+        settings=SimpleNamespace(fsdp_strategy={}, gemm_targets=targets),
+        _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
+    )
+
+    assert transformer_load.load_transformer(loader_for(runner), Wrapper) == "loaded"
+
+    assert calls[0]["quantization_config"] is None
+    assert any("materialization=post_load" in message and reason in message for message in logs)
+    assert runner.quantization_ledger.already_quantized() == set()
+
+
+def _adapter(format_name, impl, **measured):
+    """The adapter of one backend, with the given capability."""
+    return adapter_class(format_name, impl)(Capability(available=True, **measured))
 
 
 def _fp8_adapter(impl, **measured):
-    """The FP8 adapter one implementation gives, from a measured record.
-
-    The loader builds every adapter this way now -- there is no per-format
-    selection function to call -- so the fixtures do too.
-    """
-    from xfuser.model_executor.models.runner_models.loading.quant_adapter import (
-        FormatCapability,
-        build_adapter,
-    )
-
-    return build_adapter("fp8", impl, capability=FormatCapability(available=True, **measured))
-
-
-def _attach_backends(runner):
-    """Give a fake runner the quantization selector the loader reads adapters through."""
-
-    loader = loader_for(runner)
-    backends = QuantizationBackends(loader)
-    # Seed the resolution cache rather than probe: these fixtures are about
-    # what the loader does with an adapter, not which one the machine offers.
-    backends._adapters["fp8"] = getattr(runner, "fp8_backend", None) or getattr(runner, "blockwise_fp8_backend", None)
-    loader.backends = backends
-    runner.backends = backends
-    return runner
+    return _adapter("fp8", impl, **measured)
 
 
 def test_the_meta_text_encoder_swap_builds_the_declared_fp8_layout():
-    """`places_text_encoder` claims a pair can be placed in an encoder, and on
-    the meta and broadcast paths `_swap_meta_te_to_fp8` is what places it.
+    """On the meta and broadcast paths, the swap places the AITER FP8 layout in a text encoder.
 
-    It builds one specific layer class rather than consulting anything, so a
-    second declared format would leave the swap behind while the plan, the
-    adapter lookup and the ledger all moved. The companion check that only fp8
-    declares an encoder lives with the registry, in
-    test_format_backend_adapters.py; this one pins what the swap actually
-    builds, so the two fail together rather than drifting apart.
-
-    The swap asks AITER for the fp8 dtype (twice: in the swap itself and in
-    ``absorb_fp8_weight_from_weight_attr``), so this cannot run on a host
-    without it -- the CPU CI image included.
+    The swap asks AITER for the fp8 dtype, so this test needs AITER.
     """
     fp8_dtype = pytest.importorskip("aiter").dtypes.fp8
     from xfuser.model_executor.layers.fp8_linear import xFuserFP8BlockScaleLinear
@@ -1220,33 +1090,32 @@ def test_the_meta_text_encoder_swap_builds_the_declared_fp8_layout():
     assert swapped.weight_scale.dtype is torch.float32
 
 
-def test_a_declared_encoder_with_no_targets_never_resolves_an_adapter():
-    """Resolving the encoder's format up front asks this machine to store a
-    format the run may never have named.
-
-    It used to be resolved before the loop, which was harmless only while
-    capability probing answered for every format on every run. Once probing was
-    narrowed to the formats a run actually names, that lookup had no truthful
-    answer and refused the load -- on a plain bf16 run of any model that merely
-    declares encoder targets. So the lookup has to sit after the no-targets
-    guard, and an encoder with nothing to place must not reach it at all.
-    """
-    declared = GemmTargets(text_encoder=Select(roots=("text_encoder.encoder.block",)))
-    runner = SimpleNamespace(
-        _replicated_broadcast_load=lambda: False,
-        _memory_efficient_fsdp_load=lambda: False,
-        settings=SimpleNamespace(gemm_targets=declared),
-        # Declared, but nothing enabled: the run names no format for it.
-        fp8=SimpleNamespace(
-            component_targets=lambda name: (),
-            gemm_plan=resolve(declared, GemmQuantizationSpec.parse("fp8"), enable=()),
-        ),
+def _encoder_runner(*, fsdp_meta=False, replicated=False, adapter=None, **attributes):
+    return SimpleNamespace(
+        _replicated_broadcast_load=lambda: replicated,
+        _memory_efficient_fsdp_load=lambda: fsdp_meta,
+        adapters={"fp8": adapter},
+        settings=SimpleNamespace(gemm_targets=_ENCODER),
+        **attributes,
     )
+
+
+def _prepared(mode, config=None, message="descriptor", streamed=()):
+    return SimpleNamespace(
+        descriptor=SimpleNamespace(materialization_mode=mode, log_message=lambda: message),
+        quantization_config=config,
+        streamed_targets=tuple(streamed),
+    )
+
+
+def test_a_declared_encoder_with_no_targets_never_resolves_an_adapter():
+    """A run that does not quantize the text encoder must not ask this machine for a backend."""
 
     def refuse(format_name):
         raise AssertionError(f"resolved an adapter for {format_name!r} with no encoder targets to place")
 
-    runner.backends = SimpleNamespace(adapter_for=refuse)
+    # The model declares the encoder, and the run does not enable it.
+    runner = _encoder_runner(adapter_for=refuse, enable=())
 
     assert text_encoder_plan.plan_text_encoders(loader_for(runner)) == ({}, None)
 
@@ -1254,17 +1123,11 @@ def test_a_declared_encoder_with_no_targets_never_resolves_an_adapter():
 def test_eager_te_adapter_maps_multiple_components_and_logs_each(monkeypatch):
     logs = []
     sentinel = SimpleNamespace(quant_mapping={})
+    adapter = _fp8_adapter("aiter")
     runner = SimpleNamespace(
-        load_contract=SimpleNamespace(requested_format=SimpleNamespace(value="fp8")),
         _replicated_broadcast_load=lambda: False,
         _memory_efficient_fsdp_load=lambda: False,
-        fp8_backend=SimpleNamespace(),
-        fp8=SimpleNamespace(
-            component_targets=lambda name: {
-                "text_encoder": ["encoder.block"],
-                "text_encoder_2": ["model.layers"],
-            }[name]
-        ),
+        adapters={"fp8": adapter},
         settings=SimpleNamespace(
             gemm_targets=GemmTargets(
                 text_encoder=Select(
@@ -1277,67 +1140,39 @@ def test_eager_te_adapter_maps_multiple_components_and_logs_each(monkeypatch):
         ),
         _loader=SimpleNamespace(build_meta_component=lambda name, fp8=False: (name, fp8)),
     )
-    prepared = {
-        name: SimpleNamespace(
-            descriptor=SimpleNamespace(
-                materialization_mode="streaming",
-                log_message=lambda name=name: f"{name} descriptor",
-            ),
-            quantization_config=f"{name}-config",
-        )
-        for name in ("text_encoder", "text_encoder_2")
-    }
     calls = []
 
     def prepare(
-        adapter,
-        *,
-        component_name,
-        targets,
-        model_factory,
-        stream_quant,
-        supports_post_load,
+        used_adapter, *, component_name, roots, leaf_format, whole, model_factory, stream_quant, supports_post_load
     ):
         calls.append(
             (
+                used_adapter,
                 component_name,
-                tuple(targets),
+                tuple(roots),
+                leaf_format(f"{roots[0]}.0.q"),
+                leaf_format("embed_tokens"),
+                whole,
                 model_factory(),
                 stream_quant,
                 supports_post_load,
             )
         )
-        return prepared[component_name]
+        return _prepared("streaming", f"{component_name}-config", f"{component_name} descriptor", roots)
 
-    monkeypatch.setattr(
-        "xfuser.model_executor.models.runner_models.loading.quant_adapter.prepare_text_encoder_load",
-        prepare,
-    )
+    monkeypatch.setattr(text_encoder_plan, "prepare_text_encoder_load", prepare)
     monkeypatch.setattr(
         "xfuser.model_executor.models.runner_models.loading.text_encoder_adapter.TextEncoderFrameworkAdapter.pipeline_quantization_config",
         lambda self, mapping, existing=None: setattr(sentinel, "quant_mapping", dict(mapping)) or sentinel,
     )
     monkeypatch.setattr(text_encoder_plan, "log", logs.append)
 
-    _attach_backends(runner)
     kwargs, config = text_encoder_plan.plan_text_encoders(loader_for(runner))
 
     assert kwargs == {}
     assert calls == [
-        (
-            "text_encoder",
-            ("encoder.block",),
-            ("text_encoder", False),
-            True,
-            True,
-        ),
-        (
-            "text_encoder_2",
-            ("model.layers",),
-            ("text_encoder_2", False),
-            True,
-            True,
-        ),
+        (adapter, "text_encoder", ("encoder.block",), "fp8", None, True, ("text_encoder", False), True, True),
+        (adapter, "text_encoder_2", ("model.layers",), "fp8", None, True, ("text_encoder_2", False), True, True),
     ]
     assert config is sentinel
     assert config.quant_mapping == {
@@ -1354,113 +1189,41 @@ def test_eager_te_adapter_maps_multiple_components_and_logs_each(monkeypatch):
     }
 
 
-def test_a_non_fp8_run_still_stores_the_encoder_at_fp8(monkeypatch):
-    """The encoder's loaders carry one format, so a run that named another
-    still gets FP8 here -- and is recorded under it, so the format-agnostic
-    walks leave those leaves where this route put them.
-
-    This route no longer explains itself: the plan pins the component and says
-    so on its own line, which is pinned by
-    `tests/quant/test_gemm_targets.py::test_the_log_names_a_pinned_component_and_why`.
-    """
-    from xfuser.model_executor.quant.targets import resolve
-    from xfuser.config.gemm import GemmQuantizationSpec
-
+@pytest.mark.parametrize("profile", ["fp4", "low=fp4,high=fp6"])
+def test_a_non_fp8_run_still_stores_the_encoder_at_fp8(monkeypatch, profile):
+    """The text-encoder loaders place FP8 only, so the plan gives the encoder FP8 in each run."""
     logs = []
-    targets = GemmTargets(text_encoder=Select(roots=("text_encoder.encoder.block",)))
-    runner = SimpleNamespace(
-        load_contract=SimpleNamespace(requested_format=SimpleNamespace(value="fp4")),
-        fp8_backend=_fp8_adapter("aiter"),
-        _replicated_broadcast_load=lambda: False,
-        _memory_efficient_fsdp_load=lambda: False,
-        settings=SimpleNamespace(gemm_targets=targets),
+    adapter = _fp8_adapter("aiter")
+    runner = _encoder_runner(
+        adapter=adapter,
+        profile=profile,
         _loader=SimpleNamespace(build_meta_component=lambda name, fp8=False: object()),
-    )
-    monkeypatch.setattr(
-        "xfuser.model_executor.models.runner_models.loading.quant_adapter.prepare_text_encoder_load",
-        lambda adapter, **kwargs: SimpleNamespace(
-            descriptor=SimpleNamespace(
-                materialization_mode="post_load",
-                log_message=lambda: "text_encoder quantization: requested=fp8",
-            ),
-            quantization_config=None,
-        ),
-    )
-    monkeypatch.setattr(text_encoder_plan, "log", logs.append)
-
-    _attach_backends(runner)
-    loader = loader_for(runner)
-    gemm_plan = resolve(
-        targets,
-        GemmQuantizationSpec.parse("fp4"),
-        enable=("transformer", "text_encoder"),
-        component_formats={"text_encoder": ("fp8",)},
-    )
-    loader.quantization_plan = SimpleNamespace(
-        gemm_plan=gemm_plan,
-        component_format=partial(QuantizationPlan.component_format, SimpleNamespace(gemm_plan=gemm_plan)),
-    )
-    text_encoder_plan.plan_text_encoders(loader)
-
-    # The run named FP4; the encoder is pinned to FP8 and recorded there.
-    assert gemm_plan.format_for("text_encoder.encoder.block.0.attn.q") == "fp8"
-    assert loader.quantization_ledger.streamed_at("fp4") == set()
-    assert any("requested=fp8" in message for message in logs)
-
-
-def test_hybrid_meta_te_uses_the_fp8_adapter(monkeypatch):
-    sentinel = _fp8_adapter("torchao")
-    runner = SimpleNamespace(
-        # A tiered run names FP8 for its high tier, and the encoder is placed
-        # by whatever stores FP8 here -- the same adapter a pure FP8 run uses.
-        load_contract=SimpleNamespace(requested_format=SimpleNamespace(value="fp4")),
-        fp8_backend=None,
-        blockwise_fp8_backend=sentinel,
-        _replicated_broadcast_load=lambda: False,
-        _memory_efficient_fsdp_load=lambda: True,
-        fp8=SimpleNamespace(component_targets=lambda name: ["encoder.block"]),
-        settings=SimpleNamespace(gemm_targets=GemmTargets(text_encoder=Select(roots=("text_encoder.encoder.block",)))),
-        _loader=SimpleNamespace(
-            meta_te_kwargs=lambda: ({"text_encoder": "meta"}, None),
-            build_meta_component=lambda name, fp8=False: object(),
-            will_fill_blockwise=lambda name: False,
-        ),
     )
     observed = []
 
-    def prepare(adapter, **kwargs):
-        observed.append(adapter)
-        return SimpleNamespace(
-            descriptor=SimpleNamespace(
-                materialization_mode="post_load",
-                log_message=lambda: "post-load",
-            ),
-            quantization_config=None,
-        )
+    def prepare(used_adapter, **kwargs):
+        observed.append(used_adapter)
+        return _prepared("post_load", message="text_encoder quantization: requested=fp8")
 
-    monkeypatch.setattr(
-        "xfuser.model_executor.models.runner_models.loading.quant_adapter.prepare_text_encoder_load",
-        prepare,
-    )
-    monkeypatch.setattr(text_encoder_plan, "log", lambda message: None)
+    monkeypatch.setattr(text_encoder_plan, "prepare_text_encoder_load", prepare)
+    monkeypatch.setattr(text_encoder_plan, "log", logs.append)
 
-    _attach_backends(runner)
-    kwargs, config = text_encoder_plan.plan_text_encoders(loader_for(runner))
+    loader = loader_for(runner)
+    text_encoder_plan.plan_text_encoders(loader)
 
-    assert (kwargs, config) == ({"text_encoder": "meta"}, None)
-    assert observed == [sentinel]
+    assert loader.quantization_plan.gemm_plan.format_for("text_encoder.encoder.block.0.attn.q") == "fp8"
+    assert observed == [adapter]
+    assert ("text_encoder", "fp8") in loader.quantization_ledger.described
+    assert loader.quantization_ledger.already_quantized() == set()
+    assert any("requested=fp8" in message for message in logs)
 
 
 def test_meta_te_placement_disables_torchao_native_pipeline_streaming(
     monkeypatch,
 ):
-    runner = SimpleNamespace(
-        load_contract=SimpleNamespace(requested_format=SimpleNamespace(value="fp8")),
-        _replicated_broadcast_load=lambda: False,
-        _memory_efficient_fsdp_load=lambda: True,
-        fp8_backend=_fp8_adapter("torchao"),
-        fp8=SimpleNamespace(component_targets=lambda name: ["encoder.block"]),
-        settings=SimpleNamespace(gemm_targets=GemmTargets(text_encoder=Select(roots=("text_encoder.encoder.block",)))),
+    runner = _encoder_runner(
+        fsdp_meta=True,
+        adapter=_fp8_adapter("torchao"),
         _loader=SimpleNamespace(
             meta_te_kwargs=lambda: ({"text_encoder": "meta"}, None),
             build_meta_component=lambda name, fp8=False: object(),
@@ -1471,21 +1234,11 @@ def test_meta_te_placement_disables_torchao_native_pipeline_streaming(
 
     def prepare(adapter, **kwargs):
         observed.append((kwargs["stream_quant"], kwargs["supports_post_load"]))
-        return SimpleNamespace(
-            descriptor=SimpleNamespace(
-                materialization_mode="post_load",
-                log_message=lambda: "post-load",
-            ),
-            quantization_config=None,
-        )
+        return _prepared("post_load")
 
-    monkeypatch.setattr(
-        "xfuser.model_executor.models.runner_models.loading.quant_adapter.prepare_text_encoder_load",
-        prepare,
-    )
+    monkeypatch.setattr(text_encoder_plan, "prepare_text_encoder_load", prepare)
     monkeypatch.setattr(text_encoder_plan, "log", lambda message: None)
 
-    _attach_backends(runner)
     kwargs, config = text_encoder_plan.plan_text_encoders(loader_for(runner))
 
     assert (kwargs, config) == ({"text_encoder": "meta"}, None)
@@ -1493,81 +1246,69 @@ def test_meta_te_placement_disables_torchao_native_pipeline_streaming(
     assert runner.quantization_ledger.streamed_at("fp8") == set()
 
 
-def test_a_blockwise_filled_text_encoder_needs_no_post_load_fallback(monkeypatch):
-    """The refusal below objects to converting a layout after FSDP wraps it.
-
-    A blockwise-filled encoder is quantized per block on the way in from disk, before wrapping, so
-    the objection does not apply and TorchAO can quantize a text encoder on the FSDP meta path. This
-    is the case the blockwise fill exists for, so reaching prepare_text_encoder_load here would
-    mean the encoder had been routed back to the whole-encoder rank0 load.
-    """
-
-    adapter = SimpleNamespace(
-        backend=SimpleNamespace(value="torchao"),
-        format=SimpleNamespace(value="fp8"),
-        storage_semantics="",
-        parameter_semantics="tensor_subclass_parameter",
-        auxiliary_state_semantics="backend_managed",
-        trainability="inference_only",
-        serialization="torchao_version_dependent",
-        fills_blocks_locally=True,
-    )
-    runner = SimpleNamespace(
-        load_contract=SimpleNamespace(requested_format=SimpleNamespace(value="fp8")),
-        _replicated_broadcast_load=lambda: False,
-        _memory_efficient_fsdp_load=lambda: True,
-        fp8_backend=adapter,
-        fp8=SimpleNamespace(component_targets=lambda name: ["encoder.block"]),
-        settings=SimpleNamespace(
-            gemm_targets=GemmTargets(text_encoder=Select(roots=("text_encoder.encoder.block",))),
-            fsdp_strategy={"text_encoder": {"wrap_attrs": ["encoder.block"]}},
+def test_meta_te_placement_keeps_quantize_on_load_for_a_backend_with_the_meta_layout(monkeypatch):
+    runner = _encoder_runner(
+        replicated=True,
+        adapter=_fp8_adapter("aiter"),
+        _loader=SimpleNamespace(
+            meta_te_kwargs_replicated=lambda config: ({"text_encoder": "meta"}, config),
+            build_meta_component=lambda name, fp8=False: object(),
         ),
+    )
+    observed = []
+
+    def prepare(adapter, **kwargs):
+        observed.append((kwargs["stream_quant"], kwargs["supports_post_load"]))
+        return _prepared("post_load")
+
+    monkeypatch.setattr(text_encoder_plan, "prepare_text_encoder_load", prepare)
+    monkeypatch.setattr(text_encoder_plan, "log", lambda message: None)
+
+    text_encoder_plan.plan_text_encoders(loader_for(runner))
+
+    assert observed == [(True, True)]
+
+
+def test_a_blockwise_filled_text_encoder_needs_no_post_load_fallback(monkeypatch):
+    """A blockwise fill quantizes each block before FSDP wraps it.
+
+    Thus a backend that stores tensor subclasses can quantize a text encoder on the FSDP meta
+    path, and the encoder must not go back to the whole-encoder load on rank 0.
+    """
+    runner = _encoder_runner(
+        fsdp_meta=True,
+        adapter=_fp8_adapter("torchao"),
         _loader=SimpleNamespace(
             meta_te_kwargs=lambda: ({"text_encoder": "meta"}, None),
             build_meta_component=lambda name, fp8=False: object(),
             will_fill_blockwise=lambda name: True,
         ),
     )
+    runner.settings.fsdp_strategy = {"text_encoder": {"wrap_attrs": ["encoder.block"]}}
 
     monkeypatch.setattr(
-        "xfuser.model_executor.models.runner_models.loading.quant_adapter.prepare_text_encoder_load",
+        text_encoder_plan,
+        "prepare_text_encoder_load",
         lambda *a, **k: pytest.fail("a blockwise-filled encoder was routed to the whole-encoder rank0 load"),
     )
-    monkeypatch.setattr(text_encoder_plan, "log", lambda message: None)
 
-    _attach_backends(runner)
     kwargs, config = text_encoder_plan.plan_text_encoders(loader_for(runner))
 
     assert (kwargs, config) == ({"text_encoder": "meta"}, None)
-    # Recorded as already quantized, so the post-load walk leaves the filled blocks alone.
+    # The ledger records the filled blocks, so the conversion after the load leaves them.
     assert ("text_encoder", "fp8") in runner.quantization_ledger.described
-    assert runner.quantization_ledger.streamed_at("fp8")
+    assert runner.quantization_ledger.streamed_at("fp8") == {"text_encoder.encoder.block"}
 
 
-def test_meta_fsdp_rejects_text_encoder_post_load_fallback(monkeypatch):
-    runner = SimpleNamespace(
-        load_contract=SimpleNamespace(requested_format=SimpleNamespace(value="fp8")),
-        _replicated_broadcast_load=lambda: False,
-        _memory_efficient_fsdp_load=lambda: True,
-        fp8_backend=_fp8_adapter("aiter"),
-        fp8=SimpleNamespace(component_targets=lambda name: ["encoder.block"]),
-        settings=SimpleNamespace(gemm_targets=GemmTargets(text_encoder=Select(roots=("text_encoder.encoder.block",)))),
+def test_meta_fsdp_rejects_text_encoder_post_load_fallback():
+    runner = _encoder_runner(
+        fsdp_meta=True,
+        adapter=_fp8_adapter("aiter", te_streams_reason="transformers>=5.0 is required"),
         _loader=SimpleNamespace(
             build_meta_component=lambda name, fp8=False: object(),
             will_fill_blockwise=lambda name: False,
         ),
     )
 
-    def prepare(adapter, **kwargs):
-        if not kwargs["supports_post_load"]:
-            raise RuntimeError("text_encoder FP8 cannot fall back before allocation")
-        pytest.fail("memory-efficient FSDP incorrectly allowed post-load")
-
-    monkeypatch.setattr(
-        "xfuser.model_executor.models.runner_models.loading.quant_adapter.prepare_text_encoder_load",
-        prepare,
-    )
-
-    _attach_backends(runner)
-    with pytest.raises(RuntimeError, match="before allocation"):
+    with pytest.raises(RuntimeError, match="before allocation: transformers>=5.0 is required"):
         text_encoder_plan.plan_text_encoders(loader_for(runner))

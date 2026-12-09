@@ -1,250 +1,104 @@
-"""Which implementation stores each format this run names, and whether FSDP permits it.
+"""The backends that a run quantizes with, and the walk that converts the linear layers of a module.
 
-Selection is a question about the run, not about being a diffusion model, so it lives here rather
-than on the runner base. ``ModelLoader`` owns the one cached selection for the run.
+The run names formats, and the plan gives each module a format. ``QuantizationBackends`` selects
+the implementation that stores each format on this machine, checks that the run can use it, and
+converts modules. ``ModelLoader`` owns one instance for the run, so each part of the load gets
+the same adapters.
 
-A format is a lookup: the run names one, ``_impl_for`` says which implementation has it on this
-machine, and ``adapter_for`` returns that one converter. Nothing above asks which format it got
-back, and a format arriving as the run's low tier resolves exactly as it would as the high one.
-
-Whether that implementation is *allowed* is a second question, and not independent: some storage
-forms cannot be sharded. A TorchAO Float8Tensor inside an FSDP2 block needs patches the environment
-may not have, so ``places_under_fsdp2`` runs before allocation and fails there rather than at the
-first all-gather.
-
-Adapters are cached: selecting one probes the environment, and every consumer must get the same
-answer. The cache lives on the instance, which is itself cached on the model, so it lasts as long as
-the run and no longer.
+The selection probes the machine only for the backends that the run asks about.
 """
 
-import functools
+from typing import Optional
 
-from .contracts import IMPL_PREFERENCE as _IMPL_PREFERENCE
-from .quant_adapter import module_paths_overlap
+from xfuser.model_executor.quant.targets import is_under, relative_to
+from .contracts import UnsupportedLoadContract
+from .quant_adapter import Capabilities, adapter_class, implementations, validate_fsdp_placement
 
 
 class QuantizationBackends:
-    """The adapters this run quantizes through, and the placement rules that gate them.
+    """The adapters of one run, selected on first use and then kept."""
 
-    Holds the ``xFuserModel`` to read its load contract, settings, and config. Keeps no state beyond
-    the adapter caches, so it stays correct across the settings edits some runners make while
-    loading.
-    """
-
-    def __init__(self, loader) -> None:
+    def __init__(self, loader, capabilities: Optional[Capabilities] = None) -> None:
         self.loader = loader
         self.model = loader.model
+        self.capabilities = capabilities or Capabilities()
         self._adapters = {}
 
+    @property
+    def plan(self):
+        return self.loader.quantization_plan.gemm_plan
+
     def preflight(self) -> None:
-        """Resolve and validate every adapter this run will need.
-
-        Before allocation, so "this cannot be sharded here" is a startup error
-        rather than a failure at the first all-gather.
-        """
-        for format_name in self._required_formats():
-            _ = self.adapter_for(format_name)
-        self.assert_hybrid_schedule_is_implementable()
-
-    def assert_hybrid_schedule_is_implementable(self) -> None:
-        """Refuse a per-step pair neither half of which can be built.
-
-        The schedule holds both formats at every leaf and picks one per step,
-        so the low side has to compose the pair and the high side has to be
-        installable one layer at a time. Checked here rather than at the first
-        converted leaf, where it would be an AttributeError mid-load.
-        """
-
-        from .contracts import UnsupportedLoadContract
-
-        plan = self.loader.quantization_plan.gemm_plan
-        if plan is None or plan.hybrid_companion_format is None:
+        """Select and check each backend that the run needs, before the load allocates weights."""
+        plan = self.plan
+        if plan is None:
             return
-        companion = self.adapter_for(plan.hybrid_companion_format)
-        if companion is not None and not companion.builds_one_layer():
-            raise UnsupportedLoadContract(
-                f"{companion.impl} {companion.format_name} cannot install one "
-                "layer at a time, so it cannot be the high half of a per-step "
-                "GEMM schedule; drop --use_hybrid_gemm_schedule or name a "
-                "high format that can"
-            )
+        config = self.model.config
+        eager = not (
+            getattr(config, "fully_shard_degree", 1) > 1
+            or getattr(config, "memory_efficient_sharding", False)
+            or getattr(config, "memory_efficient_replicated_load", False)
+        )
+        for format_name in plan.formats:
+            adapter = self.adapter_for(format_name)
+            if adapter.eager_only_reason and not eager:
+                raise UnsupportedLoadContract(adapter.eager_only_reason)
+            reason = adapter.unsupported_reason(config, plan)
+            if reason:
+                raise UnsupportedLoadContract(reason)
 
-    def hybrid_companion(self, format_name: str, *, device):
-        """The per-step alternate the schedule pairs with `format_name`, if any.
+    def implementations_for(self, format_name: str) -> tuple:
+        """The implementations of a format that the model allows, in order of preference."""
+        capabilities = getattr(self.model, "capabilities", None)
+        allowed = (getattr(capabilities, "gemm_implementations", None) or {}).get(format_name)
+        return tuple(impl for impl in implementations(format_name) if allowed is None or impl in allowed)
 
-        The run names both formats and the plan says which is which, so the
-        pairing is composed here rather than inside either converter. `device`
-        is the one the low half is being built on: the companion is the same
-        leaf in another precision and belongs beside it, not wherever the
-        source weight happened to be resting.
-        """
-
-        plan = self.loader.quantization_plan.gemm_plan
-        if plan is None or plan.hybrid_companion_format is None or format_name != plan.low:
-            return None
-        companion = self.adapter_for(plan.hybrid_companion_format)
-        if companion is None:
-            return None
-        return companion.layer_factory(device=device)
-
-    @functools.cached_property
-    def capabilities(self):
-        """Every (format, implementation) this machine offers, probed once.
-
-        Narrowed to the formats the run named: some probes import kernels,
-        which is not free on a machine that will never place them. Read off the
-        spec rather than the resolved plan, so a run whose model declares no
-        targets still gets a truthful answer about what it asked for.
-        """
-
-        from .backend_capabilities import probe_backend_capabilities
-
-        return probe_backend_capabilities(wanted=self._formats_requested())
-
-    def impl_for(self, format_name: str) -> str | None:
-        """Which implementation stores this format on this machine.
-
-        First available wins. Each probe is already gated to the hardware its
-        kernels run on -- AITER FP8 block-scale to RDNA4, NVFP4 to Blackwell,
-        MXFP4 to ROCm -- so the order below is a preference between two that
-        could both work, not a hardware test repeated here.
-        """
-        for impl in _IMPL_PREFERENCE.get(format_name, ()):
+    def impl_for(self, format_name: str) -> Optional[str]:
+        """The implementation that stores a format on this machine, or None when there is none."""
+        for impl in self.implementations_for(format_name):
             if self.capabilities.of(format_name, impl).available:
                 return impl
         return None
 
-    def _select(self, format_name: str):
-        """Resolve one format to its adapter, refusing what cannot be placed.
-
-        The run names a format; this says which implementation stores it here
-        and whether what that implementation stores can be sharded where this
-        run will put it. Both answers are the same for a format whether it
-        arrived as the run's low tier or its high one.
-        """
-
-        # Imported for its registrations: each adapter class registers the
-        # one pair it stores as it is defined.
-        from . import backend_adapters  # noqa: F401
-        from .contracts import UnsupportedLoadContract
-        from .quant_adapter import build_adapter, validate_fsdp_placement
-
-        impl = self.impl_for(format_name)
-        if impl is None:
-            raise UnsupportedLoadContract(
-                f"this run asked for {format_name}, which nothing here can store: " + self.why_not(format_name)
-            )
-        capability = self.capabilities.of(format_name, impl)
-        plan = self.loader.quantization_plan.gemm_plan
-        adapter = build_adapter(
-            format_name,
-            impl,
-            capability=capability,
-            # Only the format a step actually runs in bf16-vs-quantized pairs
-            # can refuse the schedule; the companion never drives it.
-            hybrid=(plan is not None and plan.hybrid_companion_format is not None and format_name == plan.low),
-        )
-        validate_fsdp_placement(
-            adapter,
-            capability=capability,
-            required=self.places_under_fsdp2(format_name),
-        )
-        return adapter
-
     def why_not(self, format_name: str) -> str:
-        """What each implementation of a format said when it was probed."""
-        tried = _IMPL_PREFERENCE.get(format_name)
-        if not tried:
-            return f"{format_name} is not a GEMM format this build knows"
-        return "; ".join(f"{impl}: {self.capabilities.of(format_name, impl).reason or 'unavailable'}" for impl in tried)
+        """The reason that each implementation of a format cannot store it here."""
+        known = implementations(format_name)
+        if not known:
+            return f"{format_name} is not a GEMM format that this build knows"
+        allowed = self.implementations_for(format_name)
+        reasons = []
+        for impl in known:
+            if impl in allowed:
+                reasons.append(f"{impl}: {self.capabilities.of(format_name, impl).reason or 'unavailable'}")
+            else:
+                reasons.append(f"{impl}: {type(self.model).__name__} does not declare this implementation")
+        return "; ".join(reasons)
 
-    def assert_offload_is_compatible(self) -> None:
-        """Refuse an offload mode an implementation in play cannot survive.
+    def adapter_class_for(self, format_name: str):
+        """The adapter class that stores a format on this machine, or None when there is none."""
+        impl = self.impl_for(format_name)
+        return None if impl is None else adapter_class(format_name, impl)
 
-        Each converter says whether its stored weights survive the host round
-        trip the hook performs, and carries the measured reason. An
-        implementation that says nothing is left alone: refusing it would
-        assert a claim nobody has tested.
-        """
-
-        from .contracts import UnsupportedLoadContract
-
-        config = self.model.config
-        offload_flags = tuple(
-            flag
-            for flag in (
-                "enable_model_cpu_offload",
-                "enable_sequential_cpu_offload",
-                "enable_group_cpu_offload",
-            )
-            if getattr(config, flag, False)
-        )
-        for format_name in self._required_formats():
-            adapter = self.adapter_for(format_name)
-            if offload_flags and getattr(adapter, "packs_from_device_resident_source", False):
-                raise UnsupportedLoadContract(
-                    f"{', '.join('--' + flag for flag in offload_flags)} cannot be "
-                    f"combined with {format_name} on the {adapter.impl} backend: "
-                    "packing reads each source weight on the device it will compute "
-                    "on, and offload leaves it on the host."
-                )
-        if not getattr(config, "enable_group_cpu_offload", False):
-            return
-        leg = "pinned" if getattr(config, "group_offload_low_cpu_mem", False) else "unpinned"
-        for format_name in self._required_formats():
-            adapter = self.adapter_for(format_name)
-            refusal = getattr(adapter, "group_offload_refusal", None)
-            if not refusal:
-                continue
-            raise UnsupportedLoadContract(
-                f"--enable_group_cpu_offload cannot be combined with "
-                f"{format_name} on the {adapter.impl} backend: {refusal[leg]}. "
-                "Offload at a format that survives the host round trip, or run "
-                "without offload."
-            )
-
-    def _formats_requested(self) -> frozenset:
-        """Every format this run will place.
-
-        The plan's answer, not the spec's: a component the plan pins -- the
-        text encoder, whose loaders carry one format -- places a format the
-        spec never names, and it still has to be storable here. Reading the
-        spec meant the narrowing told that one caller its format "was not
-        requested" and refused the load.
-
-        An unmigrated model has no plan, so the spec is all there is.
-        """
-        spec = getattr(self.model.config, "gemm_quantization_spec", None)
-        if spec is None:
-            return frozenset()
-        plan = self.loader.quantization_plan.gemm_plan
-        if plan is not None:
-            # Every format the plan places, pins and the per-step companion
-            # included: a component held at a format of its own still has to
-            # be storable here.
-            return frozenset(plan.required_formats)
-        return frozenset(spec.formats) - {"none"}
-
-    def _required_formats(self) -> tuple:
-        """Every format this run has to be able to store, low first."""
-        plan = self.loader.quantization_plan.gemm_plan
-        return () if plan is None else plan.required_formats
-
-    def adapter_for(self, format_name: str):
-        """The implementation that stores one format on this machine.
-
-        A lookup, not a slot. The run names formats and the plan says which
-        module takes which; this turns a format into the one thing that can
-        store it here. Nothing above it asks which format it got back.
-        """
+    def adapter_for(self, format_name: Optional[str]):
+        """The adapter that stores a format on this machine. Refuses a format that nothing can store."""
         if format_name in (None, "none"):
             return None
         if format_name not in self._adapters:
             self._adapters[format_name] = self._select(format_name)
         return self._adapters[format_name]
 
+    def _select(self, format_name: str):
+        impl = self.impl_for(format_name)
+        if impl is None:
+            raise UnsupportedLoadContract(
+                f"this run asked for {format_name}, which nothing here can store: {self.why_not(format_name)}"
+            )
+        adapter = adapter_class(format_name, impl)(self.capabilities.of(format_name, impl))
+        validate_fsdp_placement(adapter, required=self.places_under_fsdp2(format_name))
+        return adapter
+
     def _fsdp_target_paths(self) -> set:
-        """Every pipe-level module path FSDP will wrap, empty when nothing is sharded."""
+        """Each pipeline path that FSDP wraps. Empty when the run does not shard."""
         if self.model.config.fully_shard_degree <= 1:
             return set()
         return {
@@ -254,35 +108,88 @@ class QuantizationBackends:
         }
 
     def places_under_fsdp2(self, format_name: str) -> bool:
-        """Whether an FSDP2-wrapped block will hold this format's parameters.
-
-        One question for every format. `reach` already covers a carve-out named
-        below a target rather than at it, and the per-step companion, which is
-        installed at every leaf the low pass reaches. Whether landing there is
-        a *problem* is the adapter's answer, not this one's -- a plain packed
-        parameter shards, a tensor subclass may not.
-        """
-        fsdp_target_paths = self._fsdp_target_paths()
-        if not fsdp_target_paths:
-            return False
-        plan = self.loader.quantization_plan.gemm_plan
+        """Whether a module that FSDP2 wraps will hold parameters of this format."""
+        plan = self.plan
         if plan is None:
             return False
-        roots = plan.reach(format_name)
-        return any(module_paths_overlap(root, fsdp_path) for root in roots for fsdp_path in fsdp_target_paths)
+        return any(format_name in plan.formats_under(path) for path in self._fsdp_target_paths())
 
     def transformer_adapter(self, component_name: str):
-        """The adapter and component-relative targets owning one transformer.
+        """The adapter of the first format that a component takes, and the targets of the component.
 
-        The low format wins where it claims the component, and the high one
-        answers for a component the low format never reaches -- which is the
-        only sense in which this still knows there are two.
+        The targets are relative to the component. A component with two formats names the low
+        format first.
         """
-        plan = self.loader.quantization_plan.gemm_plan
+        plan = self.plan
         if plan is None:
             return None, ()
-        for conversion in plan.conversion_passes:
-            targets = plan.relative_to(component_name, plan.roots(conversion.format))
-            if targets:
-                return self.adapter_for(conversion.format), targets
-        return None, ()
+        formats = plan.formats_under(component_name)
+        if not formats:
+            return None, ()
+        return self.adapter_for(formats[0]), relative_to(component_name, plan.roots())
+
+    def quantize(
+        self,
+        module,
+        path: str,
+        *,
+        device,
+        offload: bool = False,
+        before_device_move: Optional[bool] = None,
+        skip_recorded: bool = True,
+    ) -> dict:
+        """Quantize the linear layers below ``module`` to the formats that the plan gives them.
+
+        ``path`` is the pipeline path of ``module``: the plan and the ledger use pipeline paths.
+        ``offload`` is set when the run uses CPU offload.
+        ``before_device_move`` selects the backends that convert on that side of the device move.
+        None selects all backends.
+        ``skip_recorded`` leaves the paths that the ledger records as quantized during the load.
+        Returns the number of converted layers for each format.
+        """
+        from xfuser.core.utils.runner_utils import move_module_to_device
+        from xfuser.model_executor.layers.hybrid_linear import xFuserHybridLinear
+        from xfuser.model_executor.quant.linear_conversion import replace_linears, shared_linear
+
+        plan = self.plan
+        counts = {}
+        if plan is None or not plan.quantizes:
+            return counts
+        recorded = self.loader.quantization_ledger.already_quantized() if skip_recorded else ()
+        moves_module = False
+
+        def convert(linear, fqn):
+            nonlocal moves_module
+            leaf_path = f"{path}.{fqn}"
+            format_name = plan.format_for(leaf_path)
+            if format_name is None or any(is_under(leaf_path, owner) for owner in recorded):
+                return None
+            adapter = self.adapter_for(format_name)
+            if before_device_move is not None and adapter.converts_before_device_move != before_device_move:
+                return None
+            if not adapter.accepts(linear):
+                return None
+
+            companion = None
+            if format_name == plan.low and plan.hybrid_high is not None:
+                companion = self.adapter_for(plan.hybrid_high)
+                if not companion.accepts(linear):
+                    companion = None
+            # The per-step schedule needs two layers from the one full-precision weight.
+            twin = shared_linear(linear) if companion is not None else None
+            layer = adapter.quantize_linear(linear, device=device)
+            if companion is not None:
+                layer = xFuserHybridLinear(
+                    high_precision_linear=companion.quantize_linear(twin, device=device),
+                    low_precision_linear=layer,
+                )
+            if offload and adapter.evicts_under_offload:
+                layer.to("cpu")
+            moves_module = moves_module or adapter.moves_module_to_device
+            counts[format_name] = counts.get(format_name, 0) + 1
+            return layer
+
+        replace_linears(module, convert)
+        if moves_module:
+            move_module_to_device(module, device)
+        return counts

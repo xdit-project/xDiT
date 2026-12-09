@@ -49,9 +49,9 @@ def test_device_arch_reports_no_arch_on_npu(monkeypatch):
 
 
 def test_gcn_arch_name_is_none_on_npu(npu_effective):
-    from xfuser.model_executor.models.runner_models.loading import format_backends
+    from xfuser.model_executor.models.runner_models.loading import backend_capabilities
 
-    assert format_backends._gcn_arch_name() is None
+    assert backend_capabilities.gcn_arch_name() is None
 
 
 def test_cuda_capability_treats_none_capability_as_unmet():

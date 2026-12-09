@@ -19,7 +19,7 @@ from xfuser.core.utils.runner_utils import (
     rgetattr,
 )
 from xfuser.envs import get_device
-from .quant_adapter import module_paths_overlap
+from xfuser.model_executor.quant.targets import paths_overlap
 
 
 def shard_pipeline_components(loader) -> None:
@@ -177,16 +177,6 @@ def _wrapped_block_paths(component, component_name, wrap_attrs):
     return tuple(paths)
 
 
-def _block_local_targets(targets, block_path):
-    local = []
-    for target in targets:
-        if target == block_path or block_path.startswith(f"{target}."):
-            return ("",)
-        if target.startswith(f"{block_path}."):
-            local.append(target[len(block_path) + 1 :])
-    return tuple(dict.fromkeys(local)) or None
-
-
 def build_block_quantize_fn(
     loader,
     component_name: str,
@@ -195,81 +185,39 @@ def build_block_quantize_fn(
     *,
     component=None,
 ):
-    """Per-block quantize callable (block, block_idx) -> None, or None when
-    this component is not quantized.
+    """Return a quantize callable ``(block, block_idx) -> None`` for the blocks of a component.
 
-    Targets resolve against each block's actual ``component.wrap_attr.index``
-    path; the callback index stays flattened across wrap attributes, which is
-    what the checkpoint fill counts in.
-
-    One pass per format the run named, rather than a boolean per format the
-    loader knows about. Each converter's filter asks the plan what a leaf
-    becomes, so a block whose format is split -- the whole block low, one
-    submodule held high -- needs no target arithmetic to stay disjoint, and a
-    pass whose format owns nothing in a block simply converts nothing.
+    Returns None when the run does not quantize the component. The callable gives each linear
+    layer of a block the format of the plan. The block index counts the blocks of all wrap
+    attributes in order, which is how the checkpoint fill counts them.
     """
 
     plan = loader.quantization_plan.gemm_plan
     if plan is None or not plan.quantizes:
         return None
-
-    device = get_device(local_rank)
-
-    by_format = {conversion.format: conversion.roots for conversion in plan.conversion_passes}
-
-    paths = [f"{component_name}.{attr}" for attr in wrap_attrs]
-    if not any(module_paths_overlap(path, root) for path in paths for roots in by_format.values() for root in roots):
+    wrapped = [f"{component_name}.{attr}" for attr in wrap_attrs]
+    if not any(paths_overlap(path, root) for path in wrapped for root in plan.roots()):
         return None
 
-    # Resolved once rather than per block: a format this run named needs a
-    # converter whether or not this particular block has leaves for it.
-    adapters = {}
-    for format_name in by_format:
-        adapter = loader.backends.adapter_for(format_name)
-        if adapter is None:
-            raise RuntimeError(f"{format_name.upper()} block conversion requested without a selected backend")
-        adapters[format_name] = adapter
+    # Select the adapters now, so that a format that nothing can store fails before the fill.
+    for path in wrapped:
+        for format_name in plan.formats_under(path):
+            loader.backends.adapter_for(format_name)
 
+    device = get_device(local_rank)
     block_paths = _wrapped_block_paths(component, component_name, wrap_attrs) if component is not None else None
     if block_paths is None and len(wrap_attrs) != 1:
         raise ValueError("multiple wrap_attrs require the component to resolve flattened block indices")
 
     def quantize_fn(block, block_idx: int) -> None:
-        # Stage slicing renumbers a rank's retained blocks, so the format a
-        # block takes follows the checkpoint path it was built from rather than
-        # its position in this rank's list.
+        # A PipeFusion stage keeps only some blocks and numbers them again, so the path comes from
+        # the checkpoint name of the block.
         if block_paths is not None:
             block_path = block_paths[block_idx]
         else:
             checkpoint_fqn = getattr(block, "_xfuser_checkpoint_fqn", f"{wrap_attrs[0]}.{block_idx}")
             block_path = f"{component_name}.{checkpoint_fqn}"
-        present = [
-            format_name
-            for format_name, adapter in adapters.items()
-            if _block_local_targets(by_format[format_name], block_path) is not None
-        ]
-
-        for format_name in present:
-            adapter = adapters[format_name]
-            convert_kwargs = {}
-            companion = loader.backends.hybrid_companion(format_name, device=device)
-            if companion is not None:
-                convert_kwargs.update(companion=companion)
-            adapter.convert_block(
-                block,
-                device=device,
-                filter_fn=_plan_target_filter(plan, block_path, format_name),
-                **convert_kwargs,
-            )
+        # The ledger records these blocks as quantized by this fill, so the fill does not ask it.
+        loader.backends.quantize(block, block_path, device=device, skip_recorded=False)
 
     return quantize_fn
-
-
-def _plan_target_filter(plan, block_path, format_name):
-    """Keep the leaves the plan gives to `format_name`, and no others."""
-
-    def filter_fn(_module, fqn):
-        path = f"{block_path}.{fqn}" if fqn else block_path
-        return plan.format_for(path) == format_name
-
-    return filter_fn

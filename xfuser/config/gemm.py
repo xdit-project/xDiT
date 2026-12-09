@@ -14,20 +14,9 @@ from typing import Any, Mapping
 import yaml
 
 
-#: The format names this build knows, for catching a typo at the command line
-#: rather than minutes later. It is not a capability list and not a list of
-#: pairs: whether a machine can store a format is one registry lookup at load
-#: time, and any two distinct names may be tiered. Kept here because argument
-#: parsing must not import the registry, which pulls in torch -- so
-#: ``test_the_parser_knows_exactly_the_formats_the_registry_does`` pins the two
-#: together instead.
-_KNOWN_FORMATS = frozenset({"none", "fp8", "fp4", "fp6", "a6w4", "int8"})
-#: Formats whose GEMM kernel refuses a small M. TorchAO's INT8 path lowers to
-#: ``torch._int_mm`` under ``torch.compile``, which needs M >= 16; the FP8 and
-#: MX kernels have no such floor. A module a model declares ``short_sequence``
-#: is left alone by these formats once sequence parallelism can chunk it below
-#: that -- see ``GemmTargets.short_sequence``.
-MIN_M_FORMATS = frozenset({"int8"})
+# The format names that --gemm_quantization accepts. The backend registry in
+# xfuser.model_executor.models.runner_models.loading.quant_adapter has at least one implementation for each name.
+GEMM_FORMATS = ("fp8", "fp4", "fp6", "a6w4", "int8")
 
 _CONFIG_SETTING_KEYS = frozenset(
     {
@@ -42,7 +31,7 @@ _CONFIG_SETTING_KEYS = frozenset(
 
 @dataclass(frozen=True)
 class GemmQuantizationSpec:
-    """Canonical transformer GEMM quantization selection."""
+    """The GEMM quantization that a run selects: one format, or a low format and a high format."""
 
     low: str = "none"
     high: str | None = None
@@ -53,19 +42,16 @@ class GemmQuantizationSpec:
         object.__setattr__(self, "low", low)
         object.__setattr__(self, "high", high)
 
-        unknown = [name for name in (low, high) if name is not None and name not in _KNOWN_FORMATS]
+        known = ("none", *GEMM_FORMATS)
+        unknown = [name for name in (low, high) if name is not None and name not in known]
         if unknown:
-            raise ValueError(
-                f"unknown GEMM quantization format(s) {unknown}; expected one of {', '.join(sorted(_KNOWN_FORMATS))}"
-            )
+            raise ValueError(f"unknown GEMM quantization format(s) {unknown}; expected one of {', '.join(known)}")
         if high is None:
             return
         if low == high:
             raise ValueError("GEMM low and high quantization formats must differ")
         if "none" in (low, high):
-            raise ValueError(
-                "a GEMM tier names a format to quantize to; use --gemm_quantization none to quantize nothing"
-            )
+            raise ValueError("a GEMM tier must name a format; use --gemm_quantization none to quantize nothing")
 
     @classmethod
     def parse(cls, value: GemmQuantizationSpec | str | None) -> GemmQuantizationSpec:
@@ -106,6 +92,11 @@ class GemmQuantizationSpec:
                 "tiered GEMM quantization requires both low and high; missing " + ", ".join(sorted(missing))
             )
         return cls(low=values["low"], high=values["high"])
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the run quantizes GEMMs."""
+        return self.low != "none"
 
     @property
     def is_tiered(self) -> bool:
@@ -157,13 +148,9 @@ def _normalize_config_setting(key: str, value):
             raise TypeError(f"{key} must be a string, list of strings, or null")
         if value is not None:
             tokens = tuple(token.strip().lower() for token in value.split(","))
-            # Any format this build knows, rather than the three that existed
-            # when the schedule was written: which pair can actually drive a
-            # per-step schedule is measured at load time, not listed here.
-            schedulable = _KNOWN_FORMATS - {"none"}
-            if not tokens or any(token not in schedulable for token in tokens):
+            if not tokens or any(token not in GEMM_FORMATS for token in tokens):
                 raise ValueError(
-                    f"{key} entries must name a quantization format ({', '.join(sorted(schedulable))}), got {value!r}"
+                    f"{key} entries must name a quantization format ({', '.join(GEMM_FORMATS)}), got {value!r}"
                 )
             return ",".join(tokens)
         return value

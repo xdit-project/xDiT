@@ -574,13 +574,13 @@ def _packed_copies(ex, gi, tensors, rank, peer, inbox):
 
 
 def _packed_views(ex, gi, inbox):
-    """Group gi's packed Q, K and V as their attention reads them: (payload, scale) each, every
-    buffer starting its own storage, the scale's keeping its padding."""
-    views, device = [], inbox.local.device
+    """Group gi's packed Q, K and V as their attention reads them: (payload, scale) each, as
+    views of the inbox; the scale's padding stays behind its view."""
+    views = []
     for t, layout in enumerate(ex.packed(gi, 0)):
         payload, scale = ex.packed_offsets[0][gi][t]
-        views.append(transport.device_bytes(inbox.ptr + payload, layout.payload_bytes, device))
-        views.append(transport.device_bytes(inbox.ptr + scale, layout.scale_bytes, device)[: layout.scale_view_bytes])
+        views.append(inbox.local[payload : payload + layout.payload_bytes])
+        views.append(inbox.local[scale : scale + layout.scale_view_bytes])
     return views
 
 

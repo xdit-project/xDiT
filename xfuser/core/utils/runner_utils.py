@@ -915,8 +915,6 @@ def quantize_linear_layers_to_nvfp4(
     skipped_small_count = 0
 
     for module in module_or_module_list_to_quantize:
-        # quantize_(device=...) would call .to(device) on the parent after converting its children.
-        move_module_to_device(module, device)
         for fqn, submodule in module.named_modules():
             if not isinstance(submodule, torch.nn.Linear):
                 continue
@@ -947,6 +945,8 @@ def quantize_linear_layers_to_nvfp4(
                 layer_min = min(mod.out_features, mod.in_features)
                 if layer_min < min_layer_size:
                     return False
+            # One bf16 layer at a time, so an offloaded module never has all its bf16 weights on the device.
+            move_module_to_device(mod, device)
             return True
 
         quantize_(module, config=nvfp4_config, filter_fn=nvfp4_filter_fn)
@@ -967,9 +967,15 @@ def quantize_linear_layers_to_nvfp4(
                     return False
                 if filter_fn is not None and not filter_fn(mod, fqn):
                     return False
-                return _layer_uses_fp8_override(fqn, fp8_layers, fp8_suffix_layers)
+                if not _layer_uses_fp8_override(fqn, fp8_layers, fp8_suffix_layers):
+                    return False
+                move_module_to_device(mod, device)
+                return True
 
             quantize_(module, config=fp8_config, filter_fn=fp8_filter_fn)
+
+        # Not quantize_(device=...): it ends with Module.to on the parent, which NVFP4 weights reject.
+        move_module_to_device(module, device)
 
     log(
         f"  [NVFP4] Summary: {quantized_count} layers quantized to NVFP4, "

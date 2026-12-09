@@ -7,7 +7,11 @@ without needing hardware.
 import pytest
 import torch
 
-from xfuser.core.utils.runner_utils import module_has_nvfp4_weights, move_module_to_device
+from xfuser.core.utils.runner_utils import (
+    module_has_nvfp4_weights,
+    move_module_to_device,
+    quantize_linear_layers_to_nvfp4,
+)
 
 
 @pytest.fixture
@@ -131,3 +135,46 @@ def test_module_has_nvfp4_weights_ignores_a_look_alike_outside_torchao():
 
     assert NVFP4Tensor.__module__ == __name__
     assert not module_has_nvfp4_weights(block)
+
+
+class _Stack(torch.nn.Module):
+    """Three linears and a norm, all on the host, as an offloaded transformer reaches quantization."""
+
+    def __init__(self):
+        super().__init__()
+        self.layers = torch.nn.ModuleList(torch.nn.Linear(32, 16, bias=False, dtype=torch.bfloat16) for _ in range(3))
+        self.norm = torch.nn.LayerNorm(16, dtype=torch.bfloat16)
+
+
+@pytest.fixture
+def quantized_layers(monkeypatch):
+    """Stand in for torchao's ``quantize_``, whose NVFP4 config needs an sm100+ GPU.
+
+    Each layer the filter accepts gets an NVFP4 weight on the host. Records the layer, the config,
+    and which parameters were on the target device at that moment.
+    """
+    quant_api = pytest.importorskip("torchao.quantization.quant_api", reason="torchao provides quantize_")
+    seen = []
+
+    def quantize_(module, config, filter_fn):
+        for fqn, submodule in list(module.named_modules()):
+            if filter_fn(submodule, fqn):
+                on_device = [name for name, param in module.named_parameters() if param.device.type == "meta"]
+                seen.append((fqn, type(config).__name__, on_device))
+                submodule.weight = _nvfp4_weight()
+
+    monkeypatch.setattr(quant_api, "quantize_", quantize_)
+    return seen
+
+
+def test_quantization_moves_one_bf16_layer_at_a_time_then_the_rest(quantized_layers):
+    stack = _Stack()
+
+    quantize_linear_layers_to_nvfp4(stack, fp8_layers=("layers.2",), device="meta")
+
+    assert quantized_layers == [
+        ("layers.0", "NVFP4DynamicActivationNVFP4WeightConfig", ["layers.0.weight"]),
+        ("layers.1", "NVFP4DynamicActivationNVFP4WeightConfig", ["layers.1.weight"]),
+        ("layers.2", "Float8DynamicActivationFloat8WeightConfig", ["layers.2.weight"]),
+    ]
+    assert {param.device.type for param in stack.parameters()} == {"meta"}

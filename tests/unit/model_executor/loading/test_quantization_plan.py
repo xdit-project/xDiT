@@ -238,6 +238,23 @@ def test_the_log_of_a_tiered_run_names_the_high_precision_tier(monkeypatch):
     ]
 
 
+def test_the_log_leaves_out_the_high_precision_entries_of_a_component_that_the_run_does_not_quantize(monkeypatch):
+    targets = GemmTargets(
+        transformer=Select(roots=(BLOCKS,)),
+        text_encoder=Select(roots=(TEXT_ENCODER,)),
+        keep_high=Select(roots=(TEXT_ENCODER,)),
+    )
+
+    assert _logged(monkeypatch, make_plan(targets, "low=fp4,high=fp8")) == [
+        "GEMM quantization: transformer.blocks -> FP4",
+    ]
+    assert _logged(monkeypatch, make_plan(targets, "low=fp4,high=fp8", quantize_text_encoder=True)) == [
+        "GEMM high-precision tier: format=fp8, modules=('text_encoder.encoder.block',), suffixes=()",
+        "GEMM quantization: transformer.blocks -> FP4",
+        "GEMM quantization: text_encoder.encoder.block -> FP8",
+    ]
+
+
 def test_the_log_of_a_per_step_schedule_names_both_formats(monkeypatch):
     plain = GemmTargets(transformer=Select(roots=(BLOCKS,)))
 

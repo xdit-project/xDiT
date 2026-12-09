@@ -132,11 +132,10 @@ class QuantizationPlan:
         if plan is None or not plan.quantizes:
             return
 
-        if plan.high is not None and (plan.keep_high or plan.hybrid):
-            log(
-                f"GEMM high-precision tier: format={plan.high}, "
-                f"modules={plan.keep_high.roots}, suffixes={plan.keep_high.suffixes}"
-            )
+        # The high-precision entries of a component that this run does not quantize have no effect.
+        held = tuple(root for root in plan.keep_high.roots if any(is_under(root, target) for target in plan.roots()))
+        if plan.high is not None and (held or plan.keep_high.suffixes or plan.hybrid):
+            log(f"GEMM high-precision tier: format={plan.high}, modules={held}, suffixes={plan.keep_high.suffixes}")
         for kind in plan.targeted:
             pin = plan.pinned.get(kind)
             for root in plan.roots(kind):

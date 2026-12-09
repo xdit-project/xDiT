@@ -314,3 +314,26 @@ def test_native_fp8_load_stays_on_accelerator_without_cpu_offload(monkeypatch):
     )
 
     assert transformer_load.native_quantization_device_map(model, adapter) == {"": 3}
+
+
+def test_model_offload_routes_only_nvfp4_components_through_tensor_moves(monkeypatch):
+    """Model offload moves whole components with Module.to, which NVFP4 weights reject."""
+    model, calls = _model(local_rank=0, monkeypatch=monkeypatch, enable_model_cpu_offload=True)
+    nvfp4_tensor = pytest.importorskip(
+        "torchao.prototype.mx_formats.nvfp4_tensor", reason="torchao provides NVFP4Tensor"
+    )
+    quantized = torch.nn.Linear(32, 16, bias=False, dtype=torch.bfloat16)
+    quantized.weight = torch.nn.Parameter(
+        nvfp4_tensor.NVFP4Tensor.to_nvfp4(torch.randn(16, 32, dtype=torch.bfloat16)), requires_grad=False
+    )
+    plain = torch.nn.Linear(32, 16, bias=False, dtype=torch.bfloat16)
+    model.pipe.components = {"transformer": quantized, "vae": plain}
+
+    xFuserModel._enable_options(model)
+
+    assert "model" in calls
+    assert "to" in vars(quantized)
+    assert "to" not in vars(plain)
+    with torch.inference_mode():
+        quantized.to("meta")
+    assert quantized.weight.qdata.device.type == "meta"

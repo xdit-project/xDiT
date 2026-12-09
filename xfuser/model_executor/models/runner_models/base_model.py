@@ -32,7 +32,9 @@ from xfuser.core.utils.runner_utils import (
     log_error,
     logger,
     load_dataset_prompts,
+    module_has_nvfp4_weights,
     rgetattr,
+    route_module_to_through_tensor_moves,
 )
 from xfuser.model_executor.models.runner_models.image_postprocess import enable_fast_pil_postprocess
 from xfuser.model_executor.layers import usp_sdma
@@ -751,6 +753,9 @@ class xFuserModel(abc.ABC):
             self.pipe.enable_sequential_cpu_offload(device=self._local_onload_device())
         elif self.config.enable_model_cpu_offload:
             log("Enabling model CPU offload...")
+            for component in self.pipe.components.values():
+                if isinstance(component, torch.nn.Module) and module_has_nvfp4_weights(component):
+                    route_module_to_through_tensor_moves(component)
             self.pipe.enable_model_cpu_offload(device=self._local_onload_device())
 
     def _get_runtime_state_pipeline(self):

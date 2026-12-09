@@ -861,20 +861,41 @@ def move_module_to_device(module: torch.nn.Module, device) -> torch.nn.Module:
         return tensor.device.type == target.type and (target.index is None or tensor.device.index == target.index)
 
     moved = {}
-    for submodule in module.modules():
-        for name, param in list(submodule._parameters.items()):
-            if param is None or on_target(param):
-                continue
-            if id(param) not in moved:
-                moved[id(param)] = torch.nn.Parameter(param.detach().to(target), requires_grad=param.requires_grad)
-            submodule._parameters[name] = moved[id(param)]
-        for name, buffer in list(submodule._buffers.items()):
-            if buffer is None or on_target(buffer):
-                continue
-            if id(buffer) not in moved:
-                moved[id(buffer)] = buffer.to(target)
-            submodule._buffers[name] = moved[id(buffer)]
+    # Under inference mode, Tensor.to returns an NVFP4 tensor that still reports its old device,
+    # and detaching an NVFP4 weight made outside inference mode fails. Neither happens outside it.
+    with torch.inference_mode(False):
+        for submodule in module.modules():
+            for name, param in list(submodule._parameters.items()):
+                if param is None or on_target(param):
+                    continue
+                if id(param) not in moved:
+                    moved[id(param)] = torch.nn.Parameter(param.detach().to(target), requires_grad=param.requires_grad)
+                submodule._parameters[name] = moved[id(param)]
+            for name, buffer in list(submodule._buffers.items()):
+                if buffer is None or on_target(buffer):
+                    continue
+                if id(buffer) not in moved:
+                    moved[id(buffer)] = buffer.to(target)
+                submodule._buffers[name] = moved[id(buffer)]
     return module
+
+
+def route_module_to_through_tensor_moves(module: torch.nn.Module) -> None:
+    """Make ``module.to(device)`` use ``move_module_to_device``.
+
+    Model CPU offload moves whole components with ``Module.to``, in diffusers and in accelerate's
+    hooks, which NVFP4 weights reject. Calls that also change the dtype or memory format still go
+    to ``Module.to``.
+    """
+    module_to = module.to
+
+    def to(*args, **kwargs):
+        device, dtype, _, memory_format = torch._C._nn._parse_to(*args, **kwargs)
+        if dtype is not None or memory_format is not None:
+            return module_to(*args, **kwargs)
+        return move_module_to_device(module, device)
+
+    module.to = to
 
 
 def quantize_linear_layers_to_nvfp4(

@@ -1949,6 +1949,14 @@ class xFuserArgs:
             self.enable_model_cpu_offload or self.enable_sequential_cpu_offload or self.enable_group_cpu_offload
         ):
             raise ValueError("A6W4 GEMMs do not support CPU offload.")
+        if self.use_fp4_gemms and (self.enable_sequential_cpu_offload or self.enable_group_cpu_offload):
+            from xfuser.envs import _is_cuda
+
+            if _is_cuda():
+                raise ValueError(
+                    "FP4 GEMMs on CUDA support only --enable_model_cpu_offload: sequential and group "
+                    "offload move weights in ways torchao's NVFP4 tensors do not implement."
+                )
         if uses_mixed_mxfp and (
             self.fully_shard_degree > 1 or self.memory_efficient_sharding or self.memory_efficient_replicated_load
         ):

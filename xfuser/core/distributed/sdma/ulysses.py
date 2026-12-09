@@ -35,6 +35,12 @@ Each send is a transport route: the copies to every peer, described as (inbox, o
 pairs. Group g's input signals on channel g, sent with its last part (the transport's
 ordering contract covers the earlier parts), and its output on channel MAX_HEAD_GROUPS + g.
 
+A call's inputs may instead travel packed (`PackedWire`): Q, K and V each in the receive buffers
+of a registered format (`register_packed_format`), such as a quantized attention's, which the
+call's attention reads. A packed send is one tensor's staging image, every destination's part in
+the receivers' layout, and its copies are the byte ranges the format gives for this rank. The
+output travels dense as before.
+
 Ordering needs no barrier after the first call: each rank pushes a call's data only
 once its stream has received every peer's output of its previous call, and a peer
 sends that output only after its attention, which reads its inbox, is done, and
@@ -84,11 +90,13 @@ def head_split(heads: Sequence[int], groups: int) -> Tuple[Tuple[int, ...], ...]
     return tuple(tuple(u * h // units for h in heads) for u in split_heads(units, groups))
 
 
-def encode(world, batch, head_dim, rows, heads, reserved, head_groups) -> List[int]:
+def encode(world, batch, head_dim, rows, heads, reserved, head_groups, wire=None) -> List[int]:
     """An exchange as integers, for a custom op's arguments (its dtype travels with a tensor)."""
     out = [world, batch, head_dim, head_groups, len(rows)]
     for r, h, (before, after) in zip(rows, heads, reserved):
         out += [r, h, before, after]
+    if wire is not None:
+        out += [list(_FORMATS).index(wire.format), -1 if wire.valid_kv_len is None else wire.valid_kv_len]
     return out
 
 
@@ -100,12 +108,72 @@ def _prefix(sizes):
 
 
 @dataclass(frozen=True)
+class PackedRange:
+    """`length` bytes from `stage` in a destination's part of the sender's staging image to `recv`
+    in the receiver's `region` buffer ("payload" or "scale")."""
+
+    region: str
+    stage: int
+    recv: int
+    length: int
+
+
+@dataclass(frozen=True)
+class PackedLayout:
+    """One tensor's buffers in a packed format, as one sender fills them: the receiver's payload
+    and scale buffers (`scale_view_bytes` of the scale buffer form its view), the bytes of each
+    destination's part of the staging image, and the ranges each part copies. A format may return
+    any object with these attributes."""
+
+    payload_bytes: int
+    scale_bytes: int
+    scale_view_bytes: int
+    stage_bytes: int
+    ranges: Tuple[PackedRange, ...]
+
+
+# Formats a packed call can carry, by name: (rank, world, rows, heads, valid_kv_len) -> the
+# layouts of Q, K and V that `rank` fills, with `rows` tokens per rank and `heads` heads before
+# the exchange. Every process registers the same formats in the same order.
+_FORMATS: Dict[str, Callable[[int, int, int, int, Optional[int]], Sequence[PackedLayout]]] = {}
+
+
+def register_packed_format(name: str, layouts: Callable[[int, int, int, int, Optional[int]], Sequence[PackedLayout]]):
+    """Make format `name` available to packed calls; registering a name again keeps the first."""
+    _FORMATS.setdefault(name, layouts)
+
+
+@dataclass(frozen=True)
+class PackedWire:
+    """Q, K and V in the buffers of packed format `format`; K and V trimmed to `valid_kv_len`
+    tokens for formats that trim them."""
+
+    format: str
+    valid_kv_len: Optional[int] = None
+
+    def layouts(self, rank: int, world: int, rows: int, heads: int):
+        """Q's, K's and V's layout of the buffers that `rank` fills."""
+        return _layouts(self.format, rank, world, rows, heads, self.valid_kv_len)
+
+
+@functools.lru_cache(maxsize=None)
+def _layouts(name, rank, world, rows, heads, valid_kv_len):
+    return tuple(_FORMATS[name](rank, world, rows, heads, valid_kv_len))
+
+
+def _align(value: int, to: int = 256) -> int:
+    return (value + to - 1) // to * to
+
+
+@dataclass(frozen=True)
 class Exchange:
     """The tensors one Ulysses call exchanges, and how they are split into head groups.
 
     `rows[t]` is tensor t's rows on this rank and `heads[t]` its heads per rank (Q is
     tensor 0). `reserved[t]` is (rows before, rows after) kept in tensor t's inbox for
-    this rank's own rows, such as the joint-text K/V that every rank holds.
+    this rank's own rows, such as the joint-text K/V that every rank holds. With `wire`
+    the inputs travel packed (Q, K and V of one shape, nothing reserved, batch one); `dtype`
+    is then the output's.
     """
 
     world: int
@@ -116,23 +184,38 @@ class Exchange:
     heads: Tuple[int, ...]
     reserved: Tuple[Tuple[int, int], ...]
     head_groups: int
+    wire: Optional[PackedWire] = None
     # Derived in __post_init__.
     sizes: Tuple[Tuple[int, ...], ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         object.__setattr__(self, "sizes", head_split(self.heads, self.head_groups))
+        if self.wire is not None and (
+            self.tensors != 3
+            or len(set(self.rows)) != 1
+            or len(set(self.heads)) != 1
+            or any(self.reserved[t] != (0, 0) for t in range(3))
+            or self.batch != 1
+        ):
+            raise ValueError("a packed exchange carries Q, K and V of one shape, batch one, nothing reserved")
 
     @staticmethod
-    def make(world, batch, head_dim, dtype, rows, heads, reserved, head_groups) -> "Exchange":
-        return _exchange(world, batch, head_dim, dtype, tuple(rows), tuple(heads), tuple(reserved), head_groups)
+    def make(world, batch, head_dim, dtype, rows, heads, reserved, head_groups, wire=None) -> "Exchange":
+        return _exchange(world, batch, head_dim, dtype, tuple(rows), tuple(heads), tuple(reserved), head_groups, wire)
 
     def encode(self) -> List[int]:
-        return encode(self.world, self.batch, self.head_dim, self.rows, self.heads, self.reserved, self.head_groups)
+        return encode(
+            self.world, self.batch, self.head_dim, self.rows, self.heads, self.reserved, self.head_groups, self.wire
+        )
 
     @staticmethod
     def decode(spec: Sequence[int], dtype: torch.dtype) -> "Exchange":
         world, batch, head_dim, head_groups, n = spec[:5]
         per = [spec[5 + 4 * t : 9 + 4 * t] for t in range(n)]
+        wire = None
+        if len(spec) > 5 + 4 * n:
+            index, valid = spec[5 + 4 * n :]
+            wire = PackedWire(list(_FORMATS)[index], None if valid < 0 else valid)
         return Exchange.make(
             world,
             batch,
@@ -142,6 +225,7 @@ class Exchange:
             [p[1] for p in per],
             [(p[2], p[3]) for p in per],
             head_groups,
+            wire,
         )
 
     @property
@@ -181,6 +265,25 @@ class Exchange:
     @functools.cached_property
     def out_offsets(self) -> List[int]:
         return _prefix([self.world * self.batch * self.out_block_elems(g) for g in range(self.groups)])
+
+    def packed(self, g: int, rank: int):
+        """A packed exchange's Q, K and V layouts of group g's buffers that `rank` fills."""
+        return self.wire.layouts(rank, self.world, self.rows[0], self.world * self.sizes[g][0])
+
+    @functools.cached_property
+    def packed_offsets(self) -> Tuple[List[List[Tuple[int, int]]], int]:
+        """Per group and tensor, the byte offsets of its payload and its scales in a packed inbox,
+        and the inbox's bytes. The receive buffers' sizes are the same for every sender."""
+        offsets, at = [], 0
+        for g in range(self.groups):
+            row = []
+            for layout in self.packed(g, 0):
+                payload = at
+                at = _align(at + layout.payload_bytes)
+                row.append((payload, at))
+                at = _align(at + layout.scale_bytes)
+            offsets.append(row)
+        return offsets, at
 
 
 _exchanges: Dict[tuple, Exchange] = {}
@@ -287,6 +390,8 @@ def _streams(device: torch.device, count: int) -> List[torch.cuda.Stream]:
 def _buffer_bytes(ex: Exchange):
     """The element size, and the bytes the exchange needs of the inbox and of the outbox."""
     elt = torch.empty((), dtype=ex.dtype).element_size()
+    if ex.wire is not None:
+        return elt, ex.packed_offsets[1], ex.out_offsets[-1] * elt
     inbox = ex.inbox_offsets[-1][-1] * elt + ex.inbox_elems(ex.groups - 1, ex.tensors - 1) * elt
     return elt, inbox, ex.out_offsets[-1] * elt
 
@@ -309,6 +414,8 @@ def _capturable(process_group: dist.ProcessGroup, ex: Exchange) -> bool:
 
 def _in_copies(g, ex, gi, tensors, inbox, elt):
     """Per peer, the copies of group gi's `tensors` from their packed tensor into the peer's inbox."""
+    if ex.wire is not None:
+        return [_packed_copies(ex, gi, tensors, g.rank, p, inbox) for p in g.peers]
     r, b, d = g.rank, ex.batch, ex.head_dim
     offsets = ex.inbox_offsets[gi]
     # The packed tensor holds each peer's pieces of `tensors` in turn.
@@ -372,6 +479,8 @@ def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = Fal
                 )
             else:
                 logger.info(f"CUDA graphs capture the SDMA Ulysses calls of group ranks {ranks}")
+    if rccl and exchange.wire is not None:
+        raise NotImplementedError("a packed SDMA Ulysses call has no RCCL fallback; run one call outside a capture")
     if rccl:
         state.open = _Call(exchange, None)
         return
@@ -396,6 +505,8 @@ def send(
     tensors = tuple(range(c.next_tensor, ex.tensors)) if tensors is None else tuple(tensors)
     if not tensors or tensors != tuple(range(c.next_tensor, c.next_tensor + len(tensors))) or tensors[-1] >= ex.tensors:
         raise ValueError(f"group {gi}: send its tensors in order from {c.next_tensor}; got {tensors}")
+    if ex.wire is not None and len(tensors) != 1:
+        raise ValueError("a packed call sends each tensor's staging image on its own")
     last = tensors[-1] == ex.tensors - 1
     if c.rccl:
         c.parts.append(packed)
@@ -423,6 +534,10 @@ def send(
 
 def _copy_own(g, ex, gi, tensors, packed, inbox):
     """This rank's own blocks of a send, on the stream."""
+    if ex.wire is not None:
+        for src, _, dst, nbytes in _packed_copies(ex, gi, tensors, g.rank, g.rank, inbox):
+            inbox.local[dst : dst + nbytes].copy_(packed[src : src + nbytes])
+        return
     P, r, b, d = g.world, g.rank, ex.batch, ex.head_dim
     mine = packed.view(P, -1)[r]
     offsets = ex.inbox_offsets[gi]
@@ -439,6 +554,34 @@ def _copy_own(g, ex, gi, tensors, packed, inbox):
 def _inbox(buf, offset, b, rows, h, d, dtype):
     elt = torch.empty((), dtype=dtype).element_size()
     return buf.local[offset * elt : (offset + b * rows * h * d) * elt].view(dtype).view(b, rows, h, d)
+
+
+def _packed_copies(ex, gi, tensors, rank, peer, inbox):
+    """A packed send's copies to `peer`: the byte ranges `rank` fills in the peer's buffers, from
+    the peer's part of the staging image."""
+    (t,) = tensors
+    layout = ex.packed(gi, rank)[t]
+    payload, scale = ex.packed_offsets[0][gi][t]
+    return [
+        (
+            peer * layout.stage_bytes + part.stage,
+            inbox,
+            (scale if part.region == "scale" else payload) + part.recv,
+            part.length,
+        )
+        for part in layout.ranges
+    ]
+
+
+def _packed_views(ex, gi, inbox):
+    """Group gi's packed Q, K and V as their attention reads them: (payload, scale) each, as
+    views of the inbox; the scale's padding stays behind its view."""
+    views = []
+    for t, layout in enumerate(ex.packed(gi, 0)):
+        payload, scale = ex.packed_offsets[0][gi][t]
+        views.append(inbox.local[payload : payload + layout.payload_bytes])
+        views.append(inbox.local[scale : scale + layout.scale_view_bytes])
+    return views
 
 
 def finish(
@@ -481,20 +624,10 @@ def finish(
             group_stream.wait_event(ready)
         with torch.cuda.stream(group_stream):
             c.call.wait(gi, group_stream)
-            offsets = ex.inbox_offsets[gi]
-            views = []
-            for t in range(ex.tensors):
-                h = ex.sizes[gi][t]
-                x = _inbox(inbox, offsets[t], b, ex.inbox_rows(t), h, d, ex.dtype)
-                before, after = ex.reserved[t]
-                if local is not None and local[t] is not None and before + after:
-                    own = local[t][:, ex.head_offset(gi, t) : ex.head_offset(gi, t) + h].transpose(1, 2)
-                    if before:
-                        x[:, :before].copy_(own[:, :before])
-                    if after:
-                        x[:, ex.inbox_rows(t) - after :].copy_(own[:, before:])
-                views.append(x.transpose(1, 2))
-            out = attend(*views).transpose(1, 2)
+            if ex.wire is not None:
+                out = attend(*_packed_views(ex, gi, inbox), heads=ex.sizes[gi][0]).transpose(1, 2)
+            else:
+                out = attend(*_dense_views(ex, gi, inbox, local)).transpose(1, 2)
             if out.dtype != ex.dtype:
                 out = out.to(ex.dtype)
             if not out.is_contiguous():
@@ -526,6 +659,25 @@ def _outbox(outbox, ex, gi, elt):
     P, b, s, h, d = ex.world, ex.batch, ex.rows[0], ex.sizes[gi][0], ex.head_dim
     start = ex.out_offsets[gi] * elt
     return outbox.local[start : start + P * b * s * h * d * elt].view(ex.dtype).view(P, b, s, h, d)
+
+
+def _dense_views(ex, gi, inbox, local):
+    """Group gi's tensors as [b, h, rows, d] views of their inboxes, with this rank's reserved rows."""
+    b, d = ex.batch, ex.head_dim
+    offsets = ex.inbox_offsets[gi]
+    views = []
+    for t in range(ex.tensors):
+        h = ex.sizes[gi][t]
+        x = _inbox(inbox, offsets[t], b, ex.inbox_rows(t), h, d, ex.dtype)
+        before, after = ex.reserved[t]
+        if local is not None and local[t] is not None and before + after:
+            own = local[t][:, ex.head_offset(gi, t) : ex.head_offset(gi, t) + h].transpose(1, 2)
+            if before:
+                x[:, :before].copy_(own[:, :before])
+            if after:
+                x[:, ex.inbox_rows(t) - after :].copy_(own[:, before:])
+        views.append(x.transpose(1, 2))
+    return views
 
 
 def _finish_rccl(process_group, ex, packed, attend, local):

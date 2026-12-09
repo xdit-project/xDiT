@@ -20,7 +20,8 @@ from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
 
-# The control group waits this long for the next command.
+# The control group waits this long for the next command. Rank 0 sends a heartbeat
+# while idle (serve.heartbeat_s), so this only ends a deployment whose rank 0 is gone.
 CONTROL_TIMEOUT = datetime.timedelta(hours=6)
 
 

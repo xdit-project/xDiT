@@ -2,7 +2,7 @@
 
 A model returns a ``ModelOutput``: named output items, each of a known type, plus
 metadata. Each item type knows how to write itself to files (``save``) and how to
-put itself into a JSON payload (``to_payload``), so the callers need no
+put itself into a JSON response (``to_payload``), so the CLI and the server need no
 model-specific code.
 """
 

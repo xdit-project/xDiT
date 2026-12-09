@@ -286,9 +286,10 @@ PM10 gives the order of the rules that select the outcome of a case.
 3. [component_paths.md](component_paths.md): path syntax, elements, calls, interception, counters, call identifiers,
    path errors.
 4. [instance_a.md](instance_a.md): the rank program of A and B: rank input, extension points, CPU mode, phases, model
-   build, capture, replay lists, fidelity checks, exceptions, cleanup.
+   build, capture, replay lists, fidelity checks, the replays of the inputs of A, exceptions, cleanup, the outputs that
+   the test compares, the statuses that a rank writes.
 5. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
-   load dtype and casts, the dtype audit, the replays of the inputs of A, the deletion of the dumps of B.
+   load dtype and casts, the dtype audit, the cast of the inputs of A, the deletion of the dumps of B.
 6. [checks.md](checks.md): the checks of the test function and the metric definitions.
 7. [statuses.md](statuses.md): the statuses, their classes and transitions, and how the statuses of all ranks give
    the pytest outcome of a case.

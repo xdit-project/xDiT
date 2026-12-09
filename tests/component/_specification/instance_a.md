@@ -342,7 +342,8 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
       `torch.load()`.
 
    In CPU mode, items 3.1 and 3.2 do nothing, and item 3.3 uses only the CPU state (HL140). Item 3.4 depends on the
-   device of each tensor, not on the mode. The barriers of RL100 work with `gloo`. The placement of the inputs of a replay
+   device of each tensor, not on the mode. `capture.py` and `replay.py` call the functions of `device.py` through the
+   module (not through names bound at import), so that the tests of HL140 can replace them in the rank process. The barriers of RL100 work with `gloo`. The placement of the inputs of a replay
    on a device needs no step of this module: `torch.load()` puts each tensor on the device of the run (FD30.1), and rank r of A and rank r of B
    use the same device, because the xDiT runner selects the device of a rank by its local rank
    ([parallel_state.py:258-271](../../../xfuser/core/distributed/parallel_state.py#L258-L271)).
@@ -648,7 +649,7 @@ inputs file to which they apply, and its record gives the problem (section 5.5).
       for `torch.float8_e8m0fnu` and for `torch.float4_e2m1fn_x2`.
    2. The rule applies to the inputs only. Reason: RL60 rejects a quantized dtype because B cannot use the data as
       its input. The outputs go to the comparisons of TM10 and TM30 ([checks.md](checks.md)). Section 5.4.1 rejects
-      the quantized dtypes of the outputs for another reason: the harness cannot compare them.
+      the quantized dtypes through `is_supported_tensor()` for another reason: the harness cannot compare them.
    3. MX data that is packed into `torch.uint8` has a permitted dtype, so the check does not find it
       ([index.md](future_work/index.md) of `future_work/`, section 2.14).
 4. **Storages that overlap** (FD30.5).
@@ -721,34 +722,40 @@ inputs file to which they apply, and its record gives the problem (section 5.5).
    with a key that is not a `str`, or a value that is not a leaf, a `tuple`, a `list`, a mapping or a dataclass
    instance, raises `UnsupportedData` with a reason that names the output, so the call is UNSUPPORTED (TM40, RL60).
    An output tensor `t` for which `is_supported_tensor(t)` is false also raises `UnsupportedData`.
-   `is_supported_tensor(t)` of `data_files.py` is true only for a tensor that is not nested and has the strided layout
-   on a `cpu` or `cuda` device: `t.layout == torch.strided`, `not t.is_nested` and `t.device.type in ("cpu",
-   "cuda")`. This is the tensor definition of FD30.3 without its rule of the exact type. An output tensor with a
-   quantized dtype (`t.is_quantized`, for example `torch.qint8` or `torch.quint4x2`) also raises `UnsupportedData`.
-   1. Reason for `is_supported_tensor()`: the comparisons of the outputs cannot use a tensor for which it is false. A
-      probe with torch 2.13 on the CPU saved and
-      read sparse, nested and `meta` tensors with `torch.save()` and `torch.load()` without an error, but the byte view
-      of section 7.7 raised `RuntimeError` for the sparse and nested tensors, and `torch.equal()` raised for all of
-      them. The rank thus cannot process the data of the call correctly, which makes the call UNSUPPORTED (RL60).
-   2. The rule of the exact type does not apply, because the walk of TM40 makes each tensor a leaf, also a tensor of a
-      subclass ([test_definition.md](test_definition.md), section 5.2.2), and FD30.2 keeps only the dtype, the sizes
-      and the values of an output.
-   3. Reason for the quantized dtypes: the byte view of section 7.7 cannot compare them. A probe with torch 2.13 on
-      the CPU showed that the `torch.uint8` view of a `torch.qint8` tensor keeps the quantized dispatch key, and that
-      `clone()` and `torch.equal()` of this view end the process with a segmentation fault, without a Python
-      exception. For a non-contiguous `torch.quint4x2` or `torch.quint2x4` tensor, `torch.save()` works, but the byte
-      view raises `NotImplementedError`. Also, the integer values of a quantized tensor do not include its
-      quantization parameters, for example the scale. RL60 names a tensor with a quantized dtype as an example of data
-      that the rank cannot process. A search of `xfuser/` at commit `cfaab4d` finds no tensor with a quantized dtype
-      of torch, so the rule costs no coverage.
-   4. The check of the quantized dtypes is not a part of `is_supported_tensor()`, because that function is the tensor
-      definition of FD30.3, which the check of the inputs also uses ([files.md](files.md)), and the list of the
-      permitted dtypes already rejects the quantized dtypes of the inputs (section 5.3.3).
+   `is_supported_tensor(t)` of `data_files.py` is true only when `type(t) in (torch.Tensor, torch.nn.Parameter)`,
+   `t.layout == torch.strided`, `not t.is_nested`, `t.device.type in ("cpu", "cuda")`, and `not t.is_quantized`. This
+   is the tensor definition of FD30.3 with `not t.is_quantized`, shared by `save_inputs()`, `save_outputs()`, and
+   `compare_outputs()` (sections 5.3 and 7.7; [files.md](files.md)).
+   1. Reason for the layout, nested and device checks: the comparisons of the outputs cannot use a tensor that fails
+      them. A probe with torch 2.13 on the CPU saved and read sparse, nested and `meta` tensors with `torch.save()` and
+      `torch.load()` without an error, but the byte view of section 7.7 raised `RuntimeError` for the sparse and nested
+      tensors, and `torch.equal()` raised for all of them. The rank thus cannot process the data of the call correctly,
+      which makes the call UNSUPPORTED (RL60).
+   2. Reason for the exact-type rule (`type(t) in (torch.Tensor, torch.nn.Parameter)`): although the walk of TM40 treats
+      every `isinstance(..., torch.Tensor)` as a leaf ([test_definition.md](test_definition.md), section 5.2.2), probes
+      with torch 2.13 on the CPU showed that `DTensor`, `FakeTensor` and `__torch_dispatch__` wrapper subclasses pass
+      the layout, nested, device and quantized checks yet raise in `.view(torch.uint8)` or `torch.equal()` (including
+      comparing a `DTensor` with a plain `torch.Tensor`, and unpickling a `DTensor` without an initialized process
+      group), and plain `torch.Tensor` subclasses lose extra Python attributes in the byte view. Applying the exact-type
+      rule of FD30.3 also to outputs makes other subclasses UNSUPPORTED (RL60). `torch.nn.Parameter` is permitted: its
+      byte view is a plain `torch.Tensor` and compares with `torch.equal()`.
+   3. Reason for `not t.is_quantized` (for example `torch.qint8` or `torch.quint4x2`): the byte view of section 7.7
+      cannot compare quantized tensors. A probe with torch 2.13 on the CPU showed that the `torch.uint8` view of a
+      `torch.qint8` tensor keeps the quantized dispatch key, and that `clone()` and `torch.equal()` of this view end the
+      process with a segmentation fault, without a Python exception. For a non-contiguous `torch.quint4x2` or
+      `torch.quint2x4` tensor, `torch.save()` works, but the byte view raises `NotImplementedError`. Also, the integer
+      values of a quantized tensor do not include its quantization parameters, for example the scale. RL60 names a
+      tensor with a quantized dtype as an example of data that the rank cannot process, and no part of the harness
+      supports quantized tensors (the list of permitted dtypes in section 5.3.3 also rejects them for inputs), so
+      `is_supported_tensor()` includes `not t.is_quantized` directly. A search of `xfuser/` at commit `cfaab4d` finds no
+      tensor with a quantized dtype of torch, so the rule costs no coverage.
 2. One `torch.save()` call writes one file, opened with the mode `"xb"` (section 5.3.8.1). [files.md](files.md) gives
    the format and the content identifier. FD30.2 needs only the dtype, the sizes and the values of each output.
 3. An exception of the save makes the call UNSUPPORTED with the reason (section 5.5.2).
-4. The outputs have no list of the permitted dtypes (section 5.3.3.2). Only the quantized dtypes of item 1 make an
-   output UNSUPPORTED.
+4. The outputs have no list of the permitted dtypes (section 5.3.3.2). Besides the quantized dtypes rejected by
+   `is_supported_tensor()` (item 1), any dtype that `torch.save()` cannot save (for example `torch.int1`-`torch.int7`
+   and `torch.uint1`-`torch.uint7`, for which `torch.save()` raises `KeyError` in torch 2.13) makes the call UNSUPPORTED
+   through item 3.
 5. The replay of the inputs of A in B saves its outputs with the same function (RL100 step 4, section 7.2.4). There,
    each exception of the function, also `UnsupportedData`, gives REPLAY_WRITE_FAILED (section 7.3).
 
@@ -765,9 +772,8 @@ inputs file to which they apply, and its record gives the problem (section 5.5).
    | 2 | An input tensor that needs a clone for the views with different dtypes has the neg bit. | 5.3.5.2.2 |
    | 2 | The open or the write of the inputs file fails, also for an existing file. | 5.3.8.2 |
    | 4 | The walk of TM40 rejects an output. | 5.4.1 |
-   | 4 | An output tensor is nested, or does not have the strided layout on a `cpu` or `cuda` device (`is_supported_tensor()`). | 5.4.1 |
-   | 4 | An output tensor has a quantized dtype (`t.is_quantized`). | 5.4.1 |
-   | 4 | The open or the write of the outputs file fails. | 5.4.3 |
+   | 4 | An output tensor fails `is_supported_tensor()` (not an exact `torch.Tensor` or `torch.nn.Parameter`, nested, non-strided, not on a `cpu` or `cuda` device, or quantized). | 5.4.1 |
+   | 4 | The open or the write of the outputs file fails (including output dtypes that `torch.save()` cannot save, such as `torch.int1`-`torch.int7` and `torch.uint1`-`torch.uint7`). | 5.4.3, 5.4.4 |
 
    The rank writes `status=UNSUPPORTED case=<case_id> call=<call_id> reason=<reason>` when the call returns, also for
    a problem of step 2 (RL60). The reason names the problem, and the input or the output if there is one (section
@@ -1119,12 +1125,13 @@ a failure status, to CALL_A_NOT_DUMPED, and to the deletions of RL120. The recor
 
 1. **Fidelity checks** (RL90, IA40). For each call of `final`, in its order, the rank runs the procedure of section 7.2
    as a fidelity check.
-   1. **CALL_A_NOT_DUMPED** (RL100, HLS17 row 27). If the call is a key of `not_dumped`, the rank writes
-      `status=CALL_A_NOT_DUMPED case=<case_id> call=<call_id> reason=<reason>` directly after the procedure, before the
-      procedure of the next call. The procedure ends with the status of step 6, or with the barrier of step 5 when a
-      failure status replaced step 6 (section 7.3.3.4), so the record comes at the place that RL100 gives. `<reason>`
-      names the ranks of `not_dumped[call_id]`, for example `RL100: the ranks of A without DUMPED of the call: 0, 2`.
-   2. Then the rank calls `dumped_call_settled(call_id, capture.dumped_paths(call_id))` (section 2.4).
+   1. **CALL_A_NOT_DUMPED** (RL100, HLS17 row 27). If the call is a key of `not_dumped`, directly after the procedure
+      and before the procedure of the next call:
+      1. the rank writes `status=CALL_A_NOT_DUMPED case=<case_id> call=<call_id> reason=<reason>`. The procedure ends
+         with the status of step 6, or with the barrier of step 5 when a failure status replaced step 6 (section
+         7.3.3.4), so the record comes at the place that RL100 gives. `<reason>` names the ranks of
+         `not_dumped[call_id]`, for example `RL100: the ranks of A without DUMPED of the call: 0, 2`;
+      2. then the rank calls `dumped_call_settled(call_id, capture.dumped_paths(call_id))` (section 2.4).
 2. **Replays of the inputs of A** (RL90). Then, for each call of `calls`, in its order, the rank runs the procedure of
    section 7.2 as a replay of the inputs of A. The record that ends the procedure, REPLAYED or a failure status, settles
    the call (HLS17 rows 11-15). Directly after it, the rank calls
@@ -1193,16 +1200,17 @@ the inputs of A. It does the steps of RL100 in this order. Section 7.3 gives the
                    failure = (REPLAY_WRITE_FAILED, <the texts of e>)
        if failure is not None:
            <write the failure record, and in a replay of the inputs of A call dumped_call_settled()>  # section 7.3
+           <synchronize the device; on error call end_with_exception()>                              # RL65.2, section 7.3.3.3
    finally:
        <set the random-number states>(saved)       # RL100 step 4
-   if failure is not None:
-       <synchronize the device>()                  # RL65.2, section 7.3.3.3
    ```
 
    `args` and `kwargs` are the arguments of step 2: of the read in a fidelity check, and of the cast in a replay of the
    inputs of A. `rng_states` is `read.rng_states` of step 2 (item 9). `path` is `config_dir` joined with the basename
-   of step 1. The failure record comes before the restore of the states, because RL100 logs the failure status when
-   the failure occurs. `<the texts of e>` are the values of `reason=` and `traceback=` of section 7.3.2: `failure`
+   of step 1. The failure record, `dumped_call_settled()` and the RL65.2 synchronization come before the restore of the
+   states, matching section 7.3.3: RL100 logs the failure status when the failure occurs, on a healthy device `finally`
+   restores the states, and on a broken device `end_with_exception()` ends the rank at once before touching the device
+   again. `<the texts of e>` are the values of `reason=` and `traceback=` of section 7.3.2: `failure`
    keeps these texts and not the exception. Reason: the traceback of the exception refers to the frame of the
    procedure, which refers to `failure`. This reference cycle would keep the inputs, the result and the frames of the
    component in memory until the garbage collector of Python runs (item 9).
@@ -1283,20 +1291,21 @@ place can give stale metadata.
    [files.md](files.md) defines. The read gives `map_location="cpu"` to `torch.load()`. Reasons: the comparison of
    section 7.7 runs on the CPU, the outputs of the read then use no device memory during the replay, and FD30.2 does not
    keep the device of an output. The pytest part reads the outputs with the same function (section 9).
-3. **`torch.load()`.** Both reads call `torch.load(file, weights_only=False)` through one helper of `data_files.py`
-   (FD30: the data files are not a security boundary). A file that does not have the form of [files.md](files.md) makes
-   the read raise.
+3. **`torch.load()`.** Both reads go through one helper of `data_files.py`, which opens `path` with `open(path, "rb")`
+   and passes the file object to `torch.load(file, weights_only=False)` (FD30: the data files are not a security
+   boundary). A missing file thus raises `FileNotFoundError` directly, before `torch.load()`. A file that does not have
+   the form of [files.md](files.md) makes the read raise.
 4. **`TORCH_FORCE_WEIGHTS_ONLY_LOAD`.** When this environment variable has a value that torch reads as true,
    `torch.load()` uses `weights_only=True` also for a call with `weights_only=False`
    ([serialization.py:1479-1494](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1479-L1494),
    torch 2.13). Its unpickler then rejects the types of the data files that it does not know, for example a
-   `torch.Generator`, and its error does not name the variable. Thus, when `torch.load()` raises and
+   `torch.Generator`, and its error does not name the variable. Thus, when `torch.load()` raises an `Exception` and
    `forced_weights_only_value(os.environ)` (item 5) returns a value, the helper raises `RuntimeError` with a message
    that names the variable and its value and ends with the type and the message of the exception of `torch.load()`,
    with that exception as its cause (`raise ... from`).
    1. Reason for a new exception and not a note: the field `reason=` has only `<type>: <message>`, which shows no note
       (section 5.6.2.1). The message keeps the type and the message of the exception of `torch.load()`, because the
-      read can also fail for another reason while the variable is set, for example for a missing file.
+      read can also fail for another reason while the variable is set, for example for a corrupt file.
    2. The launcher fails when the variable has such a value ([processes.md](processes.md)). Thus this message serves
       the reads without the launcher, for example the reads of the pytest part in a rerun, or a rank that a test of the
       harness starts directly.
@@ -1346,39 +1355,46 @@ each difference, and an empty list when the outputs are bitwise equal.
 
 1. **Names.** The function flattens `result` with the walk of TM40 ([test_definition.md](test_definition.md), section
    5.2) into a `dict` from the output names to the leaves, as `read_outputs()` gives `expected`. If the walk rejects a
-   value of `result`, the function returns one difference that names the output of that value. Each name that only one of the two
+   value of `result`, the function returns one difference that names the output path of that value (for a mapping with a
+   key that is not a `str`, the output path of the mapping and the offending key). Each name that only one of the two
    `dict` objects has is a difference.
 2. **Leaves.** For each name that both have, in the order of `expected`:
    1. Both leaves must be tensors (`isinstance()` of `torch.Tensor`), or both must be other leaves of the same type
       (`type(a) is type(b)`). Otherwise, the leaves differ.
-   2. A tensor of `result` for which `is_supported_tensor()` (section 5.4.1) is false is a difference. Reason: its
-      byte view or `torch.equal()` raises (section 5.4.1.1), and the outputs file of the capture cannot hold such a
-      tensor.
+   2. The function checks `is_supported_tensor()` (section 5.4.1) on both tensors. If the tensor of `expected` fails
+      `is_supported_tensor()`, the function raises `UnsupportedData` (the capture saves no such tensor, so this guards
+      corrupt files and standalone HL100 callers without fabricating a false difference when two unsupported tensors
+      cannot be compared). If the tensor of `result` fails `is_supported_tensor()`, it is a difference. Reason: its
+      byte view or `torch.equal()` can raise or end the process (section 5.4.1), and the outputs file of the capture
+      cannot hold such a tensor.
    3. Two tensors are equal when they have the same dtype, the same sizes and the same byte view. The function
       compares these properties in this order, and it builds the byte views only when the dtypes and the sizes are
       equal. The byte view of a tensor `t` is `t.resolve_conj().resolve_neg().contiguous().reshape(-1).view(torch.uint8)`:
-      its values as bytes, in the order of the elements. The function makes the byte view of a tensor of `result` from
-      a copy on the CPU, and compares the two byte views with `torch.equal()`. Reasons for the order: a tensor that
-      already differs needs no copy to the CPU, and a tensor of `result` with a quantized dtype differs in its dtype,
-      because the capture saves no output with a quantized dtype (section 5.4.1). Thus the function never builds the
-      byte view of a quantized tensor, which can end the process (section 5.4.1.3).
+      its values as bytes, in the order of the elements. The function makes each byte view on the CPU (copying from the
+      device with `.cpu()` when needed, so a tensor already on the CPU is not copied and a device tensor in `expected`
+      from a standalone HL100 caller is moved to the CPU), and compares the two byte views with `torch.equal()`. Reason
+      for the order: a tensor that already differs in dtype or sizes needs no copy to the CPU. Because item 2.2 already
+      checks `is_supported_tensor()` on both tensors, neither tensor is quantized, sparse, nested, `meta`, or a
+      subclass other than `torch.nn.Parameter`.
    4. Two `float` values are equal when `struct.pack("<d", a) == struct.pack("<d", b)`. Two other leaves are equal
       when `a == b`.
 3. **Properties that the function does not compare:** the strides, the memory format, the storage offset, the device,
-   the conj and neg bits, the subclass of a tensor, `requires_grad`, the order of the items of a mapping, and the types
-   of the containers, for example a `tuple` and a `list`, a named tuple and a `tuple`, or a `dict` and an
-   `OrderedDict`. Reasons: RL100 step 6 compares each of the elements of the output, and FD30.2 keeps only the dtype,
-   the sizes and the values of an output. The structure of the output that RL100 step 6 compares is the set of the
-   output names of TM40, which do not tell these containers apart.
+   the conj and neg bits, whether a tensor is a plain `torch.Tensor` or a `torch.nn.Parameter`, `requires_grad`, the
+   order of the items of a mapping, and the types of the containers, for example a `tuple` and a `list`, a named tuple
+   and a `tuple`, or a `dict` and an `OrderedDict`. Reasons: RL100 step 6 compares each of the elements of the output,
+   and FD30.2 keeps only the dtype, the sizes and the values of an output. The structure of the output that RL100 step
+   6 compares is the set of the output names of TM40, which do not tell these containers apart.
 4. **Reason for the bytes.** RL100 step 6 requires a bitwise comparison. A probe with torch 2.13 on the CPU showed that
    `torch.equal()` gives false for two tensors with the same NaN, and true for 0.0 and -0.0, while their byte views are
    equal for the same NaN and differ for 0.0 and -0.0. The bytes of a `float` give the same result for the `float`
    leaves.
 5. **Text of a difference.** Each text starts with `output <name>: `, where `<name>` is `repr()` of the output name,
-   and then names the first property that differs (item 2), with its values in the run and in the replay where they exist. Examples:
+   and then names the first property that differs (item 1 or item 2), with its values in the run and in the replay
+   where they exist. When two `float` leaves have different bytes and the same `repr()` (for example distinct NaN
+   payloads, whose `repr()` values are both `'nan'`), the text also gives their bytes in hexadecimal. Examples:
    `output '[0]': the dtype differs: torch.float32 in the run, torch.bfloat16 in the replay`;
    `output '': the bytes differ`; `output '[1]': missing in the replay`.
-6. **Memory.** The function copies the tensors of `result` to the CPU one at a time, and keeps no copy after its
+6. **Memory.** The function copies any device tensors to the CPU one at a time, and keeps no copy after its
    comparison.
 7. The function uses no rank log, so the scripts of HL100 can use it (section 2.3.4).
 

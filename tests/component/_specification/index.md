@@ -220,7 +220,8 @@ documents in section 6 give the details.
 4. **Launcher** of one instance:
    1. It checks that `PYTHONOPTIMIZE` has no non-empty value ([instance_a.md](instance_a.md), section 3.3.3.1), checks
       that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
-      ([processes.md](processes.md)), and sets the environment (TD130). It builds the arguments of `xdit` from the xDiT settings of the instance, takes the torchrun
+      ([processes.md](processes.md)), checks that `TORCH_FORCE_WEIGHTS_ONLY_LOAD` is not set to a value that torch reads
+      as true ([instance_a.md](instance_a.md), section 7.4.5), and sets the environment (TD130). It builds the arguments of `xdit` from the xDiT settings of the instance, takes the torchrun
       options and N out of them as `xdit` does (TD50, HL120), and starts torchrun with N ranks. An error in these
       steps ends the launcher with a nonzero exit code and a reason on stderr (TD140).
    2. It reads the rank logs and enforces the deadlines (TD100, TD110, RL70).

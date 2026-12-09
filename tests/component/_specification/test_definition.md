@@ -100,9 +100,8 @@ errors during collection.
       4. the parameters of B (section 4), the tolerances (section 5.1), the deadlines (section 6) and the fidelity
          check override flags (section 8);
       5. the configuration name (TD80, section 7.3);
-      6. the path errors that need no model: a path that breaks the syntax of CP30 or of CP50, a call number that is
-         not a non-negative integer or the call number 0 on the last element (CP60), and a path whose first name is
-         `NaN` or `Infinity` (CP140).
+      6. the path errors that need no model: a path that breaks the syntax of CP30 or of CP50, and a call number that
+         is not a non-negative integer or the call number 0 on the last element (CP60, CP140).
          [component_paths.md](component_paths.md), section 2, gives the rules;
       7. the length of the basename of each metrics file (FD40). The decorator calls
          `metrics_file_path(".", <configuration name>, <case identifier>)` of
@@ -263,14 +262,13 @@ The configuration call has no `name` parameter. The configuration name is the `n
       flag (section 3.2.4).
 4. **Checks of the merged xDiT settings.**
    1. `name` is required and follows TD80 (section 7).
-   2. `model` is required and is a non-empty `str` other than `NaN`, `Infinity` and `-Infinity` (item 4.3).
+   2. `model` is required and is a non-empty `str`.
    3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also each
-      value in a list or in a `dict`, is `None`, a `bool`, an `int`, a `float`, a `str`, a `list` or a `dict` with
-      `str` keys. Another type is a `TypeError`. Reason: the settings go from the configuration fixture to the
-      launcher, and the flags go from the launcher to the ranks, as JSON (HL160), and JSON keeps only these types. All
-      entries of the CI benchmark files follow this rule. A `str` value, also in a list or in a `dict`, is not `NaN`,
-      `Infinity` or `-Infinity`. Reason: HL160 reads these strings back as floats, so the launcher would build the flag
-      from a float and give `nan`, `inf` or `-inf` in place of the string of the entry. `dict` keys need no such rule, because the pre-pass of HL160 converts only values.
+      value in a list or in a `dict`, is `None`, a `bool`, an `int`, a finite `float` (`math.isfinite`), a `str`, a
+      `list` or a `dict` with `str` keys. Another type is a `TypeError`, and a non-finite `float` is a `ValueError`.
+      Reason: the settings go from the configuration fixture to the launcher, and the flags go from the launcher to the
+      ranks, as strict JSON (`allow_nan=False`, HL160), and strict JSON keeps only these types and finite floats (User's
+      decision). All entries of the CI benchmark files follow this rule.
    4. `runner` is absent or `"xdit"`. Reason: the harness runs only the xDiT runner (HL20).
    5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). `None` means that the field is not
       set.
@@ -362,7 +360,11 @@ Then:
    warmup that captures CUDA graphs
    ([base_model.py:1540-1541](../../../xfuser/model_executor/models/runner_models/base_model.py#L1540-L1541)). Thus the
    run loop runs the pipeline code once. The pipeline code of the runner can still call a pipeline or a component
-   several times. The counters count every call (CP80.4, CP110).
+   several times. The counters count every call (CP80.4, CP110). Note that in `phase=loading`, enabling
+   `--use_fp8_comms` without `--fp8_comms_scale` causes `xFuserModel.initialize()`
+   ([base_model.py:554-563](../../../xfuser/model_executor/models/runner_models/base_model.py#L554-L563)) to execute a
+   full eager calibration pass before `phase=run`; such configurations may need `--fp8_comms_scale` or an increased
+   `Deadlines.loading` override ([instance_a.md](instance_a.md), section 4.2).
 
 ### 3.3 The step override of the configurations of index.md section 2.2.3
 
@@ -426,8 +428,7 @@ the same.
    of B (section 6).
 
 Checks during collection: the types of the fields, the value of `dtype`, and that each backend name is a non-empty
-`str` other than `NaN`, `Infinity` and `-Infinity` (or `None` for `cross_attention_backend`). The backend names go
-into the flags of B, so the reason of section 3.1.4.3 applies to them too. The harness does not check the backend names against xDiT. xDiT reads
+`str` (or `None` for `cross_attention_backend`). The harness does not check the backend names against xDiT. xDiT reads
 a name as the member name of `AttentionBackendType`, without regard to case
 ([base_model.py:118-124](../../../xfuser/model_executor/models/runner_models/base_model.py#L118-L124)), and
 `AttentionBackendType` is in a module that imports torch ([spec.py:14](../../../xfuser/core/attention/spec.py#L14-L14)).
@@ -481,8 +482,12 @@ vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
       `["a\"b"]` for the key `a"b`; `["\u00e9"]` for the key `é`. A mapping with a key that is not a `str` makes the
       call UNSUPPORTED (TM40, RL60).
    4. A dataclass instance (`dataclasses.is_dataclass(value)` is true, and `value` is not a class): `.name` names each
-      field of `dataclasses.fields()`, in that order (TM40).
+      field of `dataclasses.fields()`, in that order (TM40). If reading a field raises `AttributeError` (for example an
+      uninitialized `field(init=False)` attribute), the walk rejects the value and makes the call UNSUPPORTED (RL60).
    5. Any other value makes the call UNSUPPORTED (TM40, RL60).
+
+   The walk tracks active ancestor container `id()`s along the current recursion path; a cyclic container reference
+   causes the walk to reject the value and makes the call UNSUPPORTED (RL60).
 
    The mapping check comes before the dataclass check. The output classes of diffusers are dataclasses and also
    mappings, because their base class `BaseOutput` is a subclass of `OrderedDict`
@@ -518,7 +523,10 @@ vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
    `datetime.timedelta`, or `None` (the default) for the default deadline of the instance.
 3. The parameter `deadlines` of the configuration call gives the deadlines of A. `reference.deadlines` gives the
    deadlines of B. B does not take the values of A, because the defaults of B are different (TD100.2).
-4. Checks during collection: the types, and positive values.
+4. Checks during collection: the types, and positive values. In custom overrides, do not set `since_last_record`
+   smaller than `call`, because during `phase=replay` ranks waiting at barriers after a failure status or at the end of
+   `phase=replay` wait under `since_last_record` while peer ranks can still execute a call under `call`
+   ([instance_a.md](instance_a.md), section 7).
 5. [processes.md](processes.md) describes how the launcher enforces the deadlines (TD110, RL70). The call
    deadlines include the file operations of the call. This is a limitation of version 1 (TD100.3).
 
@@ -539,9 +547,8 @@ vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
    [files.md](files.md) and [pytest_integration.md](pytest_integration.md) describe them. The class name is the second
    name of the configuration. Only the pytest node IDs contain it (TD10).
 3. **Characters** (TD80). A name is a `str` with only `[a-zA-Z0-9_.-]` symbols and at most 200 characters. An empty
-   name, the names `.`, `..`, `NaN` and `Infinity`, and a name that starts with `.` or `-` are errors. HL160 would read
-   `NaN` and `Infinity` back as floats. `check_config_name()` of Appendix A checks these rules. Thus a name is a valid
-   directory name and a valid part of a `-k` identifier without an encoding.
+   name, the names `.` and `..`, and a name that starts with `.` or `-` are errors. `check_config_name()` of Appendix A
+   checks these rules. Thus a name is a valid directory name and a valid part of a `-k` identifier without an encoding.
    The entry names in the CI benchmark files follow these rules.
 4. **Unique names** (TD70). These checks run during collection:
    1. The decorator registers each configuration in one registry of the pytest session, with its name, its module and

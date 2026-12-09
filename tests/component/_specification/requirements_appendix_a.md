@@ -129,9 +129,6 @@ def check_basename_length(basename: str) -> str:
 # Configuration names (TD80).
 
 _CONFIG_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-# HL160 reads these strings back as floats, so a record field that holds the name alone would get a
-# float. "-Infinity" cannot match _CONFIG_NAME_RE.
-_FLOAT_STRINGS = frozenset({"NaN", "Infinity"})
 
 
 def check_config_name(name: str) -> str:
@@ -140,13 +137,12 @@ def check_config_name(name: str) -> str:
     A TD80 name is already a safe directory name and a safe ``-k`` identifier: ASCII only, no
     ``/``, never ``.`` or ``..``, no leading ``.`` or ``-``. So the configuration directory name and
     the first part of a test case ID are the configuration name itself; this function checks the
-    preconditions of that identity, and it rejects the names ``NaN`` and ``Infinity``.
+    preconditions of that identity.
     """
     if (
         not isinstance(name, str)
         or len(name) > CONFIG_NAME_MAX
         or not _CONFIG_NAME_RE.fullmatch(name)
-        or name in _FLOAT_STRINGS
     ):
         raise ValueError(f"{name!r} is not a valid configuration name (TD80)")
     return name

@@ -218,12 +218,14 @@ documents in section 6 give the details.
 
    Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
 4. **Launcher** of one instance:
-   1. It checks that `PYTHONOPTIMIZE` has no non-empty value ([instance_a.md](instance_a.md), section 3.3.3.1), checks
-      that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
+   1. It checks that `PYTHONOPTIMIZE` is unset, empty, or parsed by `int()` as 0 ([instance_a.md](instance_a.md),
+      section 3.3.3.1), checks that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
       ([processes.md](processes.md)), checks that `TORCH_FORCE_WEIGHTS_ONLY_LOAD` is not set to a value that torch reads
-      as true ([instance_a.md](instance_a.md), section 7.4.5), and sets the environment (TD130). It builds the arguments of `xdit` from the xDiT settings of the instance, takes the torchrun
-      options and N out of them as `xdit` does (TD50, HL120), and starts torchrun with N ranks. An error in these
-      steps ends the launcher with a nonzero exit code and a reason on stderr (TD140).
+      as true ([instance_a.md](instance_a.md), section 7.4.5), checks that no rank log of the instance already exists in
+      the configuration directory (RL10, TD140), and sets the environment (TD130). It builds the arguments of `xdit`
+      from the xDiT settings of the instance, takes the torchrun options and N out of them as `xdit` does (TD50, HL120),
+      and starts torchrun with N ranks. An error in these steps ends the launcher with a nonzero exit code and a reason
+      on stderr (TD140).
    2. It reads the rank logs and enforces the deadlines (TD100, TD110, RL70).
    3. After the instance ends, it checks the world sizes and creates the missing rank logs (RL10). If the instance
       was UNSUPPORTED, CRASHED or HANGED, it appends the statuses of TD120. Then it checks that each case is in each
@@ -231,21 +233,27 @@ documents in section 6 give the details.
    4. It exits with 0 when it worked (TD140).
 5. **Rank** of an instance:
    1. It writes `started=true` (RL30).
-   2. phase=initialization: it parses the runner flags with the parser of the xDiT runner (TD50) and builds the xDiT
-      runner, which builds the model object without its weights (HL20, [instance_a.md](instance_a.md), section 3.3). If it cannot run the configuration, it writes the
-      instance-level status UNSUPPORTED and exits (RL40, TD200, IB80).
+   2. phase=initialization: it runs `process_setup()`, parses the runner flags with the parser of the xDiT runner
+      (TD50), runs the pre-build support check (expected settings, explicit IB80 backends and explicit unsupported
+      flags), builds the xDiT runner — which builds the model object without its weights (HL20,
+      [instance_a.md](instance_a.md), section 3.3) — and runs the post-build support check on the model-applied
+      configuration. If either support check finds that it cannot run the configuration, it writes the instance-level
+      status UNSUPPORTED and exits (RL40, TD200, IB80).
    3. phase=loading: it loads the model as the xDiT runner does (HL20). B loads the model with the changes of IB10
       and casts it to the reference dtype (IB20).
    4. phase=run: it checks the paths (RL60, CP140), intercepts the calls of the tracked elements (CP85), runs the
       pipeline once and captures the calls of the cases (RL60).
    5. phase=after_run: after a barrier of all ranks at the end of phase=run, it writes `phase=after_run`, gives
-      NOT_REACHED to the cases without a call, compares the replay lists of all ranks, builds the final replay list and
-      gives CASE_CALLS_MISMATCH to its calls that are not in that list (RL80). B also builds the list of A's calls,
-      and gives CALL_A_NOT_FOUND to the calls that the same rank of A dumped and that the rank did not make, unless
-      the case has a case-level status on the rank (RL80).
+      NOT_REACHED to the cases without a path error and without a call, compares the replay lists of all ranks, builds
+      the final replay list and gives CASE_CALLS_MISMATCH to its calls that are not in that list (RL80); in B, each
+      CASE_CALLS_MISMATCH settles the call and deletes its DUMPED files (RL120). B also builds the list of A's calls
+      (excluding calls that any rank of A did not dump or marked CASE_CALLS_MISMATCH), and gives CALL_A_NOT_FOUND to
+      the calls that the same rank of A dumped and that have no record on the rank, unless the case has a case-level
+      status on the rank (RL80). Before writing `phase=replay`, it waits in a barrier of all ranks (RL80, RL90).
    6. phase=replay: it runs the fidelity check of each call of the final replay list (IA40, RL100). B gives
-      CALL_A_NOT_DUMPED to each call that is not in the list of A's calls when its fidelity check ends (RL100). Then B
-      replays the inputs of A for each call of the list of A's calls, cast to the reference dtype (IB50, RL90).
+      CALL_A_NOT_APPROPRIATE to each call that is not in the list of A's calls when its fidelity check ends (RL100) and
+      deletes its DUMPED files (RL120). Then B replays the inputs of A for each call of the list of A's calls, cast to
+      the reference dtype (IB50, RL90), and deletes the call's DUMPED files when the replay settles the call (RL120).
    7. phase=cleanup: after a barrier of all ranks at the end of phase=replay, it writes `phase=cleanup` and calls
       `cleanup()` of the xDiT runner, as the xDiT runner does at its end (RL125).
    8. It writes `finished=true` (RL130).
@@ -270,7 +278,7 @@ PM10 gives the order of the rules that select the outcome of a case.
 3. `name=value` names a field and its value in a rank log record (HLS30). [files.md](files.md) defines how the
    records are encoded.
 4. Status names are in capital letters. A suffix `_A` or `_B`, for example DUMPED_A, only names the instance of the
-   rank that has the status (HLS20). The A in CALL_A_NOT_FOUND and in CALL_A_NOT_DUMPED is not such a suffix (HLS20).
+   rank that has the status (HLS20). The A in CALL_A_NOT_FOUND and in CALL_A_NOT_APPROPRIATE is not such a suffix (HLS20).
 5. Code references are links relative to each document. The line numbers in the files of the xDiT tree apply to
    commit `cfaab4d`.
 6. "Not confirmed" marks a statement that the user did not confirm.

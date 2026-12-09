@@ -95,21 +95,27 @@ The tests of the harness run on CPU only, unless the tested behavior needs a GPU
 
 **HL150.** Comparison of floating-point values should be guarded against `NaN`s that could make them produce wrong results. Separate checks for `NaN`s are needed where it matters; generally, there should be no `NaN`s anywhere.
 
-**HL160.** Whenever the document talks about serializing data into JSON, the JSON strict mode should be used with `NaN`s and infinities turned into predefined strings with the following or similar recursive pre-pass (and when the serialized data is read, these strings should be converted back to respective floating point values by similar code; this assumes the strings have no separate use than to represent floating point values, so the conversion is necessary):
+**HL160.** Whenever the document talks about serializing data into JSON, JSON strict mode (`allow_nan=False`) must be used. Encoding non-finite floating-point values (`NaN`, `Infinity`, `-Infinity`) into predefined strings on write and converting those strings back to floating-point values on read applies only to float-typed fields that can hold non-finite values — specifically metric value fields in the metrics file (TM70) — never to string fields or to JSON files without non-finite floats (such as rank logs, rank inputs, or xDiT settings JSON). For such float-typed fields:
 
 ```py
 import json, math
 
-def to_json_safe(x):
-    if isinstance(x, float) and not math.isfinite(x):
+def encode_float(x: float):
+    if not math.isfinite(x):
         return "NaN" if math.isnan(x) else ("Infinity" if x > 0 else "-Infinity")
-    if isinstance(x, dict):
-        return {k: to_json_safe(v) for k, v in x.items()}
-    if isinstance(x, (list, tuple)):
-        return [to_json_safe(v) for v in x]  # JSON encodes tuples as lists. version 1 doesn't distinguish them
     return x
 
-line = json.dumps(to_json_safe(record), allow_nan=False)  # allow_nan=False is a guard
+def decode_float(x):
+    if isinstance(x, str):
+        if x == "NaN":
+            return float("nan")
+        if x == "Infinity":
+            return float("inf")
+        if x == "-Infinity":
+            return float("-inf")
+    return x
+
+line = json.dumps(record, allow_nan=False)  # allow_nan=False is a guard
 ```
 
 #### Statuses
@@ -117,7 +123,7 @@ line = json.dumps(to_json_safe(record), allow_nan=False)  # allow_nan=False is a
 **HLS10.** A component path in the list of components to test for a configuration (TD10) identifies a single component, for which a test case is created, and the component must be executed (called by the model) at least once during a model/pipeline execution. Statues are written in CAPITAL_LETTERS and carry information necessary for proper conversion of behavior observed during an attempt to run instances into pytest outcomes, while giving a user enough information for debugging.
 
 **HLS15.** Statuses are the nodes of exactly one directed acyclic graph. The graph describes how the knowledge about a call, a case, or an instance grows. HLS17 is the normative list of the statuses and of the permitted transitions. A status has one of three scopes:
-1. a component call on a rank: ABOUT_TO_START, DUMPED, UNSUPPORTED, CALL_EXCEPTION, CASE_CALLS_MISMATCH, CALL_A_NOT_FOUND (in B only), CALL_A_NOT_DUMPED (in B only), PRE_FIDELITY, FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED, FIDELITY_EXCEPTION, PRE_REPLAY, REPLAY_READ_FAILED, REPLAY_CAST_FAILED, REPLAY_EXCEPTION, REPLAY_WRITE_FAILED, REPLAYED, and CRASHED or HANGED if the instance ended while the call was open (HLS16);
+1. a component call on a rank: ABOUT_TO_START, DUMPED, UNSUPPORTED, CALL_EXCEPTION, CASE_CALLS_MISMATCH, CALL_A_NOT_FOUND (in B only), CALL_A_NOT_APPROPRIATE (in B only), PRE_FIDELITY, FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED, FIDELITY_EXCEPTION, PRE_REPLAY, REPLAY_READ_FAILED, REPLAY_CAST_FAILED, REPLAY_EXCEPTION, REPLAY_WRITE_FAILED, REPLAYED, and CRASHED or HANGED if the instance ended while the call was open (HLS16);
 2. a case on a rank: UNRESOLVABLE_PATH, NOT_REACHED, FAILED_TO_START, UNSUPPORTED;
 3. an instance, as one rank log shows it: UNSUPPORTED, CRASHED, HANGED. An instance-level status says only that the event happened. It never attributes the event to a case or a call, and it never gives a pytest outcome by itself. It is the reason for the case statuses that the launcher derives from it (TD120).
 
@@ -125,7 +131,7 @@ line = json.dumps(to_json_safe(record), allow_nan=False)  # allow_nan=False is a
 
 **HLS16.** The last status of a call in a rank log puts the call into exactly one class:
 1. *open*: ABOUT_TO_START, PRE_FIDELITY, PRE_REPLAY. The component can be executing.
-2. *settled*: no step of the call is due. In A and in B: UNSUPPORTED, CALL_EXCEPTION, CASE_CALLS_MISMATCH, CRASHED, HANGED. In A only: FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED, FIDELITY_EXCEPTION. In B only: CALL_A_NOT_FOUND, CALL_A_NOT_DUMPED, REPLAY_READ_FAILED, REPLAY_CAST_FAILED, REPLAY_EXCEPTION, REPLAY_WRITE_FAILED, REPLAYED.
+2. *settled*: no step of the call is due. In A and in B: UNSUPPORTED, CALL_EXCEPTION, CASE_CALLS_MISMATCH, CRASHED, HANGED. In A only: FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED, FIDELITY_EXCEPTION. In B only: CALL_A_NOT_FOUND, CALL_A_NOT_APPROPRIATE, REPLAY_READ_FAILED, REPLAY_CAST_FAILED, REPLAY_EXCEPTION, REPLAY_WRITE_FAILED, REPLAYED.
 3. *pending*: every other last status, that is DUMPED in A and in B, and FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED or FIDELITY_EXCEPTION in B. A step of the call is due and has not started.
 
 *Rationale for separate failure statuses of the fidelity check and of the replay of A's inputs:* in B, the replay of A's inputs follows the fidelity check also when the fidelity check fails (RL90). One status for the failures of both stages would make a cycle in the graph (HLS15), and its class would depend on the previous status.
@@ -160,11 +166,11 @@ line = json.dumps(to_json_safe(record), allow_nan=False)  # allow_nan=False is a
 | 24 | CRASHED | instance | launcher, in all rank logs | TD120.2.1 | - | - | None directly. Reason for rows 16 and 21 |
 | 25 | HANGED | instance | launcher, in all rank logs | TD120.2.1 | - | - | None directly. Reason for rows 17 and 21 |
 | 26 | CALL_A_NOT_FOUND | call | rank of B | phase=after_run, the call has DUMPED in A, but has no record in B (RL80) | none; the case has no case-level status | settled | The case cannot pass |
-| 27 | CALL_A_NOT_DUMPED | call | rank of B | phase=replay, when the fidelity check of the call ends: the call is in the final replay list of B, but not in the list of A's calls, because some rank of A did not dump it (RL80, RL100) | FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED, FIDELITY_EXCEPTION | settled | The case cannot pass (IB10.6) |
+| 27 | CALL_A_NOT_APPROPRIATE | call | rank of B | phase=replay, when the fidelity check of the call ends: the call is in the final replay list of B, but not in the list of A's calls, because on some rank of A it has no DUMPED record or has a CASE_CALLS_MISMATCH record (RL80, RL100) | FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED, FIDELITY_EXCEPTION | settled | The case cannot pass (IB10.6) |
 
 The last column says only what a status contributes. PM10-PM50 give the outcome of a case from all ranks of A and B and from the tolerance checks. "The case cannot pass" means failed (PM50), or error where PM20 applies. A record sequence that the table does not permit is a harness defect, and PM50 makes such a case fail.
 
-**HLS20.** This document follows a convention: if a certain status X has _A or _B suffix, that only means that status X applies to a rank of instance A or B correspondingly. There are no distinct statuses X_A or X_B, there's only a status X and a rank of instance A or B on which it appears. It's always known to which instance a rank belongs, so instance specific statuses aren't generally needed. The A in CALL_A_NOT_FOUND (HLS17 row 26) and in CALL_A_NOT_DUMPED (HLS17 row 27) is not this suffix and not an instance marker: both statuses appear only in the logs of B. CALL_A_NOT_FOUND says that a rank of B did not make a call that the rank of A dumped. CALL_A_NOT_DUMPED says that some rank of A did not dump a call of the final replay list of B.
+**HLS20.** This document follows a convention: if a certain status X has _A or _B suffix, that only means that status X applies to a rank of instance A or B correspondingly. There are no distinct statuses X_A or X_B, there's only a status X and a rank of instance A or B on which it appears. It's always known to which instance a rank belongs, so instance specific statuses aren't generally needed. The A in CALL_A_NOT_FOUND (HLS17 row 26) and in CALL_A_NOT_APPROPRIATE (HLS17 row 27) is not this suffix and not an instance marker: both statuses appear only in the logs of B. CALL_A_NOT_FOUND says that a rank of B did not make a call that the rank of A dumped. CALL_A_NOT_APPROPRIATE says that a call of the final replay list of B cannot be replayed with A's inputs because on some rank of A it has no DUMPED record or has a CASE_CALLS_MISMATCH record.
 
 **HLS30.** Status is written to the rank's log file immediately when it happens as `status=X` record (the record should have other fields providing additional information). In the rank's log, a `status=` record has one of three scopes. With `case=` and `call=`, the status applies to that call of that case. With `case=` and without `call=`, it applies to the case. Without `case=`, it applies to the instance (HLS15.3). A `call=` field without a `case=` field is an error. It's an error to have a `case=` field without `status=` or `pass=` fields (PI30), or `case=` and `call=` fields without `status=`.
 
@@ -204,7 +210,7 @@ Each entry (a component path) of the list of components defines a separate test 
 
 `<instance>`, `<rank>` and `<content_id>` contain no `_`, so the first two `_` and the last `_` of a basename split it into its parts in exactly one way, also when `<call_part>` contains `_`. `data_file_name()` and `parse_data_file_name()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases) implement this scheme.
 
-**TD80.** A configuration name contains only `[a-zA-Z0-9_.-]` symbols, i.e. ASCII letters, digits, `_`, `.` and `-`, and has at most 200 characters. An empty name, the names `.`, `..`, `NaN` and `Infinity`, and names that start with `.` or `-` are errors. HL160 would read `NaN` and `Infinity` back as floats. The harness checks the names during collection, together with the TD70 check (`check_config_name()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases)).
+**TD80.** A configuration name contains only `[a-zA-Z0-9_.-]` symbols, i.e. ASCII letters, digits, `_`, `.` and `-`, and has at most 200 characters. An empty name, the names `.` and `..`, and names that start with `.` or `-` are errors. The harness checks the names during collection, together with the TD70 check (`check_config_name()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases)).
 *Rationale:* such a name is a valid directory name (FD20) and a valid part of a `-k` identifier (PI50) without any encoding.
 
 **TD85.** The `--ff` and `--nf` options of pytest, `pytest-xdist` and random-order pytest plugins are not supported.
@@ -236,11 +242,11 @@ A phase deadline of items 1 and 2 ends at the next `phase=` record or at `finish
 
 **TD130.** At the launcher start, if `HSA_DISABLE_COREDUMP_ON_EXCEPTION` environment variable isn't defined for the launcher process, it must set `HSA_DISABLE_COREDUMP_ON_EXCEPTION=1` for self and all child processes it runs. For instance B only (to reduce memory pressure), if none of `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and `PYTORCH_HIP_ALLOC_CONF` environment variables are defined, the launcher sets `PYTORCH_ALLOC_CONF=expandable_segments:True` for self and all child processes it runs.
 
-**TD140.** The launcher exits with 0 when it worked; the detailed statuses and other run information go through rank log files. A nonzero launcher exit means that the launcher failed or rejected the arguments of the instance (HL120), and not enough data for tests exists, so every case of the configuration fails triggering a pytest error. The launcher prints the reason of a nonzero exit to stderr, and the message of this pytest error includes the reason.
+**TD140.** The launcher exits with 0 when it worked; the detailed statuses and other run information go through rank log files. A nonzero launcher exit means that the launcher failed, detected pre-existing rank log files for the instance in the configuration directory before starting torchrun (RL10), or rejected the arguments of the instance (HL120), and not enough data for tests exists, so every case of the configuration fails triggering a pytest error. The launcher prints the reason of a nonzero exit to stderr, and the message of this pytest error includes the reason.
 
 **TD150.** After the launcher finished with running instance B (no matter if B ended properly, or crashed, or hanged), it also implements that same cleanup as RL120: for each call on each rank of B that reached status=DUMPED, the launcher deletes data files produced by the DUMPED status.
 
-**TD200.** Configurations with step caching, hybrid schedules or the profiler (`profile`) aren't supported. The ranks check this after xDiT arguments parser completes and applies all its defaults, and writes an instance-level record `status=UNSUPPORTED reason=<what is not supported>`, if found. A configuration that the build of the xDiT runner rejects before this check ends as a crash (IA80). The user is responsible for it.
+**TD200.** Configurations with step caching, per-step stateful schedules or permutations (such as hybrid schedules, `solattn_beta_schedule`, and sparse-attention head balancing), or the profiler (`profile`) aren't supported. The ranks check this after xDiT arguments parser completes and applies all its defaults, and writes an instance-level record `status=UNSUPPORTED reason=<what is not supported>`, if found. A configuration that the build of the xDiT runner rejects before this check ends as a crash (IA80). The user is responsible for it.
 
 ### Tolerances and metrics
 
@@ -368,8 +374,7 @@ complex.
 
 **CP130.** Method calls such as `pipe.vae.decode` must be testable, where `decode` is a method and `vae` is callable (CP10) but never called, or is not callable. A path through a callable element that the run never calls is valid: the counter of such an element stays 0 (CP80.3), so the call identifiers of the path carry `:0` for it (CP100), and the call number `:0` selects these calls (CP60).
 
-**CP140.** A path must resolve in A and in B. If it doesn't, the rank logs `status=UNRESOLVABLE_PATH case=<case_id> reason=<why>` at the start of phase=run (RL60). Path errors that need a built model show only after the initialization of A; this cost is accepted. Path errors that need no model are errors during collection, as CP60 already says for the call number 0 on the last element. These are a path that breaks the syntax of CP30 or the call number syntax of CP50, a call number that is not a non-negative integer (CP60), and a path whose first name is `NaN` or `Infinity`. Such a path never reaches a rank.
-*Rationale for `NaN` and `Infinity`:* HL160 converts these strings to floats when it reads JSON. A path whose first name is one of them can put the string alone into a record field, as the case identifier `NaN` or as the element `NaN` of the CP85.6 record, and the reader would get a float.
+**CP140.** A path must resolve in A and in B. If it doesn't, the rank logs `status=UNRESOLVABLE_PATH case=<case_id> reason=<why>` at the start of phase=run (RL60). Path errors that need a built model show only after the initialization of A; this cost is accepted. Path errors that need no model are errors during collection, as CP60 already says for the call number 0 on the last element. These are a path that breaks the syntax of CP30 or the call number syntax of CP50, and a call number that is not a non-negative integer (CP60). Such a path never reaches a rank.
 
 **CP150.** A component path goes into the test case name in the form that PI50 defines, so every test case can be selected with `-k`.
 
@@ -414,7 +419,7 @@ the same world size and parallel layout as A, with these changes:
 2. quantization off, so B loads normal weights;
 3. dense attention;
 4. vendor packages blocked;
-5. no compile, no step cache, no FP8 communication, no hybrid schedules.
+5. no compile, no step cache, no FP8 communication, no hybrid schedules, and no custom attention/Ulysses all-to-all transport or backend-specific attention options.
 6. B gets the same list of component paths (cases) to work on as A. B knows where A stores its dump files, and for the case calls for which it can run replays, it can try to read dump files that A produced to replay them with higher precision. Calls that exist in A (have at least status DUMPED) but never replayed in B (this means replay on A's data, since other replay is fidelity check and it's irrelevant in the context, i.e. calls in B with status REPLAYED), or calls that have at least status DUMPED in B, but never had that status in A, necessary fail its pytest test function even if other calls of the case might pass tolerance checks.
 
 **IB15.** Version 1 protects B from known lossy xDiT features only (such as against sparse attention algorithms, or against caching), so it's possible that a new lossy feature might lead to "inexact"/approximate results in B (the user is responsible for checking that). Generalizing the protection is the future work item.
@@ -440,7 +445,7 @@ so a fidelity check on own inputs is needed.
 
 ### Rank lifecycle
 
-**RL10.** **Logging.** In its lifetime a rank comes through a sequence of phases (in which all ranks must participate), described in the order below. To preserve events happened/observed during rank's lifetime, each rank creates in the configuration's directory (TD75) a structured log file that, during the instance execution, only the rank can write to. On a rank startup, rank gets from the launcher a path to data directory to store the dumps and the log file. The log file name is `<instance_id>_rank_<rank_number>.jsonl`, where `<instance_id>` is `A` for instance A, or `B` otherwise, and `<rank_number>` is just torchrun's LOCAL_RANK value. It's an error if the file existed when the rank started. Each rank appends (and flushes immediately) to their own log file progress records (TD110, TD120), status changes and all other information that requirements of this document mandate to save and pass to pytest/user.
+**RL10.** **Logging.** In its lifetime a rank comes through a sequence of phases (in which all ranks must participate), described in the order below. To preserve events happened/observed during rank's lifetime, each rank creates in the configuration's directory (TD75) a structured log file that, during the instance execution, only the rank can write to. On a rank startup, rank gets from the launcher a path to data directory to store the dumps and the log file. The log file name is `<instance_id>_rank_<rank_number>.jsonl`, where `<instance_id>` is `A` for instance A, or `B` otherwise, and `<rank_number>` is just torchrun's LOCAL_RANK value. Before starting torchrun, the launcher checks that no rank log file of the instance (`<instance_id>_rank_*.jsonl`) already exists in the configuration's directory; if any exists, the launcher fails with a nonzero exit code (TD140). It's also an error if the file existed when the rank started. Each rank appends (and flushes immediately) to their own log file progress records (TD110, TD120), status changes and all other information that requirements of this document mandate to save and pass to pytest/user.
 
 Each log record must have at least one common field: a UTC timestamp in ISO 8601 `YYYY-MM-DDThh:mm:ssZ` format. Records related to a case must have another common field `case=<case_id>` - the case identifier, so one can use it to find entries related to the case. A case call related records must also have `call=<call_id>` field set. The file hence serves as a structured timestamped log of all important events the rank observed. Neither rank, nor launcher never deletes anything from the file, only appends to it.
 
@@ -500,17 +505,20 @@ To keep the replays of RL100 in a lock step, all ranks compare their "replay lis
 
 The steps repeat until no list has a current call. Each rank applies them to the lists of all ranks, because the current calls of the other ranks depend on their marks, but it logs only the marks of its own calls. A call with CASE_CALLS_MISMATCH is never added to the "final replay list". The steps use only the shared lists, so each rank gets the same "final replay list", which guarantees the same call replay sequence across ranks. It's an accepted limitation of version 1 that the same list of calls still doesn't guarantee the same code executing in the calls. It's also an accepted limitation of version 1 (HL50) that a case can get CASE_CALLS_MISMATCH only because, in the same step, another rank has a call of another case as its current call, for example when one rank misses a call. The first CASE_CALLS_MISMATCH record in the log of a rank names the first call of the rank that differed, and its reason names the calls of all ranks in that step.
 
-Instance B runs this procedure on its own "replay lists", and its fidelity checks (RL90) use its "final replay list". In the same `all_gather_object()` call, each rank r of B also shares the call identifiers that have `status=DUMPED` in the log of rank r of A. The calls of the "final replay list" of B that have `status=DUMPED` on all ranks of A, in the order of the "final replay list" of B, make the list of A's calls (RL90). This list is the same on all ranks of B. A call of the "final replay list" of B that some rank of A didn't dump is not replayed with A's inputs on any rank of B (IB10.6); it gets CALL_A_NOT_DUMPED when its fidelity check ends (RL100).
-*Rationale for the intersection:* all candidates come from the same "final replay list" of B, so the lists of the ranks can differ only in which calls they contain, not in their order. The intersection removes exactly the calls that some rank cannot replay. The procedure above would also mark the case of the call that another rank has in the place of a missing call, although that case has no problem.
+Instance B runs this procedure on its own "replay lists", and its fidelity checks (RL90) use its "final replay list". In the same `all_gather_object()` call, each rank r of B also shares the call identifiers that have `status=DUMPED` in the log of rank r of A and those that have `status=CASE_CALLS_MISMATCH` in the log of rank r of A. The calls of the "final replay list" of B that have `status=DUMPED` and no `status=CASE_CALLS_MISMATCH` on all ranks of A, in the order of the "final replay list" of B, make the list of A's calls (RL90). This list is the same on all ranks of B. A call of the "final replay list" of B that some rank of A didn't dump or marked with `CASE_CALLS_MISMATCH` is not replayed with A's inputs on any rank of B (IB10.6); it gets CALL_A_NOT_APPROPRIATE when its fidelity check ends (RL100).
+*Rationale for the intersection:* all candidates come from the same "final replay list" of B, so the lists of the ranks can differ only in which calls they contain, not in their order. Excluding calls that some rank of A did not dump or marked `CASE_CALLS_MISMATCH` removes exactly the calls that are missing or inconsistent across ranks in A and could hang or crash collectives in B. The procedure above would also mark the case of the call that another rank has in the place of a missing call, although that case has no problem.
 
-After all other records of this phase, each rank r of B logs `status=CALL_A_NOT_FOUND case=<case_id> call=<call_id>` for each call that has `status=DUMPED` in the log of rank r of A and has no record in the log of rank r of B, unless the case has a case-level status (HLS15.2) in the log of the rank. `<case_id>` comes from the DUMPED record of A: the "call-to-case map" of B has entries only for the calls that B made.
+After all other records of this phase, each rank r of B logs `status=CALL_A_NOT_FOUND case=<case_id> call=<call_id>` for each call that has `status=DUMPED` in the log of rank r of A (regardless of whether A later marked it `CASE_CALLS_MISMATCH`) and has no record in the log of rank r of B, unless the case has a case-level status (HLS15.2) in the log of the rank. `<case_id>` comes from the DUMPED record of A: the "call-to-case map" of B has entries only for the calls that B made.
 *Rationale:* a case-level status already gives the reason why the case cannot pass on the rank; other statuses of the case after it only make the log harder to read.
+
+Before it writes `phase=replay` (RL20, RL90), the rank waits in a barrier of all ranks of the instance, so it is still in phase=after_run while it waits.
+*Rationale:* without the barrier, a rank that finishes phase=after_run early enters phase=replay and opens PRE_FIDELITY on the first call while another rank is still running the cleanup deletions or log writes of phase=after_run; a crash or hang on the slower rank would then blame the open call in phase=replay (TD120.2.2), and a short `call` deadline could expire while the slower rank is legitimately within `after_run`.
 
 **RL90.** **phase=replay** Two kind of replays are needed:
 - both instance A and B should replay each call for fidelity check IA40-IA60, also when the fidelity check override flag is set (IA50);
 - instance B also replays each call of its list of A's calls (RL80), using A's data casted to reference dtype (IB18) to obtain reference outputs of the component. The result of B's fidelity check for the call, also FIDELITY_READ_FAILED or FIDELITY_EXCEPTION, does not matter here: it is local to a rank, so it must not decide which calls a rank replays (RL100). A failed fidelity check still makes the case fail, unless the fidelity check override flag of B is set (IA50, IA60, PM40).
 
-Instance B runs both replays: first it runs fidelity check replays on its own inputs and outputs, then it runs replays on A's inputs. The rank runs phase=replay, including the reads and the casts of RL100, under `torch.inference_mode()`, as the xDiT runner runs the model ([base_model.py:1434-1435](../../../xfuser/model_executor/models/runner_models/base_model.py#L1434-L1435)).
+Instance B runs both replays: first it runs fidelity check replays on its own inputs and outputs, then it runs replays on A's inputs. Before writing `phase=replay`, all ranks pass the barrier at the end of phase=after_run (RL80). The rank runs phase=replay, including the reads and the casts of RL100, under `torch.inference_mode()`, as the xDiT runner runs the model ([base_model.py:1434-1435](../../../xfuser/model_executor/models/runner_models/base_model.py#L1434-L1435)).
 
 **RL100.** Call replays run in the order of their list (RL80): the "final replay list" for fidelity checks, and the list of A's calls for B replaying A. They run in a lock step, with a device synchronization and a barrier before and after replay. This helps to time execution properly to ensure correct call timeouts (TD100.3), and help to correctly attribute crashes, should they happen. For each call of the list, in order, the rank does:
 1. the rank logs `status=<status> case=<case_id> call=<call_id>` where the `<status>` is `PRE_FIDELITY` if this is fidelity check, or `PRE_REPLAY` if this is B replaying inputs from A. For B replaying A, the log record also gets `file=<file>` entry with `<file>` being a filename in the same directory that will contain outputs of the call.
@@ -525,9 +533,9 @@ A failure in step 2 or step 4 gives a failure status instead of the status of st
 1. in step 2: FIDELITY_READ_FAILED or REPLAY_READ_FAILED if the rank cannot read the data of the call; REPLAY_CAST_FAILED if the cast of A's inputs raises an exception. The rank does not execute step 4.
 2. in step 4: FIDELITY_EXCEPTION or REPLAY_EXCEPTION, with `reason=<exception_details>`, if the call raises an exception (RL65.1). The rank does not save outputs. REPLAY_WRITE_FAILED if the rank cannot save the outputs to the `<file>`.
 
-After a failure status, the rank applies RL65.2. It still executes the device synchronizations and the barriers of steps 3 and 5 for the call, and then continues with the next call of the list, so all ranks keep the lock step. A failure status affects only its call, and its class is as HLS16 says. In B, a failure status of the fidelity check leaves the call pending, as FIDELITY_PASSED and FIDELITY_FAILED do: the call settles when B replays A's inputs for it (RL90) or gives it CALL_A_NOT_DUMPED.
+After a failure status, the rank applies RL65.2. It still executes the device synchronizations and the barriers of steps 3 and 5 for the call, and then continues with the next call of the list, so all ranks keep the lock step. A failure status affects only its call, and its class is as HLS16 says. In B, a failure status of the fidelity check leaves the call pending, as FIDELITY_PASSED and FIDELITY_FAILED do: the call settles when B replays A's inputs for it (RL90) or gives it CALL_A_NOT_APPROPRIATE.
 
-In B, when the fidelity check of a call that is not in the list of A's calls (RL80) ends, that is after step 6, or after the barrier of step 5 when a failure status replaced step 6, and before the next call of the list, the rank logs `status=CALL_A_NOT_DUMPED case=<case_id> call=<call_id> reason=<why>`. `<why>` names the ranks of A that have no `status=DUMPED` for the call. The status settles the call as soon as its fidelity check ends, so a later crash or hang does not leave the call pending (TD120.2.3).
+In B, when the fidelity check of a call that is not in the list of A's calls (RL80) ends, that is after step 6, or after the barrier of step 5 when a failure status replaced step 6, and before the next call of the list, the rank logs `status=CALL_A_NOT_APPROPRIATE case=<case_id> call=<call_id> reason=<why>`. `<why>` names the ranks of A that have no `status=DUMPED` for the call and/or the ranks of A that have `status=CASE_CALLS_MISMATCH` for the call. The status settles the call as soon as its fidelity check ends, so a later crash or hang does not leave the call pending (TD120.2.3).
 
 *Limitation of version 1:* if a failure occurs on some ranks only, and the call uses collectives, the other ranks wait in a collective of the call until the call deadline (TD100.3) ends the instance as HANGED. The launcher then gives FAILED_TO_START to the cases with pending calls (TD120). So the replays after a failed call continue only when the failure occurs on all ranks, or when the call uses no collectives. Addressing this is future work.
 

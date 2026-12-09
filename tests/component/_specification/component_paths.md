@@ -58,9 +58,6 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
    1. Reason for the NFKC form: Python converts each identifier in source code to the NFKC form, and `getattr` does
       not convert its argument. A name in another form, for example `ﬁlter` with the ligature `ﬁ`, thus cannot
       reach an attribute that source code defines (CP30).
-   2. The first name of a path is not `NaN` or `Infinity` (CP140). Reason: HL160 converts these strings to floats
-      when it reads JSON, and such a path can put the string alone into a record field, as the case identifier or as
-      the `element=` field of section 5.6.
 2. **Text in brackets** (CP30). It is not empty, and each of its characters is `-` or a character `c` for which
    `("_" + c).isidentifier()` is true. Examples: `[0]`, `[-1]`, `[2-1]`, `[q]`. The text has no NFKC rule, because
    the keys of an `nn.ModuleDict` are strings, which Python does not convert. Section 4.2, item 2, tells how the rank
@@ -96,8 +93,7 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
    1. a path that does not follow the grammar or the rules of section 2.1 (CP30, CP50);
    2. a call number that is not a sequence of ASCII digits (CP60);
    3. the call number 0 on the last element (CP60). The counter of the last element is at least 1 when the rank
-      checks the selection (CP80.2, section 6.1), so such a path never selects a call;
-   4. a path whose first name is `NaN` or `Infinity` (CP140, HL160).
+      checks the selection (CP80.2, section 6.1), so such a path never selects a call.
 2. The parser raises `ValueError`. The message gives the requirement ID of the rule, the path and the position of the
    wrong part, counted from 0. For a name that is not in NFKC form, the message also gives the NFKC form, for example
    `filter` for `ﬁlter`.
@@ -377,8 +373,10 @@ Each reason starts with the requirement ID and names the element as the path wri
    the pre-hooks again (CP85.1.1).
 3. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds the
    exception that `sys.exc_info()` returns at that time (usually `None`), and the token of the observer, or `None` if
-   no case selects the call. The forward hook pops the entry. It finds its entry also when the start of the call
-   raises, because torch then also calls the forward hook (item 4). Calls of one module are properly nested in one
+   no case selects the call. The forward hook checks if the stack is empty and returns immediately if so (guarding
+   against an unmatched invocation when a `_global_forward_pre_hook` or a later `prepend=True` pre-hook raises before
+   our pre-hook pushes), and otherwise pops the entry. It finds its entry also when the start of the
+   call raises, because torch then also calls the forward hook (item 4). Calls of one module are properly nested in one
    thread, so the stack pairs each forward hook with its pre-hook.
 4. torch calls an `always_call` forward hook also when the call raises: inside its `except Exception:` block, with
    the output `None` ([module.py:1791](../../../../../venv/lib/python3.12/site-packages/torch/nn/modules/module.py#L1791-L1791),
@@ -390,7 +388,9 @@ Each reason starts with the requirement ID and names the element as the path wri
    there is one (section 5.5). torch then gives it to the caller.
 6. **Limitation.** If a module raises again the exception that its caller handles, `sys.exc_info()` returns the same
    exception before and after the call. The forward hook then decides that the call returned with the output `None`,
-   and the capture records a wrong output. This is a limitation of version 1 (HL70).
+   and the capture records a wrong output. Similarly, if an earlier pre-hook fails during a recursive call of the same
+   module (or after a caught non-`Exception` `BaseException` leaked an unpopped entry on the stack), the forward hook
+   can pop the wrong call's entry. These are limitations of version 1 (HL70).
 
 ### 5.3 Other objects of the object rule: class swap (CP85.2)
 
@@ -590,7 +590,7 @@ Counting is off during the replays, so the interceptions only call the original 
    cause. The case gets NOT_REACHED or misses some calls. If this happens on some ranks only, the calls that only the
    other ranks dump get CASE_CALLS_MISMATCH (RL80). If it happens in B only, the missing calls that A dumped get
    CALL_A_NOT_FOUND in B, unless the case has a case-level status (RL80). If it happens in A only, the calls of the final
-   replay list of B that some rank of A did not dump get CALL_A_NOT_DUMPED in B when their fidelity check ends (RL100).
+   replay list of B that some rank of A did not dump get CALL_A_NOT_APPROPRIATE in B when their fidelity check ends (RL100).
 7. [future_work/index.md](future_work/index.md), section 2.15, describes the limitation of items 2-4 and a solution.
    Section 2.23 describes a detection of the lost interceptions of item 6.
 

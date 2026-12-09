@@ -41,9 +41,11 @@ that lets CI and the harness share this code. The refactoring comes after versio
    ([test_definition.md](../test_definition.md), section 3.1, item 1). The refactoring makes a public function that
    selects entries by name.
 4. **Command-line flags.** The flag of the model and the flags of `args`
-   ([run.py:581-606](../../../../../.ci/run.py#L581-L606)). The launcher of the harness builds these flags, takes the
-   torchrun options out of them as `xdit` does, and gives the other flags to the ranks, which parse them with the
-   parser of the xDiT runner (TD50, HL120; [test_definition.md](../test_definition.md), section 3.1, items 5-7).
+   ([run.py:581-606](../../../../../.ci/run.py#L581-L606)). Both the launcher (via item 5.1, taking the torchrun options
+   out of them as `xdit` does and giving the other flags to the ranks, which parse them with the parser of the xDiT
+   runner; TD50, HL120, [test_definition.md](../test_definition.md), section 3.1.5-3.1.7) and the configuration fixture
+   (via item 4.3, without `num_gpus`, to build `expected_flags` of the rank input;
+   [instance_a.md](../instance_a.md), section 2.2.3) call this flag builder.
    1. In `run.py`, this code is in `command()`, together with the start of the command for each runner
       ([run.py:540-580](../../../../../.ci/run.py#L540-L580)).
    2. `command()` changes its argument `e`: `e.runner` and `e.entrypoint`

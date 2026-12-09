@@ -146,7 +146,7 @@ class QuantizationPlan:
                     detail = formats[0].upper()
                 elif plan.hybrid:
                     detail = f"{plan.high.upper()} endpoints / {plan.low.upper()} middle"
-                    if plan.keep_high:
+                    if plan.keep_high.suffixes or any(is_under(entry, root) for entry in held):
                         detail += f"; selected high-tier layers -> {plan.high.upper()}"
                 else:
                     detail = f"{plan.low.upper()}; selected high-tier layers -> {plan.high.upper()}"

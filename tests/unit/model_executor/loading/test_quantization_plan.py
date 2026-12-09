@@ -263,6 +263,22 @@ def test_the_log_of_a_per_step_schedule_names_both_formats(monkeypatch):
     assert messages[-1] == "GEMM quantization: transformer.blocks -> FP8 endpoints / FP4 middle"
 
 
+def test_the_log_of_a_per_step_schedule_names_the_layers_that_stay_high(monkeypatch):
+    whole = GemmTargets(
+        transformer=Select(roots=(BLOCKS, "transformer_2.blocks")),
+        keep_high=Select(roots=("transformer_2.blocks",)),
+    )
+
+    assert _logged(monkeypatch, make_plan(whole, "low=fp4,high=fp8", use_hybrid_gemm_schedule=True))[1:] == [
+        "GEMM quantization: transformer.blocks -> FP8 endpoints / FP4 middle",
+        "GEMM quantization: transformer_2.blocks -> FP8",
+    ]
+    inside = _logged(monkeypatch, make_plan(WAN22, "low=fp4,high=fp8", use_hybrid_gemm_schedule=True))
+    assert inside[1] == (
+        "GEMM quantization: transformer.blocks -> FP8 endpoints / FP4 middle; selected high-tier layers -> FP8"
+    )
+
+
 def test_the_log_says_when_the_text_encoder_takes_another_format(monkeypatch):
     messages = _logged(monkeypatch, make_plan(profile="fp4", quantize_text_encoder=True))
 

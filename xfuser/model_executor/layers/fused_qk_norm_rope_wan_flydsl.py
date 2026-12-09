@@ -21,6 +21,13 @@ Layout / algorithm
     diffusers builds the full-D cos/sin with ``repeat_interleave(2)``, so
     ``cos[..., 2p] == cos[..., 2p+1]`` and the full-D table already equals the
     ``even_in_head`` table the Triton kernel constructs.
+
+FP8 communication
+-----------------
+    With the layer's Q/K scales the packed kernel writes what ``fp8_comms.quantize_inputs`` makes
+    of the result with ``hadamard.rotate_qk``: rotated in fp32 (the model rounds to BF16 before and
+    after the rotation), divided by the scale, clamped and stored as FP8 (the conversion's format,
+    ``FP8_FORMATS``), as FLUX.3's kernel does.
 """
 
 import math
@@ -30,6 +37,7 @@ from typing import Optional, Tuple
 import torch
 
 from xfuser.model_executor.layers.flydsl_utils import GTensor, flydsl_check, get_device_wave_size, run_compiled
+from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import FP8_FORMATS, FP8_HEAD_DIM, _arch
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
 # fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
@@ -40,6 +48,7 @@ try:
     from flydsl.expr import const_expr, range_constexpr
     from flydsl.expr import math as fmath
     from flydsl.expr.arith import FastMathFlags
+    from flydsl.expr.rocdl import cvt_pk_fp8_f32
     from flydsl.expr.typing import ReductionOp, T
 
     _FLYDSL_IMPORTED = True
@@ -87,7 +96,7 @@ def _pick_tiling(H: int, D: int, wave_size: int) -> Optional[Tuple[int, int, int
 
 if _FLYDSL_IMPORTED:
 
-    def _hadamard_head(values, lane, head_dim):
+    def _hadamard_head(values, lane, head_dim, norm=None):
         """Normalized in-register Walsh-Hadamard over one attention head."""
         result = [values[i] for i in range(len(values))]
         for stage in range(len(values).bit_length() - 1):
@@ -105,7 +114,7 @@ if _FLYDSL_IMPORTED:
                 )
                 for value in result
             ]
-        return fx.Vector.from_elements(result, fx.Float32) * (head_dim**-0.5)
+        return fx.Vector.from_elements(result, fx.Float32) * (head_dim**-0.5 if norm is None else norm)
 
     @lru_cache(maxsize=32)
     def _build_kernel(
@@ -120,14 +129,20 @@ if _FLYDSL_IMPORTED:
         single_role: bool,
         apply_hadamard: bool,
         pack_world: int = 1,
+        FP8_MAX: Optional[float] = None,
     ):
-        """Build + cache the @flyc.jit launcher for one config.
+        """Build + cache the @flyc.jit launcher for one config; with `FP8_MAX` in FP8 mode.
 
         Shape/flag constants are captured by closure (not module globals) so
         launchers for different configs coexist in the lru cache.
         """
         if pack_world < 1 or HD % (pack_world * D) or (pack_world > 1 and single_role):
             raise ValueError("packed Q/K output requires whole heads and paired roles")
+        FP8 = FP8_MAX is not None
+        if FP8 and (single_role or apply_hadamard or VEC % 4):
+            raise ValueError("FP8 mode stores both roles, rotates itself, and whole dwords per lane")
+        # hadamard.matrix holds +-1 / sqrt(D) rounded to bf16.
+        HADAMARD_NORM = float(torch.tensor(1.0, dtype=torch.bfloat16) / (D**0.5))
         LOG2_BT = int(math.log2(BLOCK_THREADS))
         PAIRS = VEC // 2
         TILE = BLOCK_THREADS * VEC
@@ -150,7 +165,8 @@ if _FLYDSL_IMPORTED:
             f"wan_fused_qk_norm_rope_HD{HD}_D{D}_v{VEC}"
             f"{'_single' if single_role else ''}"
             f"{'_hadamard' if apply_hadamard else ''}"
-            f"{'_pack' + str(pack_world) if pack_world > 1 else ''}_flydsl"
+            f"{'_pack' + str(pack_world) if pack_world > 1 else ''}"
+            f"{'_fp8max' + str(int(FP8_MAX)) if FP8 else ''}_flydsl"
         )
 
         @flyc.kernel(name=_kname)
@@ -162,6 +178,8 @@ if _FLYDSL_IMPORTED:
             wk: fx.Tensor,  # [H*D] bf16 (norm_k.weight)
             cos: fx.Tensor,  # [S, D] cos_dt (diffusers full-D repeat_interleave)
             sin: fx.Tensor,  # [S, D] cos_dt
+            sq: fx.Tensor,  # [1] fp32 scale of Q, then K's (FP8; unread otherwise)
+            sk: fx.Tensor,
             k_out_off: fx.Int32,  # = S*H*D, the row offset of k's output block
             q_rs: fx.Int32,  # q_in row stride in elements (H*D if contiguous)
             k_rs: fx.Int32,  # k_in row stride in elements
@@ -219,7 +237,7 @@ if _FLYDSL_IMPORTED:
                     w = w.addf(w.shuffle_xor(off, BLOCK_THREADS), fastmath=fm_fast)
                 return w
 
-            def process(g_in, in_row_base, out_row_off, g_w):
+            def process(g_in, in_row_base, out_row_off, g_w, factor=None):
                 # ``in_row_base`` is this token's element offset into g_in
                 # (tok * input_row_stride); ``out_row_off`` is its offset into
                 # the shared contiguous output buffer.
@@ -274,13 +292,39 @@ if _FLYDSL_IMPORTED:
                             + tok * peer_width
                             + column % peer_width
                         )
-                    out_.store(store_offset, out_v.truncf(T.vec(VEC, T.bf16)))
+                    if const_expr(FP8):
+                        # Rotated in fp32 straight from norm/RoPE: one rounding, at the FP8 store.
+                        rotated = _hadamard_head([out_v[i] for i in range_constexpr(VEC)], tid, D, HADAMARD_NORM)
+                        store_fp8([rotated[i] for i in range_constexpr(VEC)], store_offset, factor)
+                    else:
+                        out_.store(store_offset, out_v.truncf(T.vec(VEC, T.bf16)))
+
+            def store_fp8(vals, dst_off, factor):
+                c_max = fx.Float32(FP8_MAX)
+                c_min = fx.Float32(-FP8_MAX)
+                q = [(vals[i] * factor).maximumf(c_min).minimumf(c_max) for i in range_constexpr(VEC)]
+                words = []
+                for dw in range_constexpr(VEC // 4):
+                    pk = cvt_pk_fp8_f32(
+                        res=T.i32, src_a=q[4 * dw], src_b=q[4 * dw + 1], old=fx.Int32(0), word_sel=False
+                    )
+                    pk = cvt_pk_fp8_f32(res=T.i32, src_a=q[4 * dw + 2], src_b=q[4 * dw + 3], old=pk, word_sel=True)
+                    words.append(fx.Int32(pk))
+                # Offsets of this store are in dwords; every lane's offset is a multiple of VEC bytes.
+                out_.store(dst_off // 4, fx.Vector.from_elements([w.ir_value() for w in words], dtype=fx.Int32))
 
             # q reads strided rows (tok * q_rs) -> contiguous out rows [0, S);
             # k reads strided rows (tok * k_rs) -> contiguous out rows [S, 2S).
-            process(qin_, tok * q_rs, out_row_base, wq_)
-            if const_expr(not single_role):
-                process(kin_, tok * k_rs, k_out_off + out_row_base, wk_)
+            if const_expr(FP8):
+                one = fx.Float32(1.0)
+                factor_q = one / fx.Float32(GTensor(sq, dtype=T.f32, shape=(-1,)).load(fx.Int32(0)))
+                factor_k = one / fx.Float32(GTensor(sk, dtype=T.f32, shape=(-1,)).load(fx.Int32(0)))
+                process(qin_, tok * q_rs, out_row_base, wq_, factor_q)
+                process(kin_, tok * k_rs, k_out_off + out_row_base, wk_, factor_k)
+            else:
+                process(qin_, tok * q_rs, out_row_base, wq_)
+                if const_expr(not single_role):
+                    process(kin_, tok * k_rs, k_out_off + out_row_base, wk_)
 
         @flyc.jit
         def launch_wan_fused_qk_norm_rope(
@@ -291,13 +335,15 @@ if _FLYDSL_IMPORTED:
             wk: fx.Tensor,
             cos: fx.Tensor,
             sin: fx.Tensor,
+            sq: fx.Tensor,
+            sk: fx.Tensor,
             n_tokens: fx.Int32,
             k_out_off: fx.Int32,
             q_rs: fx.Int32,
             k_rs: fx.Int32,
             stream: fx.Stream = fx.Stream(None),
         ):
-            k = kernel(q_in, k_in, out, wq, wk, cos, sin, k_out_off, q_rs, k_rs)
+            k = kernel(q_in, k_in, out, wq, wk, cos, sin, sq, sk, k_out_off, q_rs, k_rs)
             # One block per token on grid X (32-bit, no MAX_GRID_Y chunk needed).
             # Pass the runtime Int32 grid dim RAW so KernelLauncher.launch casts
             # it inside its own MLIR context (an index_cast here faults on a
@@ -313,6 +359,67 @@ if _FLYDSL_IMPORTED:
             "fast_fp_math": True,
         }
         return launch_wan_fused_qk_norm_rope
+
+    def _launch(q, k, wq, wk, cos, sin, heads, eps, single_role, apply_hadamard, pack_world, scales=None):
+        """Run the kernel; with `scales` (Q's, K's) in FP8 mode."""
+        S, HD = q.shape
+        D = HD // heads
+        wave_size = get_device_wave_size(q)
+        tiling = _pick_tiling(heads, D, wave_size) if wave_size is not None else None
+        if tiling is None:
+            raise RuntimeError("unsupported WAN FlyDSL QK norm/RoPE tiling")
+        bt, vec, n_tiles = tiling
+        fp8_dtype, fp8_max = FP8_FORMATS[_arch(q)] if scales is not None else (q.dtype, None)
+
+        launcher = _build_kernel(
+            HD=HD,
+            D=D,
+            BLOCK_THREADS=bt,
+            VEC=vec,
+            N_TILES=n_tiles,
+            eps=eps,
+            cos_is_f32=(cos.dtype == torch.float32),
+            single_role=single_role,
+            apply_hadamard=apply_hadamard,
+            pack_world=pack_world,
+            FP8_MAX=fp8_max,
+        )
+
+        # Pair mode uses one allocation for both outputs. Single-role overlap
+        # mode allocates only Q or K, avoiding duplicate compute and storage.
+        # The caller splits pair output after the op because custom_op forbids
+        # returning two aliases of one backing allocation.
+        out = torch.empty(
+            (pack_world, 2, S, heads // pack_world, D) if pack_world > 1 else (1 if single_role else 2, S, heads, D),
+            dtype=fp8_dtype,
+            device=q.device,
+        )
+
+        # Fetch the stream on q's device directly instead of a
+        # ``torch.cuda.device(...)`` context manager (two cudaSetDevice calls) --
+        # at the Wan shape this is a ~5us boundary
+        stream = torch.cuda.current_stream(q.device)
+        # q/k may be non-contiguous rows (e.g. chunks of a fused-QKV projection,
+        # row stride 3*H*D).  Pass their runtime row strides so the kernel reads
+        # them in place -- forcing a .contiguous() copy in the caller doubled the
+        # op's cost at the Wan shape.  Last-dim stride is validated == 1 upstream.
+        run_compiled(
+            launcher,
+            q,
+            k,
+            out.view((1 if single_role else 2) * S, HD),
+            wq,
+            wk,
+            cos,
+            sin,
+            *(scales or (wq, wq)),
+            S,
+            S * HD,
+            q.stride(0),
+            k.stride(0),
+            stream,
+        )
+        return out
 
     @torch.library.custom_op("xfuser::wan_flydsl_qk_norm_rope", mutates_args=())
     def _wan_flydsl_qk_norm_rope_launch(
@@ -336,61 +443,7 @@ if _FLYDSL_IMPORTED:
         tensors).  Without it Dynamo traces into ``flyc.compile`` and faults on
         ``FakeTensor.__dlpack__`` (no data pointer).
         """
-        S, HD = q.shape
-        D = HD // heads
-        wave_size = get_device_wave_size(q)
-        tiling = _pick_tiling(heads, D, wave_size) if wave_size is not None else None
-        if tiling is None:
-            raise RuntimeError("unsupported WAN FlyDSL QK norm/RoPE tiling")
-        bt, vec, n_tiles = tiling
-
-        launcher = _build_kernel(
-            HD=HD,
-            D=D,
-            BLOCK_THREADS=bt,
-            VEC=vec,
-            N_TILES=n_tiles,
-            eps=eps,
-            cos_is_f32=(cos.dtype == torch.float32),
-            single_role=single_role,
-            apply_hadamard=apply_hadamard,
-            pack_world=pack_world,
-        )
-
-        # Pair mode uses one allocation for both outputs. Single-role overlap
-        # mode allocates only Q or K, avoiding duplicate compute and storage.
-        # The caller splits pair output after the op because custom_op forbids
-        # returning two aliases of one backing allocation.
-        out = torch.empty(
-            (pack_world, 2, S, heads // pack_world, D) if pack_world > 1 else (1 if single_role else 2, S, heads, D),
-            dtype=q.dtype,
-            device=q.device,
-        )
-
-        # Fetch the stream on q's device directly instead of a
-        # ``torch.cuda.device(...)`` context manager (two cudaSetDevice calls) --
-        # at the Wan shape this is a ~5us boundary
-        stream = torch.cuda.current_stream(q.device)
-        # q/k may be non-contiguous rows (e.g. chunks of a fused-QKV projection,
-        # row stride 3*H*D).  Pass their runtime row strides so the kernel reads
-        # them in place -- forcing a .contiguous() copy in the caller doubled the
-        # op's cost at the Wan shape.  Last-dim stride is validated == 1 upstream.
-        run_compiled(
-            launcher,
-            q,
-            k,
-            out.view((1 if single_role else 2) * S, HD),
-            wq,
-            wk,
-            cos,
-            sin,
-            S,
-            S * HD,
-            q.stride(0),
-            k.stride(0),
-            stream,
-        )
-        return out
+        return _launch(q, k, wq, wk, cos, sin, heads, eps, single_role, apply_hadamard, pack_world)
 
     @_wan_flydsl_qk_norm_rope_launch.register_fake
     def _wan_flydsl_qk_norm_rope_launch_fake(
@@ -400,6 +453,30 @@ if _FLYDSL_IMPORTED:
         D = HD // heads
         shape = (pack_world, 2, S, heads // pack_world, D) if pack_world > 1 else (1 if single_role else 2, S, heads, D)
         return q.new_empty(shape)
+
+    @torch.library.custom_op("xfuser::wan_flydsl_qk_norm_rope_quant_pack", mutates_args=())
+    def _wan_flydsl_qk_norm_rope_quant_pack(
+        q: torch.Tensor,
+        k: torch.Tensor,
+        wq: torch.Tensor,
+        wk: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        q_scale: torch.Tensor,  # [1] fp32 each
+        k_scale: torch.Tensor,
+        heads: int,
+        eps: float,
+        pack_world: int,
+    ) -> torch.Tensor:
+        """The same boundary for the FP8 mode."""
+        return _launch(q, k, wq, wk, cos, sin, heads, eps, False, False, pack_world, (q_scale, k_scale))
+
+    @_wan_flydsl_qk_norm_rope_quant_pack.register_fake
+    def _(q, k, wq, wk, cos, sin, q_scale, k_scale, heads, eps, pack_world):
+        S, HD = q.shape
+        D = HD // heads
+        shape = (pack_world, 2, S, heads // pack_world, D) if pack_world > 1 else (2, S, heads, D)
+        return q.new_empty(shape, dtype=FP8_FORMATS[_arch(q)][0])
 
     _HADAMARD_KERNEL_CACHE = {}
 
@@ -539,6 +616,7 @@ def _fused_qk_norm_rope(
     single_role: bool = False,
     apply_hadamard: bool = False,
     pack_world: int = 0,
+    scales: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
 ):
     """Return ``(q, k)`` normed, head-split and rotated as ``[B, S, H, D]``.
 
@@ -548,9 +626,12 @@ def _fused_qk_norm_rope(
     identical either way. ``single_role`` processes only ``query`` and returns it
     in both tuple positions; it is used by projection/A2A interleaving. Optional
     Hadamard is fused after the BF16 norm/RoPE boundary and before the final store.
+    With ``scales`` (packed only) the result is FP8, and None stands for the reference.
     """
 
     def _ref():
+        if scales is not None:
+            return None
         if apply_hadamard:
             raise RuntimeError("pre-transport Hadamard requires the Wan FlyDSL preprocessing path")
         query_out, key_out = _reference(query, key, norm_q, norm_k, freqs_cos, freqs_sin, heads)
@@ -639,6 +720,10 @@ def _fused_qk_norm_rope(
     wqc = wq.contiguous()
     wkc = wk.contiguous()
 
+    if scales is not None:
+        return torch.ops.xfuser.wan_flydsl_qk_norm_rope_quant_pack(
+            q2, k2, wqc, wkc, cos2, sin2, *scales, heads, float(eps_q), pack_world
+        ).reshape(-1)
     out = torch.ops.xfuser.wan_flydsl_qk_norm_rope(
         q2,
         k2,
@@ -700,3 +785,33 @@ def fused_qk_norm_rope_packed(
     if world < 1 or heads % world:
         raise ValueError("packed Wan Q/K requires whole heads per peer")
     return _fused_qk_norm_rope(query, key, norm_q, norm_k, freqs_cos, freqs_sin, heads, pack_world=world)
+
+
+def fused_qk_norm_rope_quant_packed(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    norm_q: torch.nn.Module,
+    norm_k: torch.nn.Module,
+    freqs_cos: torch.Tensor,
+    freqs_sin: torch.Tensor,
+    heads: int,
+    world: int,
+    scales: Tuple[torch.Tensor, torch.Tensor],
+    fp8_dtype: torch.dtype,
+) -> Optional[torch.Tensor]:
+    """`fused_qk_norm_rope_packed` for FP8 communication: with the layer's Q and K scales, what
+    ``fp8_comms.quantize_inputs`` makes of its result with ``hadamard.rotate_qk``, up to rounding,
+    in ``fp8_dtype``. None outside the kernel's envelope."""
+    if world < 2 or heads % world or len(scales) != 2 or query.shape[-1] != heads * FP8_HEAD_DIM:
+        return None
+    if any(s.dtype != torch.float32 or s.numel() != 1 for s in scales):
+        return None
+    if not query.is_cuda or not has_flydsl() or FP8_FORMATS.get(_arch(query), (None,))[0] != fp8_dtype:
+        return None
+    wave_size = get_device_wave_size(query)
+    tiling = None if wave_size is None else _pick_tiling(heads, FP8_HEAD_DIM, wave_size)
+    if tiling is None or tiling[1] % 4:
+        return None
+    return _fused_qk_norm_rope(
+        query, key, norm_q, norm_k, freqs_cos, freqs_sin, heads, pack_world=world, scales=tuple(scales)
+    )

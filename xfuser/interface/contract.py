@@ -190,16 +190,16 @@ def describe(model_name: str, model_cls: Any) -> str:
     interface: ModelInterface = model_cls.interface
     lines = [f"{model_name}", f"  {interface.summary}", ""]
     titles = {
-        "request": "Request (one self-contained call)",
-        "session": "Session options",
-        "step": "Session step (one call within a session)",
+        "request": "Request (one self-contained call; `xdit run --request`, POST /v1/infer)",
+        "session": "Session options (POST /v1/sessions)",
+        "step": "Session step (one call within a session; POST /v1/sessions/<id>/step)",
     }
     if interface.has_tasks:
         lines.append(f"Tasks: {', '.join(interface.tasks())}. The task field of a request selects its fields.")
         lines.append("")
     for key, request_type in interface.request_types().items():
         if key.startswith("request "):
-            title = f"Request, task {key.split(' ', 1)[1]!r}"
+            title = f"Request, task {key.split(' ', 1)[1]!r} (`xdit run --request`, POST /v1/infer)"
         else:
             title = titles[key]
         doc = (request_type.__doc__ or "").strip().splitlines()

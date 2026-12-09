@@ -46,12 +46,18 @@ cache-dit = [
 yunchang = [
     "yunchang>=0.6.0",  # NOTE: yunchang is necessary for StepVideo and for Sana linear attention with sequence parallelism
 ]
+serve = [
+    "fastapi>=0.110",  # NOTE: fastapi and uvicorn are necessary for xdit serve
+    "uvicorn>=0.27",
+]
 test = [
     "pytest",
     "pytest-timeout",
     "imageio",
     "imageio-ffmpeg",
     "xfuser[cache-dit]",  # NOTE: unit tests drive Cache-DiT's context manager
+    "xfuser[serve]",
+    "httpx",  # NOTE: the server tests use FastAPI's TestClient
 ]
 
 [project.scripts]

@@ -3,7 +3,7 @@
 ``ArrayInput`` and ``ImageInput`` accept the same forms in a request file and over HTTP:
 inline data, or a path to a file. A request can use paths only when the caller allows
 them (``allow_paths`` in the validation context); they are relative to ``base_dir``, the
-directory of the request file.
+directory of the request file. The server allows them only with ``serve.allow_local_paths``.
 
 ``array_field`` declares an array field with the facts that a caller needs: shape,
 unit, coordinate frame and sample rate. ``Request`` checks the shape and the dtype

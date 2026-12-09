@@ -41,6 +41,9 @@ def _served_on(name, arch):
     requirements._arch_of.cache_clear()
     try:
         with (
+            # These gates are about the ROCm device arch, so pin the process to a
+            # non-NPU host: device_arch() short-circuits to "" on an effective NPU.
+            mock.patch("xfuser.core.attention.requirements._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
             mock.patch.object(torch.cuda, "current_device", return_value=0),

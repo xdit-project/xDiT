@@ -221,12 +221,14 @@ def _add_attention_a2a_args(parser) -> None:
         choices=ATTENTION_A2A_OUTPUT_HOPS,
         default="none",
         help=(
-            "Attention A2A output-hop transport. 'mori' quantizes the MHA output "
-            "to the activation format of the following output-projection GEMM "
-            "(TorchAO FP8, MXFP4, MXFP6, or A6W4) and performs the inverse "
-            "Ulysses all-to-all through MoRI. Requires an enabled "
-            "--attention_a2a profile and a --gemm_quantization profile built "
-            "from fp8, fp4, fp6, or a6w4."
+            "Attention A2A output-hop transport. 'mori' quantizes the attention "
+            "output to the activation format of the following output-projection "
+            "GEMM (TorchAO FP8, MXFP4, MXFP6, or A6W4) and performs the inverse "
+            "Ulysses all-to-all through MoRI. Requires a --gemm_quantization "
+            "profile built from fp8, fp4, fp6, or a6w4. It serves any attention "
+            "backend: with --attention_a2a none, or under --attention_a2a auto "
+            "for a backend without an input recipe such as Sol-Attn's MX rows, "
+            "the input takes the regular all-to-all and only the output hop runs."
         ),
     )
 
@@ -478,6 +480,7 @@ class xFuserArgs:
         if self.mha_v4_kv_splits is not None:
             self.mha_v4_kv_splits = _normalize_mha_v4_kv_splits(self.mha_v4_kv_splits)
         self._validate_ulysses_a2a()
+        self._validate_compile_flags()
         if self.warmup_steps < 0:
             raise ValueError("--warmup_steps must be greater than or equal to 0")
         if self.pipefusion_parallel_degree > 1 and self.warmup_steps < 1:
@@ -525,8 +528,29 @@ class xFuserArgs:
                 self.cache_method = "teacache"
         if self.pipefusion_parallel_degree > 1 and self.cache_method is not None and self.cache_method != "pipefusion":
             raise ValueError(f"PipeFusion step caching requires --cache_method pipefusion; got {self.cache_method!r}.")
-        if self.cache_method == "pipefusion" and self.pipefusion_parallel_degree <= 1:
-            raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+        if self.cache_method == "pipefusion":
+            # NPU pins pipeline_parallel_degree to 1, so PipeFusion's step cache
+            # cannot run there (NPU cache set: teacache/fbcache/dbcache).
+            from xfuser.envs import _is_npu
+
+            if _is_npu():
+                raise ValueError(
+                    "--cache_method pipefusion is not available on NPU (PipeFusion requires "
+                    "pipeline_parallel_degree > 1, which NPU pins to 1); use teacache, "
+                    "fbcache, or dbcache."
+                )
+            if self.pipefusion_parallel_degree <= 1:
+                raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+
+    def _validate_compile_flags(self) -> None:
+        # onediff compiles with nexfort (O3), which has no NPU backend.
+        if self.use_onediff:
+            from xfuser.envs import _is_npu
+
+            if _is_npu():
+                raise ValueError(
+                    "--use_onediff (onediff/nexfort compile) is not supported on NPU; use --use_torch_compile instead."
+                )
 
     def _validate_ulysses_a2a(self) -> None:
         if self.ulysses_a2a not in ("default", "sdma"):
@@ -558,10 +582,42 @@ class xFuserArgs:
         self.attention_a2a = config.profile
         self.attention_a2a_hadamard = config.hadamard
         self.attention_a2a_output = config.output
-        if not config.enabled:
+        if not config.any_enabled:
             return
+        option = "--attention_a2a" if config.enabled else "--attention_a2a_output mori"
         if self.attn2d_row_degree * self.attn2d_col_degree > 1:
-            raise ValueError("--attention_a2a does not support Attention2D")
+            raise ValueError(f"{option} does not support Attention2D")
+        # The AITER CUDA/ROCm transport is not enabled on NPU.
+        from xfuser.envs import _is_npu
+
+        if _is_npu():
+            raise ValueError(
+                f"{option} is not enabled on NPU: Attention A2A uses the "
+                "AITER CUDA/ROCm quantized-sidestream transport."
+            )
+        if config.enabled:
+            self._validate_attention_a2a_backends(config)
+        if self.use_fp8_comms:
+            raise ValueError(f"{option} and --use_fp8_comms are mutually exclusive")
+        if self.ulysses_a2a == "sdma":
+            raise ValueError(f"{option} and --ulysses_a2a sdma are mutually exclusive")
+        if self.ulysses_degree not in (2, 4, 8):
+            raise ValueError(f"{option} requires --ulysses_degree 2, 4, or 8")
+        effective_batch = (
+            self.batch_size if self.batch_size is not None else len(self.prompt) if isinstance(self.prompt, list) else 1
+        )
+        if effective_batch != 1:
+            raise ValueError(f"{option} currently requires batch size 1")
+        if self.ring_degree != 1:
+            raise ValueError(f"{option} does not support ring parallelism")
+        if self.use_sparseattn_head_balance:
+            raise ValueError(f"{option} does not support sparse-attention head balancing")
+
+    def _validate_attention_a2a_backends(self, config: AttentionA2AConfig) -> None:
+        """Resolve the input-hop profile of every attention backend the run schedules.
+
+        Raises for a backend that no enabled hop serves.
+        """
         if self.use_hybrid_attn_schedule:
             if not config.is_auto:
                 raise ValueError(
@@ -594,21 +650,6 @@ class xFuserArgs:
             )
         else:
             config.resolve_for_backend(self.attention_backend)
-        if self.use_fp8_comms:
-            raise ValueError("--attention_a2a and --use_fp8_comms are mutually exclusive")
-        if self.ulysses_a2a == "sdma":
-            raise ValueError("--attention_a2a and --ulysses_a2a sdma are mutually exclusive")
-        if self.ulysses_degree not in (2, 4, 8):
-            raise ValueError("--attention_a2a requires --ulysses_degree 2, 4, or 8")
-        effective_batch = (
-            self.batch_size if self.batch_size is not None else len(self.prompt) if isinstance(self.prompt, list) else 1
-        )
-        if effective_batch != 1:
-            raise ValueError("--attention_a2a currently requires batch size 1")
-        if self.ring_degree != 1:
-            raise ValueError("--attention_a2a does not support ring parallelism")
-        if self.use_sparseattn_head_balance:
-            raise ValueError("--attention_a2a does not support sparse-attention head balancing")
 
     def _validate_attention_a2a_output(self) -> None:
         if self.attention_a2a_output == "none":

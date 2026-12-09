@@ -10,6 +10,17 @@ from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 from xfuser.model_executor.models.runner_models.loading import meta_load, shard
 
 
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
+
+
 class _Component:
     def __init__(self):
         self.materialized = False
@@ -113,8 +124,8 @@ def test_targeted_fsdp_fills_excluded_meta_components_before_placement(
 
     shard.shard_pipeline_components(loader)
 
-    assert fills == [(transformer, "transformer", {"wrap_attrs": ["blocks"]}, "cuda:0")]
-    assert transformer.moves == ["cuda:0"]
+    assert fills == [(transformer, "transformer", {"wrap_attrs": ["blocks"]}, torch.device("cuda", 0))]
+    assert transformer.moves == [torch.device("cuda", 0)]
     assert len(sharded) == 1
     component, wrap_attrs, kwargs = sharded[0]
     assert component is text_encoder

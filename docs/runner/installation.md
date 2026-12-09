@@ -71,10 +71,16 @@ The linked YAML files configure a separate benchmark harness. The runner has no
 
 ### Ascend
 
-Install a compatible Ascend runtime and PyTorch NPU environment. On Ascend,
-the features that need the `yunchang` extra also need
-`yunchang.ring.utils.update_npu_out`, which no PyPI release provides. One
-compatible revision is:
+Install a compatible Ascend runtime and PyTorch NPU environment. Use a
+`torch_npu` build matched to both your CANN Toolkit and PyTorch version; on a
+CPU-only PyTorch base, install `torch` with the CPU wheel index
+(`pip install torch --index-url https://download.pytorch.org/whl/cpu`) before
+the matching `torch_npu`. Restrict the visible cards with
+`ASCEND_RT_VISIBLE_DEVICES` (comma-separated indices). On Ascend, the features
+that need the `yunchang` extra (StepVideo and Sana linear attention with
+sequence parallelism) also need `yunchang.ring.utils.update_npu_out`, which no
+PyPI release provides; Ring attention on Ascend uses USP and does not need it.
+One compatible revision is:
 
 ```bash
 pip install "yunchang @ git+https://github.com/feifeibear/long-context-attention.git@56118e0"
@@ -82,3 +88,48 @@ pip install "yunchang @ git+https://github.com/feifeibear/long-context-attention
 
 Check that helper's signature when using another revision. See
 [USP](../methods/usp.md) for backend and Ring constraints.
+
+The NPU support maps the library's `torch.cuda.*` call sites to `torch.npu.*`
+so it runs untouched on Ascend, but that auto-migration is **opt-in and off by
+default**: set `XDIT_NPU_AUTOMIGRATION=1` to enable it. Device selection is
+GPU-first: `get_device()` returns `cuda`, `musa`, `mps`, or `npu` in that
+preference order, so an NPU is selected only when no CUDA/ROCm/MUSA/MPS device
+is effective. On an NPU-only host, xDiT selects the `npu` device and the `hccl`
+distributed backend whether or not the auto-migration is enabled. On a host
+that has both CUDA cards and `torch_npu`, automigration off keeps the original
+CUDA semantics (the process runs on CUDA); automigration on routes the process
+to the NPU.
+
+Single-card FLUX.1-dev inference on NPU is verified with the migration **off**:
+the engine's timing, stream and synchronisation helpers pick the effective
+device (`npu` vs `cuda`) directly, so a default-off run needs no process-wide
+alias. The opt-in alias remains available for the broader engine and covers
+call sites this release has not yet made device-aware (a few loading-path
+`torch.cuda.empty_cache()` / `synchronize()` sites are no-ops under
+default-off, which also retains the allocator's cached memory).
+
+The NPU support was validated on the following environment (other combinations
+should work but are not end-to-end tested by this project):
+
+| Component | Version |
+| --- | --- |
+| Hardware | Ascend 910B3 (A2 generation), 8 cards |
+| Driver / `npu-smi` | 26.1.1 |
+| CANN Toolkit | 9.2.0 |
+| PyTorch | 2.10.0 (`+cpu`) |
+| torch_npu | 2.10.0.post7 |
+
+NPU parallelism notes: PipeFusion pipeline parallelism requires
+`pipeline_parallel_degree` 1 on NPU; a larger degree stops the run at startup.
+The `xFuserLongContextAttention` path (StepVideo, and Sana linear attention
+with sequence parallelism) requires the `yunchang` fork above; Ring attention on
+Ascend uses USP and does not need it.
+
+When an Ascend NPU is the effective device, three options are rejected at
+startup: `--use_onediff` (onediff/nexfort has no NPU backend), `--cache_method
+pipefusion` (PipeFusion requires a pipeline degree above 1), and
+`--attention_a2a` (the AITER CUDA/ROCm quantized-sidestream transport). The
+other step caches (`teacache`, `fbcache`, `dbcache`) remain available.
+`--use_torch_compile` stays opt-in and off by default; it is not recommended on
+NPU because the auto-migration patch breaks dynamo tracing. Sparse-attention,
+VSA, and quantized-GEMM support are not part of this stage.

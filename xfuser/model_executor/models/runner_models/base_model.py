@@ -19,7 +19,10 @@ from xfuser.envs import (
     PACKAGES_CHECKER,
     _is_hip,
     _is_cuda,
+    _is_npu,
     bind_group_norm,
+    get_device,
+    get_timing_module,
 )
 from xfuser.core.utils.outputs_equal import outputs_equal
 from xfuser.core.utils.video_utils import encode_video
@@ -88,6 +91,19 @@ from xfuser.model_executor.pipefusion import (
 )
 
 packages_info = PACKAGES_CHECKER.get_packages_info()
+
+
+def _profiler_device_activities() -> list:
+    """The profiler activity pair for the effective device (NPU or CUDA)."""
+    if _is_npu():
+        try:
+            import torch_npu.profiler as _npu_profiler
+
+            return [ProfilerActivity.CPU, _npu_profiler.ProfilerActivity.NPU]
+        except Exception:
+            pass
+    return [ProfilerActivity.CPU, ProfilerActivity.CUDA]
+
 
 MODEL_REGISTRY = {}
 
@@ -671,7 +687,7 @@ class xFuserModel(abc.ABC):
 
     def _local_onload_device(self) -> torch.device:
         """The device this rank offloads to and from, which is never implicitly cuda:0."""
-        return torch.device(f"cuda:{get_world_group().local_rank}")
+        return get_device(get_world_group().local_rank)
 
     def _enable_options(self) -> None:
         """Enable model options based on config"""
@@ -1094,6 +1110,9 @@ class xFuserModel(abc.ABC):
         sharding, which is what turns one compiled transformer into a graph per block. A pre-hook
         rather than a wrapper because pre-hooks run before the compiled forward is entered.
         """
+        if _is_npu():
+            # CUDA-graph replay is unmeasured on NPU; keep the marker off.
+            return
         if getattr(component, "_xfuser_marks_cudagraph_steps", False):
             return
         if not hasattr(torch.compiler, "cudagraph_mark_step_begin"):
@@ -1538,9 +1557,10 @@ class xFuserModel(abc.ABC):
                 "Individual iteration timings will not be affected."
             )
 
-        inference_start = torch.cuda.Event(enable_timing=True)
-        inference_end = torch.cuda.Event(enable_timing=True)
-        torch.cuda.synchronize()
+        timing_module = get_timing_module()
+        inference_start = timing_module.Event(enable_timing=True)
+        inference_end = timing_module.Event(enable_timing=True)
+        timing_module.synchronize()
 
         inference_start.record()
         for iteration in range(self.config.num_iterations):
@@ -1563,7 +1583,7 @@ class xFuserModel(abc.ABC):
                 )
 
         inference_end.record()
-        torch.cuda.synchronize()
+        timing_module.synchronize()
 
         output = self._gather_dp_outputs(output)
 
@@ -1656,7 +1676,7 @@ class xFuserModel(abc.ABC):
         annotation = f"execute_diffusion_{batch_size}_{height}x{width}"
 
         with profile(
-            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+            activities=_profiler_device_activities(),
             schedule=schedule,
             record_shapes=True,
             with_stack=with_stack,
@@ -1753,10 +1773,11 @@ class xFuserModel(abc.ABC):
         self.prepare_run(input_args)
         replica = get_model_replica_group()
 
-        start = torch.cuda.Event(enable_timing=True)
-        end = torch.cuda.Event(enable_timing=True)
+        timing_module = get_timing_module()
+        start = timing_module.Event(enable_timing=True)
+        end = timing_module.Event(enable_timing=True)
 
-        torch.cuda.synchronize()
+        timing_module.synchronize()
         replica.barrier()  # aligns all ranks in the replica as closely as possible
 
         start.record()
@@ -1789,7 +1810,7 @@ class xFuserModel(abc.ABC):
         rank = get_world_group().rank
         capture_path = f"{capture_dir}/capture_trace_rank_{rank}.json.gz"
         with profile(
-            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+            activities=_profiler_device_activities(),
             record_shapes=True,
             with_stack=True,
             on_trace_ready=lambda prof: prof.export_chrome_trace(capture_path),

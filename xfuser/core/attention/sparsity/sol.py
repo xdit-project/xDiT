@@ -76,7 +76,10 @@ def _probe_aiter():
     except ImportError:
         # Predates the MXFP6 Q/K, FP8 V row, which is then reported as not served.
         quantize_v_fp8 = None
+    from aiter import dtypes
+
     return SimpleNamespace(
+        fp8_dtype=dtypes.fp8,
         sol=mha_v4_sol,
         packed=mha_v4_packed,
         prepare=sol_prepare,
@@ -947,6 +950,38 @@ def sol_attn_bhsd(
         return _restore_pad_rows(out, query_pad).permute(0, 2, 1, 3), None
 
     q, k, v = _quantize(recipe, query, key, value, softmax_scale)
+    out, routing = _sol_attn_quantized(
+        recipe,
+        q,
+        k,
+        v,
+        beta,
+        softmax_scale,
+        block_tile,
+        routing=routing,
+        force_blocks=force_blocks,
+        tilt_rank=tilt_rank,
+        second_order=second_order,
+    )
+    return _restore_pad_rows(out, query_pad).permute(0, 2, 1, 3), _head_cost_from_routing(routing)
+
+
+def _sol_attn_quantized(
+    recipe,
+    q,
+    k,
+    v,
+    beta,
+    softmax_scale,
+    block_tile,
+    *,
+    routing=None,
+    force_blocks=None,
+    tilt_rank=0,
+    second_order=False,
+):
+    """Route, pool and run `recipe`'s packed row over the (tensor, descale, source) triples
+    _quantize returns. Returns the BSHD output and the routing."""
     if routing is None:
         routing = sol_attn_routing_for(
             q, k, v, beta, recipe, block_tile=block_tile, force_block_mask=force_blocks, k_variance=second_order
@@ -990,7 +1025,93 @@ def sol_attn_bhsd(
         block_tile=block_tile,
         v_pack=getattr(_AITER.pack, recipe.v_pack),
     )
-    return _restore_pad_rows(out, query_pad).permute(0, 2, 1, 3), _head_cost_from_routing(routing)
+    return out, routing
+
+
+# The rows whose Q/K and V each carry one float32 descale. Their codes are addressable, so routing
+# and pooling read them directly, and codes quantized elsewhere, such as by Attention A2A's input
+# hop, serve them as well as the ones _quantize builds.
+SOL_ATTN_PER_TENSOR_RECIPES = ("fp8", "i8fp8")
+
+
+def sol_attn_code_dtypes(recipe):
+    """The dtypes of `recipe`'s Q/K and V codes, as its quantizers return them."""
+    recipe = _resolve_recipe(recipe)
+    if recipe.id not in SOL_ATTN_PER_TENSOR_RECIPES:
+        raise SolAttnUnsupported(
+            f"Sol-Attn '{recipe.id}' takes no pre-quantized operands; the per-tensor rows "
+            f"{', '.join(SOL_ATTN_PER_TENSOR_RECIPES)} do"
+        )
+    fp8 = _AITER.fp8_dtype
+    return (torch.int8 if recipe.qk_format == "INT8" else fp8), fp8
+
+
+def sol_attn_bshd_prequantized(
+    query,
+    key,
+    value,
+    query_descale,
+    key_descale,
+    value_descale,
+    *,
+    recipe,
+    beta,
+    softmax_scale=None,
+    key_seqlen=None,
+    block_tile=None,
+    tilt_rank=0,
+):
+    """Sol-Attn over Q/K/V that arrive quantized, returning the BSHD bf16 output.
+
+    For the per-tensor rows (SOL_ATTN_PER_TENSOR_RECIPES): BSHD codes of the dtypes
+    sol_attn_code_dtypes gives and one float32 descale each, as the recipe's quantizers return
+    them. Routing reads the codes, so the result is what sol_attn_bhsd computes over the bf16
+    operands they were quantized from, wherever that happened.
+
+    key_seqlen drops a trailing key pad as in sol_attn_bhsd; the query rows are all attended.
+    """
+    if _AITER is None:
+        raise _sol_attn_unavailable() from _AITER_IMPORT_ERROR
+    qk_dtype, v_dtype = sol_attn_code_dtypes(recipe)
+    recipe = _resolve_recipe(recipe)
+    for name, codes, dtype in (("Q", query, qk_dtype), ("K", key, qk_dtype), ("V", value, v_dtype)):
+        if codes.dtype != dtype:
+            raise SolAttnUnsupported(f"Sol-Attn '{recipe.id}' takes {dtype} {name} codes, got {codes.dtype}")
+    for name, descale in (("Q", query_descale), ("K", key_descale), ("V", value_descale)):
+        if descale.dtype != torch.float32 or descale.numel() != 1:
+            raise SolAttnUnsupported(
+                f"Sol-Attn '{recipe.id}' takes one float32 {name} descale, got {descale.dtype} {tuple(descale.shape)}"
+            )
+    check_sol_tilt(recipe.id, tilt_rank)
+    block_tile = sol_attn_block_tile(recipe, block_tile)
+    if key_seqlen is not None and key_seqlen < key.shape[1]:
+        key, value = key[:, :key_seqlen], value[:, :key_seqlen]
+    key, value = _pad_codes_to_tile(key, value, recipe, block_tile)
+    _warn_if_kv_too_short(key.shape[1], block_tile[1])
+    if softmax_scale is None:
+        softmax_scale = query.shape[-1] ** -0.5
+    out, _ = _sol_attn_quantized(
+        recipe,
+        (query, query_descale, None),
+        (key, key_descale, None),
+        (value, value_descale, None),
+        beta,
+        softmax_scale,
+        block_tile,
+        tilt_rank=tilt_rank,
+        second_order=tilt_rank > 0,
+    )
+    return out
+
+
+def _pad_codes_to_tile(key, value, recipe, block_tile):
+    """_pad_kv_to_tile for per-tensor K/V codes. A zero byte is a zero value in INT8 and both FP8
+    formats under any scale, and zero tokens leave the per-tensor amax as it was."""
+    pad = -key.shape[1] % block_tile[1]
+    if pad == 0 or _takes_ragged_kv(recipe, block_tile):
+        return key, value
+    widths = (0, 0, 0, 0, 0, pad)
+    return tuple(torch.nn.functional.pad(codes.view(torch.uint8), widths).view(codes.dtype) for codes in (key, value))
 
 
 def _restore_pad_rows(out, pad):

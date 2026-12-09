@@ -395,6 +395,62 @@ def test_gfx942_preflight_refuses_the_output_hop(fake_preflight):
         fake_preflight(AttentionA2AConfig(profile="e4m3-e4m3", output="mori"), "gfx942")
 
 
+def test_output_only_preflight_checks_the_output_hop_but_not_the_input_transport(fake_preflight, monkeypatch):
+    """Without the input hop, AITER's input transport is never constructed, so its contract does not matter."""
+    output_module = SimpleNamespace(
+        ATTENTION_OUTPUT_A2A_CODECS=("e4m3", "e4m3_external_scale", "mxfp4", "mxfp6"),
+        PackedAttentionOutputResult=namedtuple("PackedAttentionOutputResult", ("payload", "scale")),
+    )
+    monkeypatch.setitem(sys.modules, _OUTPUT_MODULE, output_module)
+    monkeypatch.setattr(
+        fused_a2a_integration,
+        "_prepare_attention_a2a_packed_launcher",
+        mock.Mock(side_effect=AssertionError("the input launcher must not be prepared")),
+    )
+
+    fake_preflight(AttentionA2AConfig(output="mori"), "gfx950", input_op=_FakeInputOpWithoutPackedV)
+
+    output_module.ATTENTION_OUTPUT_A2A_CODECS = ("e4m3",)
+    with pytest.raises(RuntimeError, match=r"lacks attention-output A2A codec\(s\)"):
+        fake_preflight(AttentionA2AConfig(output="mori"), "gfx950")
+    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx950"):
+        fake_preflight(AttentionA2AConfig(output="mori"), "gfx942")
+
+
+def _configure_on_tier1(config, backend):
+    with (
+        mock.patch.object(fused_a2a_integration, "_tier2_support_status", return_value=(False, "unavailable")),
+        mock.patch.object(fused_a2a_integration, "_tier1_support_status", return_value=(True, None)),
+        mock.patch.object(fused_a2a_integration, "preflight_attention_a2a") as preflight,
+    ):
+        fused_a2a_integration.configure_attention_a2a(config, backend)
+    return preflight
+
+
+@pytest.mark.parametrize("backend", ["aiter_mxfp4_sol", None])
+def test_an_output_only_policy_runs_the_output_hop_without_the_input_hop(backend):
+    config = AttentionA2AConfig(output="mori")
+
+    preflight = _configure_on_tier1(config, backend)
+
+    preflight.assert_called_once_with(config)
+    assert fused_a2a_integration.get_fused_a2a_mode() == 0
+    assert fused_a2a_integration.use_fused_a2a_output()
+
+
+def test_auto_alternates_between_both_hops_and_the_output_hop_alone():
+    _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sol")
+    assert fused_a2a_integration.get_fused_a2a_profile() == "none"
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
+
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp6")
+    assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
 def test_output_hop_follows_the_active_recipe():
     with (
         mock.patch.object(fused_a2a_integration, "_tier2_support_status", return_value=(False, "unavailable")),

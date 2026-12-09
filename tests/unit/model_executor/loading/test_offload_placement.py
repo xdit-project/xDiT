@@ -17,6 +17,17 @@ from xfuser.model_executor.models.runner_models.loading import placement, transf
 
 
 @pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def _quiet_logging(monkeypatch):
     monkeypatch.setattr(base_model, "log", lambda *args, **kwargs: None)
 
@@ -176,7 +187,7 @@ def test_offload_places_only_the_runners_resident_components(monkeypatch):
 
     placement.place_pipeline_components(loader)
 
-    assert moved == [("transformer", "cuda:3")]
+    assert moved == [("transformer", torch.device("cuda", 3))]
 
 
 def _resident_pipeline_loader(monkeypatch, components, whole_pipeline_to):
@@ -216,7 +227,7 @@ def test_resident_pipeline_without_nvfp4_weights_moves_whole(monkeypatch):
 
     placement.place_pipeline_components(loader)
 
-    assert moved == ["cuda:2"]
+    assert moved == [torch.device("cuda", 2)]
     assert model.pipe == "moved_pipe"
 
 
@@ -244,7 +255,7 @@ def test_resident_pipeline_with_nvfp4_weights_moves_each_module(monkeypatch):
 
     placement.place_pipeline_components(loader)
 
-    assert moved == [(quantized, "cuda:2"), (plain, "cuda:2")]
+    assert moved == [(quantized, torch.device("cuda", 2)), (plain, torch.device("cuda", 2))]
     assert model.pipe is pipe
 
 

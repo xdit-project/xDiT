@@ -21,6 +21,7 @@ through to the eager reference.
 import pytest
 import torch
 
+
 pytestmark = pytest.mark.accelerator
 
 from diffusers.models.transformers.transformer_z_image import ZImageTransformerBlock

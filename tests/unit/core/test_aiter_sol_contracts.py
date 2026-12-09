@@ -82,6 +82,9 @@ def test_each_sol_recipe_passes_the_arch_gates_where_aiter_ships_its_row(arch, s
     requirements._arch_of.cache_clear()
     try:
         with (
+            # These gates are about the ROCm device arch, so pin the process to a
+            # non-NPU host: device_arch() short-circuits to "" on an effective NPU.
+            mock.patch("xfuser.core.attention.requirements._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
             mock.patch.object(torch.cuda, "current_device", return_value=0),
@@ -282,6 +285,80 @@ def test_a_block_size_no_sol_kernel_serves_is_refused_at_selection(monkeypatch):
         spec.validate(RuntimeConfig(sparseattn_block_size=(64, 64)))
 
     assert checked == [("f6f4", (64, 64))]
+
+
+def _a2a_operands():
+    codes = tuple(torch.zeros((1, 256, 2, 128), dtype=torch.uint8) for _ in range(3))
+    descales = tuple(torch.ones(1) for _ in range(3))
+    return codes, descales
+
+
+def test_the_a2a_launcher_hands_typed_codes_beta_and_recipe_to_the_prequantized_row(monkeypatch):
+    """Attention A2A's input hop delivers bytes; the row has to get them as the recipe's codes,
+    with the call's beta, on the recipe the backend names."""
+    from xfuser.core.attention.backends.aiter_sol import kernel
+
+    seen = {}
+
+    def record(query, key, value, *descales, **kwargs):
+        seen.update(kwargs, dtypes=(query.dtype, key.dtype, value.dtype), descales=descales)
+        return torch.zeros(query.shape, dtype=torch.bfloat16)
+
+    monkeypatch.setattr(kernel, "sol_attn_bshd_prequantized", record)
+    monkeypatch.setattr(kernel, "sol_attn_code_dtypes", lambda recipe: (torch.int8, torch.float8_e4m3fn))
+    codes, descales = _a2a_operands()
+
+    kernel.sol_attention_a2a_packed(
+        *codes, *descales, AttnCall(attention_kwargs={"solattn_beta": 0.25}), recipe="i8fp8"
+    )
+
+    assert seen["dtypes"] == (torch.int8, torch.int8, torch.float8_e4m3fn)
+    assert all(actual is expected for actual, expected in zip(seen["descales"], descales, strict=True))
+    assert (seen["recipe"], seen["beta"], seen["block_tile"], seen["tilt_rank"]) == ("i8fp8", 0.25, None, 0)
+
+
+@pytest.mark.parametrize("name", ["cost sink", "exact keys", "exact rows"])
+def test_the_a2a_launcher_refuses_what_has_no_route_over_the_input_hop(name):
+    from xfuser.core.attention.backends.aiter_sol import kernel
+    from xfuser.core.attention.sparsity.head_balance import COST_SINK_KEY
+    from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
+
+    key = {"cost sink": COST_SINK_KEY, "exact keys": EXACT_KV_TOKENS_KEY, "exact rows": EXACT_Q_TOKENS_KEY}[name]
+    codes, descales = _a2a_operands()
+
+    with pytest.raises(kernel.SolAttnUnsupported, match="over Attention A2A's input hop does not take"):
+        kernel.sol_attention_a2a_packed(
+            *codes, *descales, AttnCall(attention_kwargs={key: torch.ones(2)}), recipe="i8fp8"
+        )
+
+
+@pytest.mark.parametrize(
+    "recipe, change, match",
+    [
+        ("mxfp4", {}, "'mxfp4' takes no pre-quantized operands"),
+        ("i8fp8", {"query": torch.zeros((1, 256, 2, 128), dtype=torch.bfloat16)}, "takes torch.int8 Q codes"),
+        ("i8fp8", {"key_descale": torch.ones(2)}, "takes one float32 K descale"),
+        ("fp8", {"value_descale": torch.ones(1, dtype=torch.bfloat16)}, "takes one float32 V descale"),
+    ],
+)
+def test_prequantized_operands_are_a_per_tensor_rows_codes_and_descales(monkeypatch, recipe, change, match):
+    """Checked before any AITER call: a mismatched view would otherwise reach the kernel as data."""
+    from xfuser.core.attention.sparsity import sol
+
+    monkeypatch.setattr(sol, "_AITER", SimpleNamespace(fp8_dtype=torch.float8_e4m3fn))
+    qk = torch.int8 if recipe == "i8fp8" else torch.float8_e4m3fn
+    operands = {
+        "query": torch.zeros((1, 256, 2, 128), dtype=qk),
+        "key": torch.zeros((1, 256, 2, 128), dtype=qk),
+        "value": torch.zeros((1, 256, 2, 128), dtype=torch.float8_e4m3fn),
+        "query_descale": torch.ones(1),
+        "key_descale": torch.ones(1),
+        "value_descale": torch.ones(1),
+    }
+    operands.update(change)
+
+    with pytest.raises(sol.SolAttnUnsupported, match=match):
+        sol.sol_attn_bshd_prequantized(**operands, recipe=recipe, beta=0.5)
 
 
 def test_the_backend_drops_a_declared_trailing_pad_by_length(monkeypatch):

@@ -308,8 +308,8 @@ if _FLYDSL_IMPORTED:
                 stream=stream,
             )
 
+        # No waves_per_eu hint: capping VGPRs spills the cached row to scratch at 40 heads.
         launch_wan_fused_qk_norm_rope.compile_hints = {
-            "waves_per_eu": 8,
             "fast_fp_math": True,
         }
         return launch_wan_fused_qk_norm_rope

@@ -312,6 +312,151 @@ def test_head_groups_sent_in_parts(accelerator_ranks, kernel_issue):
     accelerator_ranks(_split_send_worker, world_size=2, timeout=300, args=(kernel_issue,))
 
 
+PACKED_HEAD_DIM = 128
+
+
+def _rows_format(rank, world, rows, heads, valid_kv_len):
+    """A stand-in packed format: a receiver's payload holds each head's rows from every sender in
+    turn (BF16), its scales one byte per (sender, row, head), with padding past the view. A
+    sender's part of its staging image is its rows head by head, then their scale bytes. K and V
+    rows past `valid_kv_len` are not sent."""
+    from xfuser.core.distributed.sdma import ulysses
+
+    h = heads // world
+    head_bytes = rows * PACKED_HEAD_DIM * 2
+    layouts = []
+    for role in range(3):
+        sent = rows if role == 0 or valid_kv_len is None else max(0, min(rows, valid_kv_len - rank * rows))
+        ranges = [
+            ulysses.PackedRange("payload", j * head_bytes, (j * world + rank) * head_bytes, sent * PACKED_HEAD_DIM * 2)
+            for j in range(h)
+        ]
+        ranges.append(ulysses.PackedRange("scale", h * head_bytes, rank * rows * h, sent * h))
+        layouts.append(
+            ulysses.PackedLayout(
+                payload_bytes=world * h * head_bytes,
+                scale_bytes=world * rows * h + 64,
+                scale_view_bytes=world * rows * h,
+                stage_bytes=h * head_bytes + rows * h,
+                ranges=tuple(r for r in ranges if r.length),
+            )
+        )
+    return layouts
+
+
+def _rows_image(values, scales):
+    """A sender's staging image in `_rows_format`: values [rows, world, h, d], scales [world, rows, h]."""
+    import torch
+
+    parts = []
+    for p in range(values.shape[1]):
+        payload = values[:, p].transpose(0, 1).contiguous().view(torch.uint8).reshape(-1)
+        parts += [payload, scales[p].reshape(-1)]
+    return torch.cat(parts)
+
+
+def _packed_wire_worker(rank, world_size, init_method, kernel_issue):
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.distributed import get_ulysses_parallel_group
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.core.distributed.sdma import ulysses
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch.set_grad_enabled(False)
+        ulysses.register_packed_format("test-rows", _rows_format)
+        group = get_ulysses_parallel_group()
+        failures = []
+        # (rows per rank, heads, K/V rows trimmed off the end, head groups), each after a dense call.
+        for call, (rows, heads, trim, groups) in enumerate([(64, 8, 0, 1), (64, 8, 40, 2), (256, 16, 100, 4)]):
+            wrong = exchange_mismatches(group, (1, 96, 96, 5, 5, 0, 0, True, 2, False), call, kernel_issue=kernel_issue)
+            if wrong:
+                failures.append(f"dense call before packed call {call}: {wrong} wrong elements")
+            valid = rows * world_size - trim if trim else None
+            per_rank = heads // world_size
+            wire = ulysses.PackedWire("test-rows", valid)
+            ex = ulysses.Exchange.make(
+                world_size, 1, PACKED_HEAD_DIM, torch.bfloat16, [rows] * 3, [per_rank] * 3, [(0, 0)] * 3, groups, wire
+            )
+
+            def generator(p, t):
+                return torch.Generator(device).manual_seed(100 * call + 3 * p + t)
+
+            # Every rank's inputs, so each rank knows what every sender put in its buffers.
+            values = [
+                [
+                    torch.randn(
+                        rows, world_size, per_rank, PACKED_HEAD_DIM, generator=generator(p, t), device=device
+                    ).to(torch.bfloat16)
+                    for t in range(3)
+                ]
+                for p in range(world_size)
+            ]
+            scales = [
+                [
+                    torch.randint(0, 256, (world_size, rows, per_rank), generator=generator(p, t), device=device).to(
+                        torch.uint8
+                    )
+                    for t in range(3)
+                ]
+                for p in range(world_size)
+            ]
+            seen = []
+
+            def attend(*views, heads):
+                seen.append([v.clone() for v in views])
+                out = torch.full((1, heads, world_size * rows, PACKED_HEAD_DIM), rank + 1.0, device=device)
+                return out.to(torch.bfloat16)
+
+            ulysses.begin(group, ex, kernel_issue=kernel_issue)
+            for gi, (h, _, _) in enumerate(ex.sizes):
+                off = ex.head_offset(gi, 0)
+                for t in range(3):
+                    image = _rows_image(values[rank][t][:, :, off : off + h], scales[rank][t][:, :, off : off + h])
+                    ulysses.send(group, gi, image, [t])
+            out = ulysses.finish(group, attend)
+
+            wrong = []
+            for gi, (h, _, _) in enumerate(ex.sizes):
+                off = ex.head_offset(gi, 0)
+                for t in range(3):
+                    payload = seen[gi][2 * t].view(torch.bfloat16).view(h, world_size, rows, PACKED_HEAD_DIM)
+                    scale = seen[gi][2 * t + 1].view(world_size, rows, h)
+                    for p in range(world_size):
+                        sent = rows if t == 0 or valid is None else max(0, min(rows, valid - p * rows))
+                        if not torch.equal(
+                            payload[:, p, :sent], values[p][t][:sent, rank, off : off + h].transpose(0, 1)
+                        ):
+                            wrong.append(f"group {gi} {'QKV'[t]} payload from rank {p}")
+                        if not torch.equal(scale[p, :sent], scales[p][t][rank, :sent, off : off + h]):
+                            wrong.append(f"group {gi} {'QKV'[t]} scales from rank {p}")
+            # Output: rank p's attention returned p + 1 for its heads.
+            order = [
+                p * per_rank + ex.head_offset(gi, 0) + j
+                for gi, (h, _, _) in enumerate(ex.sizes)
+                for p in range(world_size)
+                for j in range(h)
+            ]
+            expect = torch.tensor([o // per_rank + 1.0 for o in order])
+            if not torch.equal(out[0, :, order].float().mean((0, 2)).cpu(), expect):
+                wrong.append("output")
+            if wrong:
+                failures.append(f"rows {rows}, heads {heads}, trim {trim}, groups {groups}: {wrong}")
+        assert not failures, failures
+        dist.barrier()
+    finally:
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_packed_wire_carries_a_format_buffers(accelerator_ranks, kernel_issue):
+    """Q, K and V in a packed format land in every rank's buffers where the senders' layouts place
+    them, with head groups and trimmed K/V, each call after a dense one; the output comes back dense."""
+    accelerator_ranks(_packed_wire_worker, world_size=4, timeout=600, args=(kernel_issue,))
+
+
 def _ring_wrap_worker(rank, world_size, init_method):
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group

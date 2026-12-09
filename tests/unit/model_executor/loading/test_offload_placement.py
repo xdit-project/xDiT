@@ -153,9 +153,11 @@ def test_offload_places_only_the_runners_resident_components(monkeypatch):
         def __init__(self, name):
             self.name = name
 
-        def to(self, device):
-            moved.append((self.name, device))
-            return self
+    monkeypatch.setattr(
+        placement,
+        "move_module_to_device",
+        lambda component, device: moved.append((component.name, device)),
+    )
 
     def whole_pipeline_to(device):
         raise AssertionError("an offloaded pipeline must not be moved whole")
@@ -186,6 +188,75 @@ def test_offload_places_only_the_runners_resident_components(monkeypatch):
     placement.place_pipeline_components(loader)
 
     assert moved == [("transformer", torch.device("cuda", 3))]
+
+
+def _resident_pipeline_loader(monkeypatch, components, whole_pipeline_to):
+    monkeypatch.setattr(placement, "get_world_group", lambda: SimpleNamespace(local_rank=2))
+    pipe = SimpleNamespace(components=components, to=whole_pipeline_to)
+    model = SimpleNamespace(
+        config=SimpleNamespace(
+            enable_model_cpu_offload=False,
+            enable_sequential_cpu_offload=False,
+            enable_group_cpu_offload=False,
+            use_fp4_gemms=False,
+            use_int8_gemms=False,
+        ),
+        pipe=pipe,
+    )
+    loader = SimpleNamespace(
+        model=model,
+        fill_eager_transformers=lambda: None,
+        replicated_broadcast_load=lambda: False,
+        backends=SimpleNamespace(fp8=None),
+    )
+    return loader, model, pipe
+
+
+def test_resident_pipeline_without_nvfp4_weights_moves_whole(monkeypatch):
+    moved = []
+    loader, model, _ = _resident_pipeline_loader(
+        monkeypatch,
+        {"transformer": torch.nn.Linear(2, 2), "scheduler": object()},
+        lambda device: moved.append(device) or "moved_pipe",
+    )
+    monkeypatch.setattr(
+        placement,
+        "move_module_to_device",
+        lambda *_: pytest.fail("a pipeline without NVFP4 weights moves through pipe.to"),
+    )
+
+    placement.place_pipeline_components(loader)
+
+    assert moved == [torch.device("cuda", 2)]
+    assert model.pipe == "moved_pipe"
+
+
+def test_resident_pipeline_with_nvfp4_weights_moves_each_module(monkeypatch):
+    """``pipe.to`` is ``Module.to`` on every component, which NVFP4 weights do not support."""
+    nvfp4_tensor = pytest.importorskip(
+        "torchao.prototype.mx_formats.nvfp4_tensor", reason="torchao provides NVFP4Tensor"
+    )
+    quantized = torch.nn.Linear(32, 16, bias=False, dtype=torch.bfloat16)
+    quantized.weight = torch.nn.Parameter(
+        nvfp4_tensor.NVFP4Tensor.to_nvfp4(torch.randn(16, 32, dtype=torch.bfloat16)), requires_grad=False
+    )
+    plain = torch.nn.Linear(2, 2)
+
+    def whole_pipeline_to(device):
+        raise AssertionError("a pipeline holding NVFP4 weights must not go through pipe.to")
+
+    loader, model, pipe = _resident_pipeline_loader(
+        monkeypatch,
+        {"transformer": quantized, "text_encoder": plain, "scheduler": object()},
+        whole_pipeline_to,
+    )
+    moved = []
+    monkeypatch.setattr(placement, "move_module_to_device", lambda module, device: moved.append((module, device)))
+
+    placement.place_pipeline_components(loader)
+
+    assert moved == [(quantized, torch.device("cuda", 2)), (plain, torch.device("cuda", 2))]
+    assert model.pipe is pipe
 
 
 @pytest.mark.parametrize(

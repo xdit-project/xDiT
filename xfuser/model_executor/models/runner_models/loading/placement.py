@@ -10,8 +10,15 @@ bf16 module resident on the device first; torchao swaps in tensor subclasses tha
 device, so it converts after.
 """
 
+import torch
+
 from xfuser.core.distributed import get_world_group
-from xfuser.core.utils.runner_utils import log, rgetattr
+from xfuser.core.utils.runner_utils import (
+    log,
+    module_has_nvfp4_weights,
+    move_module_to_device,
+    rgetattr,
+)
 from xfuser.envs import _is_cuda, get_device
 from .format_backends import (
     module_path_is_covered,
@@ -66,11 +73,17 @@ def place_pipeline_components(loader) -> None:
         _convert_fp8_on_host(loader, adapter, local_rank, offload_requested)
 
     if not offload_requested:
-        model.pipe = model.pipe.to(get_device(local_rank))
+        modules = [c for c in model.pipe.components.values() if isinstance(c, torch.nn.Module)]
+        # The replicated fill can leave torchao NVFP4 weights, which pipe.to (Module.to) rejects.
+        if any(module_has_nvfp4_weights(module) for module in modules):
+            for module in modules:
+                move_module_to_device(module, get_device(local_rank))
+        else:
+            model.pipe = model.pipe.to(get_device(local_rank))
     else:
         # Before FP4/FP6 setup, which quantizes a resident component where it lies.
         for name in model._offload_resident_components():
-            getattr(model.pipe, name).to(get_device(local_rank))
+            move_module_to_device(getattr(model.pipe, name), get_device(local_rank))
 
     if model.config.use_fp4_gemms:
         if _is_cuda():

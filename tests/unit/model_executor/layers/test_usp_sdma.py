@@ -208,6 +208,16 @@ def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     assert xFuserArgs(**common).attention_a2a == "mxfp8-e4m3"
 
 
+def test_head_groups_default_to_one_with_three_heads_per_rank(monkeypatch):
+    _ulysses_a2a(monkeypatch, "sdma", None)
+    assert usp_sdma._head_groups(3, 3, 3) == 1
+    assert usp_sdma._head_groups(4, 4, 4) == 2
+    assert usp_sdma._head_groups(5, 5, 5) == 2
+    assert usp_sdma._head_groups(6, 2, 2) == 2
+    _ulysses_a2a(monkeypatch, "sdma", 2)
+    assert usp_sdma._head_groups(3, 3, 3) == 2
+
+
 def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8, kernel_issue=False):
     """A runtime state holding only the Ulysses all-to-all options, on `world` Ulysses ranks."""
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig

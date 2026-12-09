@@ -1,7 +1,7 @@
 """USP's Ulysses attention with the all-to-alls on SDMA copy engines (ROCm).
 
 Selected with --ulysses_a2a sdma (the default is `default`: the process group's
-all-to-all). --ulysses_sdma_head_groups (default 2) splits each rank's heads into groups
+all-to-all). --ulysses_sdma_head_groups (default 2, or 1 with 3 heads per rank) splits each rank's heads into groups
 whose exchanges overlap the other groups' attention, and --ulysses_sdma_group_streams runs
 each group's attention on a stream of its own; see xfuser/core/distributed/sdma/ulysses.py.
 The options are the runtime config's `ulysses_a2a` (xfuser/config/ulysses_a2a.py); its
@@ -46,6 +46,7 @@ exchange itself is the same.
 """
 
 from typing import Dict, List, Optional, Sequence
+import math
 
 import torch
 import torch.distributed as dist
@@ -86,6 +87,14 @@ def _config() -> UlyssesA2AConfig:
     if not runtime_state_is_initialized():
         return _DEFAULT
     return getattr(get_runtime_state().runtime_config, "ulysses_a2a", _DEFAULT)
+
+
+def _head_groups(*heads: int) -> int:
+    """The head groups of a call with these heads per rank per tensor: as configured, else 2, or 1
+    with 3 heads per rank (a 2 + 1 split launches attention on heads that fill a GPU in about the
+    time of all three)."""
+    groups = _config().head_groups
+    return groups if groups is not None else 1 if math.gcd(*heads) == 3 else 2
 
 
 def selected() -> bool:
@@ -276,10 +285,10 @@ def _reserved(joint_rows: int, joint_strategy, tensors: int):
 def begin(query, rows, heads, reserved, group: dist.ProcessGroup):
     """Open a call: returns (token, the exchange's integer spec, per group per tensor heads)."""
     world = dist.get_world_size(group)
-    config = _config()
-    spec = ulysses.encode(world, query.shape[0], query.shape[3], rows, heads, reserved, config.head_groups)
-    token = _call_ops()[0](query, spec, group.group_name, config.mode)
-    return token, spec, ulysses.head_split(heads, config.head_groups)
+    groups = _head_groups(*heads)
+    spec = ulysses.encode(world, query.shape[0], query.shape[3], rows, heads, reserved, groups)
+    token = _call_ops()[0](query, spec, group.group_name, _config().mode)
+    return token, spec, ulysses.head_split(heads, groups)
 
 
 def finish(
@@ -793,7 +802,7 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
     out_features = parts[0][0].shape[0] if mxfp6 is None else mxfp6[0].out_features
     head_dim = out_features // heads
     per_rank = heads // world
-    sizes = ulysses.head_split((per_rank,), _config().head_groups)
+    sizes = ulysses.head_split((per_rank,), _head_groups(per_rank))
     device = parts[0][0].device
     if mxfp6 is not None:
         from xfuser.model_executor.layers.mxfp6_linear import gather_packed_rows, packed_row_gather_matches
@@ -880,9 +889,9 @@ def grouped_qkv_attention(
         if wire_dtype is None:
             return None
     _, sizes, head_dim = layout
-    if sizes != ulysses.head_split((sum(h for (h,) in sizes),), _config().head_groups):
-        return None
     per_rank = sum(h for (h,) in sizes)
+    if sizes != ulysses.head_split((per_rank,), _head_groups(per_rank)):
+        return None
     # A view of hidden_states, not a new tensor: only that orders the call after the previous
     # block's, which Inductor could otherwise open while that one is still open.
     ref = hidden_states[:, :1, None, :1].expand(-1, -1, -1, head_dim)

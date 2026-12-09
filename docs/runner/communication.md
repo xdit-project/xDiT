@@ -73,7 +73,7 @@ use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
 
 | Option | Effect |
 | --- | --- |
-| `--ulysses_sdma_head_groups` | Splits each rank's heads into groups; effective default 2. Exchanges overlap other groups' attention. |
+| `--ulysses_sdma_head_groups` | Splits each rank's heads into groups; default 2, or 1 with 3 heads per rank. Exchanges overlap other groups' attention. |
 | `--ulysses_sdma_group_streams` | Runs each group's attention on a separate stream. |
 | `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy. Wan sends Q/K before projecting V, without that copy. With CPU offload, only Wan's approach applies. |
 | `--ulysses_sdma_kernel_issue` | Issues the copies from a GPU kernel on the compute stream instead of from the host: CUDA graphs replay the exchange, and a send costs no host work. Validated on `gfx942` and `gfx950`. Needs a ROCm installation that ships the KFD thunk as a static library (`libhsakmt.a` with its headers), which the transport links to open copy-engine queues of its own. |

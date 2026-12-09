@@ -1,4 +1,4 @@
-# Typed models and `xdit run`
+# Typed models: `xdit run` and `xdit serve`
 
 Some models do not fit the image and video flags of the runner, for example driving
 and robot policies. These models declare a typed interface instead:
@@ -27,8 +27,8 @@ have no meaning.
 
 ## The v2 deployment config
 
-A v2 config describes one deployment: what to load and how to run it. What to compute
-is in the request, not in the config.
+A v2 config describes one deployment: what to load, how to run it and how to serve it.
+What to compute is in the request, not in the config.
 
 ```yaml
 version: 2
@@ -39,6 +39,9 @@ runtime:
   seed: 42              # attention_backend, gemm_quantization, use_torch_compile
 run:
   num_iterations: 5     # warmup_calls, output_directory, profile, ...
+serve:                  # used by xdit serve
+  host: 127.0.0.1
+  port: 8000
 ```
 
 The `parallel`, `runtime` and `run` sections use the names of the
@@ -47,7 +50,7 @@ checks and effect of its flag. A model can refuse an option it does not support,
 flags. Unknown keys are errors. `--set key.path=value` overrides one value, for example
 `--set run.num_iterations=10`.
 
-`xdit run` starts the number of processes that the parallel degrees need.
+`xdit run` and `xdit serve` start the number of processes that the parallel degrees need.
 `data_parallel_degree` above 1 is not supported; run one deployment per replica.
 
 ## Request files and `xdit run`
@@ -77,6 +80,48 @@ inputs and reference outputs.
 
 Set `XDIT_DUMP_STACKS_AFTER=<seconds>` to make every process write the stacks of all its
 threads after that time, and again at that interval, to find where a hung run waits.
+
+## Serve a model
+
+```bash
+pip install "xfuser[serve]"
+xdit serve --config config.yaml
+```
+
+The server loads the model, runs the model's example once (`serve.warmup`), then
+accepts requests. Rank 0 runs the HTTP server and sends each call to all processes;
+calls run one at a time. While idle, rank 0 wakes the other processes every
+`serve.heartbeat_s` seconds and closes sessions that have been idle for
+`serve.session_idle_timeout_s` seconds.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | `{"status": "loading" \| "warming" \| "ready"}`; status 503 until ready |
+| `GET /v1/models` | The served model, its summary and whether it has sessions |
+| `GET /v1/models/<name>/schema` | JSON Schema of the request types, and the outputs |
+| `POST /v1/infer` | One request; returns the outputs |
+| `POST /v1/sessions` | Open a session with options; returns `session_id` |
+| `POST /v1/sessions/<id>/step` | One call within a session |
+| `DELETE /v1/sessions/<id>` | Close a session |
+
+A response is `{"outputs": {<name>: {...}}, "metadata": {...}}`. Arrays in outputs use
+the `{"dtype", "shape", "data"}` form; `metadata.time_s` is the model time of the call.
+
+By default, requests must send their data inline; `serve.allow_local_paths: true` lets
+them name files on the server. `serve.max_sessions` limits open sessions (status 429
+above it). An invalid request returns status 422 with the field errors; an error in the
+model returns status 500 with the error of each process.
+
+Ctrl-C stops the server cleanly: rank 0 finishes the current call, stops the other
+processes, and all of them exit with code 0. A second Ctrl-C, or no exit within 60
+seconds, terminates all processes.
+
+To replay a request file against a server and measure the latency of each call:
+
+```bash
+python -m xfuser.engine.client --model nvidia/Cosmos3-Super \
+  --url http://127.0.0.1:8000 --request request.json --repeat 10 --wait 1200
+```
 
 ## Give a model a typed interface
 

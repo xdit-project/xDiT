@@ -1,4 +1,4 @@
-"""Process entry point of `xdit run`, started by torchrun on every rank."""
+"""Process entry point of `xdit run` and `xdit serve`, started by torchrun on every rank."""
 
 import argparse
 import faulthandler
@@ -20,7 +20,7 @@ def main() -> None:
     if seconds:
         faulthandler.dump_traceback_later(float(seconds), repeat=True, file=sys.stderr)
     parser = argparse.ArgumentParser(prog="python -m xfuser.engine.main")
-    parser.add_argument("command", choices=("run",))
+    parser.add_argument("command", choices=("run", "serve"))
     parser.add_argument("--config", required=True)
     parser.add_argument("--set", dest="overrides", action="append", default=[])
     parser.add_argument("--request")
@@ -30,9 +30,14 @@ def main() -> None:
     # Importing the registry registers the models.
     import xfuser.model_executor.models.runner_models.base_model  # noqa: F401
 
-    from xfuser.engine.run import run_main
+    if args.command == "run":
+        from xfuser.engine.run import run_main
 
-    run_main(config, args.request)
+        run_main(config, args.request)
+    else:
+        from xfuser.engine.server import serve_main
+
+        serve_main(config)
 
 
 if __name__ == "__main__":

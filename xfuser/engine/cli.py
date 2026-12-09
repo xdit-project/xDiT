@@ -1,17 +1,23 @@
 """The `xdit` subcommands for models with a typed interface (v2 config).
 
 - ``xdit run --config C --request R``: run a request file, save outputs and timings.
+- ``xdit serve --config C``: serve the model over HTTP.
 - ``xdit describe MODEL [--schema]``: what the model takes and returns.
 - ``xdit models``: the models that run with a v2 config.
 - ``xdit example MODEL DIR``: write a config and a request that run as written.
 
-``run`` checks the config and the request file in this process, then
+``run`` and ``serve`` check the config (and the request file) in this process, then
 start torchrun with the processes that the config's parallel degrees need.
 """
 
 import argparse
+import importlib.util
 import json
+import os
+import signal
 import sys
+import tempfile
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -44,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_config_args(run)
     run.add_argument("--request", required=True, help="Request file: one request, a list, or a session episode.")
 
+    serve = commands.add_parser("serve", help="Serve the model over HTTP.")
+    _add_config_args(serve)
+
     describe = commands.add_parser("describe", help="Show what a model takes and returns.")
     describe.add_argument("model")
     describe.add_argument("--schema", action="store_true", help="Print the JSON Schema of the request types.")
@@ -72,6 +81,41 @@ def _check(config: DeploymentConfig, request_path: Optional[str]) -> None:
         load_plan(request_path, model_cls.interface)
 
 
+# Rank 0 of `xdit serve` writes its process id to this file, so the launcher can ask it
+# to stop the deployment cleanly.
+SERVE_PIDFILE_ENV = "XDIT_SERVE_PIDFILE"
+# Seconds to wait for a clean stop before the process group gets SIGTERM.
+STOP_TIMEOUT_S = 60
+
+
+def _stop_server(pidfile: Path):
+    """A stop callback that sends SIGTERM to rank 0 and kills the group if it does not exit in time."""
+
+    def stop(process) -> None:
+        try:
+            os.kill(int(pidfile.read_text()), signal.SIGTERM)
+        except (OSError, ValueError):
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+            return
+
+        def deadline() -> None:
+            if process.poll() is None:
+                print(f"xdit serve did not stop within {STOP_TIMEOUT_S}s; terminating all processes")
+                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+
+        timer = threading.Timer(STOP_TIMEOUT_S, deadline)
+        timer.daemon = True
+        timer.start()
+
+    return stop
+
+
+def _check_serve_dependencies() -> None:
+    missing = [name for name in ("fastapi", "uvicorn") if importlib.util.find_spec(name) is None]
+    if missing:
+        sys.exit(f"xdit serve needs {', '.join(missing)}: pip install 'xfuser[serve]'")
+
+
 def _launch(command: str, args: argparse.Namespace, config: DeploymentConfig, extra: List[str]) -> None:
     torchrun_values = {flag: getattr(args, flag[2:]) for flag in TORCHRUN_ARGS}
     if torchrun_values["--nproc_per_node"] is None:
@@ -83,7 +127,12 @@ def _launch(command: str, args: argparse.Namespace, config: DeploymentConfig, ex
     module_args = [command, "--config", str(Path(args.config).resolve())]
     for text in args.overrides:
         module_args += ["--set", text]
-    launch_torchrun(torchrun_values, "xfuser.engine.main", module_args + extra)
+    stop = None
+    if command == "serve":
+        pidfile = Path(tempfile.mkdtemp(prefix="xdit-serve-")) / "rank0.pid"
+        os.environ[SERVE_PIDFILE_ENV] = str(pidfile)
+        stop = _stop_server(pidfile)
+    launch_torchrun(torchrun_values, "xfuser.engine.main", module_args + extra, stop=stop)
 
 
 def _registry() -> dict:
@@ -119,10 +168,13 @@ def _example(model_name: str, directory: Path) -> None:
 def main(argv: List[str]) -> None:
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "run":
+        if args.command in ("run", "serve"):
             config = _load(args)
-            _check(config, args.request)
-            _launch("run", args, config, ["--request", str(Path(args.request).resolve())])
+            if args.command == "serve":
+                _check_serve_dependencies()
+            _check(config, args.request if args.command == "run" else None)
+            extra = ["--request", str(Path(args.request).resolve())] if args.command == "run" else []
+            _launch(args.command, args, config, extra)
         elif args.command == "describe":
             from xfuser.engine.engine import resolve_model_class
             from xfuser.interface.contract import describe

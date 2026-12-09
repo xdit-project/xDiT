@@ -5,6 +5,7 @@ from xfuser.config.v2.schema import (
     ParallelSection,
     RunSection,
     RuntimeSection,
+    ServeSection,
     load_config,
     parse_override,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "ParallelSection",
     "RunSection",
     "RuntimeSection",
+    "ServeSection",
     "load_config",
     "parse_override",
 ]

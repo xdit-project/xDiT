@@ -225,6 +225,15 @@ xdit run --config ./cosmos3/config.yaml --request ./cosmos3/requests.json
 python tests/e2e/cosmos3_action_assets.py compare ./cosmos3
 ```
 
+To check a server instead, replay the requests with the client and compare the saved
+responses:
+
+```bash
+python -m xfuser.engine.client --model nvidia/Cosmos3-Super --url http://127.0.0.1:8000 \
+  --request ./cosmos3/requests.json --wait 1200 --save ./cosmos3/served
+python tests/e2e/cosmos3_action_assets.py compare ./cosmos3 --served
+```
+
 <a id="amd-hardware-examples"></a>
 
 ## Hardware recipes

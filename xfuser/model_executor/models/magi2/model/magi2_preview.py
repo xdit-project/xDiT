@@ -2539,6 +2539,14 @@ class Attention(nn.Module):
         out = _rocm_qk.gate_permute(out, held["g"].view(T, H), md.permute_mapping, peers=out_peers)
         return self._proj(out, md)
 
+    def _qkv(self, x, md):
+        """linear_qkv; A6W6 (MXFP6, FlyDSL) for the shared-weight layers under --gemm_quantization fp6, as in
+        _forward_early_kv, so every attention path quantizes the same layers."""
+        lin = self.linear_qkv
+        if _rocm_a6w6.quantized("linear_qkv") and lin.num_experts == 1 and lin.bias is None and not torch.is_grad_enabled():
+            return _a6w6_grouped(lin, x, md)
+        return lin(x, modality_dispatcher=md)
+
     def _proj(self, out, md):
         """linear_proj; A6W6 (MXFP6, FlyDSL) for the shared-weight layers under --gemm_quantization fp6."""
         a6 = self._a6w6_proj()
@@ -2576,7 +2584,7 @@ class Attention(nn.Module):
         ):
             return self._forward_early_kv(x, rope, varlen_handler, modality_dispatcher)
         g = self.linear_g(x, modality_dispatcher=modality_dispatcher)
-        qkv = self.linear_qkv(x, modality_dispatcher=modality_dispatcher)
+        qkv = self._qkv(x, modality_dispatcher)
         if _rocm_qk.enabled() and self.num_heads_q == self.num_heads_kv:
             T = hidden_states.size(0)
             sin_emb, cos_emb = rope.tensor_split(2, -1)
@@ -2605,7 +2613,7 @@ class Attention(nn.Module):
                 g.view(T, self.num_heads_q),
                 modality_dispatcher.permute_mapping,
             )
-            return self.linear_proj(out, modality_dispatcher=modality_dispatcher)
+            return self._proj(out, modality_dispatcher)
         q, k, v = torch.split(qkv, [self.q_size, self.kv_size, self.kv_size], dim=1)
 
         q = q.view(hidden_states.size(0), self.num_heads_q, self.head_dim).clone()
@@ -2636,7 +2644,7 @@ class Attention(nn.Module):
         out = modality_dispatcher._permute(out)
         out = out * torch.sigmoid(g)
         out = out.reshape(-1, self.q_size).to(torch.bfloat16)
-        return self.linear_proj(out, modality_dispatcher=modality_dispatcher)
+        return self._proj(out, modality_dispatcher)
 
 
 @dataclass

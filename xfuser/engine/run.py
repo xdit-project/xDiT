@@ -1,0 +1,126 @@
+"""`xdit run`: run a request file through a v2 deployment and save outputs and timings."""
+
+import json
+from pathlib import Path
+from typing import List, Optional
+
+import numpy as np
+import torch
+
+from xfuser.config.v2.schema import DeploymentConfig
+from xfuser.core.utils.runner_utils import log
+from xfuser.engine.engine import InferenceEngine, Step
+from xfuser.engine.plan import Plan, fresh_session_ids, load_plan
+from xfuser.interface.outputs import ModelOutput
+
+
+def _summarize(timings: List[float]) -> str:
+    values = np.asarray(timings)
+    return (
+        f"mean {values.mean():.4f}s, stdev {values.std():.4f}s, "
+        f"p50 {np.percentile(values, 50):.4f}s, p90 {np.percentile(values, 90):.4f}s, "
+        f"p99 {np.percentile(values, 99):.4f}s, max {values.max():.4f}s"
+    )
+
+
+def _run_pass(engine: InferenceEngine, plan: Plan, timed: bool) -> tuple:
+    """Run every command of ``plan``; return the outputs with their names, and the call times."""
+    outputs = []
+    timings: List[float] = []
+    call = 0
+    for entry_index, entry in enumerate(plan.entries):
+        commands = entry if isinstance(entry, list) else [entry]
+        step_index = 0
+        for command in commands:
+            result = engine.submit(command)
+            if not isinstance(result, ModelOutput):
+                continue
+            call += 1
+            elapsed = result.metadata["time_s"]
+            name = f"{entry_index:03d}"
+            if isinstance(command, Step):
+                name += f"_step{step_index:04d}"
+                step_index += 1
+            outputs.append((name, result))
+            # A call that returns no outputs (for example a session step that only
+            # collects history) does not run the model, so it is not timed.
+            if timed and len(result):
+                timings.append(elapsed)
+                status = result.metadata.get("status")
+                note = f" ({status})" if status else ""
+                log(f"Request {call} processed in {elapsed:.4f} seconds{note}")
+    return outputs, timings
+
+
+def _profiler(config: DeploymentConfig, engine: InferenceEngine) -> Optional[torch.profiler.profile]:
+    run = config.run
+    if not run.profile:
+        return None
+    args = engine.args
+    profiler = torch.profiler.profile(
+        activities=[torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA],
+        schedule=torch.profiler.schedule(
+            wait=args.profile_wait, warmup=args.profile_warmup, active=args.profile_active, repeat=1
+        ),
+        record_shapes=True,
+        with_stack=args.profile_with_stack,
+    )
+    engine.add_step_hook(profiler.step)
+    return profiler
+
+
+def run_main(config: DeploymentConfig, request_path: str) -> None:
+    engine = InferenceEngine(config)
+    engine.initialize()
+    output_directory = Path(engine.args.output_directory)
+    profiler = _profiler(config, engine)
+    if profiler is not None:
+        profiler.start()
+
+    try:
+        if engine.rank != 0:
+            engine.worker_loop()
+            return
+        try:
+            _drive(engine, load_plan(request_path, engine.interface), output_directory, profiler is not None)
+        finally:
+            engine.shutdown()
+    finally:
+        if profiler is not None:
+            profiler.stop()
+            output_directory.mkdir(parents=True, exist_ok=True)
+            trace = output_directory / f"profile_trace_rank_{engine.rank}.json.gz"
+            profiler.export_chrome_trace(str(trace))
+            log(f"Profile trace saved to {trace}", log_from_all_processes=True)
+
+
+def _drive(engine: InferenceEngine, plan: Plan, output_directory: Path, profiling: bool) -> None:
+    args = engine.args
+    log(f"Request file: {plan.calls()} model calls per pass")
+    for warmup in range(args.warmup_calls):
+        log(f"Warmup pass {warmup + 1}/{args.warmup_calls}")
+        _run_pass(engine, fresh_session_ids(plan), timed=False)
+
+    passes = args.num_iterations
+    if profiling:
+        calls_needed = args.profile_wait + args.profile_warmup + args.profile_active
+        passes = max(passes, -(-calls_needed // max(plan.calls(), 1)))
+    timings: List[float] = []
+    outputs = []
+    for iteration in range(passes):
+        log(f"Running iteration {iteration + 1}/{passes}")
+        outputs, pass_timings = _run_pass(engine, fresh_session_ids(plan), timed=True)
+        timings += pass_timings
+
+    output_directory.mkdir(parents=True, exist_ok=True)
+    stem = engine.model.settings.output_name or "output"
+    for name, output in outputs:
+        output.save(output_directory, f"{stem}_{name}")
+    log(f"Outputs of the last iteration saved to {output_directory}")
+    (output_directory / "timings.json").write_text(json.dumps(timings, indent=2) + "\n")
+    if timings:
+        log(f"Average time over {len(timings)} calls: {sum(timings) / len(timings):.4f}s")
+        log(f"Call times: {_summarize(timings)}")
+    if torch.cuda.is_available():
+        peak = torch.cuda.max_memory_allocated() / 2**30
+        log(f"Peak memory allocated on rank 0: {peak:.2f} GiB")

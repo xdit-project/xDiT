@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import Callable, List, Optional, Tuple, Generator, Union
+from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -104,6 +104,9 @@ def _profiler_device_activities() -> list:
             pass
     return [ProfilerActivity.CPU, ProfilerActivity.CUDA]
 
+
+if TYPE_CHECKING:
+    from xfuser.interface.outputs import ModelOutput
 
 MODEL_REGISTRY = {}
 
@@ -420,6 +423,42 @@ class DiffusionOutput:
         else:
             raise NotImplementedError(f"DiffusionOutput does not support output type: {output_type}")
 
+    def to_model_output(self, fps: Optional[float] = None) -> "ModelOutput":
+        """The same outputs as typed items, for the v2 interface.
+
+        Items are named ``image``/``video`` when there is one, else ``image_<i>``/``video_<i>``.
+        An output that carries ``audio`` (one waveform per video) and ``audio_sample_rate``
+        also gets ``audio``/``audio_<i>`` items.
+        """
+        from xfuser.interface.outputs import AudioOutput, ImageOutput, ModelOutput, VideoOutput
+
+        def name(kind: str, index: int, count: int) -> str:
+            return kind if count == 1 else f"{kind}_{index}"
+
+        items = []
+        images = list(self.images or [])
+        for index, image in enumerate(images):
+            items.append(ImageOutput(name("image", index, len(images)), image))
+        videos = list(self.videos or [])
+        for index, video in enumerate(videos):
+            if hasattr(video, "detach"):
+                # uint8 frames stay uint8; floating frames (values in [0, 1]) become float32.
+                video = video.detach().cpu()
+                video = (video if video.dtype == torch.uint8 else video.float()).numpy()
+            items.append(VideoOutput(name("video", index, len(videos)), np.asarray(video), fps=fps or 0.0))
+        audio = getattr(self, "audio", None)
+        if audio is not None:
+            # One waveform [channels, samples] per video: a list, a batch tensor, or one tensor.
+            if hasattr(audio, "ndim") and audio.ndim < 3:
+                audio = [audio]
+            for index, waveform in enumerate(audio):
+                if hasattr(waveform, "detach"):
+                    waveform = waveform.detach().float().cpu().numpy()
+                items.append(
+                    AudioOutput(name("audio", index, len(audio)), np.asarray(waveform), int(self.audio_sample_rate))
+                )
+        return ModelOutput(items=items)
+
     def get_outputs(self) -> Generator[Tuple[Image | np.ndarray, dict], None, None]:
         """Returns a generator that yields output items along with their used input arguments"""
         if self.images:
@@ -456,6 +495,12 @@ class xFuserModel(abc.ABC):
     # should be refused, not assumed correct.
     supported_attn_backends: Optional[frozenset] = None
     unsupported_attn_backend_reason: str = ""
+
+    # Config formats this model runs with: 1 is the runner flags, 2 is a v2 config with a
+    # typed request (see xfuser.config.v2 and xfuser.interface).
+    config_versions: frozenset = frozenset({1})
+    # The declared request and output types; set by models that run v2 configs.
+    interface = None
 
     capabilities: ModelCapabilities = ModelCapabilities()
     features: ModelFeatures = ModelFeatures()

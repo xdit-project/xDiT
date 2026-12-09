@@ -1,0 +1,148 @@
+"""The `xdit` subcommands for models with a typed interface (v2 config).
+
+- ``xdit run --config C --request R``: run a request file, save outputs and timings.
+- ``xdit describe MODEL [--schema]``: what the model takes and returns.
+- ``xdit models``: the models that run with a v2 config.
+- ``xdit example MODEL DIR``: write a config and a request that run as written.
+
+``run`` checks the config and the request file in this process, then
+start torchrun with the processes that the config's parallel degrees need.
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+import yaml
+
+from xfuser.cli import TORCHRUN_ARGS, launch_torchrun
+from xfuser.config.v2.schema import DeploymentConfig, load_config, parse_override
+
+
+def _add_config_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--config", required=True, help="v2 deployment config (YAML or JSON).")
+    parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Override a config value, for example --set run.num_iterations=5. Repeatable.",
+    )
+    launcher = parser.add_argument_group("launcher options", "Options for torchrun.")
+    for flag in ("--nnodes", "--node_rank", "--master_addr", "--master_port", "--nproc_per_node"):
+        launcher.add_argument(flag, default=TORCHRUN_ARGS[flag])
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="xdit", description="xDiT with a v2 deployment config.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("run", help="Run a request file and save outputs and timings.")
+    _add_config_args(run)
+    run.add_argument("--request", required=True, help="Request file: one request, a list, or a session episode.")
+
+    describe = commands.add_parser("describe", help="Show what a model takes and returns.")
+    describe.add_argument("model")
+    describe.add_argument("--schema", action="store_true", help="Print the JSON Schema of the request types.")
+
+    commands.add_parser("models", help="List the models that run with a v2 config.")
+
+    example = commands.add_parser("example", help="Write a config and a request for a model.")
+    example.add_argument("model")
+    example.add_argument("directory")
+    return parser
+
+
+def _load(args: argparse.Namespace) -> DeploymentConfig:
+    overrides = dict(parse_override(text) for text in args.overrides)
+    return load_config(args.config, overrides)
+
+
+def _check(config: DeploymentConfig, request_path: Optional[str]) -> None:
+    """Check the config, the model options and the request file before starting processes."""
+    from xfuser.engine.engine import resolve_model_class
+    from xfuser.engine.plan import load_plan
+
+    model_cls = resolve_model_class(config.model)
+    model_cls.options_type.model_validate(config.model_options)
+    if request_path is not None:
+        load_plan(request_path, model_cls.interface)
+
+
+def _launch(command: str, args: argparse.Namespace, config: DeploymentConfig, extra: List[str]) -> None:
+    torchrun_values = {flag: getattr(args, flag[2:]) for flag in TORCHRUN_ARGS}
+    if torchrun_values["--nproc_per_node"] is None:
+        nnodes = int(torchrun_values["--nnodes"])
+        total = config.num_processes()
+        if total % nnodes:
+            sys.exit(f"xdit: {total} processes do not divide over {nnodes} nodes")
+        torchrun_values["--nproc_per_node"] = str(total // nnodes)
+    module_args = [command, "--config", str(Path(args.config).resolve())]
+    for text in args.overrides:
+        module_args += ["--set", text]
+    launch_torchrun(torchrun_values, "xfuser.engine.main", module_args + extra)
+
+
+def _registry() -> dict:
+    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+
+    return MODEL_REGISTRY
+
+
+def _v2_models() -> dict:
+    """Registered v2 models, one entry per class, under its Hugging Face id when it has one."""
+    names: dict = {}
+    for name, model_cls in _registry().items():
+        if 2 not in getattr(model_cls, "config_versions", ()):
+            continue
+        if model_cls not in names or ("/" in name and "/" not in names[model_cls]):
+            names[model_cls] = name
+    return {name: model_cls for model_cls, name in names.items()}
+
+
+def _example(model_name: str, directory: Path) -> None:
+    from xfuser.engine.engine import resolve_model_class
+
+    model_cls = resolve_model_class(model_name)
+    directory.mkdir(parents=True, exist_ok=True)
+    request = model_cls.example_request(directory)
+    (directory / "request.json").write_text(json.dumps(request, indent=2) + "\n")
+    config = {"version": 2, "model": model_name, "run": {"output_directory": str(directory / "outputs")}}
+    (directory / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    print(f"Wrote {directory / 'config.yaml'} and {directory / 'request.json'}")
+    print(f"Run it: xdit run --config {directory / 'config.yaml'} --request {directory / 'request.json'}")
+
+
+def main(argv: List[str]) -> None:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "run":
+            config = _load(args)
+            _check(config, args.request)
+            _launch("run", args, config, ["--request", str(Path(args.request).resolve())])
+        elif args.command == "describe":
+            from xfuser.engine.engine import resolve_model_class
+            from xfuser.interface.contract import describe
+
+            model_cls = resolve_model_class(args.model)
+            if args.schema:
+                print(json.dumps(model_cls.interface.json_schemas(), indent=2))
+            else:
+                print(describe(args.model, model_cls), end="")
+                options = model_cls.options_type.model_fields
+                if options:
+                    print("\nModel options (model_options in the config):")
+                    for name, field_info in options.items():
+                        default = "required" if field_info.is_required() else f"default {field_info.default!r}"
+                        print(f"  {name}  ({default})\n      {field_info.description}")
+        elif args.command == "models":
+            for name, model_cls in _v2_models().items():
+                sessions = ", sessions" if model_cls.interface.supports_sessions else ""
+                print(f"{name}{sessions}\n    {model_cls.interface.summary}")
+        elif args.command == "example":
+            _example(args.model, Path(args.directory))
+    except (ValueError, FileNotFoundError) as e:
+        sys.exit(f"xdit {args.command}: {e}")

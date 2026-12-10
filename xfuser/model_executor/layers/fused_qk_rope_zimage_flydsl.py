@@ -10,14 +10,18 @@ The RMS reduction over ``D`` is a wave-local ``shuffle_xor`` butterfly (no LDS)
 since ``BLOCK_THREADS`` never exceeds the hardware wave size.  The freqs row is
 loaded once and shared by q and k.
 
-Freqs: zero-copy, no repeat_interleave
---------------------------------------
-``freqs_cis`` is ``[B, S, D/2]`` **complex64**.  ``torch.view_as_real`` on it is
-zero-copy and yields ``[B, S, D/2, 2]`` fp32 whose last dim is ``(cos, sin)``,
-i.e. a contiguous width-``D`` table laid out ``[c0, s0, c1, s1, ...]``.  That is
-*already* the layout a lane wants: the lane owning channels
+Freqs: the real (cos, sin) table, no repeat_interleave
+------------------------------------------------------
+The kernel reads a ``[B, S, D]`` fp32 table laid out ``[c0, s0, c1, s1, ...]``.
+That is *already* the layout a lane wants: the lane owning channels
 ``[lane, lane + VEC)`` loads ``fc[row*D + lane : + VEC]`` in one fp32 buffer op
 and reads its pair ``kk`` as ``cos = cs[2*kk]``, ``sin = cs[2*kk + 1]``.
+
+It is the same memory as diffusers' ``[B, S, D/2]`` **complex64** ``freqs_cis``
+seen through ``torch.view_as_real``, and the wrapper takes either form.  The
+Z-Image transformer gives the real table: Inductor generates no code for complex
+operators, so a complex table makes each op that touches it a fallback call to
+eager ATen in the compiled graph.
 
 Output buffer
 -------------
@@ -511,6 +515,9 @@ def _reference(query, key, norm_q, norm_k, freqs_cis):
             x_out = torch.view_as_real(x * fc).flatten(3)
             return x_out.type_as(x_in)
 
+    if freqs_cis is not None and not freqs_cis.is_complex():
+        # The real (cos, sin) table is the complex one's memory, so this view gives the same values.
+        freqs_cis = torch.view_as_complex(freqs_cis.contiguous().unflatten(-1, (-1, 2)))
     if norm_q is not None:
         query = norm_q(query)
     if norm_k is not None:
@@ -551,10 +558,11 @@ def flydsl_fused_qk_norm_rope(
     """RMSNorm(q)/RMSNorm(k) followed by complex/interleaved RoPE, fused.
 
     ``query`` / ``key`` are ``[B, S, H, D]`` (the Z-Image layout right after
-    ``unflatten(-1, (heads, -1))``); ``freqs_cis`` is the ``[B, S, D/2]``
-    complex64 table.  Returns ``(q, k)`` with the same shape and dtype as the
-    unfused path, falling back to :func:`_reference` whenever the fast envelope
-    is not met.
+    ``unflatten(-1, (heads, -1))``); ``freqs_cis`` is the ``[B, S, D]`` fp32
+    interleaved (cos, sin) table, or the ``[B, S, D/2]`` complex64 table that it
+    views.  Returns ``(q, k)`` with the same shape and dtype as the unfused
+    path, falling back to :func:`_reference` whenever the fast envelope is not
+    met.
 
     ``send_world = P > 1`` returns both as Ulysses send buffers instead
     (``ulysses_layout.to_send_layout``): the kernel writes them there directly.
@@ -591,11 +599,19 @@ def flydsl_fused_qk_norm_rope(
     if wave_size is None or _pick_tiling(d, wave_size) is None:
         return _ref()
 
-    # The reference does complex(x) * freqs_cis, so the table must be complex
-    # with exactly D/2 entries per token.
-    if not isinstance(freqs_cis, torch.Tensor) or not freqs_cis.is_complex():
+    # The reference does complex(x) * freqs_cis, so the table must hold exactly
+    # D/2 rotations per token: D/2 complex64 values or D interleaved fp32 values.
+    if not isinstance(freqs_cis, torch.Tensor):
         return _ref()
-    if freqs_cis.dim() != 3 or freqs_cis.shape[-1] != d // 2:
+    if freqs_cis.is_complex():
+        if freqs_cis.dtype != torch.complex64:  # complex128 -> fp64; not supported
+            return _ref()
+        width = d // 2
+    elif freqs_cis.dtype == torch.float32:
+        width = d
+    else:
+        return _ref()
+    if freqs_cis.dim() != 3 or freqs_cis.shape[-1] != width:
         return _ref()
     if freqs_cis.shape[0] != b or freqs_cis.shape[1] != s:
         return _ref()
@@ -605,12 +621,12 @@ def flydsl_fused_qk_norm_rope(
     if q2 is None or k2 is None:
         return _ref()
 
-    # Zero-copy reinterpretation of the complex table as a contiguous width-D
-    # fp32 (cos, sin) interleaved table.  view_as_real needs last-dim stride 1.
-    fcc = freqs_cis if freqs_cis.is_contiguous() else freqs_cis.contiguous()
-    fc = torch.view_as_real(fcc).reshape(-1, d)
-    if fc.dtype != torch.float32:  # complex128 -> fp64; not supported
-        return _ref()
+    # The kernel reads contiguous width-D rows of fp32 (cos, sin) pairs.  A
+    # complex table is the same memory: view_as_real needs last-dim stride 1.
+    fc = freqs_cis if freqs_cis.is_contiguous() else freqs_cis.contiguous()
+    if fc.is_complex():
+        fc = torch.view_as_real(fc)
+    fc = fc.reshape(-1, d)
     if fc.shape[0] not in (s, b * s):
         return _ref()
 

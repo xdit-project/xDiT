@@ -103,6 +103,22 @@ def test_image_accepts_base64_and_path(tmp_path):
     assert (second.numpy() == (10, 20, 30)).all()
 
 
+def test_image_is_turned_upright_by_its_exif_orientation():
+    # A landscape photo stored on its side: orientation 6 means "rotate 90 degrees clockwise to view".
+    stored = np.zeros((8, 16, 3), dtype=np.uint8)
+    stored[:, 8:] = 255
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    buffer = io.BytesIO()
+    Image.fromarray(stored).save(buffer, format="JPEG", quality=95, exif=exif)
+
+    decoded = ImageInput(buffer.getvalue()).numpy()
+
+    expected = np.rot90(stored, k=-1)
+    assert decoded.shape == expected.shape == (16, 8, 3)
+    assert np.abs(decoded.astype(int) - expected.astype(int)).mean() < 10
+
+
 def test_undecodable_image_is_refused():
     with pytest.raises(ValidationError, match="Cannot decode the image"):
         PoseRequest.parse({"history": [[0, 0, 0]], "frames": {"front": [{"data": base64.b64encode(b"nope").decode()}]}})

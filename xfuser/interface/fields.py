@@ -211,10 +211,11 @@ class ImageInput:
         return dict(_IMAGE_JSON_SCHEMA)
 
     def pil(self):
-        """Decode the image to an RGB ``PIL.Image``."""
-        from PIL import Image
+        """Decode the image to an RGB ``PIL.Image``, turned upright by its EXIF orientation tag."""
+        from PIL import Image, ImageOps
 
-        return Image.open(io.BytesIO(self.encoded)).convert("RGB")
+        with Image.open(io.BytesIO(self.encoded)) as image:
+            return ImageOps.exif_transpose(image).convert("RGB")
 
     def numpy(self) -> np.ndarray:
         """Decode the image to a ``uint8`` array of shape ``(H, W, 3)``."""

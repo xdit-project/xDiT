@@ -20,16 +20,21 @@ def _rotate_half(hidden_states: torch.Tensor) -> torch.Tensor:
     return torch.cat((-hidden_states[..., half:], hidden_states[..., :half]), dim=-1)
 
 
-def _make_xfuser_ideogram4_attention_processor():
-    from diffusers.models.transformers.transformer_ideogram4 import (
-        Ideogram4AttnProcessor,
-    )
+def make_xfuser_ideogram_attention_processor(base_processor_class):
+    """The USP processor for an Ideogram attention processor class.
 
-    @xFuserAttentionProcessorRegister.register(Ideogram4AttnProcessor)
-    class xFuserIdeogram4AttnProcessor(Ideogram4AttnProcessor):
+    Ideogram 4.6 copies Ideogram 4's processor, so both models share this body.
+    ``valid_kv_len`` is the real sequence length when the transformer padded the
+    sequence to a multiple of the SP degree, so the pad keys are dropped after the
+    all-to-all; None when there is no pad.
+    """
+
+    @xFuserAttentionProcessorRegister.register(base_processor_class)
+    class xFuserIdeogramAttnProcessor(base_processor_class):
         def __init__(self) -> None:
             super().__init__()
             self.attention_function = USP
+            self.valid_kv_len: int | None = None
 
         def __call__(
             self,
@@ -60,15 +65,28 @@ def _make_xfuser_ideogram4_attention_processor():
             query = (query * cos) + (_rotate_half(query) * sin)
             key = (key * cos) + (_rotate_half(key) * sin)
 
+            attention_kwargs = None if self.valid_kv_len is None else {"valid_kv_len": self.valid_kv_len}
             hidden_states = self.attention_function(
                 query.transpose(1, 2),
                 key.transpose(1, 2),
                 value.transpose(1, 2),
+                attention_kwargs=attention_kwargs,
             ).transpose(1, 2)
             hidden_states = hidden_states.flatten(2, 3).type_as(query)
             return attn.to_out[0](hidden_states)
 
-    return xFuserIdeogram4AttnProcessor
+    xFuserIdeogramAttnProcessor.__name__ = xFuserIdeogramAttnProcessor.__qualname__ = (
+        f"xFuser{base_processor_class.__name__}"
+    )
+    return xFuserIdeogramAttnProcessor
+
+
+def _make_xfuser_ideogram4_attention_processor():
+    from diffusers.models.transformers.transformer_ideogram4 import (
+        Ideogram4AttnProcessor,
+    )
+
+    return make_xfuser_ideogram_attention_processor(Ideogram4AttnProcessor)
 
 
 def _make_xfuser_ideogram4_transformer_wrapper():
@@ -84,8 +102,10 @@ def _make_xfuser_ideogram4_transformer_wrapper():
 
     class xFuserIdeogram4Transformer2DWrapper(Ideogram4Transformer2DModel):
         def _install_xfuser_processors(self) -> None:
+            # One processor for every layer, so the forward sets valid_kv_len once per call.
+            self._xfuser_processor = processor_class()
             for layer in self.layers:
-                layer.attention.set_processor(processor_class())
+                layer.attention.set_processor(self._xfuser_processor)
 
         @classmethod
         def from_pretrained(cls, *args, **kwargs):
@@ -244,6 +264,8 @@ def _make_xfuser_ideogram4_transformer_wrapper():
                 cos.to(hidden_states.dtype),
                 sin.to(hidden_states.dtype),
             )
+            # The pad rows would otherwise take part in every row's attention as keys.
+            self._xfuser_processor.valid_kv_len = sequence_length if pad_amount else None
 
             for block in self.layers:
                 if torch.is_grad_enabled() and self.gradient_checkpointing:

@@ -244,15 +244,18 @@ def test_shutdown_closes_every_session_and_drops_the_columns(monkeypatch):
 
     sessions = {"a": Session("a", ValueError("window")), "b": Session("b")}
     monkeypatch.setattr(monokernel, "_SESSIONS", sessions)
+    monkeypatch.setattr(monokernel, "_POST_SESSIONS", {"post": Session("post")})
     monkeypatch.setattr(monokernel, "_COLUMNS", {"key": torch.zeros(1)})
+    monkeypatch.setattr(monokernel, "_BIASES", {"key": torch.zeros(1)})
 
-    with pytest.raises(RuntimeError, match="failed to close a pre-attention monokernel session") as error:
+    with pytest.raises(RuntimeError, match="failed to close a monokernel session") as error:
         monokernel.shutdown_monokernel()
 
-    assert closed == ["a", "b"] and isinstance(error.value.__cause__, ValueError)
-    assert monokernel._SESSIONS == {} and monokernel._COLUMNS == {}
+    assert closed == ["a", "b", "post"] and isinstance(error.value.__cause__, ValueError)
+    assert monokernel._SESSIONS == {} and monokernel._POST_SESSIONS == {}
+    assert monokernel._COLUMNS == {} and monokernel._BIASES == {}
     monokernel.shutdown_monokernel()
-    assert closed == ["a", "b"]
+    assert closed == ["a", "b", "post"]
 
 
 _FP6_MONOKERNEL = dict(
@@ -295,10 +298,10 @@ def test_text_kv_cache_requires_the_post_attention_monokernel():
         xFuserArgs(text_kv_cache=True, **_FP6_MONOKERNEL)
 
 
-def test_post_attention_monokernel_fails_fast_without_aiters_kernels(monkeypatch):
-    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.kernels.residual_norm_quant", None)
+def test_post_attention_monokernel_fails_fast_without_aiters_monokernel(monkeypatch):
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.post_attention_monokernel", None)
 
-    with pytest.raises(RuntimeError, match="needs AITER's post-attention kernels"):
+    with pytest.raises(RuntimeError, match="needs AITER's post-attention monokernel"):
         monokernel.require_post_attention_monokernel()
 
 
@@ -371,41 +374,71 @@ def test_session_runs_on_xdits_ulysses_group(monkeypatch):
     assert monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6") is not session
 
 
-def test_post_attention_runs_on_xdits_ulysses_group(monkeypatch):
+def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
+    """AITER's session gets xDiT's Ulysses group and this rank's place in it, once per shape, and each call gets
+    the attention output, the projection's packed weight, its bias in FP32, and the residual and gate."""
     from xfuser.core import distributed
-    from xfuser.core.distributed.sdma import post_attn
+    from xfuser.core.distributed import attention_a2a
 
-    group, used = object(), []
-    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: group)
-    monkeypatch.setattr(monokernel, "_attention_inputs", lambda *args: (None, None, None, (None,) * 3, 8))
+    group, made, calls = object(), [], []
+    rows, heads, world, n = 256, 16, 8, 8
+    attention = torch.rand(1, world * rows, heads // world, monokernel.HEAD_DIM).to(torch.bfloat16)
 
-    def post_attention(attend, rows, heads_local, weight, weight_scale, bias, pg, *residual_gate):
-        used.append(pg)
-        return torch.zeros(1, rows, bias.numel(), dtype=torch.bfloat16)
+    class Session:
+        def __init__(self, **kwargs):
+            made.append(kwargs)
 
-    monkeypatch.setattr(post_attn, "post_attention", post_attention)
-    t = torch.zeros(4)
-    torch.ops.xfuser.monokernel_attention_projected(
-        torch.zeros(256, 8),
-        t,
-        t,
-        t,
-        [t],
-        None,
-        16,
-        "rms_across_heads",
-        "interleaved",
-        False,
-        1e-6,
-        None,
-        "e4m3-e4m3",
-        "a6w6",
-        t,
-        t,
-        torch.zeros(8),
+        def __call__(self, *args):
+            calls.append(args)
+            return torch.zeros(rows, n, dtype=torch.bfloat16)
+
+    monkeypatch.setitem(
+        sys.modules, "aiter.ops.flydsl.post_attention_monokernel", SimpleNamespace(PostAttentionMonokernel=Session)
     )
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: group)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_rank", lambda: 3)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: world)
+    monkeypatch.setattr(monokernel, "_POST_SESSIONS", {})
+    monkeypatch.setattr(monokernel, "_BIASES", {})
+    monkeypatch.setattr(monokernel, "_attention_inputs", lambda *args: (None, None, None, (None,) * 3, world))
+    monkeypatch.setattr(attention_a2a, "launch_attention_a2a_packed", lambda *args: attention)
+    t = torch.zeros(4)
+    out_weight, out_scale, out_bias = torch.zeros(2), torch.zeros(3), torch.rand(n).to(torch.bfloat16)
+    residual, gate = torch.rand(1, rows, n).to(torch.bfloat16), torch.rand(1, 1, n).to(torch.bfloat16)
 
-    assert used == [group]
+    def project(**epilogue):
+        return torch.ops.xfuser.monokernel_attention_projected(
+            torch.zeros(rows, 8),
+            t,
+            t,
+            t,
+            [t],
+            None,
+            heads,
+            "rms_across_heads",
+            "interleaved",
+            False,
+            1e-6,
+            None,
+            "e4m3-e4m3",
+            "a6w6",
+            out_weight,
+            out_scale,
+            out_bias,
+            **epilogue,
+        )
+
+    assert project().shape == (1, rows, n)
+    project(out_residual=residual, out_gate=gate)
+
+    (kwargs,) = made
+    assert kwargs == dict(rank=3, world_size=world, rows=rows, heads_local=heads // world, out_features=n, group=group)
+    (got, weight, weight_scale, bias, no_residual, no_gate), (_, _, _, bias2, got_residual, got_gate) = calls
+    assert torch.equal(got, attention) and weight is out_weight and weight_scale is out_scale
+    assert bias.dtype == torch.float32 and torch.equal(bias, out_bias.float()) and bias2 is bias
+    assert no_residual is None and no_gate is None
+    assert torch.equal(got_residual, residual.reshape(rows, n)) and got_gate.dtype == torch.float32
+    assert torch.equal(got_gate, gate.float().reshape(-1))
 
 
 def test_rope_tables_keep_one_value_per_rotation_pair():

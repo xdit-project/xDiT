@@ -283,10 +283,11 @@ self-attention, with AITER's reason.
 With `--post_attention_monokernel`, the rest of each Wan2.2 T2V block also runs on
 AITER's A6W6 host GEMM:
 
-- The attention output is quantized to MXFP6 once, and each peer's rows go to it on
-  the SDMA engines. The output projection runs as one persistent GEMM that consumes
-  its input as it lands, with the bias and the gated residual in its epilogue, so
-  the output exchange and the projection's own quantization are gone.
+- AITER's post-attention monokernel quantizes the attention output to MXFP6 once and
+  sends each peer its rows on the SDMA engines. The output projection runs as one
+  persistent GEMM that consumes its input as it lands, with the bias and the gated
+  residual in its epilogue, so the output exchange and the projection's own
+  quantization are gone.
 - Each LayerNorm and modulation writes the next GEMM's MXFP6 input directly: the
   pre-attention monokernel's, the cross-attention Q projection's and the FFN's.
 - The cross-attention's Q and output projections and the FFN's two projections run

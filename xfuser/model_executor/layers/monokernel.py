@@ -10,10 +10,10 @@ A model supplies its Q/K prep as the fields of AITER's ``PrepSpec`` (norm, RoPE,
 and eps), its projection's bias, Q's and K's column vectors in the spec's order (such as the
 norm weights), and the spec's per-token tables side by side (``rope_tables``).
 
-With ``--post_attention_monokernel``, ``monokernel_attention_projected`` also runs the
-post-attention monokernel (``core/distributed/sdma/post_attn.py``): the attention output
-quantized to MXFP6 and pushed to its rows' owners on the SDMA engines, and the output
-projection as one persistent A6W6 GEMM that consumes it as it lands.
+With ``--post_attention_monokernel``, ``monokernel_attention_projected`` also runs AITER's
+post-attention monokernel (``PostAttentionMonokernel``): the attention output quantized to
+MXFP6 and sent to its rows' owners on the copy engines, and the output projection as one
+persistent A6W6 GEMM that consumes it as it lands.
 """
 
 import functools
@@ -35,7 +35,9 @@ ROWS_MULTIPLE = 128
 # partitions instead of capturing it.
 _HOST_STATE = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_unsafe") else ()
 _SESSIONS = {}
+_POST_SESSIONS = {}
 _COLUMNS = {}
+_BIASES = {}
 
 
 @functools.cache
@@ -59,11 +61,12 @@ def require_pre_attention_monokernel() -> None:
 
 def require_post_attention_monokernel() -> None:
     try:
-        from aiter.ops.flydsl.kernels.residual_norm_quant import compile_residual_norm_quant  # noqa: F401
+        from aiter.ops.flydsl.a6w6_host_ops import a6w6_host_linear  # noqa: F401
+        from aiter.ops.flydsl.post_attention_monokernel import PostAttentionMonokernel  # noqa: F401
     except ImportError as error:
         raise RuntimeError(
-            "--post_attention_monokernel needs AITER's post-attention kernels "
-            "(aiter.ops.flydsl.kernels.residual_norm_quant)"
+            "--post_attention_monokernel needs AITER's post-attention monokernel "
+            "(aiter.ops.flydsl.post_attention_monokernel, aiter.ops.flydsl.a6w6_host_ops)"
         ) from error
 
 
@@ -194,11 +197,54 @@ def _session(rows, in_features, heads, prep, profile, valid_kv_len, gemm):
     return session
 
 
+def _post_session(rows, heads_local, out_features):
+    from xfuser.core.distributed import (
+        get_ulysses_parallel_group,
+        get_ulysses_parallel_rank,
+        get_ulysses_parallel_world_size,
+    )
+
+    group = get_ulysses_parallel_group()
+    key = (id(group), rows, heads_local, out_features)
+    session = _POST_SESSIONS.get(key)
+    if session is None:
+        from aiter.ops.flydsl.post_attention_monokernel import PostAttentionMonokernel
+
+        session = PostAttentionMonokernel(
+            rank=get_ulysses_parallel_rank(),
+            world_size=get_ulysses_parallel_world_size(),
+            rows=rows,
+            heads_local=heads_local,
+            out_features=out_features,
+            group=group,
+        )
+        _POST_SESSIONS[key] = session
+        logger.info(
+            "post-attention monokernel session: %d rows per rank, %d heads per rank, %d output features",
+            rows,
+            heads_local,
+            out_features,
+        )
+    return session
+
+
+def _bias(bias):
+    """``bias`` as the FP32 the post-attention monokernel takes; a parameter's copy is made once and kept."""
+    key = (bias.data_ptr(), bias.numel(), bias.dtype)
+    got = _BIASES.get(key)
+    if got is None:
+        got = _BIASES[key] = bias.float().contiguous()
+    return got
+
+
 def shutdown_monokernel() -> None:
-    """Collective: close every cached session, as each rank's last call, and drop the packed columns."""
-    sessions = list(_SESSIONS.values())
+    """Collective: close every cached session, as each rank's last call, and drop the packed columns
+    and biases."""
+    sessions = [*_SESSIONS.values(), *_POST_SESSIONS.values()]
     _SESSIONS.clear()
+    _POST_SESSIONS.clear()
     _COLUMNS.clear()
+    _BIASES.clear()
     first_error = None
     for session in sessions:
         try:
@@ -207,7 +253,7 @@ def shutdown_monokernel() -> None:
             if first_error is None:
                 first_error = exc
     if first_error is not None:
-        raise RuntimeError("failed to close a pre-attention monokernel session") from first_error
+        raise RuntimeError("failed to close a monokernel session") from first_error
 
 
 def _columns(prep, weight_scale, bias, columns, heads, gemm):
@@ -407,9 +453,7 @@ def monokernel_attention_projected(
     """``monokernel_attention``, then the post-attention monokernel: the output exchange and
     the output projection (``xFuserMXFP6Linear.weight_packed_host``, ``weight_scale_host``, its bias):
     [1, rows, out_features] BF16; with ``out_residual`` and ``out_gate``, ``bf16(out_residual + out_gate * out)``."""
-    from xfuser.core.distributed import get_ulysses_parallel_group
     from xfuser.core.distributed.attention_a2a import launch_attention_a2a_packed
-    from xfuser.core.distributed.sdma.post_attn import post_attention
 
     query, key, value, scales, world = _attention_inputs(
         x_2d,
@@ -430,30 +474,15 @@ def monokernel_attention_projected(
         x_packed_scale,
     )
 
-    def attend(h0, h1):
-        q_scale, k_scale, v_scale = scales
-        return launch_attention_a2a_packed(
-            query[:, :, h0:h1],
-            key[:, :, h0:h1],
-            value[:, :, h0:h1],
-            q_scale,
-            k_scale,
-            v_scale,
-            profile,
-            HEAD_DIM**-0.5,
-        ).contiguous()
-
-    return post_attention(
-        attend,
-        x_2d.shape[0],
-        heads // world,
-        out_weight,
-        out_weight_scale,
-        out_bias,
-        get_ulysses_parallel_group(),
-        out_residual,
-        out_gate,
-    )
+    attention = launch_attention_a2a_packed(query, key, value, *scales, profile, HEAD_DIM**-0.5).contiguous()
+    rows, n = x_2d.shape[0], out_bias.numel()
+    residual = gate = None
+    if out_residual is not None:
+        residual = out_residual.reshape(rows, n).contiguous()
+        gate = None if out_gate is None else out_gate.float().reshape(-1).contiguous()
+    session = _post_session(rows, heads // world, n)
+    out = session(attention, out_weight, out_weight_scale, _bias(out_bias), residual, gate)
+    return out.view(1, rows, n)
 
 
 @monokernel_attention_projected.register_fake

@@ -1,28 +1,15 @@
 """Wan's LayerNorm + modulation sites, each straight into the next GEMM's MXFP6 A
 (``--post_attention_monokernel``).
 
-AITER's ``residual_norm_quant`` kernel, without its residual, does per row
-``y = bf16(LayerNorm(res) * mul + add)`` and stores ``y`` as ``quant_mxfp6_gemm`` packs
-it, in one pass. The Wan block (``transformer_wan.fused_block_forward``) uses it at three
-sites: norm1 + modulation into the pre-attention monokernel, norm2 into the
-cross-attention Q projection, and norm3 + modulation into the FFN. The residuals before
-norm2 and norm3 run in the epilogues of the GEMMs that precede them.
+AITER's ``norm_quant`` (``a6w6_host_ops``) does per row ``y = bf16(LayerNorm(res) * mul +
+add)`` and stores ``y`` as ``quant_mxfp6_gemm`` packs it, in one pass. The Wan block
+(``transformer_wan.fused_block_forward``) uses it at three sites: norm1 + modulation into
+the pre-attention monokernel, norm2 into the cross-attention Q projection, and norm3 +
+modulation into the FFN. The residuals before norm2 and norm3 run in the epilogues of the
+GEMMs that precede them.
 """
 
 import torch
-
-_KERNELS = {}
-
-
-def _kernel(d, eps, add_one):
-    key = (d, eps, add_one)
-    k = _KERNELS.get(key)
-    if k is None:
-        from aiter.ops.flydsl.kernels.residual_norm_quant import compile_residual_norm_quant
-
-        k = _KERNELS[key] = compile_residual_norm_quant(d, eps, residual=False, add_one=add_one)
-    return k
-
 
 _F32 = {}
 
@@ -38,43 +25,14 @@ def _f32(t):
     return got
 
 
-def _a_buffers(rows, d, device):
-    from aiter.ops.gemm_op_a6w6 import mxfp6_gemm_pack_size
-
-    packed, scale = mxfp6_gemm_pack_size(rows, d)
-    return torch.empty(packed, dtype=torch.uint8, device=device), torch.empty(scale, dtype=torch.uint8, device=device)
-
-
-def _run(res, mul, add, a, s, rows, d, eps, add_one):
-    import flydsl.expr as fx
-    from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
-
-    # The launcher's residual operands (x, gate and the residual output) stay null.
-    _run_compiled(
-        _kernel(d, eps, add_one),
-        0,
-        res.data_ptr(),
-        0,
-        mul.data_ptr(),
-        add.data_ptr(),
-        0,
-        a.data_ptr(),
-        s.data_ptr(),
-        rows,
-        fx.Stream(torch.cuda.current_stream()),
-    )
-
-
 @torch.library.custom_op("xfuser::norm_quant", mutates_args=())
 def norm_quant(
     res: torch.Tensor, mul: torch.Tensor, add: torch.Tensor, eps: float, add_one: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """MXFP6 A of ``bf16(LayerNorm(res) * m + add)``, ``m = 1 + mul`` with ``add_one`` (AdaLN's scale as is)."""
-    d = res.shape[-1]
-    rows = res.numel() // d
-    a, s = _a_buffers(rows, d, res.device)
-    _run(res.contiguous(), _f32(mul), _f32(add), a, s, rows, d, eps, add_one)
-    return a, s
+    from aiter.ops.flydsl.a6w6_host_ops import norm_quant as quantize
+
+    return quantize(res.contiguous(), _f32(mul), _f32(add), eps=eps, add_one=add_one)
 
 
 @norm_quant.register_fake

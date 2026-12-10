@@ -1,4 +1,5 @@
-"""Wan's FFN as two A6W6 host GEMMs (``--post_attention_monokernel``).
+"""Wan's FFN as two A6W6 host GEMMs (``--post_attention_monokernel``), through AITER's
+``a6w6_host_ops``.
 
 FFN up applies its bias and the tanh GELU in its epilogue and stores the result straight
 as FFN down's MXFP6 A (bit for bit ``quant_mxfp6_gemm`` of the BF16 GELU output); FFN
@@ -11,27 +12,20 @@ from typing import Optional
 
 import torch
 
-_KERNELS = {}
-_BUFFERS = {}
 _COLUMNS = {}
 
 
-def _kernel(k, **kw):
-    key = (k, tuple(sorted(kw.items())))
-    kern = _KERNELS.get(key)
-    if kern is None:
-        from aiter.jit.utils.chip_info import get_cu_num
-        from aiter.ops.flydsl.kernels.gemm_a6w6_4wave_host import compile_a6w6_host_4w
-
-        kern = _KERNELS[key] = compile_a6w6_host_4w(K=k, num_cu=get_cu_num(), bias=True, **kw)
-    return kern
-
-
 def _columns(bias):
-    cols = _COLUMNS.get(bias.data_ptr())
+    """``bias`` as the FP32 the host GEMM takes; a parameter's copy is made once and kept."""
+    key = (bias.data_ptr(), bias.numel(), bias.dtype)
+    cols = _COLUMNS.get(key)
     if cols is None:
-        cols = _COLUMNS[bias.data_ptr()] = bias.float().contiguous()
+        cols = _COLUMNS[key] = bias.float().contiguous()
     return cols
+
+
+def _gate(gate):
+    return None if gate is None else gate.float().reshape(-1).contiguous()
 
 
 @torch.library.custom_op("xfuser::fused_ffn_a6w6", mutates_args=())
@@ -54,74 +48,22 @@ def fused_ffn_a6w6(
     )
 
 
-def _ffn(a, a_scale, m, k, w_up, s_up, b_up, w_down, s_down, b_down, residual=None, gate=None):
-    import aiter
-    import flydsl.expr as fx
-    from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
+def _ffn(a, a_scale, rows, k, w_up, s_up, b_up, w_down, s_down, b_down, residual=None, gate=None):
+    from aiter.ops.flydsl.a6w6_host_ops import a6w6_host_linear, a6w6_host_linear_to_a
 
-    hidden, n = b_up.numel(), b_down.numel()
-    x = a
-    key = (m, hidden, x.device.index)
-    buf = _BUFFERS.get(key)
-    if buf is None:
-        packed, scales = aiter.quant_mxfp6_gemm(torch.zeros(m, hidden, dtype=torch.bfloat16, device=x.device))
-        buf = _BUFFERS[key] = (torch.zeros_like(packed), torch.zeros_like(scales))
-    h, h_scale = buf
-    stream = fx.Stream(torch.cuda.current_stream())
-    dummy = _columns(b_up)[:1]
-    _run_compiled(
-        _kernel(k, out_a=True, gelu=True, out_c=False),
-        a.view(-1),
-        w_up.view(-1),
-        dummy,
-        a_scale.view(-1),
-        s_up.view(-1),
-        _columns(b_up),
-        dummy,
-        dummy,
-        h.data_ptr(),
-        h_scale.data_ptr(),
-        m,
-        hidden,
-        stream,
+    h, h_scale = a6w6_host_linear_to_a(a, a_scale, w_up, s_up, _columns(b_up), rows=rows, in_features=k, gelu=True)
+    # With a residual: out = bf16(residual + gate * bf16(FFN)), the block's gated residual in the epilogue.
+    return a6w6_host_linear(
+        h,
+        h_scale,
+        w_down,
+        s_down,
+        _columns(b_down),
+        rows=rows,
+        in_features=b_up.numel(),
+        residual=None if residual is None else residual.contiguous(),
+        gate=None if residual is None else _gate(gate),
     )
-    out = torch.empty((m, n), dtype=torch.bfloat16, device=x.device)
-    if residual is None:
-        _run_compiled(
-            _kernel(hidden),
-            h.view(-1),
-            w_down.view(-1),
-            out.view(-1),
-            h_scale.view(-1),
-            s_down.view(-1),
-            _columns(b_down),
-            dummy,
-            dummy,
-            m,
-            n,
-            stream,
-        )
-    else:
-        # out = bf16(residual + gate * bf16(FFN)): the block's gated residual in the epilogue.
-        residual = residual.contiguous()
-        gate = gate.float().reshape(-1).contiguous()
-        _run_compiled(
-            _kernel(hidden, residual_gate=True),
-            h.view(-1),
-            w_down.view(-1),
-            out.view(-1),
-            h_scale.view(-1),
-            s_down.view(-1),
-            _columns(b_down),
-            dummy,
-            dummy,
-            residual.data_ptr(),
-            gate.data_ptr(),
-            m,
-            n,
-            stream,
-        )
-    return out
 
 
 @fused_ffn_a6w6.register_fake
@@ -152,6 +94,7 @@ def fused_ffn_a6w6_prequantized(
     a: torch.Tensor,
     a_scale: torch.Tensor,
     rows: int,
+    in_features: int,
     w_up: torch.Tensor,
     s_up: torch.Tensor,
     b_up: torch.Tensor,
@@ -163,18 +106,12 @@ def fused_ffn_a6w6_prequantized(
 ) -> torch.Tensor:
     """``fused_ffn_a6w6`` on an input already packed as ``quant_mxfp6_gemm`` packs it: [rows, out];
     with ``residual`` and ``gate``, ``bf16(residual + gate * FFN)``."""
-    return _ffn(a, a_scale, rows, _in_features(w_up, b_up), w_up, s_up, b_up, w_down, s_down, b_down, residual, gate)
+    return _ffn(a, a_scale, rows, in_features, w_up, s_up, b_up, w_down, s_down, b_down, residual, gate)
 
 
 @fused_ffn_a6w6_prequantized.register_fake
-def _(a, a_scale, rows, w_up, s_up, b_up, w_down, s_down, b_down, residual=None, gate=None):
+def _(a, a_scale, rows, in_features, w_up, s_up, b_up, w_down, s_down, b_down, residual=None, gate=None):
     return a.new_empty((rows, b_down.numel()), dtype=torch.bfloat16)
-
-
-def _in_features(w_up, b_up):
-    """K of the up projection from its packed size: rows * (K / 128 + PADK) * 24576 / 256."""
-    tiles = w_up.numel() // 24576 // (b_up.numel() // 256)
-    return (tiles - 2) * 128
 
 
 def fused_ffn_prequantized(ffn, a, a_scale, like, residual=None, gate=None):
@@ -188,6 +125,7 @@ def fused_ffn_prequantized(ffn, a, a_scale, like, residual=None, gate=None):
         a,
         a_scale,
         rows,
+        up.in_features,
         up.weight_packed_host,
         up.weight_scale_host,
         up.bias,
@@ -205,6 +143,7 @@ def a6w6_host_linear(
     a: torch.Tensor,
     a_scale: torch.Tensor,
     rows: int,
+    in_features: int,
     weight: torch.Tensor,
     weight_scale: torch.Tensor,
     bias: torch.Tensor,
@@ -213,55 +152,25 @@ def a6w6_host_linear(
 ) -> torch.Tensor:
     """A projection on its input packed as ``quant_mxfp6_gemm`` packs it, on the A6W6 host with the bias in
     the epilogue (weight in the host's row order): [rows, out]; with ``residual`` ([rows, out] BF16) and
-    ``gate`` ([out] FP32), ``bf16(residual + gate * out)``."""
-    import flydsl.expr as fx
-    from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
+    ``gate`` ([out] FP32, or None for ones), ``bf16(residual + gate * out)``."""
+    from aiter.ops.flydsl.a6w6_host_ops import a6w6_host_linear as linear
 
     n = bias.numel()
-    k = _in_features(weight, bias)
-    out = torch.empty((rows, n), dtype=torch.bfloat16, device=a.device)
-    stream = fx.Stream(torch.cuda.current_stream())
-    dummy = _columns(bias)[:1]
-    if residual is None:
-        _run_compiled(
-            _kernel(k),
-            a.view(-1),
-            weight.view(-1),
-            out.view(-1),
-            a_scale.view(-1),
-            weight_scale.view(-1),
-            _columns(bias),
-            dummy,
-            dummy,
-            rows,
-            n,
-            stream,
-        )
-    else:
-        residual = residual.reshape(rows, n).contiguous()
-        # Without a gate the host's epilogue skips the gate loads (gate_ones).
-        gate = None if gate is None else gate.float().reshape(-1).contiguous()
-        _run_compiled(
-            _kernel(k, residual_gate=True, gate_ones=gate is None),
-            a.view(-1),
-            weight.view(-1),
-            out.view(-1),
-            a_scale.view(-1),
-            weight_scale.view(-1),
-            _columns(bias),
-            dummy,
-            dummy,
-            residual.data_ptr(),
-            0 if gate is None else gate.data_ptr(),
-            rows,
-            n,
-            stream,
-        )
-    return out
+    return linear(
+        a,
+        a_scale,
+        weight,
+        weight_scale,
+        _columns(bias),
+        rows=rows,
+        in_features=in_features,
+        residual=None if residual is None else residual.reshape(rows, n).contiguous(),
+        gate=None if residual is None else _gate(gate),
+    )
 
 
 @a6w6_host_linear.register_fake
-def _(a, a_scale, rows, weight, weight_scale, bias, residual=None, gate=None):
+def _(a, a_scale, rows, in_features, weight, weight_scale, bias, residual=None, gate=None):
     return a.new_empty((rows, bias.numel()), dtype=torch.bfloat16)
 
 
@@ -273,6 +182,7 @@ def host_linear(linear, quantized, like, residual=None, gate=None):
         quantized[0],
         quantized[1],
         rows,
+        linear.in_features,
         linear.weight_packed_host,
         linear.weight_scale_host,
         linear.bias,

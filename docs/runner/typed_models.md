@@ -72,46 +72,11 @@ an unknown field or a missing file stops the command with the field name.
 with one time per model call. Calls that return no outputs, such as session steps that
 only collect history, are not timed.
 
+[Action tasks (Cosmos3)](examples.md#action-tasks-cosmos3) shows a complete run with real
+inputs and reference outputs.
+
 Set `XDIT_DUMP_STACKS_AFTER=<seconds>` to make every process write the stacks of all its
 threads after that time, and again at that interval, to find where a hung run waits.
-
-## Cosmos3 action tasks
-
-Cosmos3-Super and Cosmos3-Nano run with the runner flags as before, and also with a v2
-config. With a v2 config, the `task` field of a request selects one of:
-
-| Task | Input | Output |
-| --- | --- | --- |
-| `generate` | prompt, optional first frame | video |
-| `policy` | first frame | video and an action chunk |
-| `forward_dynamics` | first frame and an action chunk | video |
-| `inverse_dynamics` | video of `chunk_size + 1` frames | action chunk |
-
-An action task also sets `embodiment` (for example `av`, `camera_pose`, `droid_lerobot`,
-`agibotworld`), `chunk_size`, `fps`, `resolution_tier` and `view_point`. The embodiment
-sets the action width, and requests with a different width or a different number of steps
-are refused. `xdit describe nvidia/Cosmos3-Super` lists every field.
-
-Actions are in the model's space, not in physical units: row t is the motion from frame t
-to frame t+1 in the frame-t coordinates, a pose block is a translation followed by the
-first two columns of the rotation matrix, and most embodiments were trained with
-per-dataset quantile normalization. Convert to and from physical units with the
-statistics of the dataset that you use.
-
-```json
-{"task": "inverse_dynamics", "prompt": "You are an autonomous vehicle planning system.",
- "embodiment": "av", "chunk_size": 60, "fps": 10, "resolution_tier": 480,
- "video": "clip.mp4", "num_inference_steps": 30, "guidance_scale": 1.0, "seed": 0}
-```
-
-`tests/e2e/cosmos3_action_assets.py` runs the action examples that ship with the
-checkpoint and compares the results with the reference outputs in the checkpoint:
-
-```bash
-python tests/e2e/cosmos3_action_assets.py prepare ./cosmos3
-xdit run --config ./cosmos3/config.yaml --request ./cosmos3/requests.json
-python tests/e2e/cosmos3_action_assets.py compare ./cosmos3
-```
 
 ## Give a model a typed interface
 

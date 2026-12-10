@@ -28,14 +28,12 @@
 
 ## Consequences
 
-1. Passing `is_supported_tensor()` (`layout == torch.strided`, `not is_nested`, `device.type in ("cpu", "cuda")`)
-   and `not is_quantized` does not prevent arbitrary `torch.Tensor` subclasses from reaching `save_outputs()` and
-   `compare_outputs()`.
-2. A tensor subclass in `result` or `expected` can raise inside `compare_outputs()` (either in `.view(torch.uint8)`
-   or in `torch.equal()`, including mixed subclass vs plain `torch.Tensor`), crashing the rank if `compare_outputs()`
-   exceptions are treated as harness defects ([instance_a.md](../instance_a.md), section 7.3.5).
-3. Restricting output tensors to exact `torch.Tensor` or `torch.nn.Parameter` (as FD30.3 does for inputs), or
-   explicitly handling non-base subclasses in `save_outputs()` and `compare_outputs()`, closes this failure mode.
+1. Checks of the layout, `is_nested`, the device and `is_quantized` do not keep tensor subclasses away from a byte-view
+   comparison.
+2. A subclass can make the byte view or `torch.equal()` raise, also when the comparison mixes a subclass and a plain
+   `torch.Tensor`. A comparison that must not raise must handle subclasses.
+3. Permitting only exact `torch.Tensor` and `torch.nn.Parameter` objects (`type(t) in (torch.Tensor,
+   torch.nn.Parameter)`), or handling other subclasses explicitly, closes this failure mode.
 
 ## How the facts were established
 

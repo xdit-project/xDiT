@@ -28,13 +28,11 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 
 ## Consequences
 
-1. `save_inputs()` cannot rely on `torch.save()` to reject tensors of the legacy dtypes of fact 3 whose storage size
-   is not divisible by `element_size()`; it must check `t.untyped_storage().nbytes() % t.element_size() != 0`
-   explicitly (raising `UnsupportedData`) so the call gets `UNSUPPORTED` in `phase=run` rather than
-   `FIDELITY_READ_FAILED` or `REPLAY_READ_FAILED` in `phase=replay`. A check that also covers the dtypes of
-   `_new_dtypes()` rejects tensors that save and load correctly.
-2. `save_outputs()` (which only needs dtype, sizes, and values under FD30.2) must clone/compact such tensors onto an
-   exact-sized storage before `torch.save()`.
+1. A successful `torch.save()` does not show that the file loads. Code that saves a tensor of a dtype of fact 3 must
+   check `t.untyped_storage().nbytes() % t.element_size() != 0` itself, and reject the tensor or copy it to a storage of
+   exact size. A check that also covers the dtypes of `_new_dtypes()` rejects tensors that save and load correctly.
+2. Code that needs only the dtype, the sizes and the values of a tensor can copy it to a storage of exact size before
+   the save.
 
 ## How the facts were established
 

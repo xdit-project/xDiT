@@ -20,16 +20,13 @@
 
 ## Consequences
 
-1. The harness must never build or compare the byte view of a quantized tensor: the crash ends the rank without a
-   record of the exception, so the instance ends as a crash, and every later case loses its data.
-2. User decision 2026-12-09: an output tensor with a quantized dtype (`t.is_quantized`) makes the call UNSUPPORTED in
-   RL60.4 ([instance_a.md](../instance_a.md), section 5.4.1). The inputs with a quantized dtype are UNSUPPORTED
-   through the list of permitted dtypes (section 5.3.3).
-3. In the fidelity check, a quantized tensor in the output of a replay differs from the captured output in its dtype,
-   so the comparison must compare the dtypes before it builds a byte view ([instance_a.md](../instance_a.md),
-   section 7.7).
-4. Any other code that compares quantized tensors (for example the metrics of the test function) must convert them
-   first, for example with `dequantize()`, and must not use `.view()` to another dtype.
+1. Code must never compare or clone the `uint8` view of a quantized tensor. The crash ends the process without an
+   exception, so the process cannot record the failure, and all later work of the process is lost.
+2. Code that compares tensors bitwise must reject quantized tensors (`t.is_quantized`) before it saves or compares them.
+3. When only one side of a comparison can be quantized, a comparison of the dtypes before the byte views keeps the
+   quantized tensor away from the byte view.
+4. Code that compares quantized tensors by value must convert them first, for example with `dequantize()`, and never
+   with `.view()` to another dtype.
 
 ## How the facts were established
 

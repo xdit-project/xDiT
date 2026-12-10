@@ -218,8 +218,8 @@ def parse_rank_log_name(name: str) -> tuple[str, int]:
 def data_file_name(instance: str, rank: int, call_id: str, content_id: str) -> str:
     """``<instance>_<rank>_<F(call_id)>_<content_id>``; ``content_id`` includes the extension.
 
-    The result can be longer than ``NAME_MAX``: the rank logs it in ``files=`` (RL60, step 1), and
-    a ``check_basename_length`` failure before the write makes the call UNSUPPORTED (RL60, step 2).
+    The result can be longer than ``NAME_MAX``: the rank logs it in ``files=`` (RL60.1), and
+    a ``check_basename_length`` failure before the write makes the call UNSUPPORTED (RL60.2).
     """
     _check_instance_rank(instance, rank)
     if not _CONTENT_ID_RE.fullmatch(content_id):

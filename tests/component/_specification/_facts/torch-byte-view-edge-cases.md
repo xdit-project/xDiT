@@ -22,14 +22,11 @@ For the byte view `bv(t) = t.resolve_conj().resolve_neg().contiguous().reshape(-
 
 ## Consequences
 
-1. `compare_outputs()` ([instance_a.md](../instance_a.md), section 7.7) does not require `torch.inference_mode()` or
-   `.detach()` for plain `torch.Tensor` or `torch.nn.Parameter` leaves with `requires_grad=True`, so standalone
-   HL100 callers outside `torch.inference_mode()` work for those types.
-2. When two Python `float` leaves have different NaN payloads, a difference message that formats only `repr(a)` and
-   `repr(b)` prints `"nan in the run, nan in the replay"` without showing why they differ unless it notes that the
-   bytes differ (or includes hex bytes).
-3. Raw non-canonical `bool` bytes (if produced via `view(torch.bool)`) are distinguished by the byte view, matching
-   strict bitwise comparison.
+1. A byte-view comparison needs no `torch.inference_mode()` or `.detach()` for plain `torch.Tensor` and
+   `torch.nn.Parameter` objects with `requires_grad=True`.
+2. A message about two `float` values that differ only in their NaN payloads shows `nan` for both if it formats only
+   `repr()`. It must say that the bytes differ, for example by giving them in hexadecimal.
+3. The byte view tells apart `bool` tensors with non-canonical bytes, as a strict bitwise comparison must.
 
 ## How the facts were established
 

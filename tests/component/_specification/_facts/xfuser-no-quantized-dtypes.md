@@ -13,10 +13,9 @@ example `float8`, `float4` or `uint8` data with separate scales), not the quanti
 
 ## Consequences
 
-1. The rule that makes a call with a quantized output UNSUPPORTED ([instance_a.md](../instance_a.md), section 5.4.1)
-   costs no coverage of the current xDiT components.
-2. Data with quantized content in plain dtypes (for example MX data packed into `torch.uint8`) passes the dtype checks
-   of the harness; it is not detected as quantized.
+1. A rule that rejects tensors with the quantized dtypes of torch costs no coverage of the current xDiT components.
+2. Data with quantized content in plain dtypes (for example MX data packed into `torch.uint8`) passes dtype checks; a
+   dtype check does not find it.
 
 ## How the facts were established
 

@@ -13,13 +13,12 @@
 
 ## Consequences
 
-1. A bitwise comparison (RL100.6, the fidelity check) cannot use `torch.equal()` on the tensors. It compares the
-   dtype, the sizes and the byte views ([instance_a.md](../instance_a.md), section 7.7).
+1. A bitwise comparison of tensors cannot use `torch.equal()` on the tensors. It compares the dtypes, the sizes and the
+   byte views.
 2. The byte view does not work for every tensor: see [non-strided-tensors-compare.md](non-strided-tensors-compare.md),
    [dtypes-save-and-byte-view.md](dtypes-save-and-byte-view.md) and
    [quantized-byte-view-crash.md](quantized-byte-view-crash.md).
-3. Comparisons of float values in other parts of the harness (for example the metrics of TM10 and HL150) must not
-   rely on `torch.equal()` or `==` when NaN or the sign of zero matters.
+3. A comparison of float values with `torch.equal()` or `==` gives wrong results where NaN or the sign of zero matters.
 
 ## How the facts were established
 

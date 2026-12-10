@@ -19,11 +19,10 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 
 ## Consequences
 
-1. Passing raw JSON (for example `RankInput` containing `--prompt` text or paths) directly as a `torchrun` worker CLI
-   argument silently corrupts `$$`, `$local_rank`, and `${local_rank}` before `harness.instance_rank` starts.
-2. The launcher must either escape `$` to `$$` on the `torchrun` command line (and check `MAX_ARG_STRLEN` after
-   escaping) or transport the rank input in a form immune to `string.Template` (for example base64 or an environment
-   variable).
+1. A `torchrun` worker argument with arbitrary text, for example JSON with user text or paths, arrives changed in the
+   worker when it contains `$$`, `$local_rank` or `${local_rank}`.
+2. A launcher must escape each `$` as `$$` (and check `MAX_ARG_STRLEN` after the escape), or pass such data in a form
+   without `$`, for example base64 or an environment variable.
 
 ## How the facts were established
 

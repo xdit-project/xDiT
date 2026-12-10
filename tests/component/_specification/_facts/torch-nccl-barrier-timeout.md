@@ -19,12 +19,12 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 
 ## Consequences
 
-1. Whenever `Deadlines.run` exceeds 10 minutes (the default in instance B is 20 minutes, and `duration_excluded` in A
-   also allows wall-clock run time to exceed 10 minutes), ranks waiting in the pre-`after_run` NCCL `barrier()` hit
-   NCCL's 10-minute watchdog timeout and crash the instance before `Deadlines.run` expires.
-2. Passing `timeout=` to `torch.distributed.barrier()` does not fix this on NCCL; changing the timeout requires
-   configuring the process group timeout (e.g., at `init_process_group`, via `_set_pg_timeout`, or by using a separate
-   `gloo` subgroup with an explicit `timeout=`).
+1. The NCCL watchdog aborts a rank that waits longer than 10 minutes in a collective of the default process group of
+   xDiT, also in `barrier()`. A wait of more than 10 minutes, for example for a slow peer rank, thus crashes the ranks
+   before any longer deadline of the caller ends.
+2. `timeout=` of `barrier()` does not change this on NCCL. A longer wait needs a longer process-group timeout (for
+   example at `init_process_group()` or with `_set_pg_timeout()`), or a separate `gloo` group with an explicit
+   `timeout=`.
 
 ## How the facts were established
 

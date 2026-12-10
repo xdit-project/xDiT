@@ -18,14 +18,12 @@
 
 ## Consequences
 
-1. The data files of the harness (FD30) are read with `weights_only=False`. With the variable set, such reads fail
-   only for files that hold types that the weights-only unpickler does not know, so the failure depends on the data
-   of the call.
-2. User decision 2026-12-09: the launcher fails (TD140) when torch reads the variable as true, and a failed read while
-   the variable is set raises an error that names the variable ([instance_a.md](../instance_a.md), sections 7.4.4 and
-   7.4.5). The rule of item 1 is copied into `harness/weights_only_env.py`, so the launcher can check it without
-   importing torch.
-3. A test of this behavior must use a data file with a type that the weights-only unpickler rejects, for example a
+1. With the variable set, code that reads its files with `torch.load(weights_only=False)` fails only for files with
+   types that the weights-only unpickler does not know. So the failure depends on the content of the file, and the error
+   does not name its cause.
+2. Code that must not depend on the variable can check it with the rule of fact 1 and fail early, or name the variable
+   in the error of a failed read. A copy of the rule permits the check without an import of torch.
+3. A test of this behavior must use a file with a type that the weights-only unpickler rejects, for example a
    `torch.Generator`. A file with only tensors and built-in values does not fail.
 
 ## How the facts were established

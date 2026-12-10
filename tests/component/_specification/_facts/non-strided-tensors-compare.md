@@ -13,13 +13,11 @@
 
 ## Consequences
 
-1. A successful `torch.save()` does not show that the harness can compare the data later. The capture must reject
-   such output tensors itself: `is_supported_tensor()` of `harness/data_files.py` requires
-   `t.layout == torch.strided`, `not t.is_nested` and `t.device.type in ("cpu", "cuda")` ([instance_a.md](../instance_a.md),
-   section 5.4.1), and the call is UNSUPPORTED (RL60).
-2. The fidelity check treats such a tensor in the output of a replay as a difference instead of calling the byte view
-   ([instance_a.md](../instance_a.md), section 7.7.2.2).
-3. The same applies to the inputs (FD30.3): the tensor definition of FD30.3 excludes these tensors.
+1. A successful `torch.save()` does not show that the data can be compared later. Code that saves tensors for a later
+   bitwise comparison must reject such tensors itself, with a check of `t.layout == torch.strided`, `not t.is_nested`
+   and the device type (for example `t.device.type in ("cpu", "cuda")`).
+2. A comparison that can get such a tensor must reject it, or count it as a difference, before it builds the byte view
+   or calls `torch.equal()`.
 
 ## How the facts were established
 

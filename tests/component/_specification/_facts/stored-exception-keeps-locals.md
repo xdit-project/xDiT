@@ -12,11 +12,10 @@ statement).
 
 ## Consequences
 
-1. Code that must free large objects at once, for example the device tensors of the inputs and the result of a
-   replay, must not keep a caught exception after its `except` clause. It keeps the texts that it needs instead
-   ([instance_a.md](../instance_a.md), section 7.2). The cyclic garbage collector does not see device memory
+1. Code that must free large objects at once, for example device tensors, must not keep a caught exception after its
+   `except` clause. It keeps only the texts that it needs. The cyclic garbage collector does not see device memory
    pressure, so the memory can stay in use for a long time.
-2. The traceback also refers to the frames of the called component, so the cycle keeps their local tensors alive too.
+2. The traceback also refers to the frames of the called functions, so the cycle keeps their local tensors alive too.
 
 ## How the facts were established
 

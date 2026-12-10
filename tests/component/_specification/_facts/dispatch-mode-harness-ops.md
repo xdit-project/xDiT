@@ -18,12 +18,11 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 
 ## Consequences
 
-1. Running instance B's IB30 `TorchDispatchMode` audit continuously across `phase=run`, `phase=after_run`, and
-   `phase=replay` exposes harness operations (`torch.load()` of A's low-precision inputs, `barrier()`,
-   `all_gather_object()`, storage clones, casts, and `compare_outputs()`) to the audit, causing false-positive
-   low-precision and non-`aten` (`c10d.*`) warnings.
-2. Instance B needs either a narrowly scoped audit context (model `runner.run()` and replay `target(*args, **kwargs)`
-   only) or an explicit pause context manager around harness operations.
+1. A `TorchDispatchMode` audit that stays active around test-harness code also reports the operations of the harness,
+   for example `torch.load()`, collectives, clones, casts and comparisons. The audit then warns about low-precision
+   dtypes and non-`aten` (`c10d.*`) operations that the code under test does not use.
+2. To audit only the code under test, the mode must be active only around the calls of that code, or the harness must
+   pause it around its own operations.
 
 ## How the facts were established
 

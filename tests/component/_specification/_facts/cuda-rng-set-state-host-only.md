@@ -17,11 +17,11 @@ In torch `2.13.0+git3369fa2`:
 
 ## Consequences
 
-1. Restoring a saved CUDA RNG state via `default_generator.set_state()` does not launch device work or synchronize
-   the device; however, calling `torch.cuda.set_rng_state(saved)` with default `device="cuda"` still calls
-   `current_device()`.
-2. On a broken device after a call failure in RL100.4, restoring RNG state cannot be relied on as a device
-   health check — the explicit device synchronization of RL65.2 is still required.
+1. Restoring a saved CUDA RNG state with `default_generator.set_state()` neither launches device work nor synchronizes
+   the device. `torch.cuda.set_rng_state(saved)` with the default `device="cuda"` also calls `current_device()`; an
+   explicit device index avoids that call.
+2. After a failure on the device, a restore of the RNG state does not show whether the device is healthy. An explicit
+   device synchronization is still necessary.
 
 ## How the facts were established
 

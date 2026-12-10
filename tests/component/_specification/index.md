@@ -161,7 +161,7 @@ documents in section 6 give the details.
    the inputs of A keeps the sizes, the strides, the storage offsets and the storage sharing, counted in elements
    (RL100 step 2).
 4. **Fidelity check.** A bitwise comparison of the output of a replay with the captured output of the same call in
-   the same instance (IA40, RL100 step 6).
+   the same instance (IA40, RL100.6).
 5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in
    that instance gives a warning instead of a failure (IA50, PM80). If the flag of B is not set, B uses the flag of
    A.

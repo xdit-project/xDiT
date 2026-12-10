@@ -20,10 +20,10 @@ such as `torch.half`, are aliases), on the CPU, for a contiguous 4x3 tensor and 
 
 ## Consequences
 
-1. An output with a sub-byte integer dtype cannot be saved, so the call is UNSUPPORTED through the failed save
-   ([instance_a.md](../instance_a.md), section 5.4.3).
-2. An output with a quantized dtype must be rejected by the capture itself, because the save succeeds but the later
-   comparison fails or crashes (user decision 2026-12-09: a quantized output makes the call UNSUPPORTED).
+1. Code that saves tensors must expect `torch.save()` to fail for the sub-byte integer dtypes. A check of the dtype
+   before the save gives a clear reason.
+2. For a non-contiguous `quint4x2` or `quint2x4` tensor, a successful save does not show that the data can be compared
+   later. For all quantized dtypes, see [quantized-byte-view-crash.md](quantized-byte-view-crash.md).
 3. The other dtypes, including the `float8`, `float4` and `bits` dtypes, can be compared bitwise with the byte view.
 
 ## How the facts were established

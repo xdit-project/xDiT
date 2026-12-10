@@ -16,13 +16,16 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`, CPU):
 
 ## Consequences
 
-1. Walking only container elements in `save_inputs()` misses tensors or unsupported objects stored in `t.__dict__` of
-   plain `torch.Tensor`/`torch.nn.Parameter` inputs, violating FD30.3; cloning plain tensors via `set_()` without
-   restoring `requires_grad=True` drops `requires_grad`.
-2. Allowing `float4_e2m1fn_x2` and `bits*` in `save_outputs()` passes tensors to pytest that TM30's `float64` metric
-   computation cannot convert.
-3. In `compare_outputs()`, using `type(a) is float` instead of `isinstance(a, float)` routes `numpy.float64` leaves to
-   `a == b` instead of bitwise `struct.pack("<d", ...)`, breaking NaN and `-0.0` bitwise equality.
+1. `torch.save()` saves the Python attributes of a tensor (`t.__dict__`), with any objects in them. A check of the types
+   of the saved data that walks only containers does not see these objects.
+2. A tensor that `set_()` makes on a clone has no Python attributes and `requires_grad=False`, so it differs from the
+   original in these properties unless the code copies them.
+3. Tensors that `torch.load()` makes inside `torch.inference_mode()` are inference tensors, so code that leaves
+   inference mode cannot change them in place.
+4. `float4_e2m1fn_x2`, `bits*` and sub-byte integer tensors cannot be converted to `float64`, so metrics that compute in
+   `float64` must reject them or handle them separately.
+5. A bitwise comparison of `float` values must test `isinstance(a, float)`, not `type(a) is float`. Otherwise it
+   compares `numpy.float64` values with `==`, which is not bitwise.
 
 ## How the facts were established
 

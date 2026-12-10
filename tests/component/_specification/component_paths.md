@@ -26,7 +26,7 @@ calls, the path checks at the rank, the interception of calls, the counters, the
 3. **The model of the runner** (HL20, UC9). The rank resolves the paths on the model that the xDiT runner builds,
    after the loading. A path is a string, and the harness hard-codes no component. If xDiT changes the structure of a
    model, a path that no longer resolves gets a path error (section 4). The other paths stay valid, except for the
-   effect of section 4.3, item 8.
+   effect of section 4.3.8.
 4. **Code.** Two modules of the harness package ([test_definition.md](test_definition.md), section 1.3) hold the
    path code:
    1. `harness/component_paths.py`: the syntax and the checks during collection (section 2). It does not import
@@ -60,7 +60,7 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
       reach an attribute that source code defines (CP30).
 2. **Text in brackets** (CP30). It is not empty, and each of its characters is `-` or a character `c` for which
    `("_" + c).isidentifier()` is true. Examples: `[0]`, `[-1]`, `[2-1]`, `[q]`. The text has no NFKC rule, because
-   the keys of an `nn.ModuleDict` are strings, which Python does not convert. Section 4.2, item 2, tells how the rank
+   the keys of an `nn.ModuleDict` are strings, which Python does not convert. Section 4.2.2 tells how the rank
    uses the text.
 3. **Call number** (CP50, CP60). One or more ASCII digits. Leading zeros are permitted: `:03` selects the same calls
    as `:3`. Other digits, for example `٣`, are an error, although `int()` accepts them.
@@ -168,7 +168,7 @@ Examples:
 4. Otherwise, no rule applies, and the path has a path error (CP15). Example: `funcs[0]`, where `funcs` is a list of
    functions.
 
-The rank tests items 2 and 3 during the path checks with a change that it undoes at once (CP15, section 4.2, item 4).
+The rank tests items 2 and 3 during the path checks with a change that it undoes at once (CP15, section 4.2.4).
 
 ### 3.3 Identity of an element
 
@@ -221,7 +221,7 @@ The rank tests items 2 and 3 during the path checks with a change that it undoes
    selected. The user is responsible for the selection (HL15).
 5. A path must resolve in A and in B (CP140). A and B check their paths separately, so a path can have a path error in
    only one of them. The case then cannot pass (HLS17 row 18, IB10.6).
-6. An exception in `resolve_paths()` that is not a path error, for example from an undo of section 4.2, item 4, ends
+6. An exception in `resolve_paths()` that is not a path error, for example from an undo of section 4.2.4, ends
    the rank. This is a crash (IA80).
 
 ### 4.2 Stage 1: elements
@@ -246,7 +246,7 @@ model object. For each element:
    CP50). Otherwise the path has a path error.
 4. **Rule.** For a callable element, the rank finds the rule (section 3.2):
    1. If `isinstance(obj, torch.nn.Module)` is true: the object rule with hooks. The rank does not test the hooks.
-   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (section 5.3, item 2), sets
+   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (section 5.3.2), sets
       `obj.__class__` to it, and then sets `obj.__class__` back to the original class. If the subclass cannot be made,
       or if the assignment raises an exception, the object rule does not apply (CP85.2.3).
    3. Otherwise, if the element ends with a name, the attribute test (CP15, CP85.3):
@@ -494,7 +494,7 @@ class CallObserver(Protocol):
    after the installation, and then the attribute holds another wrapper
    ([future_work/index.md](future_work/index.md), section 2.23).
 
-Counting is off during the replays, so the interceptions only call the original (section 5.1, item 3).
+Counting is off during the replays, so the interceptions only call the original (section 5.1.3).
 
 ## 6. Counters, selection and call identifiers
 
@@ -520,7 +520,7 @@ Counting is off during the replays, so the interceptions only call the original 
 
    An element without a call number accepts any value of its counter (CP50).
 2. The tracker keeps, for each element, the cases whose last element it is. At most one of them selects a call
-   (section 4.4, item 6). If two cases select one call, the tracker has a defect: it raises an exception. The
+   (section 4.4.6). If two cases select one call, the tracker has a defect: it raises an exception. The
    exception passes through the code that calls the element, so it usually ends the rank as a crash (IA80).
 3. A path without call numbers selects all calls of its last element. Its case checks every call, and it fails if one
    call fails (CP50).
@@ -535,7 +535,7 @@ Counting is off during the replays, so the interceptions only call the original 
 ### 6.3 Call identifiers
 
 1. The call identifier of a selected call is the path of its case in which each tracked element carries the value of
-   its counter at the time of the call, after the update of section 6.1, item 2 (CP100). Elements that are not
+   its counter at the time of the call, after the update of section 6.1.2 (CP100). Elements that are not
    callable carry no number. The names and the indexes stay as the path writes them. Examples:
    1. `pipe:1.transformer:3.blocks[0]:1`: the first call of block 0 during the third call of the transformer during
       the first call of `pipe`;

@@ -1,4 +1,4 @@
-"""Attention2D with the K/V gather fused into the MHA v4 kernels (ROCm, gfx950, experimental).
+"""Attention2D with the K/V gather fused into the MHA v4 kernels (ROCm gfx942/gfx950, experimental).
 
 A transport for the Attention2D grid of ``--attn2d_row_degree R --attn2d_col_degree C`` (see
 ``attention2d.py``). After the Ulysses input exchange, `_attention2d_usp` hands a call that this
@@ -20,7 +20,8 @@ the ranks exchange Q chunks and send the partial outputs back, which are merged 
   per-tensor and per-channel scales agreed by an all-reduce over the grid); with MXFP6 or MXFP4 K
   or V the post-exchange local sequence must be a multiple of 128, which models that pad by
   `pad_multiple` (Wan, MiniMax-H3) make it. Other backends that do not quantize Q/K run it in
-  bf16; other quantizing backends have no recipe here.
+  bf16; other quantizing backends have no recipe here. The op offers only the recipes its GPU
+  has (RECIPES): on gfx942, none with an MX format.
 
 MORI_ENABLE_SDMA=1 and HSA_ENABLE_IPC_MODE_LEGACY=1 must be set; XDIT_ATTENTION2D_CHECK=1 raises
 when a peer's K/V misses the arrival timeout (at a host sync per call). Calls this path does not
@@ -189,9 +190,10 @@ def recipe_for(backend) -> Optional[str]:
 
 
 def serves(backend) -> bool:
-    """Whether the op has a quantized recipe for `backend`, so Attention2D can take a backend whose
-    output the generic path cannot merge (no LSE). A call the op leaves to that path still fails there."""
-    return _available() and _RECIPES.get(backend) in _recipes()
+    """Whether the op has a recipe for `backend`, so Attention2D can take a backend whose output the
+    generic path cannot merge (no LSE, as with MHA v4 on gfx942). A call the op leaves to that path
+    still fails there."""
+    return _available() and recipe_for(backend) in _recipes()
 
 
 def pad_multiple(sp_world_size: int) -> int:

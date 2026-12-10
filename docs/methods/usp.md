@@ -81,7 +81,7 @@ xdit --model Wan2.2-TI2V --task t2v --attention_backend CUDNN \
 
 ### Fused key/value gather on ROCm
 
-On gfx950 with an AITER build that provides `FusedGatherAttention`, Attention2D
+On gfx942 and gfx950 with an AITER build that provides `FusedGatherAttention`, Attention2D
 runs the grid inside the attention kernel instead of the generic gathers and
 merge. Each rank puts its key/value chunk to the peers of its key/value group
 on SDMA copy engines while MHA v4 attends the chunks that have already arrived.
@@ -93,10 +93,15 @@ must be on one host, and its query groups have `--attn2d_col_degree` ranks.
 The attention backend selects the precision. `AITER_BF16` runs BF16.
 `AITER_FP8`, `AITER_I8FP8`, the MX formats, and the mixed formats such as
 `AITER_F6F4` quantize Q, K, and V per call with scales agreed across the grid,
-and move them quantized. `AITER_FP8` returns no log-sum-exp, so it runs with
+and move them quantized. The MX and mixed formats need gfx950; on gfx942 the
+path runs `AITER_BF16`, `AITER_FP8`, `AITER_BF16FP8`, and `AITER_I8FP8`, with
+FP8 E4M3 FNUZ. `AITER_FP8` returns no log-sum-exp, so it runs with
 Attention2D only on this path. Calls with joint tensors, masks, packed keys, other
 head dimensions than 128, or grouped key/value heads take the generic path.
-Set `MORI_ENABLE_SDMA=1` and `HSA_ENABLE_IPC_MODE_LEGACY=1`. With
+Set `MORI_ENABLE_SDMA=1` and `HSA_ENABLE_IPC_MODE_LEGACY=1`. To enable expandable
+segments, set them in `PYTORCH_HIP_ALLOC_CONF`: AITER turns them off around the
+buffers it shares between ranks, and it reads that variable and
+`PYTORCH_CUDA_ALLOC_CONF` but not `PYTORCH_ALLOC_CONF`. With
 `XDIT_ATTENTION2D_CHECK=1`, a peer chunk that misses the arrival timeout raises
 an error, at the cost of a host synchronization per call. Besides Wan
 text-to-video, this path covers Wan image-to-video and MiniMax-H3.

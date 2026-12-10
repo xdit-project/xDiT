@@ -380,7 +380,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     ([parallel_state.py:278-283](../../../xDiT/xfuser/core/distributed/parallel_state.py#L278-L283)), so PyTorch's
     `default_pg_nccl_timeout` (10 minutes in torch 2.13) applies, and `ProcessGroupNCCL::barrier()` ignores
     `BarrierOptions.timeout`
-    ([torch-nccl-barrier-timeout.md](../../../xDiT/tests/component/_specification/_notes/torch-nccl-barrier-timeout.md)).
+    ([torch-nccl-barrier-timeout.md](../../../xDiT/tests/component/_specification/_facts/torch-nccl-barrier-timeout.md)).
     If a barrier or collective waits longer than 10 minutes (for example under B's 20-minute `run` deadline or A's
     `duration_excluded`), the NCCL watchdog aborts waiting ranks as CRASHED instead of HANGED. Document this as a
     version-1 limitation (instance_a.md section 6.5.3; User's decision).
@@ -966,7 +966,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
        `reason=` of the failure status names the variable and the error of `torch.load()` (section 7.4.4). The inputs
        file of the test must hold a type that the weights-only unpickler rejects, for example a `torch.Generator`: a
        file with only tensors and values of the built-in types loads also with `weights_only=True`
-       ([torch-weights-only-env-override.md](../../../xDiT/tests/component/_specification/_notes/torch-weights-only-env-override.md));
+       ([weights-only-env-override.md](../../../xDiT/tests/component/_specification/_facts/weights-only-env-override.md));
     8. an exception of the synchronization of step 3 and of step 5: the record `exception=` with the note of section
        7.3.4 in `traceback=`, and exit code 1. The tests replace the synchronization as item 22.6 says;
     9. A writes no PRE_REPLAY and no CALL_A_NOT_APPROPRIATE (section 7.1.4).

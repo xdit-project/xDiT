@@ -1,6 +1,6 @@
 # Byte-view comparison edge cases (`requires_grad`, `bool`, 0-D/0-element shapes, NaN `float` repr)
 
-## Fact
+## Facts
 
 For the byte view `bv(t) = t.resolve_conj().resolve_neg().contiguous().reshape(-1).view(torch.uint8)` on CPU
 (torch 2.13):
@@ -17,12 +17,8 @@ For the byte view `bv(t) = t.resolve_conj().resolve_neg().contiguous().reshape(-
    `[1]` vs `[2]`).
 4. For Python `float` values with distinct NaN payloads (e.g., `bytes.fromhex("010000000000f87f")` vs
    `bytes.fromhex("020000000000f87f")` unpacked with `"<d"`), `struct.pack("<d", nan1) != struct.pack("<d", nan2)`,
-   while `repr(nan1)` and `repr(nan2)` are both `"nan"`.
-
-## How it was established
-
-Probes on 2026-12-09, torch 2.13.0+git3369fa2 (the ROCm build in `/venv`), Python 3.12.3, CPU only, running `bv(t)`
-and `struct.pack("<d", ...)` directly on each case.
+   while `repr(nan1)` and `repr(nan2)` are both `"nan"`. See also fact 3 of
+   [torch-bitwise-equality.md](torch-bitwise-equality.md).
 
 ## Consequences
 
@@ -34,3 +30,8 @@ and `struct.pack("<d", ...)` directly on each case.
    bytes differ (or includes hex bytes).
 3. Raw non-canonical `bool` bytes (if produced via `view(torch.bool)`) are distinguished by the byte view, matching
    strict bitwise comparison.
+
+## How the facts were established
+
+Probes on 2026-12-09, torch 2.13.0+git3369fa2 (the ROCm build in `/venv`), Python 3.12.3, CPU only, running `bv(t)`
+and `struct.pack("<d", ...)` directly on each case.

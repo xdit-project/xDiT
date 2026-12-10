@@ -1,8 +1,9 @@
 # `torch.save()` and the byte view for every dtype of torch
 
-## Fact
+## Facts
 
-For all 49 dtypes of torch 2.13, on the CPU, for a contiguous 4x3 tensor and its transpose:
+For all 46 distinct dtypes of torch 2.13 (56 attributes of `torch` have the type `torch.dtype`, because some names,
+such as `torch.half`, are aliases), on the CPU, for a contiguous 4x3 tensor and its transpose:
 
 1. `torch.save()` works for every dtype except `torch.int1`-`torch.int7` and `torch.uint1`-`torch.uint7`. For these 14
    sub-byte dtypes it raises `KeyError`.
@@ -13,12 +14,19 @@ For all 49 dtypes of torch 2.13, on the CPU, for a contiguous 4x3 tensor and its
 3. So two dtypes pass `torch.save()` but fail the byte view: a non-contiguous `torch.quint4x2` or `torch.quint2x4`.
    For them, `clone()` and `torch.equal()` raise the same `NotImplementedError`, and `int_repr()` returns wrong sizes
    (a 4x4 `quint4x2` tensor gives 8 values, a 4x4 `quint2x4` tensor gives 4). `.view(torch.uint8)` works without a
-   copy, but see [torch-quantized-tensors-byte-view-crash.md](torch-quantized-tensors-byte-view-crash.md): its result is
-   not safe to use.
+   copy, but see [quantized-byte-view-crash.md](quantized-byte-view-crash.md): its result is not safe to use.
 4. Building the byte view of a quantized tensor is not the same as using it: comparing it crashes the process (same
    note).
 
-## How it was established
+## Consequences
+
+1. An output with a sub-byte integer dtype cannot be saved, so the call is UNSUPPORTED through the failed save
+   ([instance_a.md](../instance_a.md), section 5.4.3).
+2. An output with a quantized dtype must be rejected by the capture itself, because the save succeeds but the later
+   comparison fails or crashes (user decision 2026-12-09: a quantized output makes the call UNSUPPORTED).
+3. The other dtypes, including the `float8`, `float4` and `bits` dtypes, can be compared bitwise with the byte view.
+
+## How the facts were established
 
 Probe on 2026-12-09, torch 2.13.0+git3369fa2 (the ROCm build in `/venv`), Python 3.12.3, CPU only. The script took
 every `torch.dtype` attribute of `torch`, made a 4x3 tensor (`zeros(...).to(dt)` for floating and complex dtypes,
@@ -41,12 +49,3 @@ The dtypes with save ok and byte view ok in both cases: `bfloat16`, `bits16`, `b
 
 The follow-up for `quint4x2` and `quint2x4`: a transposed 4x4 tensor; `.view(torch.uint8)` ok, `int_repr()` ok but
 with sizes `[8]` and `[4]`, `clone()` and `torch.equal()` raise `NotImplementedError`, `.cpu()` ok.
-
-## Consequences
-
-1. An output with a sub-byte integer dtype cannot be saved, so the call is UNSUPPORTED through the failed save
-   ([instance_a.md](../instance_a.md), section 5.4.3).
-2. An output with a quantized dtype must be rejected by the capture itself, because the save succeeds but the later
-   comparison fails or crashes (user decision 2026-12-09: a quantized output makes the call UNSUPPORTED).
-3. The other dtypes, including the `float8`, `float4` and `bits` dtypes, can be compared bitwise with the byte view.
-4. This is version-specific: another torch version can add or remove copy kernels. A new dtype needs a new probe.

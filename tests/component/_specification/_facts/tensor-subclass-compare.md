@@ -1,6 +1,6 @@
 # `torch.Tensor` subclasses in outputs: save, load, and byte-view comparison
 
-## Fact
+## Facts
 
 1. `DTensor` (with `Replicate()` and `Shard(0)` placements), `FakeTensor`, a plain `torch.Tensor` subclass
    (`_make_subclass`), and a custom `__torch_dispatch__` wrapper subclass (`_make_wrapper_subclass`) all satisfy
@@ -24,18 +24,7 @@
    `ValueError: Default process group has not been initialized, please make sure to call init_process_group.`.
    (For a 1-rank mesh, `.to(torch.float64)`, subtraction, `.abs().max().item()`, `torch.linalg.vector_norm().item()`,
    and `torch.isnan().any().item()` did not require a collective; multi-rank `Shard` meshes were not probed.)
-
-## How it was established
-
-Probes on 2026-12-09, torch 2.13.0+git3369fa2 (the ROCm build in `/venv`), Python 3.12.3, CPU only:
-
-1. Tested `MySub` (`torch.Tensor._make_subclass`), `DispatchSub` (`torch.Tensor._make_wrapper_subclass` rejecting
-   `aten.view.dtype`), `torch.nn.Parameter`, and `FakeTensor` (inside `FakeTensorMode()`).
-2. Tested `DTensor` with a 1-rank `gloo` process group (`init_device_mesh("cpu", (1,))`, `Replicate()` and
-   `Shard(0)`): saved with `torch.save()`, ran `torch.equal(bv(dt_rep), bv(plain))` and `bv(dt_shd)` inside the
-   group, then destroyed the process group and loaded with `torch.load(buf, weights_only=False, map_location="cpu")`,
-   running `.to(torch.float64)`, `loaded - loaded`, `bv()`, `torch.equal()`, `.abs().max().item()`,
-   `torch.linalg.vector_norm().item()`, and `torch.isnan().any().item()`.
+4. Probed on the CPU only; `DTensor` only with a 1-rank `gloo` process group.
 
 ## Consequences
 
@@ -47,3 +36,15 @@ Probes on 2026-12-09, torch 2.13.0+git3369fa2 (the ROCm build in `/venv`), Pytho
    exceptions are treated as harness defects ([instance_a.md](../instance_a.md), section 7.3.5).
 3. Restricting output tensors to exact `torch.Tensor` or `torch.nn.Parameter` (as FD30.3 does for inputs), or
    explicitly handling non-base subclasses in `save_outputs()` and `compare_outputs()`, closes this failure mode.
+
+## How the facts were established
+
+Probes on 2026-12-09, torch 2.13.0+git3369fa2 (the ROCm build in `/venv`), Python 3.12.3, CPU only:
+
+1. Tested `MySub` (`torch.Tensor._make_subclass`), `DispatchSub` (`torch.Tensor._make_wrapper_subclass` rejecting
+   `aten.view.dtype`), `torch.nn.Parameter`, and `FakeTensor` (inside `FakeTensorMode()`).
+2. Tested `DTensor` with a 1-rank `gloo` process group (`init_device_mesh("cpu", (1,))`, `Replicate()` and
+   `Shard(0)`): saved with `torch.save()`, ran `torch.equal(bv(dt_rep), bv(plain))` and `bv(dt_shd)` inside the
+   group, then destroyed the process group and loaded with `torch.load(buf, weights_only=False, map_location="cpu")`,
+   running `.to(torch.float64)`, `loaded - loaded`, `bv()`, `torch.equal()`, `.abs().max().item()`,
+   `torch.linalg.vector_norm().item()`, and `torch.isnan().any().item()`.

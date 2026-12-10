@@ -1,6 +1,6 @@
 # `torch.save()` preserves `t.__dict__` and `requires_grad`; `float4`/`bits*` fail `.to(float64)`
 
-## Fact
+## Facts
 
 In torch `2.13.0+git3369fa2` (Python `3.12.3`, CPU):
 
@@ -14,13 +14,6 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`, CPU):
 4. `isinstance(numpy.float64("nan"), float)` is `True`, yet `numpy.float64("nan") == numpy.float64("nan")` is `False`
    and `numpy.float64(0.0) == numpy.float64(-0.0)` is `True`.
 
-## How it was established
-
-CPU probe on 2026-12-09 with `/venv/bin/python` (Python `3.12.3`, torch `2.13.0+git3369fa2`): saved a plain
-`torch.Tensor` with `requires_grad=True` and `t.custom_attr = torch.zeros(1)` and loaded it under
-`torch.inference_mode()` (`requires_grad == True`, `is_inference() == True`, `__dict__` keys `['custom_attr']`);
-called `.to(torch.float64)` on `float4_e2m1fn_x2`, `bits8`, `bits16`, and `int1`; tested `numpy.float64` equality.
-
 ## Consequences
 
 1. Walking only container elements in `save_inputs()` misses tensors or unsupported objects stored in `t.__dict__` of
@@ -30,3 +23,10 @@ called `.to(torch.float64)` on `float4_e2m1fn_x2`, `bits8`, `bits16`, and `int1`
    computation cannot convert.
 3. In `compare_outputs()`, using `type(a) is float` instead of `isinstance(a, float)` routes `numpy.float64` leaves to
    `a == b` instead of bitwise `struct.pack("<d", ...)`, breaking NaN and `-0.0` bitwise equality.
+
+## How the facts were established
+
+CPU probe on 2026-12-09 with `/venv/bin/python` (Python `3.12.3`, torch `2.13.0+git3369fa2`): saved a plain
+`torch.Tensor` with `requires_grad=True` and `t.custom_attr = torch.zeros(1)` and loaded it under
+`torch.inference_mode()` (`requires_grad == True`, `is_inference() == True`, `__dict__` keys `['custom_attr']`);
+called `.to(torch.float64)` on `float4_e2m1fn_x2`, `bits8`, `bits16`, and `int1`; tested `numpy.float64` equality.

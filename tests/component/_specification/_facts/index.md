@@ -1,8 +1,11 @@
 # Established facts
 
-Facts that a session established with an experiment or a search, for reuse by other sessions. Each line gives the
-fact, its main implication, and the file with the details, the method and the consequences. The environment of each
-fact is in its file (versions matter).
+Facts that sessions established with experiments or code searches, for reuse by other sessions. Each row gives a
+one-sentence summary of the facts, their numbered implications, and the name of the fact file. A fact file gives the
+full facts with their limits, the consequences, and how the facts were established; the experiment code, if long, is
+in its `_code.md` appendix. Open a fact file only when you need these details.
+
+To add facts, first read and follow `_rules.md`.
 
 | Important facts | Implications | File |
 |---|---|---|

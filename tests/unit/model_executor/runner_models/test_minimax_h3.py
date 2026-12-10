@@ -864,14 +864,18 @@ def test_minimax_h3_quantization_policy(runner, root):
     from xfuser.model_executor.quant.targets import resolve
 
     targets = getattr(minimax_h3, runner).settings.gemm_targets
-    pure = resolve(targets, GemmQuantizationSpec("fp8"))
     tiered = resolve(targets, GemmQuantizationSpec("fp4", "fp8"))
 
-    assert pure.format_for(f"{root}.10.attn.to_qkv") == "fp8"
-    assert pure.format_for(f"{root}.10.ff.net.0.proj") == "fp8"
-    assert pure.format_for(f"{root}.10.attn.to_out.0") is None
-    assert pure.format_for(f"{root}.0.attn.to_out.0") is None
-    assert pure.format_for(f"{root}.10.attn.to_gate_compress") is None
+    # Each single format quantizes the same two projections.
+    for single in ("fp8", "fp4"):
+        pure = resolve(targets, GemmQuantizationSpec(single))
+        assert pure.format_for(f"{root}.10.attn.to_qkv") == single
+        assert pure.format_for(f"{root}.10.ff.net.0.proj") == single
+        assert pure.format_for(f"{root}.10.attn.to_out.0") is None
+        assert pure.format_for(f"{root}.0.attn.to_out.0") is None
+        assert pure.format_for(f"{root}.10.ff.net.2") is None
+        assert pure.format_for(f"{root}.10.adaln_proj.linear") is None
+        assert pure.format_for(f"{root}.10.attn.to_gate_compress") is None
 
     assert tiered.format_for(f"{root}.10.attn.to_qkv") == "fp4"
     # A layer that the model does not name takes the low format, such as the FastH3 gate.

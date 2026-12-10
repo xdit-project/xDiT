@@ -38,11 +38,15 @@ blocks or layers that matter most for quality. The declaration names modules,
 not formats; the profile supplies the formats:
 
 - One format, such as `--gemm_quantization fp8`, quantizes every declared
-  target to that format.
-- Two formats, such as `--gemm_quantization low=fp4,high=fp8`, quantize the
-  declared targets to the low format and keep the quality-sensitive blocks or
-  layers at the high format. On dual-transformer Wan 2.2, the low format covers
-  the first transformer and the second stays at the high format.
+  target to that format. A model can limit a single-format run to the layers
+  that tolerate one format for the whole run: MiniMax-H3 then quantizes only
+  each block's fused QKV projection and feed-forward input projection, whatever
+  the format.
+- Two formats, such as `--gemm_quantization low=fp4,high=fp8`, quantize every
+  layer of the declared targets to the low format and keep the
+  quality-sensitive blocks or layers at the high format. On dual-transformer
+  Wan 2.2, the low format covers the first transformer and the second stays at
+  the high format.
 
 See `gemm_targets` in the selected model's `settings` for its exact targets.
 The run log lists the format that each target takes.

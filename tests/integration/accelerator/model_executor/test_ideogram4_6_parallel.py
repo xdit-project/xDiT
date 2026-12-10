@@ -11,8 +11,9 @@ pytestmark = pytest.mark.multi_gpu
 
 # SDPA refuses ring attention; the efficient kernel serves Ulysses and ring alike.
 BACKEND = "SDPA_EFFICIENT"
-# Divisible by every Ulysses degree tested.
+# Divisible by every Ulysses degree tested, and the model's 18, which the processor pads at 4 and 8.
 NUM_HEADS = 24
+MODEL_HEADS = 18
 # 7 text tokens and a 3x5 image (22 packed tokens), and with two references (2x3 and 1x7,
 # 13 tokens) 35: the sequence needs SP padding at every degree but 2 without references.
 TEXT_LEN = 7
@@ -20,7 +21,7 @@ IMAGE_GRID = (3, 5)
 REFERENCE_GRIDS = ((2, 3), (1, 7))
 
 
-def _tiny_model(device):
+def _tiny_model(device, num_heads=NUM_HEADS):
     import torch
     from diffusers import Ideogram46Transformer2DModel
 
@@ -30,7 +31,7 @@ def _tiny_model(device):
         ref_in_channels=16,
         num_layers=2,
         attention_head_dim=16,
-        num_attention_heads=NUM_HEADS,
+        num_attention_heads=num_heads,
         intermediate_size=64,
         adaln_dim=32,
         llm_features_dim=32,
@@ -97,7 +98,7 @@ def _setup(rank, world_size, init_method, ulysses_degree, ring_degree=1):
     return torch.device(f"cuda:{rank}")
 
 
-def _sp_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
+def _sp_worker(rank, world_size, init_method, ulysses_degree, ring_degree, num_heads):
     import torch
 
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
@@ -107,7 +108,7 @@ def _sp_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
 
     try:
         device = _setup(rank, world_size, init_method, ulysses_degree, ring_degree)
-        stock = _tiny_model(device)
+        stock = _tiny_model(device, num_heads)
         wrapper = get_ideogram46_transformer_wrapper_class().from_config(stock.config).to(device).eval()
         wrapper.load_state_dict(stock.state_dict())
 
@@ -125,7 +126,7 @@ def _sp_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
                 rtol=1e-4,
                 atol=1e-4,
                 msg=lambda m: (
-                    f"Ulysses {ulysses_degree} x ring {ring_degree}, references={with_references}, "
+                    f"Ulysses {ulysses_degree} x ring {ring_degree}, {num_heads} heads, references={with_references}, "
                     f"batch {batch_size}: {m}"
                 ),
             )
@@ -136,13 +137,26 @@ def _sp_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
 
 
 @pytest.mark.parametrize(
-    ("ulysses_degree", "ring_degree"),
-    [(2, 1), (3, 1), (4, 1), (8, 1), (1, 2), (2, 2), (2, 4), (4, 2)],
+    ("ulysses_degree", "ring_degree", "num_heads"),
+    [
+        (2, 1, NUM_HEADS),
+        (3, 1, NUM_HEADS),
+        (4, 1, NUM_HEADS),
+        (8, 1, NUM_HEADS),
+        (1, 2, NUM_HEADS),
+        (2, 2, NUM_HEADS),
+        (2, 4, NUM_HEADS),
+        (4, 2, NUM_HEADS),
+        # Head padding: 18 heads over 4 and 8 Ulysses ranks.
+        (4, 1, MODEL_HEADS),
+        (8, 1, MODEL_HEADS),
+        (4, 2, MODEL_HEADS),
+    ],
 )
-def test_sequence_parallel_matches_single_gpu_diffusers(accelerator_ranks, ulysses_degree, ring_degree):
+def test_sequence_parallel_matches_single_gpu_diffusers(accelerator_ranks, ulysses_degree, ring_degree, num_heads):
     accelerator_ranks(
         _sp_worker,
         world_size=ulysses_degree * ring_degree,
         timeout=300,
-        args=(ulysses_degree, ring_degree),
+        args=(ulysses_degree, ring_degree, num_heads),
     )

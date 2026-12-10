@@ -4,6 +4,7 @@ import torch.nn.functional as F
 from xfuser.core.distributed import (
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
+    get_ulysses_parallel_world_size,
 )
 from xfuser.model_executor.layers.usp import USP
 from xfuser.model_executor.layers.attention_processor import (
@@ -18,6 +19,13 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
 def _rotate_half(hidden_states: torch.Tensor) -> torch.Tensor:
     half = hidden_states.shape[-1] // 2
     return torch.cat((-hidden_states[..., half:], hidden_states[..., :half]), dim=-1)
+
+
+def _ulysses_degree() -> int:
+    try:
+        return get_ulysses_parallel_world_size()
+    except AssertionError:
+        return 1
 
 
 def make_xfuser_ideogram_attention_processor(base_processor_class):
@@ -65,13 +73,23 @@ def make_xfuser_ideogram_attention_processor(base_processor_class):
             query = (query * cos) + (_rotate_half(query) * sin)
             key = (key * cos) + (_rotate_half(key) * sin)
 
+            query, key, value = (x.transpose(1, 2) for x in (query, key, value))
+            # Ulysses hands each rank an equal share of heads. Zero heads, appended where the
+            # degree does not divide the head count, produce zero rows and are dropped after.
+            pad_heads = -attn.num_heads % _ulysses_degree()
+            if pad_heads:
+                query, key, value = (F.pad(x, (0, 0, 0, 0, 0, pad_heads)) for x in (query, key, value))
             attention_kwargs = None if self.valid_kv_len is None else {"valid_kv_len": self.valid_kv_len}
+            # One all-to-all carries Q, K and V; attn_layer finds the layer's FP8-comms state.
             hidden_states = self.attention_function(
-                query.transpose(1, 2),
-                key.transpose(1, 2),
-                value.transpose(1, 2),
+                query,
+                key,
+                value,
+                attn_layer=attn,
                 attention_kwargs=attention_kwargs,
-            ).transpose(1, 2)
+                combine_qkv_a2a=True,
+            )
+            hidden_states = hidden_states[:, : attn.num_heads].transpose(1, 2)
             hidden_states = hidden_states.flatten(2, 3).type_as(query)
             return attn.to_out[0](hidden_states)
 

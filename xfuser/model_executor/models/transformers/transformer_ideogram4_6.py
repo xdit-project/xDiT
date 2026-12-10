@@ -8,6 +8,7 @@ from xfuser.core.distributed import (
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
 )
+from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.model_executor.models.transformers.transformer_ideogram4 import (
     make_xfuser_ideogram_attention_processor,
 )
@@ -91,6 +92,7 @@ def _make_xfuser_ideogram46_transformer_wrapper():
             self._processor = processor_class()
             for layer in self.layers:
                 layer.attention.set_processor(self._processor)
+            register_fp8_comms_eligible_modules(self, [layer.attention for layer in self.layers])
             # The layout, text projection and RoPE tables of a call's conditioning, which
             # its steps share.
             self._step_constants = PerCallCache()

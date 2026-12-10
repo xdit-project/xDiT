@@ -60,14 +60,8 @@ def test_cfg_parallel_is_refused(build_ideogram46):
         build_ideogram46(use_cfg_parallel=True)
 
 
-@pytest.mark.parametrize("ulysses_degree", [4, 8])
-def test_a_ulysses_degree_that_does_not_divide_18_heads_is_refused(build_ideogram46, ulysses_degree):
-    with pytest.raises(ValueError, match="must divide 18"):
-        build_ideogram46(ulysses_degree=ulysses_degree)
-
-
-@pytest.mark.parametrize(("ulysses_degree", "ring_degree"), [(2, 1), (3, 1), (6, 1), (2, 4), (1, 8)])
-def test_layouts_whose_ulysses_degree_divides_the_heads_validate(build_ideogram46, ulysses_degree, ring_degree):
+@pytest.mark.parametrize(("ulysses_degree", "ring_degree"), [(2, 1), (3, 1), (4, 1), (6, 1), (8, 1), (2, 4), (1, 8)])
+def test_ulysses_degrees_validate_whether_or_not_they_divide_the_heads(build_ideogram46, ulysses_degree, ring_degree):
     build_ideogram46(ulysses_degree=ulysses_degree, ring_degree=ring_degree)
 
 
@@ -367,3 +361,43 @@ def test_reference_rows_without_reference_latents_are_refused():
 
     with pytest.raises(ValueError, match="no `reference_hidden_states`"), torch.no_grad():
         _tiny_wrapper()(**inputs)
+
+
+@pytest.mark.parametrize(
+    ("layout", "backend"),
+    [({}, "SDPA"), ({"ulysses_degree": 2}, "SDPA"), ({"ring_degree": 2}, "SDPA_EFFICIENT")],
+)
+def test_gfx950_defaults_to_the_sdpa_kernels(build_ideogram46, monkeypatch, layout, backend):
+    from xfuser.model_executor.models.runner_models import ideogram4_6
+
+    monkeypatch.setattr(ideogram4_6, "GFX950", SimpleNamespace(satisfied=lambda: True))
+
+    assert build_ideogram46(**layout).config.attention_backend == backend
+
+
+def test_a_named_attention_backend_is_kept_on_gfx950(build_ideogram46, monkeypatch):
+    from xfuser.model_executor.models.runner_models import ideogram4_6
+
+    monkeypatch.setattr(ideogram4_6, "GFX950", SimpleNamespace(satisfied=lambda: True))
+
+    assert build_ideogram46(attention_backend="AITER").config.attention_backend == "AITER"
+
+
+def test_other_platforms_keep_the_global_default(build_ideogram46, monkeypatch):
+    from xfuser.model_executor.models.runner_models import ideogram4_6
+
+    monkeypatch.setattr(ideogram4_6, "GFX950", SimpleNamespace(satisfied=lambda: False))
+
+    assert build_ideogram46().config.attention_backend is None
+
+
+@pytest.mark.parametrize(("ulysses_degree", "heads"), [(1, 18), (6, 18), (4, 20), (8, 24)])
+def test_runtime_state_sees_the_heads_the_processor_pads_to(build_ideogram46, ulysses_degree, heads):
+    model = build_ideogram46(ulysses_degree=ulysses_degree)
+    config = SimpleNamespace(in_channels=128, num_attention_heads=18, attention_head_dim=256)
+    model.pipe = SimpleNamespace(transformer=SimpleNamespace(config=config), vae_scale_factor=8, patch_size=2)
+
+    view = model._get_runtime_state_pipeline()
+
+    assert view.transformer.config.num_attention_heads == heads
+    assert view.vae_scale_factor == 16

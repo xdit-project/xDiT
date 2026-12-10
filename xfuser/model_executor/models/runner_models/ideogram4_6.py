@@ -7,6 +7,8 @@ import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 
 from xfuser.config.args import xFuserArgs
+from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950
+from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_model_replica_group
 from xfuser.core.utils.runner_utils import log, resize_and_crop_image
 from xfuser.model_executor.models.runner_models.base_model import (
@@ -66,6 +68,8 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
     # refused before the download.
     attention_heads = 18
     attention_head_dims = frozenset({256})
+    # The processor pads the heads to a multiple of the Ulysses degree, so 4 and 8 run too.
+    supports_ulysses_head_padding = True
 
     load_support = LoadSupport(
         meta_transformers=("transformer",),
@@ -83,6 +87,7 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         use_cfg_parallel=False,
         use_fp8_gemms=True,
         use_fp4_gemms=True,
+        use_fp8_comms=True,
         use_hybrid_attn_schedule=True,
         use_hybrid_gemm_schedule=True,
         fully_shard_degree=True,
@@ -112,6 +117,14 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         # Ideogram-4.6 is an alias of the bf16 checkpoint.
         if config.model != "Ideogram-4.6":
             self.settings.model_name = config.model
+        # Head dim 256 on gfx950: torch's SDPA kernel runs this model's attention much faster
+        # than AITER's, the platform default. SDPA has no ring path; the memory-efficient
+        # kernel, which does, is the faster ring choice too.
+        if GFX950.satisfied():
+            backend = (
+                AttentionBackendType.SDPA_EFFICIENT if (config.ring_degree or 1) > 1 else AttentionBackendType.SDPA
+            )
+            self.settings.default_attention_backend = backend.name
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
@@ -238,14 +251,16 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
 
     def _get_runtime_state_pipeline(self):
         # The transformer takes tokens the pipeline already packed 2x2, so it has no
-        # patch_size; runtime state reads one, and the 16-pixel token grid.
+        # patch_size; runtime state reads one, and the 16-pixel token grid. It also checks the
+        # heads against the Ulysses degree: report the count the processor pads them to.
         config = self.pipe.transformer.config
+        ulysses_degree = self.config.ulysses_degree or 1
         return SimpleNamespace(
             transformer=SimpleNamespace(
                 config=SimpleNamespace(
                     patch_size=1,
                     in_channels=config.in_channels,
-                    num_attention_heads=config.num_attention_heads,
+                    num_attention_heads=-(-config.num_attention_heads // ulysses_degree) * ulysses_degree,
                     attention_head_dim=config.attention_head_dim,
                 )
             ),

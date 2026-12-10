@@ -189,21 +189,33 @@ Ideogram 4.6 dev samples 12 steps without classifier-free guidance. It needs
 Diffusers installed from source and Transformers 5.18 or later.
 
 ```bash
-torchrun --nproc_per_node=6 -m xfuser.runner \
+torchrun --nproc_per_node=8 -m xfuser.runner \
     --model Ideogram-4.6 \
     --prompt "A vintage travel poster for the coastal town of Saltwick that reads 'VISIT SALTWICK'." \
     --height 2048 \
     --width 2048 \
-    --ulysses_degree 6
+    --ulysses_degree 8 \
+    --use_torch_compile
 ```
 
 - The model is trained on Ideogram's JSON caption. A prompt that is not JSON is
   rewritten into one by Ideogram's magic-prompt LoRA before generation, on the
   first rank of each model replica. This needs `peft` and runs remote code from
   `ideogram-ai/Ideogram-4.6-dev-prompt-enhancer`. If the upsampler cannot load,
-  prompts are used as given. A JSON prompt is never rewritten.
-- The transformer has 18 heads, so `--ulysses_degree` must be 1, 2, 3, 6, 9 or 18.
-  Use `--ring_degree` to add ranks.
+  prompts are used as given. A JSON prompt is never rewritten. Upsampling a
+  prompt takes longer than generating the image.
+- The transformer has 18 heads. Any `--ulysses_degree` works: where it does not
+  divide 18, the attention pads the heads with zero heads, so Ulysses 4 and 8
+  compute 20 and 24 heads. Ring attention also works.
+- On six GPUs, `--ulysses_degree 6 --ulysses_a2a sdma` is the faster layout.
+  The default all-to-all is slow among six ranks of an eight-GPU node.
+- On `gfx950`, the runner selects `SDPA` attention (`SDPA_EFFICIENT` with ring
+  attention) when `--attention_backend` is not set. At head dimension 256 they run
+  faster than the platform default. `--attention_backend AITER_FP8`, or a hybrid
+  attention schedule with it, trades accuracy for speed; so do `--use_fp8_gemms`
+  and the FP8 checkpoint. The FP8 options can change the image's style, not only
+  its detail.
+- At 4096x4096, add `--use_parallel_vae`.
 - `ideogram-ai/Ideogram-4.6-dev-fp8` loads Ideogram's FP8 checkpoint as bf16 weights.
 - `--guidance_scale` defaults to 1 (no guidance). A larger value adds a second
   forward pass with `--negative_prompt` at every step, for LoRAs trained with

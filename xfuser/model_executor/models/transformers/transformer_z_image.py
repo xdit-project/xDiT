@@ -3,6 +3,7 @@ from torch.nn.utils.rnn import pad_sequence
 from typing import List, Optional
 
 from diffusers.models.transformers.transformer_z_image import (
+    RopeEmbedder,
     ZImageTransformer2DModel,
     ZImageTransformerBlock,
 )
@@ -77,6 +78,46 @@ def _scatter_pad_token(x: torch.Tensor, mask: torch.Tensor, pad_token: torch.Ten
     # _reference fallback: unchanged upstream behaviour.
     x[mask] = pad_token
     return x
+
+
+class _RealRopeEmbedder:
+    """Upstream's ``RopeEmbedder`` lookup, giving each rotation as an interleaved (cos, sin) pair.
+
+    Upstream returns ``[N, D/2]`` complex64 rotations. This returns the same values as the
+    ``[N, D]`` fp32 table that ``torch.view_as_real`` gives for them, which is the layout that the
+    fused Q/K norm and RoPE kernel reads. Inductor generates no code for complex operators: with a
+    complex table, each lookup, padding, and concatenation of the table in the compiled transformer,
+    and the kernel's ``view_as_real`` in each attention call, is a fallback call to eager ATen.
+
+    The tables are built on the CPU when the model is built, outside every compiled graph, from
+    upstream's own complex tables, so the values are bit-identical. Upstream builds them in the
+    first call, under a ``torch.device`` context that Dynamo cannot trace: this breaks the compiled
+    transformer into several graphs. The transformer moves the tables with its parameters (see
+    ``xFuserZImageTransformer2DWrapper._apply``).
+    """
+
+    def __init__(self, upstream: RopeEmbedder):
+        self.axes_dims = upstream.axes_dims
+        complex_tables = upstream.precompute_freqs_cis(upstream.axes_dims, upstream.axes_lens, theta=upstream.theta)
+        # [axis_len, axis_dim / 2] complex64 -> [axis_len, axis_dim] fp32 (cos, sin) pairs.
+        self.tables = [torch.view_as_real(table).flatten(-2) for table in complex_tables]
+
+    def move_to(self, device: torch.device) -> None:
+        """Put the tables on ``device``, without a change of dtype."""
+        if device.type != "meta" and self.tables[0].device != device:
+            self.tables = [table.to(device) for table in self.tables]
+
+    def __call__(self, ids: torch.Tensor) -> torch.Tensor:
+        """Rotations for ``ids`` (``[N, axes]`` positions) as an ``[N, D]`` fp32 table."""
+        assert ids.ndim == 2
+        assert ids.shape[-1] == len(self.axes_dims)
+        # Usually a no-op: the transformer moves the tables with its parameters. If not (for example,
+        # offloaded weights), a compiled caller compiles again after the first call.
+        if self.tables[0].device != ids.device:
+            self.tables = [table.to(ids.device) for table in self.tables]
+        # Each axis's (cos, sin) pairs are contiguous, so concatenating the per-axis rows gives the
+        # same interleaved layout as concatenating the complex rows and then applying view_as_real.
+        return torch.cat([table[ids[:, axis]] for axis, table in enumerate(self.tables)], dim=-1)
 
 
 class xFuserZSingleStreamAttnProcessor:
@@ -383,6 +424,9 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         super().__init__(**kwargs)
         self._self_attn_kwargs = {"valid_kv_len": None}
         self._sp_pad = {"local_rows": 0}
+        # The ``*_freqs_cis`` tables of ``forward`` are thus real [B, S, D] (cos, sin) tables, which the
+        # attention processor gives to the fused Q/K norm and RoPE.
+        self.rope_embedder = _RealRopeEmbedder(self.rope_embedder)
         for layer in self.layers + self.context_refiner + self.noise_refiner:
             layer.attention.processor = xFuserZSingleStreamAttnProcessor(attention_kwargs=self._self_attn_kwargs)
             layer.register_forward_hook(zero_sp_pad_rows_hook(self._sp_pad))
@@ -391,6 +435,21 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
             # resolves ``self.forward`` per call, so the hook above still runs.
             layer.forward = _fused_block_forward.__get__(layer, type(layer))
         register_fp8_comms_eligible_modules(self, z_image_attn_modules(self))
+
+    def _apply(self, fn, recurse=True):
+        """Also move the RoPE tables when ``to``, ``cuda`` or ``to_empty`` moves the parameters.
+
+        The tables are not buffers, so a cast of the model does not cast them: they stay fp32.
+        When the tables are already on the parameters' device, the first compiled call reads
+        them in place. If the call had to move them, the guard on their device would fail on
+        the next call, and the whole transformer would compile again.
+        """
+        super()._apply(fn, recurse)
+        rope_embedder = getattr(self, "rope_embedder", None)
+        parameter = next(self.parameters(), None)
+        if isinstance(rope_embedder, _RealRopeEmbedder) and parameter is not None:
+            rope_embedder.move_to(parameter.device)
+        return self
 
     @torch.no_grad()
     def fuse_projections_for_inference(self) -> dict[str, int]:

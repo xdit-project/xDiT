@@ -391,6 +391,21 @@ def test_other_platforms_keep_the_global_default(build_ideogram46, monkeypatch):
     assert build_ideogram46().config.attention_backend is None
 
 
+def test_a_hybrid_attention_schedule_is_not_given_a_default_backend(build_ideogram46, monkeypatch):
+    from xfuser.model_executor.models.runner_models import ideogram4_6
+
+    monkeypatch.setattr(ideogram4_6, "GFX950", SimpleNamespace(satisfied=lambda: True))
+
+    model = build_ideogram46(
+        use_hybrid_attn_schedule=True,
+        hybrid_attn_high_precision_backend="SDPA",
+        hybrid_attn_low_precision_backend="AITER_FP8",
+    )
+
+    # create_config() refuses --attention_backend beside a hybrid schedule, and runs again at load.
+    assert model.config.attention_backend is None
+
+
 @pytest.mark.parametrize(("ulysses_degree", "heads"), [(1, 18), (6, 18), (4, 20), (8, 24)])
 def test_runtime_state_sees_the_heads_the_processor_pads_to(build_ideogram46, ulysses_degree, heads):
     model = build_ideogram46(ulysses_degree=ulysses_degree)

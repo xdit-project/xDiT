@@ -842,7 +842,8 @@ class xFuserModel(abc.ABC):
     def _apply_default_attention_backend(self, config: xFuserArgs) -> None:
         """Fill in the model's preferred attention backend when the CLI left it unset."""
         default = self.settings.default_attention_backend
-        if default is None or config.attention_backend is not None:
+        # A hybrid schedule names its backends, and requires --attention_backend to stay unset.
+        if default is None or config.attention_backend is not None or config.use_hybrid_attn_schedule:
             return
         backend = _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
         if (config.ring_degree or 1) > 1:

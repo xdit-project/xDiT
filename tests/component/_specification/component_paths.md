@@ -422,8 +422,7 @@ Each reason starts with the requirement ID and names the element as the path wri
    configurations of [index.md](index.md), section 2.2.3, this is the xDiT function `decode_guard`.
 2. The wrapper is a function made with `functools.wraps(<original value>)`, so that `inspect.signature` gives the
    signature of the original value (CP85.3). The tracker sets it with `setattr(owner, name, wrapper)`.
-3. If counting is off, the wrapper only calls the original value. Otherwise, it works as the override of section 5.3,
-   item 4.
+3. If counting is off, the wrapper only calls the original value. Otherwise, it works as the override of section 5.3.4.
 4. A call through a reference that code saved before the installation does not count (CP15). Example: the
    initialization of xDiT saves `original_decode = vae.decode`
    ([vae_manager.py:171](../../../xfuser/model_executor/models/runner_models/vae_manager.py#L171-L171)) and calls it

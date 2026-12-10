@@ -66,7 +66,8 @@ def test_a_compiled_caller_reads_the_stored_value_without_computing_it_again(mon
         (True, ("bf16", "fp8"), B.AITER_FP8, True),
         (True, ("bf16",), B.AITER_FP8, False),
         (True, ("bf16", "fp8"), B.SAGE, False),
-        (True, ("bf16", "fp8"), B.SDPA, False),
+        (True, ("bf16", "fp8"), B.SDPA, True),
+        (True, ("bf16",), B.AITER_BF16, True),
         (False, ("bf16", "fp8"), B.AITER_FP8, False),
     ],
 )

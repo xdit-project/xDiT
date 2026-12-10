@@ -39,6 +39,7 @@ from xfuser.core.vsa_attention import jenga_scheduled_drop_rate
 from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
     fused_qk_norm_rope,
     fused_qk_norm_rope_packed,
+    fused_qk_norm_rope_quant_packed,
     wan_flydsl_hadamard,
     has_flydsl,
 )
@@ -475,15 +476,19 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
         group = get_ulysses_parallel_group()
         world = torch.distributed.get_world_size(group)
 
-        def project_qk():
+        def project_qk(scales, dtype):
             query, key = attn.to_q(hidden_states), attn.to_k(hidden_states)
-            return fused_qk_norm_rope_packed(query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
+            args = (query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
+            if scales is None:
+                return fused_qk_norm_rope_packed(*args)
+            return fused_qk_norm_rope_quant_packed(*args, scales, dtype)
 
         def project_v(token):
             value = usp_sdma.after(token, attn.to_v, hidden_states)
             return value.unflatten(2, (attn.heads, -1)).transpose(1, 2)
 
         return usp_sdma.qk_first_attention(
+            attn,
             hidden_states,
             project_qk,
             project_v,

@@ -487,6 +487,7 @@ def test_qk_first_attention_declines_attention2d(monkeypatch):
     monkeypatch.setattr(usp_sdma.dist, "get_world_size", unexpected)
     assert (
         usp_sdma.qk_first_attention(
+            torch.nn.Module(),
             torch.zeros(1, 4, 16, dtype=torch.bfloat16),
             unexpected,
             unexpected,

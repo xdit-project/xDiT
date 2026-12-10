@@ -522,15 +522,36 @@ def quantize_output(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
     return _per_tensor_quant(out, o_scale)[0]
 
 
+try:
+    import triton
+    import triton.language as tl
+
+    @triton.jit
+    def _quantize_kernel(src, dst, scale, n, FP8_MAX: tl.constexpr, BLOCK: tl.constexpr):
+        offs = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
+        mask = offs < n
+        x = tl.load(src + offs, mask=mask).to(tl.float32) / tl.load(scale).to(tl.float32)
+        x = tl.minimum(tl.maximum(x, -FP8_MAX), FP8_MAX)
+        tl.store(dst + offs, x.to(dst.dtype.element_ty), mask=mask)
+
+except ImportError:  # pragma: no cover - only where Triton is absent
+    _quantize_kernel = None
+
+_QUANTIZE_BLOCK = 4096
+
+
 def quantize_output_eager(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
-    """`quantize_output` for code that runs eagerly (inside an op), where each torch op is a pass
-    over the output: without the clamp where the cast itself saturates (float8_e4m3fn, gfx950).
-    The cast to float8_e4m3fnuz (gfx942) turns a value beyond the range into NaN: there the
-    clamp stays."""
-    fp8_dtype = _fp8_dtype()
-    if fp8_dtype != torch.float8_e4m3fn:
+    """`quantize_output` in one pass, for code that runs eagerly (inside an op), where the torch
+    ops take four over the output (convert, divide, clamp, cast). The result has `out`'s strides."""
+    quantized = torch.empty_like(out, dtype=_fp8_dtype())
+    # empty_like keeps the strides only of a dense tensor, which the kernel walks as flat storage.
+    if _quantize_kernel is None or not out.is_cuda or quantized.stride() != out.stride():
         return quantize_output(out, o_scale)
-    return (out.float() / o_scale).to(fp8_dtype)
+    n = out.numel()
+    _quantize_kernel[(triton.cdiv(n, _QUANTIZE_BLOCK),)](
+        out, quantized, o_scale, n, FP8_MAX=torch.finfo(quantized.dtype).max, BLOCK=_QUANTIZE_BLOCK
+    )
+    return quantized
 
 
 def dequantize_output(out_fp8: torch.Tensor, o_scale: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:

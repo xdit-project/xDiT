@@ -1,26 +1,110 @@
 # Established facts
 
-Facts that sessions established with experiments or code searches, for reuse by other sessions. Each row gives a
-one-sentence summary of the facts, their numbered implications, and the name of the fact file. A fact file gives the
-full facts with their limits, the consequences, and how the facts were established; the experiment code, if long, is
-in its `_code.md` appendix. Open a fact file only when you need these details.
+Facts that sessions established with experiments or code searches, for reuse by other sessions. Each section has the
+name of the fact file as its heading, a one-sentence summary of the facts, and their numbered implications. A fact
+file gives the full facts with their limits, the consequences, and how the facts were established; the experiment
+code, if long, is in its `_code.md` appendix. Open a fact file only when you need these details.
 
 To add facts, first read and follow `_rules.md`.
 
-| Important facts | Implications | File |
-|---|---|---|
-| `torch.equal()` and `==` are not bitwise for NaN and signed zero; comparing the raw bytes of the values is. | 1. A bitwise tensor comparison compares dtypes, sizes and byte views, not `torch.equal()` results.<br>2. Float comparisons where NaN or the zero sign matters avoid `torch.equal()` and `==`. | torch-bitwise-equality.md |
-| Sparse, nested and `meta` tensors save and load, but their byte view or `torch.equal()` raises. | 1. A save for later bitwise comparison rejects such tensors itself.<br>2. A layout check alone misses nested tensors; `is_nested` must also be checked.<br>3. A comparison counts such a tensor as a difference instead of raising. | non-strided-tensors-compare.md |
-| All torch dtypes save and have a byte view, except sub-byte integers, which fail to save, and non-contiguous `quint4x2`/`quint2x4`, which fail comparison. | 1. A save of outputs checks the dtype first, so sub-byte integers get a clear reason.<br>2. `float8`, `float4` and `bits` tensors can be compared bitwise through byte views. | dtypes-save-and-byte-view.md |
-| Comparing or cloning the `uint8` view of a quantized tensor kills the process with an uncatchable segmentation fault. | 1. A bitwise comparison rejects quantized tensors (`t.is_quantized`) before it saves or compares them.<br>2. Value comparisons of quantized tensors use `dequantize()`, never `.view()`. | quantized-byte-view-crash.md |
-| A true `TORCH_FORCE_WEIGHTS_ONLY_LOAD` makes `torch.load(weights_only=False)` fail for files with types unknown to the weights-only unpickler, without naming the variable. | 1. Code reading its own pickled files checks the variable early or names it on failure.<br>2. A test of this behavior needs a file with a rejected type. | weights-only-env-override.md |
-| Keeping a caught exception after its `except` clause keeps the locals of the function and its callees alive until cyclic garbage collection. | 1. Code that must free device tensors at once keeps exception texts, not exception objects. | stored-exception-keeps-locals.md |
-| `xfuser/` at commit `cfaab4d` makes no tensors with the quantized dtypes of torch. | 1. Rejecting the quantized dtypes of torch costs no coverage of current xDiT components.<br>2. Quantized data packed into plain dtypes passes dtype checks undetected. | xfuser-no-quantized-dtypes.md |
-| `DTensor`, `FakeTensor` and wrapper subclasses pass layout, device and quantization checks, but their byte view or `torch.equal()` raises. | 1. A bitwise comparison permits only exact `torch.Tensor`/`torch.nn.Parameter` or handles subclasses explicitly. | tensor-subclass-compare.md |
-| The byte view works for autograd, view, empty-shape and new-dtype edge cases; different NaN payloads of Python floats all print as `nan`. | 1. A byte-view comparison needs no `inference_mode()` or `.detach()` for `requires_grad=True` tensors.<br>2. Difference messages show that NaN bytes differ, not only `nan`. | torch-byte-view-edge-cases.md |
-| Restoring a CUDA RNG state touches only host-side state: it neither runs device work nor synchronizes the device. | 1. After a device failure, only an explicit synchronization shows the device health. | cuda-rng-set-state-host-only.md |
-| `torchrun` silently rewrites `$$` and `$local_rank` in every worker CLI argument. | 1. A launcher escapes `$` as `$$` or encodes worker arguments, for example as base64. | torchrun-macros-substitute.md |
-| For legacy-storage dtypes, a tensor whose storage size is not a multiple of its element size saves, but its file fails to load. | 1. A save of such tensors needs its own storage-size check, limited to legacy dtypes.<br>2. Outputs that need only values get a storage of exact size before the save. | save-nondivisible-storage.md |
-| An active `TorchDispatchMode` also sees the operations of `torch.load()` and of `torch.distributed` collectives, including non-`aten` ones. | 1. A dtype audit wraps only the code under test or pauses around harness work. | dispatch-mode-harness-ops.md |
-| The NCCL process group of xDiT times out after 10 minutes, and `barrier(timeout=...)` cannot extend that. | 1. Waits over 10 minutes need a longer process-group timeout, not `barrier(timeout=...)`.<br>2. Otherwise the NCCL watchdog crashes the ranks before the deadline of the caller. | torch-nccl-barrier-timeout.md |
-| `torch.save()` keeps the Python attributes and `requires_grad` of a tensor, `float4` and `bits*` tensors cannot be cast to `float64`, and `numpy.float64` is a `float`. | 1. A type check of saved data misses objects in tensor attributes.<br>2. `float64` metrics reject or separately handle `float4_e2m1fn_x2` and `bits*` tensors.<br>3. A bitwise float comparison tests `isinstance(a, float)`, so `numpy.float64` compares bitwise. | save-compare-type-pitfalls.md |
+## torch-bitwise-equality.md
+
+`torch.equal()` and `==` are not bitwise for NaN and signed zero; comparing the raw bytes of the values is.
+
+1. A bitwise tensor comparison compares dtypes, sizes and byte views, not `torch.equal()` results.
+2. Float comparisons where NaN or the zero sign matters avoid `torch.equal()` and `==`.
+
+## non-strided-tensors-compare.md
+
+Sparse, nested and `meta` tensors save and load, but their byte view or `torch.equal()` raises.
+
+1. A save for later bitwise comparison rejects such tensors itself.
+2. A layout check alone misses nested tensors; `is_nested` must also be checked.
+3. A comparison counts such a tensor as a difference instead of raising.
+
+## dtypes-save-and-byte-view.md
+
+All torch dtypes save and have a byte view, except sub-byte integers, which fail to save, and non-contiguous `quint4x2`/`quint2x4`, which fail comparison.
+
+1. A save of outputs checks the dtype first, so sub-byte integers get a clear reason.
+2. `float8`, `float4` and `bits` tensors can be compared bitwise through byte views.
+
+## quantized-byte-view-crash.md
+
+Comparing or cloning the `uint8` view of a quantized tensor kills the process with an uncatchable segmentation fault.
+
+1. A bitwise comparison rejects quantized tensors (`t.is_quantized`) before it saves or compares them.
+2. Value comparisons of quantized tensors use `dequantize()`, never `.view()`.
+
+## weights-only-env-override.md
+
+A true `TORCH_FORCE_WEIGHTS_ONLY_LOAD` makes `torch.load(weights_only=False)` fail for files with types unknown to the weights-only unpickler, without naming the variable.
+
+1. Code reading its own pickled files checks the variable early or names it on failure.
+2. A test of this behavior needs a file with a rejected type.
+
+## stored-exception-keeps-locals.md
+
+Keeping a caught exception after its `except` clause keeps the locals of the function and its callees alive until cyclic garbage collection.
+
+1. Code that must free device tensors at once keeps exception texts, not exception objects.
+
+## xfuser-no-quantized-dtypes.md
+
+`xfuser/` at commit `cfaab4d` makes no tensors with the quantized dtypes of torch.
+
+1. Rejecting the quantized dtypes of torch costs no coverage of current xDiT components.
+2. Quantized data packed into plain dtypes passes dtype checks undetected.
+
+## tensor-subclass-compare.md
+
+`DTensor`, `FakeTensor` and wrapper subclasses pass layout, device and quantization checks, but their byte view or `torch.equal()` raises.
+
+1. A bitwise comparison permits only exact `torch.Tensor`/`torch.nn.Parameter` or handles subclasses explicitly.
+
+## torch-byte-view-edge-cases.md
+
+The byte view works for autograd, view, empty-shape and new-dtype edge cases; different NaN payloads of Python floats all print as `nan`.
+
+1. A byte-view comparison needs no `inference_mode()` or `.detach()` for `requires_grad=True` tensors.
+2. Difference messages show that NaN bytes differ, not only `nan`.
+
+## cuda-rng-set-state-host-only.md
+
+Restoring a CUDA RNG state touches only host-side state: it neither runs device work nor synchronizes the device.
+
+1. After a device failure, only an explicit synchronization shows the device health.
+
+## torchrun-macros-substitute.md
+
+`torchrun` silently rewrites `$$` and `$local_rank` in every worker CLI argument.
+
+1. A launcher escapes `$` as `$$` or encodes worker arguments, for example as base64.
+
+## save-nondivisible-storage.md
+
+For legacy-storage dtypes, a tensor whose storage size is not a multiple of its element size saves, but its file fails to load.
+
+1. A save of such tensors needs its own storage-size check, limited to legacy dtypes.
+2. Outputs that need only values get a storage of exact size before the save.
+
+## dispatch-mode-harness-ops.md
+
+An active `TorchDispatchMode` also sees the operations of `torch.load()` and of `torch.distributed` collectives, including non-`aten` ones.
+
+1. A dtype audit wraps only the code under test or pauses around harness work.
+
+## torch-nccl-barrier-timeout.md
+
+The NCCL process group of xDiT times out after 10 minutes, and `barrier(timeout=...)` cannot extend that.
+
+1. Waits over 10 minutes need a longer process-group timeout, not `barrier(timeout=...)`.
+2. Otherwise the NCCL watchdog crashes the ranks before the deadline of the caller.
+
+## save-compare-type-pitfalls.md
+
+`torch.save()` keeps the Python attributes and `requires_grad` of a tensor, `float4` and `bits*` tensors cannot be cast to `float64`, and `numpy.float64` is a `float`.
+
+1. A type check of saved data misses objects in tensor attributes.
+2. `float64` metrics reject or separately handle `float4_e2m1fn_x2` and `bits*` tensors.
+3. A bitwise float comparison tests `isinstance(a, float)`, so `numpy.float64` compares bitwise.

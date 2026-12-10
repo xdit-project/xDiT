@@ -183,6 +183,46 @@ torchrun --nproc_per_node=8 -m xfuser.runner \
     --use_parallel_vae
 ```
 
+## Text-to-image and editing (Ideogram 4.6)
+
+Ideogram 4.6 dev samples 12 steps without classifier-free guidance. It needs
+Diffusers installed from source and Transformers 5.18 or later.
+
+```bash
+torchrun --nproc_per_node=6 -m xfuser.runner \
+    --model Ideogram-4.6 \
+    --prompt "A vintage travel poster for the coastal town of Saltwick that reads 'VISIT SALTWICK'." \
+    --height 2048 \
+    --width 2048 \
+    --ulysses_degree 6
+```
+
+- The model is trained on Ideogram's JSON caption. A prompt that is not JSON is
+  rewritten into one by Ideogram's magic-prompt LoRA before generation, on the
+  first rank of each model replica. This needs `peft` and runs remote code from
+  `ideogram-ai/Ideogram-4.6-dev-prompt-enhancer`. If the upsampler cannot load,
+  prompts are used as given. A JSON prompt is never rewritten.
+- The transformer has 18 heads, so `--ulysses_degree` must be 1, 2, 3, 6, 9 or 18.
+  Use `--ring_degree` to add ranks.
+- `ideogram-ai/Ideogram-4.6-dev-fp8` loads Ideogram's FP8 checkpoint as bf16 weights.
+- `--guidance_scale` defaults to 1 (no guidance). A larger value adds a second
+  forward pass with `--negative_prompt` at every step, for LoRAs trained with
+  caption dropout.
+
+To edit images, pass them with `--input_images`. Without `--height` and
+`--width`, the output has the size of the first reference image:
+
+```bash
+torchrun --nproc_per_node=2 -m xfuser.runner \
+    --model Ideogram-4.6 \
+    --input_images ./reference.png \
+    --prompt "Make the suit bright red, keep everything else the same" \
+    --ulysses_degree 2
+```
+
+With `opencv-python` installed, pixels the edit did not change are restored
+from the reference (snapback), as in Diffusers.
+
 <a id="amd-hardware-examples"></a>
 
 ## Hardware recipes

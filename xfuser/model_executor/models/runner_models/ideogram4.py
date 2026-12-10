@@ -262,16 +262,87 @@ def _check_load_result(
         )
 
 
+def is_json_prompt(prompt: str) -> bool:
+    """Whether a prompt is already Ideogram's JSON caption, which upsampling would rewrite."""
+    stripped = prompt.strip()
+    return stripped.startswith("{") and stripped.endswith("}")
+
+
 def _default_guidance_schedule(num_inference_steps: int) -> list[float]:
     polish_steps = min(3, num_inference_steps)
     return [7.0] * (num_inference_steps - polish_steps) + [3.0] * polish_steps
+
+
+class IdeogramFP8LoadingMixin:
+    """Loading from Ideogram's FP8 checkpoints, shared by the Ideogram 4 and 4.6 runners.
+
+    Those checkpoints store FP8 weights with per-row scales, and fuse each attention's
+    q/k/v projections into ``qkv`` and name its output projection ``o``. The paths here
+    convert them to the model's bf16 parameters.
+    """
+
+    def _load_fp8_transformer(self, transformer_class, model_id: str, subfolder: str):
+        transformer = transformer_class.from_config(transformer_class.load_config(model_id, subfolder=subfolder))
+
+        state_dict = _load_sharded_safetensors(model_id, subfolder)
+        state_dict = _convert_ideogram_fp8_transformer_keys(state_dict)
+        state_dict = _dequantize_fp8_state_dict(state_dict)
+        missing_keys, unexpected_keys = transformer.load_state_dict(
+            state_dict,
+            strict=False,
+            assign=True,
+        )
+        _check_load_result(subfolder, missing_keys, unexpected_keys)
+        transformer.eval()
+        log(f"Loaded {model_id}/{subfolder} through the Ideogram FP8 converter.")
+        return transformer
+
+    def _meta_fp8_transformer(self, transformer_class, subfolder: str):
+        """Build this denoiser on meta and fill it per block from the FP8 checkpoint.
+
+        The eager path above reads every tensor, converts the whole state dict and
+        assigns it, so both denoisers exist in full before either is sharded. Here the
+        conversion travels with the checkpoint map instead, as derived tensors, and the
+        fill reads one block at a time.
+        """
+
+        return self.loader.load_transformer(
+            transformer_class,
+            subfolder=subfolder,
+            weight_source=_fp8_transformer_manifest(self.settings.model_name, subfolder),
+        )
+
+    def _load_fp8_text_encoder(self, model_id: str):
+        from transformers import AutoConfig, AutoModel
+
+        config = AutoConfig.from_pretrained(
+            model_id,
+            subfolder="text_encoder",
+            trust_remote_code=True,
+        )
+        text_encoder = AutoModel.from_config(config, trust_remote_code=True)
+        state_dict = _load_sharded_safetensors(
+            model_id,
+            "text_encoder",
+            basename="model",
+        )
+        state_dict = _dequantize_fp8_state_dict(state_dict)
+        missing_keys, unexpected_keys = text_encoder.load_state_dict(
+            state_dict,
+            strict=False,
+            assign=True,
+        )
+        _check_load_result("text_encoder", missing_keys, unexpected_keys)
+        text_encoder.eval()
+        log(f"Loaded {model_id}/text_encoder through the Ideogram FP8 converter.")
+        return text_encoder
 
 
 @register_model("ideogram-ai/ideogram-v4")
 @register_model("ideogram-ai/ideogram-4-fp8")
 @register_model("CalamitousFelicitousness/Ideogram-4-bf16-Diffusers")
 @register_model("Ideogram-4")
-class xFuserIdeogram4Model(xFuserModel):
+class xFuserIdeogram4Model(IdeogramFP8LoadingMixin, xFuserModel):
     min_diffusers_version = "0.39.0"
 
     # The transformer config states this too, and runtime_state re-checks it against the loaded
@@ -336,72 +407,6 @@ class xFuserIdeogram4Model(xFuserModel):
         if config.model not in ("Ideogram-4", "ideogram-ai/ideogram-v4"):
             self.settings.model_name = config.model
 
-    def _load_fp8_transformer(
-        self,
-        model_id: str,
-        subfolder: str,
-    ):
-        from xfuser.model_executor.models.transformers.transformer_ideogram4 import (
-            get_ideogram4_transformer_wrapper_class,
-        )
-
-        transformer_class = get_ideogram4_transformer_wrapper_class()
-        transformer = transformer_class.from_config(transformer_class.load_config(model_id, subfolder=subfolder))
-        transformer._install_xfuser_processors()
-
-        state_dict = _load_sharded_safetensors(model_id, subfolder)
-        state_dict = _convert_ideogram_fp8_transformer_keys(state_dict)
-        state_dict = _dequantize_fp8_state_dict(state_dict)
-        missing_keys, unexpected_keys = transformer.load_state_dict(
-            state_dict,
-            strict=False,
-            assign=True,
-        )
-        _check_load_result(subfolder, missing_keys, unexpected_keys)
-        transformer.eval()
-        log(f"Loaded {model_id}/{subfolder} through the Ideogram FP8 converter.")
-        return transformer
-
-    def _meta_fp8_transformer(self, transformer_class, subfolder: str):
-        """Build this denoiser on meta and fill it per block from the FP8 checkpoint.
-
-        The eager path above reads every tensor, converts the whole state dict and
-        assigns it, so both denoisers exist in full before either is sharded. Here the
-        conversion travels with the checkpoint map instead, as derived tensors, and the
-        fill reads one block at a time.
-        """
-
-        return self.loader.load_transformer(
-            transformer_class,
-            subfolder=subfolder,
-            weight_source=_fp8_transformer_manifest(self.settings.model_name, subfolder),
-        )
-
-    def _load_fp8_text_encoder(self, model_id: str):
-        from transformers import AutoConfig, AutoModel
-
-        config = AutoConfig.from_pretrained(
-            model_id,
-            subfolder="text_encoder",
-            trust_remote_code=True,
-        )
-        text_encoder = AutoModel.from_config(config, trust_remote_code=True)
-        state_dict = _load_sharded_safetensors(
-            model_id,
-            "text_encoder",
-            basename="model",
-        )
-        state_dict = _dequantize_fp8_state_dict(state_dict)
-        missing_keys, unexpected_keys = text_encoder.load_state_dict(
-            state_dict,
-            strict=False,
-            assign=True,
-        )
-        _check_load_result("text_encoder", missing_keys, unexpected_keys)
-        text_encoder.eval()
-        log(f"Loaded {model_id}/text_encoder through the Ideogram FP8 converter.")
-        return text_encoder
-
     def _load_model(self) -> DiffusionPipeline:
         from xfuser.model_executor.models.transformers.transformer_ideogram4 import (
             get_ideogram4_transformer_wrapper_class,
@@ -418,8 +423,9 @@ class xFuserIdeogram4Model(xFuserModel):
                 transformer = self._meta_fp8_transformer(transformer_class, "transformer")
                 unconditional_transformer = self._meta_fp8_transformer(transformer_class, "unconditional_transformer")
             else:
-                transformer = self._load_fp8_transformer(model_id, "transformer")
+                transformer = self._load_fp8_transformer(transformer_class, model_id, "transformer")
                 unconditional_transformer = self._load_fp8_transformer(
+                    transformer_class,
                     model_id,
                     "unconditional_transformer",
                 )
@@ -465,16 +471,11 @@ class xFuserIdeogram4Model(xFuserModel):
             **pipeline_kwargs,
         )
 
-    @staticmethod
-    def _is_json_prompt(prompt: str) -> bool:
-        stripped = prompt.strip()
-        return stripped.startswith("{") and stripped.endswith("}")
-
     def _should_upsample_prompt(self, prompt: str | list[str]) -> bool:
         if self.pipe.prompt_enhancer_head is None:
             return False
         prompts = [prompt] if isinstance(prompt, str) else prompt
-        return all(not self._is_json_prompt(item) for item in prompts)
+        return all(not is_json_prompt(item) for item in prompts)
 
     def _get_compiled_pipe_components(self) -> list[str]:
         return ["transformer", "unconditional_transformer"]

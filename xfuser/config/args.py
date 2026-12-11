@@ -512,6 +512,9 @@ class xFuserArgs:
             )
         self._resolve_gemm_quantization()
         self._validate_attention_a2a_output()
+        self._npu_sparse_attention_value_domain()
+        self._npu_vdn_window_backend_value_domain()
+        self._npu_fast_attn_value_domain()
         if self.cache_method is None:
             if self.use_fbcache:
                 warnings.warn(
@@ -552,6 +555,66 @@ class xFuserArgs:
                 raise ValueError(
                     "--use_onediff (onediff/nexfort compile) is not supported on NPU; use --use_torch_compile instead."
                 )
+
+    def _npu_sparse_attention_value_domain(self) -> None:
+        """NPU value-domain narrowing for the sparse-attention options.
+
+        The Sparge / VSA / SSTA sparse kernels are Triton/AITER ROCm-CUDA-only
+        and their semantics have not been aligned on NPU, so an explicitly
+        requested sparse option is refused. The default-True tuning options
+        (``spargeattn_reorder_sequence`` / ``use_spargeattn_static_block_mask``)
+        are not requests to enable sparsity and stay accepted (inert without a
+        sparse backend). CUDA/ROCm/CPU are unchanged.
+        """
+        from xfuser.envs import _is_npu
+
+        if not _is_npu():
+            return
+        if self.use_ssta_sparse_text_to_image or self.use_sparseattn_head_balance or self.use_spargeattn_head_balance:
+            raise ValueError(
+                "Sparse-attention options (--use_ssta_sparse_text_to_image, "
+                "--use_sparseattn_head_balance / --use_spargeattn_head_balance) "
+                "are not enabled on NPU: the Sparge/VSA/SSTA kernels are "
+                "ROCm/CUDA-only and the sparse-semantics alignment is not "
+                "available on NPU."
+            )
+
+    def _npu_vdn_window_backend_value_domain(self) -> None:
+        """NPU value-domain narrowing for ``--vdn_window_backend``.
+
+        MiniMax-H3 VDN window attention: the ``aiter`` / ``aiter_ck`` /
+        ``aiter_fp8`` varlen kernels are AITER (CUDA/ROCm-only); on NPU the
+        window softmax runs ``F.scaled_dot_product_attention`` (sdpa). The
+        value domain narrows to ``sdpa``; the aiter choices stay defined for
+        CUDA/ROCm. The backend derived from ``--attention_backend`` is refused
+        at the VDN config resolver, which runs earlier than backend selection.
+        """
+        from xfuser.envs import _is_npu
+
+        if not _is_npu():
+            return
+        if self.vdn_window_backend is not None and self.vdn_window_backend.lower() != "sdpa":
+            raise ValueError(
+                "--vdn_window_backend must be 'sdpa' on NPU: the aiter / "
+                "aiter_ck / aiter_fp8 varlen kernels are AITER (CUDA/ROCm-only); "
+                "window attention uses F.scaled_dot_product_attention on NPU."
+            )
+
+    def _npu_fast_attn_value_domain(self) -> None:
+        """NPU value-domain narrowing for ``--use_fast_attn`` (DiTFastAttn).
+
+        DiTFastAttn's inner ``flash_attn`` kernels are CUDA-only. On NPU the
+        compression path cannot run, so the option is refused explicitly rather
+        than silently falling back to standard attention (which would drop the
+        window/compression semantics the flag asks for). CUDA/ROCm unchanged.
+        """
+        from xfuser.envs import _is_npu
+
+        if self.use_fast_attn and _is_npu():
+            raise ValueError(
+                "--use_fast_attn (DiTFastAttn) is not supported on NPU: its inner "
+                "flash_attn kernels are CUDA-only. Use the standard attention path."
+            )
 
     def _validate_ulysses_a2a(self) -> None:
         if self.ulysses_a2a not in ("default", "sdma"):

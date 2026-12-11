@@ -24,7 +24,7 @@ from xfuser.core.distributed import (
 from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
-from xfuser.envs import PACKAGES_CHECKER, get_device, get_device_name
+from xfuser.envs import PACKAGES_CHECKER, _is_npu, get_device, get_device_name
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
@@ -1320,9 +1320,22 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
         it from --attention_backend (SDPA/AITER/AITER_FP8), defaulting to SDPA."""
         override = getattr(self.config, "vdn_window_backend", None)
         if override:
-            return override
-        backend = _parse_attention_backend(getattr(self.config, "attention_backend", None), "attention backend")
-        return _VDN_WINDOW_BACKEND_FOR_ATTENTION.get(backend, "sdpa")
+            resolved = override
+        else:
+            backend = _parse_attention_backend(getattr(self.config, "attention_backend", None), "attention backend")
+            resolved = _VDN_WINDOW_BACKEND_FOR_ATTENTION.get(backend, "sdpa")
+        # The aiter / aiter_ck / aiter_fp8 varlen kernels are CUDA/ROCm-only, and
+        # this resolver runs while loading the model -- before backend selection
+        # refuses an unsupported --attention_backend. Refuse a non-sdpa result
+        # here so every entry point (explicit override, derived, or default) is
+        # constrained at the point the backend is actually resolved.
+        if _is_npu() and resolved.lower() != "sdpa":
+            raise ValueError(
+                f"VDN window backend {resolved!r} is not available on NPU: the aiter / "
+                "aiter_ck / aiter_fp8 varlen kernels are AITER (CUDA/ROCm-only). Use "
+                "--vdn_window_backend sdpa (or --attention_backend sdpa) on NPU."
+            )
+        return resolved
 
     def _vdn_transformer_dir(self) -> str:
         import os

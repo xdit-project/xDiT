@@ -31,7 +31,7 @@ nav:
       - Launch on multiple devices: runner/launching.md
       - Model and hardware examples: runner/examples.md
       - CLI reference: runner/cli.md
-      - Typed models and xdit run: runner/typed_models.md
+      - Typed models, xdit run and xdit serve: runner/typed_models.md
   - Optimize inference:
       - Memory and loading: runner/memory.md
       - Attention backends: runner/attention.md

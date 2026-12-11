@@ -1,7 +1,7 @@
 """Version 2 deployment config.
 
-A v2 config describes one deployment of one model: what to load and how to parallelize
-and run it. What to compute is not part of it; that is the
+A v2 config describes one deployment of one model: what to load, how to parallelize
+and run it, and how to serve it. What to compute is not part of it; that is the
 request (see ``xfuser.interface``).
 
 The ``parallel``, ``runtime`` and ``run`` sections use the names of the runner flags
@@ -58,6 +58,24 @@ class RunSection(_Section):
     profile_with_stack: Optional[bool] = Field(None, description="Record Python stacks in the profile.")
 
 
+class ServeSection(_Section):
+    """`xdit serve` settings. They are not lowered to runner flags."""
+
+    host: str = Field("127.0.0.1", description="Address to listen on.")
+    port: int = Field(8000, ge=1, le=65535, description="Port to listen on.")
+    allow_local_paths: bool = Field(
+        False, description="Allow requests to name files on the server instead of sending the data inline."
+    )
+    max_sessions: int = Field(16, ge=1, description="Open sessions at most; opening one more fails.")
+    session_idle_timeout_s: float = Field(
+        600.0, gt=0, description="Close a session after this many seconds without a call."
+    )
+    warmup: bool = Field(True, description="Run the model's example request once before accepting requests.")
+    heartbeat_s: float = Field(
+        30.0, gt=0, description="While idle, wake the other processes this often so their collectives do not time out."
+    )
+
+
 class DeploymentConfig(_Section):
     """One deployment of one model."""
 
@@ -69,6 +87,7 @@ class DeploymentConfig(_Section):
     parallel: ParallelSection = Field(default_factory=ParallelSection)
     runtime: RuntimeSection = Field(default_factory=RuntimeSection)
     run: RunSection = Field(default_factory=RunSection)
+    serve: ServeSection = Field(default_factory=ServeSection)
 
     def num_processes(self) -> int:
         """Processes that the parallel degrees need."""

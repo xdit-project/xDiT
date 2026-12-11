@@ -214,6 +214,7 @@ def test_head_groups_default_to_one_with_three_heads_per_rank(monkeypatch):
     assert usp_sdma._head_groups(4, 4, 4) == 2
     assert usp_sdma._head_groups(5, 5, 5) == 2
     assert usp_sdma._head_groups(6, 2, 2) == 2
+    assert usp_sdma._head_groups(6, 3, 3) == 1
     _ulysses_a2a(monkeypatch, "sdma", 2)
     assert usp_sdma._head_groups(3, 3, 3) == 2
 

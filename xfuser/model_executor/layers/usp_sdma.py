@@ -1,7 +1,7 @@
 """USP's Ulysses attention with the all-to-alls on SDMA copy engines (ROCm).
 
 Selected with --ulysses_a2a sdma (the default is `default`: the process group's
-all-to-all). --ulysses_sdma_head_groups (default 2, or 1 with 3 heads per rank) splits each rank's heads into groups
+all-to-all). --ulysses_sdma_head_groups (default 2, or 1 with 3 K/V heads per rank) splits each rank's heads into groups
 whose exchanges overlap the other groups' attention, and --ulysses_sdma_group_streams runs
 each group's attention on a stream of its own; see xfuser/core/distributed/sdma/ulysses.py.
 The options are the runtime config's `ulysses_a2a` (xfuser/config/ulysses_a2a.py); its
@@ -91,8 +91,8 @@ def _config() -> UlyssesA2AConfig:
 
 def _head_groups(*heads: int) -> int:
     """The head groups of a call with these heads per rank per tensor: as configured, else 2, or 1
-    with 3 heads per rank (a 2 + 1 split launches attention on heads that fill a GPU in about the
-    time of all three)."""
+    with 3 head units per rank (one K/V head with its query heads, so 3 heads without GQA; a 2 + 1
+    split launches attention on heads that fill a GPU in about the time of all three)."""
     groups = _config().head_groups
     return groups if groups is not None else 1 if math.gcd(*heads) == 3 else 2
 

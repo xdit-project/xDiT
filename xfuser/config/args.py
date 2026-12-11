@@ -1072,7 +1072,7 @@ class xFuserArgs:
             type=int,
             default=None,
             help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
-            "with 3 heads per rank); a "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )
@@ -1516,7 +1516,7 @@ class xFuserArgs:
             type=int,
             default=None,
             help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
-            "with 3 heads per rank); a "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )

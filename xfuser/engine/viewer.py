@@ -73,12 +73,19 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  const data = text ? JSON.parse(text) : {};
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data));
+  let data;
+  try { data = text ? JSON.parse(text) : {}; }
+  catch (e) { data = { detail: text.slice(0, 300) }; }  // for example an error page of a proxy
+  if (!response.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data);
+    throw new Error(`${response.status}: ${detail}`);
+  }
   return data;
 }
 
 function say(text, bad) { $("message").textContent = text; $("message").className = bad ? "error" : "muted"; }
+
+function stopPolling() { if (poller) { clearInterval(poller); poller = null; } }
 
 function play(id) {
   const url = `/v1/sessions/${id}/stream.m3u8`;
@@ -86,12 +93,20 @@ function play(id) {
   if (hls) { hls.destroy(); hls = null; }
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({ startPosition: 0, manifestLoadingMaxRetry: 100, levelLoadingMaxRetry: 100, fragLoadingMaxRetry: 100 });
+    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+    hls.on(Hls.Events.ERROR, (event, data) => {
+      if (!data.fatal) return;
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+      else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      else say(`The player stopped: ${data.details}`, true);
+    });
     hls.loadSource(url);
     hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
-  } else {
+  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = url;
     video.play().catch(() => {});
+  } else {
+    say(`This browser plays HLS only with hls.js, which did not load (no internet access?). Open ${location.origin}${url} in VLC.`, true);
   }
 }
 
@@ -102,42 +117,52 @@ function attach(id) {
   $("live").disabled = !config.live;
   $("close").disabled = false;
   play(id);
-  if (poller) clearInterval(poller);
+  stopPolling();
   poller = setInterval(refresh, 1000);
   refresh();
 }
 
 async function refresh() {
-  if (!session) return;
+  const id = session;
+  if (!id) return;
+  let s;
   try {
-    const s = await api("GET", `/v1/sessions/${session}`);
-    live = s.live;
-    $("live").textContent = live ? "Pause generation" : "Resume generation";
-    if (s.done) $("live").disabled = true;
-    const m = s.metadata || {};
-    const lines = [
-      `stream ${session.slice(0, 8)}  ${s.done ? "finished" : live ? "generating" : "paused"}`,
-      `chunks: ${s.segments}${m.chunks ? " of " + m.chunks : ""}` + (m.time_s ? `   last chunk: ${m.time_s.toFixed(1)} s` : ""),
-      `prompt: ${s.prompt || "(the opening prompt)"}`,
-    ];
-    if (s.pending_prompt) lines.push(`next prompt: ${s.pending_prompt}`);
-    if (s.error) lines.push(`error: ${s.error}`);
-    $("status").textContent = lines.join("\\n");
-    $("status").className = s.error ? "error" : "muted";
+    s = await api("GET", `/v1/sessions/${id}`);
   } catch (e) {
-    $("status").textContent = `stream ${session.slice(0, 8)}: ${e.message}`;
-    if (poller) clearInterval(poller);
+    if (session !== id) return;
+    $("status").textContent = `stream ${id.slice(0, 8)}: ${e.message}`;
+    $("status").className = "error";
+    stopPolling();
+    return;
   }
+  // Another stream was chosen, or this one was closed, while the call ran.
+  if (session !== id) return;
+  live = s.live;
+  $("live").textContent = live ? "Pause generation" : "Resume generation";
+  $("live").disabled = !config.live || s.done;
+  const m = s.metadata || {};
+  const lines = [
+    `stream ${id.slice(0, 8)}  ${s.done ? "finished" : live ? "generating" : "paused"}`,
+    `chunks: ${s.chunks}${m.chunks ? " of " + m.chunks : ""}` + (typeof m.time_s === "number" ? `   last chunk: ${m.time_s.toFixed(1)} s` : ""),
+    `prompt: ${s.prompt || "(the opening prompt)"}`,
+  ];
+  if (s.pending_prompt) lines.push(`next prompt: ${s.pending_prompt}`);
+  if (s.error) lines.push(`error: ${s.error}`);
+  $("status").textContent = lines.join("\\n");
+  $("status").className = s.error ? "error" : "muted";
+  // A finished stream does not change any more.
+  if (s.done) stopPolling();
 }
 
 async function loadExisting() {
-  const { sessions } = await api("GET", "/v1/sessions");
+  let sessions;
+  try { ({ sessions } = await api("GET", "/v1/sessions")); } catch (e) { return say(e.message, true); }
   const select = $("existing");
   select.length = 1;
   for (const [id, s] of Object.entries(sessions)) {
     const option = document.createElement("option");
     option.value = id;
-    option.textContent = `${id.slice(0, 8)}  ${s.done ? "finished" : s.live ? "generating" : "paused"}  ${s.segments} chunks`;
+    option.textContent = `${id.slice(0, 8)}  ${s.done ? "finished" : s.live ? "generating" : "paused"}  ${s.chunks} chunks`;
     select.appendChild(option);
   }
 }
@@ -168,21 +193,31 @@ $("steer").onclick = async () => {
 $("prompt").addEventListener("keydown", (event) => { if (event.key === "Enter") $("steer").click(); });
 
 $("live").onclick = async () => {
+  if (!session) return;
   try { await api("POST", `/v1/sessions/${session}/live`, { live: !live }); refresh(); } catch (e) { say(e.message, true); }
 };
 
 $("close").onclick = async () => {
-  try { await api("DELETE", `/v1/sessions/${session}`); } catch (e) { say(e.message, true); }
-  if (poller) clearInterval(poller);
-  if (hls) { hls.destroy(); hls = null; }
+  const id = session;
+  if (!id) return;
+  // From here on, answers that still come for this stream are ignored.
   session = null;
+  stopPolling();
+  if (hls) { hls.destroy(); hls = null; }
+  ["prompt", "steer", "live", "close"].forEach((name) => ($(name).disabled = true));
   $("status").textContent = "No stream.";
-  ["prompt", "steer", "live", "close"].forEach((id) => ($(id).disabled = true));
+  $("status").className = "muted";
+  try { await api("DELETE", `/v1/sessions/${id}`); } catch (e) { say(e.message, true); }
   loadExisting();
 };
 
 (async () => {
-  config = await api("GET", "/v1/viewer/config");
+  try {
+    config = await api("GET", "/v1/viewer/config");
+  } catch (e) {
+    $("start").disabled = true;
+    return say(`Cannot read the server config: ${e.message}`, true);
+  }
   $("model").textContent = config.model;
   $("summary").textContent = config.summary;
   if (!config.sessions) { $("start").disabled = true; say("This model has no sessions, so it cannot stream.", true); }

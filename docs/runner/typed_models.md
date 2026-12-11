@@ -115,7 +115,7 @@ processes every `serve.heartbeat_s` seconds.
 | `DELETE /v1/sessions/<id>` | Close a session |
 | `GET /v1/sessions`, `GET /v1/sessions/<id>` | Open sessions and their stream status |
 | `GET /v1/sessions/<id>/stream.m3u8` | HLS playlist of the video that the session's steps returned |
-| `POST /v1/sessions/<id>/live` | `{"live": true}`: the server runs the steps by itself |
+| `POST /v1/sessions/<id>/live` | `{"live": true}`: the server runs the steps by itself; `false` pauses them |
 | `POST /v1/sessions/<id>/prompt` | `{"prompt": "..."}`: the next step steers to this prompt |
 | `GET /` | Viewer page: start a stream, watch it, steer it |
 
@@ -137,17 +137,25 @@ other processes. A second Ctrl-C, or no exit within 60 seconds, terminates all p
 
 ### Watch and steer a stream
 
-Each session step that returns video adds one segment to the session's HLS playlist,
-with an AAC audio track when the step also returns audio. The playlist keeps every
-segment and ends when the last chunk is written, so a player can start at the beginning
-while the stream still grows. Open it in VLC (Media, Open Network Stream) or in a
-browser, or open the viewer page at `/`: it starts a stream from the model's example
-options, plays it, and has a box for a new prompt.
+Each session step that returns video adds its chunk to the session's HLS playlist, as
+segments of at most 2 seconds, with an AAC audio track when the step also returns audio.
+The playlist keeps every segment and ends when the last chunk is written, so a player can
+start at the beginning while the stream still grows. Open it in VLC (Media, Open Network
+Stream) or in a browser, or open the viewer page at `/`: it starts a stream from the
+model's example options, plays it, and has a box for a new prompt. The page loads
+hls.js from cdn.jsdelivr.net when the browser cannot play HLS itself; without internet
+access, open the playlist in VLC.
+
+The segments are in the temporary directory of rank 0 (`TMPDIR`, usually `/tmp`), and
+`serve.stream_max_mb` (500 MB by default) limits each stream: a stream that reaches it
+ends, with an error in its status. Closing a session, and stopping the server, removes
+its segments.
 
 A live session advances by itself, one step at a time, while no other request waits.
 Live mode needs a step type whose fields are all optional, and steering needs a `prompt`
-field in the step type. When generation is slower than playback, the player waits
-between segments; let a few segments build up before you press play.
+field in the step type. A new prompt goes with the next step that runs, and only with
+that one. When generation is slower than playback, the player waits between segments;
+let a few segments build up before you press play.
 
 To watch a server on a remote node, forward its port first:
 

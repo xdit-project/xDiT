@@ -2,9 +2,10 @@
 
 Rank 0 runs the HTTP server in a background thread. Its main thread is the dispatcher:
 it takes one command at a time from a queue, sends it to all ranks through the engine
-and hands the result back to the waiting request. It closes sessions that have been
-idle too long, and while no command comes it sends heartbeats. The other ranks run the
-engine's worker loop.
+and hands the result back to the waiting request. When no request waits, it advances
+the live sessions by one step at a time. It closes sessions that have been idle too
+long, and while nothing runs it sends heartbeats. The other ranks run the engine's
+worker loop.
 
 Endpoints:
 
@@ -15,6 +16,11 @@ Endpoints:
 - ``POST /v1/sessions``: open a session with options; returns ``{"session_id": ...}``.
 - ``POST /v1/sessions/{id}/step``: one call within a session; returns the outputs.
 - ``DELETE /v1/sessions/{id}``: close a session.
+- ``GET /v1/sessions``, ``GET /v1/sessions/{id}``: the open sessions and their stream status.
+- ``GET /v1/sessions/{id}/stream.m3u8`` and its segments: the HLS stream of the session.
+- ``POST /v1/sessions/{id}/live``: ``{"live": true}`` makes the server run the steps.
+- ``POST /v1/sessions/{id}/prompt``: ``{"prompt": ...}`` for the next step.
+- ``GET /``: a viewer page that starts, plays and steers a stream.
 
 Calls that need the model get status 503 until the server is ready and after it starts
 to stop.
@@ -32,7 +38,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from xfuser.config.v2.schema import DeploymentConfig
 from xfuser.core.utils.runner_utils import log
@@ -63,55 +71,141 @@ class SessionNotFound(LookupError):
     """The session is not open (any more)."""
 
 
-class SessionView:
-    """What the server shows of one session: its HLS stream and its progress."""
+class StreamEnded(RuntimeError):
+    """The stream of the session has ended, so it cannot run live again."""
 
-    def __init__(self) -> None:
-        self.hls = HlsStream()
-        self.live = False
-        self.pending_prompt: Optional[str] = None
-        self.prompt: Optional[str] = None
-        self.steps = 0
-        self.done = False
-        self.error: Optional[str] = None
-        self.metadata: dict = {}
+
+class SessionView:
+    """What the server shows of one session: its HLS stream and its progress.
+
+    The dispatcher thread changes it and HTTP threads read it, so its fields are read and
+    written under its lock. The video of a step is encoded outside the lock.
+    """
+
+    def __init__(self, prompt: Any, max_bytes: int) -> None:
+        self.hls = HlsStream(max_bytes=max_bytes)
+        self._lock = threading.Lock()
+        self._live = False
+        self._pending_prompt: Optional[str] = None
+        self._prompt = prompt
+        self._steps = 0
+        self._chunks = 0
+        self._done = False
+        self._error: Optional[str] = None
+        self._metadata: dict = {}
+
+    @property
+    def runs_live(self) -> bool:
+        with self._lock:
+            return self._live and not self._done
+
+    def set_live(self, live: bool) -> dict:
+        """Start or pause the live steps; raise ``StreamEnded`` to start a stream that has ended."""
+        with self._lock:
+            if live and self._done:
+                raise StreamEnded("The stream has ended")
+            self._live = live
+            if live:
+                self._error = None
+        return self.status()
+
+    def queue_prompt(self, prompt: str) -> dict:
+        with self._lock:
+            self._pending_prompt = prompt
+        return self.status()
+
+    def take_prompt(self, request: Any) -> Tuple[Any, Optional[str]]:
+        """``request`` with the queued prompt when the request sets no prompt itself, and the prompt it took."""
+        with self._lock:
+            prompt = self._pending_prompt
+            if prompt is None or "prompt" in request.model_fields_set:
+                return request, None
+            self._pending_prompt = None
+        return request.model_copy(update={"prompt": prompt}), prompt
+
+    def return_prompt(self, prompt: str) -> None:
+        """Queue a taken prompt again after its step failed, unless a newer prompt came meanwhile."""
+        with self._lock:
+            if self._pending_prompt is None:
+                self._pending_prompt = prompt
+
+    def stop_live(self, error: str) -> None:
+        with self._lock:
+            self._live = False
+            self._error = error
 
     def record(self, request: Any, output: Any) -> None:
-        self.steps += 1
-        sent_prompt = getattr(request, "prompt", None)
-        if sent_prompt is not None:
-            self.prompt = sent_prompt
-            if sent_prompt == self.pending_prompt:
-                self.pending_prompt = None
-        self.metadata = dict(getattr(output, "metadata", {}) or {})
-        last = bool(self.metadata.get("last", False))
+        """Add the video of a step to the stream and update the progress."""
+        metadata = dict(getattr(output, "metadata", {}) or {})
+        last = bool(metadata.get("last", False))
         items = list(getattr(output, "items", []))
         video = next((item for item in items if isinstance(item, VideoOutput)), None)
         audio = next((item for item in items if isinstance(item, AudioOutput)), None)
-        if video is not None:
-            self.hls.append(
-                video.frames,
-                video.fps or 24.0,
-                last=last,
-                audio=audio.samples if audio is not None else None,
-                sample_rate=audio.sample_rate if audio is not None else None,
-            )
-        if last:
-            self.done = True
-            self.live = False
+        error = None
+        if video is not None and not self.hls.ended:
+            try:
+                self.hls.append(
+                    video.frames,
+                    video.fps,
+                    last=last,
+                    audio=audio.samples if audio is not None else None,
+                    sample_rate=audio.sample_rate if audio is not None else None,
+                )
+            except Exception as e:
+                error = f"The stream stopped: {e}"
+        if self.hls.full and error is None:
+            error = "The stream reached its disk limit (serve.stream_max_mb)"
+        if last or error:
             self.hls.end()
+        with self._lock:
+            self._steps += 1
+            self._chunks += video is not None
+            sent_prompt = getattr(request, "prompt", None)
+            if sent_prompt is not None:
+                self._prompt = sent_prompt
+            self._metadata = metadata
+            if self.hls.ended:
+                self._done = True
+                self._live = False
+            if error is not None and self._error is None:
+                self._error = error
 
     def status(self) -> dict:
-        return {
-            "live": self.live,
-            "done": self.done,
-            "steps": self.steps,
-            "segments": self.hls.segments,
-            "prompt": self.prompt,
-            "pending_prompt": self.pending_prompt,
-            "error": self.error,
-            "metadata": self.metadata,
-        }
+        with self._lock:
+            return {
+                "live": self._live,
+                "done": self._done,
+                "steps": self._steps,
+                "chunks": self._chunks,
+                "segments": self.hls.segments,
+                "prompt": self._prompt,
+                "pending_prompt": self._pending_prompt,
+                "error": self._error,
+                "metadata": dict(self._metadata),
+            }
+
+
+class LiveBody(BaseModel):
+    """Body of ``POST /v1/sessions/{id}/live``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    live: bool = Field(True, description="True runs the steps on the server; False pauses them.")
+
+
+class PromptBody(BaseModel):
+    """Body of ``POST /v1/sessions/{id}/prompt``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(description="Prompt for the next step of the session.")
+
+    @field_validator("prompt")
+    @classmethod
+    def _not_blank(cls, prompt: str) -> str:
+        if not prompt.strip():
+            raise ValueError("a non-empty prompt is required")
+        return prompt
 
 
 class Dispatcher:
@@ -132,8 +226,10 @@ class Dispatcher:
         self._session_ids: set = set()
         self._closing: set = set()
         self._session_lock = threading.Lock()
-        # Stream state of each open session: HLS output, live flag, queued prompt.
-        self.views: Dict[str, SessionView] = {}
+        # Stream state of each open session. The dispatcher adds and removes views; HTTP
+        # threads read them.
+        self._views: Dict[str, SessionView] = {}
+        self._views_lock = threading.Lock()
         self._live_turn = 0
         # Session options of the model's example, offered by the viewer page.
         self.example_session: Optional[dict] = None
@@ -182,6 +278,23 @@ class Dispatcher:
             self._session_ids.discard(session_id)
             self._closing.discard(session_id)
 
+    def view(self, session_id: str) -> Optional[SessionView]:
+        with self._views_lock:
+            return self._views.get(session_id)
+
+    def views(self) -> Dict[str, SessionView]:
+        """A copy of the views of the open sessions."""
+        with self._views_lock:
+            return dict(self._views)
+
+    def steering_supported(self) -> bool:
+        step_type = self.engine.interface.step_type
+        return step_type is not None and "prompt" in step_type.model_fields
+
+    def live_supported(self) -> bool:
+        step_type = self.engine.interface.step_type
+        return step_type is not None and not any(f.is_required() for f in step_type.model_fields.values())
+
     def stop(self) -> None:
         """Stop taking commands; ``run`` returns after the current command."""
         with self._queue_lock:
@@ -200,7 +313,11 @@ class Dispatcher:
             self._accepting = True
 
     def run(self) -> None:
-        """Run the queued commands until ``stop``; then fail the commands that are still queued."""
+        """Run the queued commands until ``stop``; then fail the commands that are still queued.
+
+        Queued commands go first. When none waits, a live session takes its next step at
+        once; with no live session, the dispatcher waits for the next command.
+        """
         last_command = time.monotonic()
         # A heartbeat interval shorter than the poll interval needs a shorter wait.
         wait_s = min(POLL_S, self.serve.heartbeat_s)
@@ -208,7 +325,10 @@ class Dispatcher:
             while not self.stopping:
                 self._close_idle_sessions()
                 try:
-                    command, future = self._queue.get(timeout=wait_s)
+                    if self._has_live():
+                        command, future = self._queue.get_nowait()
+                    else:
+                        command, future = self._queue.get(timeout=wait_s)
                 except queue.Empty:
                     if self._live_step():
                         last_command = time.monotonic()
@@ -221,14 +341,14 @@ class Dispatcher:
                 self._run_command(command, future)
         finally:
             self._fail_queued()
+            self._remove_views()
 
     def _run_command(self, command: Any, future: concurrent.futures.Future) -> None:
         if not future.set_running_or_notify_cancel():
             return
         try:
             self._check_session(command)
-            result = self.engine.submit(command)
-            self._after(command, result)
+            result = self._submit(command)
         except Exception as e:
             future.set_exception(e)
         except BaseException as e:
@@ -246,52 +366,64 @@ class Dispatcher:
         if isinstance(command, (Step, CloseSession)) and command.session_id not in self.engine.sessions:
             raise SessionNotFound(f"No open session {command.session_id}")
 
-    # Streams
-
-    def steering_supported(self) -> bool:
-        step_type = self.engine.interface.step_type
-        return step_type is not None and "prompt" in step_type.model_fields
-
-    def live_supported(self) -> bool:
-        step_type = self.engine.interface.step_type
-        return step_type is not None and not any(f.is_required() for f in step_type.model_fields.values())
-
-    def step_request(self, session_id: str, body: Optional[dict] = None):
-        """The step request for ``session_id``, with a queued prompt when the body sets none."""
-        body = dict(body or {})
-        view = self.views.get(session_id)
-        if view is not None and view.pending_prompt is not None and "prompt" not in body:
-            body["prompt"] = view.pending_prompt
-        return self.engine.interface.step_type.parse(body, allow_paths=self.serve.allow_local_paths)
-
-    def _after(self, command: Any, result: Any) -> None:
-        """Keep the stream state of sessions in step with the commands that ran."""
+    def _submit(self, command: Any) -> Any:
+        """Run ``command`` on the ranks and keep the stream of its session in step with it."""
+        view, taken = None, None
         if isinstance(command, OpenSession):
-            self.views[command.session_id] = SessionView()
-        elif isinstance(command, CloseSession):
-            view = self.views.pop(command.session_id, None)
-            if view is not None:
-                view.hls.remove()
+            # The view exists before the ranks open the session, so a failure to make it
+            # leaves no session open.
+            view = SessionView(getattr(command.options, "prompt", None), int(self.serve.stream_max_mb * 1e6))
+            with self._views_lock:
+                self._views[command.session_id] = view
         elif isinstance(command, Step):
-            view = self.views.get(command.session_id)
+            view = self.view(command.session_id)
             if view is not None:
-                view.record(command.request, result)
+                # The queued prompt goes with the first step that runs after it, and with no other.
+                request, taken = view.take_prompt(command.request)
+                command = Step(command.session_id, request)
+        try:
+            result = self.engine.submit(command)
+        except BaseException:
+            if isinstance(command, OpenSession):
+                self._remove_view(command.session_id)
+            elif taken is not None:
+                view.return_prompt(taken)
+            raise
+        finally:
+            if isinstance(command, CloseSession):
+                # The ranks drop the session also when closing it fails.
+                self._remove_view(command.session_id)
+        if isinstance(command, Step) and view is not None:
+            view.record(command.request, result)
+        return result
+
+    def _remove_view(self, session_id: str) -> None:
+        with self._views_lock:
+            view = self._views.pop(session_id, None)
+        if view is not None:
+            view.hls.remove()
+
+    def _remove_views(self) -> None:
+        for session_id in self.views():
+            self._remove_view(session_id)
+
+    def _has_live(self) -> bool:
+        return any(view.runs_live for view in self.views().values())
 
     def _live_step(self) -> bool:
         """Advance one live session by one step; False when no session is live."""
-        live = [session_id for session_id, view in self.views.items() if view.live and not view.done]
+        live = [session_id for session_id, view in self.views().items() if view.runs_live]
         if not live:
             return False
         session_id = live[self._live_turn % len(live)]
         self._live_turn += 1
-        view = self.views[session_id]
+        view = self.view(session_id)
         try:
-            command = Step(session_id, self.step_request(session_id))
-            result = self.engine.submit(command)
-            self._after(command, result)
+            command = Step(session_id, self.engine.interface.step_type.parse({}))
+            self._check_session(command)
+            self._submit(command)
         except Exception as e:
-            view.live = False
-            view.error = str(e)
+            view.stop_live(str(e))
             log(f"Live session {session_id} stopped: {e}")
         return True
 
@@ -300,10 +432,9 @@ class Dispatcher:
         for session_id in self.engine.idle_sessions(self.serve.session_idle_timeout_s):
             log(f"Closing session {session_id}: idle for more than {self.serve.session_idle_timeout_s}s")
             try:
-                self.engine.submit(CloseSession(session_id))
+                self._submit(CloseSession(session_id))
             except EngineError as e:
                 log(f"Closing session {session_id} failed: {e}")
-            self._after(CloseSession(session_id), None)
             self.release_session(session_id)
 
     def _fail_queued(self) -> None:
@@ -324,7 +455,7 @@ class Dispatcher:
         self.status = "warming"
         with tempfile.TemporaryDirectory() as directory:
             data = self.engine.model_cls.example_request(Path(directory))
-            self.example_session = _example_session(data)
+            self.example_session = _example_session(data, self.engine.interface.session_type)
             plan = build_plan(data, self.engine.interface, base_dir=directory)
             for entry in plan.entries:
                 for command in entry if isinstance(entry, list) else [entry]:
@@ -335,20 +466,30 @@ class Dispatcher:
                         log(f"Warmup call took {result.metadata['time_s']:.4f}s")
 
 
-def _example_session(data: Any) -> Optional[dict]:
-    """The session options of the first episode of an example, when they name no files."""
+def _example_session(data: Any, session_type: Any) -> Optional[dict]:
+    """The session options of the first episode of an example, when a browser can send them as they are.
+
+    Options that name files are left out: the server refuses paths unless
+    ``serve.allow_local_paths`` is set.
+    """
+    if session_type is None:
+        return None
     items = data if isinstance(data, list) else [data]
     for item in items:
         if isinstance(item, dict) and "steps" in item:
             options = item.get("session") or {}
-            text = json.dumps(options)
-            return options if len(text) < 10_000 and "path" not in text else None
+            try:
+                session_type.parse(options)
+                text = json.dumps(options)
+            except (TypeError, ValueError):
+                return None
+            return options if len(text) < 10_000 else None
     return None
 
 
 def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
     from fastapi import Body, FastAPI, HTTPException
-    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+    from fastapi.responses import HTMLResponse, JSONResponse, Response
     from pydantic import ValidationError
 
     engine = dispatcher.engine
@@ -396,8 +537,15 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
     def no_session(session_id: str):
         return HTTPException(status_code=404, detail=f"No open session {session_id}")
 
-    # The read-only endpoints run on the event loop, so calls that wait for the model in
-    # the worker threads cannot delay them.
+    def require_view(session_id: str) -> SessionView:
+        require_sessions()
+        view = dispatcher.view(session_id)
+        if view is None or not dispatcher.has_session(session_id):
+            raise no_session(session_id)
+        return view
+
+    # The endpoints that do not run the model run on the event loop, so calls that wait
+    # for the model in the worker threads cannot delay them.
 
     @app.get("/health")
     async def health():
@@ -437,67 +585,54 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
             raise
         return {"session_id": session_id}
 
-    def require_session(session_id: str):
-        require_sessions()
-        view = dispatcher.views.get(session_id)
-        if session_id not in dispatcher._session_ids or view is None:
-            raise HTTPException(status_code=404, detail=f"No open session {session_id}")
-        return view
-
     @app.post("/v1/sessions/{session_id}/step")
     def step(session_id: str, body: dict = Body(...)):
-        require_session(session_id)
+        require_sessions()
+        if not dispatcher.has_session(session_id):
+            raise no_session(session_id)
         available()
-        try:
-            request = dispatcher.step_request(session_id, body)
-        except ValidationError as e:
-            raise HTTPException(status_code=422, detail=json.loads(e.json(include_url=False))) from None
-        return run(Step(session_id, request)).to_payload()
+        return run(Step(session_id, parse(interface.step_type, body))).to_payload()
 
     @app.get("/v1/sessions")
-    def sessions():
-        return {"sessions": {session_id: view.status() for session_id, view in dispatcher.views.items()}}
+    async def sessions():
+        return {"sessions": {session_id: view.status() for session_id, view in dispatcher.views().items()}}
 
     @app.get("/v1/sessions/{session_id}")
-    def session_status(session_id: str):
-        return require_session(session_id).status()
+    async def session_status(session_id: str):
+        return require_view(session_id).status()
 
     @app.post("/v1/sessions/{session_id}/live")
-    def set_live(session_id: str, body: dict = Body(...)):
-        view = require_session(session_id)
-        live = bool(body.get("live", True))
-        if live and not dispatcher.live_supported():
+    async def set_live(session_id: str, body: LiveBody):
+        view = require_view(session_id)
+        if body.live and not dispatcher.live_supported():
             raise HTTPException(status_code=400, detail=f"{config.model} steps need inputs, so they cannot run live")
-        if live and view.done:
-            raise HTTPException(status_code=409, detail="The stream has ended")
-        view.live = live
-        view.error = None if live else view.error
-        return view.status()
+        try:
+            return view.set_live(body.live)
+        except StreamEnded as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
 
     @app.post("/v1/sessions/{session_id}/prompt")
-    def set_prompt(session_id: str, body: dict = Body(...)):
-        view = require_session(session_id)
+    async def set_prompt(session_id: str, body: PromptBody):
+        view = require_view(session_id)
         if not dispatcher.steering_supported():
             raise HTTPException(status_code=400, detail=f"{config.model} steps take no prompt")
-        prompt = body.get("prompt")
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise HTTPException(status_code=422, detail="prompt: a non-empty string is required")
-        view.pending_prompt = prompt
-        return view.status()
+        return view.queue_prompt(body.prompt)
 
     @app.get("/v1/sessions/{session_id}/{filename}")
-    def stream_file(session_id: str, filename: str):
-        view = require_session(session_id)
-        if filename != PLAYLIST and not (filename.startswith("segment_") and filename.endswith(".ts")):
+    async def stream_file(session_id: str, filename: str):
+        path = require_view(session_id).hls.file(filename)
+        if path is None:
             raise HTTPException(status_code=404, detail=f"No file {filename}")
-        path = view.hls.directory / filename
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail=f"No file {filename} yet")
+        try:
+            # The whole file is read here: a closed session removes its files at any time.
+            data = path.read_bytes()
+        except OSError:
+            raise HTTPException(status_code=404, detail=f"No file {filename} yet") from None
         media_type = "application/vnd.apple.mpegurl" if filename == PLAYLIST else "video/mp2t"
-        return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-cache"})
+        return Response(content=data, media_type=media_type, headers={"Cache-Control": "no-cache"})
 
     @app.get("/v1/viewer/config")
-    def viewer_config():
+    async def viewer_config():
         return {
             "model": config.model,
             "summary": interface.summary,
@@ -508,7 +643,7 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
         }
 
     @app.get("/", response_class=HTMLResponse)
-    def viewer():
+    async def viewer():
         from xfuser.engine.viewer import VIEWER_HTML
 
         return VIEWER_HTML

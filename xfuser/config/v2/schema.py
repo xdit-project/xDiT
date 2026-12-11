@@ -79,6 +79,11 @@ class ServeSection(_Section):
     heartbeat_s: float = Field(
         30.0, gt=0, description="While idle, wake the other processes this often so their collectives do not time out."
     )
+    stream_max_mb: float = Field(
+        500.0,
+        gt=0,
+        description="Disk space for the HLS segments of one session's stream, in MB; the stream ends when it is full.",
+    )
 
 
 class DeploymentConfig(_Section):

@@ -1,4 +1,5 @@
-"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B).
+"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B) and
+AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same design folded to one image: 2D convs, a residual up block).
 
 Every rank of the VAE group decodes a band of latent rows with the decoder's own module structure (diffusers' frame
 loop, feature caches and block order are unchanged) but with the hot modules re-bound on this VAE instance:
@@ -8,6 +9,7 @@ loop, feature caches and block order are unchanged) but with the hot modules re-
   residual added in place;
 - 3x3x3 causal and 3x3 convs (conv_in, conv_out): the same haloed buffers;
 - spatial 2x upsample + 3x3 conv: one kernel reading the haloed source rows;
+- the residual up block's DupUp shortcut: a channel gather in channels-last order (row-local, no halo);
 - mid-block attention: queries are the band's pixels, keys/values are all-gathered (latent resolution);
 - RMS norms outside residual blocks: one Triton pass.
 
@@ -38,7 +40,7 @@ from xfuser.model_executor.layers.vae_sharded.layout import bands
 logger = init_logger(__name__)
 
 # VAE class name -> class-name prefix of its decoder's modules
-_FAMILIES = {"AutoencoderKLWan": "Wan"}
+_FAMILIES = {"AutoencoderKLWan": "Wan", "AutoencoderKLQwenImage21": "QwenImage21"}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -258,6 +260,24 @@ class _UpConv(torch.nn.Module):
         return K.up_conv2d_halo(a, conv.weight, conv.bias).permute(0, 3, 1, 2)
 
 
+def _dup_up_forward(self, x, first_chunk=False):
+    """DupUp3D (the residual up block's shortcut) on channels-last activations: output channel c of the factor_t x
+    factor_s x factor_s sub-position (a, i, j) is input channel (c * factor + (a * fs + i) * fs + j) // repeats, as
+    diffusers' repeat_interleave and view give it; a gather in the band's own rows."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x, first_chunk)
+    ft, fs, cout = self.factor_t, self.factor_s, self.out_channels
+    src = torch.arange(cout * self.factor, device=x.device).view(cout, ft, fs, fs).permute(1, 2, 3, 0)
+    xs = x[0].permute(1, 2, 3, 0)  # [T, H, W, Cin]
+    T, H, W, _ = xs.shape
+    y = xs[..., src // self.repeats]  # [T, H, W, ft, fs, fs, Cout]
+    y = y.permute(0, 3, 1, 4, 2, 5, 6).reshape(T * ft, H * fs, W * fs, cout)
+    if first_chunk:
+        y = y[ft - 1 :]
+    return y.permute(3, 0, 1, 2).unsqueeze(0)
+
+
 def _bind(module, fn, ctx):
     if not hasattr(module, "_xfuser_orig_forward"):
         module._xfuser_orig_forward = module.forward
@@ -304,6 +324,7 @@ _FORWARDS = {
     "CausalConv3d": _causal_conv_forward,
     "RMS_norm": _rms_norm_forward,
     "AttentionBlock": _attention_forward,
+    "DupUp3D": _dup_up_forward,
 }
 
 

@@ -271,8 +271,9 @@ class xFuserArgs:
     warmup_steps: int = 1
     # use_cuda_graph: bool = True
     use_parallel_vae: bool = False
-    # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded Wan VAE decode on fused
-    # channels-last kernels, xfuser/model_executor/layers/vae_sharded; falls back to DistVAE for other VAEs)
+    # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded decode of the Wan and
+    # Qwen-Image-2.1 VAEs on fused channels-last kernels, xfuser/model_executor/layers/vae_sharded; falls back to
+    # DistVAE for other VAEs)
     parallel_vae_impl: str = "distvae"
     # halo rows of the sharded decode: "auto", "nccl", "sdma" or "sdma_kernel" (copies issued by a GPU kernel)
     parallel_vae_halo: str = "auto"
@@ -825,7 +826,8 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded Wan VAE decode (AutoencoderKLWan only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan and Qwen-Image-2.1 "
+            "VAEs only).",
         )
         runtime_group.add_argument(
             "--parallel_vae_halo",
@@ -1238,7 +1240,8 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded Wan VAE decode (AutoencoderKLWan only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan and Qwen-Image-2.1 "
+            "VAEs only).",
         )
         parser.add_argument(
             "--parallel_vae_halo",

@@ -106,7 +106,7 @@ enable a setting and their `--no-...` spellings disable it.
 | Syntax | Parser default | Description |
 | --- | --- | --- |
 | <a id="-use_parallel_vae"></a><a id="--use_parallel_vae"></a>`--use_parallel_vae` | `False` | Distribute supported VAE work across existing ranks. DistVAE uses row sharding by default; tiling can select tile dispatch. |
-| <a id="-parallel_vae_impl"></a><a id="--parallel_vae_impl"></a>`--parallel_vae_impl` `{distvae,sharded}` | `'distvae'` | With --use\_parallel\_vae: DistVAE adapters, or the row-sharded Wan VAE decode (AutoencoderKLWan only). |
+| <a id="-parallel_vae_impl"></a><a id="--parallel_vae_impl"></a>`--parallel_vae_impl` `{distvae,sharded}` | `'distvae'` | With --use\_parallel\_vae: DistVAE adapters, or the row-sharded VAE decode (Wan and Qwen-Image-2.1 VAEs only). |
 | <a id="-parallel_vae_halo"></a><a id="--parallel_vae_halo"></a>`--parallel_vae_halo` `{auto,nccl,sdma,sdma_kernel}` | `'auto'` | Halo-row transport of the sharded VAE decode: SDMA copy engines (ROCm; sdma\_kernel issues the copies from a GPU kernel), NCCL, or auto (sdma\_kernel where validated, else sdma, else NCCL). |
 | <a id="-enable_tiling"></a><a id="--enable_tiling"></a>`--enable_tiling` | `False` | Enable VAE tiling to save GPU memory. |
 | <a id="-enable_slicing"></a><a id="--enable_slicing"></a>`--enable_slicing` | `False` | Decode one batch item at a time to reduce GPU memory use. This has no effect when the batch size is 1. |

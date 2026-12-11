@@ -4,38 +4,56 @@ import pytest
 
 pytestmark = [pytest.mark.multi_gpu]
 
+# family -> latent frames; Qwen-Image-2.1 decodes one image
+_LATENTS = {"wan": 3, "qwenimage21": 1}
 
-def _small_vae():
+
+def _small_vae(family):
     import torch
-    from diffusers import AutoencoderKLWan
 
     torch.manual_seed(0)
-    vae = AutoencoderKLWan(
-        base_dim=32, z_dim=16, dim_mult=[1, 2, 4, 4], num_res_blocks=1, temperal_downsample=[False, True, True]
-    )
+    if family == "wan":
+        from diffusers import AutoencoderKLWan
+
+        vae = AutoencoderKLWan(
+            base_dim=32, z_dim=16, dim_mult=[1, 2, 4, 4], num_res_blocks=1, temperal_downsample=[False, True, True]
+        )
+    else:
+        from diffusers import AutoencoderKLQwenImage21
+
+        # up blocks: two with a temporal DupUp shortcut (factor_t 2), one spatial only, one without upsampling
+        vae = AutoencoderKLQwenImage21(
+            base_dim=32,
+            decoder_base_dim=48,
+            z_dim=16,
+            dim_mult=[1, 2, 4, 4],
+            num_res_blocks=1,
+            temperal_downsample=[False, True, True],
+            scale_factor_spatial=8,
+        )
     for p in vae.parameters():  # non-trivial norm scales and biases
         if p.dim() <= 1 or p.shape[1:] == (1, 1, 1):
             p.data.normal_(1.0 if p.dim() > 1 else 0.0, 0.1)
     return vae.to(device="cuda", dtype=torch.bfloat16).eval()
 
 
-def _worker(rank, world_size, init_method, halos):
+def _worker(rank, world_size, init_method, family, halos):
     import torch
     import torch.distributed as dist
-    from diffusers.models.autoencoders import autoencoder_kl_wan as wanmod
 
     from xfuser.model_executor.layers.vae_sharded import decode as wsd
 
+    _small = lambda: _small_vae(family)  # noqa: E731
     torch.cuda.set_device(rank)
     dist.init_process_group("nccl", init_method=init_method, rank=rank, world_size=world_size)
     try:
         g = torch.Generator(device="cuda").manual_seed(1)
-        z = torch.randn(1, 16, 3, 16, 24, device="cuda", dtype=torch.bfloat16, generator=g)
+        z = torch.randn(1, 16, _LATENTS[family], 16, 24, device="cuda", dtype=torch.bfloat16, generator=g)
         with torch.inference_mode():
-            ref = _small_vae().decode(z).sample.float()
+            ref = _small().decode(z).sample.float()
         outs = {}
         for halo in halos:
-            vae = _small_vae()
+            vae = _small()
             assert wsd.install(vae, None, halo=halo) == halo
             with torch.inference_mode():
                 for _ in range(2):  # a second decode reuses the history buffers and plans
@@ -47,8 +65,8 @@ def _worker(rank, world_size, init_method, halos):
         if len(outs) == 2:
             a, b = outs.values()
             assert torch.equal(a, b), "the halo transports must give bitwise equal videos"
-        vae = _small_vae()
-        assert not wsd.supports(_small_vae().float()), "an fp32 VAE never shards: it must stay on DistVAE"
+        vae = _small()
+        assert not wsd.supports(_small().float()), "an fp32 VAE never shards: it must stay on DistVAE"
         wsd.install(vae, None, halo=halos[-1])
         with torch.inference_mode():
             first = vae.decode(z).sample
@@ -57,7 +75,7 @@ def _worker(rank, world_size, init_method, halos):
             vae.to("cuda")
             assert torch.equal(vae.decode(z).sample, first), "a decode after offload must not reuse stale weights"
             # the runners load their models under inference mode: inference-tensor weights decode the same
-            loaded = _small_vae()
+            loaded = _small()
             assert loaded.decoder.conv_in.weight.is_inference()
             wsd.install(loaded, None, halo=halos[-1])
             assert torch.equal(loaded.decode(z).sample, first), "inference-tensor weights must decode the same"
@@ -68,16 +86,15 @@ def _worker(rank, world_size, init_method, halos):
             assert torch.equal(both[1:2], vae.decode(0.5 * z).sample)
             # bands of one or two latent rows (no interior rows to overlap the exchange with)
             zs = z[:, :, :, : 2 * world_size - 1]
-            small_ref = _small_vae().decode(zs).sample.float()
+            small_ref = _small().decode(zs).sample.float()
             small = vae.decode(zs).sample.float()
             rel = float((small - small_ref).norm() / small_ref.norm())
             assert rel < 2e-2, f"two-row bands differ from the stock decode by {rel:.3e}"
             # fewer latent rows than ranks: every rank runs diffusers' own decode
             zt = z[:, :, :, : world_size - 1]
-            assert torch.equal(vae.decode(zt).sample, _small_vae().decode(zt).sample)
+            assert torch.equal(vae.decode(zt).sample, _small().decode(zt).sample)
         # bound per instance: a fresh VAE still decodes with diffusers' own modules
-        assert wanmod.WanResidualBlock.forward is not None
-        assert "forward" not in vars(_small_vae().decoder.up_blocks[0].resnets[0])
+        assert "forward" not in vars(_small().decoder.up_blocks[0].resnets[0])
         dist.barrier()
     finally:
         # SDMA peer groups hold their process groups: release them while those still exist
@@ -87,13 +104,24 @@ def _worker(rank, world_size, init_method, halos):
         dist.destroy_process_group()
 
 
+def _family(name):
+    if name == "qwenimage21":
+        import diffusers
+
+        if not hasattr(diffusers, "AutoencoderKLQwenImage21"):
+            pytest.skip("installed diffusers does not include Qwen-Image-2.1")
+    return name
+
+
+@pytest.mark.parametrize("family", ["wan", "qwenimage21"])
 @pytest.mark.parametrize("world_size", [2, 4])
-def test_sharded_decode_over_nccl_matches_stock(accelerator_ranks, world_size):
-    accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(("nccl",),))
+def test_sharded_decode_over_nccl_matches_stock(accelerator_ranks, world_size, family):
+    accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(_family(family), ("nccl",)))
 
 
 @pytest.mark.rocm
+@pytest.mark.parametrize("family", ["wan", "qwenimage21"])
 @pytest.mark.parametrize("world_size", [2, 4])
 @pytest.mark.parametrize("sdma", ["sdma", "sdma_kernel"])
-def test_sharded_decode_over_sdma_matches_nccl_bitwise(accelerator_ranks, world_size, sdma):
-    accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(("nccl", sdma),))
+def test_sharded_decode_over_sdma_matches_nccl_bitwise(accelerator_ranks, world_size, sdma, family):
+    accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(_family(family), ("nccl", sdma)))

@@ -312,6 +312,151 @@ def test_head_groups_sent_in_parts(accelerator_ranks, kernel_issue):
     accelerator_ranks(_split_send_worker, world_size=2, timeout=300, args=(kernel_issue,))
 
 
+PACKED_HEAD_DIM = 128
+
+
+def _rows_format(rank, world, rows, heads, valid_kv_len):
+    """A stand-in packed format: a receiver's payload holds each head's rows from every sender in
+    turn (BF16), its scales one byte per (sender, row, head), with padding past the view. A
+    sender's part of its staging image is its rows head by head, then their scale bytes. K and V
+    rows past `valid_kv_len` are not sent."""
+    from xfuser.core.distributed.sdma import ulysses
+
+    h = heads // world
+    head_bytes = rows * PACKED_HEAD_DIM * 2
+    layouts = []
+    for role in range(3):
+        sent = rows if role == 0 or valid_kv_len is None else max(0, min(rows, valid_kv_len - rank * rows))
+        ranges = [
+            ulysses.PackedRange("payload", j * head_bytes, (j * world + rank) * head_bytes, sent * PACKED_HEAD_DIM * 2)
+            for j in range(h)
+        ]
+        ranges.append(ulysses.PackedRange("scale", h * head_bytes, rank * rows * h, sent * h))
+        layouts.append(
+            ulysses.PackedLayout(
+                payload_bytes=world * h * head_bytes,
+                scale_bytes=world * rows * h + 64,
+                scale_view_bytes=world * rows * h,
+                stage_bytes=h * head_bytes + rows * h,
+                ranges=tuple(r for r in ranges if r.length),
+            )
+        )
+    return layouts
+
+
+def _rows_image(values, scales):
+    """A sender's staging image in `_rows_format`: values [rows, world, h, d], scales [world, rows, h]."""
+    import torch
+
+    parts = []
+    for p in range(values.shape[1]):
+        payload = values[:, p].transpose(0, 1).contiguous().view(torch.uint8).reshape(-1)
+        parts += [payload, scales[p].reshape(-1)]
+    return torch.cat(parts)
+
+
+def _packed_wire_worker(rank, world_size, init_method, kernel_issue):
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.distributed import get_ulysses_parallel_group
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.core.distributed.sdma import ulysses
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch.set_grad_enabled(False)
+        ulysses.register_packed_format("test-rows", _rows_format)
+        group = get_ulysses_parallel_group()
+        failures = []
+        # (rows per rank, heads, K/V rows trimmed off the end, head groups), each after a dense call.
+        for call, (rows, heads, trim, groups) in enumerate([(64, 8, 0, 1), (64, 8, 40, 2), (256, 16, 100, 4)]):
+            wrong = exchange_mismatches(group, (1, 96, 96, 5, 5, 0, 0, True, 2, False), call, kernel_issue=kernel_issue)
+            if wrong:
+                failures.append(f"dense call before packed call {call}: {wrong} wrong elements")
+            valid = rows * world_size - trim if trim else None
+            per_rank = heads // world_size
+            wire = ulysses.PackedWire("test-rows", valid)
+            ex = ulysses.Exchange.make(
+                world_size, 1, PACKED_HEAD_DIM, torch.bfloat16, [rows] * 3, [per_rank] * 3, [(0, 0)] * 3, groups, wire
+            )
+
+            def generator(p, t):
+                return torch.Generator(device).manual_seed(100 * call + 3 * p + t)
+
+            # Every rank's inputs, so each rank knows what every sender put in its buffers.
+            values = [
+                [
+                    torch.randn(
+                        rows, world_size, per_rank, PACKED_HEAD_DIM, generator=generator(p, t), device=device
+                    ).to(torch.bfloat16)
+                    for t in range(3)
+                ]
+                for p in range(world_size)
+            ]
+            scales = [
+                [
+                    torch.randint(0, 256, (world_size, rows, per_rank), generator=generator(p, t), device=device).to(
+                        torch.uint8
+                    )
+                    for t in range(3)
+                ]
+                for p in range(world_size)
+            ]
+            seen = []
+
+            def attend(*views, heads):
+                seen.append([v.clone() for v in views])
+                out = torch.full((1, heads, world_size * rows, PACKED_HEAD_DIM), rank + 1.0, device=device)
+                return out.to(torch.bfloat16)
+
+            ulysses.begin(group, ex, kernel_issue=kernel_issue)
+            for gi, (h, _, _) in enumerate(ex.sizes):
+                off = ex.head_offset(gi, 0)
+                for t in range(3):
+                    image = _rows_image(values[rank][t][:, :, off : off + h], scales[rank][t][:, :, off : off + h])
+                    ulysses.send(group, gi, image, [t])
+            out = ulysses.finish(group, attend)
+
+            wrong = []
+            for gi, (h, _, _) in enumerate(ex.sizes):
+                off = ex.head_offset(gi, 0)
+                for t in range(3):
+                    payload = seen[gi][2 * t].view(torch.bfloat16).view(h, world_size, rows, PACKED_HEAD_DIM)
+                    scale = seen[gi][2 * t + 1].view(world_size, rows, h)
+                    for p in range(world_size):
+                        sent = rows if t == 0 or valid is None else max(0, min(rows, valid - p * rows))
+                        if not torch.equal(
+                            payload[:, p, :sent], values[p][t][:sent, rank, off : off + h].transpose(0, 1)
+                        ):
+                            wrong.append(f"group {gi} {'QKV'[t]} payload from rank {p}")
+                        if not torch.equal(scale[p, :sent], scales[p][t][rank, :sent, off : off + h]):
+                            wrong.append(f"group {gi} {'QKV'[t]} scales from rank {p}")
+            # Output: rank p's attention returned p + 1 for its heads.
+            order = [
+                p * per_rank + ex.head_offset(gi, 0) + j
+                for gi, (h, _, _) in enumerate(ex.sizes)
+                for p in range(world_size)
+                for j in range(h)
+            ]
+            expect = torch.tensor([o // per_rank + 1.0 for o in order])
+            if not torch.equal(out[0, :, order].float().mean((0, 2)).cpu(), expect):
+                wrong.append("output")
+            if wrong:
+                failures.append(f"rows {rows}, heads {heads}, trim {trim}, groups {groups}: {wrong}")
+        assert not failures, failures
+        dist.barrier()
+    finally:
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_packed_wire_carries_a_format_buffers(accelerator_ranks, kernel_issue):
+    """Q, K and V in a packed format land in every rank's buffers where the senders' layouts place
+    them, with head groups and trimmed K/V, each call after a dense one; the output comes back dense."""
+    accelerator_ranks(_packed_wire_worker, world_size=4, timeout=600, args=(kernel_issue,))
+
+
 def _ring_wrap_worker(rank, world_size, init_method):
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
@@ -700,7 +845,7 @@ def fused(request):
     return request.param
 
 
-def _grouped_model(fused=False):
+def _grouped_model(fused=False, head_dim=HEAD_DIM):
     """An attention module whose Q/K/V `usp_sdma.prepare` sets up to project per head group, with
     FLUX.3's fp32 `torch.nn.RMSNorm` Q/K norms, and `make(attn, rotary)`, which gives the
     `norm_rope` and `pack` for `grouped_qkv_attention`: a norm and rotation per head, as the
@@ -715,14 +860,14 @@ def _grouped_model(fused=False):
         def __init__(self, dim, heads):
             super().__init__()
             self.heads, self.processor = heads, Processor()
-            self.to_q, self.to_k, self.to_v = (torch.nn.Linear(dim, heads * HEAD_DIM) for _ in range(3))
-            self.norm_q, self.norm_k = (torch.nn.RMSNorm(HEAD_DIM, eps=1e-6) for _ in range(2))
+            self.to_q, self.to_k, self.to_v = (torch.nn.Linear(dim, heads * head_dim) for _ in range(3))
+            self.norm_q, self.norm_k = (torch.nn.RMSNorm(head_dim, eps=1e-6) for _ in range(2))
 
         def keep_norms_in_fp32(self):
             # As diffusers loads FLUX.3 (`_keep_in_fp32_modules`), with weights that are not all ones.
             with torch.no_grad():
                 for norm in (self.norm_q, self.norm_k):
-                    norm.float().weight.copy_(torch.randn(HEAD_DIM) * 0.2 + 1)
+                    norm.float().weight.copy_(torch.randn(head_dim) * 0.2 + 1)
             return self
 
     def norm_rope(q, k, v):
@@ -747,18 +892,18 @@ def _grouped_model(fused=False):
     return Attention, make
 
 
-def _rotary(generator, device, rows):
-    """Interleaved-pair RoPE tables of FLUX.3's form: fp32 [rows, HEAD_DIM]."""
+def _rotary(generator, device, rows, head_dim=HEAD_DIM):
+    """Interleaved-pair RoPE tables of FLUX.3's form: fp32 [rows, head_dim]."""
     import torch
 
-    angles = torch.rand(rows, HEAD_DIM // 2, generator=generator, device=device) * 50
+    angles = torch.rand(rows, head_dim // 2, generator=generator, device=device) * 50
     return tuple(t.repeat_interleave(2, dim=1) for t in (angles.cos(), angles.sin()))
 
 
 def _assert_pack_engages(attn, make, generator, device, world_size, head_groups):
-    """On gfx950 the FlyDSL pack must take the call, so that a FlyDSL that is installed but does
-    not load fails the fused cases rather than passing them on the fallback; elsewhere it must
-    leave the call to the fallback."""
+    """Where its kernel runs the FlyDSL pack must take the call, so that a FlyDSL that is installed
+    but does not load fails the fused cases rather than passing them on the fallback; elsewhere it
+    must leave the call to the fallback."""
     import torch
 
     from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
@@ -770,12 +915,12 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
     _, pack = make(attn, _rotary(generator, device, rows))
     with torch.no_grad():
         packed = pack(qkv, world_size, HEAD_DIM)
-    if fused_module._is_gfx950(qkv):
+    if fused_module._arch(qkv) in fused_module.FP8_FORMATS:
         error = aiter_import_error(_TENSOR_SHIM)
         assert fused_module.has_flydsl(), f"FlyDSL is installed but does not load: {error!r}"
         assert packed is not None, "the FlyDSL pack declined the call"
     else:
-        assert packed is None, "the FlyDSL pack took a call off gfx950"
+        assert packed is None, "the FlyDSL pack took a call on an architecture it does not serve"
 
 
 def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
@@ -859,6 +1004,202 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
 
 def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel_issue, fused):
     accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, fused))
+
+
+def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+    from xfuser.core.distributed import get_ulysses_parallel_group
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+    from xfuser.model_executor.layers.usp import USP
+
+    Attention, make = _grouped_model()
+    norm_rope = make(None, None)[0]
+
+    def plain(attn, x):
+        q, k, v = (m(x).unflatten(-1, (-1, HEAD_DIM)) for m in (attn.to_q, attn.to_k, attn.to_v))
+        return USP(*(t.transpose(1, 2) for t in norm_rope(q, k, v)))
+
+    def grouped(attn, x):
+        return usp_sdma.grouped_qkv_attention(
+            attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group()
+        )
+
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch._dynamo.config.recompile_limit = 64
+        _OPTIONS["kernel_issue"] = kernel_issue
+        torch.manual_seed(0)  # the same weights on every rank
+        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        for name in ("to_q", "to_k", "to_v"):
+            linear = getattr(attn, name)
+            quantized = xFuserMXFP6Linear(linear.in_features, linear.out_features, device=device)
+            quantized.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
+            setattr(attn, name, quantized)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        for groups in (2, 3):
+            previous = _configure("sdma", groups, overlap_qkv=True)
+            try:
+                usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+                assert attn._xfuser_sdma_qkv_mxfp6, "the MXFP6 Q/K/V were not split into head groups"
+                for compiled in (False, True):
+                    fn = torch.compile(grouped) if compiled else grouped
+                    for call in range(3):
+                        x = torch.randn(1, 192, 256, generator=generator, device=device, dtype=torch.bfloat16)
+                        actual = fn(attn, x)
+                        assert actual is not None, "the grouped path declined the call"
+                        _configure("default", 1)
+                        expected = plain(attn, x)
+                        _configure("sdma", groups, overlap_qkv=True)
+                        # Each group's GEMM computes its rows of the whole projection exactly;
+                        # compiled, the norm stays in fp32 where the eager reference rounds.
+                        torch.testing.assert_close(
+                            actual,
+                            expected,
+                            atol=1e-2 if compiled else 1e-5,
+                            rtol=1.6e-2,
+                            msg=lambda m: f"{groups} groups, compiled {compiled}, call {call}: {m}",
+                        )
+            finally:
+                _set_config(previous)
+        dist.barrier()
+    finally:
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_issue):
+    import importlib.util
+
+    import torch
+
+    if importlib.util.find_spec("aiter") is None or not torch.cuda.is_available():
+        pytest.skip("requires AITER on a ROCm device")
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch != "gfx950":
+        pytest.skip(f"AITER's MXFP6 GEMM requires gfx950, found {arch}")
+    accelerator_ranks(_grouped_mxfp6_worker, world_size=4, timeout=900, args=(kernel_issue,))
+
+
+def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
+    from types import SimpleNamespace
+
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed import fp8_comms, get_runtime_state, get_ulysses_parallel_group
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.usp import USP
+
+    # The head dimension of the FP8 kernels; one scale for Q, K, V and the output, as a fixed
+    # --fp8_comms_scale gives every layer.
+    head_dim, scale, rows = 128, 0.02, 192
+    Attention, make = _grouped_model(fused, head_dim)
+
+    def plain(attn, x, rotary):
+        q, k, v = (m(x).unflatten(-1, (-1, head_dim)) for m in (attn.to_q, attn.to_k, attn.to_v))
+        q, k, v = make(attn, rotary)[0](q, k, v)
+        return USP(*(t.transpose(1, 2) for t in (q, k, v)), attn_layer=attn)
+
+    def quant_pack(attn, rotary):
+        from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack
+
+        def pack(qkv, world, head_dim, scales, dtype):
+            return qkv_norm_rope_pack(
+                qkv, attn.norm_q, attn.norm_k, rotary, world=world, head_dim=head_dim, scales=scales, fp8_dtype=dtype
+            )
+
+        return pack
+
+    def grouped(attn, x, rotary):
+        norm_rope, pack = make(attn, rotary)
+        return usp_sdma.grouped_qkv_attention(
+            attn,
+            x,
+            norm_rope,
+            backend=None,
+            attention_kwargs={},
+            group=get_ulysses_parallel_group(),
+            pack=pack,
+            quant_pack=quant_pack(attn, rotary) if fused else None,
+        )
+
+    grad_enabled = torch.is_grad_enabled()
+    runtime = None
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        torch._dynamo.config.recompile_limit = 64
+        torch.set_grad_enabled(False)
+        _OPTIONS["kernel_issue"] = kernel_issue
+        runtime = get_runtime_state()
+        # As the runtime's backend it prepares the rotation its FP8 path applies to Q and K.
+        runtime.set_attention_backend(AttentionBackendType.AITER_FP8.name)
+        torch.manual_seed(0)  # the same weights on every rank
+        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        if fused:
+            attn.keep_norms_in_fp32()
+        # Synced scales, as after calibration: `owner` stands for the transformer.
+        owner = torch.nn.Module()
+        fp8_comms.register_fp8_comms_eligible_modules(owner, [attn])
+        fp8_comms.install_fp8_comms_layer_state(owner, [attn])
+        runtime.fp8_comms = fp8_comms.Fp8CommsState(fixed_scale=scale)
+        runtime.fp8_comms.register_model(owner, 1)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        previous = _configure("sdma", 2, overlap_qkv=True)
+        try:
+            usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+            if fused:
+                from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
+
+                qkv = torch.randn(1, rows, 3 * attn.heads // 2 * head_dim, device=device, dtype=torch.bfloat16)
+                scales = (attn.fp8_q_scale, attn.fp8_k_scale, attn.fp8_v_scale)
+                packed = quant_pack(attn, _rotary(generator, device, rows, head_dim))(
+                    qkv, world_size, head_dim, scales, fp8_comms.hadamard_wire_dtype(AttentionBackendType.AITER_FP8)
+                )
+                assert (packed is not None) == fused_module.serves_fp8(qkv), (
+                    "the quantizing pack takes the call where its kernel runs and nowhere else"
+                )
+            for compiled in (False, True):
+                fn = torch.compile(grouped) if compiled else grouped
+                for call in range(3):
+                    x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+                    rotary = _rotary(generator, device, rows, head_dim) if fused else None
+                    actual = fn(attn, x, rotary)
+                    if not fused:
+                        # No quantizing pack: the call stays with USP's path and the default all-to-all.
+                        assert actual is None
+                        continue
+                    assert actual is not None, "the grouped path declined the FP8 call"
+                    assert actual.dtype == x.dtype
+                    _configure("default", 1)
+                    expected = plain(attn, x, rotary)
+                    _configure("sdma", 2, overlap_qkv=True)
+                    # Both dequantize the output's FP8 grid; Q/K reach attention rounded differently
+                    # (per group, compiled, or by the pack kernel's fp32 rotation).
+                    error = (actual.float() - expected.float()).abs()
+                    assert error.max().item() <= 3 * scale and error.mean().item() <= scale / 4, (
+                        f"compiled {compiled}, call {call}: max {error.max().item():.4f}, mean {error.mean().item():.5f}"
+                    )
+        finally:
+            _set_config(previous)
+        dist.barrier()
+    finally:
+        if runtime is not None:
+            runtime.fp8_comms = None
+        torch.set_grad_enabled(grad_enabled)
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_grouped_qkv_projection_carries_fp8_communication(accelerator_ranks, kernel_issue, fused):
+    accelerator_ranks(_grouped_fp8_worker, world_size=4, timeout=900, args=(kernel_issue, fused))
 
 
 def _captured_grouped_worker(rank, world_size, init_method, fused):

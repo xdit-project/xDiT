@@ -538,9 +538,39 @@ def test_sol_attn_publishes_a_head_cost_without_changing_the_output(recipe):
     assert (cost_sink <= num_q_tiles * _kv_blocks(key, recipe)).all()
 
 
+@pytest.mark.parametrize("recipe", ["fp8", "i8fp8"])
+@pytest.mark.parametrize("valid", [1024, 1001])
+def test_prequantized_operands_reproduce_the_raw_path(recipe, valid):
+    """Attention A2A's input hop quantizes Q/K/V with the recipe's own quantizers before the
+    exchange. Handed those codes, the prequantized entry point has to compute exactly what the raw
+    one computes from the bf16 operands, a trailing key pad dropped by length included."""
+    _require_sol_recipe(recipe)
+    from aiter.ops.mha_v4 import quantize_fp8, quantize_fp8_rotated, quantize_int8
+
+    from xfuser.core.attention.sparsity.sol import sol_attn_bhsd, sol_attn_bshd_prequantized
+
+    query, key, value = _operands()
+    quantize_qk = quantize_int8 if recipe == "i8fp8" else quantize_fp8_rotated
+
+    def bshd(tensor):
+        return tensor.permute(0, 2, 1, 3).contiguous()
+
+    with torch.no_grad():
+        q, q_descale = quantize_qk(bshd(query))
+        k, k_descale = quantize_qk(bshd(key)[:, :valid])
+        v, v_descale = quantize_fp8(bshd(value)[:, :valid])
+        expected, _ = sol_attn_bhsd(query, key, value, beta=0.5, recipe=recipe, key_seqlen=valid)
+        out = sol_attn_bshd_prequantized(q, k, v, q_descale, k_descale, v_descale, recipe=recipe, beta=0.5)
+
+    assert torch.equal(out.permute(0, 2, 1, 3), expected)
+
+
 @pytest.mark.parametrize("recipe", ALL_RECIPES)
-@pytest.mark.parametrize("seqlen", [1024, 1008])
-@pytest.mark.parametrize("head_cost", [False, True])
+@pytest.mark.parametrize(
+    ("seqlen", "head_cost"),
+    [(1024, False), (1008, False), (1008, True)],
+    ids=["whole-raw", "ragged-raw", "ragged-head-cost"],
+)
 def test_sol_attn_holds_one_graph(recipe, seqlen, head_cost):
     """fullgraph=True, because a break here lands in the middle of every attention layer.
 
@@ -549,6 +579,10 @@ def test_sol_attn_holds_one_graph(recipe, seqlen, head_cost):
     Every row is covered because they take different branches: the ragged seqlen reaches the K/V
     tail, the head cost swaps the raw entry point for the packed one, and the MX rows carry their
     own quantizers, packed views and pooled scales through it.
+
+    Three cases per row reach each branch. A ragged call gets a K/V tail pad, or ragged K/V on a
+    row whose kernel masks a short last block itself. Ragged K/V reaches the raw and the packed
+    entry points with shapes that a whole call does not give, so each entry point gets a ragged call.
     """
     _require_sol_recipe(recipe)
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd

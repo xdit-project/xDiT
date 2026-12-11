@@ -78,9 +78,7 @@ def _select_output_owner(output: DiffusionOutput | None) -> int:
     if backend == "nccl":
         device = torch.device("cuda", torch.cuda.current_device())
     elif backend == "hccl":
-        # NPU collective backend: hccl only all-reduces NPU tensors — a CPU
-        # candidate raises "RuntimeError: No backend type associated with device
-        # type cpu" at the all_reduce below. Mirror the nccl branch on npu.
+        # hccl only all-reduces NPU tensors; mirror the nccl branch on npu.
         from xfuser.envs import _is_npu
 
         if not _is_npu():
@@ -180,12 +178,14 @@ class xFuserModelRunner:
     def cleanup(self) -> None:
         """Release the initialized pipeline, device caches, and distributed state."""
         from xfuser.core.distributed import get_runtime_state
+        from xfuser.envs import get_timing_module
 
+        timing_module = get_timing_module()
         torch.compiler.reset()
-        torch.cuda.synchronize()
+        timing_module.synchronize()
         del self.model.pipe
         gc.collect()
-        torch.cuda.empty_cache()
+        timing_module.empty_cache()
         get_runtime_state().destroy_distributed_env()
         _log("Cleaned up resources.")
 

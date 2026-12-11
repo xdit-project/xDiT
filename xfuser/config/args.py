@@ -221,12 +221,14 @@ def _add_attention_a2a_args(parser) -> None:
         choices=ATTENTION_A2A_OUTPUT_HOPS,
         default="none",
         help=(
-            "Attention A2A output-hop transport. 'mori' quantizes the MHA output "
-            "to the activation format of the following output-projection GEMM "
-            "(TorchAO FP8, MXFP4, MXFP6, or A6W4) and performs the inverse "
-            "Ulysses all-to-all through MoRI. Requires an enabled "
-            "--attention_a2a profile and a --gemm_quantization profile built "
-            "from fp8, fp4, fp6, or a6w4."
+            "Attention A2A output-hop transport. 'mori' quantizes the attention "
+            "output to the activation format of the following output-projection "
+            "GEMM (TorchAO FP8, MXFP4, MXFP6, or A6W4) and performs the inverse "
+            "Ulysses all-to-all through MoRI. Requires a --gemm_quantization "
+            "profile built from fp8, fp4, fp6, or a6w4. It serves any attention "
+            "backend: with --attention_a2a none, or under --attention_a2a auto "
+            "for a backend without an input recipe such as Sol-Attn's MX rows, "
+            "the input takes the regular all-to-all and only the output hop runs."
         ),
     )
 
@@ -283,6 +285,8 @@ class xFuserArgs:
     shard_dit: Optional[bool] = False
     ulysses_degree: Optional[int] = 1
     ring_degree: Optional[int] = 1
+    attn2d_row_degree: int = 1
+    attn2d_col_degree: int = 1
     # tensor parallel
     tensor_parallel_degree: int = 1
     text_encoder_tp_degree: int = 1
@@ -377,6 +381,7 @@ class xFuserArgs:
     output_directory: str = "."
     input_images: Optional[List[str]] = None
     resize_input_images: bool = False
+    prompt_upsampling: bool = False
     task: Optional[str] = None
     batch_size: Optional[int] = None
     dataset_path: Optional[str] = None
@@ -476,6 +481,7 @@ class xFuserArgs:
         if self.mha_v4_kv_splits is not None:
             self.mha_v4_kv_splits = _normalize_mha_v4_kv_splits(self.mha_v4_kv_splits)
         self._validate_ulysses_a2a()
+        self._validate_compile_flags()
         if self.warmup_steps < 0:
             raise ValueError("--warmup_steps must be greater than or equal to 0")
         if self.pipefusion_parallel_degree > 1 and self.warmup_steps < 1:
@@ -523,12 +529,41 @@ class xFuserArgs:
                 self.cache_method = "teacache"
         if self.pipefusion_parallel_degree > 1 and self.cache_method is not None and self.cache_method != "pipefusion":
             raise ValueError(f"PipeFusion step caching requires --cache_method pipefusion; got {self.cache_method!r}.")
-        if self.cache_method == "pipefusion" and self.pipefusion_parallel_degree <= 1:
-            raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+        if self.cache_method == "pipefusion":
+            # NPU pins pipeline_parallel_degree to 1, so PipeFusion's step cache
+            # cannot run there (NPU cache set: teacache/fbcache/dbcache).
+            from xfuser.envs import _is_npu
+
+            if _is_npu():
+                raise ValueError(
+                    "--cache_method pipefusion is not available on NPU (PipeFusion requires "
+                    "pipeline_parallel_degree > 1, which NPU pins to 1); use teacache, "
+                    "fbcache, or dbcache."
+                )
+            if self.pipefusion_parallel_degree <= 1:
+                raise ValueError("--cache_method pipefusion requires --pipefusion_parallel_degree greater than 1.")
+
+    def _validate_compile_flags(self) -> None:
+        # onediff compiles with nexfort (O3), which has no NPU backend.
+        if self.use_onediff:
+            from xfuser.envs import _is_npu
+
+            if _is_npu():
+                raise ValueError(
+                    "--use_onediff (onediff/nexfort compile) is not supported on NPU; use --use_torch_compile instead."
+                )
 
     def _validate_ulysses_a2a(self) -> None:
         if self.ulysses_a2a not in ("default", "sdma"):
             raise ValueError(f"--ulysses_a2a must be default or sdma; got {self.ulysses_a2a!r}")
+        # SDMA copy engines are ROCm-only; the NPU default is the hccl A2A collective.
+        from xfuser.envs import _is_npu
+
+        if self.ulysses_a2a == "sdma" and _is_npu():
+            raise ValueError(
+                "--ulysses_a2a sdma (SDMA copy engines) is ROCm-only and not supported on NPU; "
+                "use --ulysses_a2a default (hccl A2A)."
+            )
         tuning = (
             self.ulysses_sdma_head_groups is not None
             or self.ulysses_sdma_group_streams
@@ -539,6 +574,11 @@ class xFuserArgs:
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
         if self.ulysses_sdma_head_groups is not None and self.ulysses_sdma_head_groups < 1:
             raise ValueError("--ulysses_sdma_head_groups must be at least 1")
+        if self.attn2d_row_degree * self.attn2d_col_degree > 1:
+            if self.ulysses_a2a == "sdma":
+                raise ValueError("--ulysses_a2a sdma does not support Attention2D")
+            if self.use_fp8_comms:
+                raise ValueError("--use_fp8_comms does not support Attention2D")
 
     def _resolve_attention_a2a(self) -> None:
         config = AttentionA2AConfig(
@@ -551,8 +591,42 @@ class xFuserArgs:
         self.attention_a2a = config.profile
         self.attention_a2a_hadamard = config.hadamard
         self.attention_a2a_output = config.output
-        if not config.enabled:
+        if not config.any_enabled:
             return
+        option = "--attention_a2a" if config.enabled else "--attention_a2a_output mori"
+        if self.attn2d_row_degree * self.attn2d_col_degree > 1:
+            raise ValueError(f"{option} does not support Attention2D")
+        # The AITER CUDA/ROCm transport is not enabled on NPU.
+        from xfuser.envs import _is_npu
+
+        if _is_npu():
+            raise ValueError(
+                f"{option} is not enabled on NPU: Attention A2A uses the "
+                "AITER CUDA/ROCm quantized-sidestream transport."
+            )
+        if config.enabled:
+            self._validate_attention_a2a_backends(config)
+        if self.use_fp8_comms:
+            raise ValueError(f"{option} and --use_fp8_comms are mutually exclusive")
+        if self.ulysses_a2a == "sdma":
+            raise ValueError(f"{option} and --ulysses_a2a sdma are mutually exclusive")
+        if self.ulysses_degree not in (2, 4, 8):
+            raise ValueError(f"{option} requires --ulysses_degree 2, 4, or 8")
+        effective_batch = (
+            self.batch_size if self.batch_size is not None else len(self.prompt) if isinstance(self.prompt, list) else 1
+        )
+        if effective_batch != 1:
+            raise ValueError(f"{option} currently requires batch size 1")
+        if self.ring_degree != 1:
+            raise ValueError(f"{option} does not support ring parallelism")
+        if self.use_sparseattn_head_balance:
+            raise ValueError(f"{option} does not support sparse-attention head balancing")
+
+    def _validate_attention_a2a_backends(self, config: AttentionA2AConfig) -> None:
+        """Resolve the input-hop profile of every attention backend the run schedules.
+
+        Raises for a backend that no enabled hop serves.
+        """
         if self.use_hybrid_attn_schedule:
             if not config.is_auto:
                 raise ValueError(
@@ -585,21 +659,6 @@ class xFuserArgs:
             )
         else:
             config.resolve_for_backend(self.attention_backend)
-        if self.use_fp8_comms:
-            raise ValueError("--attention_a2a and --use_fp8_comms are mutually exclusive")
-        if self.ulysses_a2a == "sdma":
-            raise ValueError("--attention_a2a and --ulysses_a2a sdma are mutually exclusive")
-        if self.ulysses_degree not in (2, 4, 8):
-            raise ValueError("--attention_a2a requires --ulysses_degree 2, 4, or 8")
-        effective_batch = (
-            self.batch_size if self.batch_size is not None else len(self.prompt) if isinstance(self.prompt, list) else 1
-        )
-        if effective_batch != 1:
-            raise ValueError("--attention_a2a currently requires batch size 1")
-        if self.ring_degree != 1:
-            raise ValueError("--attention_a2a does not support ring parallelism")
-        if self.use_sparseattn_head_balance:
-            raise ValueError("--attention_a2a does not support sparse-attention head balancing")
 
     def _validate_attention_a2a_output(self) -> None:
         if self.attention_a2a_output == "none":
@@ -830,6 +889,18 @@ class xFuserArgs:
             help="Ring sequence parallel degree. Used in attention layer.",
         )
         parallel_group.add_argument(
+            "--attn2d_row_degree",
+            type=int,
+            default=1,
+            help="Attention2D query-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parallel_group.add_argument(
+            "--attn2d_col_degree",
+            type=int,
+            default=1,
+            help="Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parallel_group.add_argument(
             "--shard_dit",
             action="store_true",
             help="Enable DiT model sharding. Used together with sequence parallelism.",
@@ -1001,7 +1072,8 @@ class xFuserArgs:
             "--ulysses_sdma_head_groups",
             type=int,
             default=None,
-            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2); a "
+            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )
@@ -1192,6 +1264,18 @@ class xFuserArgs:
             type=int,
             default=1,
             help="Ring sequence parallel degree. Used in attention layer.",
+        )
+        parser.add_argument(
+            "--attn2d_row_degree",
+            type=int,
+            default=1,
+            help="Attention2D query-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
+        )
+        parser.add_argument(
+            "--attn2d_col_degree",
+            type=int,
+            default=1,
+            help="Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring_degree=1.",
         )
         parser.add_argument(
             "--pipefusion_parallel_degree",
@@ -1432,7 +1516,8 @@ class xFuserArgs:
             "--ulysses_sdma_head_groups",
             type=int,
             default=None,
-            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2); a "
+            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )
@@ -1545,6 +1630,15 @@ class xFuserArgs:
             default=False,
             action="store_true",
             help="Whether to resize and crop the input image(s) to the specified width and height.",
+        )
+        parser.add_argument(
+            "--prompt_upsampling",
+            default=False,
+            action="store_true",
+            help=(
+                "Rewrite each prompt with the model's prompt upsampler before generation, on models that have one. "
+                "The upsampler can run code from the Hub; see the model's documentation."
+            ),
         )
         parser.add_argument(
             "--task", default=None, help="Task to perform. Only applicable if the model supports multiple tasks."
@@ -1984,7 +2078,7 @@ class xFuserArgs:
             ),
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
-                head_groups=self.ulysses_sdma_head_groups or 2,
+                head_groups=self.ulysses_sdma_head_groups,
                 group_streams=self.ulysses_sdma_group_streams,
                 overlap_qkv=self.ulysses_sdma_overlap_qkv,
                 kernel_issue=self.ulysses_sdma_kernel_issue,
@@ -2011,6 +2105,8 @@ class xFuserArgs:
             sp_config=SequenceParallelConfig(
                 ulysses_degree=self.ulysses_degree,
                 ring_degree=self.ring_degree,
+                attn2d_row_degree=self.attn2d_row_degree,
+                attn2d_col_degree=self.attn2d_col_degree,
                 shard_dit=self.shard_dit,
                 dit_parallel_size=self.dit_parallel_size,
             ),

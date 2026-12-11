@@ -24,7 +24,7 @@ outputs and measurements. Features vary by model and hardware; start with the
 
 ### Install
 
-Install PyTorch for your device, then install xDiT:
+Install PyTorch 2.5 or newer for your device, then install xDiT:
 
 ```bash
 pip install xfuser
@@ -32,7 +32,9 @@ pip install xfuser
 pip install "xfuser[cache-dit,torchao]"
 ```
 
-The base package includes DistVAE and Yunchang. Some models require newer
+The base package includes DistVAE. StepVideo and Sana linear attention with
+sequence parallelism also need Yunchang: install `xfuser[yunchang]`.
+Some models require newer
 Diffusers or Transformers than the package minimum. See the
 [installation guide](docs/runner/installation.md) for source builds, optional
 packages, and CUDA, ROCm, and Ascend containers.

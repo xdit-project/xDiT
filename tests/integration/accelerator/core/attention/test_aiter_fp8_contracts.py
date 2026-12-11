@@ -213,6 +213,20 @@ def test_mha_v4_path_hands_over_unrotated_qk(fp8_kernel, monkeypatch):
     assert calls["formats"] == (4, 4, 4)
 
 
+def test_a_static_scale_saturates_values_beyond_the_range(fp8_kernel, monkeypatch):
+    if not torch.cuda.is_available():
+        pytest.skip("requires a ROCm device")
+    monkeypatch.setenv("XFUSER_AITER_FP8_STATIC_SCALE_WITH_DESCALE", "2")
+    fp8 = fp8_kernel.aiter.dtypes.fp8
+    limit = 2 * torch.finfo(fp8).max
+    tensor = torch.tensor([0.5, -3.0, limit, 1.5 * limit, -4 * limit], device="cuda").to(torch.bfloat16)
+
+    for quantized, descale in fp8_kernel._quantize(tensor, tensor, tensor):
+        assert quantized.dtype == fp8
+        assert torch.equal(descale.cpu(), torch.tensor([2.0]))
+        assert torch.equal(quantized.float(), (tensor.float() / 2).clamp(-limit / 2, limit / 2).to(fp8).float())
+
+
 def test_dense_path_rotates_qk_before_quantising(fp8_kernel, monkeypatch):
     """The dense and varlen kernels expect pre-rotated Q/K, unlike MHA v4."""
     calls = {}

@@ -4,6 +4,7 @@ import torch.nn.functional as F
 from xfuser.core.distributed import (
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
+    get_ulysses_parallel_world_size,
 )
 from xfuser.model_executor.layers.usp import USP
 from xfuser.model_executor.layers.attention_processor import (
@@ -20,16 +21,28 @@ def _rotate_half(hidden_states: torch.Tensor) -> torch.Tensor:
     return torch.cat((-hidden_states[..., half:], hidden_states[..., :half]), dim=-1)
 
 
-def _make_xfuser_ideogram4_attention_processor():
-    from diffusers.models.transformers.transformer_ideogram4 import (
-        Ideogram4AttnProcessor,
-    )
+def _ulysses_degree() -> int:
+    try:
+        return get_ulysses_parallel_world_size()
+    except AssertionError:
+        return 1
 
-    @xFuserAttentionProcessorRegister.register(Ideogram4AttnProcessor)
-    class xFuserIdeogram4AttnProcessor(Ideogram4AttnProcessor):
+
+def make_xfuser_ideogram_attention_processor(base_processor_class):
+    """The USP processor for an Ideogram attention processor class.
+
+    Ideogram 4.6 copies Ideogram 4's processor, so both models share this body.
+    ``valid_kv_len`` is the real sequence length when the transformer padded the
+    sequence to a multiple of the SP degree, so the pad keys are dropped after the
+    all-to-all; None when there is no pad.
+    """
+
+    @xFuserAttentionProcessorRegister.register(base_processor_class)
+    class xFuserIdeogramAttnProcessor(base_processor_class):
         def __init__(self) -> None:
             super().__init__()
             self.attention_function = USP
+            self.valid_kv_len: int | None = None
 
         def __call__(
             self,
@@ -60,15 +73,38 @@ def _make_xfuser_ideogram4_attention_processor():
             query = (query * cos) + (_rotate_half(query) * sin)
             key = (key * cos) + (_rotate_half(key) * sin)
 
+            query, key, value = (x.transpose(1, 2) for x in (query, key, value))
+            # Ulysses hands each rank an equal share of heads. Zero heads, appended where the
+            # degree does not divide the head count, produce zero rows and are dropped after.
+            pad_heads = -attn.num_heads % _ulysses_degree()
+            if pad_heads:
+                query, key, value = (F.pad(x, (0, 0, 0, 0, 0, pad_heads)) for x in (query, key, value))
+            attention_kwargs = None if self.valid_kv_len is None else {"valid_kv_len": self.valid_kv_len}
+            # One all-to-all carries Q, K and V; attn_layer finds the layer's FP8-comms state.
             hidden_states = self.attention_function(
-                query.transpose(1, 2),
-                key.transpose(1, 2),
-                value.transpose(1, 2),
-            ).transpose(1, 2)
+                query,
+                key,
+                value,
+                attn_layer=attn,
+                attention_kwargs=attention_kwargs,
+                combine_qkv_a2a=True,
+            )
+            hidden_states = hidden_states[:, : attn.num_heads].transpose(1, 2)
             hidden_states = hidden_states.flatten(2, 3).type_as(query)
             return attn.to_out[0](hidden_states)
 
-    return xFuserIdeogram4AttnProcessor
+    xFuserIdeogramAttnProcessor.__name__ = xFuserIdeogramAttnProcessor.__qualname__ = (
+        f"xFuser{base_processor_class.__name__}"
+    )
+    return xFuserIdeogramAttnProcessor
+
+
+def _make_xfuser_ideogram4_attention_processor():
+    from diffusers.models.transformers.transformer_ideogram4 import (
+        Ideogram4AttnProcessor,
+    )
+
+    return make_xfuser_ideogram_attention_processor(Ideogram4AttnProcessor)
 
 
 def _make_xfuser_ideogram4_transformer_wrapper():
@@ -84,8 +120,10 @@ def _make_xfuser_ideogram4_transformer_wrapper():
 
     class xFuserIdeogram4Transformer2DWrapper(Ideogram4Transformer2DModel):
         def _install_xfuser_processors(self) -> None:
+            # One processor for every layer, so the forward sets valid_kv_len once per call.
+            self._xfuser_processor = processor_class()
             for layer in self.layers:
-                layer.attention.set_processor(processor_class())
+                layer.attention.set_processor(self._xfuser_processor)
 
         @classmethod
         def from_pretrained(cls, *args, **kwargs):
@@ -139,9 +177,7 @@ def _make_xfuser_ideogram4_transformer_wrapper():
                 and torch.equal(image_counts, image_counts[:1].expand_as(image_counts))
                 and torch.equal(pad_counts, pad_counts[:1].expand_as(pad_counts))
             ):
-                raise ValueError(
-                    "Ideogram 4 xDiT requires prompts in the same batch to have equal token lengths."
-                )
+                raise ValueError("Ideogram 4 xDiT requires prompts in the same batch to have equal token lengths.")
 
             layout = (
                 int(pad_counts[0].item()),
@@ -168,13 +204,9 @@ def _make_xfuser_ideogram4_transformer_wrapper():
 
             batch_size, _, in_channels = hidden_states.shape
             if in_channels != self.in_channels:
-                raise ValueError(
-                    f"Expected last dim {self.in_channels}, got {in_channels}."
-                )
+                raise ValueError(f"Expected last dim {self.in_channels}, got {in_channels}.")
 
-            num_pad_tokens, num_text_tokens, num_image_tokens = (
-                self._get_sequence_layout(indicator)
-            )
+            num_pad_tokens, num_text_tokens, num_image_tokens = self._get_sequence_layout(indicator)
             text_start = num_pad_tokens
             image_start = text_start + num_text_tokens
 
@@ -244,6 +276,8 @@ def _make_xfuser_ideogram4_transformer_wrapper():
                 cos.to(hidden_states.dtype),
                 sin.to(hidden_states.dtype),
             )
+            # The pad rows would otherwise take part in every row's attention as keys.
+            self._xfuser_processor.valid_kv_len = sequence_length if pad_amount else None
 
             for block in self.layers:
                 if torch.is_grad_enabled() and self.gradient_checkpointing:

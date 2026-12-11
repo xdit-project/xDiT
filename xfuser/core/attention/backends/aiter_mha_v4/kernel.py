@@ -32,7 +32,7 @@ from xfuser.core.attention.sparsity.sparge import (
 from xfuser.core.attention.spec import AttnCall
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
 
-from .spec import FORMATS, Fmt, MhaV4Format, Scale
+from .spec import FORMATS, SERVED_HEAD_DIMS, Fmt, MhaV4Format, Scale
 
 FORMAT = {f: getattr(AttentionFormat, f.name) for f in Fmt if f is not Fmt.NATIVE_FP8}
 FORMAT[Fmt.NATIVE_FP8] = native_fp8_format()
@@ -79,6 +79,22 @@ def _legacy_kv_tile() -> int:
         return 64 if "gfx942" in device_arch() else 128
 
 
+def _operands(fmt: MhaV4Format) -> tuple[int, ...]:
+    """The values that pick ``fmt``'s row in AITER's kernel manifest."""
+    # Not hoisted: older AITER builds have none of these.
+    from aiter.ops.mha_v4 import mha_v4_operands, scale_modes_for_formats
+
+    qk, v = FORMAT[fmt.qk], FORMAT[fmt.v]
+    if fmt.qk_scale is None:
+        scales = scale_modes_for_formats(qk, qk, v)
+    else:
+        scales = (SCALE[fmt.qk_scale], SCALE[fmt.qk_scale], SCALE[fmt.v_scale])
+    # AITER repacks an MX V for the FP6 P operand on every row that has one,
+    # dense and sparse alike, so the row is only found under that pack.
+    pack = AttentionPack.V_FOR_FP6_P if fmt.v in (Fmt.MXFP6, Fmt.MXFP4) else AttentionPack.DEFAULT
+    return mha_v4_operands(qk, qk, v, *scales, pack)
+
+
 def _sparse_geometries(fmt: MhaV4Format) -> dict[Optional[tuple[int, int]], SparseGeometry]:
     """Every tile this GPU serves ``fmt``'s sparse row at, keyed by tile, plus
     its default under None. Empty when the format has no sparse row here."""
@@ -91,20 +107,10 @@ def _sparse_geometries(fmt: MhaV4Format) -> dict[Optional[tuple[int, int]], Spar
         MHA_V4_SPARSE_MODE,
         mha_v4_block_tile,
         mha_v4_block_tiles,
-        mha_v4_operands,
         mha_v4_ragged_kv,
-        scale_modes_for_formats,
     )
 
-    qk, v = FORMAT[fmt.qk], FORMAT[fmt.v]
-    if fmt.qk_scale is None:
-        scales = scale_modes_for_formats(qk, qk, v)
-    else:
-        scales = (SCALE[fmt.qk_scale], SCALE[fmt.qk_scale], SCALE[fmt.v_scale])
-    # AITER repacks an MX V for the FP6 P operand on every row that has one,
-    # dense and sparse alike, so the row is only found under that pack.
-    pack = AttentionPack.V_FOR_FP6_P if fmt.v in (Fmt.MXFP6, Fmt.MXFP4) else AttentionPack.DEFAULT
-    operands = mha_v4_operands(qk, qk, v, *scales, pack)
+    operands = _operands(fmt)
     default = mha_v4_block_tile(operands, MHA_V4_SPARSE_MODE)
     if not default[1]:
         return {}
@@ -121,6 +127,64 @@ def _sparse_geometries(fmt: MhaV4Format) -> dict[Optional[tuple[int, int]], Spar
 # format this GPU has no sparse row for has no entries; its spec is unselectable
 # there, so the lookup never happens.
 SPARSE_GEOMETRY = {fmt.name: _sparse_geometries(fmt) for fmt in FORMATS if fmt.sparge_on is not None}
+
+
+def _no_kernel(backend: str, kind: str) -> str:
+    return f"{backend}: the installed AITER has no MHA v4 {kind} kernel for this format on {device_arch()}"
+
+
+def _missing_dense_kernel(fmt: MhaV4Format) -> Optional[str]:
+    """Why the installed AITER cannot launch ``fmt``'s dense row here, or None.
+
+    The spec admits a device by architecture, but a given AITER need not ship
+    every row for it: gfx942 BF16 and BF16/FP8 came after AITER v0.1.30
+    (ROCm/aiter#7394), and without them a launch raises "no MHA v4 kernel".
+    """
+    try:
+        # AITER answers dense rows only through this private helper.
+        from aiter.ops.mha_v4 import _mha_v4_dense_kv_tile
+
+        if _mha_v4_dense_kv_tile(_operands(fmt), 128):
+            return None
+    except (ImportError, AttributeError):
+        return None  # This AITER cannot tell; the launch decides.
+    except ValueError as error:  # No MHA v4 manifest at all for this GPU.
+        return f"AITER_{fmt.name}: {error}"
+    return _no_kernel(f"AITER_{fmt.name}", "dense")
+
+
+# Read once, here, at backend selection, for the reason SPARSE_GEOMETRY is.
+# Keyed by backend name; a backend absent from it has its kernel. The spec's
+# requires reads it, so a backend without its kernel is unavailable.
+MISSING_KERNEL = {
+    f"AITER_{fmt.name}": reason for fmt in FORMATS if fmt.dense and (reason := _missing_dense_kernel(fmt)) is not None
+} | {
+    f"AITER_{fmt.name}_SPARGE": _no_kernel(f"AITER_{fmt.name}_SPARGE", "sparse")
+    for fmt in FORMATS
+    if fmt.sparge_on is not None and not SPARSE_GEOMETRY[fmt.name]
+}
+
+
+def _served_head_dims(fmt: MhaV4Format) -> tuple[int, ...]:
+    """The head dims the installed AITER has ``fmt``'s dense row for on this GPU.
+
+    Never raises: this runs when the module is imported, and every MHA v4 backend, at
+    head dim 128 too, imports it. Anything this AITER cannot answer leaves 128 alone,
+    as _missing_dense_kernel does.
+    """
+    try:
+        from aiter.ops.mha_v4 import _mha_v4_dense_kv_tile
+
+        operands = _operands(fmt)
+        served = [head_dim for head_dim in (128, 256) if _mha_v4_dense_kv_tile(operands, head_dim)]
+    except (ImportError, AttributeError, ValueError):
+        return (128,)
+    return tuple(served) or (128,)
+
+
+# Read once, here, at backend selection, for the reason SPARSE_GEOMETRY is; the spec's per-call
+# head-dim check reads the table.
+SERVED_HEAD_DIMS.update({f"AITER_{fmt.name}": _served_head_dims(fmt) for fmt in FORMATS if fmt.dense})
 
 
 def check_sparse_block_size(runtime_config, *, fmt: MhaV4Format) -> None:
@@ -277,13 +341,11 @@ def _shorten_keys(key, value, call: AttnCall, fmt: MhaV4Format):
     batch, seq_len, heads, head_dim = key.shape
     flat = (batch * seq_len, heads, head_dim)
     indices = call.varlen.indices_k
-    k_packed = torch.index_select(key.reshape(flat), 0, indices)
-    v_packed = torch.index_select(value.reshape(flat), 0, indices)
 
     if batch == 1:
         return (
-            k_packed.reshape(1, -1, heads, head_dim),
-            v_packed.reshape(1, -1, heads, head_dim),
+            torch.index_select(key.reshape(flat), 0, indices).reshape(1, -1, heads, head_dim),
+            torch.index_select(value.reshape(flat), 0, indices).reshape(1, -1, heads, head_dim),
             None,
         )
 
@@ -303,25 +365,34 @@ def _shorten_keys(key, value, call: AttnCall, fmt: MhaV4Format):
             "configuration whose per-call batch is one."
         )
 
-    # Scatter the packed rows back into a [batch, max_k, ...] buffer, one
-    # sequence per row, and hand the true lengths over. The zeros are never
-    # visited, which is what makes this exact rather than approximate.
-    device = k_packed.device
-    cu_k = call.varlen.cu_seqlens_k.to(device=device, dtype=torch.int32)
-    lengths = (cu_k[1:] - cu_k[:-1]).contiguous()
-    # Each packed row's sequence is found by searching the boundaries, whose
-    # output has the shape of `rows`. repeat_interleave over the lengths gives
-    # the same indices, but its output shape depends on their values, which
-    # torch.compile cannot trace: it would split the graph at every call.
-    bounds = cu_k.to(torch.int64)
-    rows = torch.arange(k_packed.shape[0], device=device)
-    row = torch.searchsorted(bounds[1:], rows, right=True)
-    slot = rows - bounds[row]
-    shape = (batch, int(call.varlen.max_seqlen_k), heads, head_dim)
-    key, value = k_packed.new_zeros(shape), v_packed.new_zeros(shape)
-    key[row, slot] = k_packed
-    value[row, slot] = v_packed
-    return key, value, lengths
+    cu_k = call.varlen.cu_seqlens_k.to(device=key.device, dtype=torch.int64)
+    lengths = cu_k[1:] - cu_k[:-1]
+    max_k = int(call.varlen.max_seqlen_k)
+    shape = (batch, max_k, heads, head_dim)
+    if torch.compiler.is_compiling():
+        # Inductor fuses this scatter around the all-to-all; the gather below
+        # measured 0.5% slower there. searchsorted rather than repeat_interleave,
+        # whose value-dependent output shape would break the graph.
+        k_packed = torch.index_select(key.reshape(flat), 0, indices)
+        v_packed = torch.index_select(value.reshape(flat), 0, indices)
+        packed = torch.arange(k_packed.shape[0], device=key.device)
+        row = torch.searchsorted(cu_k[1:], packed, right=True)
+        slot = packed - cu_k[row]
+        key, value = k_packed.new_zeros(shape), v_packed.new_zeros(shape)
+        key[row, slot] = k_packed
+        value[row, slot] = v_packed
+        return key, value, lengths.to(torch.int32)
+
+    # Eagerly (inside the SDMA all-to-all's opaque op) each op is a kernel, so
+    # gather into [batch, max_k, ...] at once: row j of sequence b is packed row
+    # cu_k[b] + j, and rows past a length repeat a valid one. The kernel never
+    # visits rows past a length, which keeps either way exact.
+    slot = torch.arange(max_k, device=key.device)
+    packed_row = cu_k[:-1, None] + torch.minimum(slot, (lengths - 1).clamp(min=0)[:, None])
+    rows = indices[packed_row.clamp(max=max(indices.shape[0] - 1, 0)).flatten()]
+    key = torch.index_select(key.reshape(flat), 0, rows).view(shape)
+    value = torch.index_select(value.reshape(flat), 0, rows).view(shape)
+    return key, value, lengths.to(torch.int32)
 
 
 def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
@@ -337,16 +408,15 @@ def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
     else:
         k, v = make_contiguous(k, v)
 
-    # Only ring needs the log-sumexp; asking for it otherwise buys a write the
-    # caller discards. The degree comes off the call rather than the process
-    # group, so this stays traceable and testable without one.
+    # Ring and Attention2D merges request softmax statistics through the call.
+    # Ordinary attention can skip the LSE write.
     output, softmax_lse = _launch(
         q,
         k,
         v,
         fmt,
         seqlens_k=seqlens_k,
-        return_lse=call.ring_world_size > 1,
+        return_lse=call.ring_world_size > 1 or call.needs_lse,
         split_kv=True,
     )
     # The kernel writes LSE as [batch, heads, Sq], already the layout the ring

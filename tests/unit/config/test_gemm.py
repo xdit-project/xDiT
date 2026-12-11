@@ -177,7 +177,7 @@ def test_explicit_hybrid_fp4_owns_conversion_without_generic_fp8_walk(runtime, m
         fp8_precision_override_suffixes=None,
         int8_gemm_module_list=None,
     )
-    model.pipe = SimpleNamespace(to=lambda device: model.pipe)
+    model.pipe = SimpleNamespace(components={}, to=lambda device: model.pipe)
     model._setup_hybrid_gemm_schedule = lambda input_args: calls.append(("schedule", input_args))
 
     fp8_backend = SimpleNamespace(

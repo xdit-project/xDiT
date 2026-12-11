@@ -58,6 +58,33 @@ def test_sol_attn_rejects_calls_the_kernel_cannot_serve():
     assert "varlen" in spec.rejects(q, k, v, AttnCall(varlen=packing))
 
 
+def test_sol_attn_accepts_kv_cut_to_the_declared_trailing_pad():
+    spec = _spec()
+    q, _, _ = _qkv(length=16)
+    _, k, v = _qkv(length=12)
+    assert spec.rejects(q, k, v, AttnCall(attention_kwargs={"valid_kv_len": 12})) is None
+    assert "equal query, key, and value" in spec.rejects(q, k, v, AttnCall(attention_kwargs={"valid_kv_len": 10}))
+    assert "equal query, key, and value" in spec.rejects(q, k, v, AttnCall())
+
+
+def test_sol_attn_rejects_a_query_pad_that_is_not_just_a_shorter_sequence():
+    spec = _spec()
+    q, _, _ = _qkv(length=16)
+    call = AttnCall(attention_kwargs={"valid_kv_len": 12})
+
+    _, k, v = _qkv(length=12)
+    v = v[:, :, :10]
+    assert "equal query, key, and value" in spec.rejects(q, k, v, call)
+
+    _, k, v = _qkv(heads=4, length=12)
+    assert "equal query, key, and value" in spec.rejects(q, k, v, call)
+
+    # A key and value longer than the query are not a trailing pad.
+    q, _, _ = _qkv(length=12)
+    _, k, v = _qkv(length=16)
+    assert "equal query, key, and value" in spec.rejects(q, k, v, AttnCall(attention_kwargs={"valid_kv_len": 16}))
+
+
 def test_ineligible_call_falls_back_to_sdpa():
     q, k, v = _qkv(head_dim=64, dtype=torch.float32)
     q.normal_()
@@ -96,3 +123,33 @@ def test_runtime_config_is_forwarded_to_kernel(monkeypatch):
     assert received["config"] == (2.5, 0, 4, 32, 0)
     assert out.shape == q.shape
     assert lse is None
+
+
+def test_query_pad_is_cut_for_the_kernel_and_returned_as_zeros(monkeypatch):
+    import pytest
+
+    pytest.importorskip("sol_attn")
+    from xfuser.core.attention.backends.sol_attn import kernel
+
+    runtime_config = SimpleNamespace(
+        sol_attn_tau=0.5,
+        sol_attn_thresh_type="exact",
+        sol_attn_kv_splits="auto",
+        sol_attn_sink_tokens=0,
+        sol_attn_sink_start=None,
+    )
+    monkeypatch.setattr(kernel, "get_runtime_state", lambda: SimpleNamespace(runtime_config=runtime_config))
+    received = {}
+
+    def fake_op(query, key, value, tau, thresh_type, kv_splits, sink_tokens, sink_start):
+        received["shapes"] = (query.shape, key.shape, value.shape)
+        return query + 1
+
+    monkeypatch.setattr(kernel, "_sol_attn_op", fake_op)
+    q, _, _ = _qkv(length=16)
+    _, k, v = _qkv(length=12)
+    out, _ = kernel.sol_attention(q, k, v, AttnCall(attention_kwargs={"valid_kv_len": 12}))
+    assert received["shapes"] == ((1, 12, 2, 128),) * 3
+    assert out.shape == q.shape
+    assert torch.all(out[:, :, :12] == 1)
+    assert torch.all(out[:, :, 12:] == 0)

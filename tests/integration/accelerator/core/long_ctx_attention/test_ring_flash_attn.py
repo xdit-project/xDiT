@@ -1,6 +1,13 @@
+import importlib.util
+
 import pytest
 
-pytestmark = [pytest.mark.multi_gpu, pytest.mark.nvidia]
+pytestmark = [
+    pytest.mark.multi_gpu,
+    pytest.mark.nvidia,
+    # find_spec does not import yunchang, which imports AITER.
+    pytest.mark.skipif(importlib.util.find_spec("yunchang") is None, reason="needs yunchang"),
+]
 
 _WORLD_SIZE = 2
 

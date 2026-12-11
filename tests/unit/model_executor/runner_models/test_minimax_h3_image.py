@@ -1,6 +1,7 @@
 import pytest
 import torch
 
+
 pytest.importorskip(
     "diffusers.models.transformers.transformer_minimax_h3_image",
     reason="installed diffusers does not include MiniMax-H3-Image",

@@ -27,6 +27,7 @@ from xfuser.core.distributed import (
     get_sequence_parallel_rank,
     get_ulysses_parallel_world_size,
     get_ring_parallel_world_size,
+    is_attention2d_enabled,
     get_sp_group,
     get_runtime_state,
     get_ulysses_parallel_group,
@@ -158,6 +159,9 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         else:
             query, key, value = self._qk_norm_rope_reference(attn, query, key, value, rotary_emb)
 
+        if not self.is_cross_attention and use_fused_a2a_output():
+            return self._attend_through_output_hop(attn, query, key, value)
+
         hidden_states_img = self._call_i2v_attention(
             attn,
             query,
@@ -195,7 +199,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             raise RuntimeError("Attention A2A supports Wan self-attention only")
         if rotary_emb is None or not has_flydsl():
             raise RuntimeError("Attention A2A requires the Wan FlyDSL preprocessing path")
-        if get_ulysses_parallel_world_size() <= 1 or get_ring_parallel_world_size() != 1:
+        if get_ulysses_parallel_world_size() <= 1 or get_ring_parallel_world_size() != 1 or is_attention2d_enabled():
             raise RuntimeError("Attention A2A requires Ulysses-only sequence parallelism")
         if get_runtime_state().runtime_config.use_sparseattn_head_balance:
             raise RuntimeError("Attention A2A does not support sparse-attention head balancing")
@@ -283,6 +287,22 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             attention_a2a_pending=pending,
         ).transpose(1, 2)
         return self._finish_attention(attn, output, activation_dtype)
+
+    def _attend_through_output_hop(self, attn: "WanAttention", query, key, value) -> torch.Tensor:
+        """Self-attention whose output alone takes the Attention A2A hop, for a backend without an
+        input recipe such as Sol-Attn: Q/K/V take USP's regular all-to-all."""
+        if self.attention_function is not USP:
+            raise RuntimeError("the Attention A2A output hop requires USP")
+        hidden_states = usp_attention_a2a_projected(
+            query.transpose(1, 2),
+            key.transpose(1, 2),
+            value.transpose(1, 2),
+            projection=attn.to_out[0],
+            attn_layer=attn,
+            attention_kwargs=self.attention_kwargs,
+            head_balance_layer=attn,
+        )
+        return attn.to_out[1](hidden_states)
 
     @staticmethod
     def _split_i2v_context(attn, encoder_hidden_states):
@@ -425,7 +445,7 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
         if hidden_states.device.type != "cuda" or hidden_states.dtype != torch.bfloat16 or hidden_states.shape[0] != 1:
             return False
         linears = (attn.to_q, attn.to_k, attn.to_v)
-        if any(type(module) is not torch.nn.Linear for module in linears):
+        if not all(usp_sdma.plain_linear(module) for module in linears):
             return False
         if len({m.weight.shape for m in linears}) != 1 or attn.to_q.weight.shape[0] % attn.heads:
             return False
@@ -644,6 +664,7 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
             get_fused_a2a_mode() > 0
             and get_ulysses_parallel_world_size() > 1
             and get_ring_parallel_world_size() == 1
+            and not is_attention2d_enabled()
             and not get_runtime_state().runtime_config.use_sparseattn_head_balance
         )
         pad_multiple = fused_a2a_pad_multiple(sp_world_size) if attention_a2a_padding else sp_world_size

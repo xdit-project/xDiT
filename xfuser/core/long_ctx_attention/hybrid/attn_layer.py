@@ -6,12 +6,13 @@ import torch.distributed
 import xfuser.envs as envs
 
 if torch.cuda.is_available() or envs._is_npu():
-    from yunchang import LongContextAttention
-
     try:
+        from yunchang import LongContextAttention
         from yunchang.kernels import AttnType
-    except ImportError:
-        raise ImportError("Please install yunchang 0.6.0 or later")
+    except ImportError as error:
+        raise ImportError(
+            "xFuserLongContextAttention needs yunchang 0.6.0 or later. Install it with: pip install 'xfuser[yunchang]'"
+        ) from error
 
     from yunchang.comm.all_to_all import SeqAllToAll4D
     from yunchang.globals import HAS_SPARSE_SAGE_ATTENTION, PROCESS_GROUP

@@ -263,6 +263,9 @@ class ModelCapabilities:
     # The runner fuses the LoRA into bf16 weights before quantized GEMMs are materialized.
     supports_lora_with_quantized_gemms: bool = False
     use_fp8_comms: bool = False
+    # The runner implements --use_fp8_comms itself, so xDiT's FP8 Q/K/V all-to-all is neither validated nor
+    # set up for it.
+    fp8_comms_runner_managed: bool = False
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
     use_hybrid_attn_schedule: bool = False
@@ -592,7 +595,11 @@ class xFuserModel(abc.ABC):
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.
         self._set_eval_mode()
-        fp8_comms = get_runtime_state().fp8_comms if runtime_state_is_initialized() else None
+        fp8_comms = (
+            get_runtime_state().fp8_comms
+            if runtime_state_is_initialized() and not self.capabilities.fp8_comms_runner_managed
+            else None
+        )
         if fp8_comms is not None:
             setup_fp8_comms(
                 fp8_comms,
@@ -1053,7 +1060,8 @@ class xFuserModel(abc.ABC):
                 "Dataset path specified without batch size. Please specify batch size for dataset inference."
             )
 
-        validate_fp8_comms_config(config, self.capabilities, self.settings)
+        if not self.capabilities.fp8_comms_runner_managed:
+            validate_fp8_comms_config(config, self.capabilities, self.settings)
 
         if self.settings.model_output_type == "video" and not self.settings.fps:
             raise ValueError(f"Model {self.settings.model_name} produces video output but fps is not set.")

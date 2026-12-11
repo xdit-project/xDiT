@@ -48,8 +48,14 @@ def _worker(rank, world_size, init_method, halos):
             a, b = outs.values()
             assert torch.equal(a, b), "the halo transports must give bitwise equal videos"
         vae = _small_vae()
+        assert not wsd.supports(_small_vae().float()), "an fp32 VAE never shards: it must stay on DistVAE"
         wsd.install(vae, None, halo=halos[-1])
         with torch.inference_mode():
+            first = vae.decode(z).sample
+            # model CPU offload moves the weights off and back between runs: new storage, same video
+            vae.to("cpu")
+            vae.to("cuda")
+            assert torch.equal(vae.decode(z).sample, first), "a decode after offload must not reuse stale weights"
             # a batch decodes sample by sample, exactly as the samples alone
             z2 = torch.cat([z, 0.5 * z])
             both = vae.decode(z2).sample
@@ -69,6 +75,10 @@ def _worker(rank, world_size, init_method, halos):
         assert "forward" not in vars(_small_vae().decoder.up_blocks[0].resnets[0])
         dist.barrier()
     finally:
+        # SDMA peer groups hold their process groups: release them while those still exist
+        from xfuser.core.distributed.parallel_state import destroy_model_parallel
+
+        destroy_model_parallel()
         dist.destroy_process_group()
 
 

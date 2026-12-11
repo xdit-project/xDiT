@@ -74,8 +74,9 @@ xdit --model Wan-AI/Wan2.2-T2V-A14B-Diffusers \
 The convolutions use AITER's FlyDSL implicit-GEMM kernel when it is available,
 and a built-in Triton kernel otherwise. Set `XDIT_WAN_VAE_CONV=triton` to force
 the Triton kernel. Results are bitwise reproducible run to run, and identical
-for NCCL and SDMA exchanges. Other VAEs, tiling, and patched Wan VAEs (TI2V-5B)
-keep the DistVAE path. Batches decode one sample at a time.
+for NCCL and SDMA exchanges. Other VAEs, tiling, patched Wan VAEs (TI2V-5B),
+VAEs not loaded in bf16, and group or sequential CPU offload keep the DistVAE
+path. Batches decode one sample at a time.
 
 ## Set an exact tile window
 

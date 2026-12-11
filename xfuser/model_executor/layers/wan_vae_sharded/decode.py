@@ -157,7 +157,7 @@ class HaloSdma:
         recv = {}
         for call, g, side in calls:
             call.wait(par, stream)
-            call.end()
+            call.end(stream)
             recv[side] = self._inbox(g).local[par * self.slot : par * self.slot + nb].view(torch.bfloat16)
         K.halo_unpack(buf, f0, recv.get("up"), recv.get("dn"), depth)
 
@@ -415,6 +415,7 @@ def _sharded_decode(self, z: torch.Tensor, return_dict: bool = True):
 def supports(vae) -> bool:
     return (
         type(vae).__name__ == "AutoencoderKLWan"
+        and vae.dtype == torch.bfloat16
         and not getattr(vae.config, "patch_size", None)
         and not getattr(vae, "use_tiling", False)
     )

@@ -83,21 +83,15 @@ def _resolve_conv():
 # ---------------------------------------------------------------------------------------------------------------
 
 
-def _conv_configs():
-    return [
-        triton.Config({"BLOCK_M": bm, "BLOCK_N": bn, "BLOCK_K": bk, "TH": th}, num_warps=nw, num_stages=2)
-        for bm, th, bn, bk, nw in [
-            (256, 8, 128, 32, 8),
-            (128, 8, 128, 64, 4),
-            (128, 8, 64, 64, 4),
-            (256, 16, 128, 64, 8),
-            (128, 4, 128, 64, 4),
-            (256, 4, 64, 64, 8),
-        ]
-    ]
+# Fixed tiles, not timed per process: BLOCK_K sets the fp32 accumulation order, so a timed choice could change the
+# output between runs. These are what autotuning picked on MI355X for the 720p bands of an 8-rank decode.
+_CONV3D_TILE = dict(BLOCK_M=128, TH=4, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2)
 
 
-@triton.autotune(configs=_conv_configs(), key=["T", "H", "W", "CIN", "COUT"])
+def _up_conv_tile(cout):
+    return dict(BLOCK_M=128, TH=8, BLOCK_N=128 if cout <= 128 else 64, BLOCK_K=64, num_warps=4, num_stages=2)
+
+
 @triton.jit
 def _conv3d_halo_kernel(
     X,
@@ -154,16 +148,19 @@ def _conv3d_halo_kernel(
     tl.store(OUT + o, acc.to(tl.bfloat16), mask=m_ok[:, None] & n_ok[None, :])
 
 
-_w2_cache = {}
+# Kept on the parameter itself, so a copy goes with its weight and cannot alias another conv's; the storage address
+# check rebuilds it after model CPU offload moves the weight back.
+def _gemm_weight(weight, permutation):
+    hit = getattr(weight, "_xfuser_gemm_weight", None)
+    if hit is None or hit[0] != weight.data_ptr():
+        hit = (weight.data_ptr(), weight.detach().permute(*permutation).reshape(-1, weight.shape[0]).contiguous())
+        weight._xfuser_gemm_weight = hit
+    return hit[1]
 
 
 def _w2(weight):
-    """[Cout, Cin, 3, 3, 3] -> [27 * Cin, Cout], K order (kt, kh, kw, cin); cached per weight storage."""
-    key = (weight.data_ptr(), tuple(weight.shape))
-    w2 = _w2_cache.get(key)
-    if w2 is None:
-        w2 = _w2_cache[key] = weight.detach().permute(2, 3, 4, 1, 0).reshape(-1, weight.shape[0]).contiguous()
-    return w2
+    """[Cout, Cin, 3, 3, 3] -> [27 * Cin, Cout], K order (kt, kh, kw, cin)."""
+    return _gemm_weight(weight, (2, 3, 4, 1, 0))
 
 
 def conv3d_halo(a, weight, bias):
@@ -181,14 +178,10 @@ def conv3d_halo(a, weight, bias):
             kw.update(tile=choice[0], wgm=choice[1], block_rows=choice[2])
         return fn(a.unsqueeze(0), weight, bias, **kw)[0]
     out = torch.empty(T, H, W, cout, device=a.device, dtype=a.dtype)
-
-    def grid(m):
-        return (
-            T * triton.cdiv(H, m["TH"]) * triton.cdiv(W, m["BLOCK_M"] // m["TH"]) * triton.cdiv(cout, m["BLOCK_N"]),
-        )
-
+    m = _CONV3D_TILE
+    grid = (T * triton.cdiv(H, m["TH"]) * triton.cdiv(W, m["BLOCK_M"] // m["TH"]) * triton.cdiv(cout, m["BLOCK_N"]),)
     _conv3d_halo_kernel[grid](
-        a, _w2(weight), bias if bias is not None else a, out, T, H, W, cin, cout, bias is not None
+        a, _w2(weight), bias if bias is not None else a, out, T, H, W, cin, cout, bias is not None, **m
     )
     return out
 
@@ -198,7 +191,6 @@ def conv3d_halo(a, weight, bias):
 # ---------------------------------------------------------------------------------------------------------------
 
 
-@triton.autotune(configs=_conv_configs(), key=["N", "H", "W", "CIN", "COUT"])
 @triton.jit
 def _up_conv2d_halo_kernel(
     X,
@@ -261,18 +253,11 @@ def up_conv2d_halo(x, weight, bias):
     N, HS2, WS, cin = x.shape
     H, W = 2 * (HS2 - 2), 2 * WS
     cout = weight.shape[0]
-    key = (weight.data_ptr(), tuple(weight.shape))
-    w2 = _w2_cache.get(key)
-    if w2 is None:
-        w2 = _w2_cache[key] = weight.detach().permute(2, 3, 1, 0).reshape(-1, cout).contiguous()
+    w2 = _gemm_weight(weight, (2, 3, 1, 0))
     out = torch.empty(N, H, W, cout, device=x.device, dtype=x.dtype)
-
-    def grid(m):
-        return (
-            N * triton.cdiv(H, m["TH"]) * triton.cdiv(W, m["BLOCK_M"] // m["TH"]) * triton.cdiv(cout, m["BLOCK_N"]),
-        )
-
-    _up_conv2d_halo_kernel[grid](x, w2, bias if bias is not None else x, out, N, H, W, cin, cout, bias is not None)
+    m = _up_conv_tile(cout)
+    grid = (N * triton.cdiv(H, m["TH"]) * triton.cdiv(W, m["BLOCK_M"] // m["TH"]) * triton.cdiv(cout, m["BLOCK_N"]),)
+    _up_conv2d_halo_kernel[grid](x, w2, bias if bias is not None else x, out, N, H, W, cin, cout, bias is not None, **m)
     return out
 
 

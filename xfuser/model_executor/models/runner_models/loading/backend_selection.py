@@ -66,6 +66,16 @@ class QuantizationBackends:
         return select_fp8_backend(
             contract,
             capabilities=probe_fp8_backend_capabilities(),
+            row_scales=self._fp8_row_scales(),
+        )
+
+    def _fp8_row_scales(self) -> bool:
+        """Per-row TorchAO FP8 scales where they are faster, but not under FSDP2, whose Float8Tensor patches
+        handle only one scale per tensor."""
+        from xfuser.core.utils.runner_utils import prefers_fp8_row_scales
+
+        return prefers_fp8_row_scales() and not self.places_torchao_tensor_subclass_under_fsdp2(
+            None, assume_torchao_fp8=True
         )
 
     @functools.cached_property
@@ -178,7 +188,7 @@ class QuantizationBackends:
         )
 
         capabilities = probe_fp8_backend_capabilities()
-        adapter = select_blockwise_fp8_backend(contract, capabilities=capabilities)
+        adapter = select_blockwise_fp8_backend(contract, capabilities=capabilities, row_scales=self._fp8_row_scales())
         validate_torchao_fsdp2_patches(
             contract,
             capabilities=capabilities,

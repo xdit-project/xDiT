@@ -47,6 +47,21 @@ def test_an_all_zero_activation_gives_the_bias_rather_than_nan():
     assert torch.allclose(output, linear.bias.expand_as(output), atol=1e-2)
 
 
+def test_a_zero_row_under_row_scales_gives_the_bias_rather_than_nan():
+    """With per-row scales, as gfx942 quantizes, a padding-only row is the same hazard on its own."""
+    pytest.importorskip("torchao")
+    from torchao.quantization.granularity import PerRow
+
+    linear = _quantized_linear(granularity=PerRow())
+    rows = torch.randn(4, 1024, device="cuda", dtype=torch.bfloat16)
+    rows[2] = 0
+
+    output = linear(rows)
+
+    assert torch.isfinite(output).all()
+    assert torch.allclose(output[2], linear.bias, atol=1e-2)
+
+
 def test_the_floor_is_what_prevents_it():
     """Without the floor the same input returns all NaN, which is what the floor prevents."""
     unfloored = _quantized_linear(activation_value_lb=None)

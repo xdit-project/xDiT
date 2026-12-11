@@ -260,6 +260,8 @@ class ModelCapabilities:
     supports_step_caching: bool = False
     supports_spd: bool = False
     supports_lora: bool = False
+    # --prompt_upsampling: the runner can rewrite prompts with the model's own upsampler.
+    prompt_upsampling: bool = False
     # The runner fuses the LoRA into bf16 weights before quantized GEMMs are materialized.
     supports_lora_with_quantized_gemms: bool = False
     use_fp8_comms: bool = False

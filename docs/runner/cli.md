@@ -66,6 +66,7 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-flow_shift"></a><a id="--flow_shift"></a>`--flow_shift` `FLOAT` | `None` | Flow shift for the scheduler. |
 | <a id="-input_images"></a><a id="--input_images"></a>`--input_images` `TEXT [TEXT ...]` | `[]` | Path(s)/URL(s) to input image(s). |
 | <a id="-resize_input_images"></a><a id="--resize_input_images"></a>`--resize_input_images` | `False` | Whether to resize and crop the input image(s) to the specified width and height. |
+| <a id="-prompt_upsampling"></a><a id="--prompt_upsampling"></a>`--prompt_upsampling` | `False` | Rewrite each prompt with the model's prompt upsampler before generation, on models that have one. The upsampler can run code from the Hub; see the model's documentation. |
 | <a id="-batch_size"></a><a id="--batch_size"></a>`--batch_size` `INT` | `None` | Split prompts into batches of this size. Required with --dataset\_path; if omitted, run prompts together. |
 | <a id="-dataset_path"></a><a id="--dataset_path"></a>`--dataset_path` `TEXT` | `None` | CSV file with a prompt column. Replaces --prompt and requires --batch\_size. |
 | <a id="-audio_prompt"></a><a id="--audio_prompt"></a>`--audio_prompt` `VALUE` | `None` | Prompt for the audio stream of a joint video-audio model (Prism). Defaults to --prompt. |

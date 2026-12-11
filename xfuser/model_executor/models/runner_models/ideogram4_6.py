@@ -56,10 +56,10 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
     """Ideogram 4.6 dev: text-to-image and reference-conditioned generation in 12 steps.
 
     ``--input_images`` are reference images. Without ``--height``/``--width`` an edit
-    keeps the first reference's size, as in diffusers. Prompts that are not already
-    Ideogram's JSON caption are rewritten into one by the magic-prompt LoRA (on the
-    first rank of each model replica, then broadcast), as the model expects. One
-    pipeline call per prompt.
+    keeps the first reference's size, as in diffusers. With ``--prompt_upsampling``,
+    prompts that are not already Ideogram's JSON caption are rewritten into one by the
+    magic-prompt LoRA (on the first rank of each model replica, then broadcast), as the
+    model expects; without it, prompts are encoded as given. One pipeline call per prompt.
     """
 
     # Ideogram46Transformer2DModel is in diffusers main (huggingface/diffusers#15555) but no
@@ -97,6 +97,8 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         enable_tiling=True,
         enable_slicing=True,
         supports_lora=True,
+        # Opt-in: the upsampler's blocks are remote code from PROMPT_ENHANCER_REPO.
+        prompt_upsampling=True,
     )
     default_input_values = DefaultInputValues(
         num_inference_steps=12,
@@ -218,14 +220,14 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
             pipe.load_lora_weights(self.config.lora_path, weight_name=self.config.lora_weight_name)
             pipe.fuse_lora(lora_scale=self.config.lora_scale, safe_fusing=True)
             pipe.unload_lora_weights()
-        self._prompt_upsampler = self._load_prompt_upsampler(pipe, model_id)
         return pipe
 
     def _load_prompt_upsampler(self, pipe, model_id: str):
-        """The magic-prompt upsampler, sharing the pipeline's text encoder; None if it cannot load.
+        """The magic-prompt upsampler, sharing the pipeline's text encoder, on this rank's device.
 
-        The LoRA goes onto the text encoder switched off: it is switched on only while
-        upsampling, as the image pipeline refuses to encode prompts with it on.
+        Runs the remote blocks of PROMPT_ENHANCER_REPO. The LoRA goes onto the text encoder
+        switched off: it is switched on only while upsampling, as the image pipeline refuses
+        to encode prompts with it on. A load that fails takes the LoRA off again and raises.
         """
         try:
             from diffusers import ModularPipeline
@@ -242,20 +244,66 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
             cast_adapter_dtype(pipe.text_encoder, MAGIC_PROMPT_ADAPTER)
             pipe.text_encoder.load_adapter(model_id, **lora, hotswap=True)
             pipe.text_encoder.disable_adapters()
+            upsampler.prompt_enhancer_head.to(pipe._execution_device)
         except Exception as error:
-            # A load that failed after the LoRA went on must not leave it on: the image pipeline
-            # refuses to encode prompts with it active.
             if MAGIC_PROMPT_ADAPTER in (getattr(pipe.text_encoder, "peft_config", None) or {}):
                 pipe.text_encoder.delete_adapter(MAGIC_PROMPT_ADAPTER)
-            log(f"The magic-prompt upsampler is unavailable; prompts are encoded as given ({error}).")
-            return None
-        log("Loaded the magic-prompt upsampler: prompts that are not JSON captions are upsampled.")
+            raise RuntimeError(
+                f"--prompt_upsampling could not load the magic-prompt upsampler from {PROMPT_ENHANCER_REPO} "
+                f"(needs peft): {error}"
+            ) from error
+        # The first rank of each replica loads it, and the default logger only speaks from the last rank.
+        log(
+            "Loaded the magic-prompt upsampler: prompts that are not JSON captions are upsampled.",
+            log_from_all_processes=True,
+        )
         return upsampler
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
-        if self._prompt_upsampler is not None:
-            self._prompt_upsampler.prompt_enhancer_head.to(self.pipe._execution_device)
+        self._setup_prompt_upsampler()
+
+    def _setup_prompt_upsampler(self) -> None:
+        """Load the upsampler on the first rank of each model replica, the one that runs it.
+
+        After placement, when the replica group exists. Every rank of the replica learns
+        whether the load succeeded, so they agree on whether prompts are upsampled.
+        """
+        self._prompt_upsampler = None
+        self._upsamples_prompts = False
+        if not self.config.prompt_upsampling:
+            return
+
+        def load():
+            self._prompt_upsampler = self._load_prompt_upsampler(self.pipe, self.settings.model_name)
+            return True
+
+        self._upsamples_prompts = self._on_replica_leader(load, "Loading the prompt upsampler")
+
+    @staticmethod
+    def _on_replica_leader(fn, what: str):
+        """``fn()`` on the first rank of this model replica, its result on every rank.
+
+        If it raises there, the other ranks raise too, instead of waiting for a broadcast.
+        """
+        try:
+            replica = get_model_replica_group()
+        except AssertionError:
+            replica = None
+        result, failure = None, None
+        if replica is None or replica.rank_in_group == 0:
+            try:
+                result = fn()
+            except Exception as error:
+                failure = error
+        if replica is not None and replica.world_size > 1:
+            reason = None if failure is None else f"{type(failure).__name__}: {failure}"
+            result, reason = _broadcast_object_in_group((result, reason), replica)
+            if reason is not None and failure is None:
+                raise RuntimeError(f"{what} failed on the first rank of this model replica: {reason}")
+        if failure is not None:
+            raise failure
+        return result
 
     def _get_runtime_state_pipeline(self):
         # The transformer takes tokens the pipeline already packed 2x2, so it has no
@@ -292,12 +340,8 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         The upsampler draws its seed from a copy of ``generator``, so the image noise
         does not depend on whether the prompt was upsampled.
         """
-        try:
-            replica = get_model_replica_group()
-        except AssertionError:
-            replica = None
-        caption, failure = None, None
-        if replica is None or replica.rank_in_group == 0:
+
+        def caption():
             start = time.perf_counter()
             text_encoder = self.pipe.text_encoder
             text_encoder.enable_adapters()
@@ -307,26 +351,14 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
                     call["reference_images"] = images
                 else:
                     call.update(height=height, width=width)
-                caption = self._prompt_upsampler(**call)[0]
-            except Exception as error:
-                # Raised after the broadcast, so the other ranks learn of it instead of waiting.
-                failure = error
+                result = self._prompt_upsampler(**call)[0]
             finally:
                 text_encoder.disable_adapters()
-            if failure is None:
-                # This rank alone upsamples, and the default logger only speaks from the last rank.
-                log(
-                    f"Upsampled the prompt in {time.perf_counter() - start:.2f} s: {caption}",
-                    log_from_all_processes=True,
-                )
-        if replica is not None and replica.world_size > 1:
-            reason = None if failure is None else f"{type(failure).__name__}: {failure}"
-            caption, reason = _broadcast_object_in_group((caption, reason), replica)
-            if reason is not None and failure is None:
-                raise RuntimeError(f"Prompt upsampling failed on the first rank of this model replica: {reason}")
-        if failure is not None:
-            raise failure
-        return caption
+            # This rank alone upsamples, and the default logger only speaks from the last rank.
+            log(f"Upsampled the prompt in {time.perf_counter() - start:.2f} s: {result}", log_from_all_processes=True)
+            return result
+
+        return self._on_replica_leader(caption, "Prompt upsampling")
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         from diffusers.utils import is_opencv_available
@@ -345,7 +377,7 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         outputs, args_per_image = [], []
         for prompt in prompts:
             generator = self._make_generator(input_args["seed"])
-            if self._prompt_upsampler is not None and not is_json_prompt(prompt):
+            if self._upsamples_prompts and not is_json_prompt(prompt):
                 prompt = self._upsample_prompt(
                     prompt, input_args.get("height"), input_args.get("width"), images, generator
                 )

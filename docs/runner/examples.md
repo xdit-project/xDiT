@@ -198,12 +198,13 @@ torchrun --nproc_per_node=8 -m xfuser.runner \
     --use_torch_compile
 ```
 
-- The model is trained on Ideogram's JSON caption. A prompt that is not JSON is
-  rewritten into one by Ideogram's magic-prompt LoRA before generation, on the
-  first rank of each model replica. This needs `peft` and runs remote code from
-  `ideogram-ai/Ideogram-4.6-dev-prompt-enhancer`. If the upsampler cannot load,
-  prompts are used as given. A JSON prompt is never rewritten. Upsampling a
-  prompt takes longer than generating the image.
+- The model is trained on Ideogram's JSON caption. With `--prompt_upsampling`, a
+  prompt that is not JSON is rewritten into one by Ideogram's magic-prompt LoRA
+  before generation, on the first rank of each model replica. This needs `peft`
+  and runs remote code from `ideogram-ai/Ideogram-4.6-dev-prompt-enhancer`; if it
+  cannot load, the run stops. A JSON prompt is never rewritten. Without the flag,
+  prompts are encoded as given. Upsampling a prompt takes longer than generating
+  the image.
 - `ideogram-ai/Ideogram-4.6-dev-fp8` loads Ideogram's FP8 checkpoint as bf16 weights.
 - `--guidance_scale` defaults to 1 (no guidance). A larger value adds a second
   forward pass with `--negative_prompt` at every step, for LoRAs trained with

@@ -156,6 +156,7 @@ def model_with_fakes(build_ideogram46):
     model = build_ideogram46()
     model.pipe = _FakePipe()
     model._prompt_upsampler = _FakeUpsampler(model.pipe.text_encoder)
+    model._upsamples_prompts = True
     return model
 
 
@@ -270,12 +271,88 @@ def test_a_failed_upsampler_load_takes_the_lora_off_the_text_encoder(build_ideog
     monkeypatch.setattr(peft.tuners.tuners_utils, "cast_adapter_dtype", failing_cast)
     pipe = SimpleNamespace(text_encoder=_Encoder())
 
-    assert build_ideogram46()._load_prompt_upsampler(pipe, "ideogram-ai/Ideogram-4.6-dev") is None
+    with pytest.raises(RuntimeError, match="could not load the magic-prompt upsampler"):
+        build_ideogram46()._load_prompt_upsampler(pipe, "ideogram-ai/Ideogram-4.6-dev")
     assert pipe.text_encoder.peft_config == {}
+
+
+def test_prompt_upsampling_is_refused_by_a_model_without_an_upsampler(build_ideogram46):
+    with pytest.raises(ValueError, match="does not support prompt_upsampling"):
+        build_ideogram46("FLUX.3-image-klein", prompt_upsampling=True)
+
+
+def test_without_prompt_upsampling_the_upsampler_never_loads(build_ideogram46, monkeypatch):
+    model = build_ideogram46()
+    monkeypatch.setattr(model, "_load_prompt_upsampler", lambda pipe, model_id: pytest.fail("loaded"))
+
+    model._setup_prompt_upsampler()
+
+    assert model._prompt_upsampler is None
+    assert not model._upsamples_prompts
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+def test_only_the_first_rank_of_a_replica_loads_the_upsampler(build_ideogram46, monkeypatch, rank):
+    from xfuser.model_executor.models.runner_models import ideogram4_6
+
+    model = build_ideogram46(prompt_upsampling=True)
+    model.pipe = _FakePipe()
+    loads = []
+    monkeypatch.setattr(model, "_load_prompt_upsampler", lambda pipe, model_id: loads.append(model_id) or "upsampler")
+    monkeypatch.setattr(
+        ideogram4_6, "get_model_replica_group", lambda: SimpleNamespace(rank_in_group=rank, world_size=4)
+    )
+    # Every rank receives the first rank's result.
+    monkeypatch.setattr(ideogram4_6, "_broadcast_object_in_group", lambda value, replica: (True, None))
+
+    model._setup_prompt_upsampler()
+
+    assert loads == (["ideogram-ai/Ideogram-4.6-dev"] if rank == 0 else [])
+    assert model._prompt_upsampler == ("upsampler" if rank == 0 else None)
+    assert model._upsamples_prompts
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+def test_a_failed_upsampler_load_stops_every_rank(build_ideogram46, monkeypatch, rank):
+    from xfuser.model_executor.models.runner_models import ideogram4_6
+
+    model = build_ideogram46(prompt_upsampling=True)
+    model.pipe = _FakePipe()
+
+    def failing_load(pipe, model_id):
+        raise RuntimeError("--prompt_upsampling could not load the magic-prompt upsampler: no peft")
+
+    monkeypatch.setattr(model, "_load_prompt_upsampler", failing_load)
+    monkeypatch.setattr(
+        ideogram4_6, "get_model_replica_group", lambda: SimpleNamespace(rank_in_group=rank, world_size=2)
+    )
+    monkeypatch.setattr(
+        ideogram4_6,
+        "_broadcast_object_in_group",
+        lambda value, replica: (None, "RuntimeError: could not load the magic-prompt upsampler"),
+    )
+
+    with pytest.raises(RuntimeError, match="could not load the magic-prompt upsampler"):
+        model._setup_prompt_upsampler()
+
+
+def test_a_rank_without_the_upsampler_uses_the_first_ranks_caption(model_with_fakes, monkeypatch):
+    from xfuser.model_executor.models.runner_models import ideogram4_6
+
+    model_with_fakes._prompt_upsampler = None
+    monkeypatch.setattr(ideogram4_6, "get_model_replica_group", lambda: SimpleNamespace(rank_in_group=1, world_size=2))
+    monkeypatch.setattr(
+        ideogram4_6, "_broadcast_object_in_group", lambda value, replica: ('{"caption": "leader"}', None)
+    )
+
+    model_with_fakes._run_pipe(_args(height=1024, width=1024))
+
+    assert model_with_fakes.pipe.calls[0]["prompt"] == '{"caption": "leader"}'
 
 
 def test_without_the_upsampler_prompts_are_encoded_as_given(model_with_fakes):
     model_with_fakes._prompt_upsampler = None
+    model_with_fakes._upsamples_prompts = False
 
     model_with_fakes._run_pipe(_args(height=1024, width=1024))
 

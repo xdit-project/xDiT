@@ -2,13 +2,14 @@
 
 import tempfile
 from pathlib import Path
-from typing import Literal
+from types import SimpleNamespace
+from typing import List, Literal, Optional
 
 import pytest
 from pydantic import Field, ValidationError
 
 from xfuser.interface.contract import ModelInterface, OutputSpec, describe, documentation_problems
-from xfuser.interface.fields import ArrayInput, array_field
+from xfuser.interface.fields import ArrayInput, ImageInput, array_field
 from xfuser.interface.outputs import TextOutput, TrajectoryOutput
 from xfuser.interface.request import Request
 
@@ -46,6 +47,17 @@ def test_gaps_are_reported():
     assert "request.note: no description" in problems
 
 
+class NestedArrays(Request):
+    """Has a list of arrays without facts."""
+
+    tracks: Optional[List[ArrayInput]] = Field(None, description="Tracks.")
+
+
+def test_arrays_inside_lists_and_optionals_need_array_field():
+    problems = documentation_problems(_interface(NestedArrays))
+    assert problems == ["request.tracks: array field without array_field() shape and unit"]
+
+
 def test_sessions_need_both_types():
     with pytest.raises(ValueError, match="both session_type and step_type"):
         ModelInterface(summary="x", request_type=Documented, outputs=(), step_type=Documented)
@@ -68,6 +80,26 @@ def test_describe_lists_fields_facts_and_outputs():
     assert "shape (16, 3), unit m, frame ego at t0" in text
     assert "note: str  (default '')" in text
     assert "reasoning: text, optional" in text
+
+
+class Pick(Request):
+    """Pick a target."""
+
+    target: int | str = Field(description="Index or name of the target.")
+    image: ImageInput | None = Field(None, description="Image of the target.")
+
+
+def test_describe_names_union_types_and_the_supported_parallel_options():
+    class Model:
+        interface = _interface(Pick)
+        capabilities = SimpleNamespace(ulysses_degree=True, data_parallel_degree=True)
+
+    text = describe("test/picker", Model)
+
+    assert "target: int | str  (required)" in text
+    assert "image: image | None  (default None)" in text
+    # A v2 deployment refuses data_parallel_degree above 1, so describe does not offer it.
+    assert "Parallel options (parallel section of the config): ulysses_degree\n" in text
 
 
 def _registered_v2_models():
@@ -124,3 +156,17 @@ def test_task_field_selects_the_request_type():
 def test_task_variant_needs_a_literal_task_field():
     with pytest.raises(TypeError, match="task: Literal"):
         ModelInterface(summary="x", request_type=(Walk, Documented), outputs=())
+
+
+class WalkFaster(Request):
+    """Walk faster."""
+
+    task: Literal["walk"] = Field(description="Task.")
+    speed: float = Field(description="Speed.")
+
+
+def test_task_names_are_unique_and_a_task_tuple_is_not_empty():
+    with pytest.raises(ValueError, match=r"Task names repeat: \['walk'\]"):
+        ModelInterface(summary="x", request_type=(Walk, Look, WalkFaster), outputs=())
+    with pytest.raises(ValueError, match="at least one request type"):
+        ModelInterface(summary="x", request_type=(), outputs=())

@@ -1,16 +1,22 @@
 """Input field types for model requests.
 
 ``ArrayInput`` and ``ImageInput`` accept the same forms in a request file and over HTTP:
-inline data, or a path to a file. Paths are relative to the directory of the request
-file; a caller can forbid paths when it validates a request (``allow_paths``).
+inline data, or a path to a file. A request can use paths only when the caller allows
+them (``allow_paths`` in the validation context); they are relative to ``base_dir``, the
+directory of the request file.
 
 ``array_field`` declares an array field with the facts that a caller needs: shape,
 unit, coordinate frame and sample rate. ``Request`` checks the shape and the dtype
 when it validates.
+
+Decoded arrays and video frames are read-only: one request can run more than once (a
+warmup, then the timed iterations), so a model must not change its inputs in place.
 """
 
 import base64
+import binascii
 import io
+import typing
 from pathlib import Path
 from typing import Any, Optional, Sequence, Union
 
@@ -19,7 +25,7 @@ from pydantic import Field, GetCoreSchemaHandler, GetJsonSchemaHandler, Validati
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
-from xfuser.interface.arrays import decode_array, encode_array
+from xfuser.interface.arrays import check_dtype, decode_array, encode_array
 
 # Validation context keys.
 BASE_DIR = "base_dir"
@@ -28,9 +34,11 @@ ALLOW_PATHS = "allow_paths"
 Dim = Union[int, str]
 
 
-def _resolve_path(path: str, info: Optional[ValidationInfo]) -> Path:
+def _resolve_path(path: Any, info: Optional[ValidationInfo]) -> Path:
+    if not isinstance(path, str):
+        raise ValueError(f"A file path is a string, got {type(path).__name__}")
     context = (info.context if info is not None else None) or {}
-    if not context.get(ALLOW_PATHS, True):
+    if not context.get(ALLOW_PATHS, False):
         raise ValueError("File paths are not allowed in this request; send the data inline")
     resolved = Path(path).expanduser()
     if not resolved.is_absolute():
@@ -38,6 +46,28 @@ def _resolve_path(path: str, info: Optional[ValidationInfo]) -> Path:
     if not resolved.is_file():
         raise ValueError(f"File not found: {resolved}")
     return resolved
+
+
+def _decode_base64(data: Any, what: str) -> bytes:
+    if not isinstance(data, str):
+        raise ValueError(f"{what} data is a base64 string, got {type(data).__name__}")
+    try:
+        return base64.b64decode(data, validate=True)
+    except binascii.Error:
+        raise ValueError(f"{what} data is not valid base64") from None
+
+
+def _read_only(array: np.ndarray) -> np.ndarray:
+    view = np.asarray(array).view()
+    view.flags.writeable = False
+    return view
+
+
+def annotation_contains(annotation: Any, target: type) -> bool:
+    """Whether ``annotation`` is ``target`` or holds it, as in ``Optional[List[target]]``."""
+    if annotation is target:
+        return True
+    return any(annotation_contains(arg, target) for arg in typing.get_args(annotation))
 
 
 _ARRAY_JSON_SCHEMA = {
@@ -90,27 +120,38 @@ class ArrayInput:
     """An array, given inline or as a path to a ``.npy`` file.
 
     Accepted forms: an encoded array (``{"dtype", "shape", "data"}``), a nested list of
-    numbers, ``{"path": "file.npy"}``, or a plain string path.
+    numbers, ``{"path": "file.npy"}``, or a plain string path. Every form must have one of
+    the dtypes in ``ALLOWED_DTYPES``. ``value`` is a read-only view of the array.
     """
 
     __slots__ = ("value",)
 
     def __init__(self, value: np.ndarray) -> None:
-        self.value = value
+        self.value = _read_only(value)
+
+    def __reduce__(self):
+        return (type(self), (self.value,))
 
     @classmethod
     def _validate(cls, data: Any, info: ValidationInfo) -> "ArrayInput":
         if isinstance(data, ArrayInput):
             return data
         if isinstance(data, np.ndarray):
-            return cls(data)
+            return cls(check_dtype(data))
         if isinstance(data, str):
             data = {"path": data}
         if isinstance(data, dict) and set(data) == {"path"}:
             path = _resolve_path(data["path"], info)
             if path.suffix != ".npy":
                 raise ValueError(f"An array file must be a .npy file, got {path.name}")
-            return cls(np.load(path, allow_pickle=False))
+            try:
+                array = np.load(path, allow_pickle=False)
+            except (OSError, ValueError) as e:
+                raise ValueError(f"Cannot read an array from {path}: {e}") from None
+            if not isinstance(array, np.ndarray):
+                array.close()
+                raise ValueError(f"{path} holds several arrays; an array file holds one")
+            return cls(check_dtype(array))
         if isinstance(data, dict):
             return cls(decode_array(data))
         if isinstance(data, (list, tuple)):
@@ -120,7 +161,7 @@ class ArrayInput:
                 raise ValueError("A nested list must be rectangular") from None
             if array.dtype == object or array.dtype.kind not in "biuf":
                 raise ValueError("A nested list must be rectangular and contain only numbers")
-            return cls(array)
+            return cls(check_dtype(array))
         raise ValueError(f"Cannot read an array from {type(data).__name__}")
 
     @classmethod
@@ -177,10 +218,7 @@ class ImageInput:
                 path = _resolve_path(data["path"], info)
                 image = cls(path.read_bytes(), str(path))
             elif set(data) == {"data"}:
-                try:
-                    image = cls(base64.b64decode(data["data"], validate=True))
-                except ValueError:
-                    raise ValueError("Image data is not valid base64") from None
+                image = cls(_decode_base64(data["data"], "Image"))
             else:
                 raise ValueError('An image is {"path": ...}, a path string, or {"data": <base64>}')
         else:
@@ -274,10 +312,7 @@ class VideoInput:
                 path = _resolve_path(data["path"], info)
                 video = cls(encoded=path.read_bytes(), source=str(path))
             elif set(data) == {"data"}:
-                try:
-                    video = cls(encoded=base64.b64decode(data["data"], validate=True))
-                except ValueError:
-                    raise ValueError("Video data is not valid base64") from None
+                video = cls(encoded=_decode_base64(data["data"], "Video"))
             else:
                 raise ValueError('A video is {"path": ...}, a path string, {"data": <base64>}, or a list of images')
         else:
@@ -286,7 +321,7 @@ class VideoInput:
         return video
 
     def frames(self) -> np.ndarray:
-        """Decode to ``uint8`` frames of shape ``(T, H, W, 3)``; all frames must have the same size."""
+        """Decode to read-only ``uint8`` frames of shape ``(T, H, W, 3)``; all frames must have the same size."""
         if self._frames is None:
             if self.images is not None:
                 decoded = [image.numpy() for image in self.images]
@@ -297,7 +332,7 @@ class VideoInput:
             sizes = {frame.shape for frame in decoded}
             if len(sizes) != 1:
                 raise ValueError(f"All frames of a video must have the same size, got {sorted(sizes)}")
-            self._frames = np.stack(decoded)
+            self._frames = _read_only(np.stack(decoded))
         return self._frames
 
     def __len__(self) -> int:
@@ -355,7 +390,8 @@ def array_field(
     ``shape`` gives each dimension as a size, or as a name for a size that can change
     (all dimensions with the same name in one request must have the same size).
     ``unit`` names the units in order, for example ``"m"`` or ``"m/s^2, 1/m"``. ``dtype``
-    is ``"float"``, ``"int"``, ``"bool"`` or an exact NumPy dtype name.
+    is ``"float"``, ``"int"``, ``"bool"`` or an exact NumPy dtype name. On a list or a
+    dict of arrays, the facts apply to each array.
     """
     spec = {"shape": list(shape), "unit": unit}
     if dtype is not None:

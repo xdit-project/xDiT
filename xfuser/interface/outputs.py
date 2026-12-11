@@ -10,6 +10,8 @@ import base64
 import dataclasses
 import io
 import json
+import math
+import numbers
 import tempfile
 import wave
 from pathlib import Path
@@ -26,6 +28,12 @@ def _b64(data: bytes) -> str:
 
 def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def _encode_floats(values: Any) -> dict:
+    """Encode float data for a payload: float64 stays float64, other types become float32."""
+    array = np.asarray(values)
+    return encode_array(array if array.dtype == np.float64 else array.astype(np.float32))
 
 
 @dataclasses.dataclass
@@ -71,8 +79,16 @@ class VideoOutput(OutputItem):
     kind: ClassVar[str] = "video"
     summary: ClassVar[str] = "RGB frames [T, H, W, 3] with a frame rate, saved as H.264 MP4"
 
-    frames: Any = None  # np.ndarray [T, H, W, 3], uint8 or float in [0, 1]
-    fps: float = 0.0
+    frames: Any  # np.ndarray [T, H, W, 3], uint8 or float in [0, 1]
+    fps: float
+
+    def __post_init__(self) -> None:
+        shape = np.shape(self.frames)
+        if len(shape) != 4 or shape[-1] != 3 or shape[0] == 0:
+            raise ValueError(f"Video frames must have shape [T, H, W, 3] with T >= 1, got {shape}")
+        if isinstance(self.fps, bool) or not isinstance(self.fps, numbers.Real) or not 0 < self.fps < math.inf:
+            raise ValueError(f"Video fps must be a positive number, got {self.fps!r}")
+        self.fps = float(self.fps)
 
     def save(self, directory: Path, stem: str) -> List[Path]:
         from xfuser.core.utils.video_utils import encode_video
@@ -93,8 +109,17 @@ class AudioOutput(OutputItem):
     kind: ClassVar[str] = "audio"
     summary: ClassVar[str] = "Audio samples [channels, N] in [-1, 1] with a sample rate, saved as 16-bit WAV"
 
-    samples: Any = None  # np.ndarray [channels, N] or [N]
-    sample_rate: int = 0
+    samples: Any  # np.ndarray [channels, N] or [N]
+    sample_rate: int
+
+    def __post_init__(self) -> None:
+        shape = np.shape(self.samples)
+        if len(shape) not in (1, 2) or 0 in shape:
+            raise ValueError(f"Audio samples must have shape [N] or [channels, N], got {shape}")
+        rate = self.sample_rate
+        if isinstance(rate, bool) or not isinstance(rate, numbers.Integral) or rate <= 0:
+            raise ValueError(f"Audio sample_rate must be a positive integer, got {rate!r}")
+        self.sample_rate = int(rate)
 
     def _wav(self) -> bytes:
         samples = np.atleast_2d(np.asarray(self.samples, dtype=np.float32))
@@ -123,7 +148,8 @@ class TrajectoryOutput(OutputItem):
     ``positions`` has shape ``[S, T, 3]``: S sampled trajectories of T waypoints. Waypoint
     ``i`` is at ``(i + 1) * dt`` seconds after the reference time. ``rotations``, when
     given, has shape ``[S, T, 3, 3]`` and holds the rotation from the agent frame at each
-    waypoint to ``frame``.
+    waypoint to ``frame``. A JSON payload keeps float64 values as float64 and sends other
+    types as float32.
     """
 
     kind: ClassVar[str] = "trajectory"
@@ -166,9 +192,9 @@ class TrajectoryOutput(OutputItem):
 
     def to_payload(self) -> dict:
         payload = self._fields()
-        payload["positions"] = encode_array(np.asarray(self.positions, dtype=np.float32))
+        payload["positions"] = _encode_floats(self.positions)
         if self.rotations is not None:
-            payload["rotations"] = encode_array(np.asarray(self.rotations, dtype=np.float32))
+            payload["rotations"] = _encode_floats(self.rotations)
         return payload
 
 
@@ -176,7 +202,8 @@ class TrajectoryOutput(OutputItem):
 class ActionChunkOutput(OutputItem):
     """Control actions ``[T, D]`` (or ``[S, T, D]`` for S samples) at a fixed ``dt``.
 
-    ``dims`` names each of the D action dimensions and ``units`` gives their units.
+    ``dims`` names each of the D action dimensions and ``units`` gives their units. A JSON
+    payload keeps float64 values as float64 and sends other types as float32.
     """
 
     kind: ClassVar[str] = "action_chunk"
@@ -208,7 +235,7 @@ class ActionChunkOutput(OutputItem):
 
     def to_payload(self) -> dict:
         payload = self._fields()
-        payload["actions"] = encode_array(np.asarray(self.actions, dtype=np.float32))
+        payload["actions"] = _encode_floats(self.actions)
         return payload
 
 

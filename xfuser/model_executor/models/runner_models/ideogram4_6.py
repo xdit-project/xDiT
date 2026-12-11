@@ -7,6 +7,7 @@ import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 
 from xfuser.config.args import xFuserArgs
+from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_model_replica_group
@@ -17,6 +18,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DiffusionOutput,
     ModelCapabilities,
     ModelSettings,
+    prefer_mha_v4,
     register_model,
     xFuserModel,
 )
@@ -117,14 +119,20 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         # Ideogram-4.6 is an alias of the bf16 checkpoint.
         if config.model != "Ideogram-4.6":
             self.settings.model_name = config.model
-        # Head dim 256 on gfx950: torch's SDPA kernel runs this model's attention much faster
-        # than AITER's, the platform default. SDPA has no ring path; the memory-efficient
-        # kernel, which does, is the faster ring choice too.
+        # Head dim 256 on gfx950: AITER's v3 kernel, the platform default, is the slowest choice.
+        # MHA v4 BF16 is the fastest where the installed AITER has its 256 row; without one,
+        # torch's SDPA kernel, or the memory-efficient one under ring attention, where SDPA has
+        # no path.
         if GFX950.satisfied():
-            backend = (
-                AttentionBackendType.SDPA_EFFICIENT if (config.ring_degree or 1) > 1 else AttentionBackendType.SDPA
-            )
-            self.settings.default_attention_backend = backend.name
+            mha_v4 = attention_registry.get(AttentionBackendType.AITER_BF16)
+            ring = (config.ring_degree or 1) > 1
+            if 256 in (mha_v4.accepts.head_dims() or ()) and not (ring and mha_v4.ring.unmet() is not None):
+                prefer_mha_v4(self.settings, "auto")
+            if self.settings.default_attention_backend is None:
+                backend = (
+                    AttentionBackendType.SDPA_EFFICIENT if (config.ring_degree or 1) > 1 else AttentionBackendType.SDPA
+                )
+                self.settings.default_attention_backend = backend.name
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)

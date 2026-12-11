@@ -363,16 +363,64 @@ def test_reference_rows_without_reference_latents_are_refused():
         _tiny_wrapper()(**inputs)
 
 
-@pytest.mark.parametrize(
-    ("layout", "backend"),
-    [({}, "SDPA"), ({"ulysses_degree": 2}, "SDPA"), ({"ring_degree": 2}, "SDPA_EFFICIENT")],
-)
-def test_gfx950_defaults_to_the_sdpa_kernels(build_ideogram46, monkeypatch, layout, backend):
+@pytest.fixture
+def on_gfx950(monkeypatch):
+    """A gfx950 host whose AITER serves MHA v4 BF16 at the head dims the test names."""
+    from xfuser.core.attention.backends.aiter_mha_v4 import spec as mha_v4_spec
     from xfuser.model_executor.models.runner_models import ideogram4_6
 
     monkeypatch.setattr(ideogram4_6, "GFX950", SimpleNamespace(satisfied=lambda: True))
 
+    def serve(head_dims, mha_v4_available=True, mha_v4_ring=True):
+        # The runner reads the widths through its registry; the base model's head-dim check, the table.
+        monkeypatch.setitem(mha_v4_spec.SERVED_HEAD_DIMS, "AITER_BF16", head_dims)
+        mha_v4 = SimpleNamespace(
+            accepts=SimpleNamespace(head_dims=lambda: head_dims),
+            ring=SimpleNamespace(unmet=lambda: None if mha_v4_ring else "no MHA v4 LSE here"),
+        )
+        monkeypatch.setattr(ideogram4_6, "attention_registry", SimpleNamespace(get=lambda backend: mha_v4))
+
+        def prefer(settings, kv_splits):
+            assert kv_splits == "auto"
+            if mha_v4_available:
+                settings.default_attention_backend = "AITER_BF16"
+                settings.default_mha_v4_kv_splits = kv_splits
+
+        monkeypatch.setattr(ideogram4_6, "prefer_mha_v4", prefer)
+
+    return serve
+
+
+@pytest.mark.parametrize("layout", [{}, {"ulysses_degree": 8}])
+def test_gfx950_defaults_to_mha_v4_where_it_serves_head_dim_256(build_ideogram46, on_gfx950, layout):
+    on_gfx950((128, 256))
+
+    config = build_ideogram46(**layout).config
+
+    assert config.attention_backend == "AITER_BF16"
+    assert config.mha_v4_kv_splits == "auto"
+
+
+def test_ring_takes_the_memory_efficient_sdpa_kernel_where_mha_v4_has_no_ring_path(build_ideogram46, on_gfx950):
+    on_gfx950((128, 256), mha_v4_ring=False)
+
+    assert build_ideogram46(ring_degree=2).config.attention_backend == "SDPA_EFFICIENT"
+
+
+@pytest.mark.parametrize(
+    ("layout", "backend"),
+    [({}, "SDPA"), ({"ulysses_degree": 2}, "SDPA"), ({"ring_degree": 2}, "SDPA_EFFICIENT")],
+)
+def test_gfx950_without_a_head_dim_256_row_defaults_to_the_sdpa_kernels(build_ideogram46, on_gfx950, layout, backend):
+    on_gfx950((128,))
+
     assert build_ideogram46(**layout).config.attention_backend == backend
+
+
+def test_gfx950_defaults_to_sdpa_when_mha_v4_is_unavailable(build_ideogram46, on_gfx950):
+    on_gfx950((128, 256), mha_v4_available=False)
+
+    assert build_ideogram46().config.attention_backend == "SDPA"
 
 
 def test_a_named_attention_backend_is_kept_on_gfx950(build_ideogram46, monkeypatch):

@@ -9,7 +9,7 @@ import torch
 
 from xfuser.config.v2.schema import DeploymentConfig
 from xfuser.core.utils.runner_utils import log
-from xfuser.engine.engine import InferenceEngine, Step
+from xfuser.engine.engine import InferenceEngine, StartProfiler, Step
 from xfuser.engine.plan import Plan, fresh_session_ids, load_plan
 from xfuser.interface.outputs import ModelOutput
 
@@ -52,46 +52,63 @@ def _run_pass(engine: InferenceEngine, plan: Plan, timed: bool) -> tuple:
     return outputs, timings
 
 
-def _profiler(config: DeploymentConfig, engine: InferenceEngine) -> Optional[torch.profiler.profile]:
-    run = config.run
-    if not run.profile:
+def _profiler(engine: InferenceEngine) -> Optional[torch.profiler.profile]:
+    """A profiler for this rank when the config asks for one; it starts after the warmup passes."""
+    if not engine.config.run.profile:
         return None
+    from xfuser.model_executor.models.runner_models.base_model import _profiler_device_activities
+
+    activities = _profiler_device_activities()
+    if not torch.cuda.is_available():
+        activities = [activity for activity in activities if activity != torch.profiler.ProfilerActivity.CUDA]
     args = engine.args
     profiler = torch.profiler.profile(
-        activities=[torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA],
+        activities=activities,
         schedule=torch.profiler.schedule(
             wait=args.profile_wait, warmup=args.profile_warmup, active=args.profile_active, repeat=1
         ),
         record_shapes=True,
         with_stack=args.profile_with_stack,
     )
-    engine.add_step_hook(profiler.step)
+    engine.attach_profiler(profiler)
     return profiler
+
+
+def _save_profile(engine: InferenceEngine, profiler, output_directory: Path, keep_error: bool) -> None:
+    """Stop the profiler and write its trace; with ``keep_error``, only log a failure to save it."""
+    if not engine.profiling:
+        return
+    try:
+        profiler.stop()
+        output_directory.mkdir(parents=True, exist_ok=True)
+        trace = output_directory / f"profile_trace_rank_{engine.rank}.json.gz"
+        profiler.export_chrome_trace(str(trace))
+        log(f"Profile trace saved to {trace}", log_from_all_processes=True)
+    except Exception as e:
+        if not keep_error:
+            raise
+        log(f"Cannot save the profile trace of rank {engine.rank}: {e}", log_from_all_processes=True)
 
 
 def run_main(config: DeploymentConfig, request_path: str) -> None:
     engine = InferenceEngine(config)
     engine.initialize()
     output_directory = Path(engine.args.output_directory)
-    profiler = _profiler(config, engine)
-    if profiler is not None:
-        profiler.start()
-
+    profiler = _profiler(engine)
     try:
         if engine.rank != 0:
             engine.worker_loop()
-            return
-        try:
-            _drive(engine, load_plan(request_path, engine.interface), output_directory, profiler is not None)
-        finally:
-            engine.shutdown()
-    finally:
-        if profiler is not None:
-            profiler.stop()
-            output_directory.mkdir(parents=True, exist_ok=True)
-            trace = output_directory / f"profile_trace_rank_{engine.rank}.json.gz"
-            profiler.export_chrome_trace(str(trace))
-            log(f"Profile trace saved to {trace}", log_from_all_processes=True)
+        else:
+            try:
+                _drive(engine, load_plan(request_path, engine.interface), output_directory, profiler is not None)
+            finally:
+                engine.shutdown()
+    except BaseException:
+        # Save what the profiler recorded, but report the error of the run.
+        _save_profile(engine, profiler, output_directory, keep_error=True)
+        raise
+    _save_profile(engine, profiler, output_directory, keep_error=False)
+    engine.destroy()
 
 
 def _drive(engine: InferenceEngine, plan: Plan, output_directory: Path, profiling: bool) -> None:
@@ -105,10 +122,14 @@ def _drive(engine: InferenceEngine, plan: Plan, output_directory: Path, profilin
     if profiling:
         calls_needed = args.profile_wait + args.profile_warmup + args.profile_active
         passes = max(passes, -(-calls_needed // max(plan.calls(), 1)))
+        # The profiler schedule counts the timed calls only, not the warmup passes.
+        engine.submit(StartProfiler())
     timings: List[float] = []
     outputs = []
     for iteration in range(passes):
         log(f"Running iteration {iteration + 1}/{passes}")
+        # Only the outputs of the last pass are saved; release the previous ones first.
+        outputs = []
         outputs, pass_timings = _run_pass(engine, fresh_session_ids(plan), timed=True)
         timings += pass_timings
 

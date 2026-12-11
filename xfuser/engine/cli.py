@@ -62,24 +62,39 @@ def _load(args: argparse.Namespace) -> DeploymentConfig:
 
 
 def _check(config: DeploymentConfig, request_path: Optional[str]) -> None:
-    """Check the config, the model options and the request file before starting processes."""
-    from xfuser.engine.engine import resolve_model_class
+    """Check the config, the model options and the request file before starting processes.
+
+    The config goes through the same lowering and runner argument checks as on each
+    process, so an option that the runner refuses stops the command here.
+    """
+    from xfuser.engine.engine import resolve_model_class, runner_args
     from xfuser.engine.plan import load_plan
 
     model_cls = resolve_model_class(config.model)
+    runner_args(config)
     model_cls.options_type.model_validate(config.model_options)
     if request_path is not None:
         load_plan(request_path, model_cls.interface)
 
 
+def _processes_per_node(total: int, nnodes: str) -> int:
+    """``total`` processes split evenly over ``nnodes`` nodes."""
+    try:
+        count = int(nnodes)
+    except ValueError:
+        count = 0
+    if count < 1:
+        raise ValueError(f"--nnodes must be a positive number of nodes to split {total} processes, got {nnodes!r}")
+    if total % count:
+        raise ValueError(f"{total} processes do not divide over {count} nodes")
+    return total // count
+
+
 def _launch(command: str, args: argparse.Namespace, config: DeploymentConfig, extra: List[str]) -> None:
     torchrun_values = {flag: getattr(args, flag[2:]) for flag in TORCHRUN_ARGS}
     if torchrun_values["--nproc_per_node"] is None:
-        nnodes = int(torchrun_values["--nnodes"])
         total = config.num_processes()
-        if total % nnodes:
-            sys.exit(f"xdit: {total} processes do not divide over {nnodes} nodes")
-        torchrun_values["--nproc_per_node"] = str(total // nnodes)
+        torchrun_values["--nproc_per_node"] = str(_processes_per_node(total, str(torchrun_values["--nnodes"])))
     module_args = [command, "--config", str(Path(args.config).resolve())]
     for text in args.overrides:
         module_args += ["--set", text]

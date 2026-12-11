@@ -47,8 +47,9 @@ checks and effect of its flag. A model can refuse an option it does not support,
 flags. Unknown keys are errors. `--set key.path=value` overrides one value, for example
 `--set run.num_iterations=10`.
 
-`xdit run` starts the number of processes that the parallel degrees need.
-`data_parallel_degree` above 1 is not supported; run one deployment per replica.
+`xdit run` checks the config with the runner's own checks, then starts the number of
+processes that the parallel degrees need. `data_parallel_degree` above 1 is not
+supported; run one deployment per replica.
 
 ## Request files and `xdit run`
 
@@ -63,20 +64,28 @@ A request file (JSON or YAML) holds one of:
 - a session episode: `{"session": {...options...}, "steps": [...]}`.
 
 Arrays are nested lists, `{"dtype", "shape", "data"}` objects with base64 data, or paths
-to `.npy` files. Images are paths or `{"data": <base64 PNG or JPEG>}`. Paths are relative
+to `.npy` files, with one of the dtypes `bool`, `uint8`, `int8` to `int64`, or `float16`
+to `float64`. Images are paths or `{"data": <base64 PNG or JPEG>}`. Paths are relative
 to the request file. Every request is checked before any process starts: a wrong shape,
 an unknown field or a missing file stops the command with the field name.
 
 `xdit run` saves the outputs of the last iteration in `run.output_directory`, one
 `<name>.json` index per call with its metadata and output files, and `timings.json`
 with one time per model call. Calls that return no outputs, such as session steps that
-only collect history, are not timed.
+only collect history, are not timed. With `run.profile`, the profiler starts after the
+warmup passes, so `profile_wait`, `profile_warmup` and `profile_active` count the timed
+calls only.
 
 [Action tasks (Cosmos3)](examples.md#action-tasks-cosmos3) shows a complete run with real
 inputs and reference outputs.
 
-Set `XDIT_DUMP_STACKS_AFTER=<seconds>` to make every process write the stacks of all its
-threads after that time, and again at that interval, to find where a hung run waits.
+An error on any process reaches rank 0 and stops the call with the error of each
+process; the deployment keeps running. This works when the failing process gets to the
+end of the call. A process that fails before a collective that the other processes
+already wait in (for example, an exception before an all-reduce in the model) leaves them
+waiting until the collective times out. Set `XDIT_DUMP_STACKS_AFTER=<seconds>` to make
+every process write the stacks of all its threads after that time, and again at that
+interval, to find where a hung run waits.
 
 ## Give a model a typed interface
 
@@ -84,6 +93,10 @@ A new model subclasses `xFuserInterfaceModel`
 (`xfuser/model_executor/models/runner_models/interface_model.py`): it sets `interface`
 (request, output and optional session types) and `options_type`, and implements
 `_load_model`, `infer`, `example_request` and, with sessions, `open_session` and `step`.
+Array inputs and video frames are read-only, because one request can run more than once
+(warmup and timed passes); copy them before you change them. `close_session` must not
+run collectives: when a session opens on some processes only, the engine closes it on
+those processes.
 
 An existing flag-based runner can also run with a v2 config: put `TypedDiffusionModel`
 before the runner class. The runner keeps its flags and its `DiffusionOutput`; the

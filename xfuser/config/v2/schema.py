@@ -9,6 +9,7 @@ and are lowered to them (see ``lowering.py``), so a v2 option behaves exactly as
 flag of the same name. A value left out keeps the flag's default.
 """
 
+import copy
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional, Union
 
@@ -88,13 +89,16 @@ def load_config(source: Union[str, Path, dict], overrides: Optional[Dict[str, An
     """Load a v2 config from a YAML or JSON file (or a dictionary).
 
     ``overrides`` maps dotted keys to values, for example ``{"run.num_iterations": 5}``.
+    A dictionary ``source`` stays as it is.
     """
     if isinstance(source, dict):
-        data = dict(source)
+        data = copy.deepcopy(source)
     else:
-        data = yaml.safe_load(Path(source).read_text()) or {}
+        data = yaml.safe_load(Path(source).read_text())
+        if data is None:
+            data = {}  # An empty file; validation reports the missing keys.
         if not isinstance(data, dict):
-            raise ValueError(f"{source}: a config file holds a mapping")
+            raise ValueError(f"{source}: a config file holds a mapping, not {type(data).__name__}")
     for dotted, value in (overrides or {}).items():
         target = data
         *parents, leaf = dotted.split(".")

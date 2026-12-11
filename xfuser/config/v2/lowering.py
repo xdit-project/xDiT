@@ -13,8 +13,15 @@ from xfuser.config.v2.schema import DeploymentConfig
 LOWERED_SECTIONS = ("parallel", "runtime", "run")
 
 
+class _RunnerParser(FlexibleArgumentParser):
+    """The runner parser; it raises ``ValueError`` for an invalid value instead of exiting."""
+
+    def error(self, message: str):
+        raise ValueError(f"The config gives an invalid runner flag value: {message}")
+
+
 def runner_parser() -> FlexibleArgumentParser:
-    return xFuserArgs.add_runner_args(FlexibleArgumentParser(description="xFuser Arguments"))
+    return xFuserArgs.add_runner_args(_RunnerParser(description="xFuser Arguments"))
 
 
 def _actions_by_dest(parser: argparse.ArgumentParser) -> Dict[str, argparse.Action]:
@@ -42,10 +49,14 @@ def to_argv(config: DeploymentConfig, parser: Optional[argparse.ArgumentParser] 
             elif isinstance(action, argparse._StoreFalseAction):
                 if not value:
                     argv.append(flag)
+            elif isinstance(action, argparse.BooleanOptionalAction):
+                negative = next(option for option in action.option_strings if option.startswith("--no-"))
+                argv.append(flag if value else negative)
             elif isinstance(value, bool):
-                argv += [flag, "true" if value else "false"]
+                argv.append(f"{flag}={'true' if value else 'false'}")
             else:
-                argv += [flag, str(value)]
+                # One token, so a value that starts with "-" is not read as a flag.
+                argv.append(f"{flag}={value}")
     return argv
 
 

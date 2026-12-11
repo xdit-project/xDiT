@@ -1,5 +1,6 @@
 """Request files for xdit run: single requests, lists and session episodes."""
 
+import numpy as np
 import pytest
 from pydantic import Field
 
@@ -54,3 +55,33 @@ def test_episode_needs_a_model_with_sessions():
 def test_invalid_request_names_the_field():
     with pytest.raises(ValueError, match="state"):
         build_plan({"state": [0, 1, 2]}, INTERFACE)
+
+
+class Count(Request):
+    """Count up to a number."""
+
+    steps: int = Field(description="How far to count.")
+
+
+def test_a_request_with_a_steps_field_is_not_an_episode():
+    stateless = ModelInterface(summary="x", request_type=Count, outputs=())
+
+    plan = build_plan({"steps": 3}, stateless)
+
+    assert [type(entry).__name__ for entry in plan.entries] == ["Infer"]
+    assert plan.entries[0].request.steps == 3
+
+
+def test_an_episode_needs_a_non_empty_list_of_steps():
+    with pytest.raises(ValueError, match="steps is a non-empty list"):
+        build_plan({"session": {}, "steps": []}, INTERFACE)
+    with pytest.raises(ValueError, match="steps is a non-empty list"):
+        build_plan({"session": {}, "steps": 3}, INTERFACE)
+
+
+def test_requests_can_name_files_next_to_the_request_file(tmp_path):
+    np.save(tmp_path / "state.npy", np.array([0.0, 1.0]))
+
+    plan = build_plan({"state": "state.npy"}, INTERFACE, base_dir=tmp_path)
+
+    np.testing.assert_array_equal(plan.entries[0].request.state.numpy(), [0.0, 1.0])

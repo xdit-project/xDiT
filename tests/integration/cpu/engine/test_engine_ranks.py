@@ -32,6 +32,7 @@ class Options(Request):
     """Session options."""
 
     decay: float = Field(1.0, description="Factor on the running sum before each step adds the state.")
+    fail_on_rank: int = Field(-1, description="Fail to open the session on this rank, to test the rollback.")
 
 
 class EchoPolicy(xFuserInterfaceModel):
@@ -72,6 +73,8 @@ class EchoPolicy(xFuserInterfaceModel):
         return self._output(request.state.numpy() * self._rank_factor(request), "infer")
 
     def open_session(self, options):
+        if options.fail_on_rank == dist.get_rank():
+            raise RuntimeError("cannot open the session")
         return {"decay": options.decay, "sum": None}
 
     def step(self, state, request):
@@ -135,6 +138,15 @@ def _engine_worker(rank, world_size, init_method, result_queue, output_dir):
         results["after_error"] = (
             engine.submit(Infer(observe.parse({"state": [1.0, 0.0]}))).get("actions").actions.tolist()
         )
+        options = model_cls.interface.session_type
+        try:
+            engine.submit(OpenSession("s2", options.parse({"fail_on_rank": world_size - 1})))
+        except EngineError as e:
+            results["open_error"] = str(e)
+        results["sessions_after_open_error"] = sorted(engine.sessions)
+        # No rank kept s2, so it opens again on every rank.
+        engine.submit(OpenSession("s2", options.parse({})))
+        engine.submit(CloseSession("s2"))
         engine.submit(CloseSession("s1"))
         engine.shutdown()
         np.testing.assert_allclose(results["infer"], [[factor, 2 * factor]])
@@ -146,7 +158,7 @@ def _engine_worker(rank, world_size, init_method, result_queue, output_dir):
         _unregister_echo_model()
 
 
-def _run_main_worker(rank, world_size, init_method, result_queue, output_dir, request_path):
+def _run_main_worker(rank, world_size, init_method, result_queue, output_dir, request_path, run_options=None):
     try:
         dist.init_process_group(backend="gloo", init_method=init_method, rank=rank, world_size=world_size)
         _register_echo_model()
@@ -157,7 +169,7 @@ def _run_main_worker(rank, world_size, init_method, result_queue, output_dir, re
             {
                 "model": MODEL_NAME,
                 "parallel": {"ulysses_degree": world_size},
-                "run": {"output_directory": output_dir, "num_iterations": 2},
+                "run": {"output_directory": output_dir, "num_iterations": 2, **(run_options or {})},
             }
         )
         run_main(config, request_path)
@@ -189,8 +201,10 @@ def test_commands_run_on_every_rank_and_errors_reach_rank_zero(tmp_path, run_spa
     assert by_rank[0]["session_step"] == 2
     assert f"rank {world_size - 1}: RuntimeError: failing as asked" in by_rank[0]["error"]
     assert by_rank[0]["after_error"][0][0] == world_size * (world_size - 1) / 2 + 1
+    assert f"rank {world_size - 1}: RuntimeError: cannot open the session" in by_rank[0]["open_error"]
+    assert by_rank[0]["sessions_after_open_error"] == ["s1"]
     for rank in range(1, world_size):
-        assert by_rank[rank] == []  # the worker closed its copy of the session
+        assert by_rank[rank] == []  # the worker closed its copies of the sessions
 
 
 def test_run_main_saves_the_outputs_of_an_episode_and_one_timing_per_call(tmp_path, run_spawned):
@@ -215,3 +229,29 @@ def test_run_main_saves_the_outputs_of_an_episode_and_one_timing_per_call(tmp_pa
     assert saved["actions"] == [[1.0, 4.0]]
     assert (output_dir / "echo_000_step0001_note.txt").read_text() == "step\n"
     assert Path(output_dir / "echo_000_step0000.json").exists()
+
+
+def test_run_main_profiles_the_timed_calls_on_every_rank(tmp_path, run_spawned):
+    _require_gloo()
+    request_path = tmp_path / "request.json"
+    request_path.write_text(json.dumps({"state": [1.0, 2.0]}))
+    output_dir = tmp_path / "out"
+    profile = {
+        "num_iterations": 1,
+        "warmup_calls": 1,
+        "profile": True,
+        "profile_wait": 0,
+        "profile_warmup": 0,
+        "profile_active": 1,
+    }
+
+    run_spawned(
+        _run_main_worker,
+        f"file://{tmp_path / 'profile-init'}",
+        world_size=2,
+        args=(str(output_dir), str(request_path), profile),
+    )
+
+    for rank in range(2):
+        assert (output_dir / f"profile_trace_rank_{rank}.json.gz").stat().st_size > 0
+    assert len(json.loads((output_dir / "timings.json").read_text())) == 1

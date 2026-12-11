@@ -274,7 +274,7 @@ class xFuserArgs:
     # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded Wan VAE decode on fused
     # channels-last kernels, xfuser/model_executor/layers/wan_vae_sharded; falls back to DistVAE for other VAEs)
     parallel_vae_impl: str = "distvae"
-    # halo rows of the sharded decode: "auto" (SDMA copy engines on ROCm when available, else NCCL), "nccl", "sdma"
+    # halo rows of the sharded decode: "auto", "nccl", "sdma" or "sdma_kernel" (copies issued by a GPU kernel)
     parallel_vae_halo: str = "auto"
     # use_profiler: bool = False
     use_torch_compile: bool = False
@@ -829,9 +829,10 @@ class xFuserArgs:
         )
         runtime_group.add_argument(
             "--parallel_vae_halo",
-            choices=("auto", "nccl", "sdma"),
+            choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
-            help="Halo-row transport of --parallel_vae_impl sharded: SDMA copy engines (ROCm), NCCL, or auto.",
+            help="Halo-row transport of --parallel_vae_impl sharded: SDMA copy engines (ROCm; sdma_kernel issues the "
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
         )
         # runtime_group.add_argument("--use_profiler", action="store_true")
         runtime_group.add_argument(
@@ -1241,9 +1242,10 @@ class xFuserArgs:
         )
         parser.add_argument(
             "--parallel_vae_halo",
-            choices=("auto", "nccl", "sdma"),
+            choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
-            help="Halo-row transport of the sharded Wan VAE decode: SDMA copy engines (ROCm), NCCL, or auto.",
+            help="Halo-row transport of the sharded Wan VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
         )
         parser.add_argument(
             "--use_torch_compile",

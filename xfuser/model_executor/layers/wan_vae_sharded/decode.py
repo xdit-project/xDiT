@@ -83,7 +83,7 @@ class HaloSdma:
     resets it, so inbox slots and channels are kept per exchange parity. Slots grow with the largest halo message
     (both ranks of a pair exchange the same shape at the same call, so the growth is collective)."""
 
-    def __init__(self, group, rank: int, world: int):
+    def __init__(self, group, rank: int, world: int, kernel_issue: bool = False):
         from xfuser.core.distributed.sdma import transport
 
         self.rank, self.world = rank, world
@@ -95,7 +95,7 @@ class HaloSdma:
         self.pairs: Dict[int, Tuple[dist.ProcessGroup, object]] = {}
         for i in (rank - 1, rank):  # my upper pair first: a chain, so the pairwise setups never wait in a cycle
             if 0 <= i < world - 1:
-                self.pairs[i] = (pgs[i], transport.group_for(pgs[i]))
+                self.pairs[i] = (pgs[i], transport.group_for(pgs[i], kernel_issue))
         self.seq = 0
         self.slot = 0
         self.send: Optional[torch.Tensor] = None
@@ -147,7 +147,7 @@ class HaloSdma:
                 par,
             )
             call = g.begin()
-            call.send(route, sends[side], stream)
+            call.send(route, sends[side], stream, last=True)
             calls.append((call, g, side))
         return (buf, f0, calls, nb, par, depth)
 
@@ -156,7 +156,7 @@ class HaloSdma:
         stream = torch.cuda.current_stream()
         recv = {}
         for call, g, side in calls:
-            call.wait(par, stream)
+            call.wait(par, stream, last=True)
             call.end(stream)
             recv[side] = self._inbox(g).local[par * self.slot : par * self.slot + nb].view(torch.bfloat16)
         K.halo_unpack(buf, f0, recv.get("up"), recv.get("dn"), depth)
@@ -176,9 +176,12 @@ class _Ctx:
         self.group = group
         self.rank, self.world = dist.get_rank(group), dist.get_world_size(group)
         if halo == "auto":
-            halo = "sdma" if _sdma_ok() and self.world == dist.get_world_size() else "nccl"
+            halo = _auto_halo() if self.world == dist.get_world_size() else "nccl"
         self.halo_kind = halo
-        self.halo = (HaloSdma if halo == "sdma" else HaloNccl)(group, self.rank, self.world)
+        if halo.startswith("sdma"):
+            self.halo = HaloSdma(group, self.rank, self.world, kernel_issue=halo == "sdma_kernel")
+        else:
+            self.halo = HaloNccl(group, self.rank, self.world)
         self.band_heights: List[int] = []
         self.bufs: Dict[tuple, list] = {}
         self.active = False  # bound forwards run the sharded path only inside a sharded decode
@@ -194,13 +197,17 @@ class _Ctx:
         return st[i]
 
 
-def _sdma_ok() -> bool:
+def _auto_halo() -> str:
+    """SDMA with kernel-issued copies where the transport validates them, else host-issued SDMA, else NCCL."""
     try:
         from xfuser.core.distributed.sdma import transport
 
-        return torch.version.hip is not None and transport.available()
+        if torch.version.hip is None or not transport.available():
+            return "nccl"
+        arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
+        return "sdma_kernel" if arch in transport.KERNEL_ISSUE_ARCHS else "sdma"
     except Exception:  # noqa: BLE001
-        return False
+        return "nccl"
 
 
 def _fill_history(a, prev):
@@ -215,7 +222,7 @@ def _norm_exchange(ctx, x5, gamma, scale, a, H, d=1):
     """a[2:, d:d+H] = silu(rmsnorm(x5)) and its `d` halo rows above/below from the neighbours. Over SDMA the edge rows
     are written first and their exchange runs while the interior rows are written (with NCCL P2P that split costs
     more launches than the overlap gains: measured 0.219 -> 0.239 s)."""
-    if H <= 2 * d or ctx.halo_kind != "sdma":
+    if H <= 2 * d or not ctx.halo_kind.startswith("sdma"):
         K.norm_silu_into(x5, gamma, scale, a[2:, d : d + H])
         _exchange(ctx.halo, a, 2, d)
         return
@@ -232,7 +239,7 @@ def _norm_exchange(ctx, x5, gamma, scale, a, H, d=1):
 def _copy_exchange(ctx, dst, src, f0, H):
     """dst[:, 1:H+1] = src (both [F, H, W, C]-shaped views), edge rows first, overlapping the exchange of frames f0..
     (SDMA halos only, as _norm_exchange)."""
-    if H <= 2 or ctx.halo_kind != "sdma":
+    if H <= 2 or not ctx.halo_kind.startswith("sdma"):
         dst[:, 1 : H + 1].copy_(src)
         _exchange(ctx.halo, dst, f0)
         return
@@ -423,7 +430,8 @@ def supports(vae) -> bool:
 
 def install(vae, process_group: Optional[dist.ProcessGroup] = None, halo: str = "auto") -> str:
     """Make `vae.decode` a row-sharded decode over `process_group` (default: the world). Collective. Only the decoder
-    is touched (an encoder can be parallelized separately). Returns the halo transport used ("nccl" or "sdma")."""
+    is touched (an encoder can be parallelized separately). Returns the halo transport used ("nccl", "sdma" or
+    "sdma_kernel")."""
     if not supports(vae):
         raise ValueError(
             f"the sharded Wan VAE decode supports AutoencoderKLWan without patching/tiling, not {type(vae).__name__}"

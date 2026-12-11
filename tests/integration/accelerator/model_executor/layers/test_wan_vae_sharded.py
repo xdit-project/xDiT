@@ -89,5 +89,6 @@ def test_sharded_decode_over_nccl_matches_stock(accelerator_ranks, world_size):
 
 @pytest.mark.rocm
 @pytest.mark.parametrize("world_size", [2, 4])
-def test_sharded_decode_over_sdma_matches_nccl_bitwise(accelerator_ranks, world_size):
-    accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(("nccl", "sdma"),))
+@pytest.mark.parametrize("sdma", ["sdma", "sdma_kernel"])
+def test_sharded_decode_over_sdma_matches_nccl_bitwise(accelerator_ranks, world_size, sdma):
+    accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(("nccl", sdma),))

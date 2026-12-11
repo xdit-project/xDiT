@@ -288,8 +288,8 @@ AITER's A6W6 host GEMM:
 
 - AITER's post-attention monokernel quantizes the attention output to MXFP6 once and
   sends each peer its rows on the SDMA engines. The output projection runs as one
-  persistent GEMM that consumes its input as it lands, with the bias and the gated
-  residual in its epilogue, so the output exchange and the projection's own
+  persistent GEMM that starts once every peer's rows have landed, with the bias and
+  the gated residual in its epilogue, so the output exchange and the projection's own
   quantization are gone.
 - Each LayerNorm and modulation writes the next GEMM's MXFP6 input directly: the
   pre-attention monokernel's, the cross-attention Q projection's and the FFN's.

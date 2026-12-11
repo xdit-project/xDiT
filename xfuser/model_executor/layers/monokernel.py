@@ -13,7 +13,7 @@ norm weights), and the spec's per-token tables side by side (``rope_tables``).
 With ``--post_attention_monokernel``, ``monokernel_attention_projected`` also runs AITER's
 post-attention monokernel (``PostAttentionMonokernel``): the attention output quantized to
 MXFP6 and sent to its rows' owners on the copy engines, and the output projection as one
-persistent A6W6 GEMM that consumes it as it lands.
+persistent A6W6 GEMM that starts once all of it has landed.
 """
 
 import functools

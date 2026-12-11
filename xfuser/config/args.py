@@ -252,7 +252,7 @@ def _add_attention_a2a_args(parser) -> None:
         help=(
             "With --pre_attention_monokernel and --gemm_quantization fp6, also run the rest of each "
             "Wan2.2 T2V block on AITER's A6W6 host GEMM: the attention output's exchange "
-            "and the output projection as one GEMM that consumes the output as it lands, "
+            "and the output projection as one GEMM that starts once every peer's part has landed, "
             "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
             "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
             "the residuals in the GEMM epilogues. The transformers compile block by block."

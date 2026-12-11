@@ -1,15 +1,19 @@
-"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B) and
-AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same design folded to one image: 2D convs, a residual up block).
+"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B),
+AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same design folded to one image: 2D convs, a residual up block) and
+AutoencoderKLHunyuanVideo15 (HunyuanVideo-1.5: the whole clip at once, replicate padding, pixel-shuffle upsampling,
+frame-causal attention).
 
 Every rank of the VAE group decodes a band of latent rows with the decoder's own module structure (diffusers' frame
 loop, feature caches and block order are unchanged) but with the hot modules re-bound on this VAE instance:
 
 - residual blocks: RMS norm + SiLU in one pass straight into the next conv's input buffer, convs over
   [T + taps - 1, Hb + 2, W, C] buffers (the history frames of a causal 3D conv, one halo row above and below),
-  residual added in place;
+  residual added in place; with replicate padding the buffers also carry the replicated columns ([.., W + 2, C]),
+  the image-edge halo rows copy the edge row and the history frames copy the first frame;
 - 3x3x3 causal and 3x3 convs (conv_in, conv_out): the same haloed buffers;
 - spatial 2x upsample + 3x3 conv: one kernel reading the haloed source rows;
-- the residual up block's DupUp shortcut: a channel gather in channels-last order (row-local, no halo);
+- the residual up block's DupUp shortcut and HunyuanVideo-1.5's pixel-shuffle upsampling: channel gathers in
+  channels-last order (row-local, no halo);
 - mid-block attention: queries are the band's pixels, keys/values are all-gathered (latent resolution);
 - RMS norms outside residual blocks: one Triton pass.
 
@@ -23,9 +27,10 @@ Calls the sharded path does not cover (non-bf16 latents, fewer latent rows than 
 (every rank decodes the whole output); a batch is decoded one sample at a time.
 
 `install(vae, process_group)` binds all of this to one VAE instance; nothing is patched class-wide. A family is
-the class-name prefix of its VAE's modules (`_FAMILIES`): the forwards below serve every family.
+the class-name prefix of its VAE's modules and a table of forwards by class-name suffix (`_FAMILIES`).
 """
 
+import inspect
 import types
 from typing import Dict, List, Optional
 
@@ -39,9 +44,6 @@ from xfuser.model_executor.layers.vae_sharded.layout import bands
 
 logger = init_logger(__name__)
 
-# VAE class name -> class-name prefix of its decoder's modules
-_FAMILIES = {"AutoencoderKLWan": "Wan", "AutoencoderKLQwenImage21": "QwenImage21"}
-
 
 # ---------------------------------------------------------------------------------------------------------------
 # per-decode context and re-bound module forwards
@@ -49,7 +51,7 @@ _FAMILIES = {"AutoencoderKLWan": "Wan", "AutoencoderKLQwenImage21": "QwenImage21
 
 
 class _Ctx:
-    def __init__(self, group, halo: str):
+    def __init__(self, group, halo: str, replicate: bool = False):
         self.group = group
         self.rank, self.world = dist.get_rank(group), dist.get_world_size(group)
         if halo == "auto":
@@ -59,13 +61,18 @@ class _Ctx:
             self.halo = HaloSdma(group, self.rank, self.world, kernel_issue=halo == "sdma_kernel")
         else:
             self.halo = HaloNccl(group, self.rank, self.world)
+        # replicate padding (HunyuanVideo-1.5): conv buffers carry their W padding, edges copy the edge pixels
+        self.replicate = self.halo.replicate = replicate
+        self.cols = slice(1, -1) if replicate else slice(None)  # the image columns of a conv buffer
         self.band_heights: List[int] = []
         self.bufs: Dict[tuple, list] = {}
         self.active = False  # bound forwards run the sharded path only inside a sharded decode
 
     def buffer(self, key, T, H2, W, C, device, hist=2):
-        """[T + hist, H2, W, C] conv input. With history frames: alternating buffers per (module, slot, shape), as the
-        previous one still holds the history; without, a fresh one."""
+        """[T + hist, H2, W (+ 2 with replicate padding), C] conv input. With history frames from a causal cache:
+        alternating buffers per (module, slot, shape), as the previous one still holds the history; else a fresh one."""
+        if self.replicate:
+            return torch.empty(T + hist, H2, W + 2, C, device=device, dtype=torch.bfloat16)
         if hist == 0:
             return torch.empty(T, H2, W, C, device=device, dtype=torch.bfloat16)
         k = (key, T, H2, W, C)
@@ -90,22 +97,36 @@ def _fill_history(a, prev):
         a[:2].copy_(prev[-2:])
 
 
+def _finish_edges(ctx, a, hist):
+    """Replicate padding, once the rows (halos included) are in: the edge columns copy their neighbours and the
+    history frames copy the first frame (diffusers pads all three axes by replication at once)."""
+    if not ctx.replicate:
+        return
+    a[hist:, :, 0].copy_(a[hist:, :, 1])
+    a[hist:, :, -1].copy_(a[hist:, :, -2])
+    if hist:
+        a[:hist].copy_(a[hist : hist + 1].expand(hist, *a.shape[1:]))
+
+
 def _norm_exchange(ctx, x5, gamma, scale, a, H, d=1, hist=2):
     """a[hist:, d:d+H] = silu(rmsnorm(x5)) and its `d` halo rows above/below from the neighbours. Over SDMA the edge
     rows are written first and their exchange runs while the interior rows are written (with NCCL P2P that split
     costs more launches than the overlap gains: measured 0.219 -> 0.239 s)."""
+    c = ctx.cols
     if H <= 2 * d or not ctx.halo_kind.startswith("sdma"):
-        K.norm_silu_into(x5, gamma, scale, a[hist:, d : d + H])
+        K.norm_silu_into(x5, gamma, scale, a[hist:, d : d + H, c])
         exchange(ctx.halo, a, hist, d)
+        _finish_edges(ctx, a, hist)
         return
     if d == 1:
-        K.norm_silu_into(x5[:, :, :, :: H - 1], gamma, scale, a[hist:, 1 : H + 1 : H - 1])  # rows 0 and H-1
+        K.norm_silu_into(x5[:, :, :, :: H - 1], gamma, scale, a[hist:, 1 : H + 1 : H - 1, c])  # rows 0 and H-1
     else:
-        K.norm_silu_into(x5[:, :, :, :d], gamma, scale, a[hist:, d : 2 * d])
-        K.norm_silu_into(x5[:, :, :, H - d :], gamma, scale, a[hist:, H : H + d])
+        K.norm_silu_into(x5[:, :, :, :d], gamma, scale, a[hist:, d : 2 * d, c])
+        K.norm_silu_into(x5[:, :, :, H - d :], gamma, scale, a[hist:, H : H + d, c])
     token = ctx.halo.begin(a, hist, d)
-    K.norm_silu_into(x5[:, :, :, d : H - d], gamma, scale, a[hist:, 2 * d : H])  # interior
+    K.norm_silu_into(x5[:, :, :, d : H - d], gamma, scale, a[hist:, 2 * d : H, c])  # interior
     ctx.halo.finish(token)
+    _finish_edges(ctx, a, hist)
 
 
 def _copy_exchange(ctx, dst, src, f0, H):
@@ -130,54 +151,78 @@ def _depth2(ctx, H):
     return min(ctx.band_heights) * scale >= 2
 
 
+def _residual(ctx, key, x, norm1, conv1, norm2, conv2, shortcut, hist, prev=(None, None)):
+    """Residual block on the band: norm + SiLU + conv twice, plus the shortcut. conv*: (weight, bias); shortcut:
+    (weight [cout, cin], bias), or None for the identity; hist: history frames of the convs; prev: the causal cache's
+    buffers from the previous call (zero padding only). Returns the output [T, H, W, cout] and the two conv buffers."""
+    _, cin, T, H, W = x.shape
+    cout = conv1[0].shape[0]
+    pad_w = not ctx.replicate
+    keep = hist and not ctx.replicate  # the history comes from the causal cache
+    if _depth2(ctx, H):
+        # one exchange per block: conv1's input carries 2 halo rows, so conv1 also yields the row above and below
+        # the band, which is conv2's halo; at the image edges that row is conv2's padding instead
+        a1 = ctx.buffer((key, 1), T, H + 4, W, cin, x.device, hist)
+        if keep:
+            _fill_history(a1, prev[0])
+        _norm_exchange(ctx, x, norm1.gamma.view(-1), norm1.scale, a1, H, 2, hist)
+        y1 = K.conv_halo(a1, *conv1, pad_w=pad_w)  # [T, H + 2, W, cout]
+        a2 = ctx.buffer((key, 2), T, H + 2, W, cout, x.device, hist)
+        if keep:
+            _fill_history(a2, prev[1])
+        K.norm_silu_into(y1.permute(3, 0, 1, 2).unsqueeze(0), norm2.gamma.view(-1), norm2.scale, a2[hist:, :, ctx.cols])
+        for edge, row, src in ((0, 0, 1), (ctx.world - 1, H + 1, H)):
+            if ctx.rank == edge:
+                if ctx.replicate:
+                    a2[hist:, row].copy_(a2[hist:, src])
+                else:
+                    a2[hist:, row].zero_()
+        _finish_edges(ctx, a2, hist)
+    else:
+        a1 = ctx.buffer((key, 1), T, H + 2, W, cin, x.device, hist)
+        if keep:
+            _fill_history(a1, prev[0])
+        _norm_exchange(ctx, x, norm1.gamma.view(-1), norm1.scale, a1, H, 1, hist)
+        y1 = K.conv_halo(a1, *conv1, pad_w=pad_w)
+        a2 = ctx.buffer((key, 2), T, H + 2, W, cout, x.device, hist)
+        if keep:
+            _fill_history(a2, prev[1])
+        _norm_exchange(ctx, y1.permute(3, 0, 1, 2).unsqueeze(0), norm2.gamma.view(-1), norm2.scale, a2, H, 1, hist)
+    out = K.conv_halo(a2, *conv2, pad_w=pad_w)
+    xs = x[0].permute(1, 2, 3, 0)
+    if shortcut is None:
+        out.add_(xs)
+    else:
+        xc = xs if xs.is_contiguous() else xs.contiguous()
+        out.view(-1, cout).addmm_(xc.reshape(-1, cin), shortcut[0].t()).add_(shortcut[1])
+    return out, a1, a2
+
+
 def _resblock_forward(self, x, feat_cache=None, feat_idx=[0]):  # noqa: B006 - diffusers' signature
     ctx: _Ctx = self._xfuser_sharded_ctx
     if not ctx.active:
         return self._xfuser_orig_forward(x, feat_cache, feat_idx)
     assert feat_cache is not None and x.shape[0] == 1 and x.dtype == torch.bfloat16, "sharded decode: bf16, batch 1"
-    _, cin, T, H, W = x.shape
-    cout = self.out_dim
     hist = _HISTORY[self.conv1.kernel_size]
     i1, i2 = feat_idx[0], feat_idx[0] + 1
-    if _depth2(ctx, H):
-        # one exchange per block: conv1's input carries 2 halo rows, so conv1 also yields the row above and below
-        # the band, which is conv2's halo; at the image edges that row is zero (conv2's zero padding)
-        a1 = ctx.buffer((id(self), 1), T, H + 4, W, cin, x.device, hist)
-        if hist:
-            _fill_history(a1, feat_cache[i1])
-        _norm_exchange(ctx, x, self.norm1.gamma.view(-1), self.norm1.scale, a1, H, 2, hist)
-        y1 = K.conv_halo(a1, self.conv1.weight, self.conv1.bias)  # [T, H + 2, W, cout]
-        a2 = ctx.buffer((id(self), 2), T, H + 2, W, cout, x.device, hist)
-        if hist:
-            _fill_history(a2, feat_cache[i2])
-        K.norm_silu_into(y1.permute(3, 0, 1, 2).unsqueeze(0), self.norm2.gamma.view(-1), self.norm2.scale, a2[hist:])
-        if ctx.rank == 0:
-            a2[hist:, 0].zero_()
-        if ctx.rank == ctx.world - 1:
-            a2[hist:, H + 1].zero_()
-    else:
-        a1 = ctx.buffer((id(self), 1), T, H + 2, W, cin, x.device, hist)
-        if hist:
-            _fill_history(a1, feat_cache[i1])
-        _norm_exchange(ctx, x, self.norm1.gamma.view(-1), self.norm1.scale, a1, H, 1, hist)
-        y1 = K.conv_halo(a1, self.conv1.weight, self.conv1.bias)
-        a2 = ctx.buffer((id(self), 2), T, H + 2, W, cout, x.device, hist)
-        if hist:
-            _fill_history(a2, feat_cache[i2])
-        _norm_exchange(
-            ctx, y1.permute(3, 0, 1, 2).unsqueeze(0), self.norm2.gamma.view(-1), self.norm2.scale, a2, H, 1, hist
-        )
+    sc = self.conv_shortcut
+    shortcut = None if isinstance(sc, torch.nn.Identity) else (sc.weight.view(self.out_dim, -1), sc.bias)
+    prev = (feat_cache[i1], feat_cache[i2]) if hist else (None, None)
+    out, a1, a2 = _residual(
+        ctx,
+        id(self),
+        x,
+        self.norm1,
+        (self.conv1.weight, self.conv1.bias),
+        self.norm2,
+        (self.conv2.weight, self.conv2.bias),
+        shortcut,
+        hist,
+        prev,
+    )
     if hist:
         feat_cache[i1], feat_cache[i2] = a1, a2  # this module's own history format: full haloed buffers
     feat_idx[0] += 2
-    out = K.conv_halo(a2, self.conv2.weight, self.conv2.bias)
-    xs = x[0].permute(1, 2, 3, 0)
-    if isinstance(self.conv_shortcut, torch.nn.Identity):
-        out.add_(xs)
-    else:
-        xc = xs if xs.is_contiguous() else xs.contiguous()
-        ws = self.conv_shortcut.weight.view(cout, cin)
-        out.view(-1, cout).addmm_(xc.reshape(-1, cin), ws.t()).add_(self.conv_shortcut.bias)
     return out.permute(3, 0, 1, 2).unsqueeze(0)
 
 
@@ -309,6 +354,99 @@ def _dup_up_forward(self, x, first_chunk=False):
     return y.permute(3, 0, 1, 2).unsqueeze(0)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# HunyuanVideo-1.5: the whole clip in one call, replicate padding
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def _hv_conv_forward(self, x):
+    """HunyuanVideo15CausalConv3d: replicate padding (2 frames in front, 1 pixel around) of a 3x3x3 conv."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    conv = self.conv
+    assert conv.kernel_size == (3, 3, 3) and conv.stride == (1, 1, 1) and self.pad_mode == "replicate"
+    _, C, T, H, W = x.shape
+    a = torch.empty(T + 2, H + 2, W + 2, C, device=x.device, dtype=x.dtype)
+    a[2:, 1 : H + 1, 1 : W + 1].copy_(x[0].permute(1, 2, 3, 0))
+    exchange(ctx.halo, a, 2)
+    _finish_edges(ctx, a, 2)
+    return K.conv_halo(a, conv.weight, conv.bias, pad_w=False).permute(3, 0, 1, 2).unsqueeze(0)
+
+
+def _hv_resblock_forward(self, x):
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    assert x.shape[0] == 1 and x.dtype == torch.bfloat16, "sharded decode: bf16, batch 1"
+    sc = self.conv_shortcut
+    shortcut = None if sc is None else (sc.weight.view(sc.out_channels, -1), sc.bias)
+    c1, c2 = self.conv1.conv, self.conv2.conv
+    out, _, _ = _residual(
+        ctx, id(self), x, self.norm1, (c1.weight, c1.bias), self.norm2, (c2.weight, c2.bias), shortcut, 2
+    )
+    return out.permute(3, 0, 1, 2).unsqueeze(0)
+
+
+def _pixel_shuffle(t, r1, r2, r3):
+    """Channels-last `_dcae_upsample_rearrange`: [F, H, W, r1 * r2 * r3 * c] -> [F * r1, H * r2, W * r3, c], packed
+    channel ((a * r2 + i) * r3 + j) * c + cc going to frame f * r1 + a, row h * r2 + i, column w * r3 + j."""
+    F, H, W, cp = t.shape
+    c = cp // (r1 * r2 * r3)
+    return t.reshape(F, H, W, r1, r2, r3, c).permute(0, 3, 1, 4, 2, 5, 6).reshape(F * r1, H * r2, W * r3, c)
+
+
+def _hv_upsample_forward(self, x):
+    """HunyuanVideo15Upsample: the haloed conv, then the pixel shuffles of its output and of the repeated input (the
+    first frame is upsampled in space only), all within the band's rows."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    h = self.conv(x)[0].permute(1, 2, 3, 0)  # [T, H, W, Cf]
+    xs = x[0].permute(1, 2, 3, 0)
+    if self.add_temporal_upsample:
+        hf = _pixel_shuffle(h[:1], 1, 2, 2)
+        hh = torch.cat([hf[..., : hf.shape[-1] // 2], _pixel_shuffle(h[1:], 2, 2, 2)])
+        sf = _pixel_shuffle(xs[:1], 1, 2, 2).repeat_interleave(self.repeats // 2, dim=-1)
+        sn = _pixel_shuffle(xs[1:], 2, 2, 2).repeat_interleave(self.repeats, dim=-1)
+        shortcut = torch.cat([sf, sn])
+    else:
+        hh = _pixel_shuffle(h, 1, 2, 2)
+        shortcut = _pixel_shuffle(xs.repeat_interleave(self.repeats, dim=-1), 1, 2, 2)
+    return (hh + shortcut).permute(3, 0, 1, 2).unsqueeze(0)
+
+
+def _hv_attention_forward(self, x):
+    """HunyuanVideo15AttnBlock: single-head attention where a pixel sees every pixel of its own and earlier frames;
+    queries are the band's pixels, keys/values all-gathered, one frame of queries at a time (two GEMMs and an fp32
+    softmax over the keys of frames 0..t)."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    _, C, T, Hb, W = x.shape
+    heights = ctx.band_heights
+    assert heights[ctx.rank] == Hb, (heights, Hb)
+    mh = max(heights)
+    xs = self.norm(x)[0].permute(1, 2, 3, 0).reshape(-1, C)  # [T * Hb * W, C]
+    q = _gemm(xs, self.to_q.weight, self.to_q.bias).view(T, Hb * W, C)
+    kv = torch.zeros(T, mh * W, 2 * C, device=x.device, dtype=x.dtype)
+    kv[:, : Hb * W, :C] = _gemm(xs, self.to_k.weight, self.to_k.bias).view(T, Hb * W, C)
+    kv[:, : Hb * W, C:] = _gemm(xs, self.to_v.weight, self.to_v.bias).view(T, Hb * W, C)
+    if ctx.world > 1:
+        parts = [torch.empty_like(kv) for _ in range(ctx.world)]
+        dist.all_gather(parts, kv, group=ctx.group)
+        kv = torch.cat([p[:, : h * W] for p, h in zip(parts, heights)], dim=1)  # [T, H * W, 2C], frame-major
+    out = torch.empty_like(q)
+    for t in range(T):
+        keys = kv[: t + 1].reshape(-1, 2 * C)
+        s = torch.mm(q[t], keys[:, :C].t(), out_dtype=torch.float32)
+        s.mul_(C**-0.5)
+        torch.mm(torch.softmax(s, dim=-1).to(q.dtype), keys[:, C:], out=out[t])
+    y = _gemm(out.view(-1, C), self.proj_out.weight, self.proj_out.bias).view(T, Hb, W, C)
+    y += x[0].permute(1, 2, 3, 0)
+    return y.permute(3, 0, 1, 2).unsqueeze(0)
+
+
 def _bind(module, fn, ctx):
     if not hasattr(module, "_xfuser_orig_forward"):
         module._xfuser_orig_forward = module.forward
@@ -324,9 +462,11 @@ def _decode_band(self, ctx, z):
     r0, hb = bs[r]
     ctx.active = True
     try:
-        out = self._xfuser_orig_decode(z[:, :, :, r0 : r0 + hb].contiguous(), return_dict=False)[0]
+        out = self._xfuser_orig_decode(z[:, :, :, r0 : r0 + hb].contiguous(), **ctx.decode_kwargs)
     finally:
         ctx.active = False
+    if not torch.is_tensor(out):
+        out = out[0]
     if n == 1:
         return out
     scale = out.shape[3] // hb
@@ -338,24 +478,41 @@ def _decode_band(self, ctx, z):
     return torch.cat([p[:, :, :, : h * scale] for p, (_, h) in zip(parts, bs)], dim=3)
 
 
-def _sharded_decode(self, z: torch.Tensor, return_dict: bool = True):
-    """The VAE's own _decode on this rank's band of latent rows; returns the full output on every rank."""
+def _sharded_decode(self, z: torch.Tensor, return_dict: Optional[bool] = None):
+    """The VAE's own _decode on this rank's band of latent rows; returns the full output on every rank, in the form
+    the VAE's _decode returns it (a DecoderOutput or tuple when it takes return_dict, else the tensor)."""
     from diffusers.models.autoencoders.vae import DecoderOutput
 
     ctx: _Ctx = self._xfuser_sharded_ctx
+    kw = {} if not ctx.decode_kwargs else {"return_dict": True if return_dict is None else return_dict}
     if z.dtype != torch.bfloat16 or z.shape[3] < ctx.world:
-        return self._xfuser_orig_decode(z, return_dict=return_dict)  # every rank decodes the whole output
+        return self._xfuser_orig_decode(z, **kw)  # every rank decodes the whole output
     video = torch.cat([_decode_band(self, ctx, z[i : i + 1]) for i in range(z.shape[0])], dim=0)
-    return DecoderOutput(sample=video) if return_dict else (video,)
+    if not kw:
+        return video
+    return DecoderOutput(sample=video) if kw["return_dict"] else (video,)
 
 
 # module class name without the family prefix -> its sharded forward
-_FORWARDS = {
+_WAN_FORWARDS = {
     "ResidualBlock": _resblock_forward,
     "CausalConv3d": _causal_conv_forward,
     "RMS_norm": _rms_norm_forward,
     "AttentionBlock": _attention_forward,
     "DupUp3D": _dup_up_forward,
+}
+_HV_FORWARDS = {
+    "ResnetBlock": _hv_resblock_forward,
+    "CausalConv3d": _hv_conv_forward,
+    "RMS_norm": _rms_norm_forward,
+    "AttnBlock": _hv_attention_forward,
+    "Upsample": _hv_upsample_forward,
+}
+# VAE class name -> (class-name prefix of its decoder's modules, their forwards, replicate padding)
+_FAMILIES = {
+    "AutoencoderKLWan": ("Wan", _WAN_FORWARDS, False),
+    "AutoencoderKLQwenImage21": ("QwenImage21", _WAN_FORWARDS, False),
+    "AutoencoderKLHunyuanVideo15": ("HunyuanVideo15", _HV_FORWARDS, True),
 }
 
 
@@ -381,16 +538,17 @@ def install(vae, process_group: Optional[dist.ProcessGroup] = None, halo: str = 
             f"the sharded VAE decode supports {', '.join(_FAMILIES)} in bf16 without patching or tiling, not "
             f"{type(vae).__name__}"
         )
-    prefix = _FAMILIES[type(vae).__name__]
+    prefix, forwards, replicate = _FAMILIES[type(vae).__name__]
     group = process_group if process_group is not None else dist.group.WORLD
-    ctx = _Ctx(group, halo)
+    ctx = _Ctx(group, halo, replicate)
+    ctx.decode_kwargs = {"return_dict": False} if "return_dict" in inspect.signature(vae._decode).parameters else {}
     for m in vae.decoder.modules():
         name = type(m).__name__
         if not name.startswith(prefix):
             continue
         name = name[len(prefix) :]
-        if name in _FORWARDS:
-            _bind(m, _FORWARDS[name], ctx)
+        if name in forwards:
+            _bind(m, forwards[name], ctx)
         elif name == "Resample" and m.mode in ("upsample2d", "upsample3d"):
             up, conv = m.resample[0], m.resample[1]
             assert getattr(up, "mode", None) == "nearest-exact" and conv.kernel_size == (3, 3)

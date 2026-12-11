@@ -101,18 +101,20 @@ def _conv_halo_kernel(
     T,
     H,
     W,
+    WIN,
     CIN: tl.constexpr,
     COUT: tl.constexpr,
     KT: tl.constexpr,
+    PAD_W: tl.constexpr,
     HAS_BIAS: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
     TH: tl.constexpr,
 ):
-    """OUT[t, h, w, :] = sum over (kt, kh, kw, cin) X[t + kt, h + kh, w + kw - 1, cin] * Wt[(kt, kh, kw, cin), :];
-    X is [T + KT - 1, H + 2, W, CIN] (history frames, halo rows), K order (kt, kh, kw, cin): the (kw, cin) span is
-    contiguous in X; only W is zero padded (masks)."""
+    """OUT[t, h, w, :] = sum over (kt, kh, kw, cin) X[t + kt, h + kh, w + kw - PAD_W, cin] * Wt[(kt, kh, kw, cin), :];
+    X is [T + KT - 1, H + 2, WIN, CIN] (history frames, halo rows), K order (kt, kh, kw, cin): the (kw, cin) span is
+    contiguous in X. PAD_W=1: WIN = W, zero padded by masks; PAD_W=0: WIN = W + 2, padded by the producer."""
     KTOT: tl.constexpr = KT * 9 * CIN
     SPAN: tl.constexpr = 3 * CIN
     TW: tl.constexpr = BLOCK_M // TH
@@ -130,7 +132,7 @@ def _conv_halo_kernel(
     m_ok = (h < H) & (w < W)
     offs_n = pn * BLOCK_N + tl.arange(0, BLOCK_N)
     n_ok = offs_n < COUT
-    base = (((tt + i * 0).to(tl.int64) * H2 + h) * W + (w - 1)) * CIN
+    base = (((tt + i * 0).to(tl.int64) * H2 + h) * WIN + (w - PAD_W)) * CIN
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     for k0 in range(0, KTOT, BLOCK_K):
         k = k0 + tl.arange(0, BLOCK_K)
@@ -138,9 +140,9 @@ def _conv_halo_kernel(
         kt = k // (9 * CIN)
         kh = (k // SPAN) % 3
         rem = k % SPAN
-        ww = w[:, None] + (rem // CIN)[None, :] - 1
-        ok = m_ok[:, None] & k_ok[None, :] & (ww >= 0) & (ww < W)
-        a = tl.load(X + base[:, None] + ((kt * H2 + kh) * W * CIN + rem)[None, :], mask=ok, other=0.0)
+        ww = w[:, None] + (rem // CIN)[None, :] - PAD_W
+        ok = m_ok[:, None] & k_ok[None, :] & (ww >= 0) & (ww < WIN)
+        a = tl.load(X + base[:, None] + ((kt * H2 + kh) * WIN * CIN + rem)[None, :], mask=ok, other=0.0)
         b = tl.load(Wt + k[:, None] * COUT + offs_n[None, :], mask=k_ok[:, None] & n_ok[None, :], other=0.0)
         acc = tl.dot(a, b, acc)
     if HAS_BIAS:
@@ -181,19 +183,20 @@ def _w2(weight):
     return _gemm_weight(weight, (2, 3, 4, 1, 0) if weight.dim() == 5 else (2, 3, 1, 0))
 
 
-def conv_halo(a, weight, bias):
+def conv_halo(a, weight, bias, pad_w=True):
     """a [T + taps - 1, Hb + 2, W, Cin] bf16 -> [T, Hb, W, Cout] bf16 (contiguous NDHWC); weight [Cout, Cin, taps, 3,
-    3] (a causal 3D conv) or [Cout, Cin, 3, 3] (a 2D conv, one tap)."""
+    3] (a causal 3D conv) or [Cout, Cin, 3, 3] (a 2D conv, one tap). pad_w=False: `a` carries its W padding
+    ([.., W + 2, Cin], written by the producer, e.g. replicated edges), else W is zero padded."""
     fn, hints = _resolve_conv()
     cout = weight.shape[0]
     taps = weight.shape[2] if weight.dim() == 5 else 1
-    T2, H2, W, cin = a.shape
-    T, H = T2 - taps + 1, H2 - 2
+    T2, H2, win, cin = a.shape
+    T, H, W = T2 - taps + 1, H2 - 2, win if pad_w else win - 2
     choice = _pick_tile(cout, T * H * W)
     if fn is not None and choice != "triton":
         # splitk=1: left unset, the conv splits K over workgroups with atomic adds for small outputs (our small
         # per-rank bands, small VAEs), and the result then depends on the atomics' order run to run
-        kw = dict(stride=1, padding=(0, 0, 1), input_layout="NDHWC", output_layout="NDHWC", splitk=1)
+        kw = dict(stride=1, padding=(0, 0, int(pad_w)), input_layout="NDHWC", output_layout="NDHWC", splitk=1)
         if hints and choice is not None:
             kw.update(tile=choice[0], wgm=choice[1], block_rows=choice[2])
         w = _flydsl_weight(weight)
@@ -202,7 +205,20 @@ def conv_halo(a, weight, bias):
     m = _CONV_TILE
     grid = (T * triton.cdiv(H, m["TH"]) * triton.cdiv(W, m["BLOCK_M"] // m["TH"]) * triton.cdiv(cout, m["BLOCK_N"]),)
     _conv_halo_kernel[grid](
-        a, _w2(weight), bias if bias is not None else a, out, T, H, W, cin, cout, taps, bias is not None, **m
+        a,
+        _w2(weight),
+        bias if bias is not None else a,
+        out,
+        T,
+        H,
+        W,
+        win,
+        cin,
+        cout,
+        taps,
+        int(pad_w),
+        bias is not None,
+        **m,
     )
     return out
 
@@ -400,9 +416,11 @@ def _halo_unpack_kernel(
     D: tl.constexpr,
     HAS_UP: tl.constexpr,
     HAS_DN: tl.constexpr,
+    REPLICATE: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    """buf[f0 + f, j] = up[f, j] (zeros at the image top), buf[f0 + f, D + Hb + j] = dn[f, j] (zeros at the bottom)."""
+    """buf[f0 + f, j] = up[f, j], buf[f0 + f, D + Hb + j] = dn[f, j]; at the image top / bottom (no up / dn) zeros,
+    or with REPLICATE the band's first / last row."""
     fj = tl.program_id(1)
     f = fj // D
     j = fj % D
@@ -411,11 +429,15 @@ def _halo_unpack_kernel(
     base = (f0 + f).to(tl.int64) * frame
     if HAS_UP:
         v = tl.load(UP + fj.to(tl.int64) * WC + o, mask=m)
+    elif REPLICATE:
+        v = tl.load(BUF + base + D * row + o, mask=m)
     else:
         v = tl.zeros((BLOCK,), dtype=tl.bfloat16)
     tl.store(BUF + base + j * row + o, v, mask=m)
     if HAS_DN:
         v2 = tl.load(DN + fj.to(tl.int64) * WC + o, mask=m)
+    elif REPLICATE:
+        v2 = tl.load(BUF + base + (D + Hb - 1) * row + o, mask=m)
     else:
         v2 = tl.zeros((BLOCK,), dtype=tl.bfloat16)
     tl.store(BUF + base + (D + Hb + j) * row + o, v2, mask=m)
@@ -443,8 +465,9 @@ def halo_pack(buf, f0, up, dn, depth=1):
     )
 
 
-def halo_unpack(buf, f0, up, dn, depth=1):
-    """The `depth` halo rows above / below frames f0.. of buf from up / dn (zeros where None: the image edge)."""
+def halo_unpack(buf, f0, up, dn, depth=1, replicate=False):
+    """The `depth` halo rows above / below frames f0.. of buf from up / dn; where None (the image edge) zeros, or with
+    `replicate` copies of the band's edge row."""
     F, H2, W, C = buf.shape
     WC, nF = W * C, F - f0
     grid = (triton.cdiv(WC, 4096), nF * depth)
@@ -460,6 +483,7 @@ def halo_unpack(buf, f0, up, dn, depth=1):
         depth,
         up is not None,
         dn is not None,
+        replicate,
         BLOCK=4096,
     )
 

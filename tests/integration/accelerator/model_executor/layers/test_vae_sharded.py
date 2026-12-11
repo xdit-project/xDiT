@@ -5,7 +5,8 @@ import pytest
 pytestmark = [pytest.mark.multi_gpu]
 
 # family -> latent frames; Qwen-Image-2.1 decodes one image
-_LATENTS = {"wan": 3, "qwenimage21": 1}
+_LATENTS = {"wan": 3, "qwenimage21": 1, "hunyuanvideo15": 3}
+_FAMILIES = list(_LATENTS)
 
 
 def _small_vae(family):
@@ -17,6 +18,17 @@ def _small_vae(family):
 
         vae = AutoencoderKLWan(
             base_dim=32, z_dim=16, dim_mult=[1, 2, 4, 4], num_res_blocks=1, temperal_downsample=[False, True, True]
+        )
+    elif family == "hunyuanvideo15":
+        from diffusers import AutoencoderKLHunyuanVideo15
+
+        # up blocks: two pixel-shuffle upsamplers in time and space, one in space only, one without upsampling
+        vae = AutoencoderKLHunyuanVideo15(
+            latent_channels=16,
+            block_out_channels=(32, 64, 64, 64),
+            layers_per_block=1,
+            spatial_compression_ratio=8,
+            temporal_compression_ratio=4,
         )
     else:
         from diffusers import AutoencoderKLQwenImage21
@@ -76,7 +88,7 @@ def _worker(rank, world_size, init_method, family, halos):
             assert torch.equal(vae.decode(z).sample, first), "a decode after offload must not reuse stale weights"
             # the runners load their models under inference mode: inference-tensor weights decode the same
             loaded = _small()
-            assert loaded.decoder.conv_in.weight.is_inference()
+            assert next(loaded.decoder.parameters()).is_inference()
             wsd.install(loaded, None, halo=halos[-1])
             assert torch.equal(loaded.decode(z).sample, first), "inference-tensor weights must decode the same"
             # a batch decodes sample by sample, exactly as the samples alone
@@ -114,22 +126,23 @@ def _worker(rank, world_size, init_method, family, halos):
 
 
 def _family(name):
-    if name == "qwenimage21":
+    classes = {"qwenimage21": "AutoencoderKLQwenImage21", "hunyuanvideo15": "AutoencoderKLHunyuanVideo15"}
+    if name in classes:
         import diffusers
 
-        if not hasattr(diffusers, "AutoencoderKLQwenImage21"):
-            pytest.skip("installed diffusers does not include Qwen-Image-2.1")
+        if not hasattr(diffusers, classes[name]):
+            pytest.skip(f"installed diffusers does not include {classes[name]}")
     return name
 
 
-@pytest.mark.parametrize("family", ["wan", "qwenimage21"])
+@pytest.mark.parametrize("family", _FAMILIES)
 @pytest.mark.parametrize("world_size", [2, 4])
 def test_sharded_decode_over_nccl_matches_stock(accelerator_ranks, world_size, family):
     accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(_family(family), ("nccl",)))
 
 
 @pytest.mark.rocm
-@pytest.mark.parametrize("family", ["wan", "qwenimage21"])
+@pytest.mark.parametrize("family", _FAMILIES)
 @pytest.mark.parametrize("world_size", [2, 4])
 @pytest.mark.parametrize("sdma", ["sdma", "sdma_kernel"])
 def test_sharded_decode_over_sdma_matches_nccl_bitwise(accelerator_ranks, world_size, sdma, family):

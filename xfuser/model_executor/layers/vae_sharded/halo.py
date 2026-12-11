@@ -15,6 +15,7 @@ class HaloNccl:
     def __init__(self, group, rank: int, world: int):
         self.group, self.rank, self.world = group, rank, world
         self.global_rank = lambda i: dist.get_global_rank(group, i)
+        self.replicate = False  # image-edge halo rows: zeros, or copies of the edge row
 
     def begin(self, buf: torch.Tensor, f0: int, depth: int = 1):
         r, n = self.rank, self.world
@@ -43,7 +44,7 @@ class HaloNccl:
         buf, f0, reqs, recv_up, recv_dn, _, _, depth = token
         for req in reqs:
             req.wait()
-        K.halo_unpack(buf, f0, recv_up, recv_dn, depth)
+        K.halo_unpack(buf, f0, recv_up, recv_dn, depth, self.replicate)
 
 
 class HaloSdma:
@@ -67,6 +68,7 @@ class HaloSdma:
                 self.pairs[i] = (pgs[i], transport.group_for(pgs[i], kernel_issue))
         self.seq = 0
         self.slot = 0
+        self.replicate = False  # image-edge halo rows: zeros, or copies of the edge row
         self.send: Optional[torch.Tensor] = None
         self.device = torch.device("cuda", torch.cuda.current_device())
 
@@ -128,7 +130,7 @@ class HaloSdma:
             call.wait(par, stream, last=True)
             call.end(stream)
             recv[side] = self._inbox(g).local[par * self.slot : par * self.slot + nb].view(torch.bfloat16)
-        K.halo_unpack(buf, f0, recv.get("up"), recv.get("dn"), depth)
+        K.halo_unpack(buf, f0, recv.get("up"), recv.get("dn"), depth, self.replicate)
 
 
 def exchange(halo, buf, f0, depth=1):

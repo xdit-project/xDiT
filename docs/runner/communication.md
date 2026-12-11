@@ -58,6 +58,10 @@ There, with `--ulysses_degree 8` and `--ulysses_sdma_kernel_issue`, FLUX.2-dev a
 (1% slower with `--ulysses_sdma_head_groups 1`); FLUX.3-klein-base and MiniMax-H3 were
 as fast as with host-issued copies. The images repeat from run to run, and with one
 head group they are bit-identical to the default all-to-all's.
+With 3 K/V heads per rank the default is one head group: FLUX.1 at 2048x2048 is 3% to
+7% faster than with two, but long sequences such as HunyuanVideo at 720x1280 with 129
+frames (about 15k rows per rank on eight MI355X) are 1.8% slower, so pass
+`--ulysses_sdma_head_groups 2` there.
 
 ```bash
 xdit --model flux-3-image-klein-base --prompt "A lighthouse on a rocky coast" \

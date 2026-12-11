@@ -1,4 +1,4 @@
-"""Row-sharded Wan VAE decode (xfuser.model_executor.layers.wan_vae_sharded) against diffusers' own decode."""
+"""Row-sharded VAE decode (xfuser.model_executor.layers.vae_sharded) against diffusers' own decode."""
 
 import pytest
 
@@ -24,7 +24,7 @@ def _worker(rank, world_size, init_method, halos):
     import torch.distributed as dist
     from diffusers.models.autoencoders import autoencoder_kl_wan as wanmod
 
-    from xfuser.model_executor.layers.wan_vae_sharded import decode as wsd
+    from xfuser.model_executor.layers.vae_sharded import decode as wsd
 
     torch.cuda.set_device(rank)
     dist.init_process_group("nccl", init_method=init_method, rank=rank, world_size=world_size)

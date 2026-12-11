@@ -1,4 +1,4 @@
-"""How the sharded Wan VAE decode splits latent rows over ranks (no torch / accelerator imports)."""
+"""How the sharded VAE decode splits latent rows over ranks (no torch / accelerator imports)."""
 
 from typing import List, Tuple
 

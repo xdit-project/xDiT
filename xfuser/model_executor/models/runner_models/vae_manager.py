@@ -264,13 +264,13 @@ class VAEManager:
 
         for vae in vaes:
             if getattr(self.config, "parallel_vae_impl", "distvae") == "sharded":
-                from xfuser.model_executor.layers.wan_vae_sharded import decode as wan_sharded
+                from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
 
                 # Group and sequential offload hook the leaf modules, whose weights the sharded decode reads
                 # without calling them.
                 leaf_offload = self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload
-                if wan_sharded.supports(vae) and not self._tiles(vae) and not leaf_offload:
-                    halo = wan_sharded.install(vae, vae_group, halo=getattr(self.config, "parallel_vae_halo", "auto"))
+                if vae_sharded.supports(vae) and not self._tiles(vae) and not leaf_offload:
+                    halo = vae_sharded.install(vae, vae_group, halo=getattr(self.config, "parallel_vae_halo", "auto"))
                     log(
                         f"Parallel VAE decode on {type(vae).__name__}: row-sharded over "
                         f"{coordinator.world_size} ranks, halo rows over {halo}."

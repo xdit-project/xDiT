@@ -1,11 +1,11 @@
-"""Kernels of the row-sharded Wan VAE decode, all on channels-last (NDHWC) activations.
+"""Kernels of the row-sharded VAE decode, all on channels-last (NDHWC) activations.
 
-Conv input buffers are [T + 2, Hb + 2, W, C]: two history frames in front (the causal cache) and one halo row
-above and below (the neighbouring ranks' rows, zeros at the image edge), so every 3x3(x3) conv runs without
-padding in H and with zero padding in W.
+Conv input buffers are [T + taps - 1, Hb + 2, W, C]: the history frames in front (the causal cache; none for a 2D
+conv) and one halo row above and below (the neighbouring ranks' rows, zeros at the image edge), so every 3x3(x3)
+conv runs without padding in H and with zero padding in W.
 
-- `conv3d_halo`: 3x3x3 conv over such a buffer. AITER's FlyDSL implicit-GEMM conv when available (tile hints for
-  the Wan widths when it supports them), else a Triton implicit-GEMM kernel.
+- `conv_halo`: 3x3x3 or 3x3 conv over such a buffer. AITER's FlyDSL implicit-GEMM conv when available (tile hints
+  for the Wan widths when it supports them), else a Triton implicit-GEMM kernel.
 - `norm_silu_into`: Wan RMS norm (+ SiLU) of a pixel-major tensor written into a (strided) buffer view.
 - `up_conv2d_halo`: nearest-exact 2x upsample + 3x3 conv read straight from a haloed source (no 4x tensor).
 - `halo_pack` / `halo_unpack`: edge rows of the new frames to/from contiguous halo messages.
@@ -48,14 +48,14 @@ _conv_impl = None
 
 
 def _resolve_conv():
-    """(function, accepts_tile_hints) for the FlyDSL conv, or (None, False). XDIT_WAN_VAE_CONV=module:function
-    overrides the AITER entry point; XDIT_WAN_VAE_CONV=triton forces the Triton kernel."""
+    """(function, accepts_tile_hints) for the FlyDSL conv, or (None, False). XDIT_VAE_SHARDED_CONV=module:function
+    overrides the AITER entry point; XDIT_VAE_SHARDED_CONV=triton forces the Triton kernel."""
     global _conv_impl
     if _conv_impl is not None:
         return _conv_impl
     import xfuser.envs as envs
 
-    spec = envs.XDIT_WAN_VAE_CONV
+    spec = envs.XDIT_VAE_SHARDED_CONV
     fn = None
     if spec == "triton":
         fn = None
@@ -79,13 +79,13 @@ def _resolve_conv():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# 3x3x3 causal conv over a haloed buffer
+# 3x3x3 causal conv or 3x3 conv over a haloed buffer
 # ---------------------------------------------------------------------------------------------------------------
 
 
 # Fixed tiles, not timed per process: BLOCK_K sets the fp32 accumulation order, so a timed choice could change the
 # output between runs. These are what autotuning picked on MI355X for the 720p bands of an 8-rank decode.
-_CONV3D_TILE = dict(BLOCK_M=128, TH=4, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2)
+_CONV_TILE = dict(BLOCK_M=128, TH=4, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2)
 
 
 def _up_conv_tile(cout):
@@ -93,7 +93,7 @@ def _up_conv_tile(cout):
 
 
 @triton.jit
-def _conv3d_halo_kernel(
+def _conv_halo_kernel(
     X,
     Wt,
     B,
@@ -103,6 +103,7 @@ def _conv3d_halo_kernel(
     W,
     CIN: tl.constexpr,
     COUT: tl.constexpr,
+    KT: tl.constexpr,
     HAS_BIAS: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
@@ -110,9 +111,9 @@ def _conv3d_halo_kernel(
     TH: tl.constexpr,
 ):
     """OUT[t, h, w, :] = sum over (kt, kh, kw, cin) X[t + kt, h + kh, w + kw - 1, cin] * Wt[(kt, kh, kw, cin), :];
-    X is [T + 2, H + 2, W, CIN] (history frames, halo rows), K order (kt, kh, kw, cin): the (kw, cin) span is
+    X is [T + KT - 1, H + 2, W, CIN] (history frames, halo rows), K order (kt, kh, kw, cin): the (kw, cin) span is
     contiguous in X; only W is zero padded (masks)."""
-    KTOT: tl.constexpr = 27 * CIN
+    KTOT: tl.constexpr = KT * 9 * CIN
     SPAN: tl.constexpr = 3 * CIN
     TW: tl.constexpr = BLOCK_M // TH
     H2 = H + 2
@@ -176,16 +177,18 @@ def _flydsl_weight(weight):
 
 
 def _w2(weight):
-    """[Cout, Cin, 3, 3, 3] -> [27 * Cin, Cout], K order (kt, kh, kw, cin)."""
-    return _gemm_weight(weight, (2, 3, 4, 1, 0))
+    """[Cout, Cin, 3, 3, 3] -> [27 * Cin, Cout], K order (kt, kh, kw, cin); [Cout, Cin, 3, 3] -> [9 * Cin, Cout]."""
+    return _gemm_weight(weight, (2, 3, 4, 1, 0) if weight.dim() == 5 else (2, 3, 1, 0))
 
 
-def conv3d_halo(a, weight, bias):
-    """a [T + 2, Hb + 2, W, Cin] bf16 -> [T, Hb, W, Cout] bf16 (contiguous NDHWC)."""
+def conv_halo(a, weight, bias):
+    """a [T + taps - 1, Hb + 2, W, Cin] bf16 -> [T, Hb, W, Cout] bf16 (contiguous NDHWC); weight [Cout, Cin, taps, 3,
+    3] (a causal 3D conv) or [Cout, Cin, 3, 3] (a 2D conv, one tap)."""
     fn, hints = _resolve_conv()
     cout = weight.shape[0]
+    taps = weight.shape[2] if weight.dim() == 5 else 1
     T2, H2, W, cin = a.shape
-    T, H = T2 - 2, H2 - 2
+    T, H = T2 - taps + 1, H2 - 2
     choice = _pick_tile(cout, T * H * W)
     if fn is not None and choice != "triton":
         # splitk=1: left unset, the conv splits K over workgroups with atomic adds for small outputs (our small
@@ -193,12 +196,13 @@ def conv3d_halo(a, weight, bias):
         kw = dict(stride=1, padding=(0, 0, 1), input_layout="NDHWC", output_layout="NDHWC", splitk=1)
         if hints and choice is not None:
             kw.update(tile=choice[0], wgm=choice[1], block_rows=choice[2])
-        return fn(a.unsqueeze(0), _flydsl_weight(weight), bias, **kw)[0]
+        w = _flydsl_weight(weight)
+        return fn(a.unsqueeze(0), w if w.dim() == 5 else w.unsqueeze(2), bias, **kw)[0]
     out = torch.empty(T, H, W, cout, device=a.device, dtype=a.dtype)
-    m = _CONV3D_TILE
+    m = _CONV_TILE
     grid = (T * triton.cdiv(H, m["TH"]) * triton.cdiv(W, m["BLOCK_M"] // m["TH"]) * triton.cdiv(cout, m["BLOCK_N"]),)
-    _conv3d_halo_kernel[grid](
-        a, _w2(weight), bias if bias is not None else a, out, T, H, W, cin, cout, bias is not None, **m
+    _conv_halo_kernel[grid](
+        a, _w2(weight), bias if bias is not None else a, out, T, H, W, cin, cout, taps, bias is not None, **m
     )
     return out
 

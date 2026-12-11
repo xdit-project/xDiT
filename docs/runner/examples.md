@@ -183,6 +183,48 @@ torchrun --nproc_per_node=8 -m xfuser.runner \
     --use_parallel_vae
 ```
 
+## Action tasks (Cosmos3)
+
+Cosmos3-Super and Cosmos3-Nano also predict and follow robot and vehicle actions. These
+tasks take action chunks and frame sequences, so they run with a
+[v2 config and a request file](typed_models.md) instead of runner flags. The `task` field
+of a request selects one of:
+
+| Task | Input | Output |
+| --- | --- | --- |
+| `generate` | prompt, optional first frame | video |
+| `policy` | first frame | video and an action chunk |
+| `forward_dynamics` | first frame and an action chunk | video |
+| `inverse_dynamics` | video of `chunk_size + 1` frames | action chunk |
+
+`generate` is the text-to-video and image-to-video generation that the runner flags also
+run. An action task also sets `embodiment` (for example `av`, `camera_pose`,
+`droid_lerobot`, `agibotworld`), `chunk_size`, `fps`, `resolution_tier` and `view_point`.
+The embodiment sets the action width, and requests with a different width or a different
+number of steps are refused. `xdit describe nvidia/Cosmos3-Super` lists every field.
+
+Actions are in the model's space, not in physical units: row t is the motion from frame t
+to frame t+1 in the frame-t coordinates, a pose block is a translation followed by the
+first two columns of the rotation matrix, and most embodiments were trained with
+per-dataset quantile normalization. Convert to and from physical units with the
+statistics of the dataset that you use.
+
+```json
+{"task": "inverse_dynamics", "prompt": "You are an autonomous vehicle planning system.",
+ "embodiment": "av", "chunk_size": 60, "fps": 10, "resolution_tier": 480,
+ "video": "clip.mp4", "num_inference_steps": 30, "guidance_scale": 1.0, "seed": 0}
+```
+
+The checkpoint ships action examples with reference outputs.
+`tests/e2e/cosmos3_action_assets.py` turns them into a config and requests, and compares
+the results with the references:
+
+```bash
+python tests/e2e/cosmos3_action_assets.py prepare ./cosmos3
+xdit run --config ./cosmos3/config.yaml --request ./cosmos3/requests.json
+python tests/e2e/cosmos3_action_assets.py compare ./cosmos3
+```
+
 <a id="amd-hardware-examples"></a>
 
 ## Hardware recipes

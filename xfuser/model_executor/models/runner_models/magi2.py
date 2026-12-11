@@ -1,4 +1,7 @@
-"""MAGI-2-preview (SandAI) on xDiT.
+"""MAGI-2-preview (SandAI) on xDiT, ROCm.
+
+On ROCm, ``MAGI-2-preview`` / ``sand-ai/MAGI-2-preview`` select this runner and ``MAGI-2-preview-1080p`` its 1080p
+preset; on CUDA the same names select runner_models/magi2_usp.py.
 
 The model, sampler and codecs are SandAI's inference code vendored under
 ``xfuser.model_executor.models.magi2``; this runner owns process-group setup, inputs and outputs.
@@ -18,6 +21,7 @@ otherwise the Hugging Face cache (downloaded there on first use).
 """
 
 import os
+from dataclasses import replace
 
 import torch
 import torch.distributed as dist
@@ -25,6 +29,7 @@ import torch.distributed as dist
 from xfuser.config import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_world_group
+from xfuser.envs import _is_hip
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -36,6 +41,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
 from xfuser.core.utils.runner_utils import log
 
 _MAGI2_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "magi2")
+_HF_REPO = "sand-ai/MAGI-2-preview"
 _SECONDS = 10.0  # the only clip length the preview model supports
 
 # Components that stay on the GPU by default: MI355X holds the whole model, the reference
@@ -96,8 +102,13 @@ class _Magi2Pipe:
         return {"model": self.model}
 
 
-@register_model("sand-ai/MAGI-2-preview")
-@register_model("MAGI-2-preview")
+def _register_rocm(name):
+    """Register for ROCm: on CUDA the same names select runner_models/magi2_usp.py."""
+    return register_model(name) if _is_hip() else (lambda cls: cls)
+
+
+@_register_rocm("sand-ai/MAGI-2-preview")
+@_register_rocm("MAGI-2-preview")
 class xFuserMagi2PreviewModel(xFuserModel):
     attention_heads = 24
     attention_head_dims = frozenset({128})
@@ -118,7 +129,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
         num_inference_steps=100,
     )
     settings = ModelSettings(
-        model_name="sand-ai/MAGI-2-preview",
+        model_name=_HF_REPO,
         output_name="magi2_preview",
         model_output_type="video",
         fps=12,
@@ -182,7 +193,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
         elif not os.environ.get("MAGI2_CKPT_ROOT"):
             from huggingface_hub import snapshot_download
 
-            os.environ["MAGI2_CKPT_ROOT"] = snapshot_download(self.settings.model_name)
+            os.environ["MAGI2_CKPT_ROOT"] = snapshot_download(_HF_REPO)
         for key, value in _OFFLOAD_DEFAULTS.items():
             os.environ[key] = value
         options = _magi2_options(self.config, self._output_size, world, moe_heads=12)
@@ -384,3 +395,11 @@ class xFuserMagi2PreviewModel(xFuserModel):
             if self._audio is not None:  # muxed in place
                 Magi2Evaluator._mux_audio(prefix, self._audio[0], self._audio[1])
             log(f"Output video saved to {prefix}.mp4", log_from_all_processes=True)  # only the saving rank runs this
+
+
+@_register_rocm("MAGI-2-preview-1080p")
+class xFuserMagi2Preview1080pModel(xFuserMagi2PreviewModel):
+    """The 1080p tier (the preview, then the refiner to 1088x1920) by default; other sizes as for MAGI-2-preview."""
+
+    settings = replace(xFuserMagi2PreviewModel.settings, model_name="MAGI-2-preview-1080p", output_name="magi2_refined")
+    default_input_values = replace(xFuserMagi2PreviewModel.default_input_values, height=1088, width=1920)

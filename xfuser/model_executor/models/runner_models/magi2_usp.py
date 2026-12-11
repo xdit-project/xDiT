@@ -8,6 +8,7 @@ import torch
 
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_world_group
+from xfuser.envs import _is_hip
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -18,8 +19,13 @@ from xfuser.model_executor.models.runner_models.base_model import (
 )
 
 
-@register_model("sand-ai/MAGI-2-preview")
-@register_model("MAGI-2-preview")
+def _register_cuda(name):
+    """Register for CUDA: on ROCm the same names select the ROCm runner (runner_models/magi2.py)."""
+    return (lambda cls: cls) if _is_hip() else register_model(name)
+
+
+@_register_cuda("sand-ai/MAGI-2-preview")
+@_register_cuda("MAGI-2-preview")
 class xFuserMagi2PreviewUSPModel(xFuserModel):
     resolution = "540p"
     attention_heads = 24
@@ -137,7 +143,7 @@ class xFuserMagi2PreviewUSPModel(xFuserModel):
                 raise RuntimeError(f"MAGI-2 did not write a nonempty video at {video_path}")
 
 
-@register_model("MAGI-2-preview-1080p")
+@_register_cuda("MAGI-2-preview-1080p")
 class xFuserMagi2RefinedModel(xFuserMagi2PreviewUSPModel):
     """Run the released 100-step Preview and five-step windowed Refiner."""
 

@@ -1,6 +1,7 @@
 """Feature-gated MoRI fused all-to-all integration for Wan USP."""
 
 import ctypes
+import importlib
 import inspect
 import socket
 
@@ -33,9 +34,11 @@ from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profil
 from xfuser.config.attention_a2a_codecs import (
     E4M3_EXTERNAL_SCALE,
     MXFP4,
+    OUTPUT_CODEC_ARCHS,
     OUTPUT_CODECS,
     e4m3_external_scale_from_amax,
 )
+from xfuser.core.attention.requirements import device_arch
 
 logger = init_logger(__name__)
 
@@ -341,17 +344,22 @@ def _prepare_attention_a2a_packed_launcher():
         _ATTENTION_A2A_SOL_LAUNCHER = sol_attention_a2a_packed
 
 
-def _check_attention_output_a2a_contract():
-    from aiter.ops.flydsl.attention_output_a2a_intranode import (
-        ATTENTION_OUTPUT_A2A_CODECS,
-        PackedAttentionOutputResult,
-    )
+def _check_attention_output_a2a_contract(arch):
+    output_a2a = importlib.import_module("aiter.ops.flydsl.attention_output_a2a_intranode")
 
-    if getattr(PackedAttentionOutputResult, "_fields", ()) != ("payload", "scale"):
+    if getattr(output_a2a.PackedAttentionOutputResult, "_fields", ()) != ("payload", "scale"):
         raise RuntimeError("installed AITER has an incompatible attention-output A2A result")
-    missing = sorted(set(OUTPUT_CODECS) - set(ATTENTION_OUTPUT_A2A_CODECS))
+    # AITER that does not list the codecs each architecture serves runs only e4m3 on gfx942.
+    served = getattr(
+        output_a2a,
+        "ATTENTION_OUTPUT_A2A_ARCH_CODECS",
+        {"gfx942": ("e4m3",), "gfx950": output_a2a.ATTENTION_OUTPUT_A2A_CODECS},
+    ).get(arch, ())
+    missing = [codec for codec in OUTPUT_CODECS if arch in OUTPUT_CODEC_ARCHS[codec] and codec not in served]
     if missing:
-        raise RuntimeError("installed AITER lacks attention-output A2A codec(s) " + ", ".join(missing))
+        raise RuntimeError(
+            f"installed AITER does not serve attention-output A2A codec(s) {', '.join(missing)} on {arch}"
+        )
 
 
 def _preflight_attention_a2a_input(config: AttentionA2AConfig, arch: str) -> None:
@@ -398,9 +406,9 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
         if config.enabled:
             _preflight_attention_a2a_input(config, arch)
         if config.output_enabled:
-            if arch != "gfx950":
-                raise RuntimeError("the Attention A2A output hop requires gfx950")
-            _check_attention_output_a2a_contract()
+            if not any(arch in archs for archs in OUTPUT_CODEC_ARCHS.values()):
+                raise RuntimeError(f"the Attention A2A output hop requires gfx942 or gfx950, found {arch}")
+            _check_attention_output_a2a_contract(arch)
         required_mori = (
             "shmem_torch_process_group_init",
             "mori_shmem_create_tensor",
@@ -1294,11 +1302,15 @@ def _get_output_op(group, rank, shape, device, codec):
 
 
 def _e4m3_destination_scales(output, world_size, group):
-    """Descales of every destination's full attention output, as its TorchAO projection computes them."""
+    """Descales of every destination's full attention output, as its TorchAO projection computes them.
+
+    AITER writes the device's native E4M3, which TorchAO also quantizes to: E4M3FNUZ on gfx942.
+    """
     b, s, h_local, d = output.shape
     amax = output.view(b, world_size, s // world_size, h_local, d).abs().amax(dim=(0, 2, 3, 4))
     dist.all_reduce(amax, op=dist.ReduceOp.MAX, group=group)
-    return e4m3_external_scale_from_amax(amax)
+    float8_dtype = torch.float8_e4m3fnuz if "gfx942" in device_arch() else torch.float8_e4m3fn
+    return e4m3_external_scale_from_amax(amax, float8_dtype)
 
 
 def fused_a2a_output(output, group, rank, codec):

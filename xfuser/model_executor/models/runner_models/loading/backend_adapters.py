@@ -172,16 +172,24 @@ class AiterMxfp4Adapter(QuantAdapter):
 
         from xfuser.model_executor.layers.mxfp4_linear import xFuserMXFP4Linear
 
-        # The layer packs the weight on the device of the source weight.
+        # The layer packs the weight on the conversion device, or on the device of the weight
+        # when the conversion names no device.
+        target = linear.weight.device if device is None else torch.device(device)
+        weight = linear.weight.data.to(target)
+        bias = linear.bias.data.to(target) if linear.bias is not None else None
         layer = xFuserMXFP4Linear(
             linear.in_features,
             linear.out_features,
-            bias=linear.bias is not None,
-            device=linear.weight.device,
-            dtype=linear.weight.dtype,
+            bias=bias is not None,
+            device=target,
+            dtype=weight.dtype,
         )
+        layer.train(linear.training)
+        # The source layer is replaced, so it keeps no reference to its weight.
+        linear.weight = None
+        linear.bias = None
         with torch.no_grad():
-            layer.load_and_quantize_weights(linear.weight, linear.bias)
+            layer.load_and_quantize_weights(weight, bias)
         return layer
 
 
@@ -425,7 +433,10 @@ class TorchaoNvfp4Adapter(_TorchaoAdapter):
 
     @classmethod
     def probe(cls) -> Capability:
-        capability = probes.cuda_capability()
+        try:
+            capability = probes.cuda_capability()
+        except Exception as exc:
+            return Capability.probed((False, f"cannot query CUDA capability for NVFP4: {type(exc).__name__}: {exc}"))
         if capability is not None and capability >= (10, 0):
             available = probes.probe_torchao_config(cls.label, cls.build_quant_config)
         else:
@@ -437,7 +448,8 @@ class TorchaoNvfp4Adapter(_TorchaoAdapter):
         )
 
     def unsupported_reason(self, config, plan) -> Optional[str]:
-        if plan.hybrid_high is not None and plan.low == self.format_name:
+        # The plan selects this backend only when the run uses NVFP4, as the low or the high format.
+        if plan.hybrid_high is not None:
             return (
                 "CUDA NVFP4 does not implement the per-step GEMM schedule; "
                 "disable --use_hybrid_gemm_schedule or use ROCm with AITER MXFP4"

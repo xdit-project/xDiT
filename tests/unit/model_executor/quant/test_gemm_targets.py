@@ -256,6 +256,7 @@ def test_whole_format_names_a_root_whose_layers_all_take_one_format():
     assert plan.whole_format(BLOCKS) == "fp4"
     assert plan.whole_format("transformer_2.blocks") == "fp8"
     assert plan.whole_format("transformer.other") is None
+    assert _plan(GemmTargets(transformer=Select(roots=(BLOCKS,))), "none").whole_format(BLOCKS) is None
     narrowed = GemmTargets(transformer=Select(roots=(BLOCKS,), only=("to_q",)))
     assert _plan(narrowed, "fp8").whole_format(BLOCKS) is None
     assert _plan(narrowed, "low=fp4,high=fp8").whole_format(BLOCKS) == "fp4"

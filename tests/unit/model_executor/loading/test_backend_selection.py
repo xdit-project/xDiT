@@ -196,6 +196,22 @@ def test_offload_evicts_only_the_layers_of_a_backend_that_evicts():
     assert resident[0].attn.to_q.moved_to is None
 
 
+def test_a_per_step_pair_follows_the_offload_and_placement_needs_of_both_backends(monkeypatch):
+    evicted, moves = [], []
+    monkeypatch.setattr(xFuserHybridLinear, "to", lambda self, device: evicted.append(device) or self)
+    monkeypatch.setattr(runner_utils, "move_module_to_device", lambda module, device: moves.append(device))
+    plan = _plan("low=fp4,high=fp8", hybrid=True)
+    high = _Adapter("fp8", evicts_under_offload=True, moves_module_to_device=True)
+    blocks = _blocks()
+
+    _Backends(_loader(plan), _Adapter("fp4"), high).quantize(blocks, BLOCKS, device="cuda:1", offload=True)
+
+    assert isinstance(blocks[0].attn.to_q, xFuserHybridLinear)
+    linears = sum(isinstance(module, nn.Linear) for module in _blocks().modules())
+    assert evicted == ["cpu"] * linears
+    assert moves == ["cuda:1"]
+
+
 def test_a_backend_with_tensor_subclass_weights_moves_the_converted_module(monkeypatch):
     moves = []
     monkeypatch.setattr(runner_utils, "move_module_to_device", lambda module, device: moves.append((module, device)))

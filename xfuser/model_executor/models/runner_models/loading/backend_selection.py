@@ -183,9 +183,11 @@ class QuantizationBackends:
                     high_precision_linear=companion.quantize_linear(twin, device=device),
                     low_precision_linear=layer,
                 )
-            if offload and adapter.evicts_under_offload:
+            # A per-step pair is one module, so the needs of both of its backends apply to it.
+            backends = (adapter,) if companion is None else (adapter, companion)
+            if offload and any(backend.evicts_under_offload for backend in backends):
                 layer.to("cpu")
-            moves_module = moves_module or adapter.moves_module_to_device
+            moves_module = moves_module or any(backend.moves_module_to_device for backend in backends)
             counts[format_name] = counts.get(format_name, 0) + 1
             return layer
 

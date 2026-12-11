@@ -116,6 +116,14 @@ def test_the_baseline_none_removes_the_entries_of_the_model():
     assert plan.formats == ("fp4",)
 
 
+def test_an_empty_prefix_pattern_selects_nothing():
+    plan = _tiered(gemm_high_precision_prefix_patterns=".,3.")
+
+    assert plan.keep_high.roots == ("transformer_2.blocks", f"{BLOCKS}.0", f"{BLOCKS}.3")
+    assert plan.format_for(f"{BLOCKS}.3.attn.to_q") == "fp8"
+    assert plan.format_for(f"{BLOCKS}.4.attn.to_q") == "fp4"
+
+
 def test_prefix_patterns_reach_each_target_after_the_baseline_none():
     plan = _tiered(gemm_high_precision_targets="none", gemm_high_precision_prefix_patterns="0.")
 
@@ -294,46 +302,60 @@ def test_the_log_says_when_the_text_encoder_takes_another_format(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _registered_runners():
+@pytest.fixture(scope="module")
+def resolved_targets():
+    """The targets of each registered model name, after the settings hook of its runner.
+
+    Several runners set their targets in ``_customize_settings``, so the class settings alone do
+    not show what a run quantizes.
+    """
+    import copy
+
+    from xfuser.config.args import xFuserArgs
     from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
 
-    return list(dict.fromkeys(MODEL_REGISTRY.values()))
+    resolved = []
+    with pytest.MonkeyPatch.context() as patches:
+        patches.setenv("RANK", "0")
+        patches.setenv("WORLD_SIZE", "1")
+        for alias, cls in sorted(MODEL_REGISTRY.items()):
+            runner = object.__new__(cls)
+            runner.settings = copy.deepcopy(cls.settings)
+            runner.default_input_values = copy.deepcopy(getattr(cls, "default_input_values", None))
+            runner._customize_settings(xFuserArgs(model=alias))
+            resolved.append((alias, cls, runner.settings.gemm_targets))
+    return resolved
 
 
-def test_registered_runner_text_encoder_capability_matches_declared_targets():
-    def declared(cls):
-        targets = cls.settings.gemm_targets
-        return list(targets.text_encoder.roots) if targets is not None else []
-
-    mismatches = {
-        cls.__name__: {"capability": cls.capabilities.quantize_text_encoder, "targets": declared(cls)}
-        for cls in _registered_runners()
-        if cls.capabilities.quantize_text_encoder != bool(declared(cls))
-    }
+def test_registered_runner_text_encoder_capability_matches_declared_targets(resolved_targets):
+    mismatches = {}
+    for alias, cls, targets in resolved_targets:
+        roots = list(targets.text_encoder.roots) if targets is not None else []
+        if cls.capabilities.quantize_text_encoder != bool(roots):
+            mismatches[alias] = {"capability": cls.capabilities.quantize_text_encoder, "targets": roots}
 
     assert not mismatches
 
 
-def test_no_runner_declares_a_text_encoder_as_a_transformer_target():
+def test_no_runner_declares_a_text_encoder_as_a_transformer_target(resolved_targets):
     """A text encoder among the transformer targets is quantized without --quantize_text_encoder."""
     leaks = {}
-    for cls in _registered_runners():
-        targets = cls.settings.gemm_targets
+    for alias, _, targets in resolved_targets:
         if targets is None:
             continue
         stray = [entry for entry in targets.transformer.roots if "text_encoder" in entry.partition(".")[0]]
         if stray:
-            leaks[cls.__name__] = stray
+            leaks[alias] = stray
 
     assert not leaks
 
 
-def test_a_runner_declares_formats_only_with_targets_and_knows_each_format():
+def test_a_runner_declares_formats_only_with_targets_and_knows_each_format(resolved_targets):
     from xfuser.config.gemm import GEMM_FORMATS
     from xfuser.model_executor.models.runner_models.loading.quant_adapter import implementations
 
     problems = {}
-    for cls in _registered_runners():
+    for alias, cls, targets in resolved_targets:
         capabilities = cls.capabilities
         unknown = set(capabilities.gemm_formats) - set(GEMM_FORMATS)
         limits = {
@@ -341,9 +363,9 @@ def test_a_runner_declares_formats_only_with_targets_and_knows_each_format():
             for name, impls in capabilities.gemm_implementations.items()
             if name not in capabilities.gemm_formats or not set(impls) <= set(implementations(name))
         }
-        without_targets = bool(capabilities.gemm_formats) and cls.settings.gemm_targets is None
+        without_targets = bool(capabilities.gemm_formats) and targets is None
         if unknown or limits or without_targets:
-            problems[cls.__name__] = (unknown, limits, without_targets)
+            problems[alias] = (unknown, limits, without_targets)
 
     assert not problems
 

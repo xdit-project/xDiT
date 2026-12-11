@@ -197,6 +197,8 @@ class GemmPlan:
         None when the layers below the root take more than one format, or when ``only`` limits
         the selection of the root to some layers.
         """
+        if not self.quantizes:
+            return None
         for kind, select in self.targeted.items():
             if root in select.roots:
                 one_format = self.high is None or kind in self.pinned

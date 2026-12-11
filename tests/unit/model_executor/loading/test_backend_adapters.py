@@ -336,13 +336,26 @@ def test_a6w4_refuses_each_offload_mode(flag):
     assert adapter.eager_only_reason == "A6W4 currently requires eager materialization"
 
 
-def test_nvfp4_refuses_to_be_the_low_format_of_a_per_step_schedule():
+@pytest.mark.parametrize("profile", ["low=fp4,high=fp8", "low=fp8,high=fp4"])
+def test_nvfp4_refuses_each_role_in_a_per_step_schedule(profile):
     adapter = _adapter("fp4", "torchao")
 
     assert "does not implement the per-step GEMM schedule" in adapter.unsupported_reason(
-        _config(), _plan("low=fp4,high=fp8", hybrid=True)
+        _config(), _plan(profile, hybrid=True)
     )
-    assert adapter.unsupported_reason(_config(), _plan("low=fp4,high=fp8")) is None
+    assert adapter.unsupported_reason(_config(), _plan(profile)) is None
+
+
+def test_nvfp4_is_unavailable_when_the_cuda_capability_cannot_be_read(monkeypatch):
+    def unreadable():
+        raise RuntimeError("no device")
+
+    monkeypatch.setattr(probes, "cuda_capability", unreadable)
+
+    capability = adapters.TorchaoNvfp4Adapter.probe()
+
+    assert not capability.available
+    assert capability.reason == "cannot query CUDA capability for NVFP4: RuntimeError: no device"
 
 
 def test_torchao_int8_takes_only_layers_of_512_or_more():
@@ -423,7 +436,8 @@ def test_a_packed_layer_without_bias_gets_no_bias(monkeypatch):
     assert layer.loaded["bias"] is None
 
 
-def test_aiter_fp4_packs_on_the_device_of_the_source_weight(monkeypatch):
+@pytest.mark.parametrize(("device", "expected"), [(None, torch.device("cpu")), ("meta", torch.device("meta"))])
+def test_aiter_fp4_packs_on_the_conversion_device(monkeypatch, device, expected):
     built = []
 
     class Layer(nn.Module):
@@ -437,12 +451,18 @@ def test_aiter_fp4_packs_on_the_device_of_the_source_weight(monkeypatch):
             self.loaded = (weight, bias)
 
     monkeypatch.setattr(mxfp4_linear, "xFuserMXFP4Linear", Layer)
-    linear = nn.Linear(8, 4, dtype=torch.bfloat16)
+    linear = nn.Linear(8, 4, dtype=torch.bfloat16).eval()
+    weight, bias = linear.weight.detach().clone(), linear.bias.detach().clone()
 
-    layer = _adapter("fp4", "aiter").quantize_linear(linear, device="cuda:5")
+    layer = _adapter("fp4", "aiter").quantize_linear(linear, device=device)
 
-    assert built == [dict(in_features=8, out_features=4, bias=True, device=linear.weight.device, dtype=torch.bfloat16)]
-    assert layer.loaded == (linear.weight, linear.bias)
+    assert built == [dict(in_features=8, out_features=4, bias=True, device=expected, dtype=torch.bfloat16)]
+    assert [tensor.device for tensor in layer.loaded] == [expected, expected]
+    if expected.type == "cpu":
+        assert torch.equal(layer.loaded[0], weight) and torch.equal(layer.loaded[1], bias)
+    # The packed layer keeps the mode of the source layer, and the source layer keeps no weight.
+    assert not layer.training
+    assert linear.weight is None and linear.bias is None
 
 
 @pytest.mark.parametrize(

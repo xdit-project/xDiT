@@ -29,6 +29,8 @@ def _absolute_prefixes(prefixes, targets, high_roots) -> tuple:
     found = []
     for prefix in prefixes:
         path = prefix.strip(".")
+        if not path:
+            continue
         if any(is_under(path, root) for root in declared):
             found.append(path)
         else:

@@ -122,3 +122,10 @@ def test_int8_gemms_are_enabled_for_wan22_t2v():
 def test_int8_gemms_are_rejected_for_unvalidated_wan_runners():
     with pytest.raises(ValueError, match=r"does not support GEMM format\(s\) int8"):
         _build("Wan2.1-T2V", gemm_quantization="int8")
+
+
+@pytest.mark.parametrize("model_name", ["Wan2.1-T2V", "Wan2.1-T2V-1.3B", "Wan2.2-T2V"])
+def test_wan_t2v_refuses_text_encoder_quantization(model_name):
+    """These runners declare no text-encoder target, so the option is refused instead of having no effect."""
+    with pytest.raises(ValueError, match="does not support quantize_text_encoder"):
+        _build(model_name, gemm_quantization="fp8", quantize_text_encoder=True)

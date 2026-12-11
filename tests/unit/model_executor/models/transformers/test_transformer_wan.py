@@ -153,9 +153,16 @@ class _QuantizedLinear(torch.nn.Module):
 
 @pytest.mark.parametrize(
     ("change", "counted"),
-    [(None, True), ("cross-attention", False), ("quantized", True), ("opaque", False), ("fp32", False)],
+    [
+        (None, True),
+        ("cross-attention", False),
+        ("quantized", True),
+        ("opaque", False),
+        ("fp32", False),
+        ("gfx942", False),
+    ],
 )
-def test_sdma_q_k_first_is_counted_only_where_it_can_run(change, counted):
+def test_sdma_q_k_first_is_counted_only_where_it_can_run(monkeypatch, change, counted):
     """The runner's count of Q/K-first modules matches the projections the path accepts."""
     from diffusers.models.transformers.transformer_wan import WanAttention
 
@@ -169,6 +176,9 @@ def test_sdma_q_k_first_is_counted_only_where_it_can_run(change, counted):
         attn.to_q = torch.nn.Identity()
     if change == "fp32":
         attn.float()
+    monkeypatch.setattr(
+        transformer_wan, "device_arch", lambda: "gfx942:sramecc+:xnack-" if change == "gfx942" else "gfx950"
+    )
     # The runner's preparation turns the processor into its registered SDMA subclass.
     sdma = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
     processor.__class__ = sdma
@@ -188,7 +198,8 @@ class _AnyCudaDevice:
 
 
 @pytest.mark.parametrize(
-    ("projection", "eligible"), [("linear", True), ("torchao", True), ("quantized", True), ("sharded", False)]
+    ("projection", "eligible"),
+    [("linear", True), ("torchao", True), ("quantized", True), ("sharded", False), ("unregistered", False)],
 )
 def test_sdma_q_k_first_call_takes_whole_bf16_projections(projection, eligible):
     """Quantized GEMMs (a module in nn.Linear's place, or torchao's weights in place) project Q/K/V
@@ -204,6 +215,8 @@ def test_sdma_q_k_first_call_takes_whole_bf16_projections(projection, eligible):
         attn.to_q, attn.to_k, attn.to_v = (_QuantizedLinear(64, 64) for _ in range(3))
     if projection == "sharded":
         attn.to_k.weight.placements = ()
+    if projection != "unregistered":
+        attn.to_v._xfuser_sdma_after = "weight"
     hidden_states = SimpleNamespace(device=_AnyCudaDevice(), dtype=torch.bfloat16, shape=(1, 6, 64))
     rotary_emb = (torch.empty(1), torch.empty(1))
     with (

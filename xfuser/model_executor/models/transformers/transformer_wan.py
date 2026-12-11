@@ -44,6 +44,7 @@ from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
     has_flydsl,
 )
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.core.attention.requirements import device_arch
 
 env_info = PACKAGES_CHECKER.get_packages_info()
 
@@ -416,6 +417,8 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
             or self.attention_function is not USP
             or attn.add_k_proj is not None
             or getattr(attn, "fused_projections", False)
+            # There the base path's two head groups overlap more than Q/K-first's one.
+            or "gfx942" in device_arch()
         ):
             return False
         if not all(_sdma_projection(m) for m in (attn.to_q, attn.to_k, attn.to_v)):
@@ -450,6 +453,8 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
             or rotary_emb is None
             or torch.is_grad_enabled()
             or getattr(attn, "fused_projections", False)
+            # `prepare` registers V's projection only where `sdma_qk_first` accepts the module.
+            or not hasattr(attn.to_v, "_xfuser_sdma_after")
         ):
             return False
         if hidden_states.device.type != "cuda" or hidden_states.dtype != torch.bfloat16 or hidden_states.shape[0] != 1:

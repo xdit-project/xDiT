@@ -106,6 +106,14 @@ SERVE_PIDFILE_ENV = "XDIT_SERVE_PIDFILE"
 STOP_TIMEOUT_S = 60
 
 
+def _terminate_group(process) -> None:
+    """Send SIGTERM to the process group of ``process``, when it still exists."""
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+
 def _stop_server(pidfile: Path):
     """A stop callback that sends SIGTERM to rank 0 and kills the group if it does not exit in time."""
 
@@ -113,13 +121,13 @@ def _stop_server(pidfile: Path):
         try:
             os.kill(int(pidfile.read_text()), signal.SIGTERM)
         except (OSError, ValueError):
-            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+            _terminate_group(process)
             return
 
         def deadline() -> None:
             if process.poll() is None:
                 print(f"xdit serve did not stop within {STOP_TIMEOUT_S}s; terminating all processes")
-                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+                _terminate_group(process)
 
         timer = threading.Timer(STOP_TIMEOUT_S, deadline)
         timer.daemon = True
@@ -142,12 +150,14 @@ def _launch(command: str, args: argparse.Namespace, config: DeploymentConfig, ex
     module_args = [command, "--config", str(Path(args.config).resolve())]
     for text in args.overrides:
         module_args += ["--set", text]
-    stop = None
-    if command == "serve":
-        pidfile = Path(tempfile.mkdtemp(prefix="xdit-serve-")) / "rank0.pid"
+    if command != "serve":
+        launch_torchrun(torchrun_values, "xfuser.engine.main", module_args + extra)
+        return
+    # launch_torchrun exits with the code of the job; the directory goes when it does.
+    with tempfile.TemporaryDirectory(prefix="xdit-serve-") as directory:
+        pidfile = Path(directory) / "rank0.pid"
         os.environ[SERVE_PIDFILE_ENV] = str(pidfile)
-        stop = _stop_server(pidfile)
-    launch_torchrun(torchrun_values, "xfuser.engine.main", module_args + extra, stop=stop)
+        launch_torchrun(torchrun_values, "xfuser.engine.main", module_args + extra, stop=_stop_server(pidfile))
 
 
 def _registry() -> dict:

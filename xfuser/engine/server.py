@@ -2,19 +2,22 @@
 
 Rank 0 runs the HTTP server in a background thread. Its main thread is the dispatcher:
 it takes one command at a time from a queue, sends it to all ranks through the engine
-and hands the result back to the waiting request. While idle it sends heartbeats and
-closes sessions that have been idle too long. The other ranks run the engine's worker
-loop.
+and hands the result back to the waiting request. It closes sessions that have been
+idle too long, and while no command comes it sends heartbeats. The other ranks run the
+engine's worker loop.
 
 Endpoints:
 
-- ``GET /health``: ``{"status": "loading" | "warming" | "ready"}``; 503 until ready.
+- ``GET /health``: ``{"status": "loading" | "warming" | "ready" | "stopping"}``; 503 unless ready.
 - ``GET /v1/models``: the served model, its summary and whether it has sessions.
 - ``GET /v1/models/{name}/schema``: JSON Schema of the request types, and the outputs.
 - ``POST /v1/infer``: one request; returns the outputs.
 - ``POST /v1/sessions``: open a session with options; returns ``{"session_id": ...}``.
 - ``POST /v1/sessions/{id}/step``: one call within a session; returns the outputs.
 - ``DELETE /v1/sessions/{id}``: close a session.
+
+Calls that need the model get status 503 until the server is ready and after it starts
+to stop.
 """
 
 import concurrent.futures
@@ -22,6 +25,8 @@ import json
 import os
 import queue
 import signal
+import socket
+import sys
 import tempfile
 import threading
 import time
@@ -48,6 +53,14 @@ POLL_S = 0.5
 SERVE_PIDFILE_ENV = "XDIT_SERVE_PIDFILE"
 
 
+class ServerUnavailable(RuntimeError):
+    """The server does not take calls now: it is loading, warming up or stopping."""
+
+
+class SessionNotFound(LookupError):
+    """The session is not open (any more)."""
+
+
 class Dispatcher:
     """Serializes commands from HTTP threads onto rank 0's main thread."""
 
@@ -57,15 +70,32 @@ class Dispatcher:
         self._queue: "queue.Queue" = queue.Queue()
         self._stopping = threading.Event()
         self.status = "loading"
-        # Session ids that are open or being opened, as seen from the HTTP side.
+        # The dispatcher takes commands from start() until stop(); the lock keeps a
+        # command from entering the queue after the queue was emptied for the stop.
+        self._accepting = False
+        self._queue_lock = threading.Lock()
+        # Session ids that are open or being opened, as seen from the HTTP side, and the
+        # ones that a DELETE is closing.
         self._session_ids: set = set()
+        self._closing: set = set()
         self._session_lock = threading.Lock()
+
+    @property
+    def stopping(self) -> bool:
+        return self._stopping.is_set()
 
     # Called from HTTP threads.
 
+    def check_available(self) -> None:
+        """Raise ``ServerUnavailable`` unless the dispatcher takes commands."""
+        if not self._accepting:
+            raise ServerUnavailable(f"The server is {self.status}; it does not take calls now")
+
     def call(self, command: Any) -> Any:
         future: concurrent.futures.Future = concurrent.futures.Future()
-        self._queue.put((command, future))
+        with self._queue_lock:
+            self.check_available()
+            self._queue.put((command, future))
         return future.result()
 
     def reserve_session(self) -> str:
@@ -76,53 +106,117 @@ class Dispatcher:
             self._session_ids.add(session_id)
             return session_id
 
+    def has_session(self, session_id: str) -> bool:
+        """Whether the session is open and no DELETE is closing it."""
+        with self._session_lock:
+            return session_id in self._session_ids and session_id not in self._closing
+
+    def begin_close(self, session_id: str) -> bool:
+        """Mark the session as closing; False when it is not open or another call closes it."""
+        with self._session_lock:
+            if session_id not in self._session_ids or session_id in self._closing:
+                return False
+            self._closing.add(session_id)
+            return True
+
     def release_session(self, session_id: str) -> None:
         with self._session_lock:
             self._session_ids.discard(session_id)
+            self._closing.discard(session_id)
 
     def stop(self) -> None:
-        self._stopping.set()
+        """Stop taking commands; ``run`` returns after the current command."""
+        with self._queue_lock:
+            self._accepting = False
+            self.status = "stopping"
+            self._stopping.set()
 
     # Runs on rank 0's main thread.
 
-    def run(self) -> None:
-        last_command = time.monotonic()
-        while not self._stopping.is_set():
-            try:
-                command, future = self._queue.get(timeout=POLL_S)
-            except queue.Empty:
-                if time.monotonic() - last_command >= self.serve.heartbeat_s:
-                    self._idle()
-                    last_command = time.monotonic()
-                continue
-            last_command = time.monotonic()
-            if not future.set_running_or_notify_cancel():
-                continue
-            try:
-                future.set_result(self.engine.submit(command))
-            except BaseException as e:
-                future.set_exception(e)
+    def start(self) -> None:
+        """Take commands from now on; the model is loaded (and warm)."""
+        with self._queue_lock:
+            if self.stopping:
+                return
+            self.status = "ready"
+            self._accepting = True
 
-    def _idle(self) -> None:
-        expired = self.engine.idle_sessions(self.serve.session_idle_timeout_s)
-        for session_id in expired:
+    def run(self) -> None:
+        """Run the queued commands until ``stop``; then fail the commands that are still queued."""
+        last_command = time.monotonic()
+        # A heartbeat interval shorter than the poll interval needs a shorter wait.
+        wait_s = min(POLL_S, self.serve.heartbeat_s)
+        try:
+            while not self.stopping:
+                self._close_idle_sessions()
+                try:
+                    command, future = self._queue.get(timeout=wait_s)
+                except queue.Empty:
+                    if time.monotonic() - last_command >= self.serve.heartbeat_s:
+                        self.engine.submit(Heartbeat())
+                        last_command = time.monotonic()
+                    continue
+                last_command = time.monotonic()
+                self._run_command(command, future)
+        finally:
+            self._fail_queued()
+
+    def _run_command(self, command: Any, future: concurrent.futures.Future) -> None:
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            self._check_session(command)
+            result = self.engine.submit(command)
+        except Exception as e:
+            future.set_exception(e)
+        except BaseException as e:
+            future.set_exception(e)
+            raise
+        else:
+            future.set_result(result)
+
+    def _check_session(self, command: Any) -> None:
+        """Refuse a step or a close of a session that is not open, before the ranks see it.
+
+        The engine keeps the same sessions on all ranks, so rank 0's sessions are those of
+        every rank.
+        """
+        if isinstance(command, (Step, CloseSession)) and command.session_id not in self.engine.sessions:
+            raise SessionNotFound(f"No open session {command.session_id}")
+
+    def _close_idle_sessions(self) -> None:
+        """Close the sessions that have had no call for ``session_idle_timeout_s`` seconds."""
+        for session_id in self.engine.idle_sessions(self.serve.session_idle_timeout_s):
             log(f"Closing session {session_id}: idle for more than {self.serve.session_idle_timeout_s}s")
             try:
                 self.engine.submit(CloseSession(session_id))
             except EngineError as e:
                 log(f"Closing session {session_id} failed: {e}")
             self.release_session(session_id)
-        if not expired:
-            self.engine.submit(Heartbeat())
+
+    def _fail_queued(self) -> None:
+        with self._queue_lock:
+            self._accepting = False
+        while True:
+            try:
+                _, future = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            if future.set_running_or_notify_cancel():
+                future.set_exception(ServerUnavailable("The server is stopping"))
 
     def warmup(self) -> None:
-        """Run the model's example request (and example episode) once."""
+        """Run the model's example request (and example episode) once, unless a stop comes first."""
+        if self.stopping:
+            return
         self.status = "warming"
         with tempfile.TemporaryDirectory() as directory:
             data = self.engine.model_cls.example_request(Path(directory))
             plan = build_plan(data, self.engine.interface, base_dir=directory)
             for entry in plan.entries:
                 for command in entry if isinstance(entry, list) else [entry]:
+                    if self.stopping:
+                        return
                     result = self.engine.submit(command)
                     if hasattr(result, "metadata"):
                         log(f"Warmup call took {result.metadata['time_s']:.4f}s")
@@ -137,6 +231,13 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
     interface = engine.interface
     allow_paths = config.serve.allow_local_paths
     app = FastAPI(title=f"xDiT: {config.model}", summary=interface.summary)
+    schema_response = {
+        "requests": interface.json_schemas(),
+        "outputs": [
+            {"name": o.name, "kind": o.type.kind, "description": o.description, "optional": o.optional}
+            for o in interface.outputs
+        ],
+    }
 
     def parse(request_type, body: Any):
         try:
@@ -148,9 +249,19 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
 
+    def available() -> None:
+        try:
+            dispatcher.check_available()
+        except ServerUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e)) from None
+
     def run(command: Any):
         try:
             return dispatcher.call(command)
+        except ServerUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e)) from None
+        except SessionNotFound as e:
+            raise HTTPException(status_code=404, detail=str(e)) from None
         except EngineError as e:
             raise HTTPException(status_code=500, detail=str(e)) from None
 
@@ -158,36 +269,38 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
         if not interface.supports_sessions:
             raise HTTPException(status_code=404, detail=f"{config.model} has no sessions")
 
+    def no_session(session_id: str):
+        return HTTPException(status_code=404, detail=f"No open session {session_id}")
+
+    # The read-only endpoints run on the event loop, so calls that wait for the model in
+    # the worker threads cannot delay them.
+
     @app.get("/health")
-    def health():
+    async def health():
         code = 200 if dispatcher.status == "ready" else 503
         return JSONResponse({"status": dispatcher.status}, status_code=code)
 
     @app.get("/v1/models")
-    def models():
+    async def models():
         return {
             "models": [{"name": config.model, "summary": interface.summary, "sessions": interface.supports_sessions}]
         }
 
     @app.get("/v1/models/{name:path}/schema")
-    def schema(name: str):
+    async def schema(name: str):
         if name != config.model:
             raise HTTPException(status_code=404, detail=f"This server runs {config.model}, not {name}")
-        return {
-            "requests": interface.json_schemas(),
-            "outputs": [
-                {"name": o.name, "kind": o.type.kind, "description": o.description, "optional": o.optional}
-                for o in interface.outputs
-            ],
-        }
+        return schema_response
 
     @app.post("/v1/infer")
     def infer(body: dict = Body(...)):
+        available()
         return run(Infer(parse(None, body))).to_payload()
 
     @app.post("/v1/sessions")
     def open_session(body: Optional[dict] = Body(None)):
         require_sessions()
+        available()
         options = parse(interface.session_type, body or {})
         try:
             session_id = dispatcher.reserve_session()
@@ -203,16 +316,16 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
     @app.post("/v1/sessions/{session_id}/step")
     def step(session_id: str, body: dict = Body(...)):
         require_sessions()
-        request = parse(interface.step_type, body)
-        if session_id not in dispatcher._session_ids:
-            raise HTTPException(status_code=404, detail=f"No open session {session_id}")
-        return run(Step(session_id, request)).to_payload()
+        if not dispatcher.has_session(session_id):
+            raise no_session(session_id)
+        available()
+        return run(Step(session_id, parse(interface.step_type, body))).to_payload()
 
     @app.delete("/v1/sessions/{session_id}")
     def close_session(session_id: str):
         require_sessions()
-        if session_id not in dispatcher._session_ids:
-            raise HTTPException(status_code=404, detail=f"No open session {session_id}")
+        if not dispatcher.begin_close(session_id):
+            raise no_session(session_id)
         try:
             run(CloseSession(session_id))
         finally:
@@ -222,9 +335,19 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
     return app
 
 
-def serve_main(config: DeploymentConfig) -> None:
-    import torch.distributed as dist
+def _bind(host: str, port: int) -> socket.socket:
+    """A socket bound to ``host:port``; raise ``OSError`` that names the address when it is not free."""
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError as e:
+        sock.close()
+        raise OSError(e.errno, f"xdit serve cannot listen on {host}:{port}: {e.strerror}") from None
+    return sock
 
+
+def serve_main(config: DeploymentConfig) -> None:
     import uvicorn
 
     engine = InferenceEngine(config)
@@ -232,20 +355,24 @@ def serve_main(config: DeploymentConfig) -> None:
     if not is_rank_zero:
         engine.initialize()
         engine.worker_loop()
+        engine.destroy()
         return
 
-    # The HTTP server starts before the model loads, so /health reports progress.
     dispatcher = Dispatcher(engine, config)
     app = create_app(dispatcher, config)
+    # Bind before the model loads, so an address in use stops the deployment at once.
+    sock = _bind(config.serve.host, config.serve.port)
 
-    # SIGTERM to rank 0 stops the deployment cleanly: rank 0 sends Shutdown to the other
-    # ranks, and all processes exit with code 0.
+    # SIGTERM to rank 0 stops the deployment. While the model loads, the other ranks can
+    # wait in a collective with rank 0, so rank 0 exits at once with code 1 and torchrun
+    # stops the other ranks. After loading, rank 0 finishes the current call, sends
+    # Shutdown to the other ranks, and all processes exit with code 0.
+    loaded = threading.Event()
+
     def stop(signum, frame):
-        # While serving, finish the current call first; while loading, stop at once.
-        if dispatcher.status == "ready":
-            dispatcher.stop()
-        else:
+        if not loaded.is_set():
             raise KeyboardInterrupt
+        dispatcher.stop()
 
     signal.signal(signal.SIGTERM, stop)
     pidfile = os.environ.get(SERVE_PIDFILE_ENV)
@@ -253,21 +380,41 @@ def serve_main(config: DeploymentConfig) -> None:
         Path(pidfile).write_text(str(os.getpid()))
 
     server = uvicorn.Server(uvicorn.Config(app, host=config.serve.host, port=config.serve.port, log_level="info"))
-    thread = threading.Thread(target=server.run, name="xdit-http", daemon=True)
+    http_failed = threading.Event()
+
+    def serve_http() -> None:
+        try:
+            server.run(sockets=[sock])
+        finally:
+            if not server.should_exit:
+                log("The HTTP server stopped; stopping the deployment")
+                http_failed.set()
+                dispatcher.stop()
+
+    thread = threading.Thread(target=serve_http, name="xdit-http", daemon=True)
     thread.start()
+    exit_code = 0
     try:
         engine.initialize()
+        # The other ranks run the worker loop once their own initialize returns.
+        loaded.set()
         if config.serve.warmup:
             dispatcher.warmup()
-        dispatcher.status = "ready"
-        log(f"Serving {config.model} on http://{config.serve.host}:{config.serve.port}")
-        dispatcher.run()
+        dispatcher.start()
+        if not dispatcher.stopping:
+            log(f"Serving {config.model} on http://{config.serve.host}:{config.serve.port}")
+            dispatcher.run()
         log("Stopping the server")
     except KeyboardInterrupt:
-        log("Stopping the server")
+        log("Stopping the server after an interrupt")
+        exit_code = 1
     finally:
         server.should_exit = True
-        if dist.is_initialized():
+        dispatcher.stop()
+        if loaded.is_set():
             engine.shutdown()
+            engine.destroy()
         thread.join(timeout=10)
         log("Server stopped")
+    if exit_code or http_failed.is_set():
+        sys.exit(1)

@@ -23,11 +23,28 @@ def _sdma_transport(kernel_issue):
     return make
 
 
+def _mori_transport(group):
+    from xfuser.core.distributed.sdma import mori_transport
+
+    return mori_transport.group_for(group)
+
+
 # name: (factory taking the process group, whether a CUDA graph replays its sends)
 TRANSPORTS = {
     "sdma-host-issued": (_sdma_transport(False), False),
     "sdma-kernel-issued": (_sdma_transport(True), True),
+    "mori": (_mori_transport, True),
 }
+
+
+def _mori_available():
+    """Whether MoRI has the op the mori transport runs on; asked without a GPU."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("mori.ops.sdma_all2allv") is not None
+    except ImportError:
+        return False
 
 
 def _kernel_issue_built():
@@ -48,6 +65,8 @@ def _kernel_issue_built():
 def transport_name(request):
     if request.param == "sdma-kernel-issued" and not _kernel_issue_built():
         pytest.skip("the SDMA transport library has no kernel-issued path here (no static KFD thunk)")
+    if request.param == "mori" and not _mori_available():
+        pytest.skip("MoRI with mori.ops.sdma_all2allv is not installed")
     return request.param
 
 
@@ -224,7 +243,9 @@ def _check_routes_cached_and_rebuilt(s):
     assert not t.has_buffer("contract-grow", SLOT)
     inbox = t.buffer("contract-grow", t.world * SLOT)
     assert t.has_buffer("contract-grow", t.world * SLOT)
-    assert not t.has_buffer("contract-grow", 4 * t.world * SLOT)
+    # A transport may round a buffer up (mori does): grow past what it holds.
+    grown = 4 * inbox.nbytes
+    assert not t.has_buffer("contract-grow", grown)
 
     def build():
         buf = t.buffer("contract-grow", t.world * SLOT)
@@ -234,7 +255,7 @@ def _check_routes_cached_and_rebuilt(s):
 
     for call_index, grow in enumerate([False, False, True, False]):
         if grow:
-            inbox = t.buffer("contract-grow", 4 * t.world * SLOT)
+            inbox = t.buffer("contract-grow", grown)
         route = t.route("contract-grow", build, 11)
         slot = inbox.nbytes // t.world
         src = _pattern(t.rank, call_index, slot, s.device)

@@ -3,7 +3,7 @@
 Ulysses sends each rank's Q/K/V for head block p to rank p, which then attends over
 the whole sequence for its heads and sends each rank's rows back. This does both
 exchanges over a peer transport (interface.py; transport.py moves the data on the
-SDMA engines) and splits each rank's heads into head groups: group g's attention starts once group g's tensors have landed, while
+SDMA engines, or mori_transport.py with --ulysses_sdma_transport mori) and splits each rank's heads into head groups: group g's attention starts once group g's tensors have landed, while
 later groups are still moving, and its output is pushed back as soon as it is done,
 while later groups attend.
 
@@ -65,6 +65,22 @@ import torch.distributed as dist
 
 from xfuser.core.distributed.sdma import interface, transport, unpack
 from xfuser.logger import init_logger
+
+# The transports a call can run on (--ulysses_sdma_transport): rocr is transport.py, the default;
+# mori is mori_transport.py, on MoRI's SdmaAll2allvOp (opt-in), whose sends a kernel always issues.
+TRANSPORTS = ("rocr", "mori")
+
+
+def transport_module(name: str = "rocr"):
+    """The module of the transport `name` (TRANSPORTS): its group_for, has_group and close_all."""
+    if name == "mori":
+        from xfuser.core.distributed.sdma import mori_transport
+
+        return mori_transport
+    if name != "rocr":
+        raise ValueError(f"SDMA transport must be one of {TRANSPORTS}; got {name!r}")
+    return transport
+
 
 logger = init_logger(__name__)
 
@@ -332,9 +348,9 @@ def pack_group(pieces: Sequence[torch.Tensor]) -> torch.Tensor:
 class _Call:
     """One open call on a Ulysses group, from `begin` to `finish`."""
 
-    def __init__(self, exchange, call: Optional[interface.Call]):
-        # `call` is the transport's, or None over RCCL.
-        self.exchange, self.call, self.rccl = exchange, call, call is None
+    def __init__(self, exchange, call: Optional[interface.Call], group: Optional[interface.PeerTransport] = None):
+        # `call` is the transport's, on `group`, or both None over RCCL.
+        self.exchange, self.call, self.group, self.rccl = exchange, call, group, call is None
         # The packed tensors sent, held until `finish` returns: the transport reads them until
         # every peer has the data, which this rank knows only once the peers' outputs are back.
         self.packed: List[torch.Tensor] = []
@@ -401,7 +417,7 @@ def _buffers(g: interface.PeerTransport, ex: Exchange):
     return g.buffer("ulysses_inbox", inbox), g.buffer("ulysses_outbox", outbox), elt
 
 
-def _capturable(process_group: dist.ProcessGroup, ex: Exchange) -> bool:
+def _capturable(process_group: dist.ProcessGroup, ex: Exchange, transport=transport) -> bool:
     """Whether a CUDA graph can capture a call of `ex` on the group's kernel-issued transport:
     the transport exists and its buffers hold the exchange (creating either is collective host
     work, which a capture would not replay). A call run once outside the capture leaves both."""
@@ -454,13 +470,22 @@ def _out_copies(g, ex, gi, outbox, elt):
     ]
 
 
-def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = False, kernel_issue: bool = False) -> None:
+def begin(
+    process_group: dist.ProcessGroup,
+    exchange: Exchange,
+    rccl: bool = False,
+    kernel_issue: bool = False,
+    transport_name: str = "rocr",
+) -> None:
     """Open a call on `process_group`. `kernel_issue`: the group's transport issues its sends by a
-    kernel on the stream (transport.PeerGroup) rather than from the host.
+    kernel on the stream (transport.PeerGroup) rather than from the host. `transport_name`: the
+    transport (TRANSPORTS) the call runs on; mori always issues by a kernel.
 
     With `rccl` the call exchanges the same packed tensors with RCCL. So does a call made while a
     CUDA graph is being captured, unless the graph can replay it: host-issued sends would not be
     replayed, nor would the creation of a transport or of larger buffers (`_capturable`)."""
+    peer_transport = transport_module(transport_name)
+    kernel_issue = kernel_issue or transport_name == "mori"
     state = _state(process_group)
     if state.open is not None:
         raise RuntimeError("an SDMA Ulysses call is already open on this group")
@@ -468,7 +493,7 @@ def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = Fal
     if exchange.world != world:
         raise ValueError(f"exchange for {exchange.world} ranks on a group of {world}")
     if not rccl and torch.cuda.is_current_stream_capturing():
-        rccl = not (kernel_issue and _capturable(process_group, exchange))
+        rccl = not (kernel_issue and _capturable(process_group, exchange, peer_transport))
         if kernel_issue and rccl not in state.captures:
             state.captures.add(rccl)
             ranks = dist.get_process_group_ranks(process_group)
@@ -484,7 +509,8 @@ def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = Fal
     if rccl:
         state.open = _Call(exchange, None)
         return
-    state.open = _Call(exchange, transport.group_for(process_group, kernel_issue).begin())
+    g = peer_transport.group_for(process_group, kernel_issue)
+    state.open = _Call(exchange, g.begin(), g)
 
 
 def send(
@@ -515,7 +541,7 @@ def send(
             c.groups.append(parts[0].reshape(-1) if len(parts) == 1 else torch.cat(parts, dim=1).reshape(-1))
             c.parts = []
     else:
-        g = transport.group_for(process_group)
+        g = c.group
         inbox, _, elt = _buffers(g, ex)
         route = g.route(
             (ex, "in", gi, tensors), lambda: _in_copies(g, ex, gi, tensors, inbox, elt), gi if last else None
@@ -606,7 +632,7 @@ def finish(
     state.open = None
     if c.rccl:
         return _finish_rccl(process_group, c.exchange, c.groups, attend, local)
-    g = transport.group_for(process_group)
+    g = c.group
     ex, P, r, b, d, G = c.exchange, g.world, g.rank, c.exchange.batch, c.exchange.head_dim, c.exchange.groups
     inbox, outbox, elt = _buffers(g, ex)
     stream = torch.cuda.current_stream()
@@ -720,6 +746,7 @@ def attention(
     local: Optional[Sequence[Optional[torch.Tensor]]] = None,
     rccl: bool = False,
     kernel_issue: bool = False,
+    transport_name: str = "rocr",
 ) -> torch.Tensor:
     """Ulysses attention over `process_group`: begin, pack and send every group, finish.
 
@@ -738,7 +765,7 @@ def attention(
         reserved or [(0, 0)] * len(tensors),
         head_groups,
     )
-    begin(process_group, ex, rccl, kernel_issue)
+    begin(process_group, ex, rccl, kernel_issue, transport_name)
     for gi in range(ex.groups):
         pieces = [pieces_from_heads(x, world, ex.head_offset(gi, t), ex.sizes[gi][t]) for t, x in enumerate(tensors)]
         send(process_group, gi, pack_group(pieces))

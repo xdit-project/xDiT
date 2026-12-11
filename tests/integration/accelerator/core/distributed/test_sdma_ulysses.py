@@ -28,22 +28,53 @@ def _kernel_issue_built():
     return bool(build.thunk_flags(build.find_hipcc()))
 
 
-@pytest.fixture(params=[False, True], ids=["host-issued", "kernel-issued"])
-def kernel_issue(request):
-    """Who issues the SDMA sends: the host, or a kernel on the stream."""
-    if request.param and not _kernel_issue_built():
+def _mori_available():
+    """Whether MoRI has the op the mori transport runs on; asked without a GPU."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("mori.ops.sdma_all2allv") is not None
+    except ImportError:
+        return False
+
+
+def _skip_unless_available(issue):
+    if issue is True and not _kernel_issue_built():
         pytest.skip("the SDMA transport library has no kernel-issued path here (no static KFD thunk)")
+    if issue == "mori" and not _mori_available():
+        pytest.skip("MoRI with mori.ops.sdma_all2allv is not installed")
+
+
+@pytest.fixture(params=[False, True, "mori"], ids=["host-issued", "kernel-issued", "mori"])
+def kernel_issue(request):
+    """Who issues the SDMA sends: the host or a kernel on the stream (the default transport), or
+    the mori transport (always a kernel). Workers take it apart with _transport_name / bool."""
+    _skip_unless_available(request.param)
     return request.param
 
 
-@pytest.fixture
-def kernel_issued():
-    if not _kernel_issue_built():
-        pytest.skip("the SDMA transport library has no kernel-issued path here (no static KFD thunk)")
+@pytest.fixture(params=[True, "mori"], ids=["kernel-issued", "mori"])
+def kernel_issued(request):
+    """A transport whose sends a kernel issues: the default one with kernel issue, or mori."""
+    _skip_unless_available(request.param)
+    return request.param
+
+
+def _transport_name(kernel_issue):
+    """The transport (--ulysses_sdma_transport) a `kernel_issue` fixture value runs on."""
+    return "mori" if kernel_issue == "mori" else "rocr"
+
+
+def _issue_options(kernel_issue):
+    """The Ulysses all-to-all options (_OPTIONS) for a `kernel_issue` fixture value."""
+    return {"kernel_issue": bool(kernel_issue), "transport": _transport_name(kernel_issue)}
 
 
 def _setup(rank, world_size, init_method, ulysses, cfg=1):
     import torch
+
+    # A pool rank keeps module state between tests: start from the default transport.
+    _OPTIONS.clear()
 
     from xfuser.config.args import xFuserArgs
     from xfuser.core.distributed import (
@@ -136,7 +167,7 @@ def exchange_mismatches(group, case, seed, rccl=False, qk_first=False, kernel_is
         # Each head group in two sends: Q and K first, then the rest.
         rows = [x.shape[2] for x in tensors]
         exchange = ulysses.Exchange.make(world, batch, HEAD_DIM, q.dtype, rows, heads, reserved, groups)
-        ulysses.begin(group, exchange, kernel_issue=kernel_issue)
+        ulysses.begin(group, exchange, kernel_issue=bool(kernel_issue), transport_name=_transport_name(kernel_issue))
         offsets = [0] * len(tensors)
         for gi, group_sizes in enumerate(sizes):
             pieces = [ulysses.pieces_from_heads(x, world, offsets[t], group_sizes[t]) for t, x in enumerate(tensors)]
@@ -145,7 +176,18 @@ def exchange_mismatches(group, case, seed, rccl=False, qk_first=False, kernel_is
             ulysses.send(group, gi, ulysses.pack_group(pieces[2:]))
         out = ulysses.finish(group, attend, local, concurrent)
     else:
-        out = ulysses.attention(tensors, attend, group, groups, concurrent, reserved, local, rccl, kernel_issue)
+        out = ulysses.attention(
+            tensors,
+            attend,
+            group,
+            groups,
+            concurrent,
+            reserved,
+            local,
+            rccl,
+            bool(kernel_issue),
+            _transport_name(kernel_issue),
+        )
     wrong = (out != q.transpose(1, 2) * 2 + 1).sum() + sum(counts)
     return int(wrong.item())
 
@@ -240,8 +282,9 @@ def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue)
     from xfuser.core.distributed import get_ulysses_parallel_group
 
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.core.distributed.sdma import transport
+    from xfuser.core.distributed.sdma import ulysses
 
+    transport = ulysses.transport_module(_transport_name(kernel_issue))
     # A lost flag then raises in the next check, and does not abort the process.
     os.environ["XDIT_SDMA_WAIT_S"] = "5"
     previous_mode = transport.set_on_timeout("raise")
@@ -253,7 +296,7 @@ def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue)
         for release in range(releases):
             # As destroy_model_parallel() does each time a long-lived process sets up again.
             transport.close_all()
-            g = transport.group_for(group, kernel_issue)
+            g = transport.group_for(group, bool(kernel_issue))
             inbox = g.buffer("inbox", nbytes)
             route = g.route("inbox", lambda: [[(0, inbox, 0, nbytes)]], 0)
             src = torch.full((nbytes // 8,), release * world_size + rank, dtype=torch.int64, device=device)
@@ -261,7 +304,8 @@ def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue)
             # A kernel-issued call's last send and wait also use the group's own-sends words.
             call.send(route, src, stream, last=True)
             call.wait(0, stream, last=True)
-            received = inbox.local.view(torch.int64)
+            # The bytes sent: a transport may round a buffer up (mori does).
+            received = inbox.local[:nbytes].view(torch.int64)
             torch.cuda.synchronize()
             peer = g.peers[0]
             try:
@@ -410,7 +454,7 @@ def _packed_wire_worker(rank, world_size, init_method, kernel_issue):
                 out = torch.full((1, heads, world_size * rows, PACKED_HEAD_DIM), rank + 1.0, device=device)
                 return out.to(torch.bfloat16)
 
-            ulysses.begin(group, ex, kernel_issue=kernel_issue)
+            ulysses.begin(group, ex, kernel_issue=bool(kernel_issue), transport_name=_transport_name(kernel_issue))
             for gi, (h, _, _) in enumerate(ex.sizes):
                 off = ex.head_offset(gi, 0)
                 for t in range(3):
@@ -484,6 +528,8 @@ def _ring_wrap_worker(rank, world_size, init_method):
 
 def test_kernel_issued_sends_wrap_their_queue(accelerator_ranks, kernel_issued):
     """The kernel writes its commands into a ring it starts over in; every call stays right."""
+    if kernel_issued == "mori":
+        pytest.skip("the default transport's own command ring; MoRI's queues are MoRI's")
     accelerator_ranks(_ring_wrap_worker, world_size=2, timeout=900)
 
 
@@ -694,13 +740,15 @@ def test_compiled_with_cuda_graphs_the_ops_run_between_graphs(accelerator_ranks)
     accelerator_ranks(_cuda_graph_worker, world_size=4, timeout=900)
 
 
-def _captured_worker(rank, world_size, init_method):
+def _captured_worker(rank, world_size, init_method, kernel_issued):
     import torch
     import torch.distributed as dist
 
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.core.distributed.sdma import transport
+    from xfuser.core.distributed.sdma import ulysses
     from xfuser.model_executor.layers.usp import USP
+
+    transport = ulysses.transport_module(_transport_name(kernel_issued))
 
     original_begin = transport.PeerGroup.begin
     calls = []
@@ -713,7 +761,7 @@ def _captured_worker(rank, world_size, init_method):
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
         transport.PeerGroup.begin = counted_begin
-        _OPTIONS["kernel_issue"] = True
+        _OPTIONS.update(_issue_options(kernel_issued))
 
         def layer(x, w):
             # Two attentions, as consecutive blocks are: the second works in memory the first freed.
@@ -764,7 +812,7 @@ def _captured_worker(rank, world_size, init_method):
 @pytest.mark.parametrize("world_size", [2, 8])
 def test_kernel_issued_calls_replay_in_cuda_graphs(accelerator_ranks, kernel_issued, world_size):
     """Compiled with CUDA graphs, the exchange is captured with the model's kernels and replayed."""
-    accelerator_ranks(_captured_worker, world_size=world_size, timeout=900)
+    accelerator_ranks(_captured_worker, world_size=world_size, timeout=900, args=(kernel_issued,))
 
 
 def _usp(q, k, v, mode, head_groups, **kwargs):
@@ -785,7 +833,7 @@ def _usp_worker(rank, world_size, init_method, kernel_issue):
 
     try:
         device = _setup(rank, world_size, init_method, world_size)
-        _OPTIONS["kernel_issue"] = kernel_issue
+        _OPTIONS.update(_issue_options(kernel_issue))
         generator = torch.Generator(device=device).manual_seed(rank)
         heads = 6 * world_size
         q, k, v = (_bhsd(generator, device, 1, 256, heads) for _ in range(3))
@@ -954,7 +1002,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
         torch.set_grad_enabled(not fused)
-        _OPTIONS["kernel_issue"] = kernel_issue
+        _OPTIONS.update(_issue_options(kernel_issue))
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
@@ -1033,7 +1081,7 @@ def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
     try:
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
-        _OPTIONS["kernel_issue"] = kernel_issue
+        _OPTIONS.update(_issue_options(kernel_issue))
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         for name in ("to_q", "to_k", "to_v"):
@@ -1137,7 +1185,7 @@ def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
         torch.set_grad_enabled(False)
-        _OPTIONS["kernel_issue"] = kernel_issue
+        _OPTIONS.update(_issue_options(kernel_issue))
         runtime = get_runtime_state()
         # As the runtime's backend it prepares the rotation its FP8 path applies to Q and K.
         runtime.set_attention_backend(AttentionBackendType.AITER_FP8.name)
@@ -1202,7 +1250,7 @@ def test_grouped_qkv_projection_carries_fp8_communication(accelerator_ranks, ker
     accelerator_ranks(_grouped_fp8_worker, world_size=4, timeout=900, args=(kernel_issue, fused))
 
 
-def _captured_grouped_worker(rank, world_size, init_method, fused):
+def _captured_grouped_worker(rank, world_size, init_method, fused, kernel_issued=True):
     from types import SimpleNamespace
 
     import torch
@@ -1230,7 +1278,7 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
         device = _setup(rank, world_size, init_method, world_size)
         torch._dynamo.config.recompile_limit = 64
         torch.set_grad_enabled(not fused)
-        _OPTIONS["kernel_issue"] = True
+        _OPTIONS.update(_issue_options(kernel_issued))
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
@@ -1278,7 +1326,7 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
 def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, kernel_issued, world_size, fused):
     """Each head group's send, captured between the groups' projections, replays with them; with
     `fused`, each send reads the buffer the FlyDSL pack, an opaque op, wrote in the graph."""
-    accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900, args=(fused,))
+    accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900, args=(fused, kernel_issued))
 
 
 def _grouped_call_order_worker(rank, world_size, init_method):
@@ -1390,6 +1438,8 @@ def _lost_flag_worker(rank, world_size, init_method, first_mode, kernel_issue):
 
 @pytest.mark.parametrize("first_mode", ["raise", "abort"])
 def test_lost_flag_is_reported_by_the_rank_that_waited(accelerator_ranks, first_mode, kernel_issue):
+    if kernel_issue == "mori":
+        pytest.skip("drops a flag with the default transport's hook; mori: test_a_lost_mori_send_is_reported")
     accelerator_ranks(_lost_flag_worker, world_size=2, timeout=300, args=(first_mode, kernel_issue))
 
 
@@ -1453,4 +1503,55 @@ def _held_wait_worker(rank, world_size, init_method, first_mode, kernel_issue):
 
 @pytest.mark.parametrize("first_mode", ["raise", "abort"])
 def test_held_wait_aborts_after_a_change_to_raise_mode(accelerator_ranks, first_mode, kernel_issue):
+    if kernel_issue == "mori":
+        pytest.skip("drops a flag with the default transport's hook; mori: test_a_lost_mori_send_is_reported")
     accelerator_ranks(_held_wait_worker, world_size=2, timeout=300, args=(first_mode, kernel_issue))
+
+
+def _lost_mori_send_worker(rank, world_size, init_method, first_mode):
+    import os
+    import time
+
+    import torch.distributed as dist
+    from xfuser.core.distributed import get_ulysses_parallel_group
+
+    os.environ["XDIT_SDMA_WAIT_S"] = "2"
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.core.distributed.sdma import mori_transport as transport
+
+    # The mode at the first use of the transport, when the watchdog starts.
+    previous_mode = transport.set_on_timeout(first_mode)
+    case = (1, 64, 64, 5, 5, 0, 0, True, 1, False)
+    try:
+        _setup(rank, world_size, init_method, world_size)
+        exchange_mismatches(get_ulysses_parallel_group(), case, 0, kernel_issue="mori")
+        # A process that used the transport in abort mode can change to raise mode: then a lost
+        # send raises, and does not abort the process.
+        transport.set_on_timeout("raise")
+        dist.barrier()
+        # In rank 0's next call, its output push (the call's second send) is never posted: rank 1's
+        # wait for the outputs gives up, and no one waits on rank 1.
+        if rank == 0:
+            transport.debug_skip_send(1, 1)
+        exchange_mismatches(get_ulysses_parallel_group(), case, 1, kernel_issue="mori")
+        # The watchdog polls each 0.1 s: give it time to see the fault.
+        time.sleep(0.5)
+        try:
+            transport.raise_if_waits_gave_up()
+            message = ""
+        except RuntimeError as error:
+            message = str(error)
+        every = [None] * world_size
+        dist.all_gather_object(every, message)
+        assert every[0] == "" and "rank 1: an SDMA wait of group ranks [0, 1] gave up" in every[1], every
+    finally:
+        transport.set_on_timeout(previous_mode)
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@pytest.mark.parametrize("first_mode", ["raise", "abort"])
+def test_a_lost_mori_send_is_reported(accelerator_ranks, first_mode):
+    """The mori transport's counterpart of test_lost_flag_is_reported_by_the_rank_that_waited."""
+    _skip_unless_available("mori")
+    accelerator_ranks(_lost_mori_send_worker, world_size=2, timeout=300, args=(first_mode,))

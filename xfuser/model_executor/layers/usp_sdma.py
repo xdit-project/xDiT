@@ -30,7 +30,9 @@ graphs some other way runs them between graph partitions.
 With --ulysses_sdma_kernel_issue a kernel on the compute stream issues the copies instead
 (sdma/transport.py). A CUDA graph then captures a call like any other kernels and replays it,
 so the transformer keeps its graphs, and the call goes through a second registration of the
-ops without the tag.
+ops without the tag. --ulysses_sdma_transport mori (opt-in) runs the calls on MoRI's
+SdmaAll2allvOp instead of xDiT's own library (sdma/mori_transport.py); its copies are always
+issued by a kernel, so it implies --ulysses_sdma_kernel_issue.
 
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, FP8 communication, the PipeFusion
@@ -102,10 +104,15 @@ def overlap_qkv() -> bool:
     return selected() and _config().overlap_qkv
 
 
+def sdma_transport() -> str:
+    """The transport the SDMA copies run on (--ulysses_sdma_transport): rocr or mori."""
+    return getattr(_config(), "transport", "rocr")
+
+
 def kernel_issued() -> bool:
-    """Whether a kernel on the compute stream issues the SDMA copies (--ulysses_sdma_kernel_issue),
-    so that a CUDA graph replays them, rather than the host."""
-    return uses_sdma() and _config().kernel_issue
+    """Whether a kernel on the compute stream issues the SDMA copies (--ulysses_sdma_kernel_issue,
+    implied by the mori transport), so that a CUDA graph replays them, rather than the host."""
+    return uses_sdma() and (_config().kernel_issue or sdma_transport() == "mori")
 
 
 def compile_mode(mode: str) -> str:
@@ -451,6 +458,7 @@ def _sdma_ulysses_begin(ref: torch.Tensor, spec: List[int], group_name: str, mod
         ulysses.Exchange.decode(spec, ref.dtype),
         rccl=mode == "packed",
         kernel_issue=kernel_issued(),
+        transport_name=sdma_transport(),
     )
     return ref.new_empty(0)
 

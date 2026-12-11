@@ -174,6 +174,26 @@ def test_runner_options_select_the_transport():
     assert parser.parse_args(["--model", "Wan2.2-T2V"]).ulysses_a2a == "default"
 
 
+def test_the_mori_transport_is_opt_in_and_implies_kernel_issue(monkeypatch):
+    from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+
+    parser = xFuserArgs.add_runner_args(FlexibleArgumentParser())
+    common = ["--model", "Wan2.2-T2V", "--ulysses_a2a", "sdma"]
+    assert parser.parse_args(common).ulysses_sdma_transport is None
+    assert parser.parse_args(common + ["--ulysses_sdma_transport", "mori"]).ulysses_sdma_transport == "mori"
+    with pytest.raises(SystemExit):
+        parser.parse_args(common + ["--ulysses_sdma_transport", "nccl"])
+    assert UlyssesA2AConfig("sdma").transport == "rocr"
+    with pytest.raises(ValueError, match="transport"):
+        UlyssesA2AConfig("sdma", transport="nccl")
+
+    _ulysses_a2a(monkeypatch, "sdma", 2)
+    assert (usp_sdma.sdma_transport(), usp_sdma.kernel_issued()) == ("rocr", False)
+    _ulysses_a2a(monkeypatch, "sdma", 2, transport="mori")
+    assert (usp_sdma.sdma_transport(), usp_sdma.kernel_issued()) == ("mori", True)
+
+
 @pytest.mark.parametrize(("mode", "head_groups"), [("rccl", 1), ("sdma", 0)])
 def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_groups):
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
@@ -189,6 +209,7 @@ def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_gr
         {"ulysses_sdma_group_streams": True},
         {"ulysses_sdma_overlap_qkv": True},
         {"ulysses_sdma_kernel_issue": True},
+        {"ulysses_sdma_transport": "mori"},
     ],
 )
 def test_sdma_tuning_options_need_the_sdma_transport(option):
@@ -208,12 +229,14 @@ def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     assert xFuserArgs(**common).attention_a2a == "mxfp8-e4m3"
 
 
-def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8, kernel_issue=False):
+def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8, kernel_issue=False, transport="rocr"):
     """A runtime state holding only the Ulysses all-to-all options, on `world` Ulysses ranks."""
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
     from xfuser.core.distributed import runtime_state
 
-    config = UlyssesA2AConfig(mode, head_groups, overlap_qkv=overlap_qkv, kernel_issue=kernel_issue)
+    config = UlyssesA2AConfig(
+        mode, head_groups, overlap_qkv=overlap_qkv, kernel_issue=kernel_issue, transport=transport
+    )
     monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=SimpleNamespace(ulysses_a2a=config)))
     monkeypatch.setattr(usp_sdma, "get_ulysses_parallel_world_size", lambda: world)
     monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: None)

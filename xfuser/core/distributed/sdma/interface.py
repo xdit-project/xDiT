@@ -3,7 +3,8 @@
 A transport moves this rank's data into its peers' buffers, one-sided, and tells each peer when
 it has: one transport per process group, created collectively. ulysses.py uses only what is
 described here; transport.py implements it with copies on the SDMA engines, queued from the
-host or issued by a kernel on the stream.
+host or issued by a kernel on the stream, and mori_transport.py (opt-in) with MoRI's
+SdmaAll2allvOp, issued by a kernel.
 
 Copies and signals:
 - A copy is (source offset, destination buffer, destination offset, bytes), the source offset

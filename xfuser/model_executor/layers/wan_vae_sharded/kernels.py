@@ -150,12 +150,29 @@ def _conv3d_halo_kernel(
 
 # Kept on the parameter itself, so a copy goes with its weight and cannot alias another conv's; the storage address
 # check rebuilds it after model CPU offload moves the weight back.
-def _gemm_weight(weight, permutation):
-    hit = getattr(weight, "_xfuser_gemm_weight", None)
+def _derived(weight, name, make):
+    hit = getattr(weight, name, None)
     if hit is None or hit[0] != weight.data_ptr():
-        hit = (weight.data_ptr(), weight.detach().permute(*permutation).reshape(-1, weight.shape[0]).contiguous())
-        weight._xfuser_gemm_weight = hit
+        hit = (weight.data_ptr(), make(weight))
+        setattr(weight, name, hit)
     return hit[1]
+
+
+def _gemm_weight(weight, permutation):
+    return _derived(
+        weight, "_xfuser_gemm_weight", lambda w: w.detach().permute(*permutation).reshape(-1, w.shape[0]).contiguous()
+    )
+
+
+def _normal_copy(weight):
+    with torch.inference_mode(False), torch.no_grad():
+        return weight.clone()
+
+
+def _flydsl_weight(weight):
+    """The FlyDSL conv keys its packed weights on the version counter, which inference tensors (weights loaded under
+    torch.inference_mode, as the runners do) do not have: it gets a normal copy of those."""
+    return _derived(weight, "_xfuser_flydsl_weight", _normal_copy) if weight.is_inference() else weight
 
 
 def _w2(weight):
@@ -176,7 +193,7 @@ def conv3d_halo(a, weight, bias):
         kw = dict(stride=1, padding=(0, 0, 1), input_layout="NDHWC", output_layout="NDHWC", splitk=1)
         if hints and choice is not None:
             kw.update(tile=choice[0], wgm=choice[1], block_rows=choice[2])
-        return fn(a.unsqueeze(0), weight, bias, **kw)[0]
+        return fn(a.unsqueeze(0), _flydsl_weight(weight), bias, **kw)[0]
     out = torch.empty(T, H, W, cout, device=a.device, dtype=a.dtype)
     m = _CONV3D_TILE
     grid = (T * triton.cdiv(H, m["TH"]) * triton.cdiv(W, m["BLOCK_M"] // m["TH"]) * triton.cdiv(cout, m["BLOCK_N"]),)

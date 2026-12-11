@@ -56,6 +56,11 @@ def _worker(rank, world_size, init_method, halos):
             vae.to("cpu")
             vae.to("cuda")
             assert torch.equal(vae.decode(z).sample, first), "a decode after offload must not reuse stale weights"
+            # the runners load their models under inference mode: inference-tensor weights decode the same
+            loaded = _small_vae()
+            assert loaded.decoder.conv_in.weight.is_inference()
+            wsd.install(loaded, None, halo=halos[-1])
+            assert torch.equal(loaded.decode(z).sample, first), "inference-tensor weights must decode the same"
             # a batch decodes sample by sample, exactly as the samples alone
             z2 = torch.cat([z, 0.5 * z])
             both = vae.decode(z2).sample

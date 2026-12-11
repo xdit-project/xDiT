@@ -242,3 +242,62 @@ def test_dense_path_rotates_qk_before_quantising(fp8_kernel, monkeypatch):
 
     assert torch.equal(calls["query"], torch.matmul(query.permute(0, 2, 1, 3), rotation))
     assert torch.equal(calls["key"], torch.matmul(key.permute(0, 2, 1, 3), rotation))
+
+
+@pytest.mark.parametrize(
+    ("rows", "heads", "cus", "tail"),
+    [
+        # 4 whole tiles fill 4 CUs: the 32-row tail would run a round of its own.
+        (1056, 1, 4, 32),
+        (1056, 2, 8, 32),
+        # The whole tiles leave room in their last round, or there is no tail.
+        (1056, 1, 8, 0),
+        (1056, 3, 8, 0),
+        (1024, 1, 4, 0),
+    ],
+)
+def test_only_a_tail_tile_that_would_run_alone_is_split_off(fp8_kernel, monkeypatch, rows, heads, cus, tail):
+    monkeypatch.setattr(fp8_kernel, "_compute_units", lambda device: cus)
+    assert fp8_kernel._lone_tail_rows(torch.empty(1, rows, heads, 128)) == tail
+
+
+def test_a_lone_tail_tile_run_apart_matches_one_launch(fp8_kernel, monkeypatch):
+    if not torch.cuda.is_available() or not fp8_kernel._SPLIT_LONE_TAIL:
+        pytest.skip("the lone tail tile is split on gfx950 only")
+    monkeypatch.setattr(fp8_kernel, "_compute_units", lambda device: 4)
+    torch.manual_seed(0)
+    q, k, v = (torch.randn(1, 1056, 1, 128, device="cuda").mul(4).to(torch.float8_e4m3fn) for _ in range(3))
+    descales = tuple(torch.tensor([0.05], device="cuda") for _ in range(3))
+    whole = fp8_kernel._packed_fp8(q, k, v, descales, 128**-0.5)
+    launches = []
+    packed = fp8_kernel._packed_fp8
+    monkeypatch.setattr(
+        fp8_kernel, "_packed_fp8", lambda q, *args, **kw: launches.append(q.shape) or packed(q, *args, **kw)
+    )
+
+    split = fp8_kernel._packed_fp8_tail_split(q, k, v, descales, 128**-0.5)
+
+    # The whole tiles, then the tail's 32 rows once per range of the keys.
+    assert launches == [(1, 1024, 1, 128), (2, 32, 1, 128)]
+    torch.testing.assert_close(split, whole, atol=2e-3, rtol=2e-2)
+
+
+def test_the_tail_split_compiles_into_one_graph(fp8_kernel):
+    """The FP8 path on the default all-to-all is traced, so the split must not break the graph."""
+    if not torch.cuda.is_available() or not fp8_kernel._SPLIT_LONE_TAIL:
+        pytest.skip("the lone tail tile is split on gfx950 only")
+    cus = torch.cuda.get_device_properties(0).multi_processor_count
+    # One head whose whole tiles fill one round of the CUs, and a 32-row tail.
+    q, k, v = (torch.randn(1, 256 * cus + 32, 1, 128, device="cuda").to(torch.float8_e4m3fn) for _ in range(3))
+    descales = tuple(torch.tensor([0.05], device="cuda") for _ in range(3))
+    assert fp8_kernel._lone_tail_rows(q) == 32
+    torch._dynamo.reset()
+
+    compiled = torch.compile(fp8_kernel._packed_fp8_tail_split, fullgraph=True)
+
+    torch.testing.assert_close(
+        compiled(q, k, v, descales, 128**-0.5),
+        fp8_kernel._packed_fp8(q, k, v, descales, 128**-0.5),
+        atol=2e-3,
+        rtol=2e-2,
+    )

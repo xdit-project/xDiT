@@ -57,6 +57,7 @@ from xfuser.core.distributed.attention_a2a import (
     use_fused_a2a_packed,
 )
 from xfuser.config.attention_a2a import sol_input_recipe
+from xfuser.model_executor.layers import usp_attention2d
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.ulysses_layout import from_send_layout
 from xfuser.model_executor.layers.quantized_attention_output import (
@@ -999,15 +1000,29 @@ def _attention2d_usp(
     if attention_a2a_enabled or attention_a2a_pending is not None or _has_kv_cache(attn_layer):
         raise NotImplementedError("Attention2D requires direct attention without A2A transport or a pipeline KV cache")
     selected = backend if backend is not None else runtime.attention_backend
+    kwargs = attention_kwargs or {}
+    for name in ("attn_mask", "indices_q", "indices_k", "cu_seqlens_q", "cu_seqlens_k", ULYSSES_EXTRA_INPUTS_KEY):
+        if kwargs.get(name) is not None:
+            raise NotImplementedError(f"Attention2D does not support attention_kwargs[{name!r}]")
+    fused = usp_attention2d.plan(
+        query,
+        key,
+        value,
+        backend=selected,
+        joint=bool(joint_strategy),
+        kv_head_repeat=kv_head_repeat,
+        attention_kwargs=attention_kwargs,
+    )
+    if fused.recipe is not None:
+        query, key, value = (_ft_c_input_all_to_all(x) for x in (query, key, value))
+        output = usp_attention2d.run(query, key, value, recipe=fused.recipe, attention_kwargs=attention_kwargs)
+        return _ft_c_output_all_to_all(output)
     spec = attention_registry.get(selected)
     while spec is not None:
         if spec.sparsity is not None or spec.ring.unmet() is not None:
             raise NotImplementedError(f"{spec.type.value} cannot supply dense mergeable Attention2D results")
         spec = spec._fallback
-    kwargs = attention_kwargs or {}
-    for name in ("attn_mask", "indices_q", "indices_k", "cu_seqlens_q", "cu_seqlens_k", ULYSSES_EXTRA_INPUTS_KEY):
-        if kwargs.get(name) is not None:
-            raise NotImplementedError(f"Attention2D does not support attention_kwargs[{name!r}]")
+    usp_attention2d.warn_generic(fused.reason)
     joint = None
     if joint_strategy:
         if joint_query is not None:

@@ -6,7 +6,7 @@ from xfuser import xFuserArgs
 from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
 
 
-@pytest.mark.parametrize("name", ["Wan2.1-T2V-1.3B", "Wan2.2-TI2V"])
+@pytest.mark.parametrize("name", ["Wan2.1-T2V-1.3B", "Wan2.2-TI2V", "Wan2.1-I2V", "Wan2.2-I2V"])
 @pytest.mark.parametrize("ulysses", [1, 2])
 def test_wan_runner_accepts_attention2d_before_loading_weights(monkeypatch, name, ulysses):
     monkeypatch.setenv("RANK", "0")

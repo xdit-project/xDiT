@@ -35,7 +35,7 @@ from xfuser.core.utils.runner_utils import (
     rgetattr,
 )
 from xfuser.model_executor.models.runner_models.image_postprocess import enable_fast_pil_postprocess
-from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers import usp_attention2d, usp_sdma
 from xfuser.model_executor.layers.transposed_linear import prefers_untransposed_weights, transpose_plain_linears
 from xfuser.model_executor.pipelines.base_pipeline import xFuserPipelineBaseWrapper
 from xfuser.model_executor.models.runner_models.vae_manager import (
@@ -584,6 +584,7 @@ class xFuserModel(abc.ABC):
 
         log("Initializing runtime state...")
         initialize_runtime_state(self._get_runtime_state_pipeline(), self.engine_config)
+        usp_attention2d.reserve_queues()
 
         self._post_load_and_state_initialization(input_args)
         if self.config.use_parallel_vae and self.config.vae_parallel_size == 0:
@@ -1825,7 +1826,8 @@ class xFuserModel(abc.ABC):
         ring_degree = self.config.ring_degree or 1
         height = input_args["height"]
         width = input_args["width"]
-        name = f"{self.settings.output_name}_u{ulysses_degree}r{ring_degree}_tc_{use_compile}_{height}x{width}"
+        parallel = f"u{ulysses_degree}r{ring_degree}{usp_attention2d.grid_label()}"
+        name = f"{self.settings.output_name}_{parallel}_tc_{use_compile}_{height}x{width}"
         if self.config.task:
             name += f"_{self.config.task}"
         return name

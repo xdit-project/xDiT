@@ -57,8 +57,9 @@ it uses the sharded decode below.
 
 ## Sharded VAE decode
 
-For Wan's `AutoencoderKLWan` (Wan2.1 and Wan2.2 A14B) and Qwen-Image-2.1's
-`AutoencoderKLQwenImage21`, `--parallel_vae_impl sharded`
+For Wan's `AutoencoderKLWan` (Wan2.1 and Wan2.2 A14B), Qwen-Image-2.1's
+`AutoencoderKLQwenImage21` and HunyuanVideo-1.5's `AutoencoderKLHunyuanVideo15`,
+`--parallel_vae_impl sharded`
 replaces the DistVAE decoder with a row-sharded decode on fused channels-last
 kernels. Each rank decodes a band of latent rows. Before each 3x3 convolution
 it exchanges boundary rows with its neighbors. On ROCm the exchange uses the SDMA

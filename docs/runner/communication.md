@@ -77,6 +77,7 @@ use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
 | `--ulysses_sdma_group_streams` | Runs each group's attention on a separate stream. |
 | `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy. Wan sends Q/K before projecting V, without that copy. With CPU offload, only Wan's approach applies. |
 | `--ulysses_sdma_kernel_issue` | Issues the copies from a GPU kernel on the compute stream instead of from the host: CUDA graphs replay the exchange, and a send costs no host work. Validated on `gfx942` and `gfx950`. Needs a ROCm installation that ships the KFD thunk as a static library (`libhsakmt.a` with its headers), which the transport links to open copy-engine queues of its own. |
+| `--ulysses_sdma_transport` | `rocr` (default): the transport above, xDiT's own library. `mori` (opt-in): the same exchange on MoRI's `SdmaAll2allvOp`; nothing is built at run time, and its copies are always issued by a kernel, as with `--ulysses_sdma_kernel_issue`. Validated on `gfx950` only. Needs MoRI with `mori.ops.sdma_all2allv`, built with SDMA (`BUILD_CCO_SDMA=ON`), which is not in MoRI's main branch yet ([branch](https://github.com/tjkemp/mori/tree/feat/sdma-all2allv-op)). |
 
 These options require `--ulysses_a2a sdma`. Unsupported calls fall back to regular
 collectives with a warning: Ring, FP8 communication, PipeFusion KV caching, head

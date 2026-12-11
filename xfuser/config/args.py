@@ -16,7 +16,7 @@ from xfuser.config.attention_a2a import (
     AttentionA2AConfig,
 )
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
-from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+from xfuser.config.ulysses_a2a import ULYSSES_SDMA_TRANSPORTS, UlyssesA2AConfig
 from xfuser.config.gemm import (
     GemmQuantizationSpec,
     load_gemm_config,
@@ -363,6 +363,7 @@ class xFuserArgs:
     ulysses_sdma_group_streams: bool = False
     ulysses_sdma_overlap_qkv: bool = False
     ulysses_sdma_kernel_issue: bool = False
+    ulysses_sdma_transport: Optional[str] = None
     gemm_high_precision_targets: str = "model"
     gemm_high_precision_module_patterns: Optional[str] = None
     gemm_high_precision_prefix_patterns: Optional[str] = None
@@ -568,6 +569,7 @@ class xFuserArgs:
             or self.ulysses_sdma_group_streams
             or self.ulysses_sdma_overlap_qkv
             or self.ulysses_sdma_kernel_issue
+            or self.ulysses_sdma_transport is not None
         )
         if tuning and self.ulysses_a2a != "sdma":
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
@@ -1096,6 +1098,15 @@ class xFuserArgs:
             "installation that ships the KFD thunk as a static library.",
         )
         runtime_group.add_argument(
+            "--ulysses_sdma_transport",
+            choices=ULYSSES_SDMA_TRANSPORTS,
+            default=None,
+            help="With --ulysses_a2a sdma: the library that drives the copy engines. rocr (the default): xDiT's "
+            "own, built on first use. mori (opt-in): MoRI's SdmaAll2allvOp, which needs MoRI with "
+            "mori.ops.sdma_all2allv built with SDMA; its copies are always issued by a kernel, as with "
+            "--ulysses_sdma_kernel_issue. Validated on gfx950 only.",
+        )
+        runtime_group.add_argument(
             "--use_fp8_comms",
             action="store_true",
             help="Quantize Ulysses all-to-all communication to FP8.",
@@ -1537,6 +1548,15 @@ class xFuserArgs:
             help="With --ulysses_a2a sdma: issue the copies from a kernel on the compute stream instead of from "
             "the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm "
             "installation that ships the KFD thunk as a static library.",
+        )
+        parser.add_argument(
+            "--ulysses_sdma_transport",
+            choices=ULYSSES_SDMA_TRANSPORTS,
+            default=None,
+            help="With --ulysses_a2a sdma: the library that drives the copy engines. rocr (the default): xDiT's "
+            "own, built on first use. mori (opt-in): MoRI's SdmaAll2allvOp, which needs MoRI with "
+            "mori.ops.sdma_all2allv built with SDMA; its copies are always issued by a kernel, as with "
+            "--ulysses_sdma_kernel_issue. Validated on gfx950 only.",
         )
         parser.add_argument(
             "--use_fp8_comms",
@@ -2070,6 +2090,7 @@ class xFuserArgs:
                 group_streams=self.ulysses_sdma_group_streams,
                 overlap_qkv=self.ulysses_sdma_overlap_qkv,
                 kernel_issue=self.ulysses_sdma_kernel_issue,
+                transport=self.ulysses_sdma_transport or "rocr",
             ),
         )
 

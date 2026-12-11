@@ -739,9 +739,10 @@ def _release_sdma():
     ulysses = sys.modules.get("xfuser.core.distributed.sdma.ulysses")
     if ulysses is not None:
         ulysses.reset()
-    transport = sys.modules.get("xfuser.core.distributed.sdma.transport")
-    if transport is not None:
-        transport.close_all()
+    for name in ("transport", "mori_transport"):
+        transport = sys.modules.get(f"xfuser.core.distributed.sdma.{name}")
+        if transport is not None:
+            transport.close_all()
 
 
 def destroy_distributed_environment():

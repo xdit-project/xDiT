@@ -133,6 +133,19 @@ def prefers_fp8_row_scales() -> bool:
 FP8_ACTIVATION_SCALE_FLOOR = 1e-12
 
 
+def build_torchao_fp8_config(*, row_scales: bool = False):
+    """The TorchAO dynamic FP8 linear config, with per-row or per-tensor scales."""
+    from torchao.quantization.granularity import PerRow, PerTensor
+    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig
+
+    return Float8DynamicActivationFloat8WeightConfig(
+        granularity=PerRow() if row_scales else PerTensor(),
+        set_inductor_config=False,
+        kernel_preference=_get_fp8_kernel_preference(),
+        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
+    )
+
+
 def _float8_tensor_op_table(float8_cls: type) -> dict:
     """Return the mutable per-class op table (torchao 0.14+ naming varies)."""
     for attr in ("_ATEN_OP_TABLE", "_ATEN_OP_OR_TORCH_FN_TABLE"):
@@ -523,8 +536,7 @@ def quantize_linear_layers_to_fp8(
 
     row_scales: one scale per activation row and weight output channel instead of one per tensor.
     """
-    from torchao.quantization.granularity import PerRow, PerTensor
-    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig, quantize_, _is_linear
+    from torchao.quantization.quant_api import quantize_, _is_linear
 
     requested_filter = filter_fn
 
@@ -535,12 +547,7 @@ def quantize_linear_layers_to_fp8(
             return requested_filter(mod, fqn)
         return not include_suffixes or fqn.endswith(include_suffixes)
 
-    config = Float8DynamicActivationFloat8WeightConfig(
-        granularity=PerRow() if row_scales else PerTensor(),
-        set_inductor_config=False,
-        kernel_preference=_get_fp8_kernel_preference(),
-        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-    )
+    config = build_torchao_fp8_config(row_scales=row_scales)
     if isinstance(module_or_module_list_to_quantize, torch.nn.Module):
         module_or_module_list_to_quantize = [module_or_module_list_to_quantize]
     for module in module_or_module_list_to_quantize:

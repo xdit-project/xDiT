@@ -45,29 +45,17 @@ def probe_transformers_streaming_loader(
     )
 
 
-def _torchao_quant_type():
-    from torchao.quantization.granularity import PerTensor
-    from torchao.quantization.quant_api import (
-        Float8DynamicActivationFloat8WeightConfig,
-    )
-    from xfuser.core.utils.runner_utils import (
-        FP8_ACTIVATION_SCALE_FLOOR,
-        _get_fp8_kernel_preference,
-    )
+def _torchao_quant_type(*, row_scales: bool = False):
+    from xfuser.core.utils.runner_utils import build_torchao_fp8_config
 
-    return Float8DynamicActivationFloat8WeightConfig(
-        granularity=PerTensor(),
-        set_inductor_config=False,
-        kernel_preference=_get_fp8_kernel_preference(),
-        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-    )
+    return build_torchao_fp8_config(row_scales=row_scales)
 
 
-def _torchao_text_encoder_config(exclusions):
+def _torchao_text_encoder_config(exclusions, *, row_scales: bool = False):
     from transformers import TorchAoConfig
 
     return TorchAoConfig(
-        _torchao_quant_type(),
+        _torchao_quant_type(row_scales=row_scales),
         modules_to_not_convert=list(exclusions),
     )
 
@@ -107,11 +95,12 @@ class TextEncoderFrameworkAdapter:
         backend: str,
         targets,
         exclusions=(),
+        row_scales: bool = False,
     ):
         """Build one Transformers component config from selected policy."""
 
         if backend == "torchao":
-            return self._torchao_config_factory(list(exclusions))
+            return self._torchao_config_factory(list(exclusions), row_scales=row_scales)
         if backend == "aiter":
             return self._aiter_config_factory(list(targets))
         raise ValueError(f"unsupported text-encoder FP8 backend: {backend}")

@@ -51,6 +51,7 @@ def _probe_torchao_fp8_conversion_api() -> tuple[bool, str | None]:
         quantize = getattr(torchao_quant, "quantize_")
         is_linear = getattr(torchao_quant, "_is_linear")
         per_tensor_cls = getattr(granularity, "PerTensor")
+        getattr(granularity, "PerRow")  # what the adapters use where row scales are preferred
         kernel_preference = getattr(common, "KernelPreference")
         config = ao_config_cls(
             granularity=per_tensor_cls(),
@@ -82,6 +83,7 @@ def _probe_torchao_diffusers_streaming() -> tuple[bool, str | None]:
         config_cls = getattr(diffusers, "TorchAoConfig")
         ao_config_cls = getattr(torchao_quant, "Float8DynamicActivationFloat8WeightConfig")
         per_tensor_cls = getattr(granularity, "PerTensor")
+        getattr(granularity, "PerRow")  # what the adapters use where row scales are preferred
         quantizer_cls = getattr(quantizer_module, "TorchAoHfQuantizer")
         config = config_cls(
             ao_config_cls(
@@ -434,27 +436,14 @@ class TorchaoFp8BackendAdapter(Fp8BackendAdapter):
 
     def _stream_config_factory(self, exclusions):
         from diffusers import TorchAoConfig
-        from torchao.quantization.granularity import PerRow, PerTensor
-        from torchao.quantization.quant_api import (
-            Float8DynamicActivationFloat8WeightConfig,
-        )
-        from xfuser.core.utils.runner_utils import (
-            FP8_ACTIVATION_SCALE_FLOOR,
-            _get_fp8_kernel_preference,
-        )
+        from xfuser.core.utils.runner_utils import build_torchao_fp8_config
         from xfuser.model_executor.quant.torchao_quantizer import (
             register_torchao_fp32_policy,
         )
 
         register_torchao_fp32_policy()
-        quant_type = Float8DynamicActivationFloat8WeightConfig(
-            granularity=PerRow() if self.row_scales else PerTensor(),
-            set_inductor_config=False,
-            kernel_preference=_get_fp8_kernel_preference(),
-            activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-        )
         return TorchAoConfig(
-            quant_type,
+            build_torchao_fp8_config(row_scales=self.row_scales),
             modules_to_not_convert=list(exclusions),
         )
 
@@ -657,12 +646,14 @@ def prepare_text_encoder_fp8_load(
                 )
 
                 framework = TextEncoderFrameworkAdapter()
+                row_scales = getattr(adapter, "row_scales", False)
 
                 def framework_config_factory(backend, targets, exclusions):
                     return framework.component_quantization_config(
                         backend=backend,
                         targets=targets,
                         exclusions=exclusions,
+                        row_scales=row_scales,
                     )
 
             config = framework_config_factory(

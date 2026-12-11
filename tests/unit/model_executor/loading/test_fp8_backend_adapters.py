@@ -534,13 +534,8 @@ def test_torchao_row_scales_reach_both_conversion_paths(modules, monkeypatch, ro
     converted = []
     fakes = {
         "diffusers": SimpleNamespace(TorchAoConfig=lambda quant_type, modules_to_not_convert: quant_type),
-        "torchao.quantization.granularity": SimpleNamespace(PerRow=lambda: "row", PerTensor=lambda: "tensor"),
-        "torchao.quantization.quant_api": SimpleNamespace(
-            Float8DynamicActivationFloat8WeightConfig=lambda granularity, **_: granularity
-        ),
         "xfuser.core.utils.runner_utils": SimpleNamespace(
-            FP8_ACTIVATION_SCALE_FLOOR=1e-12,
-            _get_fp8_kernel_preference=lambda: None,
+            build_torchao_fp8_config=lambda *, row_scales: "row" if row_scales else "tensor",
             quantize_linear_layers_to_fp8=lambda module, **kwargs: converted.append(kwargs["row_scales"]),
         ),
         "xfuser.model_executor.quant.torchao_quantizer": SimpleNamespace(register_torchao_fp32_policy=lambda: None),

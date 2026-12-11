@@ -475,7 +475,7 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
             return fused_qk_norm_rope_packed(query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
 
         def project_v(token):
-            value = torch.ops.xfuser.sdma_ulysses_linear(token, hidden_states, attn.to_v.weight, attn.to_v.bias)
+            value = usp_sdma.after(token, attn.to_v, hidden_states)
             return value.unflatten(2, (attn.heads, -1)).transpose(1, 2)
 
         return usp_sdma.qk_first_attention(

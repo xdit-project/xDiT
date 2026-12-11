@@ -79,11 +79,11 @@ def _configure(mode, head_groups, **options):
     return _set_config(UlyssesA2AConfig(mode, head_groups, **{**_OPTIONS, **options}))
 
 
-def _bhsd(generator, device, batch, seq, heads):
+def _bhsd(generator, device, batch, seq, heads, head_dim=HEAD_DIM):
     """A [b, H, s, d] view of a [b, s, H, d] tensor, as models hand Q/K/V to USP."""
     import torch
 
-    x = torch.randn(batch, seq, heads, HEAD_DIM, generator=generator, device=device, dtype=torch.bfloat16)
+    x = torch.randn(batch, seq, heads, head_dim, generator=generator, device=device, dtype=torch.bfloat16)
     return x.transpose(1, 2)
 
 
@@ -510,7 +510,7 @@ def _qk_first_compiled_worker(rank, world_size, init_method):
                     [ulysses.pieces_from_heads(tensor, world_size, 0, 5) for tensor in (query, key)]
                 )
                 token = torch.ops.xfuser.sdma_ulysses_send(token, packed_qk, 0, [0, 1], group.group_name)
-                value = torch.ops.xfuser.sdma_ulysses_linear(token, hidden, weight, None) * 3
+                value = usp_sdma.after(token, linear, hidden) * 3
                 value = value.unflatten(-1, (-1, HEAD_DIM)).transpose(1, 2)
                 packed_value = ulysses.pack_group([ulysses.pieces_from_heads(value, world_size, 0, 5)])
                 token = torch.ops.xfuser.sdma_ulysses_send(token, packed_value, 0, [2], group.group_name)
@@ -535,6 +535,10 @@ def _qk_first_compiled_worker(rank, world_size, init_method):
         weight = (
             torch.randn(5 * world_size * HEAD_DIM, 128, generator=generator, device=device, dtype=torch.bfloat16) * 0.05
         )
+        linear = torch.nn.Linear(128, weight.shape[0], bias=False)
+        linear.weight = torch.nn.Parameter(weight, requires_grad=False)
+        linear._xfuser_sdma_after = "weight"
+        usp_sdma._order(linear, "weight")
         for call in range(8):
             hidden = torch.randn(1, 256, 128, generator=generator, device=device, dtype=torch.bfloat16)
             expected = _usp_call(lambda inputs, weights: layer(inputs, weights, False), hidden, weight, "packed", 1)
@@ -829,6 +833,58 @@ def _usp_worker(rank, world_size, init_method, kernel_issue):
 
 def test_usp_on_sdma_matches_rccl(accelerator_ranks, kernel_issue):
     accelerator_ranks(_usp_worker, world_size=4, timeout=600, args=(kernel_issue,))
+
+
+def _usp_fp8_worker(rank, world_size, init_method, kernel_issue):
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed import fp8_comms, get_runtime_state
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.layers import usp_sdma
+
+    runtime = None
+    try:
+        device = _setup(rank, world_size, init_method, world_size)
+        _OPTIONS["kernel_issue"] = kernel_issue
+        runtime = get_runtime_state()
+        runtime.set_attention_backend(AttentionBackendType.AITER_FP8.name)
+        # Synced scales, as after calibration (a fixed --fp8_comms_scale): `owner` stands for the transformer.
+        scale = 0.02
+        attn, owner = torch.nn.Linear(1, 1, device=device), torch.nn.Module()
+        fp8_comms.register_fp8_comms_eligible_modules(owner, [attn])
+        fp8_comms.install_fp8_comms_layer_state(owner, [attn])
+        runtime.fp8_comms = fp8_comms.Fp8CommsState(fixed_scale=scale)
+        runtime.fp8_comms.register_model(owner, 1)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        q, k, v = (_bhsd(generator, device, 1, 256, 2 * world_size, head_dim=128) for _ in range(3))
+        for name, kwargs in {
+            "plain": {},
+            "trailing pad": {"attention_kwargs": {"valid_kv_len": world_size * 256 - 7}},
+        }.items():
+            expected = _usp(q, k, v, "default", 1, attn_layer=attn, **kwargs)
+            packed = _usp(q, k, v, "packed", 2, attn_layer=attn, **kwargs)
+            actual = _usp(q, k, v, "sdma", 2, attn_layer=attn, **kwargs)
+            assert not usp_sdma._warned, f"{name}: the call left the path: {usp_sdma._warned}"
+            assert actual.dtype == q.dtype
+            torch.testing.assert_close(actual, packed, rtol=0, atol=0, msg=lambda m: f"{name}, sdma vs packed: {m}")
+            # Both dequantize the output's FP8 grid; the backend may round bshd views and
+            # contiguous bhsd differently.
+            error = (actual.float() - expected.float()).abs()
+            assert error.max().item() <= 3 * scale and error.mean().item() <= scale / 4, (
+                f"{name}: max {error.max().item():.4f}, mean {error.mean().item():.5f}"
+            )
+        dist.barrier()
+    finally:
+        if runtime is not None:
+            runtime.fp8_comms = None
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+def test_usp_on_sdma_carries_fp8_communication(accelerator_ranks, kernel_issue):
+    accelerator_ranks(_usp_fp8_worker, world_size=4, timeout=600, args=(kernel_issue,))
 
 
 def _flydsl_installed():

@@ -65,7 +65,11 @@ class ServeSection(_Section):
     host: str = Field("127.0.0.1", description="Address to listen on.")
     port: int = Field(8000, ge=1, le=65535, description="Port to listen on.")
     allow_local_paths: bool = Field(
-        False, description="Allow requests to name files on the server instead of sending the data inline."
+        False,
+        description=(
+            "Allow requests to name files on the server instead of sending the data inline. A request can "
+            "then read any file that the server process can read; there is no directory limit."
+        ),
     )
     max_sessions: int = Field(16, ge=1, description="Open sessions at most; opening one more fails.")
     session_idle_timeout_s: float = Field(

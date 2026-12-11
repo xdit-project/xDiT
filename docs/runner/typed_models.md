@@ -97,15 +97,16 @@ pip install "xfuser[serve]"
 xdit serve --config config.yaml
 ```
 
-The server loads the model, runs the model's example once (`serve.warmup`), then
-accepts requests. Rank 0 runs the HTTP server and sends each call to all processes;
-calls run one at a time. While idle, rank 0 wakes the other processes every
-`serve.heartbeat_s` seconds and closes sessions that have been idle for
-`serve.session_idle_timeout_s` seconds.
+The server takes its port, loads the model, runs the model's example once
+(`serve.warmup`), then accepts requests. If the port is in use, it stops before it loads
+the model. Rank 0 runs the HTTP server and sends each call to all processes; calls run
+one at a time. Rank 0 closes sessions that have had no call for
+`serve.session_idle_timeout_s` seconds, and while no call comes, it wakes the other
+processes every `serve.heartbeat_s` seconds.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /health` | `{"status": "loading" \| "warming" \| "ready"}`; status 503 until ready |
+| `GET /health` | `{"status": "loading" \| "warming" \| "ready" \| "stopping"}`; status 503 unless ready |
 | `GET /v1/models` | The served model, its summary and whether it has sessions |
 | `GET /v1/models/<name>/schema` | JSON Schema of the request types, and the outputs |
 | `POST /v1/infer` | One request; returns the outputs |
@@ -116,14 +117,18 @@ calls run one at a time. While idle, rank 0 wakes the other processes every
 A response is `{"outputs": {<name>: {...}}, "metadata": {...}}`. Arrays in outputs use
 the `{"dtype", "shape", "data"}` form; `metadata.time_s` is the model time of the call.
 
-By default, requests must send their data inline; `serve.allow_local_paths: true` lets
-them name files on the server. `serve.max_sessions` limits open sessions (status 429
-above it). An invalid request returns status 422 with the field errors; an error in the
-model returns status 500 with the error of each process.
+By default, requests must send their data inline. `serve.allow_local_paths: true` lets
+them name files on the server: a request can then read any file that the server process
+can read, so use it only when you trust every client. `serve.max_sessions` limits open
+sessions (status 429 above it). An invalid request returns status 422 with the field
+errors, a session that is not open returns status 404, and an error in the model returns
+status 500 with the error of each process. Until the server is ready, and after it
+starts to stop, the calls that need the model return status 503.
 
 Ctrl-C stops the server cleanly: rank 0 finishes the current call, stops the other
-processes, and all of them exit with code 0. A second Ctrl-C, or no exit within 60
-seconds, terminates all processes.
+processes, and all of them exit with code 0. Calls that still wait get status 503. While
+the model loads, Ctrl-C stops at once: rank 0 exits with code 1 and torchrun stops the
+other processes. A second Ctrl-C, or no exit within 60 seconds, terminates all processes.
 
 To replay a request file against a server and measure the latency of each call:
 

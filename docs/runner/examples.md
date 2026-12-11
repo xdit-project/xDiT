@@ -99,7 +99,15 @@ xdit --model MAGI-2-preview-1080p --ulysses_degree 8 \
     --prompt "A red fox crosses a snowy field" --output_directory ./refined
 ```
 
-The default attention backend is `AITER_BF16` (MHA v4); `AITER` selects MHA v3.
+The default attention backend is `AITER_BF16` (MHA v4); `AITER` selects MHA v3. The ROCm kernels (fused MoE,
+router and attention glue) are used whenever the installed AITER has them. Opt-in, through existing flags:
+
+- `--ulysses_a2a sdma --ulysses_sdma_overlap_qkv`: the attention and expert-parallel all-to-alls on the SDMA
+  engines, K/V sent before Q is projected;
+- `--use_fp8_comms` (with the two above): the attention output returned as FP8;
+- `--attention_backend AITER_MXFP8` (or another quantized MHA v4 format) and `--gemm_quantization fp6`
+  (A6W6 `linear_qkv` / `linear_proj`, MXFP6 experts);
+- `--use_parallel_vae`: the turbo VAE decoded across the ranks.
 
 ## Distilled image-to-video
 

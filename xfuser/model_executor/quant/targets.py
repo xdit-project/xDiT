@@ -8,7 +8,7 @@ one format quantizes each target, and two formats divide the targets between the
 modules asks it, so all load routes give a module the same format.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Iterable, Mapping, Optional, Tuple
 
@@ -139,7 +139,7 @@ class GemmPlan:
     keep_high: Select
     low: Optional[str]
     high: Optional[str]
-    pinned: Mapping[str, str] = MappingProxyType({})
+    pinned: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     hybrid: bool = False
 
     @property

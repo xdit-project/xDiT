@@ -51,12 +51,14 @@ especially for video VAEs with temporal state outside the spatial window.
 MiniMax-H3 uses native tile dispatch instead of DistVAE row adapters. LTX-2's
 diffusion decoder enables native tiling with parallel VAE. Some pipelines enable
 VAE tiling during loading. These pipelines use tiling without an explicit
-`--enable_tiling` flag. Qwen-Image-2.1's VAE has no row adapter: there
-`--use_parallel_vae` needs `--enable_tiling` and distributes whole tiles.
+`--enable_tiling` flag. Qwen-Image-2.1's VAE has no DistVAE row adapter: there
+`--use_parallel_vae` needs `--enable_tiling` and distributes whole tiles, unless
+it uses the sharded decode below.
 
 ## Sharded VAE decode
 
-For Wan's `AutoencoderKLWan` (Wan2.1 and Wan2.2 A14B), `--parallel_vae_impl sharded`
+For Wan's `AutoencoderKLWan` (Wan2.1 and Wan2.2 A14B) and Qwen-Image-2.1's
+`AutoencoderKLQwenImage21`, `--parallel_vae_impl sharded`
 replaces the DistVAE decoder with a row-sharded decode on fused channels-last
 kernels. Each rank decodes a band of latent rows. Before each 3x3 convolution
 it exchanges boundary rows with its neighbors. On ROCm the exchange uses the SDMA

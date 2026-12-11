@@ -468,8 +468,12 @@ class xFuserQwenImage21Model(xFuserModel):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
-        if config.use_parallel_vae and not config.enable_tiling:
-            raise ValueError("Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling.")
+        sharded = getattr(config, "parallel_vae_impl", "distvae") == "sharded"
+        if config.use_parallel_vae and not config.enable_tiling and not sharded:
+            raise ValueError(
+                "Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling, or use "
+                "--parallel_vae_impl sharded."
+            )
 
     def _fuses_projections(self) -> bool:
         # RDNA4 is not measured.
@@ -550,8 +554,12 @@ class xFuserQwenImage21Model(xFuserModel):
         for block in blocks:
             block.attn.set_processor(xFuserQwenImage21FlexAttnProcessor())
         log(f"Qwen-Image-2.1: block-causal prefill uses flex_attention on {len(blocks)} blocks.")
-        self.pipe.vae.decoder.compile(mode=self._get_compile_mode(), dynamic=self._get_compile_dynamic())
-        log("Qwen-Image-2.1: torch.compile enabled for the VAE decoder.")
+        from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
+
+        # the sharded decode runs its own kernels and collectives inside the decoder's modules
+        if not vae_sharded.installed(self.pipe.vae):
+            self.pipe.vae.decoder.compile(mode=self._get_compile_mode(), dynamic=self._get_compile_dynamic())
+            log("Qwen-Image-2.1: torch.compile enabled for the VAE decoder.")
         super()._compile_model(input_args)
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:

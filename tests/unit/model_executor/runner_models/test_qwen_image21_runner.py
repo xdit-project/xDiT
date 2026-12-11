@@ -56,6 +56,7 @@ def test_parallel_vae_without_tiling_is_rejected_before_loading(build_qwen_image
         build_qwen_image21(name, use_parallel_vae=True)
 
     build_qwen_image21(name, use_parallel_vae=True, enable_tiling=True)
+    build_qwen_image21(name, use_parallel_vae=True, parallel_vae_impl="sharded")
 
 
 @pytest.mark.parametrize(

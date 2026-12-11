@@ -130,8 +130,8 @@ class Cosmos3Generate(Request):
     image: Optional[ImageInput] = Field(None, description="First frame for image to video.")
     height: int = Field(720, gt=0, description="Output height in pixels.")
     width: int = Field(1280, gt=0, description="Output width in pixels.")
-    num_frames: int = Field(189, ge=1, description="Frames to generate; 1 generates an image.")
-    fps: float = Field(24.0, gt=0, description="Frame rate of the video.")
+    num_frames: int = Field(189, ge=1, description="Frames to generate; with 1, the video has one frame.")
+    fps: float = Field(24.0, gt=0, description="Frame rate of the video; the model is also conditioned on it.")
     num_inference_steps: int = Field(35, ge=1, description="Denoising steps.")
     guidance_scale: float = Field(6.0, description="Classifier-free guidance scale.")
     seed: Optional[int] = seed_field()
@@ -232,6 +232,7 @@ class Cosmos3TypedModel(TypedDiffusionModel):
         return self._act(request)
 
     def _generate(self, request: Cosmos3Generate) -> ModelOutput:
+        # The prompt is text: unlike a runner flag, a typed request does not name a prompt file.
         args = {
             "prompt": request.prompt,
             "negative_prompt": request.negative_prompt,
@@ -240,10 +241,12 @@ class Cosmos3TypedModel(TypedDiffusionModel):
             "num_frames": request.num_frames,
             "num_inference_steps": request.num_inference_steps,
             "guidance_scale": request.guidance_scale,
+            "fps": request.fps,
             "seed": self.config.seed if request.seed is None else request.seed,
         }
         if request.image is not None:
             args["image"] = request.image.pil()
+        self._validate_args(args)
         self.prepare_run(args)
         return self._run_pipe(args).to_model_output(fps=request.fps)
 
@@ -296,13 +299,14 @@ class Cosmos3TypedModel(TypedDiffusionModel):
         items = []
         if request.task != "inverse_dynamics" and output.video is not None:
             items.append(VideoOutput("video", _first_video(output.video), fps=request.fps))
-        if output.action:
-            actions = output.action[0].float().cpu().numpy()
+        actions = _first_actions(output.action)
+        if actions is not None:
             dims = action_dims(request.embodiment)
             items.append(
                 ActionChunkOutput(
                     "actions",
-                    actions[:, : len(dims)],
+                    # The pipeline zero-pads the actions to the model's action width.
+                    actions[..., : len(dims)],
                     dt=1.0 / request.fps,
                     dims=dims,
                     units=["model space"] * len(dims),
@@ -344,3 +348,13 @@ def _first_video(videos) -> np.ndarray:
         videos = videos[0]
     videos = np.asarray(videos)
     return videos[0] if videos.ndim == 5 else videos
+
+
+def _first_actions(actions) -> Optional[np.ndarray]:
+    """The actions of the first sample [..., T, D] from the pipeline's output (a batch tensor or a list), or None."""
+    if actions is None or len(actions) == 0:
+        return None
+    first = actions[0]
+    if hasattr(first, "detach"):
+        return first.detach().float().cpu().numpy()
+    return np.asarray(first, dtype=np.float32)

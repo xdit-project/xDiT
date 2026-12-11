@@ -120,6 +120,14 @@ class xFuserCosmos3SuperModel(Cosmos3TypedModel, xFuserModel):
         )
         return pipe
 
+    def preprocess_args(self, input_args: dict) -> dict:
+        args = super().preprocess_args(input_args)
+        # Cosmos3 expects JSON-formatted prompts for best quality. A prompt flag can name
+        # a .json file; the prompt is then the serialized contents of that file.
+        for key in ("prompt", "negative_prompt"):
+            args[key] = _read_json_prompts(args.get(key))
+        return args
+
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         prompt = input_args.get("prompt", "")
         negative_prompt = input_args.get("negative_prompt", "")
@@ -127,15 +135,6 @@ class xFuserCosmos3SuperModel(Cosmos3TypedModel, xFuserModel):
             prompt = prompt[0] if prompt else ""
         if isinstance(negative_prompt, list):
             negative_prompt = negative_prompt[0] if negative_prompt else ""
-
-        # Cosmos3 expects JSON-formatted prompts for best quality.
-        # If prompt is a path to a .json file, load and serialize it.
-        if isinstance(prompt, str) and prompt.endswith(".json"):
-            with open(prompt, "r", encoding="utf-8") as f:
-                prompt = json.dumps(json.load(f))
-        if isinstance(negative_prompt, str) and negative_prompt.endswith(".json"):
-            with open(negative_prompt, "r", encoding="utf-8") as f:
-                negative_prompt = json.dumps(json.load(f))
 
         kwargs = dict(
             prompt=prompt,
@@ -145,7 +144,7 @@ class xFuserCosmos3SuperModel(Cosmos3TypedModel, xFuserModel):
             num_frames=input_args["num_frames"],
             num_inference_steps=input_args["num_inference_steps"],
             guidance_scale=input_args["guidance_scale"],
-            fps=float(self.settings.fps),
+            fps=float(input_args.get("fps") or self.settings.fps),
             enable_sound=False,
             generator=self._make_generator(input_args["seed"]),
             output_type="np",
@@ -181,6 +180,16 @@ class xFuserCosmos3SuperModel(Cosmos3TypedModel, xFuserModel):
         if self.config.fully_shard_degree > 1:
             if hasattr(self.pipe.transformer, "_patch_time_embedder_for_fsdp"):
                 self.pipe.transformer._patch_time_embedder_for_fsdp()
+
+
+def _read_json_prompts(prompt):
+    """``prompt``, with each prompt that names a .json file replaced by the serialized file contents."""
+    if isinstance(prompt, list):
+        return [_read_json_prompts(item) for item in prompt]
+    if isinstance(prompt, str) and prompt.endswith(".json"):
+        with open(prompt, "r", encoding="utf-8") as f:
+            return json.dumps(json.load(f))
+    return prompt
 
 
 @register_model("nvidia/Cosmos3-Nano")

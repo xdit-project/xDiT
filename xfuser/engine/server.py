@@ -27,7 +27,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from xfuser.config.v2.schema import DeploymentConfig
 from xfuser.core.utils.runner_utils import log
@@ -40,12 +40,65 @@ from xfuser.engine.engine import (
     OpenSession,
     Step,
 )
+from xfuser.engine.hls import PLAYLIST, HlsStream
 from xfuser.engine.plan import build_plan
+from xfuser.interface.outputs import AudioOutput, VideoOutput
 
 # The dispatcher checks this often for a stop request while idle.
 POLL_S = 0.5
 # Kept in step with xfuser.engine.cli, which sets it for the processes it starts.
 SERVE_PIDFILE_ENV = "XDIT_SERVE_PIDFILE"
+
+
+class SessionView:
+    """What the server shows of one session: its HLS stream and its progress."""
+
+    def __init__(self) -> None:
+        self.hls = HlsStream()
+        self.live = False
+        self.pending_prompt: Optional[str] = None
+        self.prompt: Optional[str] = None
+        self.steps = 0
+        self.done = False
+        self.error: Optional[str] = None
+        self.metadata: dict = {}
+
+    def record(self, request: Any, output: Any) -> None:
+        self.steps += 1
+        sent_prompt = getattr(request, "prompt", None)
+        if sent_prompt is not None:
+            self.prompt = sent_prompt
+            if sent_prompt == self.pending_prompt:
+                self.pending_prompt = None
+        self.metadata = dict(getattr(output, "metadata", {}) or {})
+        last = bool(self.metadata.get("last", False))
+        items = list(getattr(output, "items", []))
+        video = next((item for item in items if isinstance(item, VideoOutput)), None)
+        audio = next((item for item in items if isinstance(item, AudioOutput)), None)
+        if video is not None:
+            self.hls.append(
+                video.frames,
+                video.fps or 24.0,
+                last=last,
+                audio=audio.samples if audio is not None else None,
+                sample_rate=audio.sample_rate if audio is not None else None,
+            )
+        if last:
+            self.done = True
+            self.live = False
+            self.hls.end()
+
+    def status(self) -> dict:
+        return {
+            "live": self.live,
+            "done": self.done,
+            "steps": self.steps,
+            "segments": self.hls.segments,
+            "prompt": self.prompt,
+            "pending_prompt": self.pending_prompt,
+            "error": self.error,
+            "metadata": self.metadata,
+        }
 
 
 class Dispatcher:
@@ -60,6 +113,11 @@ class Dispatcher:
         # Session ids that are open or being opened, as seen from the HTTP side.
         self._session_ids: set = set()
         self._session_lock = threading.Lock()
+        # Stream state of each open session: HLS output, live flag, queued prompt.
+        self.views: Dict[str, SessionView] = {}
+        self._live_turn = 0
+        # Session options of the model's example, offered by the viewer page.
+        self.example_session: Optional[dict] = None
 
     # Called from HTTP threads.
 
@@ -91,6 +149,9 @@ class Dispatcher:
             try:
                 command, future = self._queue.get(timeout=POLL_S)
             except queue.Empty:
+                if self._live_step():
+                    last_command = time.monotonic()
+                    continue
                 if time.monotonic() - last_command >= self.serve.heartbeat_s:
                     self._idle()
                     last_command = time.monotonic()
@@ -99,9 +160,60 @@ class Dispatcher:
             if not future.set_running_or_notify_cancel():
                 continue
             try:
-                future.set_result(self.engine.submit(command))
+                result = self.engine.submit(command)
+                self._after(command, result)
+                future.set_result(result)
             except BaseException as e:
                 future.set_exception(e)
+
+    # Streams
+
+    def steering_supported(self) -> bool:
+        step_type = self.engine.interface.step_type
+        return step_type is not None and "prompt" in step_type.model_fields
+
+    def live_supported(self) -> bool:
+        step_type = self.engine.interface.step_type
+        return step_type is not None and not any(f.is_required() for f in step_type.model_fields.values())
+
+    def step_request(self, session_id: str, body: Optional[dict] = None):
+        """The step request for ``session_id``, with a queued prompt when the body sets none."""
+        body = dict(body or {})
+        view = self.views.get(session_id)
+        if view is not None and view.pending_prompt is not None and "prompt" not in body:
+            body["prompt"] = view.pending_prompt
+        return self.engine.interface.step_type.parse(body, allow_paths=self.serve.allow_local_paths)
+
+    def _after(self, command: Any, result: Any) -> None:
+        """Keep the stream state of sessions in step with the commands that ran."""
+        if isinstance(command, OpenSession):
+            self.views[command.session_id] = SessionView()
+        elif isinstance(command, CloseSession):
+            view = self.views.pop(command.session_id, None)
+            if view is not None:
+                view.hls.remove()
+        elif isinstance(command, Step):
+            view = self.views.get(command.session_id)
+            if view is not None:
+                view.record(command.request, result)
+
+    def _live_step(self) -> bool:
+        """Advance one live session by one step; False when no session is live."""
+        live = [session_id for session_id, view in self.views.items() if view.live and not view.done]
+        if not live:
+            return False
+        session_id = live[self._live_turn % len(live)]
+        self._live_turn += 1
+        view = self.views[session_id]
+        try:
+            command = Step(session_id, self.step_request(session_id))
+            result = self.engine.submit(command)
+            self._after(command, result)
+        except Exception as e:
+            view.live = False
+            view.error = str(e)
+            log(f"Live session {session_id} stopped: {e}")
+        return True
 
     def _idle(self) -> None:
         expired = self.engine.idle_sessions(self.serve.session_idle_timeout_s)
@@ -111,6 +223,7 @@ class Dispatcher:
                 self.engine.submit(CloseSession(session_id))
             except EngineError as e:
                 log(f"Closing session {session_id} failed: {e}")
+            self._after(CloseSession(session_id), None)
             self.release_session(session_id)
         if not expired:
             self.engine.submit(Heartbeat())
@@ -120,6 +233,7 @@ class Dispatcher:
         self.status = "warming"
         with tempfile.TemporaryDirectory() as directory:
             data = self.engine.model_cls.example_request(Path(directory))
+            self.example_session = _example_session(data)
             plan = build_plan(data, self.engine.interface, base_dir=directory)
             for entry in plan.entries:
                 for command in entry if isinstance(entry, list) else [entry]:
@@ -128,9 +242,20 @@ class Dispatcher:
                         log(f"Warmup call took {result.metadata['time_s']:.4f}s")
 
 
+def _example_session(data: Any) -> Optional[dict]:
+    """The session options of the first episode of an example, when they name no files."""
+    items = data if isinstance(data, list) else [data]
+    for item in items:
+        if isinstance(item, dict) and "steps" in item:
+            options = item.get("session") or {}
+            text = json.dumps(options)
+            return options if len(text) < 10_000 and "path" not in text else None
+    return None
+
+
 def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
     from fastapi import Body, FastAPI, HTTPException
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
     from pydantic import ValidationError
 
     engine = dispatcher.engine
@@ -200,13 +325,80 @@ def create_app(dispatcher: Dispatcher, config: DeploymentConfig):
             raise
         return {"session_id": session_id}
 
+    def require_session(session_id: str):
+        require_sessions()
+        view = dispatcher.views.get(session_id)
+        if session_id not in dispatcher._session_ids or view is None:
+            raise HTTPException(status_code=404, detail=f"No open session {session_id}")
+        return view
+
     @app.post("/v1/sessions/{session_id}/step")
     def step(session_id: str, body: dict = Body(...)):
-        require_sessions()
-        request = parse(interface.step_type, body)
-        if session_id not in dispatcher._session_ids:
-            raise HTTPException(status_code=404, detail=f"No open session {session_id}")
+        require_session(session_id)
+        try:
+            request = dispatcher.step_request(session_id, body)
+        except ValidationError as e:
+            raise HTTPException(status_code=422, detail=json.loads(e.json(include_url=False))) from None
         return run(Step(session_id, request)).to_payload()
+
+    @app.get("/v1/sessions")
+    def sessions():
+        return {"sessions": {session_id: view.status() for session_id, view in dispatcher.views.items()}}
+
+    @app.get("/v1/sessions/{session_id}")
+    def session_status(session_id: str):
+        return require_session(session_id).status()
+
+    @app.post("/v1/sessions/{session_id}/live")
+    def set_live(session_id: str, body: dict = Body(...)):
+        view = require_session(session_id)
+        live = bool(body.get("live", True))
+        if live and not dispatcher.live_supported():
+            raise HTTPException(status_code=400, detail=f"{config.model} steps need inputs, so they cannot run live")
+        if live and view.done:
+            raise HTTPException(status_code=409, detail="The stream has ended")
+        view.live = live
+        view.error = None if live else view.error
+        return view.status()
+
+    @app.post("/v1/sessions/{session_id}/prompt")
+    def set_prompt(session_id: str, body: dict = Body(...)):
+        view = require_session(session_id)
+        if not dispatcher.steering_supported():
+            raise HTTPException(status_code=400, detail=f"{config.model} steps take no prompt")
+        prompt = body.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise HTTPException(status_code=422, detail="prompt: a non-empty string is required")
+        view.pending_prompt = prompt
+        return view.status()
+
+    @app.get("/v1/sessions/{session_id}/{filename}")
+    def stream_file(session_id: str, filename: str):
+        view = require_session(session_id)
+        if filename != PLAYLIST and not (filename.startswith("segment_") and filename.endswith(".ts")):
+            raise HTTPException(status_code=404, detail=f"No file {filename}")
+        path = view.hls.directory / filename
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail=f"No file {filename} yet")
+        media_type = "application/vnd.apple.mpegurl" if filename == PLAYLIST else "video/mp2t"
+        return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/v1/viewer/config")
+    def viewer_config():
+        return {
+            "model": config.model,
+            "summary": interface.summary,
+            "sessions": interface.supports_sessions,
+            "steering": dispatcher.steering_supported(),
+            "live": dispatcher.live_supported(),
+            "example_session": dispatcher.example_session,
+        }
+
+    @app.get("/", response_class=HTMLResponse)
+    def viewer():
+        from xfuser.engine.viewer import VIEWER_HTML
+
+        return VIEWER_HTML
 
     @app.delete("/v1/sessions/{session_id}")
     def close_session(session_id: str):

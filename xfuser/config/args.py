@@ -214,7 +214,8 @@ def _add_attention_a2a_args(parser) -> None:
         default="auto",
         help=(
             "Q/K Hadamard placement for Attention A2A. 'auto' uses the recipe "
-            "default (none for INT8, preprocess for the MX/FP8 profiles)."
+            "default (none for INT8, preprocess for the MX/FP8 profiles). "
+            "--pre_attention_monokernel takes auto or preprocess."
         ),
     )
     parser.add_argument(
@@ -636,10 +637,10 @@ class xFuserArgs:
         self.attention_a2a = config.profile
         self.attention_a2a_hadamard = config.hadamard
         self.attention_a2a_output = config.output
-        if self.pre_attention_monokernel and config.hadamard != "auto":
+        if self.pre_attention_monokernel and config.hadamard not in ("auto", "preprocess"):
             raise ValueError(
-                "--pre_attention_monokernel takes --attention_a2a_hadamard auto (the recipe's placement); "
-                f"got {config.hadamard}"
+                "--pre_attention_monokernel takes --attention_a2a_hadamard auto (the recipe's placement) or preprocess "
+                f"(the Hadamard on every profile); got {config.hadamard}"
             )
         if not config.any_enabled:
             return

@@ -1,5 +1,5 @@
-"""--pre_attention_monokernel: its resolution against --attention_a2a, the INT8 conversion's Q/K/V fusion, and
-the monokernel op's host-side inputs."""
+"""--pre_attention_monokernel: its resolution against --attention_a2a and --attention_a2a_hadamard, the INT8
+conversion's Q/K/V fusion, and the monokernel op's host-side inputs."""
 
 import sys
 from types import SimpleNamespace
@@ -26,25 +26,32 @@ def test_monokernel_has_the_attention_a2a_requirements():
         xFuserArgs(model="test", attention_backend="aiter_fp8", pre_attention_monokernel=True)
 
 
-@pytest.mark.parametrize(
-    ("backend", "hadamard"), [("aiter_fp8", "none"), ("aiter_i8fp8", "preprocess"), ("aiter_fp8", "transport")]
+_INT8_MONOKERNEL = dict(
+    model="test",
+    ulysses_degree=8,
+    attention_backend="aiter_i8fp8",
+    gemm_quantization="int8",
+    pre_attention_monokernel=True,
 )
-def test_monokernel_takes_each_profiles_own_hadamard(backend, hadamard):
-    """AITER's prep follows the profile's Q/K Hadamard: on for the MX/FP8 profiles, off for int8-e4m3."""
+
+
+@pytest.mark.parametrize(("hadamard", "placement"), [("auto", "none"), ("preprocess", "preprocess")])
+def test_monokernel_takes_the_recipes_hadamard_or_preprocess(hadamard, placement):
     from xfuser.config.args import xFuserArgs
 
-    common = dict(
-        model="test",
-        ulysses_degree=8,
-        attention_backend=backend,
-        gemm_quantization="fp6",
-        pre_attention_monokernel=True,
-    )
-    assert xFuserArgs(**common).attention_a2a_hadamard == "auto"
+    runtime = xFuserArgs(attention_a2a_hadamard=hadamard, **_INT8_MONOKERNEL)._build_runtime_config()
+
+    assert runtime.attention_a2a.resolve_for_backend("aiter_i8fp8").hadamard_placement == placement
+
+
+@pytest.mark.parametrize("hadamard", ["transport", "epilogue", "none"])
+def test_monokernel_refuses_the_other_hadamard_placements(hadamard):
+    from xfuser.config.args import xFuserArgs
+
     with pytest.raises(
-        ValueError, match=r"takes --attention_a2a_hadamard auto \(the recipe's placement\); got " + hadamard
+        ValueError, match=f"--pre_attention_monokernel takes --attention_a2a_hadamard auto .* got {hadamard}"
     ):
-        xFuserArgs(attention_a2a_hadamard=hadamard, **common)
+        xFuserArgs(attention_a2a_hadamard=hadamard, **_INT8_MONOKERNEL)
 
 
 @pytest.mark.parametrize(

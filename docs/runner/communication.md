@@ -269,7 +269,10 @@ where Attention A2A serves it. It needs:
 - a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
   schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
   `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.
-- `--attention_a2a_hadamard auto`, since it applies each profile's own Q/K Hadamard.
+- `--attention_a2a_hadamard auto` or `preprocess`; the monokernel applies the Q/K
+  Hadamard in its GEMM epilogue. `auto` follows each profile's recipe, so `int8-e4m3`
+  runs without the rotation; `preprocess` rotates Q and K on every profile,
+  `int8-e4m3` included, as on the Attention A2A path.
 - no `--enable_sequential_cpu_offload`, `--enable_model_cpu_offload`,
   `--enable_group_cpu_offload` or `--fully_shard_degree` above 1, which move the
   weights it reads.

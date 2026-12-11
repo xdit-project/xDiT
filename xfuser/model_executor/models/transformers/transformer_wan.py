@@ -430,9 +430,9 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 sol_input_recipe(get_runtime_state().attention_backend),
             )
             # One launch: the fused Q/K/V projection with Wan's Q/K prep (RMSNorm across all
-            # heads, interleaved RoPE, the projection's bias and the profile's Q/K Hadamard),
-            # the scale exchange, the profile's quantization and the input hop; then the
-            # packed MHA.
+            # heads, interleaved RoPE, the projection's bias and, with the preprocess
+            # placement, the Q/K Hadamard), the scale exchange, the profile's quantization
+            # and the input hop; then the packed MHA.
             output_codec = output_hop_codec(attn.to_out[0]) if use_fused_a2a_output() else None
             if mono_gemm == "a6w6":
                 weight, weight_scale = qkv.weight_packed_host, qkv.weight_scale_host

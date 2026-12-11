@@ -170,7 +170,15 @@ class _HostProjection(_Projection):
 
 
 def _monokernel_layer(
-    monkeypatch, projection, pre_attention, output_hop=False, attention_backend="aiter_fp8", refusal=None
+    monkeypatch,
+    projection,
+    pre_attention,
+    output_hop=False,
+    profile="e4m3-e4m3",
+    placement="preprocess",
+    post_attention=False,
+    attention_backend="aiter_fp8",
+    refusal=None,
 ):
     """A fused Wan self-attention under Attention A2A, with --pre_attention_monokernel set or not.
     The eligibility check raises ``refusal``; ``layer.refusals`` records what it was asked."""
@@ -180,7 +188,11 @@ def _monokernel_layer(
     monkeypatch.setattr(transformer_wan, "has_flydsl", lambda: True)
     monkeypatch.setattr(transformer_wan, "get_ulysses_parallel_world_size", lambda: 8)
     monkeypatch.setattr(transformer_wan, "get_ring_parallel_world_size", lambda: 1)
-    runtime_config = SimpleNamespace(use_sparseattn_head_balance=False, pre_attention_monokernel=pre_attention)
+    runtime_config = SimpleNamespace(
+        use_sparseattn_head_balance=False,
+        pre_attention_monokernel=pre_attention,
+        post_attention_monokernel=post_attention,
+    )
     runtime_state = SimpleNamespace(runtime_config=runtime_config, attention_backend=attention_backend)
     monkeypatch.setattr(transformer_wan, "get_runtime_state", lambda: runtime_state)
     refusals = []
@@ -191,9 +203,9 @@ def _monokernel_layer(
             raise RuntimeError(refusal)
 
     monkeypatch.setattr(transformer_wan, "require_monokernel", require_monokernel)
-    monkeypatch.setattr(transformer_wan, "get_fused_a2a_hadamard_placement", lambda: "preprocess")
-    monkeypatch.setattr(transformer_wan, "get_fused_a2a_profile", lambda: "e4m3-e4m3")
-    monkeypatch.setattr(transformer_wan, "monokernel_profiles", lambda: ("e4m3-e4m3",))
+    monkeypatch.setattr(transformer_wan, "get_fused_a2a_hadamard_placement", lambda: placement)
+    monkeypatch.setattr(transformer_wan, "get_fused_a2a_profile", lambda: profile)
+    monkeypatch.setattr(transformer_wan, "monokernel_profiles", lambda: (profile,))
     monkeypatch.setattr(transformer_wan, "use_fused_a2a_interleave", lambda: False)
     norm = SimpleNamespace(eps=1e-6, weight=torch.ones(256))
     return SimpleNamespace(
@@ -328,6 +340,36 @@ def test_wan22_t2v_refuses_a_self_attention_without_a_monokernel_host_gemm(monke
     transformer.blocks[1].attn1.to_qkv = torch.nn.Linear(128, 384)
     with pytest.raises(ValueError, match="and transformer.blocks.1.attn1 has a fused Linear: use --gemm_quantization"):
         transformer_wan.require_monokernel_qkv(transformer, "transformer")
+
+
+@pytest.mark.parametrize("op", ["monokernel_attention", "monokernel_attention_projected"])
+@pytest.mark.parametrize(("placement", "hadamard"), [("preprocess", True), ("none", False)])
+def test_wan_monokernel_rotates_int8_q_and_k_with_the_preprocess_placement(monkeypatch, op, placement, hadamard):
+    projected = op == "monokernel_attention_projected"
+    attn = _monokernel_layer(
+        monkeypatch,
+        _HostProjection(),
+        pre_attention=True,
+        profile="int8-e4m3",
+        placement=placement,
+        post_attention=projected,
+    )
+    attn.to_out = [_HostProjection(), lambda hidden: hidden]
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    calls = []
+
+    def monokernel_op(*args):
+        calls.append(args)
+        return torch.zeros(1, 4, 256) if projected else torch.zeros(1, 32, 1, 128)
+
+    monkeypatch.setattr(torch.ops.xfuser, op, monokernel_op)
+    monkeypatch.setattr(transformer_wan, "_ft_c_output_all_to_all", lambda output: output)
+    monkeypatch.setattr(processor, "_finish_attention", lambda attn, output, dtype, *_: output)
+
+    processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
+
+    (args,) = calls
+    assert args[9] is hadamard and args[12:14] == ("int8-e4m3", "a6w6")
 
 
 def test_wan_monokernel_sends_its_attention_output_through_the_output_hop(monkeypatch):

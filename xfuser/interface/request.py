@@ -2,40 +2,72 @@
 
 import json
 from pathlib import Path
-from typing import Any, List, Optional, Union
+from typing import Any, Iterator, List, Optional, Union
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from xfuser.interface.fields import ALLOW_PATHS, BASE_DIR, ArrayInput, array_spec, check_array
+from xfuser.interface.fields import (
+    ALLOW_PATHS,
+    BASE_DIR,
+    ArrayInput,
+    annotation_contains,
+    array_spec,
+    check_array,
+)
+
+
+def _values(value: Any, kind: type) -> Iterator[Any]:
+    """The values of type ``kind`` in a field value: the value itself, or items of its lists and dicts."""
+    if isinstance(value, kind):
+        yield value
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _values(item, kind)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _values(item, kind)
+
+
+def _check_model_arrays(model: BaseModel, sizes: dict, prefix: str = "") -> None:
+    """Check each ``array_field`` of ``model`` and of the models nested in it; ``sizes`` holds named dimensions."""
+    for name, field_info in type(model).model_fields.items():
+        where = prefix + name
+        value = getattr(model, name)
+        spec = array_spec(field_info)
+        if spec is not None:
+            if not annotation_contains(field_info.annotation, ArrayInput):
+                raise TypeError(f"{type(model).__name__}.{name} uses array_field but holds no ArrayInput")
+            for array in _values(value, ArrayInput):
+                check_array(where, array.value, spec, sizes)
+        for nested in _values(value, BaseModel):
+            # A nested Request checks its own arrays when it validates.
+            if not isinstance(nested, Request):
+                _check_model_arrays(nested, sizes, f"{where}.")
 
 
 class Request(BaseModel):
     """One call to a model.
 
     Subclasses declare the fields of their model. Unknown fields are refused, so a
-    misspelled field fails instead of being ignored. Each ``array_field`` is checked
-    against its declared shape and dtype.
+    misspelled field fails instead of being ignored. Each ``array_field``, also in a list,
+    a dict or a nested model, is checked against its declared shape and dtype.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, protected_namespaces=())
 
     @model_validator(mode="after")
     def _check_arrays(self) -> "Request":
-        sizes: dict = {}
-        for name, field_info in type(self).model_fields.items():
-            spec = array_spec(field_info)
-            value = getattr(self, name)
-            if spec is None or value is None:
-                continue
-            if not isinstance(value, ArrayInput):
-                raise TypeError(f"{type(self).__name__}.{name} uses array_field but is not an ArrayInput")
-            check_array(name, value.value, spec, sizes)
+        _check_model_arrays(self, {})
         return self
 
     @classmethod
-    def parse(cls, data: Any, *, base_dir: Union[str, Path] = ".", allow_paths: bool = True) -> "Request":
-        """Validate ``data`` as this request type, resolving file paths against ``base_dir``."""
+    def parse(cls, data: Any, *, base_dir: Union[str, Path] = ".", allow_paths: bool = False) -> "Request":
+        """Validate ``data`` as this request type.
+
+        File paths in ``data`` are refused unless ``allow_paths`` is set; then they are
+        resolved against ``base_dir``.
+        """
         return cls.model_validate(data, context={BASE_DIR: str(base_dir), ALLOW_PATHS: allow_paths})
 
 

@@ -428,7 +428,7 @@ class DiffusionOutput:
 
         Items are named ``image``/``video`` when there is one, else ``image_<i>``/``video_<i>``.
         An output that carries ``audio`` (one waveform per video) and ``audio_sample_rate``
-        also gets ``audio``/``audio_<i>`` items.
+        also gets ``audio``/``audio_<i>`` items. Videos need ``fps``.
         """
         from xfuser.interface.outputs import AudioOutput, ImageOutput, ModelOutput, VideoOutput
 
@@ -440,23 +440,26 @@ class DiffusionOutput:
         for index, image in enumerate(images):
             items.append(ImageOutput(name("image", index, len(images)), image))
         videos = list(self.videos or [])
+        if videos and not fps:
+            raise ValueError("A video output needs its frame rate (fps)")
         for index, video in enumerate(videos):
             if hasattr(video, "detach"):
                 # uint8 frames stay uint8; floating frames (values in [0, 1]) become float32.
                 video = video.detach().cpu()
                 video = (video if video.dtype == torch.uint8 else video.float()).numpy()
-            items.append(VideoOutput(name("video", index, len(videos)), np.asarray(video), fps=fps or 0.0))
+            items.append(VideoOutput(name("video", index, len(videos)), np.asarray(video), fps=fps))
         audio = getattr(self, "audio", None)
         if audio is not None:
             # One waveform [channels, samples] per video: a list, a batch tensor, or one tensor.
             if hasattr(audio, "ndim") and audio.ndim < 3:
                 audio = [audio]
+            sample_rate = getattr(self, "audio_sample_rate", None)
+            if sample_rate is not None:
+                sample_rate = int(sample_rate)
             for index, waveform in enumerate(audio):
                 if hasattr(waveform, "detach"):
                     waveform = waveform.detach().float().cpu().numpy()
-                items.append(
-                    AudioOutput(name("audio", index, len(audio)), np.asarray(waveform), int(self.audio_sample_rate))
-                )
+                items.append(AudioOutput(name("audio", index, len(audio)), np.asarray(waveform), sample_rate))
         return ModelOutput(items=items)
 
     def get_outputs(self) -> Generator[Tuple[Image | np.ndarray, dict], None, None]:

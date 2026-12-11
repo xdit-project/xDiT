@@ -2,21 +2,22 @@
 
 import dataclasses
 import enum
+import types
 import typing
 from typing import Annotated, Any, Dict, List, Optional, Tuple, Type, Union
 
 from pydantic import BaseModel, Field, TypeAdapter
 
-from xfuser.interface.fields import ArrayInput, ImageInput, VideoInput, array_spec
+from xfuser.interface.fields import ArrayInput, ImageInput, VideoInput, annotation_contains, array_spec
 from xfuser.interface.outputs import OutputItem
 from xfuser.interface.request import Request
 
 
-# Options of the v2 config's parallel section that a model may support.
+# Options of the v2 config's parallel section that a model may support. A v2 deployment
+# does not support data_parallel_degree above 1, so it is not listed.
 PARALLEL_OPTIONS = (
     "ulysses_degree",
     "ring_degree",
-    "data_parallel_degree",
     "tensor_parallel_degree",
     "fully_shard_degree",
     "use_cfg_parallel",
@@ -66,9 +67,13 @@ class ModelInterface:
     def __post_init__(self) -> None:
         if (self.session_type is None) != (self.step_type is None):
             raise ValueError("A model with sessions declares both session_type and step_type")
-        tasks = [task for task in self.tasks()]
-        if len(set(tasks)) != len(tasks):
-            raise ValueError(f"Task names repeat: {tasks}")
+        if self.has_tasks:
+            if not self.request_type:
+                raise ValueError("A model with tasks declares at least one request type")
+            tasks = [_task_of(variant) for variant in self.request_type]
+            repeated = sorted({task for task in tasks if tasks.count(task) > 1})
+            if repeated:
+                raise ValueError(f"Task names repeat: {repeated}")
 
     @property
     def supports_sessions(self) -> bool:
@@ -84,8 +89,11 @@ class ModelInterface:
             return {"": self.request_type}
         return {_task_of(variant): variant for variant in self.request_type}
 
-    def parse_request(self, data: Any, *, base_dir: Any = ".", allow_paths: bool = True) -> Request:
-        """Validate one request; for a model with tasks, its ``task`` field selects the type."""
+    def parse_request(self, data: Any, *, base_dir: Any = ".", allow_paths: bool = False) -> Request:
+        """Validate one request; for a model with tasks, its ``task`` field selects the type.
+
+        File paths in ``data`` are refused unless ``allow_paths`` is set (see ``Request.parse``).
+        """
         if not self.has_tasks:
             return self.request_type.parse(data, base_dir=base_dir, allow_paths=allow_paths)
         tasks = self.tasks()
@@ -118,7 +126,7 @@ class ModelInterface:
 def _type_name(annotation: Any) -> str:
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
-    if origin is typing.Union:
+    if origin is typing.Union or origin is types.UnionType:
         names = [_type_name(arg) for arg in args if arg is not type(None)]
         suffix = " | None" if type(None) in args else ""
         return " | ".join(names) + suffix
@@ -224,8 +232,7 @@ def documentation_problems(interface: ModelInterface) -> List[str]:
             where = f"{prefix}.{name}"
             if not field_info.description:
                 problems.append(f"{where}: no description")
-            annotation_types = [field_info.annotation, *typing.get_args(field_info.annotation)]
-            if ArrayInput in annotation_types and array_spec(field_info) is None:
+            if annotation_contains(field_info.annotation, ArrayInput) and array_spec(field_info) is None:
                 problems.append(f"{where}: array field without array_field() shape and unit")
             for nested in _nested_models(field_info.annotation):
                 check(nested, f"{prefix}.{nested.__name__}", seen)

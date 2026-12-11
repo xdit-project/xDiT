@@ -54,8 +54,10 @@ additional restrictions. Sparse backends require the corresponding model support
 and spatial metadata. Packed variable-length keys, causality, dropout, and
 cross-attention further restrict individual kernels.
 
-MHA v4's fast path uses non-causal attention with head dimension 128. Unsupported
-calls can fall back to `aiter`. MHA v4 Sparge variants require head dimension 128,
+MHA v4's fast path uses non-causal attention with head dimension 128. On `gfx950`,
+`aiter_bf16`, `aiter_mxfp8`, `aiter_f6f6`, `aiter_mxfp4` and `aiter_f4f4` also serve head
+dimension 256 where the installed AITER ships that kernel. Unsupported calls can fall back
+to `aiter`. MHA v4 Sparge variants require head dimension 128,
 self-attention, matching query/KV head counts, and no packed keys. These conditions mean a
 selected backend need not execute the same kernel for every attention call.
 

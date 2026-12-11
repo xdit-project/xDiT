@@ -769,13 +769,15 @@ def _mxfp6_qkv(attn):
 
 
 def qk_first_attention(
-    ref, project_qk, project_v, *, heads, head_dim, backend, attention_kwargs, group: dist.ProcessGroup
+    attn, ref, project_qk, project_v, *, heads, head_dim, backend, attention_kwargs, group: dist.ProcessGroup
 ):
     """Ulysses attention in one head group with Q/K sent before V is projected; returns USP's
     [b, H, s, d], or None when the call cannot take this path (the processor runs its usual one).
 
-    `ref` is the [b, s, ...] input (batch, rows, dtype). `project_qk()` returns Q and K packed
-    peer by peer: for each rank p, Q's then K's [b, s, H/P, d] slice of rank p's heads.
+    `ref` is the [b, s, ...] input (batch, rows, dtype). `project_qk(scales, dtype)` returns Q and
+    K packed peer by peer: for each rank p, Q's then K's [b, s, H/P, d] slice of rank p's heads;
+    under FP8 communication (`scales`: Q's and K's, else None) quantized to `dtype` as
+    `fp8_comms.quantize_inputs` with hadamard.rotate_qk would, or None to leave the call.
     `project_v(token)` returns V as [b, H, s, d]; it should project through
     `after(token, attn.to_v, ...)`, which keeps the projection after the Q/K send under
     torch.compile, whatever module `attn.to_v` is (`prepare` registers it).
@@ -786,17 +788,29 @@ def qk_first_attention(
     world = dist.get_world_size(group)
     if world <= 1 or heads % world:
         return None
-    found = _overlap_backend(backend, attention_kwargs)
+    found = _overlap_backend(backend, attention_kwargs, attn)
     if found is None:
         return None
-    backend, _ = found
+    backend, scales = found
+    wire_dtype = None if scales is None else fp8.hadamard_wire_dtype(backend)
+    if scales is not None and wire_dtype is None:
+        return None
+    packed_qk = project_qk(None if scales is None else scales[:2], wire_dtype)
+    if packed_qk is None:
+        return None
     per_rank = heads // world
+
+    def pack_v(token):
+        value = project_v(token)
+        if scales is not None:
+            value = fp8.quantize_output(value, scales.v_scale)
+        return ulysses.pack_group([ulysses.pieces_from_heads(value, world, 0, per_rank)])
+
     spec = ulysses.encode(world, ref.shape[0], head_dim, [ref.shape[1]] * 3, [per_rank] * 3, [(0, 0)] * 3, 1)
-    stages = [
-        (0, (0, 1), lambda token: project_qk()),
-        (0, (2,), lambda token: ulysses.pack_group([ulysses.pieces_from_heads(project_v(token), world, 0, per_rank)])),
-    ]
-    return staged(stages, spec, backend=backend, attention_kwargs=attention_kwargs, group=group)
+    stages = [(0, (0, 1), lambda token: packed_qk), (0, (2,), pack_v)]
+    return staged(
+        stages, spec, backend=backend, attention_kwargs=attention_kwargs, group=group, scales=scales, dtype=ref.dtype
+    )
 
 
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:

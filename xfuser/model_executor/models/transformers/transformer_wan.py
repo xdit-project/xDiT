@@ -39,10 +39,12 @@ from xfuser.core.vsa_attention import jenga_scheduled_drop_rate
 from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
     fused_qk_norm_rope,
     fused_qk_norm_rope_packed,
+    fused_qk_norm_rope_quant_packed,
     wan_flydsl_hadamard,
     has_flydsl,
 )
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.core.attention.requirements import device_arch
 
 env_info = PACKAGES_CHECKER.get_packages_info()
 
@@ -386,6 +388,16 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         return query, key, value
 
 
+def _sdma_projection(module) -> bool:
+    """Whether `module` can project Q, K or V on the Q/K-first path: an nn.Linear in BF16, or a module
+    that replaces one (a quantized GEMM, or torchao's weights in place) with whole, unsharded weights."""
+    if usp_sdma.plain_linear(module):
+        return module.weight.dtype == torch.bfloat16
+    if not all(isinstance(getattr(module, name, None), int) for name in ("in_features", "out_features")):
+        return False
+    return not any(hasattr(parameter, "placements") for parameter in module.parameters())
+
+
 @usp_sdma.sdma_processor(xFuserWanAttnProcessor)
 class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
     """xFuserWanAttnProcessor under --ulysses_a2a sdma --ulysses_sdma_overlap_qkv.
@@ -398,17 +410,18 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
 
     def sdma_qk_first(self, attn) -> bool:
         """Whether `attn`'s self-attention can take the path, as far as its modules tell: plain
-        Ulysses self-attention with BF16 nn.Linear projections and nn.RMSNorm QK norms. The
-        call checks the rest (_qk_first_eligible)."""
+        Ulysses self-attention with BF16 projections (nn.Linear or a quantized GEMM, `_sdma_projection`)
+        and nn.RMSNorm QK norms. The call checks the rest (_qk_first_eligible)."""
         if (
             self.is_cross_attention
             or self.attention_function is not USP
             or attn.add_k_proj is not None
             or getattr(attn, "fused_projections", False)
+            # There the base path's two head groups overlap more than Q/K-first's one.
+            or "gfx942" in device_arch()
         ):
             return False
-        linears = (attn.to_q, attn.to_k, attn.to_v)
-        if not all(usp_sdma.plain_linear(m) and m.weight.dtype == torch.bfloat16 for m in linears):
+        if not all(_sdma_projection(m) for m in (attn.to_q, attn.to_k, attn.to_v)):
             return False
         return all(
             isinstance(norm, torch.nn.RMSNorm) and norm.weight is not None and norm.weight.dtype == torch.bfloat16
@@ -430,8 +443,8 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
 
     def _qk_first_eligible(self, attn, hidden_states, encoder_hidden_states, rotary_emb) -> bool:
         """Whether this call can send Q/K before V: plain self-attention in inference, batch one and
-        BF16 (the packed norm/RoPE producer's layout), with resident unhooked nn.Linear
-        projections and nn.RMSNorm QK norms."""
+        BF16 (the packed norm/RoPE producer's layout), with resident unhooked BF16 projections of one
+        shape and nn.RMSNorm QK norms."""
         if (
             self.is_cross_attention
             or self.attention_function is not USP
@@ -440,25 +453,23 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
             or rotary_emb is None
             or torch.is_grad_enabled()
             or getattr(attn, "fused_projections", False)
+            # `prepare` registers V's projection only where `sdma_qk_first` accepts the module.
+            or not hasattr(attn.to_v, "_xfuser_sdma_after")
         ):
             return False
         if hidden_states.device.type != "cuda" or hidden_states.dtype != torch.bfloat16 or hidden_states.shape[0] != 1:
             return False
         linears = (attn.to_q, attn.to_k, attn.to_v)
-        if not all(usp_sdma.plain_linear(module) for module in linears):
+        if not all(_sdma_projection(module) for module in linears):
             return False
-        if len({m.weight.shape for m in linears}) != 1 or attn.to_q.weight.shape[0] % attn.heads:
+        if len({(m.in_features, m.out_features) for m in linears}) != 1 or attn.to_q.out_features % attn.heads:
             return False
         for module in linears:
-            if (
-                hasattr(module.weight, "placements")
-                or module.weight.device != hidden_states.device
-                or module.weight.dtype != hidden_states.dtype
-                or module._forward_hooks
-                or module._forward_pre_hooks
-                or hasattr(module, "_hf_hook")
-            ):
+            if module._forward_hooks or module._forward_pre_hooks or hasattr(module, "_hf_hook"):
                 return False
+            for parameter in module.parameters():
+                if parameter.device != hidden_states.device:
+                    return False
         return all(
             isinstance(norm, torch.nn.RMSNorm) and norm.weight is not None and norm.weight.dtype == hidden_states.dtype
             for norm in (attn.norm_q, attn.norm_k)
@@ -470,20 +481,24 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
         group = get_ulysses_parallel_group()
         world = torch.distributed.get_world_size(group)
 
-        def project_qk():
+        def project_qk(scales, dtype):
             query, key = attn.to_q(hidden_states), attn.to_k(hidden_states)
-            return fused_qk_norm_rope_packed(query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
+            args = (query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
+            if scales is None:
+                return fused_qk_norm_rope_packed(*args)
+            return fused_qk_norm_rope_quant_packed(*args, scales, dtype)
 
         def project_v(token):
             value = usp_sdma.after(token, attn.to_v, hidden_states)
             return value.unflatten(2, (attn.heads, -1)).transpose(1, 2)
 
         return usp_sdma.qk_first_attention(
+            attn,
             hidden_states,
             project_qk,
             project_v,
             heads=attn.heads,
-            head_dim=attn.to_q.weight.shape[0] // attn.heads,
+            head_dim=attn.to_q.out_features // attn.heads,
             backend=None,
             attention_kwargs=self.attention_kwargs,
             group=group,

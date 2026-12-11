@@ -37,6 +37,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     register_model,
     xFuserModel,
 )
+from xfuser.model_executor.quant.targets import GemmTargets, Select
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     LoadRoute,
@@ -92,13 +93,15 @@ _VDN_WINDOW_BACKEND_FOR_ATTENTION = {
 }
 _SUPPORTED_ULYSSES_DEGREES = frozenset({1, 2, 4, 8})
 _SUPPORTED_TASKS = frozenset({"t2va", "i2va", "l2va", "fl2va", "ref2va"})
-# Transformer blocks that FP4 runs keep whole at FP8. MXFP4 error is spread over all
-# 50 blocks rather than concentrated in a few, so no small set fixes it; blocks 0 and 1
-# and the back half of the stack carry the most of it. Holding those at FP8 brings the
-# FP4 output close to the FP8 profile's while the rest keeps most of the FP4 speedup.
+# Transformer blocks that a tiered run keeps whole at the high format. The error of the low
+# format is spread over all 50 blocks rather than concentrated in a few, so no small set fixes
+# it; blocks 0 and 1 and the back half of the stack carry the most of it. Holding those at the
+# high format brings the output close to that of the high format alone, while the rest keeps
+# most of the speedup of the low format.
 # Written for the 50-block transformer and transformer_ref (num_layers in their configs);
-# a deeper variant would leave its extra blocks at FP4, since prefixes match by index.
-_FP4_FP8_BLOCKS = tuple(f"{i}." for i in [0, 1] + list(range(25, 50)))
+# a deeper variant would leave its extra blocks at the low format, since the entries name
+# blocks by index.
+_HIGH_PRECISION_BLOCKS = (0, 1, *range(25, 50))
 FASTH3_V1_DATAFREE_MODEL_ID = "FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-DataFree"
 # Dense-attention ablation of the same 4-step preview: distilled without VSA
 FASTH3_V1_DENSE_DATAFREE_MODEL_ID = "FastVideo/FastVideo-FastH3-4-step-Preview-v1-Dense-DataFree"
@@ -689,14 +692,22 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         model_output_type="video",
         fps=24,
         resolution_divisor=32,
-        fp8_gemm_module_list=["transformer.transformer_blocks"],
-        fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
-        fp4_gemm_module_list=["transformer.transformer_blocks"],
-        fp8_precision_overrides=_FP4_FP8_BLOCKS,
-        fp8_precision_override_suffixes=(
-            "attn.to_out.0",
-            "ff.net.2",
-            "adaln_proj.linear",
+        # A run with one format quantizes the two projections of ``only``. A tiered run quantizes
+        # each linear layer, and the high-precision blocks and the three layer kinds of
+        # ``keep_high`` take the high format.
+        gemm_targets=GemmTargets(
+            transformer=Select(
+                roots=("transformer.transformer_blocks",),
+                only=("attn.to_qkv", "ff.net.0.proj"),
+            ),
+            keep_high=Select(
+                roots=tuple(f"transformer.transformer_blocks.{index}" for index in _HIGH_PRECISION_BLOCKS),
+                suffixes=(
+                    "attn.to_out.0",
+                    "ff.net.2",
+                    "adaln_proj.linear",
+                ),
+            ),
         ),
         fsdp_strategy={
             "transformer": {
@@ -720,8 +731,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         use_cfg_parallel=False,
         use_parallel_vae=True,
         fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp4_gemms=True,
+        gemm_formats=frozenset({"fp8", "fp4"}),
         use_hybrid_attn_schedule=True,
         supports_sol_attention_backends=True,
         enable_slicing=False,
@@ -826,9 +836,9 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         return args
 
     def _load_model(self):
-        if (self.config.use_fp8_gemms or self.config.use_fp4_gemms) and self.loader.replicated_broadcast_load():
+        if self.config.gemm_quantization_spec.enabled and self.loader.replicated_broadcast_load():
             raise ValueError(
-                "MiniMax-H3 --memory_efficient_replicated_load does not support FP8/FP4 GEMMs: "
+                "MiniMax-H3 --memory_efficient_replicated_load does not support quantized GEMMs: "
                 "checkpoint materialization must finish before QKV fusion."
             )
         from diffusers import ModularPipeline
@@ -1290,12 +1300,18 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
     # H3 two-layer allowlist. The extra three (window/linear-branch outputs and
     # the FFN down projection) measured -0.44 s on example_2 (345f, 8x MI355X)
     # with same-seed PSNR/SSIM against bf16 inside the two-layer band.
-    settings.fp8_gemm_include_suffixes = (
-        "attn.to_qkv",  # fused Q/K/V projection
-        "ff.net.0.proj",  # SwiGLU up/gate projection
-        "attn.to_out.0",  # window-attention output projection
-        "attn.to_out_linear",  # linear-attention (Video-Delta) output projection
-        "ff.net.2",  # FFN down projection
+    settings.gemm_targets = dataclasses.replace(
+        settings.gemm_targets,
+        transformer=dataclasses.replace(
+            settings.gemm_targets.transformer,
+            only=(
+                "attn.to_qkv",  # fused Q/K/V projection
+                "ff.net.0.proj",  # SwiGLU up/gate projection
+                "attn.to_out.0",  # window-attention output projection
+                "attn.to_out_linear",  # linear-attention (Video-Delta) output projection
+                "ff.net.2",  # FFN down projection
+            ),
+        ),
     )
 
     # FSDP / fp4 / hybrid-attn schedule off. Ulysses is supported via the VDN
@@ -1306,8 +1322,7 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
         xFuserMiniMaxH3Model.capabilities,
         ulysses_degree=True,
         fully_shard_degree=False,
-        use_fp8_gemms=True,
-        use_fp4_gemms=False,
+        gemm_formats=frozenset({"fp8"}),
         use_hybrid_attn_schedule=False,
         # The window executor serves none of the Sol rows; see _VDN_SUPPORTED_ATTN_BACKENDS.
         supports_sol_attention_backends=False,
@@ -1440,14 +1455,19 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
         model_output_type="video",
         fps=24,
         resolution_divisor=32,
-        fp8_gemm_module_list=["transformer_ref.transformer_blocks"],
-        fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
-        fp4_gemm_module_list=["transformer_ref.transformer_blocks"],
-        fp8_precision_overrides=_FP4_FP8_BLOCKS,
-        fp8_precision_override_suffixes=(
-            "attn.to_out.0",
-            "ff.net.2",
-            "adaln_proj.linear",
+        gemm_targets=GemmTargets(
+            transformer=Select(
+                roots=("transformer_ref.transformer_blocks",),
+                only=("attn.to_qkv", "ff.net.0.proj"),
+            ),
+            keep_high=Select(
+                roots=tuple(f"transformer_ref.transformer_blocks.{index}" for index in _HIGH_PRECISION_BLOCKS),
+                suffixes=(
+                    "attn.to_out.0",
+                    "ff.net.2",
+                    "adaln_proj.linear",
+                ),
+            ),
         ),
         fsdp_strategy={
             "transformer_ref": {

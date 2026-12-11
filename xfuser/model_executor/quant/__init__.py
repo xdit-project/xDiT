@@ -1,27 +1,23 @@
-"""Streaming FP8 quantize-on-load adapters.
+"""GEMM quantization: the targets of a model, the plan of a run, and the quantize-on-load adapters.
 
-Importing this package pulls in the diffusers and transformers quantizer bases, so it is
-imported lazily from the call sites that need it rather than at runner-package import time.
+The exports load on first access. The quantize-on-load adapters import the Diffusers and
+Transformers quantizer bases, and a run that does not use them must not load them.
 """
 
-from xfuser.model_executor.quant.aiter_fp8_quantizer import (
-    AiterFp8BlockScaleConfig,
-    AiterFp8BlockScaleQuantizer,
-    AiterFp8BlockScaleTEConfig,
-    AiterFp8BlockScaleTEQuantizer,
-    AITER_FP8_BLOCKSCALE_QUANT_METHOD,
-    AITER_FP8_BLOCKSCALE_TE_QUANT_METHOD,
-    register_diffusers_fp8_quantizer,
-    register_transformers_fp8_quantizer,
-)
+from xfuser.compat import lazy_exports
 
-__all__ = [
-    "AiterFp8BlockScaleConfig",
-    "AiterFp8BlockScaleQuantizer",
-    "AiterFp8BlockScaleTEConfig",
-    "AiterFp8BlockScaleTEQuantizer",
-    "AITER_FP8_BLOCKSCALE_QUANT_METHOD",
-    "AITER_FP8_BLOCKSCALE_TE_QUANT_METHOD",
-    "register_diffusers_fp8_quantizer",
-    "register_transformers_fp8_quantizer",
-]
+__getattr__, __dir__ = lazy_exports(
+    globals(),
+    {
+        ".aiter_fp8_quantizer": (
+            "AiterFp8BlockScaleConfig",
+            "AiterFp8BlockScaleQuantizer",
+            "AiterFp8BlockScaleTEConfig",
+            "AiterFp8BlockScaleTEQuantizer",
+            "AITER_FP8_BLOCKSCALE_QUANT_METHOD",
+            "AITER_FP8_BLOCKSCALE_TE_QUANT_METHOD",
+            "register_diffusers_fp8_quantizer",
+            "register_transformers_fp8_quantizer",
+        ),
+    },
+)

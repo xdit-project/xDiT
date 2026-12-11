@@ -4,14 +4,12 @@ import pytest
 import torch
 from diffusers.models.transformers.transformer_wan import WanTransformer3DModel
 
-from xfuser.model_executor.models.runner_models.loading.contracts import QuantizationBackend, QuantizationFormat
-from xfuser.model_executor.models.runner_models.loading.format_backends import (
-    AiterInt8BackendAdapter,
-    _probe_aiter_int8_apis,
-)
+from xfuser.model_executor.models.runner_models.loading.backend_capabilities import probe_aiter_int8_apis
+from xfuser.model_executor.models.runner_models.loading.quant_adapter import Capability, adapter_class
+from xfuser.model_executor.quant.linear_conversion import replace_linears
 
 _AVAILABLE, _REASON = (
-    _probe_aiter_int8_apis() if torch.cuda.is_available() and torch.version.hip else (False, "requires ROCm")
+    probe_aiter_int8_apis() if torch.cuda.is_available() and torch.version.hip else (False, "requires ROCm")
 )
 pytestmark = pytest.mark.skipif(not _AVAILABLE, reason=f"AITER INT8 GEMMs unavailable: {_REASON}")
 
@@ -36,8 +34,12 @@ def test_tiny_wan_transformer_runs_with_aiter_int8_blocks():
     )
     reference = reference.eval().to(device="cuda", dtype=torch.bfloat16)
     quantized = copy.deepcopy(reference)
-    adapter = AiterInt8BackendAdapter(backend=QuantizationBackend.AITER, format_=QuantizationFormat.INT8)
-    assert adapter.convert_module(quantized.blocks, device="cuda") == 10
+    adapter = adapter_class("int8", "aiter")(Capability(available=True))
+
+    def convert(linear, fqn):
+        return adapter.quantize_linear(linear, device="cuda") if adapter.accepts(linear) else None
+
+    assert replace_linears(quantized.blocks, convert) == 10
 
     inputs = (
         torch.randn((1, 4, 3, 4, 6), device="cuda", dtype=torch.bfloat16),

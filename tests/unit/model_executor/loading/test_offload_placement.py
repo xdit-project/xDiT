@@ -13,7 +13,16 @@ import torch
 
 from xfuser.model_executor.models.runner_models import base_model
 from xfuser.model_executor.models.runner_models.base_model import xFuserModel
+from xfuser.config.gemm import GemmQuantizationSpec
 from xfuser.model_executor.models.runner_models.loading import placement, transformer_load
+from xfuser.model_executor.models.runner_models.loading.quant_adapter import Capability, adapter_class
+from xfuser.model_executor.models.runner_models.loading.quantization_ledger import QuantizationLedger
+from xfuser.model_executor.quant.targets import GemmTargets, Select, resolve
+
+
+def _adapter(format_name, impl):
+    """A real adapter, so that the test reads the properties that the backend declares."""
+    return adapter_class(format_name, impl)(Capability(available=True))
 
 
 @pytest.fixture(autouse=True)
@@ -57,9 +66,11 @@ def _model(*, local_rank, monkeypatch, **offload_flags):
     model = SimpleNamespace(
         config=SimpleNamespace(**flags),
         pipe=pipe,
+        _get_compiled_pipe_components=lambda: [],
+        # `_enable_options` hands the decoding VAEs to their manager before it
+        # reaches the offload branches these tests are about.
         _vae_manager=SimpleNamespace(enable_options=lambda vaes: None),
         _decoding_vaes=lambda: [],
-        _get_compiled_pipe_components=lambda: [],
     )
     model._block_level_offload_components = lambda: xFuserModel._block_level_offload_components(model)
     model._local_onload_device = lambda: xFuserModel._local_onload_device(model)
@@ -172,8 +183,6 @@ def test_offload_places_only_the_runners_resident_components(monkeypatch):
             enable_model_cpu_offload=True,
             enable_sequential_cpu_offload=False,
             enable_group_cpu_offload=False,
-            use_fp4_gemms=False,
-            use_int8_gemms=False,
         ),
         pipe=pipe,
         _offload_resident_components=lambda: ("transformer",),
@@ -182,7 +191,8 @@ def test_offload_places_only_the_runners_resident_components(monkeypatch):
         model=model,
         fill_eager_transformers=lambda: None,
         replicated_broadcast_load=lambda: False,
-        backends=SimpleNamespace(fp8=None),
+        # This run quantizes nothing, so only the placement of the offload path is left.
+        quantization_plan=SimpleNamespace(gemm_plan=None),
     )
 
     placement.place_pipeline_components(loader)
@@ -198,8 +208,6 @@ def _resident_pipeline_loader(monkeypatch, components, whole_pipeline_to):
             enable_model_cpu_offload=False,
             enable_sequential_cpu_offload=False,
             enable_group_cpu_offload=False,
-            use_fp4_gemms=False,
-            use_int8_gemms=False,
         ),
         pipe=pipe,
     )
@@ -207,7 +215,7 @@ def _resident_pipeline_loader(monkeypatch, components, whole_pipeline_to):
         model=model,
         fill_eager_transformers=lambda: None,
         replicated_broadcast_load=lambda: False,
-        backends=SimpleNamespace(fp8=None),
+        quantization_plan=SimpleNamespace(gemm_plan=None),
     )
     return loader, model, pipe
 
@@ -259,6 +267,91 @@ def test_resident_pipeline_with_nvfp4_weights_moves_each_module(monkeypatch):
     assert model.pipe is pipe
 
 
+def _quantizing_loader(monkeypatch, events, *, offload=False, counts=None):
+    """A loader whose backends record each conversion request, for a run with two targets."""
+    monkeypatch.setattr(placement, "get_world_group", lambda: SimpleNamespace(local_rank=1))
+    targets = GemmTargets(
+        transformer=Select(roots=("transformer.blocks", "transformer_2.blocks")),
+        keep_high=Select(roots=("transformer_2.blocks",)),
+    )
+    blocks, blocks_2 = object(), object()
+
+    def quantize(module, path, *, device, offload, before_device_move):
+        events.append(("quantize", path, module, device, offload, before_device_move))
+        return dict((counts or {}).get((path, before_device_move), {}))
+
+    pipe = SimpleNamespace(
+        components={},
+        transformer=SimpleNamespace(blocks=blocks),
+        transformer_2=SimpleNamespace(blocks=blocks_2),
+    )
+    pipe.to = lambda device: events.append(("pipe.to", device)) or pipe
+    model = SimpleNamespace(
+        config=SimpleNamespace(
+            enable_model_cpu_offload=offload,
+            enable_sequential_cpu_offload=False,
+            enable_group_cpu_offload=False,
+        ),
+        pipe=pipe,
+        _offload_resident_components=lambda: (),
+    )
+    loader = SimpleNamespace(
+        model=model,
+        fill_eager_transformers=lambda: None,
+        replicated_broadcast_load=lambda: False,
+        quantization_plan=SimpleNamespace(gemm_plan=resolve(targets, GemmQuantizationSpec("fp4", "fp8"))),
+        quantization_ledger=QuantizationLedger(),
+        backends=SimpleNamespace(quantize=quantize, adapter_for=lambda name: _adapter(name, "aiter")),
+    )
+    return loader, blocks, blocks_2
+
+
+def test_each_declared_target_is_converted_on_both_sides_of_the_device_move(monkeypatch):
+    events = []
+    loader, blocks, blocks_2 = _quantizing_loader(monkeypatch, events)
+    device = torch.device("cuda", 1)
+
+    placement.place_pipeline_components(loader)
+
+    assert events == [
+        ("quantize", "transformer.blocks", blocks, device, False, True),
+        ("quantize", "transformer_2.blocks", blocks_2, device, False, True),
+        ("pipe.to", device),
+        ("quantize", "transformer.blocks", blocks, device, False, False),
+        ("quantize", "transformer_2.blocks", blocks_2, device, False, False),
+    ]
+
+
+def test_the_conversion_knows_when_the_run_offloads(monkeypatch):
+    events = []
+    loader, _, _ = _quantizing_loader(monkeypatch, events, offload=True)
+
+    placement.place_pipeline_components(loader)
+
+    assert [event[4] for event in events] == [True, True, True, True]
+
+
+def test_the_log_describes_each_converted_format_of_a_component_one_time(monkeypatch):
+    messages = []
+    monkeypatch.setattr(placement, "log", messages.append)
+    counts = {
+        ("transformer.blocks", False): {"fp4": 30, "fp8": 10},
+        ("transformer_2.blocks", False): {"fp8": 40},
+    }
+    loader, _, _ = _quantizing_loader(monkeypatch, [], counts=counts)
+    loader.quantization_ledger.describe("transformer_2", format_name="fp8")
+
+    placement.place_pipeline_components(loader)
+
+    descriptions = [message for message in messages if "materialization=post_load" in message]
+    assert [message.split(",")[0] for message in descriptions] == [
+        "transformer quantization: requested=fp4",
+        "transformer quantization: requested=fp8",
+    ]
+    assert "Quantized 30 layers in transformer.blocks to FP4 (aiter_mxfp4_per_1x32)." in messages
+    assert "Quantized 40 layers in transformer_2.blocks to FP8 (block_128_scaled)." in messages
+
+
 @pytest.mark.parametrize(
     "offload_flag",
     [
@@ -267,17 +360,14 @@ def test_resident_pipeline_with_nvfp4_weights_moves_each_module(monkeypatch):
         "enable_group_cpu_offload",
     ],
 )
-def test_native_fp8_load_targets_cpu_when_offload_is_requested(monkeypatch, offload_flag):
+def test_a_converter_that_packs_on_the_host_loads_there_under_offload(monkeypatch, offload_flag):
     monkeypatch.setattr(
         transformer_load,
         "get_world_group",
         lambda: SimpleNamespace(local_rank=3),
     )
     model = SimpleNamespace(config=SimpleNamespace(**{offload_flag: True}))
-    adapter = SimpleNamespace(
-        format=SimpleNamespace(value="fp8"),
-        backend=SimpleNamespace(value="aiter"),
-    )
+    adapter = _adapter("fp8", "aiter")
 
     assert transformer_load.native_quantization_device_map(model, adapter) == {"": "cpu"}
 
@@ -286,17 +376,14 @@ def test_native_fp8_load_targets_cpu_when_offload_is_requested(monkeypatch, offl
     ("format_name", "backend_name"),
     [("fp4", "aiter"), ("int8", "torchao"), ("fp8", "torchao")],
 )
-def test_other_native_loads_stay_on_accelerator_during_cpu_offload(monkeypatch, format_name, backend_name):
+def test_every_other_converter_stays_on_the_accelerator_under_offload(monkeypatch, format_name, backend_name):
     monkeypatch.setattr(
         transformer_load,
         "get_world_group",
         lambda: SimpleNamespace(local_rank=3),
     )
     model = SimpleNamespace(config=SimpleNamespace(enable_model_cpu_offload=True))
-    adapter = SimpleNamespace(
-        format=SimpleNamespace(value=format_name),
-        backend=SimpleNamespace(value=backend_name),
-    )
+    adapter = _adapter(format_name, backend_name)
 
     assert transformer_load.native_quantization_device_map(model, adapter) == {"": 3}
 
@@ -308,9 +395,6 @@ def test_native_fp8_load_stays_on_accelerator_without_cpu_offload(monkeypatch):
         lambda: SimpleNamespace(local_rank=3),
     )
     model = SimpleNamespace(config=SimpleNamespace())
-    adapter = SimpleNamespace(
-        format=SimpleNamespace(value="fp8"),
-        backend=SimpleNamespace(value="aiter"),
-    )
+    adapter = _adapter("fp8", "aiter")
 
     assert transformer_load.native_quantization_device_map(model, adapter) == {"": 3}

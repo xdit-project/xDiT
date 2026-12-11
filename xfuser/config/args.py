@@ -18,6 +18,7 @@ from xfuser.config.attention_a2a import (
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
 from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 from xfuser.config.gemm import (
+    GEMM_FORMATS,
     GemmQuantizationSpec,
     load_gemm_config,
     parse_gemm_quantization,
@@ -182,7 +183,9 @@ def _add_gemm_profile_args(parser) -> None:
         type=parse_gemm_quantization,
         default=None,
         help=(
-            "Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=<format> pair."
+            f"GEMM precision of the transformer: none, {', '.join(GEMM_FORMATS)}, or two formats as "
+            "low=<format>,high=<format>. The model declares the modules that take the high format. "
+            "The loader checks that the model supports each format and that this machine can store it."
         ),
     )
     parser.add_argument(
@@ -341,13 +344,13 @@ class xFuserArgs:
     mha_v4_kv_splits: Union[str, int, None] = None
     gemm_quantization: Union[GemmQuantizationSpec, str, None] = None
     gemm_config: Optional[str] = None
+    quantize_text_encoder: bool = False
+    # Deprecated options. _resolve_gemm_quantization changes them into gemm_quantization,
+    # quantize_text_encoder and the gemm_high_precision patterns, and then clears them.
     use_int8_gemms: bool = False
     use_fp8_gemms: bool = False
     use_fp8_text_encoder: bool = False
     use_fp4_gemms: bool = False
-    # Internal compatibility bridge derived from gemm_quantization.
-    use_fp6_gemms: bool = False
-    use_a6w4_gemms: bool = False
     fp8_precision_override_prefix_patterns: Optional[str] = None
     fp8_precision_override_suffix_patterns: Optional[str] = None
     use_fp8_comms: bool = False
@@ -677,68 +680,33 @@ class xFuserArgs:
     def gemm_quantization_spec(self) -> GemmQuantizationSpec:
         return self.gemm_quantization
 
-    def _warn_deprecated_gemm_options(
-        self,
-        names: tuple[str, ...],
-        *,
-        ignored: bool = False,
-    ) -> None:
+    def _warn_deprecated_gemm_options(self, names: tuple[str, ...], *, ignored: bool = False) -> None:
         if not names:
             return
         action = "ignored" if ignored else "used"
         message = (
             f"Deprecated GEMM option(s) {action}: "
             + ", ".join(f"--{name}" for name in names)
-            + "; use --gemm_quantization and --gemm_config"
+            + "; use --gemm_quantization, --quantize_text_encoder and --gemm_config"
         )
         warnings.warn(message, FutureWarning, stacklevel=2)
 
     def _resolve_gemm_quantization(self) -> None:
+        """Resolve the GEMM options into gemm_quantization and the settings of the --gemm_config file.
+
+        The deprecated options are aliases. After this call, the rest of xDiT reads only
+        gemm_quantization_spec, quantize_text_encoder and the gemm_high_precision settings.
+        """
         explicit_spec = self.gemm_quantization is not None
         spec = GemmQuantizationSpec.parse(self.gemm_quantization)
         legacy_formats = tuple(
-            name
-            for name in (
-                "use_fp8_gemms",
-                "use_fp4_gemms",
-                "use_int8_gemms",
-            )
-            if getattr(self, name)
+            name for name in ("use_fp8_gemms", "use_fp4_gemms", "use_int8_gemms") if getattr(self, name)
         )
-        legacy_patterns = tuple(
-            name
-            for name in (
-                "fp8_precision_override_prefix_patterns",
-                "fp8_precision_override_suffix_patterns",
-            )
-            if getattr(self, name) is not None
-        )
-
-        if not explicit_spec and (self.use_fp6_gemms or self.use_a6w4_gemms):
-            raise ValueError("MXFP6 and mixed-MXFP formats must be selected through gemm_quantization.")
-
         if explicit_spec:
             self._warn_deprecated_gemm_options(legacy_formats, ignored=True)
-            self.use_fp8_gemms = False
-            self.use_fp4_gemms = False
-            self.use_fp6_gemms = False
-            self.use_a6w4_gemms = False
-            self.use_int8_gemms = False
-            if spec.is_pure("fp8"):
-                self.use_fp8_gemms = True
-            elif spec.is_pure("fp4"):
-                self.use_fp4_gemms = True
-            elif spec.is_pure("fp6"):
-                self.use_fp6_gemms = True
-            elif spec.is_pure("a6w4"):
-                self.use_a6w4_gemms = True
-            elif spec.is_pure("int8"):
-                self.use_int8_gemms = True
-            elif spec.is_tiered:
-                self.use_fp4_gemms = True
-                self.use_fp6_gemms = spec.high == "fp6"
-                self.use_a6w4_gemms = spec.high == "a6w4"
         else:
+            if self.use_int8_gemms and (self.use_fp8_gemms or self.use_fp4_gemms):
+                raise ValueError("--use_int8_gemms cannot be combined with --use_fp8_gemms or --use_fp4_gemms.")
             if self.use_fp4_gemms:
                 spec = GemmQuantizationSpec("fp4", "fp8")
             elif self.use_fp8_gemms:
@@ -746,8 +714,20 @@ class xFuserArgs:
             elif self.use_int8_gemms:
                 spec = GemmQuantizationSpec("int8")
             self._warn_deprecated_gemm_options(legacy_formats)
+        self.use_fp8_gemms = self.use_fp4_gemms = self.use_int8_gemms = False
 
-        self._gemm_config_loaded = False
+        if self.use_fp8_text_encoder:
+            self._warn_deprecated_gemm_options(("use_fp8_text_encoder",))
+            self.quantize_text_encoder = True
+            self.use_fp8_text_encoder = False
+
+        legacy_patterns = tuple(
+            name
+            for name in ("fp8_precision_override_prefix_patterns", "fp8_precision_override_suffix_patterns")
+            if getattr(self, name) is not None
+        )
+        self._gemm_prefix_patterns_replace = False
+        self._gemm_suffix_patterns_replace = False
         if self.gemm_config is not None:
             advanced = load_gemm_config(self.gemm_config)
             if advanced.settings.get("hybrid_gemm_schedule") is not None and (
@@ -760,14 +740,25 @@ class xFuserArgs:
                 setattr(self, name, value)
             if self.hybrid_gemm_schedule is not None:
                 self.use_hybrid_gemm_schedule = True
-            if legacy_patterns:
-                self.fp8_precision_override_prefix_patterns = None
-                self.fp8_precision_override_suffix_patterns = None
-                self._warn_deprecated_gemm_options(legacy_patterns, ignored=True)
-            self._gemm_config_loaded = True
+            self._warn_deprecated_gemm_options(legacy_patterns, ignored=True)
             logger.info("Loaded GEMM configuration from %s", advanced.path)
-        else:
+        elif legacy_patterns:
             self._warn_deprecated_gemm_options(legacy_patterns)
+            if not spec.is_tiered:
+                raise ValueError(
+                    "Precision override patterns require a tiered GEMM quantization profile, "
+                    "such as --gemm_quantization low=fp4,high=fp8. "
+                    "Use a tiered profile or drop the patterns."
+                )
+            # A deprecated pattern option replaces the entries of the model, and does not add to them.
+            if self.fp8_precision_override_prefix_patterns is not None:
+                self.gemm_high_precision_prefix_patterns = self.fp8_precision_override_prefix_patterns
+                self._gemm_prefix_patterns_replace = True
+            if self.fp8_precision_override_suffix_patterns is not None:
+                self.gemm_high_precision_suffix_patterns = self.fp8_precision_override_suffix_patterns
+                self._gemm_suffix_patterns_replace = True
+        self.fp8_precision_override_prefix_patterns = None
+        self.fp8_precision_override_suffix_patterns = None
 
         self.gemm_quantization = spec
 
@@ -1053,12 +1044,12 @@ class xFuserArgs:
         runtime_group.add_argument(
             "--use_fp8_gemms",
             action="store_true",
-            help="Quantize the transformer linear layers (selected models only).",
+            help="[Deprecated] Use --gemm_quantization fp8.",
         )
         runtime_group.add_argument(
             "--use_int8_gemms",
             action="store_true",
-            help="Quantize the transformer linear layers (selected models only).",
+            help="[Deprecated] Use --gemm_quantization int8.",
         )
         runtime_group.add_argument(
             "--ulysses_a2a",
@@ -1481,10 +1472,16 @@ class xFuserArgs:
             help="[Deprecated] Use --gemm_quantization fp8 for supported transformer targets.",
         )
         parser.add_argument(
+            "--quantize_text_encoder",
+            action="store_true",
+            help="Also quantize the linear layers of supported text encoders. Requires --gemm_quantization. "
+            "The text encoder takes the format of the run where its loader can place that format, "
+            "and FP8 otherwise. Reduces weight memory and may change output quality.",
+        )
+        parser.add_argument(
             "--use_fp8_text_encoder",
             action="store_true",
-            help="Quantize supported text-encoder linear layers to FP8. Requires a GEMM profile containing FP8; "
-            "reduces weight memory and may change output quality.",
+            help="[Deprecated] Use --quantize_text_encoder.",
         )
         parser.add_argument(
             "--use_fp4_gemms",
@@ -1676,7 +1673,8 @@ class xFuserArgs:
             "--use_hybrid_gemm_schedule",
             action="store_true",
             default=False,
-            help="Use the profile's high format at denoising endpoints and FP4 in the middle.",
+            help="Run the high format at the first and last denoising steps and the low "
+            "format in between. Requires a tiered --gemm_quantization.",
         )
         parser.add_argument(
             "--num_hybrid_gemm_high_precision_steps",
@@ -1950,28 +1948,14 @@ class xFuserArgs:
         return engine_args
 
     def _validate_gemm_quantization_flags(self) -> None:
-        """Validate ownership of mutually exclusive generic GEMM quantizers."""
+        """Validate the GEMM options that do not depend on the model or on the machine.
+
+        The model checks the formats that it supports, and the loader checks what each
+        backend can do on this machine.
+        """
         spec = self.gemm_quantization_spec
-        uses_mixed_mxfp = self.use_a6w4_gemms
-        if uses_mixed_mxfp and (
-            self.enable_model_cpu_offload or self.enable_sequential_cpu_offload or self.enable_group_cpu_offload
-        ):
-            raise ValueError("A6W4 GEMMs do not support CPU offload.")
-        if uses_mixed_mxfp and (
-            self.fully_shard_degree > 1 or self.memory_efficient_sharding or self.memory_efficient_replicated_load
-        ):
-            raise ValueError("A6W4 GEMMs currently support eager loading only.")
-        if not spec.is_tiered and (
-            self.fp8_precision_override_prefix_patterns is not None
-            or self.fp8_precision_override_suffix_patterns is not None
-        ):
-            raise ValueError(
-                "Precision override patterns require a tiered GEMM quantization profile, "
-                "such as --gemm_quantization low=fp4,high=fp8. "
-                "Use a tiered profile or drop the patterns."
-            )
-        if self.use_fp8_text_encoder and "fp8" not in spec.formats:
-            raise ValueError("--use_fp8_text_encoder requires a gemm_quantization profile containing FP8.")
+        if self.quantize_text_encoder and not spec.enabled:
+            raise ValueError("--quantize_text_encoder requires a --gemm_quantization profile.")
         has_advanced_targets = (
             self.gemm_high_precision_targets != "model"
             or self.gemm_high_precision_module_patterns is not None
@@ -1990,24 +1974,6 @@ class xFuserArgs:
             scheduled_formats = {token.strip().lower() for token in self.hybrid_gemm_schedule.split(",")}
             if scheduled_formats - spec.formats:
                 raise ValueError(f"YAML hybrid_gemm_schedule entries must match --gemm_quantization {spec}.")
-        if self.use_fp6_gemms and self.use_fp8_gemms:
-            raise ValueError(
-                "--use_fp8_gemms cannot be combined with --use_fp6_gemms; MXFP6 already owns every declared FP8 target."
-            )
-        if self.use_fp6_gemms and self.use_int8_gemms:
-            raise ValueError("--use_int8_gemms cannot be combined with --use_fp6_gemms.")
-        if self.use_int8_gemms and (self.use_fp8_gemms or self.use_fp4_gemms):
-            raise ValueError(
-                "--use_int8_gemms cannot be combined with --use_fp8_gemms or "
-                "--use_fp4_gemms, including explicit hybrid FP8/FP4 mode."
-            )
-        if self.use_fp8_gemms and self.use_fp4_gemms and not self.use_hybrid_gemm_schedule:
-            raise ValueError(
-                "--use_fp8_gemms and --use_fp4_gemms cannot both be enabled unless "
-                "--use_hybrid_gemm_schedule explicitly owns the mixed FP8/FP4 mode."
-            )
-        if self.use_hybrid_gemm_schedule and not self.use_fp4_gemms:
-            raise ValueError("When use_hybrid_gemm_schedule is True, use_fp4_gemms must be set.")
 
     def _build_model_config(self) -> "ModelConfig":
         from xfuser.config.config import ModelConfig

@@ -17,12 +17,10 @@ import torch
 
 from xfuser.core.distributed.parallel_state import get_world_group
 from xfuser.core.utils.runner_utils import log
-from .blockwise_ownership import (
-    blockwise_transformer_descriptor,
-    record_blockwise_ownership,
-)
+from .blockwise_ownership import record_blockwise_ownership
 from .checkpoint import CheckpointManifest, CheckpointRequest
 from .contracts import UnsupportedLoadContract, uses_pipeline_stage_meta
+from .quant_adapter import prepare_native_load
 
 
 def build_transformer_structure(wrapper_cls, request: CheckpointRequest, init_kwargs):
@@ -42,13 +40,12 @@ def build_transformer_structure(wrapper_cls, request: CheckpointRequest, init_kw
 
 
 def native_quantization_device_map(model, adapter):
-    """Choose where a native quantizer leaves each weight after conversion.
+    """Choose where a quantize-on-load leaves each weight after the conversion.
 
-    AITER FP8 still performs the conversion on the local accelerator, but its quantizer uses the
-    device map as the final placement and immediately evicts each converted leaf when that target
-    is CPU.  This keeps only one transient bf16/FP8 layer on the accelerator while a pipeline that
-    will receive CPU-offload hooks is loading.  Other native quantizers retain their accelerator
-    placement requirements.
+    The conversion runs on the local accelerator. With CPU offload, a backend that can leave each
+    converted weight on the host gets the CPU as the final placement, so the accelerator holds one
+    layer at a time while the pipeline loads. The other backends keep their weights on the
+    accelerator.
     """
 
     cpu_offload = any(
@@ -59,7 +56,7 @@ def native_quantization_device_map(model, adapter):
             "enable_group_cpu_offload",
         )
     )
-    if adapter.format.value == "fp8" and adapter.backend.value == "aiter" and cpu_offload:
+    if cpu_offload and adapter.loads_to_host_under_offload:
         return {"": "cpu"}
     return {"": get_world_group().local_rank}
 
@@ -73,73 +70,49 @@ def _resolve_request(loader, subfolder, checkpoint_request):
     return request
 
 
-def _prepare_native_load(model, adapter, component_name, targets, stream_quant, model_factory):
-    """The quantization config an ordinary ``from_pretrained`` should carry, if any."""
+def _pipeline_path(component_name, name):
+    return f"{component_name}.{name}" if name else component_name
 
-    if adapter.format.value == "fp8":
-        from .fp8_backends import prepare_native_transformer_fp8_load
 
-        return prepare_native_transformer_fp8_load(
-            adapter,
-            component_name=component_name,
-            targets=targets,
-            # Native FP8 configs quantize every linear under each target. A suffix-restricted
-            # policy must remain a post-load/blockwise conversion so the ledger does not claim
-            # broader coverage than was requested.
-            stream_quant=(stream_quant and not getattr(model.settings, "fp8_gemm_include_suffixes", None)),
-            model_factory=model_factory,
-        )
-    from .format_backends import prepare_native_transformer_format_load
+def _prepare_native_load(loader, adapter, component_name, targets, stream_quant, model_factory):
+    """Plan the quantize-on-load of an ordinary ``from_pretrained``, when the backend has one."""
 
-    is_fp4 = adapter.format.value in {
-        "fp4",
-        "fp8_fp4",
-        "fp4_fp6",
-        "fp4_a6w4",
-    }
-    return prepare_native_transformer_format_load(
+    plan = loader.quantization_plan.gemm_plan
+    return prepare_native_load(
         adapter,
         component_name=component_name,
-        targets=targets,
+        roots=targets,
+        leaf_format=lambda name: plan.format_for(_pipeline_path(component_name, name)),
+        whole=all(
+            plan.whole_format(_pipeline_path(component_name, target)) == adapter.format_name for target in targets
+        ),
         stream_quant=stream_quant,
-        precision_prefixes=((model.settings.fp8_precision_overrides or ()) if is_fp4 else ()),
-        precision_suffixes=((model.settings.fp8_precision_override_suffixes or ()) if is_fp4 else ()),
-        hybrid=(model.config.use_hybrid_gemm_schedule if is_fp4 else False),
         model_factory=model_factory,
+        # A per-step schedule makes two layers from each weight of the low format.
+        hybrid=plan.hybrid_high is not None and adapter.format_name == plan.low,
     )
 
 
-def _fp4_remainder(loader, component_name):
-    """Tell an FP4 block fill which higher-precision remainder it also owns."""
+def _record_blockwise(loader, adapter, component_name, targets, wrap_attrs):
+    """Record that a block fill quantizes this component during the load."""
 
-    if not loader.model.config.use_fp4_gemms:
-        return {}
-    remainder_key = (
-        "mxfp6_targets"
-        if (
-            getattr(loader.model.config, "use_fp6_gemms", False)
-            or getattr(loader.model.config, "use_a6w4_gemms", False)
-        )
-        else "fp8_targets"
+    record_blockwise_ownership(
+        loader.quantization_ledger,
+        adapter,
+        component_name,
+        targets,
+        wrap_attrs,
+        formats=loader.quantization_plan.gemm_plan.formats_under(component_name),
     )
-    return {
-        "fp4_gemms": True,
-        remainder_key: tuple(loader.quantization_plan.targets_for(component_name)),
-    }
 
 
-def _record_native_quantization(ledger, adapter, component_name, prepared, targets):
-    """Note what the native config will have quantized, so the post-load walk skips it."""
+def _record_native_quantization(ledger, adapter, component_name, prepared):
+    """Record what the quantize-on-load converts, so that the later conversion leaves it."""
 
     log(prepared.descriptor.log_message())
-    is_fp8 = adapter.format.value == "fp8"
-    ledger.describe(component_name, fp8=is_fp8)
-    if prepared.quantization_config is None:
-        return
-    # Only a format load narrows the streamed set; an FP8 one has no such field and owns
-    # everything it was given.
-    streamed = getattr(prepared, "streamed_targets", ()) or targets
-    ledger.record_streamed(component_name, streamed, fp8=is_fp8)
+    ledger.describe(component_name, format_name=adapter.format_name)
+    if prepared.quantization_config is not None:
+        ledger.record_streamed(component_name, prepared.streamed_targets, format_name=adapter.format_name)
 
 
 def load_transformer(
@@ -181,15 +154,7 @@ def load_transformer(
     pipeline_stage_meta = uses_pipeline_stage_meta(getattr(model, "config", None))
     if fsdp_meta or replicated_meta or pipeline_stage_meta:
         if adapter is not None:
-            record_blockwise_ownership(
-                ledger,
-                adapter,
-                component_name,
-                targets,
-                wrap_attrs,
-                blockwise_transformer_descriptor(adapter, component_name, targets, wrap_attrs),
-                **_fp4_remainder(loader, component_name),
-            )
+            _record_blockwise(loader, adapter, component_name, targets, wrap_attrs)
         return loader.build_meta_transformer(
             wrapper_cls,
             request,
@@ -201,7 +166,7 @@ def load_transformer(
     quantization_config = None
     if adapter is not None:
         prepared = _prepare_native_load(
-            model,
+            loader,
             adapter,
             component_name,
             targets,
@@ -210,15 +175,7 @@ def load_transformer(
         )
         local_plan = loader.plan_eager_blockwise_fallback(prepared, targets, wrap_attrs)
         if local_plan is not None and local_plan.enabled:
-            record_blockwise_ownership(
-                ledger,
-                adapter,
-                component_name,
-                targets,
-                wrap_attrs,
-                blockwise_transformer_descriptor(adapter, component_name, targets, wrap_attrs, local=True),
-                **_fp4_remainder(loader, component_name),
-            )
+            _record_blockwise(loader, adapter, component_name, targets, wrap_attrs)
             component = loader.build_meta_transformer(
                 wrapper_cls,
                 request,
@@ -233,7 +190,7 @@ def load_transformer(
             raise UnsupportedLoadContract(
                 f"{component_name} uses a mapped checkpoint source but cannot enter local blockwise loading: {reason}"
             )
-        _record_native_quantization(ledger, adapter, component_name, prepared, targets)
+        _record_native_quantization(ledger, adapter, component_name, prepared)
         quantization_config = prepared.quantization_config
 
     load_kwargs = request.from_pretrained_kwargs()

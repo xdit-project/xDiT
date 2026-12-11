@@ -18,6 +18,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     ModelSettings,
     prefer_mha_v4,
 )
+from xfuser.model_executor.quant.targets import GemmTargets, Select
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     STANDARD_LOAD_ROUTES,
@@ -165,10 +166,10 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
         enable_tiling=True,
         enable_slicing=True,
         fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
+        gemm_formats=frozenset({"fp8", "int8"}),
+        gemm_implementations={"int8": ("torchao",)},
+        quantize_text_encoder=True,
         use_fp8_comms=True,
-        use_int8_gemms=True,
         supports_step_caching=True,
         use_parallel_vae=True,
     )
@@ -184,9 +185,19 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
                 "wrap_attrs": ["layers"],
             },
         },
-        fp8_gemm_module_list=["transformer.layers", "transformer.noise_refiner", "transformer.context_refiner"],
-        fp8_text_encoder_module_list=["text_encoder.layers"],
-        int8_gemm_module_list=["transformer.layers", "transformer.noise_refiner", "transformer.context_refiner"],
+        gemm_targets=GemmTargets(
+            transformer=Select(
+                roots=(
+                    "transformer.layers",
+                    "transformer.noise_refiner",
+                    "transformer.context_refiner",
+                )
+            ),
+            text_encoder=Select(roots=("text_encoder.layers",)),
+            # context_refiner processes the caption features. Sequence parallelism divides that
+            # short sequence between the ranks, so its GEMMs can get only some rows.
+            short_sequence=Select(roots=("transformer.context_refiner",)),
+        ),
         step_cache_config={
             "dbcache": DBCacheSettings(
                 adapter=CacheDitAdapterConfig(
@@ -198,19 +209,7 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
     )
 
     def _customize_settings(self, config) -> None:
-        """Exclude context_refiner from INT8 quant when sequence parallelism is active.
-
-        Both Ulysses and Ring attention split the sequence across GPUs.  The
-        caption features processed by ``context_refiner`` may be very short;
-        after SP chunking each GPU may see M <= 16, which is below the minimum
-        M required by the ``torch._int_mm`` kernel used by torch.compile.
-        """
         prefer_mha_v4(self.settings, "auto")
-        sp_world_size = (config.ulysses_degree or 1) * (config.ring_degree or 1)
-        if sp_world_size > 1 and config.use_int8_gemms:
-            self.settings.int8_gemm_module_list = [
-                m for m in self.settings.int8_gemm_module_list if m != "transformer.context_refiner"
-            ]
 
     def _get_compile_mode(self) -> str:
         # The pipeline batches both CFG branches into one transformer pass per step,
@@ -270,10 +269,10 @@ class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
     capabilities = ModelCapabilities(
         enable_tiling=True,
         enable_slicing=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
+        gemm_formats=frozenset({"fp8", "int8"}),
+        gemm_implementations={"int8": ("torchao",)},
+        quantize_text_encoder=True,
         use_fp8_comms=True,
-        use_int8_gemms=True,
         fully_shard_degree=True,
         use_parallel_vae=True,
     )
@@ -295,24 +294,20 @@ class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
                 "wrap_attrs": ["layers"],
             },
         },
-        fp8_gemm_module_list=["transformer.layers", "transformer.noise_refiner", "transformer.context_refiner"],
-        fp8_text_encoder_module_list=["text_encoder.layers"],
-        int8_gemm_module_list=["transformer.layers", "transformer.noise_refiner", "transformer.context_refiner"],
+        gemm_targets=GemmTargets(
+            transformer=Select(
+                roots=(
+                    "transformer.layers",
+                    "transformer.noise_refiner",
+                    "transformer.context_refiner",
+                )
+            ),
+            text_encoder=Select(roots=("text_encoder.layers",)),
+            # context_refiner processes the caption features. Sequence parallelism divides that
+            # short sequence between the ranks, so its GEMMs can get only some rows.
+            short_sequence=Select(roots=("transformer.context_refiner",)),
+        ),
     )
-
-    def _customize_settings(self, config) -> None:
-        """Exclude context_refiner from INT8 quant when sequence parallelism is active.
-
-        Both Ulysses and Ring attention split the sequence across GPUs.  The
-        caption features processed by ``context_refiner`` may be very short;
-        after SP chunking each GPU may see M <= 16, which is below the minimum
-        M required by the ``torch._int_mm`` kernel used by torch.compile.
-        """
-        sp_world_size = (config.ulysses_degree or 1) * (config.ring_degree or 1)
-        if sp_world_size > 1 and config.use_int8_gemms:
-            self.settings.int8_gemm_module_list = [
-                m for m in self.settings.int8_gemm_module_list if m != "transformer.context_refiner"
-            ]
 
     def _load_model(self) -> DiffusionPipeline:
         from diffusers import ZImagePipeline

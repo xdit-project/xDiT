@@ -1,5 +1,6 @@
 """Dependency-light contracts for text-encoder framework integration."""
 
+import importlib.machinery
 import importlib.util
 from pathlib import Path
 import sys
@@ -9,13 +10,27 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 ADAPTER_PATH = ROOT / "xfuser/model_executor/models/runner_models/loading/text_encoder_adapter.py"
-BACKENDS_PATH = ROOT / "xfuser/model_executor/models/runner_models/loading/fp8_backends.py"
-CONTRACTS_PATH = ROOT / "xfuser/model_executor/models/runner_models/loading/contracts.py"
+LOADING_DIR = ROOT / "xfuser/model_executor/models/runner_models/loading"
+
+
+# A synthetic package over the loading directory, so that the adapter module loads without the
+# rest of the app and its relative imports resolve.
+_PKG = "te_framework_pkg"
+
+
+def _package():
+    if _PKG not in sys.modules:
+        package = importlib.util.module_from_spec(importlib.machinery.ModuleSpec(_PKG, None, is_package=True))
+        package.__path__ = [str(LOADING_DIR)]
+        sys.modules[_PKG] = package
+    return sys.modules[_PKG]
 
 
 def _load_module(path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
+    _package()
+    spec = importlib.util.spec_from_file_location(f"{_PKG}.{name}", path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[f"{_PKG}.{name}"] = module
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
@@ -23,25 +38,39 @@ def _load_module(path, name):
 
 @pytest.fixture(scope="module")
 def modules():
-    return SimpleNamespace(
-        adapter=_load_module(ADAPTER_PATH, "te_framework_adapter"),
-        backends=_load_module(BACKENDS_PATH, "te_framework_backends"),
-        contracts=_load_module(CONTRACTS_PATH, "te_framework_contracts"),
-    )
+    return SimpleNamespace(adapter=_load_module(ADAPTER_PATH, "te_framework_adapter"))
 
 
-def _backend(modules, name, **capabilities):
-    c, b = modules.contracts, modules.backends
-    contract = SimpleNamespace(
-        requested_format=c.QuantizationFormat.FP8,
-        selected_backend=getattr(c.QuantizationBackend, name),
+def _backend(impl, **measured):
+    """The FP8 adapter of one implementation, with the given capability."""
+    from xfuser.model_executor.models.runner_models.loading.quant_adapter import Capability, adapter_class
+
+    return adapter_class("fp8", impl)(Capability(available=True, **measured))
+
+
+def _prepare(adapter, **overrides):
+    from xfuser.model_executor.models.runner_models.loading.quant_adapter import prepare_text_encoder_load
+
+    options = dict(
+        component_name="text_encoder",
+        roots=("encoder.block",),
+        leaf_format=lambda name: "fp8" if name.startswith("encoder.block.") else None,
+        whole=True,
     )
-    defaults = {
-        "aiter_block_scale": name == "AITER",
-        "torchao_fp8": name == "TORCHAO",
-    }
-    defaults.update(capabilities)
-    return b.select_fp8_backend(contract, capabilities=b.Fp8BackendCapabilities(**defaults))
+    options.update(overrides)
+    return prepare_text_encoder_load(adapter, **options)
+
+
+def _encoder_structure():
+    from torch import nn
+
+    return nn.ModuleDict(
+        {
+            "encoder": nn.ModuleDict({"block": nn.ModuleList([nn.Linear(4, 4)])}),
+            "shared": nn.Linear(4, 4),
+            "lm_head": nn.Linear(4, 4),
+        }
+    )
 
 
 def test_import_has_no_diffusers_or_transformers_dependency(monkeypatch):
@@ -161,59 +190,45 @@ def test_combined_mapping_rejects_component_overwrite(modules):
         )
 
 
-def test_torchao_te_native_plan_derives_safe_negative_mapping(modules, monkeypatch):
-    b = modules.backends
-    adapter = _backend(
-        modules,
-        "TORCHAO",
-        torchao_diffusers_streaming=True,
-        torchao_text_encoder_streaming=True,
-    )
+def test_torchao_te_native_plan_derives_safe_negative_mapping(monkeypatch):
+    adapter = _backend("torchao", te_streams=True)
     sentinel = object()
     captured = []
+    monkeypatch.setattr(adapter, "text_encoder_stream_config", lambda names: captured.append(names) or sentinel)
 
-    monkeypatch.setattr(
-        b,
-        "derive_untargeted_linear_exclusions",
-        lambda model, targets: ["shared", "lm_head"],
-    )
-
-    prepared = b.prepare_text_encoder_fp8_load(
-        adapter,
-        component_name="text_encoder",
-        targets=("encoder.block",),
-        model_factory=lambda: object(),
-        framework_config_factory=lambda backend, targets, exclusions: (
-            captured.append((backend, targets, exclusions)) or sentinel
-        ),
-    )
+    prepared = _prepare(adapter, model_factory=_encoder_structure)
 
     assert prepared.quantization_config is sentinel
-    assert captured == [
-        (
-            "torchao",
-            ("encoder.block",),
-            ("shared", "lm_head"),
-        )
-    ]
+    assert captured == [("shared", "lm_head")]
     assert prepared.descriptor.materialization_mode == "streaming"
+    assert prepared.streamed_targets == ("encoder.block",)
 
 
-def test_transformers_4_aiter_falls_back_to_post_load(modules):
-    b = modules.backends
+def test_aiter_te_native_plan_names_its_targets(monkeypatch):
+    adapter = _backend("aiter", te_streams=True)
+    sentinel = object()
+    captured = []
+    monkeypatch.setattr(adapter, "text_encoder_stream_config", lambda names: captured.append(names) or sentinel)
+
+    prepared = _prepare(adapter, model_factory=lambda: pytest.fail("must not inspect structure"))
+
+    assert prepared.quantization_config is sentinel
+    assert captured == [("encoder.block",)]
+    assert prepared.streamed_targets == ("encoder.block",)
+
+    partial = _prepare(adapter, whole=False)
+    assert partial.quantization_config is None
+    assert partial.descriptor.materialization_mode == "post_load"
+
+
+def test_transformers_4_aiter_falls_back_to_post_load():
     adapter = _backend(
-        modules,
-        "AITER",
-        aiter_transformers_streaming=False,
-        aiter_transformers_reason=("transformers>=5.0 streaming loader is unavailable"),
+        "aiter",
+        te_streams=False,
+        te_streams_reason="transformers>=5.0 streaming loader is unavailable",
     )
 
-    prepared = b.prepare_text_encoder_fp8_load(
-        adapter,
-        component_name="text_encoder",
-        targets=("encoder.block",),
-        model_factory=lambda: pytest.fail("must not inspect structure"),
-    )
+    prepared = _prepare(adapter, model_factory=lambda: pytest.fail("must not inspect structure"))
 
     assert prepared.quantization_config is None
     assert prepared.descriptor.materialization_mode == "post_load"
@@ -221,46 +236,33 @@ def test_transformers_4_aiter_falls_back_to_post_load(modules):
     assert "text_encoder" in prepared.descriptor.log_message()
 
 
-def test_transformers_4_raises_before_allocation_without_post_load(modules):
-    b = modules.backends
+def test_transformers_4_raises_before_allocation_without_post_load():
     adapter = _backend(
-        modules,
-        "AITER",
-        aiter_transformers_streaming=False,
-        aiter_transformers_reason="transformers>=5.0 is required",
+        "aiter",
+        te_streams=False,
+        te_streams_reason="transformers>=5.0 is required",
     )
     with pytest.raises(RuntimeError, match="before allocation"):
-        b.prepare_text_encoder_fp8_load(
-            adapter,
-            component_name="text_encoder",
-            targets=("encoder.block",),
-            supports_post_load=False,
-            model_factory=lambda: pytest.fail("must not allocate"),
-        )
+        _prepare(adapter, supports_post_load=False, model_factory=lambda: pytest.fail("must not allocate"))
 
 
-def test_missing_te_target_never_quantizes_all_linears(modules, monkeypatch):
-    b = modules.backends
-    adapter = _backend(
-        modules,
-        "TORCHAO",
-        torchao_text_encoder_streaming=True,
-    )
+def test_missing_te_target_never_quantizes_all_linears():
+    adapter = _backend("torchao", te_streams=True)
 
-    def unavailable(model, targets):
-        raise b.TargetMappingUnavailable("target mapping unavailable: missing")
-
-    monkeypatch.setattr(b, "derive_untargeted_linear_exclusions", unavailable)
-    prepared = b.prepare_text_encoder_fp8_load(
-        adapter,
-        component_name="text_encoder",
-        targets=("missing",),
-        model_factory=lambda: object(),
-    )
+    prepared = _prepare(adapter, roots=("missing",), model_factory=_encoder_structure)
 
     assert prepared.quantization_config is None
     assert prepared.descriptor.materialization_mode == "post_load"
     assert "target mapping unavailable" in prepared.descriptor.fallback_reason
+
+
+def test_a_text_encoder_load_that_the_runner_does_not_stream_converts_later():
+    adapter = _backend("torchao", te_streams=True)
+
+    prepared = _prepare(adapter, stream_quant=False, model_factory=lambda: pytest.fail("must not inspect structure"))
+
+    assert prepared.descriptor.materialization_mode == "post_load"
+    assert prepared.descriptor.fallback_reason == "streaming disabled by the runner"
 
 
 def test_installed_torchao_te_pipeline_uses_transformers_config(modules):

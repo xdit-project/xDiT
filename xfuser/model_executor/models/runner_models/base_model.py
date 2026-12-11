@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import Callable, List, Optional, Tuple, Generator, Union
+from typing import Callable, List, Mapping, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -17,8 +17,6 @@ from xfuser.compat import is_diffusers_import_error
 from xfuser.config import xFuserArgs
 from xfuser.envs import (
     PACKAGES_CHECKER,
-    _is_hip,
-    _is_cuda,
     _is_npu,
     bind_group_norm,
     get_device,
@@ -50,6 +48,7 @@ from xfuser.model_executor.cache.presets import (
 )
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
 from xfuser.core.spectral_progressive_diffusion.hooks import spd_request
+from xfuser.model_executor.quant.targets import GemmTargets
 from xfuser.core.distributed import (
     get_world_group,
     get_model_replica_group,
@@ -81,16 +80,11 @@ from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     LoadRoute,
 )
-from xfuser.model_executor.models.runner_models.loading.quantization_plan import (
-    apply_fp8_override_cli_to_settings,
-)
 from xfuser.model_executor.pipefusion import (
     pipefusion_recompile_limit,
     record_pipefusion_stage_calls,
     replay_pipefusion_stage_calls,
 )
-
-packages_info = PACKAGES_CHECKER.get_packages_info()
 
 
 def _profiler_device_activities() -> list:
@@ -250,13 +244,12 @@ class ModelCapabilities:
     use_vae_channels_last_format: bool = True
     vae_dtype: bool = False
     # Other features
-    use_int8_gemms: bool = False
-    use_aiter_int8_gemms: bool = False
-    use_fp8_gemms: bool = False
-    use_fp8_text_encoder: bool = False
-    use_fp4_gemms: bool = False
-    use_fp6_gemms: bool = False
-    use_a6w4_gemms: bool = False
+    # The GEMM quantization formats this model supports, with the names that --gemm_quantization uses.
+    gemm_formats: frozenset = frozenset()
+    # For a format in this mapping, the model supports only the listed implementations.
+    # A format that is not in the mapping can use each implementation.
+    gemm_implementations: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
+    quantize_text_encoder: bool = False
     supports_step_caching: bool = False
     supports_spd: bool = False
     supports_lora: bool = False
@@ -313,13 +306,9 @@ class ModelSettings:
     model_output_type: Optional[str] = None
     mod_value: Optional[int] = None
     fps: Optional[int] = None
-    int8_gemm_module_list: List[str] = None
-    fp8_gemm_module_list: List[str] = None
-    fp8_text_encoder_module_list: List[str] = None
-    fp8_gemm_include_suffixes: Optional[Tuple[str, ...]] = None
-    fp4_gemm_module_list: List[str] = None
-    fp8_precision_overrides: Tuple[str] = None
-    fp8_precision_override_suffixes: Tuple[str] = None
+    # The modules that a run can quantize, and the subset that takes the high format of a tiered run.
+    # The run names the formats with --gemm_quantization.
+    gemm_targets: Optional[GemmTargets] = None
     fbcache_thresh: float = 0.12
     step_cache_config: Optional[ModelCacheConfig] = None
     # FSDP strategy is just for the components to be sharded - other components will be moved to correct device automatically
@@ -516,15 +505,14 @@ class xFuserModel(abc.ABC):
         pass
 
     def _update_model_settings(self, config: xFuserArgs) -> None:
-        if config.use_fp4_gemms:
-            apply_fp8_override_cli_to_settings(config, self.settings)
-        te_targets = self.settings.fp8_text_encoder_module_list
-        if te_targets and config.use_fp8_gemms and not config.use_fp8_text_encoder:
-            # Said out loud because text-encoder FP8 is opt-in: an encoder left bf16 is otherwise
-            # indistinguishable from --use_fp8_gemms failing to take effect.
+        targets = self.settings.gemm_targets
+        te_targets = targets.text_encoder.roots if targets is not None else ()
+        if te_targets and config.gemm_quantization_spec.enabled and not config.quantize_text_encoder:
+            # The text encoder is quantized only on request. Without this message, an encoder that
+            # stays bf16 looks like a --gemm_quantization that has no effect.
             log(
-                f"--use_fp8_gemms covers the transformer; {type(self).__name__}'s "
-                f"{len(te_targets)} text-encoder target(s) stay bf16. Add --use_fp8_text_encoder "
+                f"--gemm_quantization covers the transformer; {type(self).__name__}'s "
+                f"{len(te_targets)} text-encoder target(s) stay bf16. Add --quantize_text_encoder "
                 f"to quantize them too, for less memory at some risk to text conditioning."
             )
 
@@ -946,10 +934,7 @@ class xFuserModel(abc.ABC):
                 or config.memory_efficient_replicated_load
             ):
                 raise ValueError("Startup LoRA fusion requires eager, unquantized loading without FSDP or PipeFusion.")
-            if (
-                not config.gemm_quantization_spec.is_pure("none")
-                and not self.capabilities.supports_lora_with_quantized_gemms
-            ):
+            if config.gemm_quantization_spec.enabled and not self.capabilities.supports_lora_with_quantized_gemms:
                 raise ValueError(
                     f"Model {self.settings.model_name} requires eager, unquantized loading for startup LoRA fusion."
                 )
@@ -963,15 +948,22 @@ class xFuserModel(abc.ABC):
                 config, key, None
             )  # Some config options might not be set in the CLI, such as support for specific attention backends.
             supported = getattr(self.capabilities, key)
-            if key == "use_int8_gemms":
-                # Each INT8 backend has its own flag; the load contract refuses the one a model lacks.
-                supported = supported or self.capabilities.use_aiter_int8_gemms
             if isinstance(config_value, int) and not isinstance(config_value, bool):
                 if not supported and config_value > 1:
                     raise ValueError(f"Model {self.settings.model_name} does not support {key}.")
             else:
                 if config_value and not supported:
                     raise ValueError(f"Model {self.settings.model_name} does not support {key}.")
+
+        requested = config.gemm_quantization_spec.formats - {"none"}
+        supported = self.capabilities.gemm_formats
+        unsupported = sorted(requested - supported)
+        if unsupported:
+            raise ValueError(
+                f"Model {self.settings.model_name} does not support GEMM "
+                f"format(s) {', '.join(unsupported)}; it supports "
+                + (", ".join(sorted(supported)) if supported else "none")
+            )
 
         if config.cache_method:
             if not self.capabilities.supports_step_caching:
@@ -1058,27 +1050,6 @@ class xFuserModel(abc.ABC):
         if self.settings.model_output_type == "video" and not self.settings.fps:
             raise ValueError(f"Model {self.settings.model_name} produces video output but fps is not set.")
 
-        if config.use_fp6_gemms and _is_cuda():
-            raise ValueError(
-                "--use_fp6_gemms requires the AITER MXFP6 ASM backend on ROCm gfx950; CUDA is not supported."
-            )
-        if config.use_fp6_gemms and _is_hip() and not packages_info.get("has_aiter", False):
-            raise ValueError("MXFP6 GEMMs on ROCm gfx950 require AITER with the A6W6 ASM backend.")
-        if config.use_a6w4_gemms and _is_cuda():
-            raise ValueError("A6W4 requires the AITER mixed-MXFP ASM backend on ROCm gfx950; CUDA is not supported.")
-        if config.use_a6w4_gemms and _is_hip() and not packages_info.get("has_aiter", False):
-            raise ValueError("A6W4 on ROCm gfx950 requires AITER mixed-MXFP ASM.")
-
-        if config.use_fp4_gemms:
-            if _is_hip() and not packages_info.get("has_aiter", False):
-                raise ValueError("FP4 GEMMs on ROCm require AITER.")
-            if _is_cuda():
-                major, _ = torch.cuda.get_device_capability()
-                if major < 10:
-                    raise ValueError(
-                        f"NVFP4 GEMMs require CUDA capability >= 10.0 (Blackwell). "
-                        f"Detected: {torch.cuda.get_device_capability()}"
-                    )
         validate_vae_config(config, self.capabilities, self.settings)
 
         if config.distilled_transformer_path or config.distilled_transformer_2_path:

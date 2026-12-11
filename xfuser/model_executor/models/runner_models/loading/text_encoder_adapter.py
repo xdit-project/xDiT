@@ -1,8 +1,8 @@
 """Lazy Diffusers/Transformers boundary for text-encoder loading.
 
-Backend selection and fallback policy live in ``fp8_backends``.  This module
-only translates an already-selected backend and exact component targets into
-framework configuration objects.
+Backend selection lives in ``backend_selection``, and the fallback policy of a load in
+``quant_adapter``. This module only translates an already-selected backend and exact component
+targets into framework configuration objects.
 """
 
 from dataclasses import dataclass

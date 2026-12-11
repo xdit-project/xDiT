@@ -1,26 +1,8 @@
-"""Dependency-light contracts for checkpoint materialization and quantization."""
+"""Dependency-light contracts for checkpoint materialization."""
 
 from dataclasses import dataclass
 from enum import Enum, Flag, auto
 from typing import FrozenSet, Mapping, Protocol, runtime_checkable
-
-
-class QuantizationFormat(str, Enum):
-    NONE = "none"
-    FP8 = "fp8"
-    FP4 = "fp4"
-    FP8_FP4 = "fp8_fp4"
-    FP6 = "fp6"
-    FP4_FP6 = "fp4_fp6"
-    A6W4 = "a6w4"
-    FP4_A6W4 = "fp4_a6w4"
-    INT8 = "int8"
-
-
-class QuantizationBackend(str, Enum):
-    NONE = "none"
-    AITER = "aiter"
-    TORCHAO = "torchao"
 
 
 class MaterializationMode(str, Enum):
@@ -69,9 +51,8 @@ class CheckpointTensorReader(Protocol):
 class LoadDeclaration:
     """What one runner has declared it can construct before weights are allocated.
 
-    This is a derived instance view over the three objects a runner carries:
-    ``quantization_contracts`` comes from ``ModelCapabilities`` (its fp8/fp4/int8 flags)
-    and ``materialization_modes`` from the final ``ModelSettings.fsdp_strategy``. Static
+    This is a derived instance view over the objects a runner carries:
+    ``materialization_modes`` comes from the final ``ModelSettings.fsdp_strategy``. Static
     component intent, replicated-meta support, and load routes come from the runner's
     frozen ``LoadSupport``.
 
@@ -88,11 +69,6 @@ class LoadDeclaration:
     materialization_modes: FrozenSet[MaterializationMode] = frozenset({MaterializationMode.EAGER})
     construction_seam: ConstructionSeam | None = None
     routes: LoadRoute = STANDARD_LOAD_ROUTES
-    quantization_formats: FrozenSet[QuantizationFormat] = frozenset({QuantizationFormat.NONE})
-    quantization_backends: FrozenSet[QuantizationBackend] = frozenset({QuantizationBackend.NONE})
-    quantization_contracts: FrozenSet[tuple[QuantizationFormat, QuantizationBackend]] = frozenset(
-        {(QuantizationFormat.NONE, QuantizationBackend.NONE)}
-    )
 
     @property
     def meta_transformers(self) -> tuple[str, ...]:
@@ -103,47 +79,16 @@ class LoadDeclaration:
         return tuple(dict.fromkeys(self.meta_transformers + self.local_meta_transformers))
 
     @classmethod
-    def meta(
-        cls,
-        *transformers: str,
-        replicated: bool = False,
-        quantization_formats=(),
-        quantization_backends=(),
-    ) -> "LoadDeclaration":
+    def meta(cls, *transformers: str, replicated: bool = False) -> "LoadDeclaration":
         modes = {MaterializationMode.EAGER, MaterializationMode.FSDP_META}
         if replicated:
             modes.add(MaterializationMode.REPLICATED_META)
-        formats = frozenset(quantization_formats or {QuantizationFormat.NONE})
-        if QuantizationFormat.FP8 in formats and QuantizationFormat.FP4 in formats:
-            formats = formats | {QuantizationFormat.FP8_FP4}
-        if QuantizationFormat.FP4 in formats and QuantizationFormat.FP6 in formats:
-            formats = formats | {QuantizationFormat.FP4_FP6}
-        backends = frozenset(quantization_backends or {QuantizationBackend.NONE})
-        contracts = {
-            (format_, backend)
-            for format_ in formats
-            for backend in backends
-            if (format_ is QuantizationFormat.NONE) == (backend is QuantizationBackend.NONE)
-            and (
-                format_
-                not in (
-                    QuantizationFormat.FP6,
-                    QuantizationFormat.FP4_FP6,
-                    QuantizationFormat.A6W4,
-                    QuantizationFormat.FP4_A6W4,
-                )
-                or backend is QuantizationBackend.AITER
-            )
-        }
         return cls(
             fsdp_meta_transformers=tuple(transformers),
             replicated_meta_transformers=(tuple(transformers) if replicated else ()),
             local_meta_transformers=tuple(transformers),
             materialization_modes=frozenset(modes),
             construction_seam=ConstructionSeam.LOAD_TRANSFORMER,
-            quantization_formats=formats,
-            quantization_backends=backends,
-            quantization_contracts=frozenset(contracts),
         )
 
     @classmethod
@@ -155,50 +100,6 @@ class LoadDeclaration:
         fsdp_strategy: Mapping[str, Mapping] | None = None,
     ) -> "LoadDeclaration":
         """Resolve one model's static spec against final instance settings."""
-
-        contracts = {(QuantizationFormat.NONE, QuantizationBackend.NONE)}
-        if getattr(model_capabilities, "use_fp8_gemms", False):
-            contracts.update(
-                {
-                    (QuantizationFormat.FP8, QuantizationBackend.AITER),
-                    (QuantizationFormat.FP8, QuantizationBackend.TORCHAO),
-                }
-            )
-        if getattr(model_capabilities, "use_fp4_gemms", False):
-            contracts.update(
-                {
-                    (QuantizationFormat.FP4, QuantizationBackend.AITER),
-                    (QuantizationFormat.FP4, QuantizationBackend.TORCHAO),
-                }
-            )
-        if getattr(model_capabilities, "use_fp8_gemms", False) and getattr(model_capabilities, "use_fp4_gemms", False):
-            contracts.update(
-                {
-                    (
-                        QuantizationFormat.FP8_FP4,
-                        QuantizationBackend.AITER,
-                    ),
-                    (
-                        QuantizationFormat.FP8_FP4,
-                        QuantizationBackend.TORCHAO,
-                    ),
-                }
-            )
-        supports_fp4 = getattr(model_capabilities, "use_fp4_gemms", False)
-        supports_fp6 = getattr(model_capabilities, "use_fp6_gemms", False)
-        if supports_fp6:
-            contracts.add((QuantizationFormat.FP6, QuantizationBackend.AITER))
-        if supports_fp4 and supports_fp6:
-            contracts.add((QuantizationFormat.FP4_FP6, QuantizationBackend.AITER))
-        supports_a6w4 = getattr(model_capabilities, "use_a6w4_gemms", False)
-        if supports_a6w4:
-            contracts.add((QuantizationFormat.A6W4, QuantizationBackend.AITER))
-        if supports_fp4 and supports_a6w4:
-            contracts.add((QuantizationFormat.FP4_A6W4, QuantizationBackend.AITER))
-        if getattr(model_capabilities, "use_int8_gemms", False):
-            contracts.add((QuantizationFormat.INT8, QuantizationBackend.TORCHAO))
-        if getattr(model_capabilities, "use_aiter_int8_gemms", False):
-            contracts.add((QuantizationFormat.INT8, QuantizationBackend.AITER))
 
         modes = {MaterializationMode.EAGER}
         seam = None
@@ -223,8 +124,6 @@ class LoadDeclaration:
             seam = ConstructionSeam.LOAD_TRANSFORMER
         if replicated_transformers:
             modes.add(MaterializationMode.REPLICATED_META)
-        formats = frozenset(format_ for format_, _ in contracts)
-        backends = frozenset(backend for _, backend in contracts)
         return cls(
             fsdp_meta_transformers=fsdp_transformers,
             replicated_meta_transformers=replicated_transformers,
@@ -233,16 +132,11 @@ class LoadDeclaration:
             materialization_modes=frozenset(modes),
             construction_seam=seam,
             routes=load_support.routes,
-            quantization_formats=formats,
-            quantization_backends=backends,
-            quantization_contracts=frozenset(contracts),
         )
 
 
 @dataclass(frozen=True)
 class LoadContract:
-    requested_format: QuantizationFormat
-    selected_backend: QuantizationBackend
     materialization_mode: MaterializationMode
 
 
@@ -311,72 +205,6 @@ def assert_requested_materialization_is_honoured(config, *, world_size: int) -> 
             f"--memory_efficient_replicated_load conflicts with {named}: that degree already "
             "splits the weights, so there is no replicated copy to fill."
         )
-
-
-def assert_offload_is_compatible_with_format(
-    config,
-    *,
-    requested_format: QuantizationFormat,
-    selected_backend: QuantizationBackend,
-) -> None:
-    """Refuse CPU-offload contracts that AITER FP4 cannot honor safely.
-
-    Mixed FP4+FP6 still uses the inherited MXFP4 walker for its primary weights.
-    That walker derives the packing device from each source parameter, so every
-    CPU-offload mode leaves the primary weights on an unsupported CPU packing
-    path. Pure FP6 is different: its walker packs on the requested GPU and can
-    evict each packed leaf immediately, so it remains allowed.
-
-    Group offloading moves a module's parameters between host and device around each
-    call. AITER FP4 weights survive neither leg. With --group_offload_low_cpu_mem the
-    hook pins each tensor first, and torch has no pin_memory for Float4_e2m1fn_x2, so
-    the offload raises from inside the hook. Without it, AITER's quant module binds a
-    device from the parameter it is handed, and a parameter on the host resolves to an
-    invalid ordinal, which reaches AITER's own abort and kills the rank with SIGABRT
-    and no Python traceback.
-
-    Scoped to the AITER backend because that is where both failures were measured;
-    CUDA FP4 packs through TorchAO tensor subclasses, whose offload behaviour is
-    untested here and would be a different claim.
-    """
-
-    if selected_backend is not QuantizationBackend.AITER:
-        return
-    if requested_format in {
-        QuantizationFormat.FP4_FP6,
-        QuantizationFormat.A6W4,
-        QuantizationFormat.FP4_A6W4,
-    }:
-        offload_flags = tuple(
-            flag
-            for flag in (
-                "enable_model_cpu_offload",
-                "enable_sequential_cpu_offload",
-                "enable_group_cpu_offload",
-            )
-            if getattr(config, flag, False)
-        )
-        if offload_flags:
-            named_flags = ", ".join(f"--{flag}" for flag in offload_flags)
-            raise UnsupportedLoadContract(
-                f"{named_flags} cannot be combined with {requested_format.value} "
-                "on the AITER backend: mixed-MXFP packing requires GPU-resident "
-                "source weights."
-            )
-    if requested_format not in (QuantizationFormat.FP4, QuantizationFormat.FP8_FP4):
-        return
-    if not getattr(config, "enable_group_cpu_offload", False):
-        return
-    detail = (
-        "torch cannot pin a Float4_e2m1fn_x2 tensor"
-        if getattr(config, "group_offload_low_cpu_mem", False)
-        else "AITER binds a device from the parameter it is given, and a host parameter resolves to an invalid ordinal"
-    )
-    raise UnsupportedLoadContract(
-        f"--enable_group_cpu_offload cannot be combined with {requested_format.name} "
-        f"on the AITER backend: {detail}. Offload the model at FP8 or bf16, or run "
-        f"{requested_format.name} without offload."
-    )
 
 
 def assert_offload_is_compatible_with_sharding(config) -> None:
@@ -453,8 +281,6 @@ def validate_materialization_contract(
 
 def select_load_contract(
     *,
-    requested_format: QuantizationFormat,
-    selected_backend: QuantizationBackend,
     materialization_mode: MaterializationMode,
     declaration: LoadDeclaration,
     fsdp_strategy: Mapping[str, Mapping],
@@ -462,90 +288,10 @@ def select_load_contract(
 ) -> LoadContract:
     """Validate a complete contract before model allocation or collectives."""
 
-    if (
-        requested_format,
-        selected_backend,
-    ) not in declaration.quantization_contracts:
-        raise UnsupportedLoadContract(
-            f"{selected_backend.name} backend for {requested_format.name} is not declared by {runner_name}"
-        )
-    if (requested_format is QuantizationFormat.NONE) != (selected_backend is QuantizationBackend.NONE):
-        raise UnsupportedLoadContract(f"{runner_name} cannot pair {requested_format.name} with {selected_backend.name}")
-    if (
-        requested_format
-        in {
-            QuantizationFormat.A6W4,
-            QuantizationFormat.FP4_A6W4,
-        }
-        and materialization_mode is not MaterializationMode.EAGER
-    ):
-        raise UnsupportedLoadContract(f"{requested_format.value} currently requires eager materialization")
     validate_materialization_contract(
         declaration,
         materialization_mode,
         fsdp_strategy,
         runner_name=runner_name,
     )
-    return LoadContract(
-        requested_format=requested_format,
-        selected_backend=selected_backend,
-        materialization_mode=materialization_mode,
-    )
-
-
-def select_runtime_quantization(
-    config,
-    *,
-    aiter_fp8_active: bool,
-    cuda_active: bool,
-) -> tuple[QuantizationFormat, QuantizationBackend]:
-    """Translate current flags/platform selection into the explicit contract."""
-
-    use_fp8 = bool(getattr(config, "use_fp8_gemms", False))
-    use_fp4 = bool(getattr(config, "use_fp4_gemms", False))
-    use_int8 = bool(getattr(config, "use_int8_gemms", False))
-    use_fp6 = bool(getattr(config, "use_fp6_gemms", False))
-    use_a6w4 = bool(getattr(config, "use_a6w4_gemms", False))
-    if use_a6w4 and (use_fp6 or use_fp8 or use_int8):
-        raise UnsupportedLoadContract("A6W4 cannot be combined with FP6, FP8, or INT8 modes")
-    if use_a6w4 and cuda_active:
-        raise UnsupportedLoadContract("AITER A6W4 requires ROCm gfx950; CUDA is not supported")
-
-    if use_fp6 and use_fp8:
-        raise UnsupportedLoadContract("FP8 cannot be combined with an FP6 mode; FP6 owns the declared FP8 targets")
-    if use_fp6 and use_int8:
-        raise UnsupportedLoadContract("INT8 cannot be combined with an FP6 mode")
-    if use_fp6 and cuda_active:
-        raise UnsupportedLoadContract("AITER MXFP6 requires ROCm gfx950; CUDA is not supported")
-
-    if use_int8 and (use_fp8 or use_fp4):
-        others = "FP8 + FP4" if (use_fp8 and use_fp4) else ("FP8" if use_fp8 else "FP4")
-        raise UnsupportedLoadContract(f"INT8 cannot be combined with {others}")
-    if use_fp6:
-        format_ = QuantizationFormat.FP4_FP6 if use_fp4 else QuantizationFormat.FP6
-        return format_, QuantizationBackend.AITER
-    if use_a6w4:
-        format_ = QuantizationFormat.FP4_A6W4 if use_fp4 else QuantizationFormat.A6W4
-        return format_, QuantizationBackend.AITER
-    if use_fp8 and use_fp4:
-        format_ = QuantizationFormat.FP8_FP4
-    elif use_fp8:
-        format_ = QuantizationFormat.FP8
-    elif use_fp4:
-        format_ = QuantizationFormat.FP4
-    elif use_int8:
-        format_ = QuantizationFormat.INT8
-    else:
-        return QuantizationFormat.NONE, QuantizationBackend.NONE
-
-    if format_ is QuantizationFormat.FP8:
-        backend = QuantizationBackend.AITER if aiter_fp8_active else QuantizationBackend.TORCHAO
-    elif format_ in (
-        QuantizationFormat.FP4,
-        QuantizationFormat.FP8_FP4,
-        QuantizationFormat.INT8,
-    ):
-        backend = QuantizationBackend.TORCHAO if cuda_active else QuantizationBackend.AITER
-    else:
-        backend = QuantizationBackend.TORCHAO
-    return format_, backend
+    return LoadContract(materialization_mode=materialization_mode)

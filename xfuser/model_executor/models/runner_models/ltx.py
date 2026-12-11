@@ -17,6 +17,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     register_model,
     xFuserModel,
 )
+from xfuser.model_executor.quant.targets import GemmTargets, Select
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     LoadRoute,
@@ -289,7 +290,9 @@ class xFuserLTX2VideoModel(xFuserModel):
         model_name="Lightricks/LTX-2",
         output_name="ltx_2_video",
         model_output_type="video",
-        fp8_gemm_module_list=["transformer.transformer_blocks"],
+        gemm_targets=GemmTargets(
+            transformer=Select(roots=("transformer.transformer_blocks",)),
+        ),
         fps=24,
         resolution_divisor=64,
         step_cache_config={
@@ -313,7 +316,7 @@ class xFuserLTX2VideoModel(xFuserModel):
         ring_degree=True,
         enable_tiling=True,
         enable_slicing=True,
-        use_fp8_gemms=True,
+        gemm_formats=frozenset({"fp8"}),
         supports_step_caching=True,
         fully_shard_degree=True,
         use_parallel_vae=True,
@@ -472,13 +475,12 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
         ring_degree=True,
         enable_tiling=True,
         use_parallel_vae=True,
-        use_fp8_gemms=True,
-        use_fp4_gemms=True,
+        gemm_formats=frozenset({"fp8", "fp4"}),
         profile_capture_phase=True,
     )
 
     def _load_model(self) -> DiffusionPipeline:
-        if not self.config.gemm_quantization_spec.is_pure("none") and self.loader.replicated_broadcast_load():
+        if self.config.gemm_quantization_spec.enabled and self.loader.replicated_broadcast_load():
             raise ValueError("LTX-2.5 distilled replicated loading currently requires unquantized GEMMs.")
         from diffusers import (
             LTX2ImageToVideoPipeline,
@@ -809,8 +811,9 @@ class xFuserLTX25DistilledVideoModel(_xFuserLTX25VideoModelBase):
         fps=24,
         resolution_divisor=64,
         valid_tasks=["t2v", "i2v"],
-        fp8_gemm_module_list=["transformer.transformer_blocks"],
-        fp4_gemm_module_list=["transformer.transformer_blocks"],
+        gemm_targets=GemmTargets(
+            transformer=Select(roots=("transformer.transformer_blocks",)),
+        ),
         fsdp_strategy={
             "transformer": {
                 "wrap_attrs": ["transformer_blocks"],
@@ -865,6 +868,7 @@ class xFuserLTX25FullVideoModel(_xFuserLTX25VideoModelBase):
         fps=24,
         resolution_divisor=64,
         valid_tasks=["t2v", "i2v"],
-        fp8_gemm_module_list=["transformer.transformer_blocks"],
-        fp4_gemm_module_list=["transformer.transformer_blocks"],
+        gemm_targets=GemmTargets(
+            transformer=Select(roots=("transformer.transformer_blocks",)),
+        ),
     )

@@ -1,13 +1,13 @@
-"""Place a loaded pipeline on the local device, quantizing whatever the load left in bf16.
+"""Place a loaded pipeline on the local device, and quantize what the load left in full precision.
 
 The non-sharded counterpart to ``shard``: one rank owns the whole pipeline, so placement is a
-``pipe.to`` rather than a collective. Components the load already quantized are skipped here, which
-is what makes the walks below no-ops on the streaming paths rather than a second quantization.
+``pipe.to`` rather than a collective. The conversion leaves the modules that the load already
+quantized.
 
-Two of the walks differ only in which side of the device move they run on. AITER rewrites a module
-layer-by-layer while it is still on the host, so it has to convert before the move or it needs the
-bf16 module resident on the device first; torchao swaps in tensor subclasses that expect their final
-device, so it converts after.
+The conversion runs one time before the device move and one time after it. Each backend states
+the side that it converts on: a backend that packs each weight on the device converts while the
+pipeline is on the host, so that the device never holds the full-precision pipeline, and a
+backend that stores tensor-subclass weights converts on the final device.
 """
 
 import torch
@@ -19,43 +19,15 @@ from xfuser.core.utils.runner_utils import (
     move_module_to_device,
     rgetattr,
 )
-from xfuser.envs import _is_cuda, get_device
-from .format_backends import (
-    module_path_is_covered,
-    module_paths_overlap,
-    prepare_native_transformer_format_load,
-)
-
-
-def conversion_filter(module_path, excluded_paths, include_suffixes=None):
-    """Decide whether to convert ``module_path``, and how to filter inside it.
-
-    Returns ``(False, None)`` when an excluded path already covers the module, ``(True, None)`` when
-    the whole module converts, and ``(True, filter_fn)`` when only part of it does because an
-    excluded path sits below it or the run pins conversion to certain suffixes.
-    """
-
-    overlapping = tuple(path for path in excluded_paths if module_paths_overlap(module_path, path))
-    if any(module_path_is_covered(module_path, path) for path in overlapping):
-        return False, None
-    descendants = tuple(path for path in overlapping if module_path_is_covered(path, module_path))
-    if not descendants and not include_suffixes:
-        return True, None
-
-    def filter_fn(_module, fqn):
-        full_path = module_path if not fqn else f"{module_path}.{fqn}"
-        if include_suffixes and not full_path.endswith(tuple(include_suffixes)):
-            return False
-        return not any(module_path_is_covered(full_path, path) for path in descendants)
-
-    return True, filter_fn
+from xfuser.envs import get_device
+from .quant_adapter import descriptor_for
 
 
 def place_pipeline_components(loader) -> None:
     """Fill, quantize and move an unsharded pipeline to this rank's device."""
 
     model = loader.model
-    local_rank = get_world_group().local_rank
+    device = get_device(get_world_group().local_rank)
     offload_requested = (
         model.config.enable_model_cpu_offload
         or model.config.enable_sequential_cpu_offload
@@ -68,250 +40,41 @@ def place_pipeline_components(loader) -> None:
     if loader.replicated_broadcast_load():
         loader.broadcast_fill_replicated(offload_requested)
 
-    adapter = loader.backends.fp8
-    if adapter is not None and adapter.converts_before_device_move:
-        _convert_fp8_on_host(loader, adapter, local_rank, offload_requested)
-
+    quantize_pipeline(loader, device, offload=offload_requested, before_device_move=True)
     if not offload_requested:
         modules = [c for c in model.pipe.components.values() if isinstance(c, torch.nn.Module)]
         # The replicated fill can leave torchao NVFP4 weights, which pipe.to (Module.to) rejects.
         if any(module_has_nvfp4_weights(module) for module in modules):
             for module in modules:
-                move_module_to_device(module, get_device(local_rank))
+                move_module_to_device(module, device)
         else:
-            model.pipe = model.pipe.to(get_device(local_rank))
+            model.pipe = model.pipe.to(device)
     else:
-        # Before FP4/FP6 setup, which quantizes a resident component where it lies.
+        # The conversion after the move quantizes a resident component where it is, so the
+        # components that stay on the device with offload move there first.
         for name in model._offload_resident_components():
-            move_module_to_device(getattr(model.pipe, name), get_device(local_rank))
-
-    if model.config.use_fp4_gemms:
-        if _is_cuda():
-            setup_nvfp4_gemms(loader, local_rank)
-        else:
-            setup_mxfp4_gemms(loader, local_rank)
-    elif getattr(model.config, "use_fp6_gemms", False):
-        setup_mxfp6_gemms(loader, local_rank)
-    elif getattr(model.config, "use_a6w4_gemms", False):
-        setup_mixed_mxfp_gemms(loader, local_rank)
-
-    # FP4 setup owns its own hybrid FP8 path and any declared FP8-only modules, so the generic walk
-    # would re-quantize inside the hybrid wrappers it just built.
-    if adapter is not None and not adapter.converts_before_device_move and not model.config.use_fp4_gemms:
-        _convert_fp8_on_device(loader, adapter, local_rank)
-
-    if model.config.use_int8_gemms:
-        _convert_int8_on_device(loader, local_rank)
+            move_module_to_device(getattr(model.pipe, name), device)
+    quantize_pipeline(loader, device, offload=offload_requested, before_device_move=False)
 
 
-def setup_mxfp4_gemms(loader, local_rank) -> None:
-    """Apply the selected ROCm MXFP4 conversion plan."""
-    _setup_format_gemms(loader, local_rank, stream_quant=True)
+def quantize_pipeline(loader, device, *, offload: bool, before_device_move: bool) -> None:
+    """Quantize each declared target with the backends that convert on this side of the device move."""
 
-
-def setup_mxfp6_gemms(loader, local_rank) -> None:
-    """Quantize the selected ROCm targets to MXFP6."""
-    _setup_format_gemms(loader, local_rank, stream_quant=True)
-
-
-def setup_mixed_mxfp_gemms(loader, local_rank) -> None:
-    """Quantize pure A6W4 targets through the mixed adapter."""
-    model = loader.model
-    adapter = loader.backends.mixed_mxfp
-    for module_name in loader.quantization_plan.module_list("a6w4"):
-        convert, filter_fn = conversion_filter(module_name, loader.quantization_ledger.streaming_targets)
-        if not convert:
-            continue
-        kwargs = {"filter_fn": filter_fn} if filter_fn is not None else {}
-        adapter.convert_module(
-            rgetattr(model.pipe, module_name),
-            device=get_device(local_rank),
-            **kwargs,
-        )
-
-
-def setup_nvfp4_gemms(loader, local_rank) -> None:
-    """Quantize the FP4 modules to NVFP4, the format CUDA runs."""
-    _setup_format_gemms(loader, local_rank, stream_quant=False)
-
-
-def _setup_format_gemms(loader, local_rank, *, stream_quant) -> None:
-    model = loader.model
-    adapter = loader.backends.format
-    format_entries = getattr(loader.backends, "format_entries", None)
-    module_names = format_entries() if callable(format_entries) else tuple(model.settings.fp4_gemm_module_list or ())
-    use_fp6 = bool(getattr(model.config, "use_fp6_gemms", False))
-    pure_fp6 = use_fp6 and not model.config.use_fp4_gemms
-    offload_requested = any(
-        getattr(model.config, name, False)
-        for name in (
-            "enable_model_cpu_offload",
-            "enable_sequential_cpu_offload",
-            "enable_group_cpu_offload",
-        )
-    )
-    for module_name in module_names:
-        component_name = module_name.partition(".")[0]
-        convert, filter_fn = conversion_filter(
-            module_name,
-            loader.quantization_ledger.streaming_targets,
-        )
-        if not convert:
-            continue
-        # Some models balance performance against quality better by keeping some blocks at FP8
-        # while the rest go to FP4, rather than quantizing uniformly.
-        if loader.quantization_ledger.claim_description(component_name):
-            descriptor = prepare_native_transformer_format_load(
-                adapter,
-                component_name=component_name,
-                targets=loader.backends.format_targets_for(component_name),
-                stream_quant=stream_quant,
-                precision_prefixes=(() if pure_fp6 else (model.settings.fp8_precision_overrides or ())),
-                precision_suffixes=(() if pure_fp6 else (model.settings.fp8_precision_override_suffixes or ())),
-                hybrid=(False if pure_fp6 else model.config.use_hybrid_gemm_schedule),
-            ).descriptor
-            log(descriptor.log_message())
-        convert_kwargs = {}
-        if filter_fn is not None:
-            convert_kwargs["filter_fn"] = filter_fn
-        if pure_fp6 and offload_requested:
-            convert_kwargs["offload_to_cpu"] = True
-        adapter.convert_module(
-            rgetattr(model.pipe, module_name),
-            fp8_layers=(None if pure_fp6 else model.settings.fp8_precision_overrides),
-            fp8_suffix_layers=(None if pure_fp6 else model.settings.fp8_precision_override_suffixes),
-            hybrid=(False if pure_fp6 else model.config.use_hybrid_gemm_schedule),
-            device=get_device(local_rank),
-            **convert_kwargs,
-        )
-    if not pure_fp6:
-        setup_fp8_only_gemm_modules(loader, local_rank)
-
-
-def setup_fp8_only_gemm_modules(loader, local_rank) -> None:
-    """Quantize any target named for FP8 but not owned by the FP4 target list.
-
-    MoE models such as Wan2.2 rely on this: the low-noise transformer generates the fine detail and
-    needs more precision, while the rest of the model can take FP4. Mixed
-    FP4+FP6 mode gives these targets to MXFP6 rather than an FP8 backend.
-    """
-
-    model = loader.model
-    config = getattr(model, "config", None)
-    mixed_fp6 = bool(getattr(config, "use_fp6_gemms", False) and getattr(config, "use_fp4_gemms", False))
-    mixed_mxfp = bool(getattr(config, "use_a6w4_gemms", False) and getattr(config, "use_fp4_gemms", False))
-    fp4_modules = set(loader.quantization_plan.module_list("fp4"))
-    fp8_only_modules = [
-        name
-        for name in loader.quantization_plan.module_list()
-        if not any(module_path_is_covered(name, fp4_module) for fp4_module in fp4_modules)
-    ]
-    if not fp8_only_modules:
+    plan = loader.quantization_plan.gemm_plan
+    if plan is None or not plan.quantizes:
         return
-    adapter = (
-        loader.backends.fp6
-        if mixed_fp6
-        else (loader.backends.mixed_mxfp if mixed_mxfp else loader.backends.blockwise_fp8)
-    )
-    for module_name in fp8_only_modules:
-        excluded_paths = fp4_modules | loader.quantization_ledger.already_quantized(fp8=not (mixed_fp6 or mixed_mxfp))
-        convert, filter_fn = conversion_filter(
-            module_name,
-            excluded_paths,
-            include_suffixes=model.settings.fp8_gemm_include_suffixes,
+    ledger = loader.quantization_ledger
+    for root in plan.roots():
+        counts = loader.backends.quantize(
+            rgetattr(loader.model.pipe, root),
+            root,
+            device=device,
+            offload=offload,
+            before_device_move=before_device_move,
         )
-        if not convert:
-            continue
-        convert_kwargs = {}
-        if filter_fn is not None:
-            convert_kwargs["filter_fn"] = filter_fn
-        adapter.convert_module(
-            rgetattr(model.pipe, module_name),
-            device=get_device(local_rank),
-            **convert_kwargs,
-        )
-
-
-def _convert_fp8_on_host(loader, adapter, local_rank, offload_requested) -> None:
-    model = loader.model
-    for module_name in loader.quantization_plan.module_list():
-        convert, filter_fn = conversion_filter(
-            module_name,
-            loader.quantization_ledger.fp8_streaming_targets,
-            include_suffixes=model.settings.fp8_gemm_include_suffixes,
-        )
-        if not convert:
-            continue
-        convert_kwargs = {}
-        if filter_fn is not None:
-            convert_kwargs["filter_fn"] = filter_fn
-        replaced = adapter.convert_module(
-            rgetattr(model.pipe, module_name),
-            device=get_device(local_rank),
-            offload_to_cpu=offload_requested,
-            **convert_kwargs,
-        )
-        if replaced:
-            log(f"Quantized {replaced} layers in {module_name} to FP8 ({adapter.storage_semantics}).")
-        else:
-            log(f"{module_name} already FP8 (streamed quantize-on-load); post-load walk no-op.")
-
-
-def _convert_fp8_on_device(loader, adapter, local_rank) -> None:
-    model = loader.model
-    for module_name in loader.quantization_plan.module_list():
-        component_name = module_name.partition(".")[0]
-        convert, filter_fn = conversion_filter(
-            module_name,
-            loader.quantization_ledger.fp8_streaming_targets,
-            include_suffixes=model.settings.fp8_gemm_include_suffixes,
-        )
-        if not convert:
-            continue
-        if component_name.startswith("transformer") and loader.quantization_ledger.claim_description(
-            component_name, fp8=True
-        ):
-            log(
-                "Transformer quantization: requested=fp8, "
-                f"backend={adapter.backend.value}, "
-                f"storage={adapter.storage_semantics}, "
-                "materialization=post_load; fallback=runner did "
-                "not use the transformer construction seam"
-            )
-        convert_kwargs = {}
-        if filter_fn is not None:
-            convert_kwargs["filter_fn"] = filter_fn
-        adapter.convert_module(
-            rgetattr(model.pipe, module_name),
-            device=get_device(local_rank),
-            **convert_kwargs,
-        )
-
-
-def _convert_int8_on_device(loader, local_rank) -> None:
-    model = loader.model
-    adapter = loader.backends.format
-    for module_name in model.settings.int8_gemm_module_list:
-        component_name = module_name.partition(".")[0]
-        convert, filter_fn = conversion_filter(
-            module_name,
-            loader.quantization_ledger.streaming_targets,
-        )
-        if not convert:
-            continue
-        if loader.quantization_ledger.claim_description(component_name):
-            descriptor = prepare_native_transformer_format_load(
-                adapter,
-                component_name=component_name,
-                targets=loader.backends.format_targets_for(component_name),
-                stream_quant=False,
-            ).descriptor
-            log(descriptor.log_message())
-        convert_kwargs = {}
-        if filter_fn is not None:
-            convert_kwargs["filter_fn"] = filter_fn
-        adapter.convert_module(
-            rgetattr(model.pipe, module_name),
-            device=get_device(local_rank),
-            **convert_kwargs,
-        )
+        component_name = root.partition(".")[0]
+        for format_name, count in counts.items():
+            adapter = loader.backends.adapter_for(format_name)
+            if ledger.claim_description(component_name, format_name=format_name):
+                log(descriptor_for(adapter, component_name, "post_load", "converted after the load").log_message())
+            log(f"Quantized {count} layers in {root} to {format_name.upper()} ({adapter.storage_semantics}).")

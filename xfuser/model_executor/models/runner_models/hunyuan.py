@@ -17,6 +17,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     ModelSettings,
     prefer_mha_v4,
 )
+from xfuser.model_executor.quant.targets import GemmTargets, Select
 from xfuser.core.utils.runner_utils import (
     resize_and_crop_image,
     fix_llama_tokenizer_pretokenizer,
@@ -58,9 +59,9 @@ class xFuserHunyuanvideoModel(xFuserModel):
         enable_slicing=True,
         enable_tiling=True,
         use_hybrid_attn_schedule=True,
-        use_fp8_gemms=True,
+        gemm_formats=frozenset({"fp8"}),
         supports_step_caching=True,
-        use_fp8_text_encoder=True,
+        quantize_text_encoder=True,
         fully_shard_degree=True,
         use_parallel_vae=True,
     )
@@ -77,7 +78,15 @@ class xFuserHunyuanvideoModel(xFuserModel):
         output_name="hunyuan_video",
         model_output_type="video",
         fps=24,
-        fp8_gemm_module_list=["transformer.transformer_blocks", "transformer.single_transformer_blocks"],
+        gemm_targets=GemmTargets(
+            transformer=Select(
+                roots=(
+                    "transformer.transformer_blocks",
+                    "transformer.single_transformer_blocks",
+                )
+            ),
+            text_encoder=Select(roots=("text_encoder.layers",)),
+        ),
         # guidance embedded into timestep conditioning (1 forward pass per step, no separate cfg).
         step_cache_config={
             "dbcache": DBCacheSettings(
@@ -88,7 +97,6 @@ class xFuserHunyuanvideoModel(xFuserModel):
                 preset=DBCachePreset(Fn_compute_blocks=4, residual_diff_threshold=0.12, scm_policy="ultra"),
             ),
         },
-        fp8_text_encoder_module_list=["text_encoder.layers"],
         fsdp_strategy={
             "transformer": {
                 "wrap_attrs": ["transformer_blocks", "single_transformer_blocks"],
@@ -194,7 +202,7 @@ class xFuserHunyuanvideo15Model(xFuserModel):
         ring_degree=True,
         enable_slicing=True,
         enable_tiling=True,
-        use_fp8_gemms=True,
+        gemm_formats=frozenset({"fp8"}),
         supports_step_caching=True,
         use_parallel_vae=True,
         use_parallel_vae_encoder=True,
@@ -209,7 +217,9 @@ class xFuserHunyuanvideo15Model(xFuserModel):
         output_name="hunyuan_video_1_5",
         model_output_type="video",
         fps=24,
-        fp8_gemm_module_list=["transformer.transformer_blocks"],
+        gemm_targets=GemmTargets(
+            transformer=Select(roots=("transformer.transformer_blocks",)),
+        ),
         mod_value=16,
         # Blocks that _compile_model compiles one by one under a step cache.
         fsdp_strategy={"transformer": {"wrap_attrs": ["transformer_blocks"]}},
@@ -242,10 +252,10 @@ class xFuserHunyuanvideo15Model(xFuserModel):
             self.default_input_values = dataclasses.replace(self.default_input_values, height=480, width=848)
 
     def _load_model(self) -> DiffusionPipeline:
-        if self.config.use_fp8_gemms and self.loader.replicated_broadcast_load():
+        if self.config.gemm_quantization_spec.enabled and self.loader.replicated_broadcast_load():
             raise UnsupportedLoadContract(
                 "HunyuanVideo-1.5 --memory_efficient_replicated_load requires unquantized GEMMs; "
-                "the FP8 loading route is unverified."
+                "the quantized loading route is unverified."
             )
         from diffusers import HunyuanVideo15Pipeline, HunyuanVideo15ImageToVideoPipeline
         from xfuser.model_executor.models.transformers.transformer_hunyuan_video15 import (

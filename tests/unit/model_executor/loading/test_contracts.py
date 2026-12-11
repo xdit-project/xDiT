@@ -1,4 +1,4 @@
-"""Dependency-light tests for load/quantization contract selection."""
+"""Dependency-light tests for load contract selection."""
 
 import importlib.util
 from pathlib import Path
@@ -27,7 +27,6 @@ def test_declaration_defaults_are_explicitly_unsupported(contracts):
     assert declaration.meta_transformers == ()
     assert declaration.meta_text_encoders == ()
     assert declaration.materialization_modes == frozenset({contracts.MaterializationMode.EAGER})
-    assert declaration.quantization_backends == frozenset({contracts.QuantizationBackend.NONE})
 
 
 def test_load_support_is_frozen_static_intent(contracts):
@@ -75,170 +74,32 @@ def test_declared_meta_mode_requires_a_construction_seam(contracts):
         )
 
 
-def test_contract_selection_accepts_only_declared_backend_and_mode(contracts):
-    declaration = contracts.LoadDeclaration.meta(
-        "transformer",
-        replicated=True,
-        quantization_backends={
-            contracts.QuantizationBackend.NONE,
-            contracts.QuantizationBackend.AITER,
-        },
-        quantization_formats={
-            contracts.QuantizationFormat.NONE,
-            contracts.QuantizationFormat.FP8,
-        },
-    )
+def test_contract_selection_accepts_a_declared_mode(contracts):
+    declaration = contracts.LoadDeclaration.meta("transformer", replicated=True)
 
     selected = contracts.select_load_contract(
-        requested_format=contracts.QuantizationFormat.FP8,
-        selected_backend=contracts.QuantizationBackend.AITER,
         materialization_mode=contracts.MaterializationMode.REPLICATED_META,
         declaration=declaration,
         fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
         runner_name="ExampleRunner",
     )
 
-    assert selected.requested_format is contracts.QuantizationFormat.FP8
-    assert selected.selected_backend is contracts.QuantizationBackend.AITER
     assert selected.materialization_mode is contracts.MaterializationMode.REPLICATED_META
 
 
-def test_contract_selection_rejects_unsupported_pair_before_runtime(contracts):
+def test_contract_selection_rejects_an_undeclared_mode_before_runtime(contracts):
     declaration = contracts.LoadDeclaration.meta("transformer")
 
     with pytest.raises(
         contracts.UnsupportedLoadContract,
-        match=r"TORCHAO.*FP8.*ExampleRunner",
+        match=r"ExampleRunner does not support replicated_meta",
     ):
         contracts.select_load_contract(
-            requested_format=contracts.QuantizationFormat.FP8,
-            selected_backend=contracts.QuantizationBackend.TORCHAO,
-            materialization_mode=contracts.MaterializationMode.FSDP_META,
+            materialization_mode=contracts.MaterializationMode.REPLICATED_META,
             declaration=declaration,
             fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
             runner_name="ExampleRunner",
         )
-
-
-def test_runner_declaration_derives_quantization_contracts(contracts):
-    model_capabilities = type(
-        "ModelCapabilities",
-        (),
-        {
-            "use_fp8_gemms": True,
-            "use_fp4_gemms": False,
-            "use_int8_gemms": True,
-            "use_aiter_int8_gemms": True,
-        },
-    )()
-
-    declaration = contracts.LoadDeclaration.for_runner(
-        model_capabilities,
-        load_support=contracts.LoadSupport(
-            meta_transformers=("transformer",),
-            meta_text_encoders=("text_encoder",),
-            replicated_meta=True,
-            routes=contracts.STANDARD_LOAD_ROUTES,
-        ),
-        fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
-    )
-
-    assert declaration.quantization_contracts == frozenset(
-        {
-            (
-                contracts.QuantizationFormat.NONE,
-                contracts.QuantizationBackend.NONE,
-            ),
-            (
-                contracts.QuantizationFormat.FP8,
-                contracts.QuantizationBackend.AITER,
-            ),
-            (
-                contracts.QuantizationFormat.FP8,
-                contracts.QuantizationBackend.TORCHAO,
-            ),
-            (
-                contracts.QuantizationFormat.INT8,
-                contracts.QuantizationBackend.TORCHAO,
-            ),
-            (
-                contracts.QuantizationFormat.INT8,
-                contracts.QuantizationBackend.AITER,
-            ),
-        }
-    )
-    assert declaration.meta_text_encoders == ("text_encoder",)
-
-
-@pytest.mark.parametrize(
-    ("declared", "requested"),
-    [("use_int8_gemms", "AITER"), ("use_aiter_int8_gemms", "TORCHAO")],
-)
-def test_runner_declaration_does_not_allow_cross_product_backend_pairs(contracts, declared, requested):
-    model_capabilities = type(
-        "ModelCapabilities",
-        (),
-        {
-            "use_fp8_gemms": False,
-            "use_fp4_gemms": False,
-            declared: True,
-        },
-    )()
-    declaration = contracts.LoadDeclaration.for_runner(model_capabilities)
-
-    with pytest.raises(
-        contracts.UnsupportedLoadContract,
-        match=rf"{requested}.*INT8.*ExampleRunner",
-    ):
-        contracts.select_load_contract(
-            requested_format=contracts.QuantizationFormat.INT8,
-            selected_backend=getattr(contracts.QuantizationBackend, requested),
-            materialization_mode=contracts.MaterializationMode.EAGER,
-            declaration=declaration,
-            fsdp_strategy={},
-            runner_name="ExampleRunner",
-        )
-
-
-def test_fp8_fp4_hybrid_is_an_explicit_valid_contract(contracts):
-    model_capabilities = type(
-        "ModelCapabilities",
-        (),
-        {
-            "use_fp8_gemms": True,
-            "use_fp4_gemms": True,
-            "use_int8_gemms": False,
-            "fully_shard_degree": False,
-        },
-    )()
-    declaration = contracts.LoadDeclaration.for_runner(model_capabilities)
-
-    assert (
-        contracts.QuantizationFormat.FP8_FP4,
-        contracts.QuantizationBackend.AITER,
-    ) in declaration.quantization_contracts
-    assert (
-        contracts.QuantizationFormat.FP8_FP4,
-        contracts.QuantizationBackend.TORCHAO,
-    ) in declaration.quantization_contracts
-
-
-def test_int8_still_conflicts_with_hybrid_quantization(contracts):
-    config = type(
-        "Config",
-        (),
-        {
-            "use_fp8_gemms": True,
-            "use_fp4_gemms": True,
-            "use_int8_gemms": True,
-        },
-    )()
-
-    with pytest.raises(
-        contracts.UnsupportedLoadContract,
-        match=r"INT8.*FP8.*FP4",
-    ):
-        contracts.select_runtime_quantization(config, aiter_fp8_active=True, cuda_active=False)
 
 
 def test_fsdp_and_replicated_meta_support_are_derived_separately(contracts):
@@ -246,9 +107,7 @@ def test_fsdp_and_replicated_meta_support_are_derived_separately(contracts):
         "ModelCapabilities",
         (),
         {
-            "use_fp8_gemms": False,
-            "use_fp4_gemms": False,
-            "use_int8_gemms": False,
+            "gemm_formats": frozenset({}),
             "fully_shard_degree": True,
         },
     )()
@@ -256,9 +115,7 @@ def test_fsdp_and_replicated_meta_support_are_derived_separately(contracts):
         "ModelCapabilities",
         (),
         {
-            "use_fp8_gemms": False,
-            "use_fp4_gemms": False,
-            "use_int8_gemms": False,
+            "gemm_formats": frozenset({}),
             "fully_shard_degree": False,
         },
     )()
@@ -408,58 +265,10 @@ def _offload_config(**flags):
     return type("Config", (), {**defaults, **flags})()
 
 
-@pytest.mark.parametrize(
-    ("low_cpu_mem", "expected_in_reason"),
-    [
-        (False, "invalid ordinal"),
-        (True, "pin"),
-    ],
-)
-def test_group_offload_with_aiter_fp4_is_refused(contracts, low_cpu_mem, expected_in_reason):
-    """Both legs of the offload fail below Python, one by abort, so neither can be caught."""
-    config = _offload_config(enable_group_cpu_offload=True, group_offload_low_cpu_mem=low_cpu_mem)
-
-    with pytest.raises(contracts.UnsupportedLoadContract) as refusal:
-        contracts.assert_offload_is_compatible_with_format(
-            config,
-            requested_format=contracts.QuantizationFormat.FP4,
-            selected_backend=contracts.QuantizationBackend.AITER,
-        )
-
-    assert expected_in_reason in str(refusal.value)
-
-
-def test_the_mixed_schedule_carries_the_fp4_half_into_the_refusal(contracts):
-    """FP8_FP4 quantizes part of the model to FP4, so the same weights cannot be offloaded."""
-    config = _offload_config(enable_group_cpu_offload=True)
-
-    with pytest.raises(contracts.UnsupportedLoadContract) as refusal:
-        contracts.assert_offload_is_compatible_with_format(
-            config,
-            requested_format=contracts.QuantizationFormat.FP8_FP4,
-            selected_backend=contracts.QuantizationBackend.AITER,
-        )
-
-    assert "FP8_FP4" in str(refusal.value)
-
-
-@pytest.mark.parametrize(
-    ("format_name", "backend_name", "offload"),
-    [
-        ("FP4", "AITER", False),
-        ("FP8", "AITER", True),
-        ("FP4", "TORCHAO", True),
-    ],
-)
-def test_an_offload_this_has_no_measurement_for_is_left_alone(contracts, format_name, backend_name, offload):
-    """Refusing CUDA FP4 offload would assert a claim nothing here has tested."""
-    config = _offload_config(enable_group_cpu_offload=offload)
-
-    contracts.assert_offload_is_compatible_with_format(
-        config,
-        requested_format=getattr(contracts.QuantizationFormat, format_name),
-        selected_backend=getattr(contracts.QuantizationBackend, backend_name),
-    )
+# Which offload a format's storage survives is the adapter's answer now:
+# `group_offload_refusal` carries the measured reason, and the loop that reads
+# it is tested in test_fp8_blockwise_hybrid_routing.py, where an adapter exists.
+# The compound FP4_FP6 contract that needed a claim here no longer exists.
 
 
 @pytest.mark.parametrize(
@@ -492,73 +301,3 @@ def test_offload_that_was_measured_working_is_allowed(contracts, flags, shard_de
     config = _offload_config(fully_shard_degree=shard_degree, **flags)
 
     contracts.assert_offload_is_compatible_with_sharding(config)
-
-
-@pytest.mark.parametrize(
-    ("flags", "aiter_fp8", "cuda", "expected"),
-    [
-        (
-            {},
-            False,
-            False,
-            ("NONE", "NONE"),
-        ),
-        (
-            {"use_fp8_gemms": True},
-            True,
-            False,
-            ("FP8", "AITER"),
-        ),
-        (
-            {"use_fp8_gemms": True},
-            False,
-            True,
-            ("FP8", "TORCHAO"),
-        ),
-        (
-            {"use_fp4_gemms": True},
-            False,
-            False,
-            ("FP4", "AITER"),
-        ),
-        (
-            {"use_fp4_gemms": True},
-            False,
-            True,
-            ("FP4", "TORCHAO"),
-        ),
-        (
-            {"use_fp8_gemms": True, "use_fp4_gemms": True},
-            True,
-            False,
-            ("FP8_FP4", "AITER"),
-        ),
-        (
-            {"use_int8_gemms": True},
-            False,
-            True,
-            ("INT8", "TORCHAO"),
-        ),
-        (
-            {"use_int8_gemms": True},
-            False,
-            False,
-            ("INT8", "AITER"),
-        ),
-    ],
-)
-def test_runtime_quantization_selection(contracts, flags, aiter_fp8, cuda, expected):
-    config = type(
-        "Config",
-        (),
-        {
-            "use_fp8_gemms": False,
-            "use_fp4_gemms": False,
-            "use_int8_gemms": False,
-            **flags,
-        },
-    )()
-
-    requested, backend = contracts.select_runtime_quantization(config, aiter_fp8_active=aiter_fp8, cuda_active=cuda)
-
-    assert (requested.name, backend.name) == expected

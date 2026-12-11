@@ -75,7 +75,7 @@ def test_per_config_builders_populate_expected_fields():
     assert runtime_cfg.mha_v4_kv_splits == 4
     assert runtime_cfg.sparseattn_block_size == (64, 128)
     assert runtime_cfg.ulysses_a2a.mode == "sdma"
-    assert runtime_cfg.ulysses_a2a.head_groups == 2
+    assert runtime_cfg.ulysses_a2a.head_groups is None
     assert runtime_cfg.ulysses_a2a.group_streams is True
 
     parallel_cfg = args._build_parallel_config()

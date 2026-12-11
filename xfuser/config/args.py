@@ -1071,7 +1071,8 @@ class xFuserArgs:
             "--ulysses_sdma_head_groups",
             type=int,
             default=None,
-            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2); a "
+            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )
@@ -1514,7 +1515,8 @@ class xFuserArgs:
             "--ulysses_sdma_head_groups",
             type=int,
             default=None,
-            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2); a "
+            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )
@@ -2066,7 +2068,7 @@ class xFuserArgs:
             ),
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
-                head_groups=self.ulysses_sdma_head_groups or 2,
+                head_groups=self.ulysses_sdma_head_groups,
                 group_streams=self.ulysses_sdma_group_streams,
                 overlap_qkv=self.ulysses_sdma_overlap_qkv,
                 kernel_issue=self.ulysses_sdma_kernel_issue,

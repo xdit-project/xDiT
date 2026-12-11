@@ -260,6 +260,8 @@ class ModelCapabilities:
     supports_step_caching: bool = False
     supports_spd: bool = False
     supports_lora: bool = False
+    # --prompt_upsampling: the runner can rewrite prompts with the model's own upsampler.
+    prompt_upsampling: bool = False
     # The runner fuses the LoRA into bf16 weights before quantized GEMMs are materialized.
     supports_lora_with_quantized_gemms: bool = False
     use_fp8_comms: bool = False
@@ -842,7 +844,8 @@ class xFuserModel(abc.ABC):
     def _apply_default_attention_backend(self, config: xFuserArgs) -> None:
         """Fill in the model's preferred attention backend when the CLI left it unset."""
         default = self.settings.default_attention_backend
-        if default is None or config.attention_backend is not None:
+        # A hybrid schedule names its backends, and requires --attention_backend to stay unset.
+        if default is None or config.attention_backend is not None or config.use_hybrid_attn_schedule:
             return
         backend = _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
         if (config.ring_degree or 1) > 1:

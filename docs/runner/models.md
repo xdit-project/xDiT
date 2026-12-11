@@ -47,6 +47,7 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | ✓ | ✓ | — | — | ✓ | — | — | — | D+E |
 | [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | ✓ | ✓ | — | — | ✓ | — | — | — | D+E |
 | [Ideogram-4](#model-ideogram-4) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | D |
+| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | ✓ | — | ✓ | — | D |
 | [Krea-2-Raw](#model-krea-2-raw) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
 | [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | — | ✓ | — | ✓ | — | ✓ | — | D+E |
@@ -111,6 +112,7 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | ✓ | — | — | — | — | — | ✓ | ✓ |
 | [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | — | — | — | — | ✓ | ✓ |
 | [Ideogram-4](#model-ideogram-4) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
+| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Krea-2-Raw](#model-krea-2-raw) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
@@ -180,6 +182,7 @@ scales, schedule, and DBCache settings.
 | [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | — | — | — | `dbcache` | — | — |
 | [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | ✓ | `dbcache` | — | — |
 | [Ideogram-4](#model-ideogram-4) | — | — | — | — | — | — |
+| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | — | — | — | ✓ | — |
 | [Krea-2-Raw](#model-krea-2-raw) | — | — | — | — | — | — |
 | [Krea-2-Turbo](#model-krea-2-turbo) | — | — | — | — | — | — |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | — | — | — | — | — | — |
@@ -249,6 +252,7 @@ Optional and task-specific inputs are labeled; check the source for image counts
 | <a id="model-hunyuanvideo-1-5-distilled"></a>[Hunyuanvideo-1.5-Distilled](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/hunyuan.py) | `Hunyuanvideo-1.5-Distilled`, `tencent/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled`, `hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled` | Text + one image (i2v) | video | `0.36.0` |
 | <a id="model-hunyuanvideo-1-5-sparse"></a>[Hunyuanvideo-1.5-Sparse](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/hunyuan.py) | `Hunyuanvideo-1.5-Sparse`, `tencent/HunyuanVideo-1.5-Sparse`, `tencent/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled_sparse` | Text + one image (i2v) | video | `0.36.0` |
 | <a id="model-ideogram-4"></a>[Ideogram-4](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ideogram4.py) | `Ideogram-4`, `ideogram-ai/ideogram-v4`, `ideogram-ai/ideogram-4-fp8`, `CalamitousFelicitousness/Ideogram-4-bf16-Diffusers` | Text | image | `0.39.0` |
+| <a id="model-ideogram-4-6"></a>[Ideogram-4.6](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ideogram4_6.py) | `Ideogram-4.6`, `ideogram-ai/Ideogram-4.6-dev`, `ideogram-ai/Ideogram-4.6-dev-fp8` | Text; optional reference images (editing) | image | `source` |
 | <a id="model-krea-2-raw"></a>[Krea-2-Raw](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/krea2.py) | `Krea-2-Raw`, `krea/Krea-2-Raw`, `krea/krea-2-raw` | Text | image | `0.39.0` |
 | <a id="model-krea-2-turbo"></a>[Krea-2-Turbo](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/krea2.py) | `Krea-2-Turbo`, `krea/Krea-2-Turbo`, `krea/krea-2-turbo` | Text | image | `0.39.0` |
 | <a id="model-lingbot-video-dense"></a>[LingBot-Video-Dense](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/lingbot_video.py) | `LingBot-Video-Dense`, `robbyant/lingbot-video-dense-1.3b` | Text; optional image | video | Not declared |

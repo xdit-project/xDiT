@@ -381,6 +381,7 @@ class xFuserArgs:
     output_directory: str = "."
     input_images: Optional[List[str]] = None
     resize_input_images: bool = False
+    prompt_upsampling: bool = False
     task: Optional[str] = None
     batch_size: Optional[int] = None
     dataset_path: Optional[str] = None
@@ -1629,6 +1630,15 @@ class xFuserArgs:
             default=False,
             action="store_true",
             help="Whether to resize and crop the input image(s) to the specified width and height.",
+        )
+        parser.add_argument(
+            "--prompt_upsampling",
+            default=False,
+            action="store_true",
+            help=(
+                "Rewrite each prompt with the model's prompt upsampler before generation, on models that have one. "
+                "The upsampler can run code from the Hub; see the model's documentation."
+            ),
         )
         parser.add_argument(
             "--task", default=None, help="Task to perform. Only applicable if the model supports multiple tasks."

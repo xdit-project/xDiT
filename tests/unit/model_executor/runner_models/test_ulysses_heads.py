@@ -4,7 +4,6 @@ import pytest
 
 from xfuser import xFuserArgs
 from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
-from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel, xFuserZImageTurboModel
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +38,8 @@ def _build(name, degree):
 
 @pytest.mark.parametrize(
     "name",
-    sorted(name for name, cls in MODEL_REGISTRY.items() if cls not in (xFuserZImageModel, xFuserZImageTurboModel)),
+    # Models that pad their heads accept any degree.
+    sorted(name for name, cls in MODEL_REGISTRY.items() if not cls.supports_ulysses_head_padding),
 )
 def test_registered_model_refuses_invalid_ulysses_before_loading(name):
     model_class = MODEL_REGISTRY[name]

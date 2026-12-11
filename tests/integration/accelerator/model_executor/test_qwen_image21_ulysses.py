@@ -72,6 +72,7 @@ def _ulysses_worker(rank, world_size, init_method):
     from xfuser.core.attention.spec import AttentionBackendType
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp
+    from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
     from xfuser.model_executor.models.transformers import transformer_qwenimage21 as xfuser_qwenimage21
 
     torch.cuda.set_device(rank)
@@ -83,6 +84,8 @@ def _ulysses_worker(rank, world_size, init_method):
         distributed_init_method=init_method,
     )
     initialize_model_parallel(ulysses_degree=world_size, ring_degree=1)
+    # The worker can share its process with other tests, so restore the function in `finally`.
+    original_get_runtime_state = usp.get_runtime_state
     usp.get_runtime_state = lambda: SimpleNamespace(attention_backend=AttentionBackendType.SDPA)
     try:
         processors = [xfuser_qwenimage21.xFuserQwenImage21AttnProcessor]
@@ -96,22 +99,31 @@ def _ulysses_worker(rank, world_size, init_method):
                 stock = _tiny_model(device)
                 reference = _prefill_then_decode(stock, device, mask)
 
-                wrapper = xfuser_qwenimage21.xFuserQwenImage21TransformerWrapper.from_config(stock.config)
-                wrapper = wrapper.to(device).eval()
-                wrapper.load_state_dict(stock.state_dict())
-                for block in wrapper.transformer_blocks:
-                    block.attn.set_processor(processor_cls())
-                actual = _prefill_then_decode(wrapper, device, mask)
+                for variant in ("", "fused", "fused transposed"):
+                    wrapper = xfuser_qwenimage21.xFuserQwenImage21TransformerWrapper.from_config(stock.config)
+                    wrapper = wrapper.to(device).eval()
+                    wrapper.load_state_dict(stock.state_dict())
+                    for block in wrapper.transformer_blocks:
+                        block.attn.set_processor(processor_cls())
+                    if "fused" in variant:
+                        wrapper.fuse_projections_for_inference()
+                    if "transposed" in variant:
+                        # As the runner does on gfx942 once the weights are placed and fused.
+                        assert transpose_plain_linears(wrapper) > 0
+                    actual = _prefill_then_decode(wrapper, device, mask)
 
-                for ref, out in zip(reference, actual):
-                    torch.testing.assert_close(
-                        out,
-                        ref,
-                        rtol=1e-4,
-                        atol=1e-4,
-                        msg=lambda m: f"{processor_cls.__name__}, padded prompt={mask is not None}: {m}",
-                    )
+                    for ref, out in zip(reference, actual):
+                        torch.testing.assert_close(
+                            out,
+                            ref,
+                            rtol=1e-4,
+                            atol=1e-4,
+                            msg=lambda m: (
+                                f"{processor_cls.__name__}, padded prompt={mask is not None}, {variant or 'plain'}: {m}"
+                            ),
+                        )
     finally:
+        usp.get_runtime_state = original_get_runtime_state
         destroy_model_parallel()
         destroy_distributed_environment()
 

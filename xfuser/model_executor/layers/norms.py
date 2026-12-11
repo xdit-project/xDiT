@@ -2,26 +2,28 @@ from __future__ import annotations
 
 import torch
 
-try:
-    import aiter as _aiter
+from xfuser.core.utils.aiter_imports import load_aiter, require_aiter
 
-    # Wrapping aiter.rms_norm as a non-mutating custom op fixes graph capture
-    @torch.library.custom_op("xfuser::aiter_rms_norm", mutates_args=())
-    def _aiter_rms_norm(x: torch.Tensor, w: torch.Tensor, eps: float) -> torch.Tensor:
-        return _aiter.rms_norm(x, w, eps)
 
-    @_aiter_rms_norm.register_fake
-    def _(x, w, eps):
-        return torch.empty_like(x)
+def _has_aiter() -> bool:
+    return load_aiter() is not None
 
-    @_aiter_rms_norm.register_autograd
-    def _(ctx, grad_output):
-        # Inference only, backward is never called; return identity gradient.
-        return grad_output, None, None
 
-    _HAS_AITER = True
-except ImportError:
-    _HAS_AITER = False
+# The custom op does not mutate its inputs. Without it, graph capture of aiter.rms_norm fails.
+@torch.library.custom_op("xfuser::aiter_rms_norm", mutates_args=())
+def _aiter_rms_norm(x: torch.Tensor, w: torch.Tensor, eps: float) -> torch.Tensor:
+    return require_aiter().rms_norm(x, w, eps)
+
+
+@_aiter_rms_norm.register_fake
+def _(x, w, eps):
+    return torch.empty_like(x)
+
+
+@_aiter_rms_norm.register_autograd
+def _(ctx, grad_output):
+    # Inference only, backward is never called; return identity gradient.
+    return grad_output, None, None
 
 
 class _AITERRMSNorm(torch.nn.Module):
@@ -38,13 +40,13 @@ class _AITERRMSNorm(torch.nn.Module):
             self.weight = weight
             self._use_ones = False
         else:
-            self.register_buffer("_ones_weight", torch.ones(dim))
+            self.register_buffer("_ones_weight", torch.ones(dim), persistent=False)
             self._use_ones = True
         self.eps = eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
-        w = self._ones_weight if self._use_ones else self.weight
+        w = self._ones_weight.to(dtype=x.dtype) if self._use_ones else self.weight
         out = _aiter_rms_norm(x.view(-1, shape[-1]), w, self.eps)
         return out.view(shape)
 
@@ -55,7 +57,7 @@ def _replace_rms_norms_with_aiter(model: torch.nn.Module) -> None:
     float32 up-cast), leaving ``torch.nn.RMSNorm`` (C++ impl) untouched.
     Must be called BEFORE ``model.to(device)`` so buffers are placed correctly.
     """
-    if not _HAS_AITER:
+    if not _has_aiter():
         return
     try:
         from diffusers.models.normalization import RMSNorm as _DiffusersRMSNorm
@@ -69,11 +71,7 @@ def _replace_rms_norms_with_aiter(model: torch.nn.Module) -> None:
                 if child_module.weight is not None:
                     dim = child_module.weight.shape[0]
                 elif hasattr(child_module, "dim"):
-                    dim = (
-                        int(child_module.dim[0])
-                        if hasattr(child_module.dim, "__len__")
-                        else int(child_module.dim)
-                    )
+                    dim = int(child_module.dim[0]) if hasattr(child_module.dim, "__len__") else int(child_module.dim)
                 else:
                     continue
                 replacements.append(

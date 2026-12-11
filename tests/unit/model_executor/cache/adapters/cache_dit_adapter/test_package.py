@@ -633,6 +633,8 @@ def test_pipefusion_step_decisions_follow_the_diffusion_mask(
     # FLUX ships ultra and SD3.5 ships fast. Alternating is the opt-in static policy.
     # The patch contexts start at zero after the synchronous warmup, so a missing shift
     # moves every reuse one or more diffusion steps later, including onto the last step.
+    # Without cache-dit, _build_scm_mask gives None for the ultra and fast policies.
+    pytest.importorskip("cache_dit")
     mask = list(config._build_scm_mask(policy, num_steps, max_warmup_steps=8))
     cache_config = _db_cache_config(
         steps_computation_mask=list(mask),

@@ -1,5 +1,6 @@
 """Feature-gated MoRI fused all-to-all integration for Wan USP."""
 
+import ctypes
 import inspect
 import socket
 
@@ -28,7 +29,13 @@ try:
 except (AttributeError, ImportError):
     has_side_effect = None
 
-from xfuser.config.attention_a2a import AttentionA2AConfig
+from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch
+from xfuser.config.attention_a2a_codecs import (
+    E4M3_EXTERNAL_SCALE,
+    MXFP4,
+    OUTPUT_CODECS,
+    e4m3_external_scale_from_amax,
+)
 
 logger = init_logger(__name__)
 
@@ -39,7 +46,9 @@ _CUSTOM_OP_OPTIONS = (
 )
 _ATTENTION_A2A_POLICY = AttentionA2AConfig()
 _ATTENTION_A2A_CONFIG = AttentionA2AConfig()
+# The input hop and the output hop of the active recipe; the output hop also runs without the input hop.
 _ATTENTION_A2A_ENABLED = False
+_ATTENTION_A2A_OUTPUT_ENABLED = False
 _FUSED_A2A_SIDESTREAM = False
 _FUSED_A2A_INTERLEAVE = False
 _FUSED_A2A_HADAMARD_PLACEMENT = "none"
@@ -51,6 +60,7 @@ _FUSED_A2A_V_PACK = "default"
 _MORI_GROUP_KEY = None
 _MORI_CPU_GROUP = None
 _OP_CACHE = {}
+_OUTPUT_OP_CACHE = {}
 _INPUT_SIDE_STREAMS = {}
 _INPUT_PENDING = {}
 _INPUT_COLLECTIVE_WAITS = {}
@@ -61,6 +71,7 @@ _ATTENTION_A2A_TIER2_REASON = "Attention A2A is disabled"
 _ATTENTION_A2A_TIER1_ENABLED = False
 _ATTENTION_A2A_TIER1_REASON = "Attention A2A is disabled"
 _ATTENTION_A2A_PACKED_LAUNCHER = None
+_ATTENTION_A2A_SOL_LAUNCHER = None
 _MAX_OP_CACHE_ENTRIES = 4
 _ATTENTION_A2A_POISONED = None
 
@@ -221,6 +232,10 @@ def _register_input_collective():
         "fused_a2a_input_wait(Tensor input) -> Tensor",
         tags=(torch.Tag.cudagraph_unsafe,),
     )
+    lib.define(
+        "fused_a2a_input_wait_kernel(Tensor input) -> ()",
+        tags=(torch.Tag.cudagraph_unsafe,),
+    )
 
     def submit(input, lifetime, previous, role, profile, rank, world_size, valid_kv_len, group_name):
         del lifetime, previous, world_size
@@ -264,12 +279,18 @@ def _register_input_collective():
     def wait(input):
         return _consume_input_collective_wait(input)
 
+    def wait_kernel(input):
+        _consume_input_collective_wait(input)
+
     lib.impl("fused_a2a_input_collective", submit, "CUDA")
     lib.impl("fused_a2a_input_wait", wait, "CUDA")
+    lib.impl("fused_a2a_input_wait_kernel", wait_kernel, "CUDA")
     torch.library.register_fake("xfuser::fused_a2a_input_collective", submit_fake)
     torch.library.register_fake("xfuser::fused_a2a_input_wait", lambda input: input)
+    torch.library.register_fake("xfuser::fused_a2a_input_wait_kernel", lambda input: None)
     submit_op = torch.ops.xfuser.fused_a2a_input_collective.default
     wait_op = torch.ops.xfuser.fused_a2a_input_wait.default
+    wait_kernel_op = torch.ops.xfuser.fused_a2a_input_wait_kernel.default
     for op in (submit_op, wait_op):
         add_layout_constraint(op, constrain_to_fx_strides)
         has_side_effect(op)
@@ -294,48 +315,92 @@ def _register_input_collective():
     def lower_wait(input):
         if config.cpp_wrapper:
             raise RuntimeError("Attention A2A Tier-2 wait does not support the C++ wrapper")
-        ir._WaitKernel.create_wait(wait_op, input)
+        # Compiled graphs reject a custom op that returns its input (always when the CI
+        # environment variable is set), so the generated code calls the variant that returns nothing.
+        ir._WaitKernel.create_wait(wait_kernel_op, input)
         return input
 
     return lib
 
 
 def _prepare_attention_a2a_packed_launcher():
-    """Resolve the traceable packed MHA launcher before model compilation."""
+    """Resolve the traceable packed MHA and Sol-Attn launchers before model compilation."""
     global _ATTENTION_A2A_PACKED_LAUNCHER
+    global _ATTENTION_A2A_SOL_LAUNCHER
     if _ATTENTION_A2A_PACKED_LAUNCHER is None:
         from xfuser.core.attention.backends.aiter_mha_v4.kernel import (
             mha_v4_attention_a2a_packed,
         )
 
         _ATTENTION_A2A_PACKED_LAUNCHER = mha_v4_attention_a2a_packed
+    if _ATTENTION_A2A_SOL_LAUNCHER is None:
+        from xfuser.core.attention.backends.aiter_sol.kernel import (
+            sol_attention_a2a_packed,
+        )
+
+        _ATTENTION_A2A_SOL_LAUNCHER = sol_attention_a2a_packed
+
+
+def _check_attention_output_a2a_contract():
+    from aiter.ops.flydsl.attention_output_a2a_intranode import (
+        ATTENTION_OUTPUT_A2A_CODECS,
+        PackedAttentionOutputResult,
+    )
+
+    if getattr(PackedAttentionOutputResult, "_fields", ()) != ("payload", "scale"):
+        raise RuntimeError("installed AITER has an incompatible attention-output A2A result")
+    missing = sorted(set(OUTPUT_CODECS) - set(ATTENTION_OUTPUT_A2A_CODECS))
+    if missing:
+        raise RuntimeError("installed AITER lacks attention-output A2A codec(s) " + ", ".join(missing))
+
+
+def _preflight_attention_a2a_input(config: AttentionA2AConfig, arch: str) -> None:
+    """Check that the installed AITER serves the input hop's recipes on ``arch``."""
+    from aiter.ops.flydsl.attention_a2a_intranode import (
+        AttentionA2AIntraNodeOp,
+        PackedRoleResult,
+    )
+
+    _prepare_attention_a2a_packed_launcher()
+    if getattr(PackedRoleResult, "_fields", ()) != ("payload", "scale"):
+        raise RuntimeError("installed AITER has an incompatible PackedRoleResult contract")
+    constructor_parameters = inspect.signature(AttentionA2AIntraNodeOp.__init__).parameters
+    if "valid_kv_len" not in constructor_parameters:
+        raise RuntimeError("installed AITER lacks Attention A2A direct valid K/V output")
+    if "group" not in constructor_parameters:
+        raise RuntimeError("installed AITER lacks mandatory Attention A2A group validation")
+    served = attention_a2a_profiles_for_arch(arch)
+    if not served:
+        raise RuntimeError(f"Attention A2A requires gfx942 or gfx950, found {arch}")
+    if not config.is_auto and config.profile not in served:
+        raise RuntimeError(
+            f"Attention A2A profile {config.profile} requires {' or '.join(config.archs)}; "
+            f"{arch} serves {', '.join(served)}"
+        )
+    # Auto can select any profile the architecture serves.
+    profiles = served if config.is_auto else (config.profile,)
+    required_codecs = {codec for profile in profiles for codec in AttentionA2AConfig(profile=profile).codecs}
+    source = inspect.getsource(AttentionA2AIntraNodeOp.__init__)
+    missing = sorted(codec for codec in required_codecs & {"e4m3_pc", "mxfp6_p"} if repr(codec) not in source)
+    if missing:
+        raise RuntimeError("installed AITER lacks Attention A2A codec(s) " + ", ".join(missing))
 
 
 def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
     """Collectively validate the optional A2A runtime before model execution."""
-    if not config.enabled:
+    if not config.any_enabled:
         return
     error = None
     try:
         import mori.shmem as ms
-        from aiter.ops.flydsl.attention_a2a_intranode import (
-            AttentionA2AIntraNodeOp,
-            PackedRoleResult,
-        )
 
-        _prepare_attention_a2a_packed_launcher()
-        if getattr(PackedRoleResult, "_fields", ()) != ("payload", "scale"):
-            raise RuntimeError("installed AITER has an incompatible PackedRoleResult contract")
-        constructor_parameters = inspect.signature(AttentionA2AIntraNodeOp.__init__).parameters
-        if "valid_kv_len" not in constructor_parameters:
-            raise RuntimeError("installed AITER lacks Attention A2A direct valid K/V output")
-        if "group" not in constructor_parameters:
-            raise RuntimeError("installed AITER lacks mandatory Attention A2A group validation")
-        source = inspect.getsource(AttentionA2AIntraNodeOp.__init__)
-        required_codecs = {"e4m3_pc", "mxfp6_p"} if config.is_auto else set(config.codecs)
-        missing = sorted(codec for codec in required_codecs & {"e4m3_pc", "mxfp6_p"} if repr(codec) not in source)
-        if missing:
-            raise RuntimeError("installed AITER lacks Attention A2A codec(s) " + ", ".join(missing))
+        arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
+        if config.enabled:
+            _preflight_attention_a2a_input(config, arch)
+        if config.output_enabled:
+            if arch != "gfx950":
+                raise RuntimeError("the Attention A2A output hop requires gfx950")
+            _check_attention_output_a2a_contract()
         required_mori = (
             "shmem_torch_process_group_init",
             "mori_shmem_create_tensor",
@@ -344,11 +409,6 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
         missing_mori = [name for name in required_mori if not hasattr(ms, name)]
         if missing_mori:
             raise RuntimeError("installed MORI lacks " + ", ".join(missing_mori))
-        arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
-        if arch not in {"gfx942", "gfx950"}:
-            raise RuntimeError(f"Attention A2A requires gfx942 or gfx950, found {arch}")
-        if (config.is_auto or any(codec.startswith("mxfp") for codec in config.codecs)) and arch != "gfx950":
-            raise RuntimeError("MX Attention A2A profiles require gfx950")
         if dist.is_initialized():
             hosts = [None] * dist.get_world_size()
             dist.all_gather_object(hosts, socket.gethostname())
@@ -382,10 +442,10 @@ def configure_attention_a2a(
     if not isinstance(config, AttentionA2AConfig):
         raise TypeError("Attention A2A configuration must be AttentionA2AConfig")
     if config != _ATTENTION_A2A_POLICY and (
-        _OP_CACHE or _INPUT_SIDE_STREAMS or _INPUT_PENDING or _MORI_GROUP_KEY is not None
+        _OP_CACHE or _OUTPUT_OP_CACHE or _INPUT_SIDE_STREAMS or _INPUT_PENDING or _MORI_GROUP_KEY is not None
     ):
         raise RuntimeError("Attention A2A policy cannot change after its runtime state is created")
-    if not config.enabled:
+    if not config.any_enabled:
         _ATTENTION_A2A_POLICY = config
         _ATTENTION_A2A_TIER2_ENABLED = False
         _ATTENTION_A2A_TIER2_REASON = "Attention A2A is disabled"
@@ -404,7 +464,8 @@ def configure_attention_a2a(
                 f"Tier-2 unavailable ({tier2_reason}); "
                 f"Tier-1 unavailable ({tier1_reason}). "
                 "Disable quantized Attention A2A with "
-                "--attention_a2a none or install a supported Torch build."
+                "--attention_a2a none and --attention_a2a_output none, "
+                "or install a supported Torch build."
             )
     preflight_attention_a2a(config)
     _ATTENTION_A2A_POLICY = config
@@ -421,9 +482,11 @@ def configure_attention_a2a(
             tier2_reason,
         )
     if attention_backend is None:
-        if not config.is_auto:
+        if config.enabled and not config.is_auto:
             raise ValueError(f"Attention A2A profile {config.profile} requires backend {config.attention_backend}")
-        _activate_attention_a2a_config(AttentionA2AConfig())
+        # Under auto, a hybrid schedule installs its first backend before the first step.
+        # An output-only policy needs no backend.
+        _activate_attention_a2a_config(AttentionA2AConfig() if config.enabled else config)
         return
     try:
         resolved = config.resolve_for_backend(attention_backend)
@@ -436,6 +499,22 @@ def configure_attention_a2a(
         _activate_attention_a2a_config(AttentionA2AConfig())
         return
     _activate_attention_a2a_config(resolved)
+
+
+def _clear_hip_error_left_by(what: str) -> None:
+    """Read and clear an error `what` left pending in HIP's per-thread last-error slot.
+
+    PyTorch reads that slot after its next kernel launch, so a stale error there fails whatever op
+    runs next.
+    """
+    try:
+        hip = ctypes.CDLL("libamdhip64.so")
+    except OSError:
+        return
+    error = hip.hipGetLastError()
+    if error:
+        hip.hipGetErrorName.restype = ctypes.c_char_p
+        logger.warning("%s left HIP error %s pending; cleared it", what, hip.hipGetErrorName(error).decode())
 
 
 def shutdown_attention_a2a() -> None:
@@ -451,12 +530,17 @@ def shutdown_attention_a2a() -> None:
 
     finalize_error = None
     try:
-        if torch.cuda.is_available() and (_OP_CACHE or _INPUT_SIDE_STREAMS or _MORI_GROUP_KEY is not None):
+        if torch.cuda.is_available() and (
+            _OP_CACHE or _OUTPUT_OP_CACHE or _INPUT_SIDE_STREAMS or _MORI_GROUP_KEY is not None
+        ):
             torch.cuda.synchronize()
         if _MORI_GROUP_KEY is not None:
             import mori.shmem as ms
 
             ms.shmem_finalize()
+            # Once AITER's A2A ops have used MoRI's heap, shmem_finalize returns normally with
+            # hipErrorInvalidValue still pending.
+            _clear_hip_error_left_by("MoRI's shmem_finalize")
     except Exception as exc:  # noqa: BLE001 - cleanup still has to release process state
         finalize_error = exc
     finally:
@@ -464,6 +548,7 @@ def shutdown_attention_a2a() -> None:
         _INPUT_COLLECTIVE_WAITS.clear()
         _INPUT_SIDE_STREAMS.clear()
         _OP_CACHE.clear()
+        _OUTPUT_OP_CACHE.clear()
         if _MORI_CPU_GROUP is not None and dist.is_initialized():
             try:
                 dist.destroy_process_group(_MORI_CPU_GROUP)
@@ -485,7 +570,7 @@ def shutdown_attention_a2a() -> None:
 
 def activate_attention_a2a_backend(attention_backend) -> None:
     """Select the recipe matching the current denoising-step backend."""
-    if not _ATTENTION_A2A_POLICY.enabled:
+    if not _ATTENTION_A2A_POLICY.any_enabled:
         return
     if _INPUT_PENDING:
         raise RuntimeError("cannot switch Attention A2A recipe while Q/K/V roles are pending")
@@ -496,6 +581,7 @@ def activate_attention_a2a_backend(attention_backend) -> None:
 def _activate_attention_a2a_config(config: AttentionA2AConfig) -> None:
     global _ATTENTION_A2A_CONFIG
     global _ATTENTION_A2A_ENABLED
+    global _ATTENTION_A2A_OUTPUT_ENABLED
     global _FUSED_A2A_SIDESTREAM
     global _FUSED_A2A_INTERLEAVE
     global _FUSED_A2A_HADAMARD_PLACEMENT
@@ -506,13 +592,21 @@ def _activate_attention_a2a_config(config: AttentionA2AConfig) -> None:
     global _FUSED_A2A_COLLECTIVE
 
     previous = _ATTENTION_A2A_CONFIG
-    runtime_enabled = config.enabled and (_ATTENTION_A2A_TIER2_ENABLED or _ATTENTION_A2A_TIER1_ENABLED)
+    runtime_supported = _ATTENTION_A2A_TIER2_ENABLED or _ATTENTION_A2A_TIER1_ENABLED
+    runtime_enabled = config.enabled and runtime_supported
+    output_enabled = config.output_enabled and runtime_supported
     desired_collective = config.enabled and _ATTENTION_A2A_TIER2_ENABLED
-    if config == previous and _ATTENTION_A2A_ENABLED == runtime_enabled and _FUSED_A2A_COLLECTIVE == desired_collective:
+    if (
+        config == previous
+        and _ATTENTION_A2A_ENABLED == runtime_enabled
+        and _ATTENTION_A2A_OUTPUT_ENABLED == output_enabled
+        and _FUSED_A2A_COLLECTIVE == desired_collective
+    ):
         return
 
     _ATTENTION_A2A_CONFIG = config
     _ATTENTION_A2A_ENABLED = runtime_enabled
+    _ATTENTION_A2A_OUTPUT_ENABLED = output_enabled
     _FUSED_A2A_SIDESTREAM = runtime_enabled
     _FUSED_A2A_INTERLEAVE = runtime_enabled
     effective_hadamard = config.hadamard_placement if runtime_enabled else "none"
@@ -522,12 +616,13 @@ def _activate_attention_a2a_config(config: AttentionA2AConfig) -> None:
     _FUSED_A2A_PACKED = runtime_enabled
     _FUSED_A2A_V_PACK = config.v_pack
     _FUSED_A2A_COLLECTIVE = desired_collective
-    if config.enabled and dist.is_initialized() and dist.get_rank() == 0:
+    if config.any_enabled and dist.is_initialized() and dist.get_rank() == 0:
         logger.info(
-            "[ATTENTION_A2A_PROFILE] %s->%s hadamard=%s path=%s",
+            "[ATTENTION_A2A_PROFILE] %s->%s hadamard=%s output=%s path=%s",
             previous.profile,
             config.profile,
             effective_hadamard,
+            config.output,
             "tier2" if desired_collective else "tier1",
         )
 
@@ -566,6 +661,11 @@ def use_fused_a2a_packed():
 
 def use_fused_a2a_collective():
     return _FUSED_A2A_COLLECTIVE
+
+
+def use_fused_a2a_output():
+    """Whether the active recipe sends the attention output through the output hop, with or without the input hop."""
+    return _ATTENTION_A2A_OUTPUT_ENABLED
 
 
 def get_attention_a2a_execution_path():
@@ -618,6 +718,24 @@ def launch_attention_a2a_packed(
         profile,
         softmax_scale,
     )
+
+
+def launch_attention_a2a_sol(
+    query,
+    key,
+    value,
+    query_scale,
+    key_scale,
+    value_scale,
+    call,
+    *,
+    recipe,
+):
+    """Call the Sol-Attn launcher resolved during A2A preflight, on ``recipe``'s per-tensor row."""
+    launcher = _ATTENTION_A2A_SOL_LAUNCHER
+    if launcher is None:
+        raise RuntimeError("Attention A2A Sol-Attn launcher was not initialized")
+    return launcher(query, key, value, query_scale, key_scale, value_scale, call, recipe=recipe)
 
 
 def _require_active_profile(profile):
@@ -1147,6 +1265,113 @@ def _fused_a2a_wait_fake(
 
 
 _register_ordered_effect(torch.ops.xfuser.fused_a2a_wait.default)
+
+
+def _get_output_op(group, rank, shape, device, codec):
+    from aiter.ops.flydsl.attention_output_a2a_intranode import (
+        AttentionOutputA2AIntraNodeOp,
+    )
+
+    ranks = _group_ranks(group)
+    key = ((id(group), ranks), rank, (device.type, device.index), shape, codec)
+    op = _OUTPUT_OP_CACHE.get(key)
+    if op is None:
+        if len(_OUTPUT_OP_CACHE) >= _MAX_OP_CACHE_ENTRIES:
+            raise RuntimeError(
+                "Attention A2A output symmetric-buffer cache limit reached; "
+                "shutdown and reinitialize before using another shape/codec"
+            )
+        _init_mori(group, ranks)
+        op = AttentionOutputA2AIntraNodeOp(
+            rank=rank,
+            world_size=len(ranks),
+            shape=shape,
+            group=_MORI_CPU_GROUP,
+            codec=codec,
+        )
+        _OUTPUT_OP_CACHE[key] = op
+    return op
+
+
+def _e4m3_destination_scales(output, world_size, group):
+    """Descales of every destination's full attention output, as its TorchAO projection computes them."""
+    b, s, h_local, d = output.shape
+    amax = output.view(b, world_size, s // world_size, h_local, d).abs().amax(dim=(0, 2, 3, 4))
+    dist.all_reduce(amax, op=dist.ReduceOp.MAX, group=group)
+    return e4m3_external_scale_from_amax(amax)
+
+
+def fused_a2a_output(output, group, rank, codec):
+    """Quantize the BSHD MHA output for ``codec`` and return this rank's sequence shard.
+
+    Returns the payload and scale in the activation layout of the output projection
+    GEMM that consumes ``codec``.
+    """
+    return torch.ops.xfuser.fused_a2a_output.default(
+        output,
+        codec,
+        rank,
+        dist.get_world_size(group),
+        group.group_name,
+    )
+
+
+@torch.library.custom_op(
+    "xfuser::fused_a2a_output",
+    mutates_args=(),
+    **_CUSTOM_OP_OPTIONS,
+)
+def _fused_a2a_output(
+    output: torch.Tensor,
+    codec: str,
+    rank: int,
+    world_size: int,
+    group_name: str,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    if codec not in OUTPUT_CODECS:
+        raise ValueError(f"unsupported Attention A2A output codec {codec!r}")
+    group = dist.distributed_c10d._resolve_process_group(group_name)
+    if dist.get_world_size(group) != world_size:
+        raise ValueError("Attention A2A output world size changed after tracing")
+    destination_scales = None
+    if codec == E4M3_EXTERNAL_SCALE:
+        destination_scales = _e4m3_destination_scales(output, world_size, group)
+    op = _get_output_op(group, rank, tuple(output.shape), output.device, codec)
+    result = op(output, destination_scales=destination_scales)
+    if destination_scales is not None:
+        # This rank's descale is a view at offset ``rank``; Inductor requires 16-byte aligned op outputs.
+        return result.payload, result.scale.clone()
+    return result.payload, result.scale
+
+
+@_fused_a2a_output.register_fake
+def _fused_a2a_output_fake(output, codec, rank, world_size, group_name):
+    del rank, group_name
+    if codec not in OUTPUT_CODECS:
+        raise ValueError(f"unsupported Attention A2A output codec {codec!r}")
+    b, s, h_local, d = output.shape
+    rows, features = b * s // world_size, h_local * world_size * d
+    if codec == E4M3_EXTERNAL_SCALE:
+        return (
+            output.new_empty((b, s // world_size, h_local * world_size, d), dtype=torch.uint8),
+            output.new_empty((1, 1), dtype=torch.float32),
+        )
+    if codec == MXFP4:
+        # A4W4 scales use 256-row and 8-column tiles.
+        return (
+            output.new_empty((rows, features // 2), dtype=torch.uint8),
+            output.new_empty(((rows + 255) // 256 * 256, (features // 32 + 7) // 8 * 8), dtype=torch.uint8),
+        )
+    from aiter.ops.gemm_op_a6w6 import mxfp6_gemm_pack_size
+
+    payload_size, scale_size = mxfp6_gemm_pack_size(rows, features)
+    return (
+        output.new_empty((payload_size,), dtype=torch.uint8),
+        output.new_empty((scale_size,), dtype=torch.uint8),
+    )
+
+
+_register_ordered_effect(torch.ops.xfuser.fused_a2a_output.default)
 
 
 # Cached outputs are persistent symmetric buffers. A same-key launch is safe only

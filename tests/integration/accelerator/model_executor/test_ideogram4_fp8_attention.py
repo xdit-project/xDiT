@@ -92,7 +92,13 @@ def test_ideogram4_aiter_fp8_attention_hd256(sequence_length):
 def test_ideogram4_aiter_fp8_attention_hd256_compiles_fullgraph():
     _require_gfx950_aiter()
 
+    from xfuser.core.attention import registry
     from xfuser.core.attention.spec import AttentionBackendType
+
+    # Resolve the kernel before the compile, as runtime_state does when it selects a
+    # backend. Without this, Dynamo traces the lazy kernel import and fails, unless an
+    # earlier test resolved the backend.
+    registry.get(AttentionBackendType.AITER_FP8).resolved()
 
     torch.manual_seed(1234)
     shape = (1, 18, 256, 256)
@@ -110,7 +116,9 @@ def test_ideogram4_aiter_fp8_attention_hd256_compiles_fullgraph():
             is_causal=False,
         )[0]
 
-    compiled_attention = torch.compile(attention, fullgraph=True)
+    # This test checks only that Dynamo captures one graph. AOTAutograd traces the
+    # custom ops as Inductor does, but generates and compiles no kernels.
+    compiled_attention = torch.compile(attention, fullgraph=True, backend="aot_eager")
     output = compiled_attention(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()

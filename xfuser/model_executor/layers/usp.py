@@ -1,4 +1,4 @@
-# This file implements USP with torch version >= '2.5.0'
+# This file implements USP.
 import functools
 from typing import Optional, Tuple
 
@@ -6,12 +6,6 @@ import torch
 import torch.distributed._functional_collectives as ft_c
 
 from torch.distributed.tensor.experimental._attention import _templated_ring_attention
-import xfuser.envs as envs
-
-if torch.cuda.is_available() or envs._is_npu():
-    from yunchang.globals import PROCESS_GROUP
-else:
-    PROCESS_GROUP = None
 
 from xfuser.core.distributed import (
     model_parallel_is_initialized,
@@ -20,6 +14,11 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_ring_parallel_rank,
     get_ulysses_parallel_rank,
+    get_ulysses_parallel_group,
+    get_ring_parallel_group,
+    get_attention2d_row_group,
+    get_attention2d_col_group,
+    is_attention2d_enabled,
     get_runtime_state,
     runtime_state_is_initialized,
 )
@@ -31,7 +30,7 @@ from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
 from xfuser.logger import init_logger
 from xfuser.core.attention import registry as attention_registry
-from xfuser.core.attention.spec import VarlenPacking
+from xfuser.core.attention.spec import AttentionBackendType, VarlenPacking
 from xfuser.core.attention.spec import AttnCall
 from xfuser.core.attention.spec import Sparsity
 from xfuser.core.distributed.fp8_comms import (
@@ -47,14 +46,24 @@ from xfuser.core.attention.sparsity.head_balance import (
 from xfuser.core.distributed.attention_a2a import (
     fused_a2a_input,
     fused_a2a_input_role,
+    fused_a2a_output,
     get_fused_a2a_codecs,
     get_fused_a2a_mode,
     get_fused_a2a_profile,
     launch_attention_a2a_packed,
+    launch_attention_a2a_sol,
     use_fused_a2a_interleave,
+    use_fused_a2a_output,
     use_fused_a2a_packed,
 )
+from xfuser.config.attention_a2a import sol_input_recipe
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.ulysses_layout import from_send_layout
+from xfuser.model_executor.layers.quantized_attention_output import (
+    QuantizedAttentionOutput,
+    attention_output_codec,
+    project_attention_output,
+)
 
 # Backends whose kernel cost can be load-balanced across Ulysses ranks, i.e. the
 # ones that write a per-head cost into the head-balance "cost sink". The Sparge
@@ -111,7 +120,7 @@ def ring_attn(
 
         _cp_options.enable_load_balance = False
         out, *_ = _templated_ring_attention(
-            PROCESS_GROUP.RING_PG,
+            get_ring_parallel_group(),
             1,
             attention_function,
             query,
@@ -121,7 +130,7 @@ def ring_attn(
         )
     else:
         out, *_ = _templated_ring_attention(
-            PROCESS_GROUP.RING_PG,
+            get_ring_parallel_group(),
             attention_function,
             query,
             key,
@@ -148,7 +157,7 @@ def _sdpa_all_to_all_single(x):
     # NCCL does not support FP8 collectives before PyTorch 2.11, view as uint8 (same width) for the transfer.
     if _FP8_NCCL_NEEDS_VIEW and x_dtype in _FP8_DTYPES:
         x = x.view(torch.uint8)
-    x = ft_c.all_to_all_single(x, output_split_sizes=None, input_split_sizes=None, group=PROCESS_GROUP.ULYSSES_PG)
+    x = ft_c.all_to_all_single(x, output_split_sizes=None, input_split_sizes=None, group=get_ulysses_parallel_group())
     x = _maybe_wait(x)
     x = x.view(x_dtype).reshape(x_shape)
     return x
@@ -312,6 +321,126 @@ def _ft_c_output_all_to_all(x):
     return x
 
 
+def _packed_input_all_to_all(tensors):
+    """One Ulysses input exchange for several [b, h, s_i, d_i] tensors (s_i may differ)."""
+    world_size = get_ulysses_parallel_world_size()
+    chunks = [t.permute(1, 0, 2, 3).contiguous().reshape(world_size, -1) for t in tensors]
+    sizes = [c.shape[1] for c in chunks]
+    exchanged = _sdpa_all_to_all_single(torch.cat(chunks, dim=1))
+    outputs = []
+    for chunk, t in zip(exchanged.split(sizes, dim=1), tensors):
+        b, h, s, d = t.shape
+        outputs.append(
+            chunk.reshape(world_size, h // world_size, b, s, d)
+            .permute(2, 1, 0, 3, 4)
+            .reshape(b, h // world_size, -1, d)
+        )
+    return outputs
+
+
+def _packed_output_all_to_all(tensors):
+    """One Ulysses output exchange for several [b, h/P, S_i, d] tensors (S_i may differ)."""
+    world_size = get_ulysses_parallel_world_size()
+    chunks = [t.permute(2, 0, 1, 3).contiguous().reshape(world_size, -1) for t in tensors]
+    sizes = [c.shape[1] for c in chunks]
+    exchanged = _sdpa_all_to_all_single(torch.cat(chunks, dim=1))
+    outputs = []
+    for chunk, t in zip(exchanged.split(sizes, dim=1), tensors):
+        b, hl, s, d = t.shape
+        outputs.append(
+            chunk.reshape(world_size, s // world_size, b, hl, d)
+            .permute(2, 0, 3, 1, 4)
+            .reshape(b, -1, s // world_size, d)
+        )
+    return outputs
+
+
+def _plain_ulysses_exchange() -> bool:
+    """True when Ulysses attention is a bare all-to-all around the backend, so a
+    caller may run the exchange itself. Anything else goes through USP."""
+    return (
+        get_ulysses_parallel_world_size() > 1
+        and get_ring_parallel_world_size() == 1
+        and not is_attention2d_enabled()
+        and not _compile_capture_bypasses_attention()
+        and get_runtime_state().fp8_comms is None
+        and not usp_sdma.selected()
+    )
+
+
+def plain_ulysses_exchange(attn_layer=None) -> bool:
+    """Whether ``USP_bshd`` runs the exchange itself for ``attn_layer``, rather than hand it to USP.
+
+    For callers whose USP path does more than ``USP_bshd``'s fallback passes on: FP8 comms and
+    PipeFusion's KV cache are resolved from the attention module, which ``USP_bshd`` does not take.
+    """
+    return _plain_ulysses_exchange() and not _has_kv_cache(attn_layer)
+
+
+def USP_pair(qkv_a, qkv_b, kwargs_a=None, kwargs_b=None):
+    """Ulysses-only attention for two independent sequences with one input and one
+    output all-to-all shared by both."""
+    if not _plain_ulysses_exchange():
+        return (
+            USP(*qkv_a, dropout_p=0.0, is_causal=False, attention_kwargs=kwargs_a, combine_qkv_a2a=True),
+            USP(*qkv_b, dropout_p=0.0, is_causal=False, attention_kwargs=kwargs_b, combine_qkv_a2a=True),
+        )
+    backend = get_runtime_state().attention_backend
+    attention_function = _get_attention_function(backend=None)
+    q_a, k_a, v_a, q_b, k_b, v_b = _packed_input_all_to_all((*qkv_a, *qkv_b))
+    outs = []
+    for q, k, v, kw in ((q_a, k_a, v_a, kwargs_a), (q_b, k_b, v_b, kwargs_b)):
+        k, v, kw = _trim_trailing_kv_padding(k, v, kw, backend)
+        out, _ = attention_function(
+            q, k, v, dropout_p=0.0, is_causal=False, joint_attn_kwargs=None, attention_kwargs=kw
+        )
+        outs.append(out)
+    return tuple(_packed_output_all_to_all(outs))
+
+
+def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Optional[int] = None):
+    """Ulysses attention on token-major send buffers; returns ``[B, S/P, H*D]``.
+
+    ``query``/``key``/``value`` are ``[P, S/P, B * H'/P, D]`` (``ulysses_layout.to_send_layout``):
+    chunk ``p`` holds this rank's tokens for the heads rank ``p`` owns, e.g. as written by
+    ``flydsl_fused_qk_norm_rope(..., send_world=P)``. The input all-to-all then lands as one BSHD
+    ``[1, S, B * H'/P, D]`` tensor the backend reads in place, and the backend's BSHD output is
+    already the output all-to-all's send buffer, so the head-major transposes and copies USP pays
+    on both sides go away. ``batch`` is the number of batch entries folded into the head axis and
+    ``heads`` the head count before padding. Falls back to USP whenever the exchange is not a
+    plain all-to-all.
+    """
+    world, local_len, local_heads, head_dim = query.shape
+    if not _plain_ulysses_exchange() or world != get_ulysses_parallel_world_size():
+
+        def head_major(x):
+            return x.transpose(0, 1).reshape(1, local_len, world * local_heads, head_dim).transpose(1, 2)
+
+        out = USP(
+            head_major(query),
+            head_major(key),
+            head_major(value),
+            dropout_p=0.0,
+            is_causal=False,
+            attention_kwargs=attention_kwargs,
+            combine_qkv_a2a=True,
+        )
+        out = out.transpose(1, 2).reshape(local_len, world, local_heads, head_dim).transpose(0, 1)
+        return from_send_layout(out, batch, heads)
+
+    def exchange_in(x):
+        return _sdpa_all_to_all_single(x).view(1, world * local_len, local_heads, head_dim).transpose(1, 2)
+
+    query, key, value = exchange_in(query), exchange_in(key), exchange_in(value)
+    backend = get_runtime_state().attention_backend
+    key, value, attention_kwargs = _trim_trailing_kv_padding(key, value, attention_kwargs, backend)
+    out, _ = _get_attention_function()(
+        query, key, value, dropout_p=0.0, is_causal=False, joint_attn_kwargs=None, attention_kwargs=attention_kwargs
+    )
+    out = out.transpose(1, 2).contiguous().view(world, local_len, local_heads, head_dim)
+    return from_send_layout(_sdpa_all_to_all_single(out), batch, heads)
+
+
 def _preprocess_joint_tensors(joint_key, joint_value):
     """
     Preprocess the joint key and value tensors for Ulysses parallelism.
@@ -365,6 +494,29 @@ def _update_and_get_kv_cache(key, value, attn_layer):
 def _has_kv_cache(attn_layer) -> bool:
     """Return whether PipeFusion registered a KV cache for this attention layer."""
     return attn_layer is not None and get_cache_manager().has_cache_entry(attn_layer)
+
+
+def masked_attention_backend(query, key, value, attention_kwargs, backend=None):
+    """Keep the selected backend when it honors the mask; otherwise select SDPA.
+
+    Call before communication or quantization. Shape constraints remain in dispatch.
+    """
+    kwargs = attention_kwargs or {}
+    if kwargs.get("attn_mask") is None or kwargs.get("indices_k") is not None:
+        return backend
+    selected = backend if backend is not None else get_runtime_state().attention_backend
+    spec = attention_registry.get(selected)
+    while spec is not None:
+        if spec.applies_attn_mask:
+            return selected
+        spec = spec._fallback
+    if (
+        any(tensor.dtype in _FP8_DTYPES for tensor in (query, key, value))
+        or kwargs.get("pre_quantized", False)
+        or any(kwargs.get(name) is not None for name in ("q_descale", "k_descale", "v_descale"))
+    ):
+        raise NotImplementedError("Masked SDPA fallback does not support prequantized inputs")
+    return AttentionBackendType.SDPA
 
 
 def _serves_packed_keys(backend, key, attention_kwargs) -> bool:
@@ -422,9 +574,10 @@ def _ring_trim_trailing_kv_padding(attention_function, valid_kv_len, shard_len):
     """Drop the trailing pad from whichever K/V shard each ring step attends to.
 
     No single slice before the ring is right, because the shards rotate. With
-    yunchang's Ulysses-low layout the ring shards are contiguous in global
-    order, so only the last ring rank's shard ends in pad, and torch's ring
-    hands step ``i`` the shard of ring rank ``(rank - i) % size``. The slice is
+    the Ulysses-low layout of split_sequence_parallel_ranks, the ring shards
+    are contiguous in global order, so only the last ring rank's shard ends
+    in pad, and torch's ring hands step ``i`` the shard of ring rank
+    ``(rank - i) % size``. The slice is
     taken inside the step, so the shard sent on keeps the equal shape the ring
     exchange needs. Steps are counted in place, as concat_joint_tensors_decorator
     does, which is how the count stays traceable by torch.compile.
@@ -451,7 +604,7 @@ def _ring_trim_trailing_kv_padding(attention_function, valid_kv_len, shard_len):
     return wrapper
 
 
-def _get_attention_function(backend=None):
+def _get_attention_function(backend=None, *, needs_lse=False):
     """
     Get the attention function based on the runtime state or from a given explicit backend.
     """
@@ -463,7 +616,7 @@ def _get_attention_function(backend=None):
     spec = attention_registry.find(attention_backend)
     if spec is None:
         raise NotImplementedError(f"Attention backend {attention_backend} not registered.")
-    return concat_joint_tensors_decorator(_spec_adapter(spec))
+    return concat_joint_tensors_decorator(_spec_adapter(spec, needs_lse=needs_lse))
 
 
 def _parallel_degrees() -> Tuple[int, int]:
@@ -486,7 +639,7 @@ def _current_step() -> Optional[torch.Tensor]:
     return get_runtime_state().current_step()
 
 
-def _spec_adapter(spec):
+def _spec_adapter(spec, *, needs_lse=False):
     """Present a Spec with the calling convention ring_attn and the direct
     call sites already use.
 
@@ -512,6 +665,7 @@ def _spec_adapter(spec):
                 ring_world_size=ring_world_size,
                 step=_current_step(),
                 attention_kwargs=kwargs,
+                needs_lse=needs_lse,
             ),
         )
 
@@ -579,7 +733,7 @@ def usp_fused_a2a_input_role(
     return fused_a2a_input_role(
         input,
         role,
-        PROCESS_GROUP.ULYSSES_PG,
+        get_ulysses_parallel_group(),
         get_ulysses_parallel_rank(),
         pending,
         valid_kv_len,
@@ -596,7 +750,7 @@ def usp_fused_a2a_input_q(input, valid_kv_len=None):
 
 def usp_fused_a2a_input_k(input, pending, valid_kv_len=None):
     return usp_fused_a2a_input_role(
-        input,
+        _zero_trailing_kv_pad_for_sol(input, valid_kv_len, sequence_dim=1),
         1,
         pending,
         valid_kv_len,
@@ -605,14 +759,43 @@ def usp_fused_a2a_input_k(input, pending, valid_kv_len=None):
 
 def usp_fused_a2a_input_v(input, pending, valid_kv_len=None):
     return usp_fused_a2a_input_role(
-        input,
+        _zero_trailing_kv_pad_for_sol(input, valid_kv_len, sequence_dim=1),
         2,
         pending,
         valid_kv_len,
     )
 
 
-def _attention_a2a_usp(
+def _zero_trailing_kv_pad_for_sol(tensor, valid_kv_len, *, sequence_dim):
+    """Zero, in place, the rows of this rank's K or V slice at or past ``valid_kv_len`` when a
+    Sol-Attn row consumes the input hop.
+
+    Sol-Attn quantizes K/V over the valid tokens only, but the hop's per-tensor K/V scales span
+    the whole exchanged sequence, where a pad row that is not zero could set a larger scale. The
+    pad rows are dropped after the exchange, so zeroing them changes nothing else.
+    """
+    if valid_kv_len is None or sol_input_recipe(get_runtime_state().attention_backend) is None:
+        return tensor
+    local = tensor.shape[sequence_dim]
+    start = max(valid_kv_len - get_ulysses_parallel_rank() * local, 0)
+    if start < local:
+        tensor.narrow(sequence_dim, start, local - start).zero_()
+    return tensor
+
+
+def _require_head_sharded_output_call(joint_strategy, use_attention_a2a) -> None:
+    """Refuse a USP call that has no head-sharded output to return before its output all-to-all."""
+    if get_ulysses_parallel_world_size() <= 1 or get_ring_parallel_world_size() != 1 or is_attention2d_enabled():
+        raise NotImplementedError("USP returns a head-sharded output only under Ulysses-only parallelism")
+    if joint_strategy is not None:
+        raise NotImplementedError("USP returns no head-sharded output for joint attention")
+    if use_attention_a2a:
+        raise ValueError("the Attention A2A input hop has its own output path: usp_attention_a2a_projected")
+    if usp_sdma.selected():
+        raise NotImplementedError("USP returns no head-sharded output on the SDMA all-to-all")
+
+
+def _attention_a2a_mha(
     query,
     key,
     value,
@@ -625,7 +808,11 @@ def _attention_a2a_usp(
     kv_head_repeat,
     pending,
 ):
-    """Run the deliberately narrow AITER/MORI Ulysses input path."""
+    """Run the deliberately narrow AITER/MORI Ulysses input path and packed MHA v4, on the
+    active backend's dense or Sol-Attn row.
+
+    Returns the BSHD attention output of this rank's heads over the full sequence.
+    """
     runtime_state = get_runtime_state()
     ulysses_world_size = get_ulysses_parallel_world_size()
     ring_world_size = get_ring_parallel_world_size()
@@ -666,11 +853,14 @@ def _attention_a2a_usp(
         raise NotImplementedError("packed Attention A2A does not support " + ", ".join(unsupported))
 
     valid_kv_len = (attention_kwargs or {}).get("valid_kv_len")
+    if pending is None:
+        key = _zero_trailing_kv_pad_for_sol(key, valid_kv_len, sequence_dim=2)
+        value = _zero_trailing_kv_pad_for_sol(value, valid_kv_len, sequence_dim=2)
     (query, key, value), packed_scales = fused_a2a_input(
         query,
         key,
         value,
-        PROCESS_GROUP.ULYSSES_PG,
+        get_ulysses_parallel_group(),
         get_ulysses_parallel_rank(),
         softmax_scale=query.shape[-1] ** -0.5,
         pending=pending,
@@ -684,14 +874,159 @@ def _attention_a2a_usp(
         get_fused_a2a_codecs(),
         profile,
     )
-    output = launch_attention_a2a_packed(
+    sol_recipe = sol_input_recipe(runtime_state.attention_backend)
+    if sol_recipe is not None:
+        call = AttnCall(
+            ulysses_world_size=ulysses_world_size,
+            ring_world_size=ring_world_size,
+            step=_current_step(),
+            attention_kwargs=attention_kwargs if attention_kwargs is not None else {},
+        )
+        return launch_attention_a2a_sol(query, key, value, *packed_scales, call, recipe=sol_recipe)
+    return launch_attention_a2a_packed(
         query,
         key,
         value,
         *packed_scales,
         profile,
         query.shape[-1] ** -0.5,
-    ).transpose(1, 2)
+    )
+
+
+def usp_attention_a2a_projected(
+    query,
+    key,
+    value,
+    *,
+    projection,
+    attn_layer=None,
+    attention_kwargs=None,
+    pending=None,
+    backend=None,
+    head_balance_layer=None,
+):
+    """Attention A2A with the output hop: return ``projection`` applied to the attention output.
+
+    Takes the same BHSD inputs as ``USP`` and returns the projection's BF16 output for
+    this rank's sequence shard, ``[B, S, output features]``. The attention output is
+    quantized for the projection's GEMM and exchanged through MoRI instead of the
+    regular output all-to-all.
+
+    With the input hop active, Q/K/V arrive through it and attention runs on the active
+    backend's packed MHA v4 row, dense or Sol-Attn. Otherwise they take USP's regular input
+    all-to-all, and attention runs on ``backend`` (the active one if None), which can be any
+    backend.
+
+    The quantized activation aliases transport buffers that later attention calls
+    rewrite, so it is projected before this function returns.
+    """
+    b, h, s, d = query.shape
+    logical_shape = (b, s, h * d)
+    if _compile_capture_bypasses_attention():
+        return projection(query.new_zeros(logical_shape))
+    if not use_fused_a2a_output():
+        raise ValueError("usp_attention_a2a_projected requires the Attention A2A output hop")
+    codec = attention_output_codec(projection)
+    if codec is None:
+        raise RuntimeError(
+            "--attention_a2a_output mori requires a quantized output projection; "
+            f"{type(projection).__name__} consumes a BF16 activation"
+        )
+
+    if get_fused_a2a_mode() > 0:
+        output = _attention_a2a_mha(
+            query,
+            key,
+            value,
+            dropout_p=0.0,
+            is_causal=False,
+            joint_strategy=None,
+            attn_layer=attn_layer,
+            attention_kwargs=attention_kwargs,
+            kv_head_repeat=1,
+            pending=pending,
+        )
+    else:
+        if pending is not None:
+            raise ValueError("interleaved input requires eligible Attention A2A transport")
+        # Backends that compute in BSHD, such as Sol-Attn, return a BHSD view of it, so this copies nothing.
+        output = (
+            USP(
+                query,
+                key,
+                value,
+                backend=backend,
+                attn_layer=attn_layer,
+                attention_kwargs=attention_kwargs,
+                head_balance_layer=head_balance_layer,
+                exchange_output=False,
+            )
+            .transpose(1, 2)
+            .contiguous()
+        )
+    payload, scale = fused_a2a_output(output, get_ulysses_parallel_group(), get_ulysses_parallel_rank(), codec)
+    return project_attention_output(projection, QuantizedAttentionOutput(payload, scale, codec), logical_shape)
+
+
+def _attention2d_usp(
+    query,
+    key,
+    value,
+    *,
+    dropout_p,
+    is_causal,
+    joint_query,
+    joint_key,
+    joint_value,
+    joint_strategy,
+    attn_layer,
+    backend,
+    attention_kwargs,
+    kv_head_repeat,
+    attention_a2a_enabled,
+    attention_a2a_pending,
+):
+    from xfuser.model_executor.layers.attention2d import attention2d_attn
+
+    runtime = get_runtime_state()
+    inputs = (query, key, value, joint_query, joint_key, joint_value)
+    if torch.is_grad_enabled() and any(t.requires_grad for t in inputs if t is not None):
+        raise NotImplementedError("Attention2D currently supports inference only")
+    if dropout_p or is_causal:
+        raise NotImplementedError("Attention2D requires noncausal attention with dropout_p=0")
+    if runtime.fp8_comms is not None or usp_sdma.selected():
+        raise NotImplementedError("Attention2D requires standard unquantized NCCL communication")
+    if attention_a2a_enabled or attention_a2a_pending is not None or _has_kv_cache(attn_layer):
+        raise NotImplementedError("Attention2D requires direct attention without A2A transport or a pipeline KV cache")
+    selected = backend if backend is not None else runtime.attention_backend
+    spec = attention_registry.get(selected)
+    while spec is not None:
+        if spec.sparsity is not None or spec.ring.unmet() is not None:
+            raise NotImplementedError(f"{spec.type.value} cannot supply dense mergeable Attention2D results")
+        spec = spec._fallback
+    kwargs = attention_kwargs or {}
+    for name in ("attn_mask", "indices_q", "indices_k", "cu_seqlens_q", "cu_seqlens_k", ULYSSES_EXTRA_INPUTS_KEY):
+        if kwargs.get(name) is not None:
+            raise NotImplementedError(f"Attention2D does not support attention_kwargs[{name!r}]")
+    joint = None
+    if joint_strategy:
+        if joint_query is not None:
+            query = _concat_joint_tensor(query, joint_query, joint_strategy, dim=2)
+        joint_key, joint_value = _preprocess_joint_tensors(joint_key, joint_value)
+        joint = dict(joint_key=joint_key, joint_value=joint_value, joint_strategy=joint_strategy)
+    query, key, value = (_ft_c_input_all_to_all(x) for x in (query, key, value))
+    if kv_head_repeat > 1:
+        key, value = _repeat_kv_heads(key, value, kv_head_repeat)
+    output = attention2d_attn(
+        _get_attention_function(backend, needs_lse=True),
+        query,
+        key,
+        value,
+        row_group=get_attention2d_row_group(),
+        col_group=get_attention2d_col_group(),
+        attention_kwargs=attention_kwargs,
+        joint_attn_kwargs=joint,
+    )
     return _ft_c_output_all_to_all(output)
 
 
@@ -713,11 +1048,17 @@ def USP(
     kv_head_repeat: int = 1,
     attention_a2a_enabled: bool = False,
     attention_a2a_pending=None,
+    exchange_output: bool = True,
 ):
     """
     Unified Sequence Parallelism (USP) attention call, supporting combinations of Ulysses and
     Ring attention. Also supports joint tensors and key-value caching for pipeline parallelism.
     Explicit backend can be provided to specify the attention backend to use.
+
+    ``exchange_output=False`` returns the attention output before the output all-to-all:
+    this rank's heads over the whole sequence, ``[B, H / ulysses, S * ulysses, D]``, for the
+    Attention A2A output hop to exchange instead. Ulysses-only, without joint tensors,
+    FP8 communication, sparse head balancing, SDMA or the packed input hop.
 
     ``attention_kwargs["valid_kv_len"]`` declares the global number of valid
     main K/V tokens before uniform SP suffix padding, across both Ulysses and
@@ -745,21 +1086,46 @@ def USP(
     if combine_qkv_a2a is None:
         combine_qkv_a2a = False
     _validate_gqa_params(query, key, value, kv_head_repeat, joint_strategy)
+    use_attention_a2a = attention_a2a_enabled and get_fused_a2a_mode() > 0
+    if not exchange_output:
+        _require_head_sharded_output_call(joint_strategy, use_attention_a2a)
 
     if _compile_capture_bypasses_attention():
         # Capture needs the public attention output contract, not attention
         # values. Bypass before communication or backend-specific quantization
         # so every activation dtype is preserved without guessing how a
         # low-precision backend represents Q/K/V internally.
+        if not exchange_output:
+            world = get_ulysses_parallel_world_size()
+            b, h, s, d = query.shape
+            return query.new_zeros(b, h // world, s * world, d)
         if joint_strategy:
             query = _concat_joint_tensor(query, joint_query, joint_strategy, dim=2)
         return torch.zeros_like(query)
 
-    use_attention_a2a = attention_a2a_enabled and get_fused_a2a_mode() > 0
+    if is_attention2d_enabled():
+        return _attention2d_usp(
+            query,
+            key,
+            value,
+            dropout_p=dropout_p,
+            is_causal=is_causal,
+            joint_query=joint_query,
+            joint_key=joint_key,
+            joint_value=joint_value,
+            joint_strategy=joint_strategy,
+            attn_layer=attn_layer,
+            backend=backend,
+            attention_kwargs=attention_kwargs,
+            kv_head_repeat=kv_head_repeat,
+            attention_a2a_enabled=attention_a2a_enabled,
+            attention_a2a_pending=attention_a2a_pending,
+        )
+
     if attention_a2a_pending is not None and not use_attention_a2a:
         raise ValueError("interleaved input requires eligible Attention A2A transport")
     if use_attention_a2a:
-        return _attention_a2a_usp(
+        output = _attention_a2a_mha(
             query,
             key,
             value,
@@ -771,11 +1137,21 @@ def USP(
             kv_head_repeat=kv_head_repeat,
             pending=attention_a2a_pending,
         )
+        return _ft_c_output_all_to_all(output.transpose(1, 2))
 
     runtime_state = get_runtime_state()
     ulysses_world_size = get_ulysses_parallel_world_size()
     ring_world_size = get_ring_parallel_world_size()
     hb_backend = backend if backend is not None else runtime_state.attention_backend
+    # Runtime setup validates its selection; per-call overrides need the same
+    # ring contract here, before communication or quantization.
+    if ring_world_size > 1 and hb_backend != runtime_state.attention_backend:
+        spec = attention_registry.get(hb_backend)
+        while spec is not None:
+            no_ring = spec.ring.unmet()
+            if no_ring is not None:
+                raise NotImplementedError(f"{spec.type.value} cannot be used with ring parallelism: {no_ring}")
+            spec = spec._fallback
     attention_function = _get_attention_function(backend=backend)
 
     fp8_module = attn_layer if attn_layer is not None else head_balance_layer
@@ -797,6 +1173,8 @@ def USP(
 
     if kv_head_repeat > 1 and fp8_comms is not None:
         raise NotImplementedError("GQA KV repetition does not support FP8 communication.")
+    if not exchange_output and fp8_comms is not None:
+        raise NotImplementedError("USP returns no head-sharded output with FP8 communication")
 
     hb_uly = ulysses_world_size
     query, key, value, hb_applied, attention_kwargs = apply_head_balance(
@@ -811,6 +1189,8 @@ def USP(
         joint_strategy=joint_strategy,
         attention_kwargs=attention_kwargs,
     )
+    if not exchange_output and hb_applied:
+        raise NotImplementedError("USP returns no head-sharded output with sparse head balancing")
 
     if fp8_comms is not None and joint_strategy:
         # query is fp8-quantized before the all-to-all but joint_key/value stay bf16.
@@ -836,7 +1216,7 @@ def USP(
             query,
             key,
             value,
-            group=PROCESS_GROUP.ULYSSES_PG,
+            group=get_ulysses_parallel_group(),
             backend=hb_backend,
             dropout_p=dropout_p,
             is_causal=is_causal,
@@ -984,6 +1364,8 @@ def USP(
                 joint_attn_kwargs=joint_attn_kwargs,
                 attention_kwargs=attention_kwargs,
             )
+        if not exchange_output:
+            return out
         if fp8_comms is not None:
             out = fp8_comms_output_all_to_all(out, fp8_comms.o_scale, qkv_amaxes)
         else:

@@ -15,6 +15,11 @@ from xfuser.core.attention.spec import (
 
 pytestmark = [pytest.mark.accelerator, pytest.mark.rocm]
 
+# The compiler backend of the tests that check only that Dynamo captures one graph.
+# AOTAutograd traces the custom ops as Inductor does, but generates and compiles no
+# kernels. The tests that compare compiled with eager or SDPA outputs keep Inductor.
+_CAPTURE_BACKEND = "aot_eager"
+
 # Backends whose kernel is an MHA v4 launcher.
 _MHA_V4_BACKENDS = frozenset(
     spec.type for spec in registry.REGISTRY.values() if spec.impl.target.startswith("kernel:mha_v4")
@@ -269,7 +274,7 @@ def test_aiter_mixed_attention_compiles_fullgraph(backend_name):
     def attention(query, key, value):
         return attention_function(query, key, value, dropout_p=0.0, is_causal=False)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -299,7 +304,7 @@ def test_aiter_mixed_attention_compiles_fullgraph_with_a_trailing_pad():
     def attention(query, key, value):
         return spec.run(query, key, value, call)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -374,7 +379,7 @@ def test_aiter_mixed_cross_attention_compiles_fullgraph(backend_name):
     def attention(query, key, value):
         return attention_function(query, key, value, dropout_p=0.0, is_causal=False)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -390,7 +395,7 @@ def test_aiter_i8fp8_attention_compiles_fullgraph():
     def attention(query, key, value):
         return attention_function(query, key, value, dropout_p=0.0, is_causal=False)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -714,6 +719,43 @@ def test_mha_v4_serves_several_packed_sequences_on_the_bf16_rows():
         reference = F.scaled_dot_product_attention(query[b : b + 1], key[b : b + 1, :, :n], value[b : b + 1, :, :n])
         cosine = F.cosine_similarity(output[b : b + 1].float().flatten(), reference.float().flatten(), dim=0)
         assert cosine > 0.99, f"sequence {b} of {valid}: {cosine}"
+
+
+def test_mha_v4_regroups_several_packed_sequences_in_one_graph():
+    """The regrouping must trace under torch.compile. An op whose output shape
+    depends on the lengths' values splits the graph at this call, in every
+    block of a model that batches ragged prompts (Qwen-Image-Edit's true CFG).
+
+    An empty sequence in the middle keeps the row search honest: its boundary
+    repeats, and the rows after it must still land in the last sequence."""
+    kernel = _mha_v4_kernel()
+    if not kernel.HAS_SEQLENS_K:
+        pytest.skip("this AITER cannot express per-batch key lengths")
+    fmt = next(fmt for fmt in kernel.FORMATS if fmt.name == "BF16")
+
+    torch.manual_seed(7)
+    heads, head_dim = 4, 128
+    padded, valid = 384, (300, 0, 137)
+    key = torch.randn((len(valid), padded, heads, head_dim), device="cuda", dtype=torch.bfloat16)
+    value = torch.randn_like(key)
+    call = AttnCall(varlen=VarlenPacking(**_packed_kwargs(valid, padded)))
+
+    # explain rather than fullgraph=True, which lets this break through.
+    explanation = torch._dynamo.explain(kernel._shorten_keys)(key, value, call, fmt)
+    assert explanation.graph_break_count == 0, [str(reason.reason) for reason in explanation.break_reasons]
+
+    # Compiled it scatters, eagerly it gathers: both must regroup the same rows.
+    compiled = torch.compile(kernel._shorten_keys, fullgraph=True)
+    for regroup in (kernel._shorten_keys, compiled):
+        with torch.no_grad():
+            short_key, short_value, lengths = regroup(key, value, call, fmt)
+
+        assert lengths.tolist() == list(valid)
+        assert lengths.dtype == torch.int32
+        assert short_key.shape == (len(valid), max(valid), heads, head_dim)
+        for b, n in enumerate(valid):
+            assert torch.equal(short_key[b, :n], key[b, :n])
+            assert torch.equal(short_value[b, :n], value[b, :n])
 
 
 @pytest.mark.parametrize("head_dim", [64, 256])

@@ -1,7 +1,9 @@
 import json
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 
@@ -203,17 +205,25 @@ def _block_size_config(**kwargs):
     return xFuserArgs(model="m", sparseattn_block_size=(64, 64), **kwargs)
 
 
+def _refuse_unread_options(config):
+    from xfuser.core.attention import registry
+
+    registry.refuse_unread_options(config, base_model._selected_attention_backends(config))
+
+
 @pytest.mark.parametrize("scheduled", ["AITER_BF16,AITER_FP8_SPARGE", "AITER_BF16,AITER_F6F4_SOL"])
 def test_a_block_size_is_accepted_when_a_scheduled_backend_reads_it(scheduled):
     config = _block_size_config(use_hybrid_attn_schedule=True, hybrid_attn_schedule=scheduled)
 
-    base_model._validate_sparseattn_block_size(config)
+    _refuse_unread_options(config)
 
 
 @pytest.mark.parametrize("backend", ["AITER_BF16", "FLEX_BLOCK_SPARGE"])
 def test_a_block_size_without_a_backend_that_reads_it_is_refused(backend):
-    with pytest.raises(ValueError, match="applies only to the AITER MHA v4 Sparge and AITER Sol"):
-        base_model._validate_sparseattn_block_size(_block_size_config(attention_backend=backend))
+    with pytest.raises(
+        ValueError, match="--sparseattn_block_size applies only to the sol and sparge attention backends"
+    ):
+        _refuse_unread_options(_block_size_config(attention_backend=backend))
 
 
 def test_a_beta_schedule_is_accepted_when_a_scheduled_backend_is_sol():
@@ -224,7 +234,7 @@ def test_a_beta_schedule_is_accepted_when_a_scheduled_backend_is_sol():
         hybrid_attn_schedule="AITER_BF16,AITER_F6F4_SOL",
     )
 
-    base_model._validate_solattn_beta_schedule(config)
+    _refuse_unread_options(config)
 
 
 @pytest.mark.parametrize("backend", ["AITER_BF16", "AITER_FP8_SPARGE"])
@@ -232,8 +242,15 @@ def test_a_beta_schedule_without_a_sol_backend_is_refused(backend):
     """No Sol backend would read it, so the run would quietly route nothing by it."""
     config = xFuserArgs(model="m", solattn_beta_schedule="1.0:0.0", attention_backend=backend)
 
-    with pytest.raises(ValueError, match="applies only to the AITER Sol"):
-        base_model._validate_solattn_beta_schedule(config)
+    with pytest.raises(ValueError, match="--solattn_beta_schedule applies only to the sol attention backends"):
+        _refuse_unread_options(config)
+
+
+def test_a_tilt_rank_without_a_sol_backend_is_refused():
+    config = xFuserArgs(model="m", solattn_tilt_rank=2, attention_backend="AITER_FP8")
+
+    with pytest.raises(ValueError, match="--solattn_tilt_rank applies only to the "):
+        _refuse_unread_options(config)
 
 
 def _gather_dp_outputs(monkeypatch, *, dp_degree, legacy_pipe, rank=0, sp_rank=0):
@@ -307,6 +324,30 @@ def runner_warnings(monkeypatch):
     base_model.logger.removeHandler(handler)
 
 
+@pytest.mark.parametrize(
+    ("model_name", "use_spd", "tolerance", "expected_warning"),
+    [
+        ("Wan2.2-I2V", True, 0.1, True),
+        ("Wan2.2-I2V", True, 0.01, False),
+        ("Wan2.2-I2V", False, 0.1, False),
+        ("flux-3-image-klein-base", True, 0.04, False),
+    ],
+)
+def test_spd_tolerance_warns_only_when_ignored_by_an_active_schedule(
+    tmp_path, runner_warnings, model_name, use_spd, tolerance, expected_warning
+):
+    config = xFuserArgs(model=model_name, output_directory=str(tmp_path), use_spd=use_spd, spd_tolerance=tolerance)
+    base_model.MODEL_REGISTRY[model_name](config)
+
+    warnings = [message for message in runner_warnings() if "--spd_tolerance" in message]
+    if expected_warning:
+        (warning,) = warnings
+        assert "ignores --spd_tolerance" in warning
+        assert "native schedule" in warning
+    else:
+        assert warnings == []
+
+
 def test_eval_pass_reaches_modules_beside_and_inside_pipelines(runner_warnings):
     shared_vae = torch.nn.Linear(2, 2).eval()
     swapped_block = torch.nn.Sequential(torch.nn.Linear(2, 2), torch.nn.Dropout(0.5)).eval()
@@ -336,3 +377,35 @@ def test_eval_pass_is_silent_when_everything_is_already_in_eval_mode(runner_warn
     model._set_eval_mode()
 
     assert runner_warnings() == []
+
+
+def test_save_output_encodes_each_video_with_encode_video(monkeypatch, tmp_path):
+    encoded = []
+    monkeypatch.setattr(base_model, "encode_video", lambda video, **kwargs: encoded.append((video, kwargs)))
+    model = _StubModel(xFuserArgs(model="test/model", output_directory=str(tmp_path)))
+    model.settings = replace(model.settings, fps=16, output_name="clip")
+    videos = np.zeros((2, 3, 8, 8, 3), dtype=np.float32)
+
+    model.save_output(base_model.DiffusionOutput(videos=videos, pipe_args={"height": 8, "width": 8}))
+
+    assert [kwargs for _, kwargs in encoded] == [
+        {"fps": 16, "output_path": f"{tmp_path}/clip_u1r1_tc_False_8x8_{index}.mp4"} for index in range(2)
+    ]
+    assert all(video.shape == (3, 8, 8, 3) for video, _ in encoded)
+
+
+def test_fallback_host_to_device_copies_are_kept_out_of_cuda_graphs_once():
+    with torch._inductor.config.patch(custom_should_partition_ops=["aten::other"]):
+        base_model._keep_host_copies_out_of_cuda_graphs()
+        base_model._keep_host_copies_out_of_cuda_graphs()
+
+        assert torch._inductor.config.custom_should_partition_ops == ["aten::other", "prims::device_put"]
+
+
+def test_a_torch_without_custom_partition_ops_is_left_alone(monkeypatch):
+    config = SimpleNamespace()
+    monkeypatch.setattr(torch._inductor, "config", config)
+
+    base_model._keep_host_copies_out_of_cuda_graphs()
+
+    assert vars(config) == {}

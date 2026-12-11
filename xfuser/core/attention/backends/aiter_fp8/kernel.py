@@ -36,16 +36,16 @@ def _quantize(query, key, value):
     # flash_attn_fp8_pertensor_func takes descale vectors, so they are always
     # passed; there is no no-descale branch.
     quant_dtype = aiter.dtypes.fp8
+    fp8_max = torch.finfo(quant_dtype).max
     static = _static_scale()
     scale = None if static is None else torch.tensor(static, dtype=torch.float32, device=query.device)
     out = []
     for tensor in (query, key, value):
-        quantized, descale = aiter.per_tensor_quant(
-            tensor,
-            scale=scale,
-            quant_dtype=quant_dtype,
-            dtypeMax=torch.finfo(quant_dtype).max,
-        )
+        if scale is None:
+            quantized, descale = aiter.per_tensor_quant(tensor, quant_dtype=quant_dtype, dtypeMax=fp8_max)
+        else:
+            # A fixed scale can leave values beyond the range; the cast to float8_e4m3fnuz turns them into NaN.
+            quantized, descale = (tensor.float() / scale).clamp(-fp8_max, fp8_max), scale.view(1)
         out.append((quantized.to(quant_dtype), descale))
     return out
 

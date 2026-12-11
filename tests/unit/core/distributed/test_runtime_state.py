@@ -9,6 +9,14 @@ from xfuser.core.distributed import runtime_state as runtime_state_module
 from xfuser.core.distributed.runtime_state import DiTRuntimeState
 
 
+def test_attention2d_configuration_must_match_existing_process_groups(monkeypatch):
+    monkeypatch.setattr(runtime_state_module, "model_parallel_is_initialized", lambda: True)
+    monkeypatch.setattr(runtime_state_module, "is_attention2d_enabled", lambda: False)
+    state = DiTRuntimeState.__new__(DiTRuntimeState)
+    with pytest.raises(ValueError, match="does not match initialized mesh"):
+        state._check_distributed_env(SimpleNamespace(attn2d_row_degree=2, attn2d_col_degree=2))
+
+
 @pytest.fixture
 def state(monkeypatch):
     # The pipeline-parallel group is a process-group boundary; a request at an

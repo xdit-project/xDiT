@@ -6,19 +6,18 @@ build-backend = "setuptools.build_meta"
 name = "xfuser"
 description = "A Scalable Inference Engine for Diffusion Transformers (DiTs) on Multiple Computing Devices"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "xDiT Team", email = "fangjiarui123@gmail.com" },
 ]
 dynamic = ["version"]
 dependencies = [
-    "torch>=2.4.1",
+    "torch>=2.5",
     "accelerate>=0.33.0",
     "transformers>=4.39.1",
     "sentencepiece>=0.1.99",
     "beautifulsoup4>=4.12.3",
-    "distvae>=0.1.0",
-    "yunchang>=0.6.0",
+    "distvae>=0.2.0",
     "einops",
     "diffusers>=0.33.0",
     "av",
@@ -41,7 +40,10 @@ opencv-python = [
     "opencv-python-headless",  # NOTE: opencv-python is necessary if ConsisIDPipeline is used
 ]
 cache-dit = [
-    "cache-dit>=1.5.0,<1.6.0",  # NOTE: cache-dit is required for --cache_method dbcache
+    "cache-dit>=1.5.7,<1.6.0",  # NOTE: cache-dit is required for --cache_method dbcache
+]
+yunchang = [
+    "yunchang>=0.6.0",  # NOTE: yunchang is necessary for StepVideo and for Sana linear attention with sequence parallelism
 ]
 test = [
     "pytest",

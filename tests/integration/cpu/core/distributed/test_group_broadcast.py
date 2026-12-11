@@ -52,10 +52,7 @@ def _to_plain(value):
 
 
 def _broadcast_worker(rank, world_size, init_method, result_queue, *, parallel_mode):
-    dist = None
     try:
-        import torch.distributed as dist
-
         from xfuser.core.distributed import parallel_state
 
         with patch.object(parallel_state, "set_device"):
@@ -81,9 +78,6 @@ def _broadcast_worker(rank, world_size, init_method, result_queue, *, parallel_m
         result_queue.put(("returned", rank, group.ranks, received))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 @pytest.mark.parametrize("parallel_mode", sorted(_PARALLEL_MODES))
@@ -92,8 +86,7 @@ def test_subgroup_broadcasts_from_every_group_local_src(tmp_path, run_spawned, p
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
 
-    processes, hung, survivors, results = run_spawned(
-        torch,
+    results = run_spawned(
         partial(_broadcast_worker, parallel_mode=parallel_mode),
         f"file://{tmp_path / f'{parallel_mode}-broadcast-gloo-init'}",
         world_size=_WORLD_SIZE,
@@ -101,12 +94,6 @@ def test_subgroup_broadcasts_from_every_group_local_src(tmp_path, run_spawned, p
         # four ranks; allow slow CI hosts while still bounding hangs.
         timeout=600,
     )
-
-    assert not survivors, f"workers survived SIGKILL: {survivors}"
-    assert not hung, f"broadcast hung worker pids: {hung}"
-    errors = [result[2] for result in results if result[0] == "error"]
-    assert not errors, "\n".join(errors)
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
 
     expected = {}
     for ranks in _SUBGROUPS:

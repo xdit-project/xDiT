@@ -8,8 +8,6 @@ klein, for which diffusers ignores the guidance scale, keeps matching diffusers.
 One CPU rank runs the loop on a tiny klein model.
 """
 
-import queue
-import time
 import traceback
 
 import pytest
@@ -77,12 +75,10 @@ def _call_kwargs(torch):
 
 
 def _worker(rank, world_size, init_method, result_queue):
-    dist = None
     try:
         from unittest.mock import patch
 
         import torch
-        import torch.distributed as dist
 
         import xfuser.envs as envs
         from xfuser.config.args import xFuserArgs
@@ -121,40 +117,16 @@ def _worker(rank, world_size, init_method, result_queue):
         result_queue.put(("returned", rank, results))
     except BaseException:
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
-
-
-def _run_single_rank(torch, init_method, timeout=300):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    process = context.Process(target=_worker, args=(0, 1, init_method, result_queue))
-    process.start()
-    deadline = time.monotonic() + timeout
-    result = None
-    while result is None and time.monotonic() < deadline:
-        try:
-            result = result_queue.get(timeout=1)
-        except queue.Empty:
-            if not process.is_alive():
-                break
-    process.join(5)
-    if process.is_alive():
-        process.kill()
-        process.join(5)
-    return result
 
 
 @pytest.mark.slow
-def test_klein_base_guidance_is_refused_and_distilled_klein_matches_diffusers(tmp_path):
+def test_klein_base_guidance_is_refused_and_distilled_klein_matches_diffusers(tmp_path, run_spawned):
     torch = pytest.importorskip("torch")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
 
-    result = _run_single_rank(torch, f"file://{tmp_path / 'dist-init'}")
+    (result,) = run_spawned(_worker, f"file://{tmp_path / 'dist-init'}", world_size=1, timeout=300)
 
-    assert result is not None, "the rank neither reported nor exited in time"
     status, _, results = result
     assert status == "returned", results
     assert results["base"] == "refused"

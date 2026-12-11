@@ -398,3 +398,139 @@ def test_usp_refuses_a_declared_pad_with_joint_tensors_where_the_backend_would_k
             backend=backend,
             attention_kwargs=attention_kwargs,
         )
+
+
+def _send_layout(x, world):
+    # [1, H, S, D] -> [P, S, H/P, D], chunk p holding the heads rank p owns.
+    _, heads, seq, dim = x.shape
+    return x.transpose(1, 2).reshape(seq, world, heads // world, dim).transpose(0, 1).contiguous()
+
+
+def test_usp_bshd_hands_head_major_tensors_to_usp_when_the_exchange_is_not_plain(monkeypatch):
+    query, key, value = (torch.randn(1, 4, 6, 8) for _ in range(3))
+    seen = {}
+
+    def fake_usp(q, k, v, **kwargs):
+        seen.update(kwargs)
+        return torch.nn.functional.scaled_dot_product_attention(q, k, v)
+
+    monkeypatch.setattr(usp, "_plain_ulysses_exchange", lambda: False)
+    monkeypatch.setattr(usp, "USP", fake_usp)
+    send = [_send_layout(x, 2) for x in (query, key, value)]
+
+    out = usp.USP_bshd(*send, attention_kwargs={"valid_kv_len": 5})
+
+    expected = torch.nn.functional.scaled_dot_product_attention(query, key, value)
+    torch.testing.assert_close(out, expected.transpose(1, 2).flatten(2))
+    assert seen["attention_kwargs"] == {"valid_kv_len": 5} and seen["combine_qkv_a2a"]
+
+
+def test_usp_bshd_trims_the_key_pad_and_returns_token_major_rows(monkeypatch):
+    query, key, value = (torch.randn(1, 4, 6, 8) for _ in range(3))
+    kv_lens = []
+
+    def fake_attention(q, k, v, **kwargs):
+        kv_lens.append(k.shape[2])
+        return torch.nn.functional.scaled_dot_product_attention(q, k, v), None
+
+    monkeypatch.setattr(usp, "_plain_ulysses_exchange", lambda: True)
+    monkeypatch.setattr(usp, "get_ulysses_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(usp, "_sdpa_all_to_all_single", lambda x: x)
+    monkeypatch.setattr(usp, "get_runtime_state", lambda: SimpleNamespace(attention_backend=None))
+    monkeypatch.setattr(usp, "_get_attention_function", lambda backend=None: fake_attention)
+    send = [_send_layout(x, 1) for x in (query, key, value)]
+
+    out = usp.USP_bshd(*send, attention_kwargs={"valid_kv_len": 5})
+
+    expected = torch.nn.functional.scaled_dot_product_attention(query, key[:, :, :5], value[:, :, :5])
+    torch.testing.assert_close(out, expected.transpose(1, 2).flatten(2))
+    assert kv_lens == [5]
+
+
+@pytest.mark.parametrize("route", ["native", "fallback", "override"])
+@pytest.mark.parametrize("additive", [False, True])
+def test_dense_mask_preserves_output_and_backend_selection(route, additive):
+    from xfuser.core.attention import registry
+    from xfuser.core.attention.backends.sdpa.kernel import sdpa
+    from xfuser.core.attention.spec import AttnCall
+
+    query = torch.zeros(1, 1, 1, 8)
+    key = torch.zeros(1, 1, 2, 8)
+    value = torch.stack([torch.ones(8), torch.full((8,), 100.0)]).view(1, 1, 2, 8)
+    mask = torch.tensor([[[[0.0, float("-inf")]]]]) if additive else torch.tensor([[[[True, False]]]])
+    kwargs = {"attn_mask": mask}
+    capable = Spec(
+        AttentionBackendType.SDPA, impl=sdpa, accepts=ANY_CALL, requires=ALWAYS, ring=ALWAYS, applies_attn_mask=True
+    )
+    selected = Spec(
+        AttentionBackendType.AITER_BF16,
+        impl=sdpa,
+        accepts=ANY_CALL,
+        requires=ALWAYS,
+        ring=ALWAYS,
+        applies_attn_mask=route == "native",
+        fallback=AttentionBackendType.SDPA if route == "fallback" else None,
+    )
+    with registry.using([capable, selected]):
+        backend = usp.masked_attention_backend(query, key, value, kwargs, backend=selected.type)
+        assert backend == (capable.type if route == "override" else selected.type)
+        output, _ = registry.get(backend).run(query, key, value, AttnCall(attention_kwargs=kwargs))
+        torch.testing.assert_close(output, torch.ones_like(query))
+        if route == "override":
+            with pytest.raises(NotImplementedError, match="does not apply attn_mask"):
+                registry.get(selected.type).run(query, key, value, AttnCall(attention_kwargs=kwargs))
+
+
+@pytest.mark.parametrize("unsafe", ["query", "key", "value", "pre_quantized", "q_descale", "k_descale", "v_descale"])
+def test_dense_mask_refuses_unsafe_sdpa_override(monkeypatch, unsafe):
+    query, key, value = (torch.zeros(1, 1, 2, 8) for _ in range(3))
+    tensors = [query, key, value]
+    kwargs = {"attn_mask": torch.tensor([True, False])}
+    if unsafe in ("query", "key", "value"):
+        tensors[("query", "key", "value").index(unsafe)] = tensors[0].to(torch.float8_e4m3fn)
+    else:
+        kwargs[unsafe] = True if unsafe == "pre_quantized" else torch.ones(1)
+    with pytest.raises(NotImplementedError, match="prequantized"):
+        usp.masked_attention_backend(*tensors, kwargs, backend=AttentionBackendType.AITER_FLYDSL_FP8)
+
+
+def test_usp_refuses_a_masked_sdpa_override_before_ring_exchange(monkeypatch):
+    state = SimpleNamespace(attention_backend=AttentionBackendType.AITER_FLYDSL_FP8)
+    monkeypatch.setattr(usp, "get_runtime_state", lambda: state)
+    monkeypatch.setattr(usp, "get_ulysses_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(usp, "get_ring_parallel_world_size", lambda: 2)
+    query = torch.zeros(1, 1, 2, 8)
+    kwargs = {"attn_mask": torch.tensor([True, False])}
+    backend = usp.masked_attention_backend(query, query, query, kwargs)
+    with mock.patch.object(usp, "ring_attn") as exchange, mock.patch.object(usp, "fp8_attention_kwargs") as quantize:
+        with pytest.raises(NotImplementedError, match="SDPA cannot be used with ring parallelism"):
+            usp.USP(query, query, query, backend=backend, attention_kwargs=kwargs)
+    exchange.assert_not_called()
+    quantize.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("plain", "world"),
+    [pytest.param(False, 4, id="through-usp-6-heads-padded-to-8"), pytest.param(True, 1, id="own-exchange")],
+)
+def test_usp_bshd_unfolds_the_batch_it_was_given_as_heads(monkeypatch, plain, world):
+    from xfuser.model_executor.layers.ulysses_layout import to_send_layout
+
+    query, key, value = (torch.randn(2, 5, 6, 8) for _ in range(3))
+
+    def attention(q, k, v, **kwargs):
+        return torch.nn.functional.scaled_dot_product_attention(q, k, v), None
+
+    # One process: USP attends over the tokens it is handed, and a degree of 1 exchanges nothing.
+    monkeypatch.setattr(usp, "_plain_ulysses_exchange", lambda: plain)
+    monkeypatch.setattr(usp, "get_ulysses_parallel_world_size", lambda: world)
+    monkeypatch.setattr(usp, "USP", lambda q, k, v, **kwargs: attention(q, k, v)[0])
+    monkeypatch.setattr(usp, "_sdpa_all_to_all_single", lambda x: x)
+    monkeypatch.setattr(usp, "get_runtime_state", lambda: SimpleNamespace(attention_backend=None))
+    monkeypatch.setattr(usp, "_get_attention_function", lambda backend=None: attention)
+    send = [to_send_layout(x, world) for x in (query, key, value)]
+
+    out = usp.USP_bshd(*send, batch=2, heads=6)
+
+    expected, _ = attention(query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2))
+    torch.testing.assert_close(out, expected.transpose(1, 2).flatten(2))

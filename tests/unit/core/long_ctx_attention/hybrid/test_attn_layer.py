@@ -1,10 +1,18 @@
 """xFuserLongContextAttention picks an available attention kernel up front."""
 
 import enum
+import importlib.util
 
 import pytest
 
-from xfuser.core.long_ctx_attention.hybrid import attn_layer
+try:
+    from xfuser.core.long_ctx_attention.hybrid import attn_layer
+except ImportError:
+    # On an accelerator or NPU host, the module imports yunchang when it loads.
+    # yunchang is optional. Other import errors are defects.
+    if importlib.util.find_spec("yunchang") is not None:
+        raise
+    pytest.skip("needs yunchang on an accelerator or NPU host", allow_module_level=True)
 
 
 class AttnType(enum.Enum):
@@ -23,7 +31,8 @@ class AttnType(enum.Enum):
 def host(monkeypatch):
     """A host without flash-attn or an NPU; tests switch on what they need."""
     monkeypatch.setattr(attn_layer, "AttnType", AttnType)
-    env_info = {**attn_layer.env_info, "has_flash_attn": False, "has_flash_attn_3": False}
+    # Do not copy the real package info: reading it runs the device checks.
+    env_info = {"has_flash_attn": False, "has_flash_attn_3": False}
     monkeypatch.setattr(attn_layer, "env_info", env_info)
     monkeypatch.setattr(attn_layer.envs, "_is_npu", lambda: False)
     return env_info

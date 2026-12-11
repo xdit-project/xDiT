@@ -30,14 +30,14 @@ SSTA means Sparse Spatio-Temporal Attention. MHA means multi-head attention.
 | AITER dense | `aiter` | AITER on `gfx942`, `gfx950`, `gfx1200`, `gfx1201`, or `gfx1250`; Ring supported. |
 | AITER per-tensor FP8 | `aiter_fp8` | AITER FP8 and Hadamard APIs; no Ring. Accepts eligible pre-quantized communication inputs. |
 | AITER FlyDSL | `aiter_flydsl`, `aiter_flydsl_fp8` | AITER FlyDSL on `gfx1201`; no Ring. FP8 additionally needs the quantization API. |
-| AITER MHA v4 | `aiter_bf16`, `aiter_bf16fp8`, `aiter_i8fp8`, `aiter_mxfp8`, `aiter_f8f6`, `aiter_mxfp6`, `aiter_f6f4`, `aiter_mxfp4`, `aiter_f4f4` | AITER MHA v4 on `gfx942`/`gfx950`; Ring requires `gfx950` and its packed-LSE API. |
-| AITER MHA v4 FP6 | `aiter_f6f6` | Same MHA v4 requirements, limited to `gfx950`. |
-| AITER Sage dense | `aiter_sage`, `aiter_sage_v2` | Corresponding AITER Sage API; Ring supported. Version 2 needs Hadamard rotation and a matching head width. |
-| AITER Sage sparse | `aiter_sparse_sage`, `aiter_sparse_sage_v2`, `aiter_sparge`, `aiter_sparge_v2` | Model SSTA or Sparge support and AITER mask APIs; no Ring. |
+| AITER MHA v4 | `aiter_bf16`, `aiter_bf16fp8`, `aiter_i8fp8` | AITER MHA v4 on `gfx942`/`gfx950`; Ring requires `gfx950` and its packed-LSE API. |
+| AITER MHA v4 MX | `aiter_mxfp8`, `aiter_f8f6`, `aiter_mxfp6`, `aiter_f6f6`, `aiter_f6f4`, `aiter_mxfp4`, `aiter_f4f4` | Same MHA v4 requirements, limited to `gfx950`. |
+| AITER Sage dense | `aiter_sage`, `aiter_sage_v2` | Corresponding AITER Sage API; Ring supported. Version 2 needs Hadamard rotation and a matching head width, and is limited to `gfx950`. |
+| AITER Sage sparse | `aiter_sparse_sage`, `aiter_sparse_sage_v2`, `aiter_sparge`, `aiter_sparge_v2` | Model SSTA or Sparge support and AITER mask APIs; no Ring. The `_v2` backends are limited to `gfx950`. |
 | AITER MHA v4 Sparge | `aiter_bf16_sparge`, `aiter_bf16fp8_sparge`, `aiter_i8fp8_sparge`, `aiter_fp8_sparge` | Model Sparge support and AITER MHA v4 block-mask API on `gfx942`/`gfx950`; no Ring. |
 | AITER MHA v4 MX Sparge | `aiter_mxfp8_sparge`, `aiter_f8f6_sparge`, `aiter_mxfp6_sparge`, `aiter_f6f4_sparge`, `aiter_mxfp4_sparge`, `aiter_f4f4_sparge` | Same Sparge requirements, limited to `gfx950`; no Ring. |
-| AITER Sol | `aiter_bf16_sol`, `aiter_bf16fp8_sol`, `aiter_i8fp8_sol`, `aiter_fp8_sol` | Model Sol support and AITER MHA v4 Sol API on `gfx950`; no Ring. See [Sol-Attn routing](#aiter-sol-attn-routing). |
-| AITER MX Sol | `aiter_mxfp8_sol`, `aiter_f8f6_sol`, `aiter_mxfp6_sol`, `aiter_f6f6_sol`, `aiter_f6f4_sol`, `aiter_mxfp4_sol` | Same Sol requirements; no Ring. |
+| AITER Sol | `aiter_bf16_sol`, `aiter_bf16fp8_sol`, `aiter_i8fp8_sol`, `aiter_fp8_sol` | Model Sol support and AITER MHA v4 Sol API on `gfx942`/`gfx950`; no Ring. See [Sol-Attn routing](#aiter-sol-attn-routing). |
+| AITER MX Sol | `aiter_mxfp8_sol`, `aiter_f8f6_sol`, `aiter_mxfp6_sol`, `aiter_f6f6_sol`, `aiter_f6f4_sol`, `aiter_mxfp4_sol` | Same Sol requirements, limited to `gfx950`; no Ring. |
 | Flex block attention | `flex_block_attn`, `flex_block_sparge` | `flex_block_attn` package and model SSTA/Sparge support; no Ring. |
 | Sol-Attn | `sol_attn` | Optional Sol-Attn on CUDA compute capability 8.0+; supported BF16 shapes use Sol-Attn, others fall back to SDPA. No Ring. |
 | AITER VSA | `aiter_vsa` | AITER Jenga kernels and compatible model/spatial layout; no Ring. |
@@ -72,22 +72,43 @@ The Sol backends require head dimension 128, BF16 inputs, and non-causal attenti
 Packed keys are accepted only as one sequence's trailing pad. Ring is refused at
 startup; use `--ulysses_degree` for sequence parallelism. Set
 `--cross_attention_backend` to a dense backend. Short text keys give the routing
-too few blocks to select from.
+too few blocks to select from. On FLUX.3 that backend serves the text-mode blocks,
+which attend the prompt alone. The joint blocks compute the prompt's KV blocks
+and its own query rows exactly, and route the image and reference tokens.
+On MiniMax-H3 the text and audio blocks are always computed exactly, and the
+video tokens are ordered along a space-filling curve over their frame grid. A KV
+block then holds a compact patch of the video instead of a few frame rows.
 
 - `--solattn_beta` sets the routing threshold (default `0.5`). A larger value
   computes fewer blocks exactly.
 - `--solattn_beta_schedule` changes the threshold per denoising step. Use
   `first:last` for a linear ramp or one value per step. Both branches of a guided
   step use the same value.
+- `--solattn_tilt_rank` corrects each skipped block by its leading `RANK` terms
+  of the key-value covariance (default `0`, off). It also adds a second-order
+  term to the block's score. Every Sol backend except `aiter_mxfp6_sol` serves
+  it on `gfx950`. `gfx942` refuses it at startup, since AITER's tilt takes
+  `float8_e4m3fn` K. Start with `2`.
 - `--sparseattn_block_size` selects another tile that the recipe's row serves.
 - `--use_sparseattn_head_balance` balances the selected-block cost across
   Ulysses ranks.
+
+The runner refuses `--solattn_beta`, `--solattn_beta_schedule`,
+`--solattn_tilt_rank`, and `--sparseattn_block_size` when no selected backend
+reads them. A Sol backend in
+an explicit `--hybrid_attn_schedule` counts as selected.
 
 ```bash
 xdit --model Wan2.2-T2V --prompt "Clouds over a mountain lake" \
     --ulysses_degree 8 --num_inference_steps 40 \
     --attention_backend aiter_fp8_sol --cross_attention_backend aiter \
     --solattn_beta_schedule=1.0:0.0 --use_torch_compile
+```
+
+```bash
+xdit --model FLUX.3-image-klein-base --prompt "A lighthouse on a cliff at dawn" \
+    --height 4096 --width 4096 --ulysses_degree 8 \
+    --attention_backend aiter_fp8_sol --cross_attention_backend aiter --use_torch_compile
 ```
 
 ### FlyDSL FP8 behavior

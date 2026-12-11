@@ -4,28 +4,26 @@ import torch
 import torch.nn as nn
 from typing import Optional
 
-try:
-    import aiter
-except ImportError:
-    pass  # Error raised in base_model.py if fp8 enabled without AITER.
+from xfuser.core.utils.aiter_imports import load_aiter, require_aiter
+
+# base_model.py reports a missing AITER before fp8 is used.
+_SHUFFLE = "aiter.ops.shuffle"
+_PRESHUFFLE_GEMM = "aiter.ops.triton.gemm.basic.gemm_a8w8_blockscale"
 
 
 @functools.lru_cache(maxsize=1)
 def _hip_quant_per_1x128():
     # aiter.get_hip_quant rebuilds a dispatch dict + functools.partial on every call (its
     # triton twin get_triton_quant is lru_cached; the hip one is not).
+    aiter = require_aiter()
     return aiter.get_hip_quant(aiter.QuantType.per_1x128)
 
 
-try:
-    from aiter.ops.shuffle import shuffle_weight
-    from aiter.ops.triton.gemm.basic.gemm_a8w8_blockscale import (
-        gemm_a8w8_blockscale_preshuffle,
-    )
+def _has_preshuffle() -> bool:
+    """Return True if AITER has the preshuffle blockscale GEMM. Older AITER does not have it."""
+    gemm = load_aiter(_PRESHUFFLE_GEMM)
+    return hasattr(gemm, "gemm_a8w8_blockscale_preshuffle") and load_aiter(_SHUFFLE) is not None
 
-    _HAS_PRESHUFFLE = True
-except ImportError:
-    _HAS_PRESHUFFLE = False  # older AITER without preshuffle blockscale GEMM
 
 _FP8_BLOCK = 128
 _PRESHUFFLE_LAYOUT = (16, 16)
@@ -37,11 +35,11 @@ _PRESHUFFLE_ENABLED = os.environ.get("XFUSER_FP8_PRESHUFFLE", "0") != "0"
 
 
 def _fp8_dtype() -> torch.dtype:
-    return aiter.dtypes.fp8
+    return require_aiter().dtypes.fp8
 
 
 def _fp8_max() -> float:
-    return torch.finfo(aiter.dtypes.fp8).max
+    return torch.finfo(_fp8_dtype()).max
 
 
 def _quantize_weight_blocks(w_blocks: torch.Tensor, w_amax: torch.Tensor) -> torch.Tensor:
@@ -100,7 +98,7 @@ def _fp8_blockscale_gemm(
     x_q, x_scale = _hip_quant_per_1x128()(x_padded, quant_dtype=_fp8_dtype())
     if needs_pad:
         x_q = x_q[:, :K].contiguous()
-    return aiter.gemm_a8w8_blockscale(x_q, w_fp8, x_scale, w_scale)
+    return require_aiter().gemm_a8w8_blockscale(x_q, w_fp8, x_scale, w_scale)
 
 
 @_fp8_blockscale_gemm.register_fake
@@ -129,7 +127,9 @@ def _fp8_blockscale_gemm_preshuffle(
         x = torch.nn.functional.pad(x, (0, k_padded - K))
     x_q, x_scale = _hip_quant_per_1x128()(x, quant_dtype=_fp8_dtype())
     x_scale = x_scale.transpose(0, 1).contiguous().view(x_scale.shape[0], x_scale.shape[1])
-    out = gemm_a8w8_blockscale_preshuffle(x_q, w_shuffle, x_scale, w_scale, dtype=torch.bfloat16)
+    out = require_aiter(_PRESHUFFLE_GEMM).gemm_a8w8_blockscale_preshuffle(
+        x_q, w_shuffle, x_scale, w_scale, dtype=torch.bfloat16
+    )
     return out[:, :n].contiguous() if out.shape[1] != n else out
 
 
@@ -179,7 +179,7 @@ class xFuserFP8BlockScaleLinear(nn.Module):
         super().__init__()
         # Preshuffle needs a newer AITER and can be disabled via env for A/B measurement.
         # Fall back to the plain blockscale path when the kernel is absent or forced off.
-        if preshuffle and (not _HAS_PRESHUFFLE or not _PRESHUFFLE_ENABLED):
+        if preshuffle and (not _PRESHUFFLE_ENABLED or not _has_preshuffle()):
             preshuffle = False
         self.in_features = in_features
         self.out_features = out_features
@@ -272,6 +272,7 @@ class xFuserFP8BlockScaleLinear(nn.Module):
             # Dims are 128-aligned here (128-multiples satisfy the kernel's N%16, K%32 rule).
             n_pad = n_blocks * _FP8_BLOCK
             k_pad = k_blocks * _FP8_BLOCK
+            shuffle_weight = require_aiter(_SHUFFLE).shuffle_weight
             w_shuffle = shuffle_weight(w_q, _PRESHUFFLE_LAYOUT).reshape(
                 n_pad // _PRESHUFFLE_LAYOUT[0], k_pad * _PRESHUFFLE_LAYOUT[0]
             )

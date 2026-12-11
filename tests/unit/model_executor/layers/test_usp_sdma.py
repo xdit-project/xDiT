@@ -169,7 +169,8 @@ def test_runner_options_select_the_transport():
         args.ulysses_sdma_head_groups,
         args.ulysses_sdma_group_streams,
         args.ulysses_sdma_overlap_qkv,
-    ) == ("sdma", 3, True, False)
+        args.ulysses_sdma_kernel_issue,
+    ) == ("sdma", 3, True, False, False)
     assert parser.parse_args(["--model", "Wan2.2-T2V"]).ulysses_a2a == "default"
 
 
@@ -183,7 +184,12 @@ def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_gr
 
 @pytest.mark.parametrize(
     "option",
-    [{"ulysses_sdma_head_groups": 2}, {"ulysses_sdma_group_streams": True}, {"ulysses_sdma_overlap_qkv": True}],
+    [
+        {"ulysses_sdma_head_groups": 2},
+        {"ulysses_sdma_group_streams": True},
+        {"ulysses_sdma_overlap_qkv": True},
+        {"ulysses_sdma_kernel_issue": True},
+    ],
 )
 def test_sdma_tuning_options_need_the_sdma_transport(option):
     from xfuser.config.args import xFuserArgs
@@ -192,6 +198,7 @@ def test_sdma_tuning_options_need_the_sdma_transport(option):
         xFuserArgs(model="test", ulysses_degree=8, **option)
 
 
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
 def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     from xfuser.config.args import xFuserArgs
 
@@ -201,12 +208,12 @@ def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     assert xFuserArgs(**common).attention_a2a == "mxfp8-e4m3"
 
 
-def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8):
+def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8, kernel_issue=False):
     """A runtime state holding only the Ulysses all-to-all options, on `world` Ulysses ranks."""
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
     from xfuser.core.distributed import runtime_state
 
-    config = UlyssesA2AConfig(mode, head_groups, overlap_qkv=overlap_qkv)
+    config = UlyssesA2AConfig(mode, head_groups, overlap_qkv=overlap_qkv, kernel_issue=kernel_issue)
     monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=SimpleNamespace(ulysses_a2a=config)))
     monkeypatch.setattr(usp_sdma, "get_ulysses_parallel_world_size", lambda: world)
     monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: None)
@@ -292,6 +299,21 @@ def test_q_k_first_modules_are_reported_with_their_one_head_group(monkeypatch, r
     assert any("1 attention modules send Q/K before projecting V" in m for m in logged), logged
 
 
+@pytest.mark.parametrize("sharded", [False, True])
+def test_mxfp6_q_k_v_are_grouped_only_when_whole_on_this_rank(sharded):
+    """Under FSDP the packed weights are DTensors: such a module keeps its one projection."""
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+
+    attn = torch.nn.Module()
+    for name in ("to_q", "to_k", "to_v"):
+        linear = xFuserMXFP6Linear(4, 3, bias=False)
+        linear._install_packed_state(torch.ones(8, dtype=torch.uint8), torch.ones(2, dtype=torch.uint8))
+        if sharded:
+            linear.weight_packed.placements = ()
+        setattr(attn, name, linear)
+    assert (usp_sdma._mxfp6_qkv(attn) is None) == sharded
+
+
 @pytest.mark.parametrize(
     ("mode", "transport", "world", "expected"),
     [
@@ -306,3 +328,151 @@ def test_q_k_first_modules_are_reported_with_their_one_head_group(monkeypatch, r
 def test_host_issued_copies_compile_without_cuda_graphs(monkeypatch, mode, transport, world, expected):
     _ulysses_a2a(monkeypatch, transport, 2, world=world)
     assert usp_sdma.compile_mode(mode) == expected
+
+
+@pytest.mark.parametrize("mode", ["reduce-overhead", "max-autotune", "default"])
+def test_kernel_issued_copies_keep_cuda_graphs(monkeypatch, mode):
+    _ulysses_a2a(monkeypatch, "sdma", 2, kernel_issue=True)
+    assert usp_sdma.compile_mode(mode) == mode
+    assert usp_sdma._call_ops()[0] is torch.ops.xfuser.sdma_ulysses_begin_kernel_issued
+
+
+def test_only_the_sdma_transport_issues_by_kernel(monkeypatch):
+    # The SDMA layout over the default all-to-all has no copies to issue.
+    _ulysses_a2a(monkeypatch, "packed", 2, kernel_issue=True)
+    assert not usp_sdma.kernel_issued()
+    assert usp_sdma._call_ops()[0] is torch.ops.xfuser.sdma_ulysses_begin
+
+
+def _component(grouped):
+    """A transformer whose one attention module `prepare` did or did not set up to project per head group."""
+    component = torch.nn.Module()
+    component.add_module("attn", torch.nn.Module())
+    if grouped:
+        component.attn._xfuser_sdma_qkv_layout = (8, [(1,), (2,)], 128)
+    return component
+
+
+_REPEATABLE = {"deterministic": True, "triton.persistent_reductions": False}
+
+
+@pytest.mark.parametrize(
+    ("mode", "transport", "grouped", "expected_mode"),
+    [
+        ("reduce-overhead", "sdma", True, None),
+        ("max-autotune", "sdma", True, None),
+        ("default", "sdma", True, None),
+        ("default", "packed", True, None),
+        # Without the option, on one rank, with Q/K sent first (Wan) or under CPU offload: no module is set up.
+        ("reduce-overhead", "sdma", False, "default"),
+        ("default", "packed", False, "default"),
+        # Under CUDA graphs the runner reads the mode back, so the mode stays.
+        ("reduce-overhead", "packed", True, "reduce-overhead"),
+        ("reduce-overhead", "default", True, "reduce-overhead"),
+    ],
+)
+def test_per_group_projections_compile_in_deterministic_mode(monkeypatch, mode, transport, grouped, expected_mode):
+    """Per-group projections leave a reduction whose block size Inductor would pick by timing,
+    and its form (persistent or looped) by the size compiled first."""
+    _ulysses_a2a(monkeypatch, transport, 2, overlap_qkv=True)
+    kwargs = usp_sdma.compile_kwargs(mode, _component(grouped))
+    assert kwargs["mode"] == expected_mode
+    if expected_mode is not None:
+        assert kwargs["options"] is None
+    else:
+        without_graphs = usp_sdma.compile_mode(mode)
+        assert kwargs["options"] == {**torch._inductor.list_mode_options(without_graphs), **_REPEATABLE}
+    # torch.compile checks the option names and takes a mode or options, not both.
+    torch.compile(torch.nn.Identity(), **kwargs)
+
+
+def test_kernel_issued_per_group_projections_keep_cuda_graphs_in_deterministic_mode(monkeypatch):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True, kernel_issue=True)
+    kwargs = usp_sdma.compile_kwargs("reduce-overhead", _component(True))
+    assert kwargs["mode"] is None
+    assert kwargs["options"] == {**torch._inductor.list_mode_options("reduce-overhead"), **_REPEATABLE}
+    assert kwargs["options"]["triton.cudagraphs"]
+    torch.compile(torch.nn.Identity(), **kwargs)
+    assert usp_sdma.compile_kwargs("reduce-overhead", _component(False)) == {
+        "mode": "reduce-overhead",
+        "options": None,
+    }
+
+
+def test_prepare_marks_the_modules_whose_compilation_turns_deterministic(monkeypatch, registered):
+    """The mark `compile_kwargs` reads is the one `prepare` leaves, and only where it copies weights."""
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+
+    def transformer(cpu_offload):
+        pipe = _pipe((_Processor("a"), False))
+        attn = pipe.transformer.attn0
+        attn.heads = 16
+        attn.to_q, attn.to_k, attn.to_v = (torch.nn.Linear(32, 32) for _ in range(3))
+        usp_sdma.prepare(pipe, ["transformer"], cpu_offload=cpu_offload)
+        return pipe.transformer
+
+    assert usp_sdma.compile_kwargs("reduce-overhead", transformer(cpu_offload=False))["mode"] is None
+    assert usp_sdma.compile_kwargs("reduce-overhead", transformer(cpu_offload=True)) == {
+        "mode": "default",
+        "options": None,
+    }
+
+
+@pytest.mark.parametrize("fused", [False, True])
+def test_transposed_linears_project_one_head_group_at_a_time_in_their_layout(monkeypatch, fused):
+    """Weights stored transposed for the GEMM (gfx942) take the per-group path, and stay [in, out]."""
+    from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
+
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+
+    def attention(transposed):
+        torch.manual_seed(0)
+        attn = torch.nn.Module()
+        attn.heads = 16
+        if fused:
+            attn.fused_projections, attn.to_qkv = True, torch.nn.Linear(32, 96)
+        else:
+            attn.to_q, attn.to_k, attn.to_v = (torch.nn.Linear(32, 32) for _ in range(3))
+        if transposed:
+            assert transpose_plain_linears(attn)
+        assert usp_sdma._prepare_grouped_qkv(attn, 8)
+        return attn
+
+    plain, transposed = attention(False), attention(True)
+    assert not plain._xfuser_sdma_qkv_transposed and transposed._xfuser_sdma_qkv_transposed
+    for g in range(2):
+        weight = getattr(transposed, f"_xfuser_sdma_qkv_w{g}")
+        assert weight.is_contiguous() and weight.shape[0] == 32
+        torch.testing.assert_close(weight.t(), getattr(plain, f"_xfuser_sdma_qkv_w{g}"), rtol=0, atol=0)
+        torch.testing.assert_close(
+            getattr(transposed, f"_xfuser_sdma_qkv_b{g}"), getattr(plain, f"_xfuser_sdma_qkv_b{g}"), rtol=0, atol=0
+        )
+
+
+def test_a_torch_without_deterministic_mode_compiles_as_before(monkeypatch):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    monkeypatch.setattr(torch._inductor, "config", SimpleNamespace())
+    assert usp_sdma.compile_kwargs("reduce-overhead", _component(True)) == {"mode": "default", "options": None}
+
+
+def test_qk_first_attention_declines_attention2d(monkeypatch):
+    monkeypatch.setattr(usp_sdma, "is_attention2d_enabled", lambda: True)
+    monkeypatch.setattr(usp_sdma, "selected", lambda: True)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The SDMA path must not construct an exchange or project Q/K/V with Attention2D")
+
+    monkeypatch.setattr(usp_sdma.dist, "get_world_size", unexpected)
+    assert (
+        usp_sdma.qk_first_attention(
+            torch.zeros(1, 4, 16, dtype=torch.bfloat16),
+            unexpected,
+            unexpected,
+            heads=2,
+            head_dim=8,
+            backend=AttentionBackendType.SDPA,
+            attention_kwargs={},
+            group=None,
+        )
+        is None
+    )

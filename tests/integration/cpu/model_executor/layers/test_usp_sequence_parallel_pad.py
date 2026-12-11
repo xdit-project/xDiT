@@ -15,18 +15,22 @@ outlived the trim would cut the joint keys' share of K off again.
 Replicated joint text must remain visible exactly once while the declared real
 length excludes only image padding. Check image and text queries independently
 of the compiler assertions against unpadded CPU attention.
+
+These tests do not use AITER. Without a GPU, AITER raises RuntimeError on
+import, and a module that catches only ImportError around its AITER import
+then fails. Thus the test body makes AITER unimportable while it runs. The CPU
+ranks see no accelerator, so the CPU path is the one under test on each host.
 """
 
-import os
-import queue
 import shutil
-import time
+import sys
 import traceback
 from types import SimpleNamespace
 
 import pytest
 
 pytestmark = [pytest.mark.gloo, pytest.mark.slow]
+
 
 HEADS, HEAD_DIM, PADDED_LEN = 4, 16, 48
 CASES = {
@@ -58,24 +62,25 @@ def _inputs(torch, real_len):
     return query, key, value
 
 
-def _wire_usp_to_gloo(torch, ulysses, ring):
-    """Point usp at yunchang's gloo groups and a CPU kernel that returns the log-sum-exp ring attention merges on.
+def _wire_usp_to_gloo(torch, ulysses, ring, patches):
+    """Point usp at gloo Ulysses and ring groups and a CPU kernel that returns the log-sum-exp ring attention merges on.
 
-    xDiT hands yunchang's groups to usp only on CUDA or NPU machines. Each
-    getter returns a precomputed value, as xDiT's own do: one that built or
+    xDiT makes the Ulysses and ring groups for usp only on CUDA or NPU machines.
+    Each getter returns a precomputed value, as xDiT's own do: one that built or
     queried anything while being traced would be a graph break of the test's
     own making.
     """
     import torch.distributed as dist
-    from yunchang import set_seq_parallel_pg
-    from yunchang.globals import PROCESS_GROUP
 
     from xfuser.core.attention.constraints import ANY_CALL
     from xfuser.core.attention.requirements import ALWAYS
     from xfuser.core.attention.spec import AttentionBackendType, Spec
+    from xfuser.core.distributed.parallel_state import _new_sequence_parallel_subgroups
     from xfuser.model_executor.layers import usp
 
-    set_seq_parallel_pg(ulysses, ring, dist.get_rank(), dist.get_world_size())
+    ulysses_group, ring_group = _new_sequence_parallel_subgroups(
+        [list(range(dist.get_world_size()))], ulysses, ring, "gloo"
+    )
 
     def cpu_flash(query, key, value, call):
         valid_kv_len = call.attention_kwargs.get("valid_kv_len")
@@ -87,21 +92,22 @@ def _wire_usp_to_gloo(torch, ulysses, ring):
 
     spec = Spec(AttentionBackendType.SDPA_FLASH, impl=cpu_flash, ring=ALWAYS, accepts=ANY_CALL, requires=ALWAYS)
     attention_function = usp.concat_joint_tensors_decorator(usp._spec_adapter(spec))
-    ulysses_rank = dist.get_rank(PROCESS_GROUP.ULYSSES_PG)
-    ring_rank = dist.get_rank(PROCESS_GROUP.RING_PG)
+    ulysses_rank = dist.get_rank(ulysses_group)
+    ring_rank = dist.get_rank(ring_group)
     runtime_state = SimpleNamespace(
         fp8_comms=None,
         attention_backend=AttentionBackendType.SDPA_FLASH,
         runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
     )
-    usp.PROCESS_GROUP = PROCESS_GROUP
-    usp.get_sequence_parallel_world_size = lambda: ulysses * ring
-    usp.get_ulysses_parallel_world_size = lambda: ulysses
-    usp.get_ring_parallel_world_size = lambda: ring
-    usp.get_ulysses_parallel_rank = lambda: ulysses_rank
-    usp.get_ring_parallel_rank = lambda: ring_rank
-    usp.get_runtime_state = lambda: runtime_state
-    usp._get_attention_function = lambda backend=None: attention_function
+    patches.setattr(usp, "get_sequence_parallel_world_size", lambda: ulysses * ring)
+    patches.setattr(usp, "get_ulysses_parallel_world_size", lambda: ulysses)
+    patches.setattr(usp, "get_ring_parallel_world_size", lambda: ring)
+    patches.setattr(usp, "get_ulysses_parallel_rank", lambda: ulysses_rank)
+    patches.setattr(usp, "get_ring_parallel_rank", lambda: ring_rank)
+    patches.setattr(usp, "get_ulysses_parallel_group", lambda: ulysses_group)
+    patches.setattr(usp, "get_ring_parallel_group", lambda: ring_group)
+    patches.setattr(usp, "get_runtime_state", lambda: runtime_state)
+    patches.setattr(usp, "_get_attention_function", lambda backend=None: attention_function)
     return usp
 
 
@@ -212,16 +218,24 @@ def _packed_keys_error(torch, usp, rank, world_size):
 
 
 def _worker(rank, world_size, init_method, result_queue, ulysses, ring, compile_backends, cases, scenario="plain"):
-    # The CPU path is the one under test, whatever accelerators the machine has.
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
-    os.environ["HIP_VISIBLE_DEVICES"] = ""
-    dist = None
+    # A pool rank runs later test bodies, so the patches of this body go away after it.
+    with pytest.MonkeyPatch.context() as patches:
+        # See the module docstring.
+        patches.setitem(sys.modules, "aiter", None)
+        _worker_body(
+            rank, world_size, init_method, result_queue, ulysses, ring, compile_backends, cases, scenario, patches
+        )
+
+
+def _worker_body(
+    rank, world_size, init_method, result_queue, ulysses, ring, compile_backends, cases, scenario, patches
+):
     try:
         import torch
         import torch.distributed as dist
 
         dist.init_process_group("gloo", init_method=init_method, rank=rank, world_size=world_size)
-        usp = _wire_usp_to_gloo(torch, ulysses, ring)
+        usp = _wire_usp_to_gloo(torch, ulysses, ring, patches)
         if scenario == "plain":
 
             def run_cases(attention):
@@ -244,34 +258,6 @@ def _worker(rank, world_size, init_method, result_queue, ulysses, ring, compile_
         result_queue.put(("returned", rank, report))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
-
-
-def _run_spawned(torch, init_method, world_size, args, timeout):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(target=_worker, args=(rank, world_size, init_method, result_queue, *args))
-        for rank in range(world_size)
-    ]
-    for process in processes:
-        process.start()
-    deadline = time.monotonic() + timeout
-    for process in processes:
-        process.join(max(0.0, deadline - time.monotonic()))
-    for process in processes:
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-    results = []
-    while len(results) < world_size:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            break
-    return [process.exitcode for process in processes], results
 
 
 def _compile_backends():
@@ -282,23 +268,22 @@ def _compile_backends():
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
+def test_usp_matches_attention_over_the_real_tokens(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
-    pytest.importorskip("yunchang", reason="yunchang builds the Ulysses and ring process groups")
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]
     world_size = ulysses * ring
     compile_backends = _compile_backends()
 
-    exit_codes, results = _run_spawned(
-        torch, f"file://{tmp_path / 'usp-init'}", world_size, (ulysses, ring, compile_backends, CASES), timeout=900
+    results = run_spawned(
+        _worker,
+        f"file://{tmp_path / 'usp-init'}",
+        world_size=world_size,
+        args=(ulysses, ring, compile_backends, CASES),
+        timeout=900,
     )
 
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert exit_codes == [0] * world_size
-    assert sorted(result[1] for result in results) == list(range(world_size))
     for _, rank, report in results:
         for variant, case_errors in report["errors"].items():
             for case, error in case_errors.items():
@@ -309,47 +294,42 @@ def test_usp_matches_attention_over_the_real_tokens(tmp_path, mode):
 
 
 @pytest.mark.parametrize("mode", ["ulysses", "ring", "hybrid"])
-def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp_path, mode):
+def test_usp_with_joint_tokens_attends_them_once_and_drops_only_the_main_pad(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
-    pytest.importorskip("yunchang", reason="yunchang builds the Ulysses and ring process groups")
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]
     world_size = ulysses * ring
 
-    exit_codes, results = _run_spawned(
-        torch, f"file://{tmp_path / 'usp-init'}", world_size, (ulysses, ring, [], JOINT_CASES), timeout=300
+    results = run_spawned(
+        _worker,
+        f"file://{tmp_path / 'usp-init'}",
+        world_size=world_size,
+        args=(ulysses, ring, [], JOINT_CASES),
+        timeout=300,
     )
 
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert exit_codes == [0] * world_size
     for _, rank, report in results:
         for case, error in report["errors"]["eager"].items():
             assert error <= TOLERANCE, f"rank {rank}, {case}: max error {error:.3e}"
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, mode):
+def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, run_spawned, mode):
     torch = pytest.importorskip("torch")
-    pytest.importorskip("yunchang", reason="yunchang builds the Ulysses and ring process groups")
     if not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
     ulysses, ring = MODES[mode]
     world_size = ulysses * ring
 
-    exit_codes, results = _run_spawned(
-        torch,
+    results = run_spawned(
+        _worker,
         f"file://{tmp_path / 'usp-joint-init'}",
-        world_size,
-        (ulysses, ring, ["aot_eager"], {}, "joint"),
+        world_size=world_size,
+        args=(ulysses, ring, ["aot_eager"], {}, "joint"),
         timeout=900,
     )
 
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert exit_codes == [0] * world_size
-    assert sorted(result[1] for result in results) == list(range(world_size))
     for _, rank, report in results:
         for variant, case_errors in report["errors"].items():
             for case, error in case_errors.items():

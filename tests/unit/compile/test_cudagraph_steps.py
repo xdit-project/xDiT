@@ -45,6 +45,9 @@ def _model(mode: str, *, fully_shard_degree: int):
     return model, transformer
 
 
+@pytest.mark.not_npu(
+    reason="the CUDA-graph step marker is deliberately not registered on an effective NPU (conservative default)"
+)
 def test_blockwise_compilation_under_cuda_graphs_marks_step_boundaries():
     model, transformer = _model("reduce-overhead", fully_shard_degree=8)
 
@@ -54,6 +57,9 @@ def test_blockwise_compilation_under_cuda_graphs_marks_step_boundaries():
     assert len(transformer._forward_pre_hooks) == 1
 
 
+@pytest.mark.not_npu(
+    reason="the CUDA-graph step marker is deliberately not registered on an effective NPU (conservative default)"
+)
 def test_the_marker_actually_announces_the_step_to_torch(monkeypatch):
     model, transformer = _model("reduce-overhead", fully_shard_degree=8)
     announced = []
@@ -71,7 +77,7 @@ def test_the_marker_actually_announces_the_step_to_torch(monkeypatch):
     [
         # No CUDA graphs, so there are no reused buffers to announce a boundary for.
         ("default", 8),
-        # One graph for the whole component: its own output is the only thing anyone reads.
+        # One graph for the whole component: its outputs are copied out instead.
         ("reduce-overhead", 1),
     ],
 )
@@ -84,6 +90,9 @@ def test_no_marker_where_there_is_nothing_to_mark(mode, fully_shard_degree):
     assert not transformer._forward_pre_hooks
 
 
+@pytest.mark.not_npu(
+    reason="the CUDA-graph step marker is deliberately not registered on an effective NPU (conservative default)"
+)
 def test_marking_a_component_twice_leaves_one_marker():
     """Two announcements per step would be harmless but would hide who registered them."""
     model, transformer = _model("reduce-overhead", fully_shard_degree=8)
@@ -94,6 +103,32 @@ def test_marking_a_component_twice_leaves_one_marker():
     assert len(transformer._forward_pre_hooks) == 1
 
 
+class _GraphPool(torch.nn.Module):
+    """Returns the same buffer from every call, as a replayed CUDA graph returns its pool."""
+
+    def __init__(self):
+        super().__init__()
+        self.out = torch.zeros(2)
+
+    def forward(self, value):
+        self.out.fill_(value)
+        return (self.out,)
+
+
+@pytest.mark.parametrize(("mode", "kept"), [("reduce-overhead", [1.0, 1.0]), ("default", [2.0, 2.0])])
+def test_a_whole_component_under_cuda_graphs_returns_outputs_the_next_call_cannot_overwrite(monkeypatch, mode, kept):
+    """Sequential true CFG reads the conditional output after the unconditional call."""
+    model, _ = _model(mode, fully_shard_degree=1)
+    model.pipe.transformer = _GraphPool()
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: module)
+
+    model._compile_model({"num_inference_steps": 4})
+    conditional = model.pipe.transformer(1.0)[0]
+    model.pipe.transformer(2.0)
+
+    assert conditional.tolist() == kept
+
+
 def test_sdma_ulysses_drops_cuda_graphs_for_the_transformer_only(monkeypatch):
     """The SDMA copies are queued from the host: the transformer compiles without CUDA graphs,
     the other components keep them."""
@@ -102,16 +137,63 @@ def test_sdma_ulysses_drops_cuda_graphs_for_the_transformer_only(monkeypatch):
     from xfuser.model_executor.layers import usp_sdma
 
     config = UlyssesA2AConfig("sdma", 2)
-    monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=SimpleNamespace(ulysses_a2a=config)))
+    state = SimpleNamespace(
+        runtime_config=SimpleNamespace(ulysses_a2a=config),
+        has_attention_schedule=lambda: False,
+        has_gemm_schedule=lambda: False,
+    )
+    monkeypatch.setattr(runtime_state, "_RUNTIME", state)
     monkeypatch.setattr(usp_sdma, "get_ulysses_parallel_world_size", lambda: 8)
     model, transformer = _model("reduce-overhead", fully_shard_degree=1)
     model.pipe.vae = vae = torch.nn.Linear(4, 4)
     model.settings.transformer_attr_names = ["transformer"]
     model._get_compiled_pipe_components = lambda: ["transformer", "vae"]
     modes = {}
-    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: modes.setdefault(id(module), kwargs["mode"]))
+
+    def compile(module, **kwargs):
+        modes[id(module)] = kwargs["mode"]
+        return module
+
+    monkeypatch.setattr(torch, "compile", compile)
 
     model._compile_model({"num_inference_steps": 4})
 
     assert modes[id(transformer)] == "default"
     assert modes[id(vae)] == "reduce-overhead"
+
+
+def test_cuda_graphs_named_in_the_options_still_copy_a_whole_components_outputs(monkeypatch):
+    """Kernel-issued SDMA with per-group projections compiles with options (CUDA graphs and
+    Inductor's deterministic mode) in place of a mode."""
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+    from xfuser.core.distributed import runtime_state
+    from xfuser.model_executor.layers import usp_sdma
+
+    config = UlyssesA2AConfig("sdma", 2, overlap_qkv=True, kernel_issue=True)
+    state = SimpleNamespace(
+        runtime_config=SimpleNamespace(ulysses_a2a=config),
+        has_attention_schedule=lambda: False,
+        has_gemm_schedule=lambda: False,
+    )
+    monkeypatch.setattr(runtime_state, "_RUNTIME", state)
+    monkeypatch.setattr(usp_sdma, "get_ulysses_parallel_world_size", lambda: 8)
+    model, _ = _model("reduce-overhead", fully_shard_degree=1)
+    model.pipe.transformer = _GraphPool()
+    model.pipe.transformer.add_module("attn", torch.nn.Module())
+    model.pipe.transformer.attn._xfuser_sdma_qkv_layout = (8, [(1,), (2,)], 128)
+    model.settings.transformer_attr_names = ["transformer"]
+    compiled = {}
+
+    def compile(module, **kwargs):
+        compiled.update(kwargs)
+        return module
+
+    monkeypatch.setattr(torch, "compile", compile)
+
+    model._compile_model({"num_inference_steps": 4})
+    conditional = model.pipe.transformer(1.0)[0]
+    model.pipe.transformer(2.0)
+
+    assert compiled["mode"] is None
+    assert compiled["options"]["triton.cudagraphs"] and compiled["options"]["deterministic"]
+    assert conditional.tolist() == [1.0, 1.0]

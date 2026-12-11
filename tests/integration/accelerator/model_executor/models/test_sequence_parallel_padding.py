@@ -28,6 +28,7 @@ from xfuser.core.distributed.parallel_state import (
     destroy_distributed_environment,
     destroy_model_parallel,
 )
+from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
 
 _HEADS = 6
 _HEAD_DIM = 16
@@ -284,6 +285,7 @@ _MODELS = {
     "ltx2": _ltx2,
     "ltx2_interleaved": functools.partial(_ltx2, rope_type="interleaved"),
     "qwen_image": _qwen_image,
+    "qwen_image_sharded_modulation": _qwen_image,
     "flux2": _flux2,
     "z_image": _z_image,
     "cosmos3": _cosmos3,
@@ -334,6 +336,9 @@ def _build(model, tokens, device, engine_config, ring):
     assert not incompatible.unexpected_keys
     assert all(key.endswith("._ones_weight") for key in incompatible.missing_keys)
     parallel = parallel.to(device).eval()
+    if model == "qwen_image_sharded_modulation":
+        # As the runner does once the weights are placed: an image and a prompt linear per block.
+        assert parallel.shard_modulation() == 4
     # The runtime state a pipeline would set up, which the wrappers step.
     initialize_runtime_state(pipeline=_Pipeline(parallel), engine_config=engine_config)
     # SDPA proper has no ring path (ring=NEVER); its memory-efficient kernel does.
@@ -345,7 +350,11 @@ def _parity_worker(rank, world_size, init_method, model, ulysses, ring, tokens):
     engine_config = _init(rank, world_size, init_method, ulysses, ring)
     try:
         device = torch.device("cuda", rank)
+        model, _, transposed = model.partition("+")
         reference, parallel, reference_inputs, parallel_inputs = _build(model, tokens, device, engine_config, ring)
+        if transposed:
+            # As the runner does on gfx942 once the weights are placed.
+            assert transpose_plain_linears(parallel) > 0
         checked = []
 
         def check_padding(module, args, output):
@@ -405,16 +414,26 @@ _PARITY_CASES = [
     pytest.param("qwen_image", 2, ((5, 5), 8), id="qwen_image-padded-image"),
     pytest.param("qwen_image", 2, ((4, 6), 7), id="qwen_image-replicated-text"),
     pytest.param("qwen_image", 3, ((5, 5), 7), id="qwen_image-padded-image-replicated-text"),
+    # Each rank projects a share of the blocks' timestep modulation.
+    pytest.param("qwen_image_sharded_modulation", 2, ((4, 6), 8), id="qwen_image-sharded-modulation-divisible"),
+    pytest.param(
+        "qwen_image_sharded_modulation",
+        3,
+        ((5, 5), 7),
+        id="qwen_image-sharded-modulation-padded-image-replicated-text",
+    ),
     # FLUX.2: (image tokens, text tokens). A text that does not divide the degree is replicated.
     pytest.param("flux2", 2, (16, 8), id="flux2-divisible"),
     pytest.param("flux2", 2, (15, 8), id="flux2-padded"),
     pytest.param("flux2", 3, (16, 9), id="flux2-padded-u3"),
     pytest.param("flux2", 2, (16, 7), id="flux2-replicated-text"),
     pytest.param("flux2", 3, (16, 8), id="flux2-padded-replicated-text-u3"),
+    pytest.param("flux2+transposed", 3, (16, 8), id="flux2-transposed-padded-replicated-text-u3"),
     # Z-Image pads every stream to a multiple of 32 tokens, so only degrees
     # that do not divide 32 need sequence-parallel padding.
     pytest.param("z_image", 2, ((4, 4), 10), id="z_image-divisible"),
     pytest.param("z_image", 3, ((4, 4), 10), id="z_image-padded-u3"),
+    pytest.param("z_image+transposed", 3, ((4, 4), 10), id="z_image-transposed-padded-u3"),
     # Cosmos3: ((frames, height, width) gen tokens, und tokens). The und tokens
     # are replicated on every rank. One KV head per query head: the SDPA kernels
     # here are called without `enable_gqa`.

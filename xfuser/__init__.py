@@ -1,42 +1,32 @@
-from xfuser.compat import optional_exporter
-from xfuser.model_executor.pipelines import (
-    xFuserPixArtAlphaPipeline,
-    xFuserPixArtSigmaPipeline,
-    xFuserStableDiffusion3Pipeline,
-    xFuserFluxPipeline,
-    xFuserLattePipeline,
-    xFuserHunyuanDiTPipeline,
-    xFuserCogVideoXPipeline,
-    xFuserConsisIDPipeline,
-    xFuserStableDiffusionXLPipeline,
-    xFuserSanaPipeline,
-    xFuserSanaSprintPipeline,
-    xFuserLumina2Pipeline,
-)
-from xfuser.config import xFuserArgs, EngineConfig
-from xfuser.parallel import xDiTParallel
+"""xDiT package exports.
 
-__all__ = [
-    "xFuserPixArtAlphaPipeline",
-    "xFuserPixArtSigmaPipeline",
-    "xFuserStableDiffusion3Pipeline",
-    "xFuserFluxPipeline",
-    "xFuserLattePipeline",
-    "xFuserHunyuanDiTPipeline",
-    "xFuserCogVideoXPipeline",
-    "xFuserConsisIDPipeline",
-    "xFuserStableDiffusionXLPipeline",
-    "xFuserSanaPipeline",
-    "xFuserSanaSprintPipeline",
-    "xFuserLumina2Pipeline",
-    "xFuserArgs",
-    "EngineConfig",
-    "xDiTParallel",
-]
+The exports load on first access. Thus a light submodule, for example
+``xfuser.cli``, does not load the pipelines and the runtime that they need.
+"""
 
-# Whether these exist was already decided by the pipelines package; take whichever
-# of them it was able to build.
-_optional = optional_exporter(globals())
-_optional(
-    ".model_executor.pipelines", "xFuserFlux2Pipeline", "xFuserFlux2KleinPipeline"
+from xfuser.compat import lazy_exports
+
+__getattr__, __dir__ = lazy_exports(
+    globals(),
+    {
+        ".model_executor.pipelines": (
+            "xFuserPixArtAlphaPipeline",
+            "xFuserPixArtSigmaPipeline",
+            "xFuserStableDiffusion3Pipeline",
+            "xFuserFluxPipeline",
+            "xFuserLattePipeline",
+            "xFuserHunyuanDiTPipeline",
+            "xFuserCogVideoXPipeline",
+            "xFuserConsisIDPipeline",
+            "xFuserStableDiffusionXLPipeline",
+            "xFuserSanaPipeline",
+            "xFuserSanaSprintPipeline",
+            "xFuserLumina2Pipeline",
+        ),
+        ".config": ("xFuserArgs", "EngineConfig"),
+        ".parallel": ("xDiTParallel",),
+    },
+    # The installed diffusers can be too old for these. The pipelines package
+    # decides if they exist.
+    optional={".model_executor.pipelines": ("xFuserFlux2Pipeline", "xFuserFlux2KleinPipeline")},
 )

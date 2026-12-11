@@ -60,10 +60,12 @@ def test_hardware_and_package_probes_are_injectable(modules):
         torchao_accelerator_probe=lambda: calls.append("accelerator") or True,
         torchao_probe=lambda: calls.append("torchao") or True,
         torchao_diffusers_probe=lambda: calls.append("diffusers") or False,
-        torchao_text_encoder_probe=lambda: calls.append("text_encoder")
-        or (
-            False,
-            "Transformers TorchAO unavailable",
+        torchao_text_encoder_probe=lambda: (
+            calls.append("text_encoder")
+            or (
+                False,
+                "Transformers TorchAO unavailable",
+            )
         ),
         torchao_fsdp_probe=lambda: calls.append("fsdp") or True,
     )

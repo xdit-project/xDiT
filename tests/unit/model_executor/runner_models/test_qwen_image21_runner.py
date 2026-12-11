@@ -44,10 +44,18 @@ def build_qwen_image21(monkeypatch):
     monkeypatch.setenv("WORLD_SIZE", "1")
     runner = object.__new__(xFuserModelRunner)
 
-    def _build(name):
-        return runner._select_model(name, xFuserArgs(model=name))
+    def _build(name, **cli):
+        return runner._select_model(name, xFuserArgs(model=name, **cli))
 
     return _build
+
+
+@pytest.mark.parametrize("name", ["Qwen-Image-2.1", "Qwen-Image-2.1-Turbo"])
+def test_parallel_vae_without_tiling_is_rejected_before_loading(build_qwen_image21, name):
+    with pytest.raises(ValueError, match="add --enable_tiling"):
+        build_qwen_image21(name, use_parallel_vae=True)
+
+    build_qwen_image21(name, use_parallel_vae=True, enable_tiling=True)
 
 
 @pytest.mark.parametrize(
@@ -62,6 +70,22 @@ def test_name_selects_its_checkpoint(build_qwen_image21, name, checkpoint):
     model = build_qwen_image21(name)
 
     assert model.loader.checkpoint_request().model_name_or_path == checkpoint
+
+
+@pytest.mark.parametrize(
+    ("name", "rdna4", "expected"),
+    [
+        ("Qwen-Image-2.1", False, True),
+        ("Qwen-Image-2.1", True, False),
+        ("Qwen-Image-2.1-Turbo", False, True),
+    ],
+)
+def test_which_runs_fuse_projections(monkeypatch, build_qwen_image21, name, rdna4, expected):
+    from xfuser.model_executor.models.runner_models import qwen
+
+    monkeypatch.setattr(qwen.PACKAGES_CHECKER, "_on_rdna4", lambda: rdna4)
+
+    assert build_qwen_image21(name)._fuses_projections() is expected
 
 
 def _turbo_args(model, **overrides):

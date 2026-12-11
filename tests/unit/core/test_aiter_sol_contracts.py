@@ -53,6 +53,77 @@ def test_sol_backends_are_head_balanced_and_never_a_ring_rank():
 
 
 @pytest.mark.parametrize(
+    "arch, served",
+    [
+        ("gfx942:sramecc+:xnack-", {"bf16", "bf16fp8", "i8fp8", "fp8"}),
+        ("gfx950:sramecc+:xnack-", None),
+    ],
+    ids=["gfx942", "gfx950"],
+)
+def test_each_sol_recipe_passes_the_arch_gates_where_aiter_ships_its_row(arch, served):
+    """aiter ships gfx950 a mode-2 row for every recipe and gfx942 one for the BF16 and FP8 recipes,
+    which has no MX formats. Both gates a Sol backend consults, its arch requirement and sol.py's
+    device check, must follow that; served=None means every recipe."""
+    from unittest import mock
+
+    from xfuser.core.attention import requirements
+    from xfuser.core.attention.requirements import ARCH, All
+    from xfuser.core.attention.sparsity import sol
+
+    class _Props:
+        gcnArchName = arch
+
+    def arch_gate(spec):
+        parts = spec.requires._flat() if isinstance(spec.requires, All) else (spec.requires,)
+        (gate,) = [part for part in parts if isinstance(part, ARCH)]
+        return gate
+
+    served = set(sol.SOL_ATTN_RECIPES) if served is None else served
+    requirements._arch_of.cache_clear()
+    try:
+        with (
+            # These gates are about the ROCm device arch, so pin the process to a
+            # non-NPU host: device_arch() short-circuits to "" on an effective NPU.
+            mock.patch("xfuser.core.attention.requirements._is_npu", return_value=False),
+            mock.patch.object(torch.cuda, "is_available", return_value=True),
+            mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
+            mock.patch.object(torch.cuda, "current_device", return_value=0),
+        ):
+            assert sol._device_arch() == arch.split(":")[0]
+            for spec in _sol_specs():
+                unmet = arch_gate(spec).unmet()
+                assert (unmet is None) == (spec.impl.bound["recipe"] in served), f"{spec.type.name}: {unmet}"
+    finally:
+        requirements._arch_of.cache_clear()
+
+
+@pytest.mark.parametrize("arch, refused", [("gfx942:sramecc+:xnack-", True), ("gfx950:sramecc+:xnack-", False)])
+def test_the_tilt_is_refused_at_setup_on_gfx942(arch, refused):
+    """aiter's tilt takes float8_e4m3fn K, which gfx942 does not use, so a tilt request there must
+    fail in check_sol_tilt rather than inside the compiled region. Rank 0 stays allowed everywhere."""
+    from unittest import mock
+
+    from xfuser.core.attention.sparsity import sol
+
+    class _Props:
+        gcnArchName = arch
+
+    with (
+        mock.patch.object(torch.cuda, "is_available", return_value=True),
+        mock.patch.object(torch.cuda, "get_device_properties", lambda index: _Props()),
+        mock.patch.object(torch.cuda, "current_device", return_value=0),
+        mock.patch.object(sol, "_tilt_factors", object()),
+        mock.patch.object(sol, "_jensen_cap", object()),
+    ):
+        sol.check_sol_tilt("fp8", 0)
+        if refused:
+            with pytest.raises(sol.SolAttnUnsupported, match="gfx950 only"):
+                sol.check_sol_tilt("fp8", 2)
+        else:
+            sol.check_sol_tilt("fp8", 2)
+
+
+@pytest.mark.parametrize(
     "call, dtype",
     [
         (AttnCall(is_causal=True), torch.bfloat16),
@@ -114,7 +185,9 @@ def _record_sol_calls(monkeypatch, block_size=None):
 
     monkeypatch.setattr(kernel, "sol_attn_bhsd", record)
     if block_size is not None:
-        state = SimpleNamespace(runtime_config=SimpleNamespace(sparseattn_block_size=block_size))
+        from xfuser.config.config import RuntimeConfig
+
+        state = SimpleNamespace(runtime_config=RuntimeConfig(sparseattn_block_size=block_size))
         monkeypatch.setattr(kernel, "runtime_state_is_initialized", lambda: True)
         monkeypatch.setattr(kernel, "get_runtime_state", lambda: state)
     return seen
@@ -145,6 +218,55 @@ def test_the_backend_hands_sparseattn_block_size_to_the_kernel(monkeypatch):
     assert seen["beta"] == 0.5
 
 
+def test_the_backend_hands_exact_keys_and_rows_to_the_kernel(monkeypatch):
+    """Both masks a model publishes reach sol_attn_bhsd, each under its own name."""
+    from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
+
+    seen = _record_sol_calls(monkeypatch)
+    query = torch.zeros((1, 2, 256, 128), dtype=torch.bfloat16)
+    keys, rows = torch.ones(256, dtype=torch.bool), torch.zeros(256, dtype=torch.bool)
+
+    _run(
+        AttentionBackendType.AITER_FP8_SOL,
+        query,
+        query,
+        query,
+        attention_kwargs={EXACT_KV_TOKENS_KEY: keys, EXACT_Q_TOKENS_KEY: rows},
+    )
+
+    assert seen["exact_tokens"] is keys and seen["exact_query_tokens"] is rows
+
+
+def test_the_backend_hands_the_tilt_rank_to_the_kernel(monkeypatch):
+    """--solattn_tilt_rank reaches every Sol call through the run config."""
+    from xfuser.config.config import RuntimeConfig
+    from xfuser.core.attention.backends.aiter_sol import kernel
+
+    seen = _record_sol_calls(monkeypatch)
+    state = SimpleNamespace(runtime_config=RuntimeConfig(solattn_tilt_rank=2))
+    monkeypatch.setattr(kernel, "runtime_state_is_initialized", lambda: True)
+    monkeypatch.setattr(kernel, "get_runtime_state", lambda: state)
+    query = torch.zeros((1, 2, 256, 128), dtype=torch.bfloat16)
+
+    _run(AttentionBackendType.AITER_FP8_SOL, query, query, query, attention_kwargs={})
+
+    assert seen["tilt_rank"] == 2
+
+
+@pytest.mark.parametrize(
+    "backend,rank,match",
+    [
+        (AttentionBackendType.AITER_MXFP6_SOL, 2, "no Sol-Attn 'mxfp6' row with the pooled value tilt"),
+        (AttentionBackendType.AITER_FP8_SOL, -1, "must be >= 0"),
+    ],
+)
+def test_a_tilt_the_row_cannot_serve_is_refused_at_selection(backend, rank, match):
+    from xfuser.config.config import RuntimeConfig
+
+    with pytest.raises(ValueError, match=match):
+        registry.get(backend).validate(RuntimeConfig(solattn_tilt_rank=rank))
+
+
 def test_a_block_size_no_sol_kernel_serves_is_refused_at_selection(monkeypatch):
     from xfuser.config.config import RuntimeConfig
     from xfuser.core.attention.backends.aiter_sol import kernel
@@ -163,6 +285,80 @@ def test_a_block_size_no_sol_kernel_serves_is_refused_at_selection(monkeypatch):
         spec.validate(RuntimeConfig(sparseattn_block_size=(64, 64)))
 
     assert checked == [("f6f4", (64, 64))]
+
+
+def _a2a_operands():
+    codes = tuple(torch.zeros((1, 256, 2, 128), dtype=torch.uint8) for _ in range(3))
+    descales = tuple(torch.ones(1) for _ in range(3))
+    return codes, descales
+
+
+def test_the_a2a_launcher_hands_typed_codes_beta_and_recipe_to_the_prequantized_row(monkeypatch):
+    """Attention A2A's input hop delivers bytes; the row has to get them as the recipe's codes,
+    with the call's beta, on the recipe the backend names."""
+    from xfuser.core.attention.backends.aiter_sol import kernel
+
+    seen = {}
+
+    def record(query, key, value, *descales, **kwargs):
+        seen.update(kwargs, dtypes=(query.dtype, key.dtype, value.dtype), descales=descales)
+        return torch.zeros(query.shape, dtype=torch.bfloat16)
+
+    monkeypatch.setattr(kernel, "sol_attn_bshd_prequantized", record)
+    monkeypatch.setattr(kernel, "sol_attn_code_dtypes", lambda recipe: (torch.int8, torch.float8_e4m3fn))
+    codes, descales = _a2a_operands()
+
+    kernel.sol_attention_a2a_packed(
+        *codes, *descales, AttnCall(attention_kwargs={"solattn_beta": 0.25}), recipe="i8fp8"
+    )
+
+    assert seen["dtypes"] == (torch.int8, torch.int8, torch.float8_e4m3fn)
+    assert all(actual is expected for actual, expected in zip(seen["descales"], descales, strict=True))
+    assert (seen["recipe"], seen["beta"], seen["block_tile"], seen["tilt_rank"]) == ("i8fp8", 0.25, None, 0)
+
+
+@pytest.mark.parametrize("name", ["cost sink", "exact keys", "exact rows"])
+def test_the_a2a_launcher_refuses_what_has_no_route_over_the_input_hop(name):
+    from xfuser.core.attention.backends.aiter_sol import kernel
+    from xfuser.core.attention.sparsity.head_balance import COST_SINK_KEY
+    from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
+
+    key = {"cost sink": COST_SINK_KEY, "exact keys": EXACT_KV_TOKENS_KEY, "exact rows": EXACT_Q_TOKENS_KEY}[name]
+    codes, descales = _a2a_operands()
+
+    with pytest.raises(kernel.SolAttnUnsupported, match="over Attention A2A's input hop does not take"):
+        kernel.sol_attention_a2a_packed(
+            *codes, *descales, AttnCall(attention_kwargs={key: torch.ones(2)}), recipe="i8fp8"
+        )
+
+
+@pytest.mark.parametrize(
+    "recipe, change, match",
+    [
+        ("mxfp4", {}, "'mxfp4' takes no pre-quantized operands"),
+        ("i8fp8", {"query": torch.zeros((1, 256, 2, 128), dtype=torch.bfloat16)}, "takes torch.int8 Q codes"),
+        ("i8fp8", {"key_descale": torch.ones(2)}, "takes one float32 K descale"),
+        ("fp8", {"value_descale": torch.ones(1, dtype=torch.bfloat16)}, "takes one float32 V descale"),
+    ],
+)
+def test_prequantized_operands_are_a_per_tensor_rows_codes_and_descales(monkeypatch, recipe, change, match):
+    """Checked before any AITER call: a mismatched view would otherwise reach the kernel as data."""
+    from xfuser.core.attention.sparsity import sol
+
+    monkeypatch.setattr(sol, "_AITER", SimpleNamespace(fp8_dtype=torch.float8_e4m3fn))
+    qk = torch.int8 if recipe == "i8fp8" else torch.float8_e4m3fn
+    operands = {
+        "query": torch.zeros((1, 256, 2, 128), dtype=qk),
+        "key": torch.zeros((1, 256, 2, 128), dtype=qk),
+        "value": torch.zeros((1, 256, 2, 128), dtype=torch.float8_e4m3fn),
+        "query_descale": torch.ones(1),
+        "key_descale": torch.ones(1),
+        "value_descale": torch.ones(1),
+    }
+    operands.update(change)
+
+    with pytest.raises(sol.SolAttnUnsupported, match=match):
+        sol.sol_attn_bshd_prequantized(**operands, recipe=recipe, beta=0.5)
 
 
 def test_the_backend_drops_a_declared_trailing_pad_by_length(monkeypatch):

@@ -2,6 +2,7 @@ import functools
 
 import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
+from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.cache import (
     DBCachePreset,
     CacheDitAdapterConfig,
@@ -13,7 +14,9 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
     ModelCapabilities,
+    ModelFeatures,
     ModelSettings,
+    prefer_mha_v4,
 )
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
@@ -128,6 +131,10 @@ class _ZImageCompileMixin:
         """
         return ["transformer", "text_encoder"]
 
+    def _fuses_projections(self) -> bool:
+        # One GEMM for Q and K. RDNA4 is not measured.
+        return not PACKAGES_CHECKER._on_rdna4()
+
 
 @register_model("Tongyi-MAI/Z-Image")
 @register_model("Z-Image")
@@ -136,6 +143,8 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
     attention_heads = 30
     # The attention processor pads heads before the Ulysses exchange.
     supports_ulysses_head_padding = True
+
+    features = ModelFeatures(transposes_linears=True)
 
     min_diffusers_version = "0.36.0"
 
@@ -196,11 +205,19 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
         after SP chunking each GPU may see M <= 16, which is below the minimum
         M required by the ``torch._int_mm`` kernel used by torch.compile.
         """
+        prefer_mha_v4(self.settings, "auto")
         sp_world_size = (config.ulysses_degree or 1) * (config.ring_degree or 1)
         if sp_world_size > 1 and config.use_int8_gemms:
             self.settings.int8_gemm_module_list = [
                 m for m in self.settings.int8_gemm_module_list if m != "transformer.context_refiner"
             ]
+
+    def _get_compile_mode(self) -> str:
+        # The pipeline batches both CFG branches into one transformer pass per step,
+        # so CUDA graphs replay safely. They re-capture pathologically on RDNA4.
+        if PACKAGES_CHECKER._on_rdna4() or self.config.cache_method:
+            return "default"
+        return "reduce-overhead"
 
     def _load_model(self) -> DiffusionPipeline:
         from diffusers import ZImagePipeline

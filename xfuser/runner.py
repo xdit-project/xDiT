@@ -1,9 +1,11 @@
+from __future__ import annotations
+
 import torch
 import torch.distributed as dist
 import os
 import gc
 import logging
-from typing import Tuple
+from typing import TYPE_CHECKING, Tuple
 
 
 def setup_logging():
@@ -21,13 +23,42 @@ if not os.environ.get("RANK"):
 
 
 # ruff: noqa: E402
-from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY, xFuserModel, DiffusionOutput
-from xfuser.config import FlexibleArgumentParser
-from xfuser.core.distributed import (
-    get_runtime_state,
-)
-from xfuser.core.utils.runner_utils import log, is_last_process
-from xfuser import xFuserArgs
+# Load only the argument parser at module level. Then main() parses the
+# arguments, for example --help, before it loads the models and the runtime.
+from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
+
+if TYPE_CHECKING:
+    from xfuser.model_executor.models.runner_models.base_model import DiffusionOutput, xFuserModel
+
+
+def _model_registry() -> dict:
+    """Load the runner models and return their registry.
+
+    The import loads the runtime: xfuser.envs (aiter, diffusers) and the
+    import-time patches in xfuser.core.utils.runner_utils.
+    """
+    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+
+    return MODEL_REGISTRY
+
+
+def _log(message: str) -> None:
+    # runner_utils loads the runtime. Import it when the runner logs, not
+    # when this module loads.
+    from xfuser.core.utils.runner_utils import log
+
+    log(message)
+
+
+def _set_rocr_options(config: dict) -> None:
+    """Set the options ROCr reads once, when the process first uses a GPU; the environment wins.
+
+    Where a GPU hangs off the host by PCIe, ROCr queues a flush of the host data path before
+    every SDMA copy, for writes the host made into GPU memory. The SDMA transport copies what
+    kernels wrote, GPU to GPU, and would pay that flush on each of its copies for nothing.
+    """
+    if config.get("ulysses_a2a") == "sdma":
+        os.environ.setdefault("HSA_ENABLE_SDMA_HDP_FLUSH", "0")
 
 
 def _has_output_payload(output: DiffusionOutput | None) -> bool:
@@ -43,7 +74,18 @@ def _select_output_owner(output: DiffusionOutput | None) -> int:
     if dist.get_world_size() == 1:
         return rank
 
-    device = torch.device("cuda", torch.cuda.current_device()) if dist.get_backend() == "nccl" else torch.device("cpu")
+    backend = dist.get_backend()
+    if backend == "nccl":
+        device = torch.device("cuda", torch.cuda.current_device())
+    elif backend == "hccl":
+        # hccl only all-reduces NPU tensors; mirror the nccl branch on npu.
+        from xfuser.envs import _is_npu
+
+        if not _is_npu():
+            raise ValueError("hccl backend requires an NPU device (is_npu guard)")
+        device = torch.device("npu", torch.npu.current_device())
+    else:
+        device = torch.device("cpu")
     candidate = torch.tensor(
         [rank if _has_output_payload(output) else -1],
         dtype=torch.int64,
@@ -63,6 +105,14 @@ class xFuserModelRunner:
     """
 
     def __init__(self, config: dict) -> None:
+        # Before the runtime loads: its imports can be the process's first GPU use.
+        _set_rocr_options(config)
+        # Keep the startup order from before the lazy imports: load the runtime
+        # (the xfuser.envs checks and the import-time patches, for example the
+        # torchao Float8 FSDP2 patches in xfuser.core.utils.runner_utils) before
+        # create_config() initializes the distributed environment.
+        _model_registry()
+
         xfuser_config = xFuserArgs.from_runner_args(config)
         # Runs the config through argument parsing and validation - not the cleanest solution but has to be done inside the runner
         engine_config, input_config = xfuser_config.create_config()
@@ -73,7 +123,7 @@ class xFuserModelRunner:
 
     def _select_model(self, model_name: str, config: xFuserArgs) -> xFuserModel:
         """Select and instantiate model from registry"""
-        model = MODEL_REGISTRY.get(model_name, None)
+        model = _model_registry().get(model_name, None)
         if not model:
             raise ValueError(f"Model {model_name} not found in registry.")
         return model(config)
@@ -84,14 +134,14 @@ class xFuserModelRunner:
         Repeated calls are ignored once initialization has completed.
         """
         if self.is_initialized:
-            log("Model already initialized, skipping...")
+            _log("Model already initialized, skipping...")
             return
 
-        log(f"Initializing model: {self.config.model}")
+        _log(f"Initializing model: {self.config.model}")
         self.model.initialize(input_args)
 
         self.is_initialized = True
-        log("Model initialization complete.")
+        _log("Model initialization complete.")
 
     def run(self, input_args: dict) -> Tuple[DiffusionOutput, list]:
         """Generate outputs after initialization and return outputs and timings.
@@ -102,7 +152,7 @@ class xFuserModelRunner:
         if not self.is_initialized:
             raise RuntimeError("ModelRunner not initialized. Call initialize() before run().")
 
-        log("Running model...")
+        _log("Running model...")
         output, timings = self.model.run(input_args)
         return output, timings
 
@@ -121,19 +171,23 @@ class xFuserModelRunner:
 
     def print_args(self, args: dict) -> None:
         """Print the arguments from the Namespace"""
-        log("Model Runner Arguments:")
+        _log("Model Runner Arguments:")
         for arg, value in args.items():
-            log(f"  {arg}: {value}")
+            _log(f"  {arg}: {value}")
 
     def cleanup(self) -> None:
         """Release the initialized pipeline, device caches, and distributed state."""
+        from xfuser.core.distributed import get_runtime_state
+        from xfuser.envs import get_timing_module
+
+        timing_module = get_timing_module()
         torch.compiler.reset()
-        torch.cuda.synchronize()
+        timing_module.synchronize()
         del self.model.pipe
         gc.collect()
-        torch.cuda.empty_cache()
+        timing_module.empty_cache()
         get_runtime_state().destroy_distributed_env()
-        log("Cleaned up resources.")
+        _log("Cleaned up resources.")
 
     def save(
         self,
@@ -148,6 +202,8 @@ class xFuserModelRunner:
         Files use the configured output directory; profile traces are compressed
         Chrome trace JSON files. Omitted payloads are not saved.
         """
+        from xfuser.core.utils.runner_utils import is_last_process
+
         if profile:
             self.model.save_profile(profile)
 

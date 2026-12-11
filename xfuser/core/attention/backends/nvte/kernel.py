@@ -2,13 +2,18 @@
 
 import functools
 
-from transformer_engine.common import recipe
-from transformer_engine.pytorch import DotProductAttention, fp8_autocast
-
 import torch
 
 from xfuser.core.attention.numerics.layout import from_bshd, to_bshd
 from xfuser.core.attention.spec import AttnCall
+
+from .spec import install_flash_attn_3_alias
+
+# A selected backend can import this module before its requirements are probed.
+install_flash_attn_3_alias()
+
+from transformer_engine.common import recipe  # noqa: E402
+from transformer_engine.pytorch import DotProductAttention, fp8_autocast  # noqa: E402
 
 
 @functools.lru_cache(maxsize=32)

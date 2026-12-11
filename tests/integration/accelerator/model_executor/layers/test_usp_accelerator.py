@@ -2,6 +2,7 @@ import tempfile
 import torch
 import unittest
 import pytest
+
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.envs import PACKAGES_CHECKER, _is_hip
@@ -14,8 +15,6 @@ from xfuser.core.distributed import (
     initialize_runtime_state,
 )
 from xfuser.core.distributed.parallel_state import destroy_model_parallel, destroy_distributed_environment
-from xfuser.core.long_ctx_attention import xFuserLongContextAttention
-from yunchang.kernels import AttnType
 
 pytestmark = pytest.mark.accelerator
 
@@ -43,14 +42,14 @@ def _backend_unavailable(backend_name):
     return registry.get(AttentionBackendType[backend_name]).unavailable()
 
 
-def _pytorch_sdpa_attn_type():
+def _pytorch_sdpa_attn_type(attn_types):
     """PyTorch SDPA backend that matches USP's ``sdpa_flash`` comparison.
 
     Current yunchang builds have no ``AttnType.TORCH``. ``TORCH_FLASH`` is the
     SDPA flash kernel; older builds exposed a single ``TORCH`` member instead.
     """
     for name in ("TORCH_FLASH", "TORCH"):
-        attn_type = getattr(AttnType, name, None)
+        attn_type = getattr(attn_types, name, None)
         if attn_type is not None:
             return attn_type
     return None
@@ -215,10 +214,21 @@ class TestUSP(unittest.TestCase):
 
 
 class TestUSPHybridParallel(unittest.TestCase):
+    """USP against xFuserLongContextAttention, which needs yunchang. USP itself does not."""
+
     def setUp(self):
         if not torch.cuda.is_available():
             self.skipTest("requires an accelerator")
-        attn_type = _pytorch_sdpa_attn_type()
+        # Import yunchang after the device check: it imports AITER, and AITER
+        # cannot load without a GPU. With a GPU, an error other than
+        # ImportError is a defect, so only ImportError skips.
+        try:
+            from yunchang.kernels import AttnType
+        except ImportError as error:
+            self.skipTest(f"yunchang is not installed: {error}")
+        from xfuser.core.long_ctx_attention import xFuserLongContextAttention
+
+        attn_type = _pytorch_sdpa_attn_type(AttnType)
         if attn_type is None:
             self.skipTest("yunchang has no PyTorch SDPA attention type")
         _init_environment()

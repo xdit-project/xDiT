@@ -46,6 +46,41 @@ def test_wan21_t2v_14b_keeps_accepting_ulysses_degree_8():
     _build("Wan2.1-T2V", ulysses_degree=8)
 
 
+def test_wan22_t2v_accepts_the_temporal_hybrid_gemm_schedule():
+    _build(
+        "Wan2.2-T2V",
+        ulysses_degree=8,
+        gemm_quantization="low=fp4,high=fp8",
+        use_hybrid_gemm_schedule=True,
+        num_hybrid_gemm_high_precision_steps=5,
+    )
+
+
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
+def test_attention_a2a_output_requires_the_runner_capability(monkeypatch):
+    from dataclasses import replace
+
+    from xfuser.model_executor.models.runner_models.wan import xFuserWan22T2VModel
+
+    config = dict(
+        ulysses_degree=8,
+        attention_backend="aiter_fp8",
+        attention_a2a="auto",
+        attention_a2a_output="mori",
+        gemm_quantization="fp8",
+    )
+    _build("Wan2.2-T2V", **config)
+
+    monkeypatch.setattr(
+        xFuserWan22T2VModel,
+        "capabilities",
+        replace(xFuserWan22T2VModel.capabilities, supports_attention_a2a_output=False),
+    )
+    with pytest.raises(ValueError, match="does not support --attention_a2a_output"):
+        _build("Wan2.2-T2V", **config)
+
+
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
 @pytest.mark.parametrize("model_name", ["Wan2.2-T2V", "Wan2.1-I2V", "Wan2.2-I2V"])
 def test_attention_a2a_is_enabled_for_validated_wan_runners(model_name):
     _build(
@@ -56,6 +91,20 @@ def test_attention_a2a_is_enabled_for_validated_wan_runners(model_name):
     )
 
 
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
+@pytest.mark.parametrize("model_name", ["Wan2.2-T2V", "Wan2.1-I2V", "Wan2.2-I2V"])
+def test_attention_a2a_output_is_enabled_for_validated_wan_runners(model_name):
+    _build(
+        model_name,
+        ulysses_degree=8,
+        attention_backend="aiter_fp8",
+        attention_a2a="auto",
+        attention_a2a_output="mori",
+        gemm_quantization="fp8",
+    )
+
+
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
 def test_attention_a2a_is_rejected_for_unvalidated_wan_runners():
     with pytest.raises(ValueError, match="does not support --attention_a2a"):
         _build(
@@ -64,3 +113,12 @@ def test_attention_a2a_is_rejected_for_unvalidated_wan_runners():
             attention_backend="aiter_fp8",
             attention_a2a="auto",
         )
+
+
+def test_int8_gemms_are_enabled_for_wan22_t2v():
+    _build("Wan2.2-T2V", gemm_quantization="int8")
+
+
+def test_int8_gemms_are_rejected_for_unvalidated_wan_runners():
+    with pytest.raises(ValueError, match="does not support use_int8_gemms"):
+        _build("Wan2.1-T2V", gemm_quantization="int8")

@@ -2,7 +2,8 @@
 
 A transport moves this rank's data into its peers' buffers, one-sided, and tells each peer when
 it has: one transport per process group, created collectively. ulysses.py uses only what is
-described here; transport.py implements it with copies queued on the SDMA engines from the host.
+described here; transport.py implements it with copies on the SDMA engines, queued from the
+host or issued by a kernel on the stream.
 
 Copies and signals:
 - A copy is (source offset, destination buffer, destination offset, bytes), the source offset
@@ -12,7 +13,10 @@ Copies and signals:
   in [0, channels); the exchange gives each of its waits one (for example, a head group's
   input). How a signal is stored is the transport's business.
 - `Call.wait(channel)` makes a stream wait until every peer's latest signal on the channel has
-  landed. This rank's own data is copied on the stream, so it is not waited for.
+  landed, and consumes it. This rank's own data is copied on the stream, so it is not waited for.
+- A channel holds one signal per peer: a rank signals a channel again only once it knows the
+  receiver's wait on it has passed (the exchange's protocol orders this: a peer's next input
+  follows the output this rank sent after its wait). An earlier second signal can be lost.
 
 Ordering contract: a channel's signal lands at a peer only after every copy this rank sent to
 that peer since the channel's previous signal, including routes sent with `signal=None` earlier
@@ -48,14 +52,18 @@ class Route(Protocol):
 class Call(Protocol):
     """One Ulysses call: its sends and waits, from `PeerTransport.begin` to `end`."""
 
-    def send(self, route: Route, src: torch.Tensor, stream: torch.cuda.Stream) -> None:
-        """Start `route`'s copies from `src` once `stream` reaches this point."""
+    def send(self, route: Route, src: torch.Tensor, stream: torch.cuda.Stream, last: bool = False) -> None:
+        """Start `route`'s copies from `src` once `stream` reaches this point. `last`: the call
+        sends nothing after this, on any stream."""
 
-    def wait(self, channel: int, stream: torch.cuda.Stream) -> None:
-        """Make `stream` wait until every peer's latest signal on `channel` has landed."""
+    def wait(self, channel: int, stream: torch.cuda.Stream, last: bool = False) -> None:
+        """Make `stream` wait until every peer's latest signal on `channel` has landed. `last`:
+        the call's last wait, on the stream it ends on; a transport may do `end`'s waiting here."""
 
-    def end(self) -> None:
-        """Close the call; its sends and waits are all issued."""
+    def end(self, stream: torch.cuda.Stream) -> bool:
+        """Close the call; its sends and waits are all issued. True if `stream` also waits here
+        until the engines have read every source the call sent: the caller need not keep them
+        any longer."""
 
 
 class PeerTransport(Protocol):
@@ -73,6 +81,9 @@ class PeerTransport(Protocol):
 
     def buffer(self, name: str, nbytes: int) -> SymmetricBuffer:
         """The buffer `name`, at least `nbytes`; collective when it must be (re)created."""
+
+    def has_buffer(self, name: str, nbytes: int) -> bool:
+        """Whether `buffer(name, nbytes)` returns without creating anything."""
 
     def route(self, key: Hashable, build: Callable[[], Sequence[Sequence[Copy]]], signal: Optional[int]) -> Route:
         """The route `key`: `build()` gives each peer's copies in `peers` order, called only when

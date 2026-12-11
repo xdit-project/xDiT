@@ -130,6 +130,9 @@ def test_device_arch_follows_the_current_device():
     requirements._arch_of.cache_clear()
     try:
         with (
+            # device_arch() guards on _is_npu() (NPU has no gcnArchName); the
+            # test only exercises the CUDA branch, so simulate a non-NPU host.
+            mock.patch("xfuser.core.attention.requirements._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", _Props),
             mock.patch.object(torch.cuda, "current_device") as current,
@@ -494,6 +497,22 @@ def test_a_fallback_cannot_sit_beside_a_fact_it_would_route_around(field, value)
         registry.build_registry([_module("pkg.a", primary, fallback)])
 
 
+def test_an_option_no_selected_backend_reads_is_refused():
+    """A backend's option set on a run that selects none of its readers would do nothing."""
+    from xfuser.config import xFuserArgs
+
+    specs = [_spec(AttentionBackendType.SDPA), _spec(AttentionBackendType.AITER_FP8_SOL, options=("solattn_beta",))]
+    sdpa, sol = AttentionBackendType.SDPA, AttentionBackendType.AITER_FP8_SOL
+
+    with registry.using(specs):
+        with pytest.raises(ValueError, match="--solattn_beta applies only to the AITER_FP8_SOL"):
+            registry.refuse_unread_options(xFuserArgs(model="m", solattn_beta=0.25), [sdpa])
+        registry.refuse_unread_options(xFuserArgs(model="m", solattn_beta=0.25), [sdpa, sol])
+        # Unset, or set to its default, the option asks for nothing.
+        registry.refuse_unread_options(xFuserArgs(model="m"), [sdpa])
+        registry.refuse_unread_options(xFuserArgs(model="m", solattn_beta=0.5), [sdpa])
+
+
 def test_get_unregistered_names_the_backend():
     with registry.using([_spec(AttentionBackendType.SDPA)]):
         with pytest.raises(KeyError, match="AITER_F4F4"):
@@ -800,11 +819,20 @@ def test_platform_is_what_the_process_can_reach_not_what_it_was_built_for():
     """torch.version.hip is None on a CPU-only build exactly as it is on an
     NVIDIA one, so a build-only answer calls a GPU-less machine "cuda" and
     every PLATFORM("cuda")-gated backend reports itself available there."""
+    from contextlib import nullcontext
     from xfuser.core.attention import requirements
 
     requirements._platform.cache_clear()
+    # NPU-aware guard: on a host with torch_npu installed, _platform() returns
+    # "npu" before the CUDA mock is consulted, so the "no accelerator reachable"
+    # path never runs. Mock npu availability off to make the test deterministic
+    # on any host; the hasattr guard keeps it a no-op on hosts without torch.npu
+    # (upstream CUDA/ROCm/CPU behavior unchanged).
+    npu_unavailable = (
+        mock.patch.object(torch.npu, "is_available", return_value=False) if hasattr(torch, "npu") else nullcontext()
+    )
     try:
-        with mock.patch.object(torch.cuda, "is_available", return_value=False):
+        with npu_unavailable, mock.patch.object(torch.cuda, "is_available", return_value=False):
             assert requirements._platform() == "cpu"
             assert "found cpu" in PLATFORM("cuda").unmet()
     finally:
@@ -1184,3 +1212,22 @@ def test_dense_mha_v4_serves_packed_keys_but_sparge_does_not():
 
     sparge = registry.get(AttentionBackendType.AITER_FP8_SPARGE)
     assert sparge.rejects(t, t, t, call) is not None
+
+
+@pytest.mark.parametrize("with_mask", [False, True])
+def test_a_backend_can_apply_dense_masks_and_accept_unmasked_packing(with_mask):
+    from xfuser.core.attention.backends.sdpa.kernel import sdpa
+
+    query = torch.zeros(1, 1, 1, 8)
+    key = torch.zeros(1, 1, 2, 8)
+    value = torch.stack([torch.ones(8), torch.full((8,), 100.0)]).view(1, 1, 2, 8)
+    packing = VarlenPacking(torch.tensor([0, 1]), torch.tensor([0, 2], dtype=torch.int32), 2)
+    kwargs = {"indices_k": packing.indices_k, "cu_seqlens_k": packing.cu_seqlens_k, "max_seqlen_k": 2}
+    call = (
+        AttnCall(attention_kwargs={"attn_mask": torch.tensor([[[[True, False]]]])})
+        if with_mask
+        else AttnCall(varlen=packing, attention_kwargs=kwargs)
+    )
+    spec = _spec(AttentionBackendType.AITER_BF16, impl=sdpa, accepts=ANY_CALL, applies_attn_mask=True)
+    output, _ = spec.run(query, key, value, call)
+    torch.testing.assert_close(output, torch.full_like(query, 1.0 if with_mask else 50.5))

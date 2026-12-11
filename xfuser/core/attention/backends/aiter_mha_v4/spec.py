@@ -122,19 +122,22 @@ FORMATS = [
                 min_keys=65),
     MhaV4Format("BF16FP8",   Fmt.BF16,        Fmt.NATIVE_FP8,  GFX950_OR_GFX942),
     MhaV4Format("I8FP8",     Fmt.INT8,        Fmt.NATIVE_FP8,  GFX950_OR_GFX942),
-    MhaV4Format("F8F6",      Fmt.NATIVE_FP8,  Fmt.MXFP6,       GFX950),
-    MhaV4Format("MXFP6",     Fmt.MXFP6,       Fmt.NATIVE_FP8,  GFX950),
+    # MX formats need gfx950. The "sparge on" column limits only the sparge
+    # variant, and dense_on defaults to gfx950 or gfx942, so each MX row also
+    # sets dense_on: AITER has no gfx942 MX kernel and aborts the process there.
+    MhaV4Format("F8F6",      Fmt.NATIVE_FP8,  Fmt.MXFP6,       GFX950, dense_on=GFX950),
+    MhaV4Format("MXFP6",     Fmt.MXFP6,       Fmt.NATIVE_FP8,  GFX950, dense_on=GFX950),
     MhaV4Format("F6F6",      Fmt.MXFP6,       Fmt.MXFP6, dense_on=GFX950),
-    MhaV4Format("F6F4",      Fmt.MXFP6,       Fmt.MXFP4,       GFX950),
+    MhaV4Format("F6F4",      Fmt.MXFP6,       Fmt.MXFP4,       GFX950, dense_on=GFX950),
     # MXFP4 Q/K with FP8 V is not a row AITER has; it rejects the combination.
-    MhaV4Format("MXFP4",     Fmt.MXFP4,       Fmt.MXFP4,       GFX950),
+    MhaV4Format("MXFP4",     Fmt.MXFP4,       Fmt.MXFP4,       GFX950, dense_on=GFX950),
     # The same launch as MXFP4 above, deliberately. AITER commented its
     # separate f4f4 row out -- mxfp4 covers it and claims the same v_pack=1
     # FP6-P V order -- so this resolves there until the row is reinstated.
     # Kept rather than removed because existing configurations name it.
-    MhaV4Format("F4F4",      Fmt.MXFP4,       Fmt.MXFP4,       GFX950),
+    MhaV4Format("F4F4",      Fmt.MXFP4,       Fmt.MXFP4,       GFX950, dense_on=GFX950),
     MhaV4Format("MXFP8",     Fmt.NATIVE_FP8,  Fmt.NATIVE_FP8,  GFX950,
-                qk_scale=Scale.E8M0_PER_1X32, v_scale=Scale.F32_PER_TENSOR),
+                qk_scale=Scale.E8M0_PER_1X32, v_scale=Scale.F32_PER_TENSOR, dense_on=GFX950),
     MhaV4Format("FP8",       Fmt.NATIVE_FP8,  Fmt.NATIVE_FP8,  GFX950_OR_GFX942,
                 dense=False),
 ]
@@ -161,6 +164,23 @@ def _scale_modes(fmt: MhaV4Format) -> Requirement:
     return PARAM(_MHA_V4, "q_scale_mode")
 
 
+@dataclass(frozen=True)
+class _KernelRow(Requirement):
+    """The installed AITER has this backend's kernel row for this GPU.
+
+    The architecture admits a device, but a given AITER need not have every row
+    for it. Put this part last: All stops at the first unmet part, so the kernel
+    module, and with it AITER, is imported only where the architecture admits.
+    """
+
+    backend: str
+
+    def unmet(self) -> Optional[str]:
+        from . import kernel
+
+        return kernel.MISSING_KERNEL.get(self.backend)
+
+
 def _dense_spec(fmt: MhaV4Format) -> Spec:
     return Spec(
         AttentionBackendType[f"AITER_{fmt.name}"],
@@ -175,7 +195,7 @@ def _dense_spec(fmt: MhaV4Format) -> Spec:
         # LSE -- on a ring run that would hand the merge a partial from the
         # 128-wide blocks and nothing from the rest.
         fallback=AttentionBackendType.AITER,
-        requires=SYMBOL(_MHA_V4) & fmt.dense_on & _scale_modes(fmt),
+        requires=SYMBOL(_MHA_V4) & fmt.dense_on & _scale_modes(fmt) & _KernelRow(f"AITER_{fmt.name}"),
     )
 
 
@@ -191,8 +211,15 @@ def _sparge_spec(fmt: MhaV4Format) -> Spec:
         # variant before BF16 gained one, which is why it used to be a literal.
         low_precision=fmt.qk is not Fmt.BF16,
         accepts=SPARGE_CALLS,
-        requires=SYMBOL(_MHA_V4) & PARAM(_MHA_V4, "block_mask") & _scale_modes(fmt) & fmt.sparge_on,
+        requires=(
+            SYMBOL(_MHA_V4)
+            & PARAM(_MHA_V4, "block_mask")
+            & _scale_modes(fmt)
+            & fmt.sparge_on
+            & _KernelRow(f"AITER_{fmt.name}_SPARGE")
+        ),
         validates=Impl("kernel:check_sparse_block_size", {"fmt": fmt}),
+        options=("sparseattn_block_size",),
     )
 
 
@@ -202,7 +229,3 @@ SPECS = [_dense_spec(f) for f in FORMATS if f.dense] + [_sparge_spec(f) for f in
 # call constraints -- MiniMax-H3 checks it before relying on the trailing-pad
 # path. Derived from the table, so a new row joins by being added there.
 DENSE_BACKENDS = frozenset(AttentionBackendType[f"AITER_{fmt.name}"] for fmt in FORMATS if fmt.dense)
-
-# The Sparge rows by backend, for checking --sparseattn_block_size against the
-# format a selected backend dispatches.
-SPARGE_FORMATS = {AttentionBackendType[f"AITER_{fmt.name}_SPARGE"]: fmt for fmt in FORMATS if fmt.sparge_on is not None}

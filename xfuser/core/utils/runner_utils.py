@@ -13,13 +13,8 @@ logger = logging.getLogger(__name__)
 
 def _use_aiter_fp8_rdna4() -> bool:
     """True on ROCm gfx1200 (Navi 44) or gfx1201 (Navi 48) with AITER present."""
-    if not _is_hip():
-        return False
-    try:
-        import aiter  # noqa: F401
-    except ImportError:
-        return False
-    return PACKAGES_CHECKER._on_rdna4()
+    return _is_hip() and PACKAGES_CHECKER.packages_info.get("has_aiter", False) and PACKAGES_CHECKER._on_rdna4()
+
 
 def log(message: str, debug=False, log_from_all_processes: bool = False) -> None:
     """Log message. By default, only from the last process to avoid duplicates."""
@@ -29,67 +24,77 @@ def log(message: str, debug=False, log_from_all_processes: bool = False) -> None
         else:
             logger.info(message)
 
+
 def log_error(message: str, log_from_all_processes: bool = False) -> None:
     """Log error. By default, only from the last process to avoid duplicates."""
     if log_from_all_processes or is_last_process():
         logger.error(message)
+
 
 def is_last_process() -> bool:
     """
     Checks based on env rank and world size if this is last process in
     Has to be the last process, as legacy xDiT models only produce the
     output on the last GPU.
+
+    A single process (no RANK/WORLD_SIZE set, e.g. a plain unit test or a
+    non-launched run) is its own last process. runner.main() sets these to
+    "0"/"1" up front; defaulting here keeps callers such as log() safe even
+    when that module was never imported.
     """
-    rank = int(os.environ.get("RANK"))
-    world_size = int(os.environ.get("WORLD_SIZE"))
+    rank = int(os.environ.get("RANK", "0"))
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
     return rank == world_size - 1
 
+
 def resize_image_to_max_area(image: Image, input_height: int, input_width: int, mod_value: int) -> Image:
-    """ Resize image to fit within max area while retaining aspect ratio """
+    """Resize image to fit within max area while retaining aspect ratio"""
 
     max_area = input_height * input_width
     width, height = image.size
     aspect_ratio = image.height / image.width
     height = round(np.sqrt(max_area * aspect_ratio)) // mod_value * mod_value
-    width = round(np.sqrt(max_area /aspect_ratio)) // mod_value * mod_value
+    width = round(np.sqrt(max_area / aspect_ratio)) // mod_value * mod_value
 
     image = image.resize((width, height))
     log(f"Resized image to {image.width}x{image.height} to fit within max area {width}x{height}")
     return image
 
+
 def resize_and_crop_image(image: Image, target_height: int, target_width: int, mod_value: int) -> Image:
-        """ Resize and center-crop image to target dimensions """
+    """Resize and center-crop image to target dimensions"""
 
-        target_height_aligned = target_height // mod_value * mod_value
-        target_width_aligned = target_width // mod_value * mod_value
+    target_height_aligned = target_height // mod_value * mod_value
+    target_width_aligned = target_width // mod_value * mod_value
 
-        log("Force output size mode enabled.")
-        log(f"Input image resolution: {image.height}x{image.width}")
-        log(f"Requested output resolution: {target_height}x{target_width}")
-        log(f"Aligned output resolution (multiple of {mod_value}): {target_height_aligned}x{target_width_aligned}")
+    log("Force output size mode enabled.")
+    log(f"Input image resolution: {image.height}x{image.width}")
+    log(f"Requested output resolution: {target_height}x{target_width}")
+    log(f"Aligned output resolution (multiple of {mod_value}): {target_height_aligned}x{target_width_aligned}")
 
-        # Step 1: Resize image maintaining aspect ratio so both dimensions >= target
-        img_width, img_height = image.size
+    # Step 1: Resize image maintaining aspect ratio so both dimensions >= target
+    img_width, img_height = image.size
 
-        # Calculate scale factor to ensure both dimensions are at least target size
-        scale_width = target_width_aligned / img_width
-        scale_height = target_height_aligned / img_height
-        scale = max(scale_width, scale_height)  # Use max to ensure both dims are >= target
+    # Calculate scale factor to ensure both dimensions are at least target size
+    scale_width = target_width_aligned / img_width
+    scale_height = target_height_aligned / img_height
+    scale = max(scale_width, scale_height)  # Use max to ensure both dims are >= target
 
-        # Resize with aspect ratio preserved
-        new_width = int(img_width * scale)
-        new_height = int(img_height * scale)
-        image = image.resize((new_width, new_height))
+    # Resize with aspect ratio preserved
+    new_width = int(img_width * scale)
+    new_height = int(img_height * scale)
+    image = image.resize((new_width, new_height))
 
-        log(f"Resized image to: {new_height}x{new_width} (maintaining aspect ratio)")
+    log(f"Resized image to: {new_height}x{new_width} (maintaining aspect ratio)")
 
-        # Step 2: Crop from center to get exact target dimensions
-        left = (new_width - target_width_aligned) // 2
-        top = (new_height - target_height_aligned) // 2
-        image = image.crop((left, top, left + target_width_aligned, top + target_height_aligned))
+    # Step 2: Crop from center to get exact target dimensions
+    left = (new_width - target_width_aligned) // 2
+    top = (new_height - target_height_aligned) // 2
+    image = image.crop((left, top, left + target_width_aligned, top + target_height_aligned))
 
-        log(f"Cropped from center to: {target_height_aligned}x{target_width_aligned}")
-        return image
+    log(f"Cropped from center to: {target_height_aligned}x{target_width_aligned}")
+    return image
+
 
 def _get_fp8_kernel_preference():
     """Select FP8 kernel preference based on GPU architecture.
@@ -98,6 +103,7 @@ def _get_fp8_kernel_preference():
     under torch.compile, so we force TORCH (_scaled_mm) on Blackwell+.
     """
     from torchao.quantization.quantize_.common import KernelPreference
+
     if torch.cuda.is_available() and _is_cuda() and torch.cuda.get_device_capability()[0] >= 10:
         return KernelPreference.TORCH
     return KernelPreference.AUTO
@@ -134,11 +140,12 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
     1. Init-time aten op bugs:
        FSDP2 calls torch.chunk which passes aten.split.Tensor with dim as a kwarg,
        but the existing Float8Tensor handler expects 3 positional args which raises
-       a ValueError. We fix split and add new_empty/new_zeros/copy_/view handlers for
-       the param-management ops FSDP2 calls during _init_sharded_param.
+       a ValueError. On inference tensors torch.chunk and narrow arrive undecomposed.
+       We fix split, add chunk/narrow, and add new_empty/new_zeros/copy_/view handlers
+       for the param-management ops FSDP2 calls during _init_sharded_param.
 
     2. Forward-time subclass loss:
-       FSDP2 all-gather reconstructs sharded params as plain torch.Tensors, 
+       FSDP2 all-gather reconstructs sharded params as plain torch.Tensors,
        stripping the Float8Tensor subclass. F.linear then sees raw fp8 bytes
        interpreted as bf16, resulting in garbage output. Fix: implement
        fsdp_pre/post_all_gather so FSDP2 gathers qdata and reconstructs a proper
@@ -156,10 +163,8 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
     def _make_float8(tensor, new_qdata, new_block_size=None):
         _, attr_dict = tensor.__tensor_flatten__()
         if new_block_size is not None:
-            attr_dict = {**attr_dict, 'block_size': new_block_size}
-        return Float8Tensor.__tensor_unflatten__(
-            {'qdata': new_qdata, 'scale': tensor.scale}, attr_dict, None, None
-        )
+            attr_dict = {**attr_dict, "block_size": new_block_size}
+        return Float8Tensor.__tensor_unflatten__({"qdata": new_qdata, "scale": tensor.scale}, attr_dict, None, None)
 
     # aten.split.Tensor: torch.chunk passes dim as kwarg; existing handler
     # expects 3 positional args which raises a ValueError. Also handles PerTensor
@@ -176,6 +181,7 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
             return tuple(_make_float8(tensor, qd, list(qd.shape)) for qd in new_qdatas)
         if _orig_split is not None:
             return _orig_split(func, types, args, kwargs)
+
         # Fall back to the same unwrap-and-dispatch behavior as _patched_dispatch
         # for anything not special-cased above (matches the pre-existing fallthrough).
         # Limitation: for a Float8Tensor with a non-scalar (block/row) scale this
@@ -185,6 +191,7 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
         # revisit if block-scaled weights are ever sharded via FSDP2.
         def _unwrap(t):
             return t.qdata if isinstance(t, Float8Tensor) else t
+
         return func(
             *torch.utils._pytree.tree_map(_unwrap, args),
             **torch.utils._pytree.tree_map(_unwrap, kwargs),
@@ -193,12 +200,35 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
     table[split_op] = _split
     patched.append("aten.split.Tensor")
 
+    # aten.chunk.default: chunk decomposes to split only when autograd is active. On inference
+    # tensors (the runner loads under torch.inference_mode) FSDP2's torch.chunk reaches here
+    # undecomposed, and the fallthrough below would shard the raw qdata without its scale.
+    def _chunk(func, types, args, kwargs):
+        tensor, chunks = args[0], args[1]
+        dim = args[2] if len(args) > 2 else kwargs.get("dim", 0)
+        split_size = max(-(-tensor.size(dim) // chunks), 1)
+        return _split(split_op, types, (tensor, split_size, dim), {})
+
+    table[aten.chunk.default] = _chunk
+    patched.append("aten.chunk.default")
+
+    # aten.narrow.default: likewise undecomposed on inference tensors. FSDP2 narrows the padded
+    # shard buffer and copy_s into it, so the result must be a view sharing the buffer's qdata.
+    def _narrow(func, types, args, kwargs):
+        tensor, dim, start, length = args
+        new_qdata = aten.narrow.default(tensor.qdata, dim, start, length)
+        return _make_float8(tensor, new_qdata, list(new_qdata.shape))
+
+    table[aten.narrow.default] = _narrow
+    patched.append("aten.narrow.default")
+
     # aten.new_empty: FSDP2 calls _chunk_with_empty which pads short chunk lists with size-0 tensors
     def _new_empty(_, _t, args, kwargs):
         tensor = args[0]
         size = list(args[1]) if len(args) > 1 else list(kwargs.get("size", []))
         new_qdata = tensor.qdata.new_empty(size, pin_memory=kwargs.get("pin_memory", False))
         return _make_float8(tensor, new_qdata, size if size else [0])
+
     table[aten.new_empty.default] = _new_empty
     patched.append("aten.new_empty.default")
 
@@ -208,6 +238,7 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
         size = list(args[1]) if len(args) > 1 else list(kwargs.get("size", []))
         new_qdata = tensor.qdata.new_zeros(size, pin_memory=kwargs.get("pin_memory", False))
         return _make_float8(tensor, new_qdata, size)
+
     table[aten.new_zeros.default] = _new_zeros
     patched.append("aten.new_zeros.default")
 
@@ -216,12 +247,14 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
         dst, src = args[0], args[1]
         dst.qdata.copy_(src.qdata if isinstance(src, Float8Tensor) else src)
         return dst
+
     table[aten.copy_.default] = _copy_
     patched.append("aten.copy_.default")
 
     # aten.view.default: existing handler only supports 2D↔3D; FSDP2 may call
     # view(-1) to flatten to 1D before sharding.
     _orig_view = table.get(aten.view.default)
+
     def _view(func, types, args, kwargs):
         tensor, size = args
         if len(size) == 1:
@@ -230,6 +263,7 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
         if _orig_view is not None:
             return _orig_view(func, types, args, kwargs)
         raise NotImplementedError(f"Float8Tensor view patch: unhandled {tensor.shape} -> {size}")
+
     table[aten.view.default] = _view
     patched.append("aten.view.default")
 
@@ -240,6 +274,7 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
         storage_offset = args[3] if len(args) > 3 else kwargs.get("storage_offset", 0)
         new_qdata = aten.as_strided.default(tensor.qdata, size, stride, storage_offset)
         return _make_float8(tensor, new_qdata, list(size))
+
     table[aten.as_strided.default] = _as_strided
     patched.append("aten.as_strided.default")
 
@@ -253,11 +288,14 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
         inner_table = _float8_tensor_op_table(cls)
         if func in inner_table:
             return inner_table[func](func, types, args, kwargs)
+
         def _unwrap(t):
             return t.qdata if isinstance(t, cls) else t
+
         unwrapped_args = torch.utils._pytree.tree_map(_unwrap, args)
         unwrapped_kwargs = torch.utils._pytree.tree_map(_unwrap, kwargs)
         return func(*unwrapped_args, **unwrapped_kwargs)
+
     Float8Tensor.__torch_dispatch__ = _patched_dispatch
     patched.append("__torch_dispatch__ fallthrough")
 
@@ -278,17 +316,13 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
             if isinstance(out, Float8Tensor):
                 out.qdata.copy_(qdata)
                 return
-            raise RuntimeError(
-                f"fsdp_post_all_gather: out must be Float8Tensor, got {type(out)}"
-            )
+            raise RuntimeError(f"fsdp_post_all_gather: out must be Float8Tensor, got {type(out)}")
         # attr_dict was captured before sharding, so block_size reflects the 1D
         # shard shape. Patch it to the all-gathered shape before reconstructing.
-        attr_dict = {**attr_dict, 'block_size': list(qdata.shape)}
+        attr_dict = {**attr_dict, "block_size": list(qdata.shape)}
         # Return (tensor, inner_tensors): FSDP2 keeps inner_tensors alive until
         # reshard; without this second element FSDP2 unpacks the tensor itself.
-        fp8 = Float8Tensor.__tensor_unflatten__(
-            {'qdata': qdata, 'scale': scale}, attr_dict, None, None
-        )
+        fp8 = Float8Tensor.__tensor_unflatten__({"qdata": qdata, "scale": scale}, attr_dict, None, None)
         return fp8, (qdata,)
 
     Float8Tensor.fsdp_pre_all_gather = _fsdp_pre_all_gather
@@ -303,6 +337,8 @@ _TORCHAO_FLOAT8_FSDP2_PATCHES: list[str] = []
 _REQUIRED_TORCHAO_FLOAT8_FSDP2_PATCHES = frozenset(
     {
         "aten.split.Tensor",
+        "aten.chunk.default",
+        "aten.narrow.default",
         "aten.new_empty.default",
         "aten.new_zeros.default",
         "aten.copy_.default",
@@ -324,15 +360,14 @@ except Exception as e:
 def torchao_float8_fsdp2_patches_available() -> tuple[bool, str | None]:
     """Report whether every tensor-subclass patch required by FSDP2 applied."""
 
-    missing = _REQUIRED_TORCHAO_FLOAT8_FSDP2_PATCHES.difference(
-        _TORCHAO_FLOAT8_FSDP2_PATCHES
-    )
+    missing = _REQUIRED_TORCHAO_FLOAT8_FSDP2_PATCHES.difference(_TORCHAO_FLOAT8_FSDP2_PATCHES)
     if missing:
         return (
             False,
             "missing TorchAO FSDP patches: " + ", ".join(sorted(missing)),
         )
     return True, None
+
 
 def _weight_is_torchao_quantized(module) -> bool:
     """Whether ``module.weight`` is one of torchao's quantized tensor subclasses.
@@ -371,10 +406,7 @@ def quantize_linear_layers_to_int8(
             return False
         if requested_filter is not None and not requested_filter(mod, fqn):
             return False
-        return (
-            min_layer_size <= 0
-            or min(mod.out_features, mod.in_features) >= min_layer_size
-        )
+        return min_layer_size <= 0 or min(mod.out_features, mod.in_features) >= min_layer_size
 
     config = Int8DynamicActivationInt8WeightConfig(
         granularity=PerRow(),
@@ -393,10 +425,86 @@ def quantize_linear_layers_to_int8(
             device=device,
         )
 
-def quantize_linear_layers_to_fp8(module_or_module_list_to_quantize: torch.nn.Module | torch.nn.ModuleList,
+
+def _replace_linear_leaves(
+    model: torch.nn.Module,
+    make_layer: Callable[[torch.nn.Linear], torch.nn.Module],
+    select: Callable[[torch.nn.Linear, str], bool],
+    device: torch.device | str | None,
+    offload_to_cpu: bool = False,
+    parent_name: str = "",
+) -> int:
+    """Replace the selected nn.Linear leaves, one at a time, with layers from make_layer.
+
+    Each new layer receives the BF16 weight and bias through load_and_quantize_weights.
+    Returns the number of leaves replaced.
+    """
+    replaced = 0
+    for name, module in list(model.named_children()):
+        full_name = f"{parent_name}.{name}" if parent_name else name
+        if isinstance(module, torch.nn.Linear):
+            if not select(module, full_name):
+                continue
+            weight = module.weight.data
+            bias = module.bias.data if module.bias is not None else None
+            layer = make_layer(module)
+            # Free BF16 weight before quantization to avoid holding two copies on GPU
+            module.weight = None
+            if module.bias is not None:
+                module.bias = None
+            layer.load_and_quantize_weights(weight, bias, device=device)
+            del weight, bias
+            # Under offload, quantize on GPU then evict to CPU immediately so peak VRAM
+            # during quantization stays at one layer, not the whole component. The offload
+            # manager streams these leaves back on demand.
+            if offload_to_cpu:
+                layer.to("cpu")
+            setattr(model, name, layer)
+            replaced += 1
+        elif next(module.children(), None) is not None:
+            replaced += _replace_linear_leaves(
+                module, make_layer, select, device, offload_to_cpu=offload_to_cpu, parent_name=full_name
+            )
+    return replaced
+
+
+def quantize_linear_layers_to_aiter_int8(
+    model: torch.nn.Module,
+    filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
+    device: torch.device | str | None = None,
+) -> int:
+    """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear."""
+    from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
+
+    from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
+
+    def select(module: torch.nn.Linear, name: str) -> bool:
+        return (
+            not _weight_is_torchao_quantized(module)
+            and (filter_fn is None or filter_fn(module, name))
+            # M is only known per call, where the GEMM checks it.
+            and supports_4wave_int8_shape(0, module.out_features, module.in_features)
+        )
+
+    def make_layer(module: torch.nn.Linear) -> torch.nn.Module:
+        layer = xFuserAiterInt8Linear(
+            module.in_features,
+            module.out_features,
+            bias=module.bias is not None,
+            device="meta",
+            dtype=module.weight.dtype,
+        )
+        return layer.train(module.training)
+
+    return _replace_linear_leaves(model, make_layer, select, device)
+
+
+def quantize_linear_layers_to_fp8(
+    module_or_module_list_to_quantize: torch.nn.Module | torch.nn.ModuleList,
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     include_suffixes: Optional[Tuple[str, ...]] = None,
-    device: Optional[torch.device] = None) -> None:
+    device: Optional[torch.device] = None,
+) -> None:
     """Quantize all linear layers in the given module or module list to FP8."""
     from torchao.quantization.granularity import PerTensor
     from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig, quantize_, _is_linear
@@ -409,21 +517,17 @@ def quantize_linear_layers_to_fp8(module_or_module_list_to_quantize: torch.nn.Mo
         if requested_filter is not None:
             return requested_filter(mod, fqn)
         return not include_suffixes or fqn.endswith(include_suffixes)
+
     config = Float8DynamicActivationFloat8WeightConfig(
-                granularity=PerTensor(),
-                set_inductor_config=False,
-                kernel_preference=_get_fp8_kernel_preference(),
-                activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-        )
+        granularity=PerTensor(),
+        set_inductor_config=False,
+        kernel_preference=_get_fp8_kernel_preference(),
+        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
+    )
     if isinstance(module_or_module_list_to_quantize, torch.nn.Module):
         module_or_module_list_to_quantize = [module_or_module_list_to_quantize]
     for module in module_or_module_list_to_quantize:
-        quantize_(
-            module,
-            config=config,
-            filter_fn=filter_fn,
-            device=device
-        )
+        quantize_(module, config=config, filter_fn=filter_fn, device=device)
 
 
 def quantize_linear_layers_to_fp8_blockscale(
@@ -436,74 +540,52 @@ def quantize_linear_layers_to_fp8_blockscale(
 ) -> int:
     """Replace nn.Linear layers with xFuserFP8BlockScaleLinear (AITER gemm_a8w8_blockscale).
 
-    Mirrors quantize_linear_layers_to_fp4 structure: recursive tree walk, in-place
-    setattr replacement. Pre-quantizes weights to FP8 block-128 at call time.
+    Pre-quantizes weights to FP8 block-128 at call time.
     Returns the number of nn.Linear leaves replaced (0 when leaves are already FP8, e.g.
     after streaming quantize-on-load).
     """
     from xfuser.model_executor.layers.fp8_linear import xFuserFP8BlockScaleLinear
 
-    replaced = 0
-    for name, module in list(model.named_children()):
-        full_name = f"{parent_name}.{name}" if parent_name else name
-        if isinstance(module, torch.nn.Linear):
-            if filter_fn is not None:
-                if not filter_fn(module, full_name):
-                    continue
-            elif include_suffixes and not full_name.endswith(include_suffixes):
-                continue
-            weight = module.weight.data
-            bias = module.bias.data if module.bias is not None else None
-            fp8_layer = xFuserFP8BlockScaleLinear(
-                module.in_features,
-                module.out_features,
-                bias=(bias is not None),
-                device=weight.device,
-                dtype=weight.dtype,
-            )
-            # Free BF16 weight before quantization to avoid holding two copies on GPU
-            module.weight = None
-            if module.bias is not None:
-                module.bias = None
-            fp8_layer.load_and_quantize_weights(weight, bias, device=device)
-            del weight, bias
-            # Under offload, quantize on GPU then evict to CPU immediately so peak VRAM
-            # during quantization stays at one layer, not the whole component. The offload
-            # manager streams these fp8 leaves back on demand.
-            if offload_to_cpu:
-                fp8_layer.to("cpu")
-            setattr(model, name, fp8_layer)
-            replaced += 1
-        elif next(module.children(), None) is not None:
-            replaced += quantize_linear_layers_to_fp8_blockscale(
-                module,
-                parent_name=full_name,
-                include_suffixes=include_suffixes,
-                device=device,
-                offload_to_cpu=offload_to_cpu,
-                filter_fn=filter_fn,
-            )
-    return replaced
+    def select(module: torch.nn.Linear, name: str) -> bool:
+        if filter_fn is not None:
+            return filter_fn(module, name)
+        return not include_suffixes or name.endswith(include_suffixes)
+
+    def make_layer(module: torch.nn.Linear) -> torch.nn.Module:
+        return xFuserFP8BlockScaleLinear(
+            module.in_features,
+            module.out_features,
+            bias=module.bias is not None,
+            device=module.weight.device,
+            dtype=module.weight.dtype,
+        )
+
+    return _replace_linear_leaves(
+        model, make_layer, select, device, offload_to_cpu=offload_to_cpu, parent_name=parent_name
+    )
 
 
 def load_dataset_prompts(dataset_path: str) -> list[str]:
-    """ load prompts from a csv dataset file """
+    """load prompts from a csv dataset file"""
     prompts = []
-    with open(dataset_path, 'r', encoding='utf-8') as csvfile:
+    with open(dataset_path, "r", encoding="utf-8") as csvfile:
         reader = csv.DictReader(csvfile)
         for row in reader:
-            prompts.append(row['prompt'])
+            prompts.append(row["prompt"])
     log(f"Loaded {len(prompts)} prompts from dataset at {dataset_path}")
     return prompts
 
+
 def rsetattr(obj: object, attr: str, value: object) -> None:
-    """ Recursive setattr to set nested attributes """
-    pre, _, post = attr.rpartition('.')
+    """Recursive setattr to set nested attributes"""
+    pre, _, post = attr.rpartition(".")
     return setattr(rgetattr(obj, pre) if pre else obj, post, value)
 
+
 def rgetattr(obj: object, attr: str) -> object:
-    """ Recursive getattr to get nested attributes """
+    """Recursive getattr to get nested attributes"""
     return functools.reduce(getattr, [obj] + attr.split("."))
+
 
 def _layer_uses_fp8_override(
     layer_fqn: str,
@@ -611,7 +693,7 @@ def quantize_linear_layers_to_mixed_mxfp(
 
 def quantize_linear_layers_to_fp4(
     model,
-    parent_name='',
+    parent_name="",
     fp8_layers=None,
     fp8_suffix_layers: tuple[str] | None = None,
     use_hybrid_schedule: bool = False,
@@ -683,12 +765,12 @@ def quantize_linear_layers_to_fp4(
                     setattr(model, name, make_mixed_layer(module))
                 else:
                     quantize_(
-                          module,
-                          config=Float8DynamicActivationFloat8WeightConfig(
-                              granularity=PerTensor(),
-                              set_inductor_config=False,
-                              kernel_preference=_get_fp8_kernel_preference(),
-                              activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
+                        module,
+                        config=Float8DynamicActivationFloat8WeightConfig(
+                            granularity=PerTensor(),
+                            set_inductor_config=False,
+                            kernel_preference=_get_fp8_kernel_preference(),
+                            activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
                         ),
                         device=device,
                     )
@@ -698,7 +780,7 @@ def quantize_linear_layers_to_fp4(
                     module.out_features,
                     bias=(module.bias is not None),
                     device=module.weight.device,
-                    dtype=module.weight.dtype
+                    dtype=module.weight.dtype,
                 )
 
                 with torch.no_grad():
@@ -752,6 +834,47 @@ def quantize_linear_layers_to_fp4(
                 use_fp6_for_overrides=use_fp6_for_overrides,
                 use_a6w4_for_overrides=use_a6w4_for_overrides,
             )
+
+
+def module_has_nvfp4_weights(module: torch.nn.Module) -> bool:
+    return any(
+        type(param).__name__ == "NVFP4Tensor" and type(param).__module__.startswith("torchao.")
+        for param in module.parameters()
+    )
+
+
+def move_module_to_device(module: torch.nn.Module, device) -> torch.nn.Module:
+    """``module.to(device)``, except for modules holding torchao NVFP4 weights.
+
+    ``Module.to`` cannot be used once NVFP4 weights are present: ``Module._apply`` asks every
+    parameter for ``aten._has_compatible_shallow_copy_type``, which ``NVFP4Tensor`` does not
+    implement. Such modules have each off-device parameter and buffer moved on its own instead;
+    tensors already on ``device`` are left untouched, and tied parameters stay tied.
+    """
+    if device is None:
+        return module
+    if not module_has_nvfp4_weights(module):
+        return module.to(device)
+    target = torch.device(device)
+
+    def on_target(tensor):
+        return tensor.device.type == target.type and (target.index is None or tensor.device.index == target.index)
+
+    moved = {}
+    for submodule in module.modules():
+        for name, param in list(submodule._parameters.items()):
+            if param is None or on_target(param):
+                continue
+            if id(param) not in moved:
+                moved[id(param)] = torch.nn.Parameter(param.detach().to(target), requires_grad=param.requires_grad)
+            submodule._parameters[name] = moved[id(param)]
+        for name, buffer in list(submodule._buffers.items()):
+            if buffer is None or on_target(buffer):
+                continue
+            if id(buffer) not in moved:
+                moved[id(buffer)] = buffer.to(target)
+            submodule._buffers[name] = moved[id(buffer)]
+    return module
 
 
 def quantize_linear_layers_to_nvfp4(
@@ -822,9 +945,11 @@ def quantize_linear_layers_to_nvfp4(
                 layer_min = min(mod.out_features, mod.in_features)
                 if layer_min < min_layer_size:
                     return False
+            # One bf16 layer at a time, so an offloaded module never has all its bf16 weights on the device.
+            move_module_to_device(mod, device)
             return True
 
-        quantize_(module, config=nvfp4_config, filter_fn=nvfp4_filter_fn, device=device)
+        quantize_(module, config=nvfp4_config, filter_fn=nvfp4_filter_fn)
 
         if fp8_layers or fp8_suffix_layers:
             from torchao.quantization.granularity import PerTensor
@@ -842,17 +967,23 @@ def quantize_linear_layers_to_nvfp4(
                     return False
                 if filter_fn is not None and not filter_fn(mod, fqn):
                     return False
-                return _layer_uses_fp8_override(fqn, fp8_layers, fp8_suffix_layers)
+                if not _layer_uses_fp8_override(fqn, fp8_layers, fp8_suffix_layers):
+                    return False
+                move_module_to_device(mod, device)
+                return True
 
-            quantize_(module, config=fp8_config, filter_fn=fp8_filter_fn, device=device)
+            quantize_(module, config=fp8_config, filter_fn=fp8_filter_fn)
 
-    log(f"  [NVFP4] Summary: {quantized_count} layers quantized to NVFP4, "
-        f"{skipped_fp8_count} overridden to FP8, {skipped_small_count} skipped (too small)")
+        # Not quantize_(device=...): it ends with Module.to on the parent, which NVFP4 weights reject.
+        move_module_to_device(module, device)
+
+    log(
+        f"  [NVFP4] Summary: {quantized_count} layers quantized to NVFP4, "
+        f"{skipped_fp8_count} overridden to FP8, {skipped_small_count} skipped (too small)"
+    )
 
 
-def _tokenizer_directory(
-    model_name_or_path, component_name, from_pretrained_kwargs
-) -> str | None:
+def _tokenizer_directory(model_name_or_path, component_name, from_pretrained_kwargs) -> str | None:
     """The directory holding a tokenizer, when its own fast tokenizer file is there to load.
 
     Reloading by the model's own name makes transformers v5 parse the *root* config.json for an
@@ -873,11 +1004,7 @@ def _tokenizer_directory(
     request = CheckpointRequest(
         model_name_or_path,
         subfolder=component_name,
-        **{
-            key: value
-            for key, value in from_pretrained_kwargs.items()
-            if key in hub_keys
-        },
+        **{key: value for key, value in from_pretrained_kwargs.items() if key in hub_keys},
     )
     try:
         resolved = resolve_checkpoint_file(request, "tokenizer.json")
@@ -899,6 +1026,7 @@ def fix_llama_tokenizer_pretokenizer(pipeline, model_name_or_path, **from_pretra
     """
     import transformers
     from xfuser.compat import version_at_least
+
     if not version_at_least(transformers.__version__, "5.0.0"):
         return
 
@@ -911,24 +1039,29 @@ def fix_llama_tokenizer_pretokenizer(pipeline, model_name_or_path, **from_pretra
         if "Llama" not in type(component).__name__:
             continue
 
-        log(f"Replacing tokenizer '{component_name}' (type={type(component).__name__}) "
-            f"with PreTrainedTokenizerFast...", debug=True)
-
-        source, source_kwargs = model_name_or_path, {
-            "subfolder": component_name,
-            **from_pretrained_kwargs,
-        }
-        local_dir = _tokenizer_directory(
-            model_name_or_path, component_name, from_pretrained_kwargs
+        log(
+            f"Replacing tokenizer '{component_name}' (type={type(component).__name__}) with PreTrainedTokenizerFast...",
+            debug=True,
         )
+
+        source, source_kwargs = (
+            model_name_or_path,
+            {
+                "subfolder": component_name,
+                **from_pretrained_kwargs,
+            },
+        )
+        local_dir = _tokenizer_directory(model_name_or_path, component_name, from_pretrained_kwargs)
         if local_dir is not None:
             source, source_kwargs = local_dir, {}
 
         fixed = PreTrainedTokenizerFast.from_pretrained(source, **source_kwargs)
         setattr(pipeline, component_name, fixed)
 
-        log(f"Fixed tokenizer '{component_name}': "
-            f"reloaded as PreTrainedTokenizerFast (transformers v5 LlamaTokenizer bug workaround)")
+        log(
+            f"Fixed tokenizer '{component_name}': "
+            f"reloaded as PreTrainedTokenizerFast (transformers v5 LlamaTokenizer bug workaround)"
+        )
 
 
 def convert_model_convs_to_channels_last(model: torch.nn.Module) -> None:

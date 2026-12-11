@@ -23,6 +23,7 @@ from xfuser.core.attention.requirements import ARCH, NEVER, SYMBOL, Requirement
 from xfuser.core.attention.spec import AttentionBackendType, Impl, Sparsity, Spec
 
 GFX950 = ARCH("gfx950")
+GFX950_OR_GFX942 = ARCH("gfx950", "gfx942")
 
 
 @dataclass(frozen=True)
@@ -36,13 +37,14 @@ class SolRecipe:
 # fmt: off
 # Q/K format then V format, as the dense MHA v4 table names them: F8F6 is FP8
 # Q/K with MXFP6 V, MXFP6 is MXFP6 Q/K with FP8 V, F6F6 MXFP6 throughout. The
-# MX-V rows are gfx950's FP6-P kernels.
+# MX-V rows are gfx950's FP6-P kernels. gfx942 has no MX formats, so it serves the BF16 and FP8
+# rows only.
 RECIPES = [
-    #          name       recipe     on      low precision
-    SolRecipe("BF16",    "bf16",    GFX950, False),
-    SolRecipe("BF16FP8", "bf16fp8", GFX950, False),
-    SolRecipe("I8FP8",   "i8fp8",   GFX950, True),
-    SolRecipe("FP8",     "fp8",     GFX950, True),
+    #          name       recipe     on                low precision
+    SolRecipe("BF16",    "bf16",    GFX950_OR_GFX942, False),
+    SolRecipe("BF16FP8", "bf16fp8", GFX950_OR_GFX942, False),
+    SolRecipe("I8FP8",   "i8fp8",   GFX950_OR_GFX942, True),
+    SolRecipe("FP8",     "fp8",     GFX950_OR_GFX942, True),
     SolRecipe("MXFP8",   "mxfp8",   GFX950, True),
     SolRecipe("F8F6",    "f8f6",    GFX950, True),
     SolRecipe("MXFP6",   "mxfp6",   GFX950, True),
@@ -51,10 +53,6 @@ RECIPES = [
     SolRecipe("MXFP4",   "mxfp4",   GFX950, True),
 ]
 # fmt: on
-
-# The Sol rows by backend, for checking --sparseattn_block_size against the
-# recipe a selected backend dispatches.
-SOL_RECIPES = {AttentionBackendType[f"AITER_{row.name}_SOL"]: row.recipe for row in RECIPES}
 
 
 @dataclass(frozen=True)
@@ -96,7 +94,9 @@ def _spec(row: SolRecipe) -> Spec:
             & row.archs
             & _SolRow(row.recipe)
         ),
-        validates=Impl("kernel:check_sparse_block_size", {"recipe": row.recipe}),
+        validates=Impl("kernel:check_run_config", {"recipe": row.recipe}),
+        options=("solattn_beta", "solattn_beta_schedule", "solattn_tilt_rank", "sparseattn_block_size"),
+        configures=Impl("kernel:configure_run"),
     )
 
 

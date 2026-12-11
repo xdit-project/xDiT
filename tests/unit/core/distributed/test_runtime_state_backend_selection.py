@@ -40,7 +40,14 @@ def test_selection_checks_the_run_config_against_the_spec_after_the_kernel_resol
     assert events == ["resolved", ("validated", (64, 64))]
 
 
-def test_a_backend_without_ring_support_is_refused_under_ring():
+@pytest.mark.parametrize(
+    "parallel_config, mode",
+    [
+        (SimpleNamespace(ring_degree=2), "ring"),
+        (SimpleNamespace(ring_degree=1, attn2d_row_degree=2, attn2d_col_degree=2), "Attention2D"),
+    ],
+)
+def test_a_backend_without_lse_is_refused_under_context_parallelism(parallel_config, mode):
     spec = Spec(
         AttentionBackendType.SDPA,
         impl=lambda q, k, v, c: (q, None),
@@ -50,9 +57,9 @@ def test_a_backend_without_ring_support_is_refused_under_ring():
     )
     state = runtime_state.DiTRuntimeState.__new__(runtime_state.DiTRuntimeState)
     state.runtime_config = RuntimeConfig()
-    state.parallel_config = SimpleNamespace(ring_degree=2)
+    state.parallel_config = parallel_config
 
-    with registry.using([spec]), pytest.raises(RuntimeError, match="cannot be used with ring parallelism"):
+    with registry.using([spec]), pytest.raises(RuntimeError, match=f"cannot be used with {mode} parallelism"):
         state._check_if_backend_compatible_with_current_configuration(AttentionBackendType.SDPA)
 
 
@@ -73,3 +80,46 @@ def test_unrunnable_automatic_backend_falls_back_to_sdpa_with_a_warning(monkeypa
     message = logger.warning.call_args.args[0]
     assert "CUDNN" in message
     assert "requires cuda, found cpu" in message
+
+
+def _configuring_spec(backend, hook):
+    return Spec(
+        backend,
+        impl=lambda q, k, v, c: (q, None),
+        ring=ALWAYS,
+        requires=ALWAYS,
+        accepts=ANY_CALL,
+        configures=hook,
+    )
+
+
+def test_every_selected_backend_gets_the_step_plan_and_a_shared_hook_runs_once():
+    """The attention, cross-attention and scheduled backends are all configured: a backend picked
+    only by a hybrid schedule still owns per-step state. Backends from one family share a hook,
+    which must not install the same state twice."""
+    calls = []
+
+    def shared(config, steps, forwards):
+        calls.append(("shared", config.solattn_beta_schedule, steps, forwards))
+
+    def own(config, steps, forwards):
+        calls.append(("own", steps, forwards))
+
+    specs = [
+        _configuring_spec(AttentionBackendType.AITER_FP8_SOL, shared),
+        _configuring_spec(AttentionBackendType.AITER_BF16_SOL, shared),
+        _configuring_spec(AttentionBackendType.AITER, own),
+        _configuring_spec(AttentionBackendType.SDPA, None),
+    ]
+    state = runtime_state.DiTRuntimeState.__new__(runtime_state.DiTRuntimeState)
+    state.runtime_config = RuntimeConfig(solattn_beta_schedule="1.0:0.0")
+    state.attention_backend = AttentionBackendType.SDPA
+    state.cross_attention_backend = AttentionBackendType.AITER
+    state.attention_schedule = SimpleNamespace(
+        backends=[AttentionBackendType.AITER_FP8_SOL, AttentionBackendType.AITER_BF16_SOL]
+    )
+
+    with registry.using(specs):
+        state.configure_attention_backends(40, 2)
+
+    assert sorted(calls) == [("own", 40, 2), ("shared", "1.0:0.0", 40, 2)]

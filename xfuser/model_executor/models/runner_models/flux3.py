@@ -6,14 +6,24 @@ from types import SimpleNamespace
 import torch
 
 from xfuser.config.args import xFuserArgs
+from xfuser.core.spectral_progressive_diffusion import EmpiricalSpectrum
+from xfuser.core.spectral_progressive_diffusion.hooks import (
+    cell_patch_tokens,
+    check_static_shift,
+    current_grid_metadata,
+    patch_token_cells,
+)
 from xfuser.core.utils.runner_utils import log, resize_and_crop_image
 from xfuser.envs import PACKAGES_CHECKER
+from xfuser.model_executor.cache.presets import CacheDitAdapterConfig, DBCachePreset, DBCacheSettings
 from xfuser.model_executor.models.runner_models.base_model import (
     DIFFUSERS_FROM_SOURCE,
     DefaultInputValues,
     DiffusionOutput,
     ModelCapabilities,
+    ModelFeatures,
     ModelSettings,
+    prefer_mha_v4,
     register_model,
     xFuserModel,
 )
@@ -61,11 +71,20 @@ class _Flux3Model(xFuserModel):
         ring_degree=True,
         use_cfg_parallel=False,
         use_fp8_gemms=True,
+        use_fp6_gemms=True,
+        use_hybrid_gemm_schedule=True,
         use_fp8_comms=True,
         fully_shard_degree=True,
         enable_tiling=True,
         enable_slicing=True,
         use_parallel_vae=True,
+        vae_dtype=True,
+        # The text-mode blocks attend the prompt alone (80-512 tokens) on this backend.
+        cross_attention_backend=True,
+        # The image, reference and joint stages are long sequences at high resolution (2048² is
+        # ~16.4k image tokens), what Sol-Attn's routing is for. The joint blocks compute the
+        # prompt's KV blocks and its own query rows exactly.
+        supports_sol_attention_backends=True,
     )
     # Shared by both checkpoints, which add their model and output names with replace().
     settings = ModelSettings(
@@ -131,8 +150,10 @@ class _Flux3Model(xFuserModel):
         # By name: the checkpoints also list the prompt upsampler, a separate 9B model.
         pipe.load_components(names=["text_encoder", "tokenizer"], dtype=torch.bfloat16)
         trim_text_encoder(pipe.text_encoder, _deepest_text_encoder_layer(pipe.blocks))
-        # The VAE runs in fp32, as in BFL's reference and the diffusers FLUX.3 docs.
-        pipe.load_components(names=["vae"], dtype=torch.float32)
+        # The VAE runs in bf16 by default, as the transformer does: its decode of a 1024x1024
+        # image is 53.4 dB PSNR from the fp32 one. --vae_dtype fp32 is BFL's reference and the
+        # diffusers FLUX.3 docs' choice.
+        pipe.load_components(names=["vae"], dtype=self.config.vae_dtype or torch.bfloat16)
         return pipe
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
@@ -162,6 +183,16 @@ class _Flux3Model(xFuserModel):
         # Compiling the blocks keeps the transformer object, and with it the forward
         # signature the denoise step reads, and leaves the SP shard and gather glue eager.
         return True
+
+    def _get_compiled_pipe_components(self) -> list[str]:
+        # Eager, the text encoder is launch-bound: about 2200 small kernels per prompt. Its
+        # decoder layers compile blockwise (fsdp_strategy wrap_attrs) like the transformer.
+        return ["transformer", "text_encoder"]
+
+    def _block_level_offload_components(self) -> list[str]:
+        # The text encoder's decoder layers nest at model.language_model.layers, out of reach
+        # of block-level grouping, which would offload the whole encoder as one group.
+        return ["transformer"]
 
     def _get_compile_mode(self) -> str:
         # A sharded forward is launch-bound: graphs cut a compiled u8 1024² forward on
@@ -226,17 +257,21 @@ class _Flux3Model(xFuserModel):
             pipe_kwargs["max_sequence_length"] = input_args["max_sequence_length"]
 
         images, args_per_image = [], []
-        for prompt in prompts:
-            # The pipeline draws the noise in fp32 from a CPU generator, as in the model
-            # card, so a seed gives the same image as the documented diffusers usage.
-            image = self.pipe(
-                prompt=prompt,
-                generator=torch.Generator().manual_seed(input_args["seed"]),
-                **pipe_kwargs,
-            )[0]
-            images.append(image)
-            # Edits size the output from the reference unless told otherwise.
-            args_per_image.append({**input_args, "prompt": prompt, "height": image.height, "width": image.width})
+        try:
+            for prompt in prompts:
+                # The pipeline draws the noise in fp32 from a CPU generator, as in the model
+                # card, so a seed gives the same image as the documented diffusers usage.
+                call = {**pipe_kwargs, "prompt": prompt, "generator": torch.Generator().manual_seed(input_args["seed"])}
+                if self.config.use_spd:
+                    with self._install_spd_hooks(call) as spd_kwargs:
+                        image = self.pipe(**spd_kwargs)[0]
+                else:
+                    image = self.pipe(**call)[0]
+                images.append(image)
+                # Edits size the output from the reference unless told otherwise.
+                args_per_image.append({**input_args, "prompt": prompt, "height": image.height, "width": image.width})
+        finally:
+            self.pipe.transformer.release_step_constants()
         return DiffusionOutput(images=images, pipe_args=args_per_image)
 
 
@@ -266,6 +301,46 @@ class xFuserFlux3KleinModel(_Flux3Model):
         return args
 
 
+def _flux3_spd_full_grid(pipe, arguments):
+    """Cells of the prepared FLUX.3 call: (B, h*w, 4C) noise tokens unpatchify to (B, C, 2h, 2w).
+
+    ``arguments`` are the pipeline state after the native prepare-latents block, so height and
+    width are resolved (reference editing sizes from the reference).
+    """
+    check_static_shift("FLUX.3", pipe.scheduler)
+    size = pipe.vae_scale_factor * 2
+    patch_hw = (arguments["height"] // size, arguments["width"] // size)
+    if arguments["latents"].shape[1] != patch_hw[0] * patch_hw[1]:
+        raise ValueError(f"FLUX.3 SPD latents must be the full {patch_hw} patch grid")
+    return (2 * patch_hw[0], 2 * patch_hw[1])
+
+
+def _flux3_spd_hooks(pipe, arguments, request, current_grid):
+    """Target ``img_ids`` at the current grid; reference-image ids are separate and stay native.
+
+    The native ids enumerate the (h, w) patch grid row by row with constant time and layer axes,
+    so a smaller grid's ids are the leading rows and columns of the full ones.
+    """
+    patch_hw = (request.grids[-1][0] // 2, request.grids[-1][1] // 2)
+
+    def target_ids(grid, img_ids):
+        ids = img_ids.view(*patch_hw, img_ids.shape[-1])
+        return ids[: grid[0] // 2, : grid[1] // 2].reshape(-1, img_ids.shape[-1])
+
+    return [current_grid_metadata(pipe, request, current_grid, "img_ids", target_ids)]
+
+
+_FLUX3_KLEIN_BASE_SPD_SPECTRUM = EmpiricalSpectrum(
+    name="FLUX.3 klein base",
+    log_amplitude=-2.38735613708,
+    beta=1.51433722345,
+    gamma=0.242831388277,
+    frequency_range=(0.0870365875440995, 0.4476489963863404),
+    area_range=(24576, 262144),
+    log_amplitude_floor=0.338550022107,
+)
+
+
 @register_model("black-forest-labs/flux-3-image-klein-base")
 @register_model("flux-3-image-klein-base")
 @register_model("FLUX.3-image-klein-base")
@@ -276,13 +351,76 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
     groups through xFuserCFGParallelGuidance. ``--negative_prompt`` sets the unconditional branch's prompt (empty by default).
     """
 
-    capabilities = replace(_Flux3Model.capabilities, use_cfg_parallel=True)
+    capabilities = replace(
+        _Flux3Model.capabilities, use_cfg_parallel=True, supports_step_caching=True, supports_spd=True
+    )
     default_input_values = DefaultInputValues(num_inference_steps=50, guidance_scale=3.5)
+    features = ModelFeatures(transposes_linears=True)
+
     settings = replace(
         _Flux3Model.settings,
         model_name="black-forest-labs/flux-3-image-klein-base",
         output_name="flux_3_image_klein_base",
+        step_cache_config={
+            "dbcache": DBCacheSettings(
+                adapter=CacheDitAdapterConfig(blocks=(("single_transformer_blocks", "Pattern_1"),)),
+                preset=DBCachePreset(
+                    Fn_compute_blocks=2,
+                    residual_diff_threshold=0.16,
+                    scm_policy="ultra",
+                    enable_taylorseer=False,
+                ),
+            ),
+        },
     )
+
+    @staticmethod
+    def spd_power(cutoff: float, full_hw: tuple[int, int]) -> float:
+        if full_hw not in ((256, 256), (512, 512)):
+            raise ValueError("FLUX.3 base SPD requires an effective output of 2048×2048 or 4096×4096 pixels.")
+        return _FLUX3_KLEIN_BASE_SPD_SPECTRUM(cutoff, full_hw)
+
+    @property
+    def spd_integration(self) -> dict:
+        # The native block classes exist only in diffusers builds with FLUX.3, so they load here.
+        from diffusers.modular_pipelines.flux3.before_denoise import Flux3PrepareLatentsStep
+        from diffusers.modular_pipelines.flux3.denoise import Flux3LoopAfterDenoiser
+
+        return dict(
+            solver="flow_euler",
+            full_grid=_flux3_spd_full_grid,
+            to_cells=patch_token_cells,
+            to_latents=cell_patch_tokens,
+            hooks=_flux3_spd_hooks,
+            blocks=(Flux3PrepareLatentsStep, Flux3LoopAfterDenoiser),
+        )
+
+    def _validate_config(self, config: xFuserArgs) -> None:
+        super()._validate_config(config)
+        if config.use_spd and config.spd_scales not in ((1.0,), (0.5, 1.0), (0.75, 1.0)):
+            raise ValueError("FLUX.3 base SPD requires --spd_scales 0.5 1 or 0.75 1 for reduced-grid denoising.")
+        if config.cache_method and (
+            config.cache_method != "dbcache"
+            or not config.use_cfg_parallel
+            or config.ulysses_degree != 4
+            or (config.ring_degree or 1) != 1
+            or config.pipefusion_parallel_degree != 1
+        ):
+            raise ValueError(
+                "FLUX.3 base DBCache requires CFG parallel with Ulysses degree 4, Ring and PipeFusion off."
+            )
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto", gfx942=True)
+
+    def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
+        # Without CFG parallel the guider calls the transformer once per branch; it turns
+        # guidance off only at a scale of 1 (math.isclose).
+        guidance_scale = input_args["guidance_scale"]
+        if guidance_scale is not None and not math.isclose(guidance_scale, 1.0) and not self.config.use_cfg_parallel:
+            return 2
+        return 1
 
     def _validate_args(self, input_args: dict) -> None:
         super()._validate_args(input_args)
@@ -290,6 +428,15 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         # The guider turns guidance off at a scale of 1 (math.isclose), leaving one branch.
         if self.config.use_cfg_parallel and guidance_scale is not None and math.isclose(guidance_scale, 1.0):
             raise ValueError("--use_cfg_parallel needs classifier-free guidance; --guidance_scale 1 disables it.")
+
+    def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
+        # The guider runs the two branches as two forwards on one rank, unless CFG parallel puts
+        # them on two rank groups or a scale of 1 leaves one. Per-step schedules count forwards,
+        # so a step's two branches must share an entry.
+        guidance_scale = input_args.get("guidance_scale")
+        if guidance_scale is not None and not math.isclose(guidance_scale, 1.0) and not self.config.use_cfg_parallel:
+            return 2
+        return 1
 
     def _extra_pipe_kwargs(self, input_args: dict) -> dict:
         negative_prompt = input_args.get("negative_prompt")

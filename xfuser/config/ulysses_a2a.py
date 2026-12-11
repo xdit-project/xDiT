@@ -1,3 +1,10 @@
+"""The Ulysses all-to-all configuration.
+
+Do not import torch or the runtime at module level. The argument parser
+imports this module and must load without them, for example to show
+``--help``. tests/integration/cpu/test_startup_imports.py checks this.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -17,6 +24,7 @@ class UlyssesA2AConfig:
     head_groups: int = 2
     group_streams: bool = False
     overlap_qkv: bool = False
+    kernel_issue: bool = False
 
     def __post_init__(self) -> None:
         if self.mode not in ULYSSES_A2A_MODES:

@@ -1,6 +1,13 @@
+"""Attention A2A profiles and their configuration.
+
+Do not import torch or the runtime at module level. The argument parser
+imports this module and must load without them, for example to show
+``--help``. tests/integration/cpu/test_startup_imports.py checks this.
+"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 _PROFILE_RECIPES = {
     "e4m3-e4m3": {
@@ -8,6 +15,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("e4m3", "e4m3", "e4m3"),
         "scale_modes": ("f32_per_tensor",) * 3,
         "attention_backend": "aiter_fp8",
+        "archs": ("gfx942", "gfx950"),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -17,6 +25,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("int8", "int8", "e4m3"),
         "scale_modes": ("f32_per_tensor",) * 3,
         "attention_backend": "aiter_i8fp8",
+        "archs": ("gfx942", "gfx950"),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "none",
@@ -30,6 +39,7 @@ _PROFILE_RECIPES = {
             "f32_per_tensor",
         ),
         "attention_backend": "aiter_mxfp8",
+        "archs": ("gfx950",),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -43,6 +53,7 @@ _PROFILE_RECIPES = {
             "e8m0_per_1x32",
         ),
         "attention_backend": "aiter_f8f6",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -56,6 +67,7 @@ _PROFILE_RECIPES = {
             "f32_per_channel",
         ),
         "attention_backend": "aiter_mxfp6",
+        "archs": ("gfx950",),
         "v_pack": "default",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -66,6 +78,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("mxfp6", "mxfp6", "mxfp6"),
         "scale_modes": ("e8m0_per_1x32",) * 3,
         "attention_backend": "aiter_f6f6",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -77,6 +90,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("mxfp4", "mxfp4", "mxfp4"),
         "scale_modes": ("e8m0_per_1x32",) * 3,
         "attention_backend": "aiter_mxfp4",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -87,6 +101,7 @@ _PROFILE_RECIPES = {
         "consumer_codecs": ("mxfp6", "mxfp6", "mxfp4"),
         "scale_modes": ("e8m0_per_1x32",) * 3,
         "attention_backend": "aiter_f6f4",
+        "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
         "default_hadamard": "preprocess",
@@ -99,9 +114,26 @@ _BACKEND_PROFILES = {
     recipe["attention_backend"]: profile for profile, recipe in _PROFILE_RECIPES.items() if recipe.get("auto", True)
 }
 _BACKEND_PROFILES["aiter_f4f4"] = "mxfp4-mxfp4"
+# Sol-Attn's per-tensor rows route and pool on their codes, so the input hop's packed operands
+# serve them as they serve the dense rows of the same formats: backend -> (profile, Sol recipe).
+_SOL_INPUT_RECIPES = {
+    "aiter_i8fp8_sol": ("int8-e4m3", "i8fp8"),
+    "aiter_fp8_sol": ("e4m3-e4m3", "fp8"),
+}
+_BACKEND_PROFILES.update({backend: profile for backend, (profile, _) in _SOL_INPUT_RECIPES.items()})
+_SOL_MX_INPUT_REASON = "Sol-Attn's MX rows route on BF16 block means, which the packed input hop does not carry"
 _UNSUPPORTED_BACKEND_REASONS = {
     "aiter_mxfp4_sparge": "Attention A2A currently supports dense MHA-v4 only",
+    **{f"aiter_{recipe}_sol": _SOL_MX_INPUT_REASON for recipe in ("mxfp8", "f8f6", "mxfp6", "f6f6", "f6f4", "mxfp4")},
 }
+
+
+def sol_input_recipe(backend) -> str | None:
+    """The Sol-Attn recipe that consumes the input hop's operands under ``backend``, or None if it is not a Sol-Attn backend."""
+    name = backend.name.lower() if hasattr(backend, "name") else str(backend).strip().lower()
+    entry = _SOL_INPUT_RECIPES.get(name)
+    return None if entry is None else entry[1]
+
 
 ATTENTION_A2A_PROFILES = ("none", "auto", *_PROFILE_RECIPES)
 ATTENTION_A2A_HADAMARD_PLACEMENTS = (
@@ -111,20 +143,30 @@ ATTENTION_A2A_HADAMARD_PLACEMENTS = (
     "epilogue",
     "none",
 )
+ATTENTION_A2A_OUTPUT_HOPS = ("none", "mori")
 
 
 @dataclass(frozen=True)
 class AttentionA2AConfig:
-    """Validated configuration for the dense Ulysses Attention A2A input hop."""
+    """Validated configuration for the Ulysses Attention A2A hops.
+
+    ``profile`` selects the input hop, which needs an MHA v4 recipe: a dense row or one of
+    Sol-Attn's per-tensor rows. ``output`` selects the output hop, which serves any attention
+    backend. With ``profile`` none
+    and ``output`` mori only the output hop runs, after the regular input all-to-all.
+    """
 
     profile: str = "none"
     hadamard: str = "auto"
+    output: str = "none"
 
     def __post_init__(self) -> None:
         profile = self.profile.strip().lower()
         hadamard = self.hadamard.strip().lower()
+        output = self.output.strip().lower()
         object.__setattr__(self, "profile", profile)
         object.__setattr__(self, "hadamard", hadamard)
+        object.__setattr__(self, "output", output)
 
         if profile not in ATTENTION_A2A_PROFILES:
             raise ValueError(
@@ -134,6 +176,11 @@ class AttentionA2AConfig:
             raise ValueError(
                 f"unsupported Attention A2A Hadamard placement {hadamard!r}; "
                 f"expected one of {', '.join(ATTENTION_A2A_HADAMARD_PLACEMENTS)}"
+            )
+        if output not in ATTENTION_A2A_OUTPUT_HOPS:
+            raise ValueError(
+                f"unsupported Attention A2A output hop {output!r}; "
+                f"expected one of {', '.join(ATTENTION_A2A_OUTPUT_HOPS)}"
             )
         if profile == "none" and hadamard != "auto":
             raise ValueError("--attention_a2a_hadamard requires an enabled --attention_a2a profile")
@@ -151,27 +198,42 @@ class AttentionA2AConfig:
     def is_auto(self) -> bool:
         return self.profile == "auto"
 
+    @property
+    def output_enabled(self) -> bool:
+        return self.output != "none"
+
+    @property
+    def any_enabled(self) -> bool:
+        """Whether either hop runs, and so whether the A2A runtime is needed."""
+        return self.enabled or self.output_enabled
+
     def resolve_for_backend(self, backend) -> AttentionA2AConfig:
-        """Resolve ``auto`` and validate explicit profiles against one backend."""
+        """Resolve ``auto`` and validate explicit profiles against one backend.
+
+        Under ``auto``, a backend without an input recipe keeps the output hop alone
+        when it is enabled; otherwise there would be no hop to run, which is an error.
+        """
         if not self.enabled:
             return self
         backend_name = backend.name.lower() if hasattr(backend, "name") else str(backend).strip().lower()
         if self.is_auto:
-            try:
-                profile = _BACKEND_PROFILES[backend_name]
-            except KeyError:
-                detail = _UNSUPPORTED_BACKEND_REASONS.get(backend_name)
-                raise ValueError(
-                    f"attention backend {backend_name!r} has no packed Attention "
-                    "A2A recipe" + (f": {detail}" if detail else "")
-                ) from None
-            return AttentionA2AConfig(profile=profile, hadamard=self.hadamard)
-        compatible_backends = {self.attention_backend}
-        if self.profile == "mxfp4-mxfp4":
-            compatible_backends.add("aiter_f4f4")
+            profile = _BACKEND_PROFILES.get(backend_name)
+            if profile is not None:
+                return replace(self, profile=profile)
+            if self.output_enabled:
+                return replace(self, profile="none", hadamard="auto")
+            detail = _UNSUPPORTED_BACKEND_REASONS.get(backend_name)
+            raise ValueError(
+                f"attention backend {backend_name!r} has no packed Attention "
+                "A2A recipe" + (f": {detail}" if detail else "")
+            )
+        compatible_backends = sorted(
+            backend for backend, profile in _BACKEND_PROFILES.items() if profile == self.profile
+        )
         if backend_name not in compatible_backends:
             raise ValueError(
-                f"Attention A2A profile {self.profile} requires backend {self.attention_backend}, got {backend_name}"
+                f"Attention A2A profile {self.profile} requires backend "
+                f"{' or '.join(compatible_backends)}, got {backend_name}"
             )
         return self
 
@@ -205,6 +267,11 @@ class AttentionA2AConfig:
         if self.is_auto:
             return None
         return self._recipe()["attention_backend"]
+
+    @property
+    def archs(self) -> tuple[str, ...]:
+        """GPU architectures whose AITER serves this profile."""
+        return self._recipe()["archs"]
 
     @property
     def v_pack(self) -> str:
@@ -241,3 +308,8 @@ class AttentionA2AConfig:
 
 def attention_a2a_profile_help() -> str:
     return ", ".join(ATTENTION_A2A_PROFILES)
+
+
+def attention_a2a_profiles_for_arch(arch: str) -> tuple[str, ...]:
+    """The concrete profiles whose transport AITER serves on ``arch``."""
+    return tuple(profile for profile, recipe in _PROFILE_RECIPES.items() if arch in recipe["archs"])

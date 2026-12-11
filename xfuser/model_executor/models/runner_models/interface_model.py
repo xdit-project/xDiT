@@ -74,6 +74,7 @@ class xFuserInterfaceModel(xFuserModel):
         log(f"Loading {self.settings.model_name}...")
         self.pipe = self._load_model_checked()
         self._post_load()
+        self._set_eval_mode()
 
     def _post_load(self) -> None:
         """Hook that runs after loading, before the first request."""
@@ -92,7 +93,11 @@ class xFuserInterfaceModel(xFuserModel):
         raise NotImplementedError(f"{type(self).__name__} has no sessions")
 
     def close_session(self, state: Any) -> None:
-        """Release the resources of a session."""
+        """Release the resources of a session.
+
+        It runs without collectives: when a session opens on some ranks only, the ranks
+        that opened it close it, and the other ranks do not call this.
+        """
         pass
 
     @classmethod

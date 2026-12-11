@@ -1,5 +1,7 @@
 """The v2 deployment config: loading, overrides, and lowering to the runner flags."""
 
+import argparse
+
 import pytest
 from pydantic import ValidationError
 
@@ -74,7 +76,47 @@ def test_overrides_reach_nested_keys_with_yaml_types():
     assert config.run.num_iterations == 4
     assert config.parallel.use_cfg_parallel is True
     assert config.runtime.seed == 7
-    assert "--num_iterations" in to_argv(config)
+    assert "--num_iterations=4" in to_argv(config)
+
+
+def test_overrides_leave_the_source_dictionary_unchanged():
+    source = {"model": "m", "run": {"num_iterations": 2}}
+
+    config = load_config(source, {"run.num_iterations": 5})
+
+    assert config.run.num_iterations == 5
+    assert source == {"model": "m", "run": {"num_iterations": 2}}
+
+
+@pytest.mark.parametrize("text", ["[]\n", "false\n", "0\n", "- model: m\n"])
+def test_a_config_file_that_is_not_a_mapping_is_refused(tmp_path, text):
+    path = tmp_path / "deploy.yaml"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="a config file holds a mapping"):
+        load_config(path)
+
+
+def test_a_value_that_starts_with_a_dash_keeps_its_text():
+    config = load_config({"model": "m", "run": {"output_directory": "-out"}})
+    assert to_runner_args(config)["output_directory"] == "-out"
+
+
+def test_a_value_that_the_runner_parser_refuses_is_a_value_error():
+    config = load_config({"model": "m", "runtime": {"gemm_quantization": "no-such-format"}})
+    with pytest.raises(ValueError, match="invalid runner flag value"):
+        to_runner_args(config)
+
+
+def test_a_boolean_optional_flag_lowers_to_its_positive_or_negative_form():
+    parser = FlexibleArgumentParser()
+    parser.add_argument("--model")
+    parser.add_argument("--use_torch_compile", action=argparse.BooleanOptionalAction, default=None)
+
+    for value, flag in ((True, "--use_torch_compile"), (False, "--no-use_torch_compile")):
+        config = DeploymentConfig(model="m", runtime={"use_torch_compile": value})
+        argv = to_argv(config, parser)
+        assert argv == ["--model", "m", flag]
+        assert parser.parse_args(argv).use_torch_compile is value
 
 
 def test_process_count_is_the_product_of_the_degrees():

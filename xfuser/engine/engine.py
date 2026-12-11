@@ -47,6 +47,11 @@ class CloseSession:
 
 
 @dataclasses.dataclass
+class StartProfiler:
+    """Start the profiler of each rank (see ``attach_profiler``); each later model call steps it."""
+
+
+@dataclasses.dataclass
 class Heartbeat:
     pass
 
@@ -88,6 +93,14 @@ def resolve_model_class(name: str):
     return model_cls
 
 
+def runner_args(config: DeploymentConfig) -> xFuserArgs:
+    """The runner arguments of ``config``; refuse the options that a v2 deployment does not support."""
+    args = xFuserArgs.from_runner_args(to_runner_args(config))
+    if args.data_parallel_degree > 1:
+        raise ValueError("data_parallel_degree > 1 is not supported with a v2 config; run one deployment per replica.")
+    return args
+
+
 def _init_process_group() -> None:
     if dist.is_initialized():
         return
@@ -112,16 +125,14 @@ class InferenceEngine:
     def __init__(self, config: DeploymentConfig) -> None:
         self.config = config
         self.model_cls = resolve_model_class(config.model)
-        self.args = xFuserArgs.from_runner_args(to_runner_args(config))
-        if self.args.data_parallel_degree > 1:
-            raise ValueError(
-                "data_parallel_degree > 1 is not supported with a v2 config; run one deployment per replica."
-            )
+        self.args = runner_args(config)
         self.interface = self.model_cls.interface
         self.sessions: Dict[str, Session] = {}
         self.model = None
         self._control_group = None
-        self._step_hooks: List = []
+        self._profiler = None
+        # True after StartProfiler: each model call then steps the profiler.
+        self.profiling = False
 
     # Set up
 
@@ -145,9 +156,21 @@ class InferenceEngine:
         self.model = self.model_cls(self.args, self.config.model_options)
         self.model.initialize()
 
-    def add_step_hook(self, hook) -> None:
-        """Call ``hook()`` on this rank after every model call (for example profiler.step)."""
-        self._step_hooks.append(hook)
+    def attach_profiler(self, profiler) -> None:
+        """Give this rank a profiler. It starts when rank 0 submits ``StartProfiler``."""
+        self._profiler = profiler
+
+    def destroy(self) -> None:
+        """Release the process groups of this rank, after ``shutdown`` or ``worker_loop`` has returned."""
+        from xfuser.core.distributed import get_runtime_state, runtime_state_is_initialized
+
+        if self._control_group is not None:
+            dist.destroy_process_group(self._control_group)
+            self._control_group = None
+        if runtime_state_is_initialized():
+            get_runtime_state().destroy_distributed_env()
+        elif dist.is_initialized():
+            dist.destroy_process_group()
 
     # Commands
 
@@ -192,6 +215,13 @@ class InferenceEngine:
             self.submit(Shutdown())
 
     def _run_everywhere(self, command: Command) -> Any:
+        """Run ``command`` on this rank, then collect the error of each rank.
+
+        The errors reach rank 0 only from ranks that get to this collection. A rank that
+        fails before a collective of the model call, while the other ranks wait in that
+        collective, stops them all until the collective times out. To find where each
+        rank waits, set XDIT_DUMP_STACKS_AFTER (see ``xfuser.engine.main``).
+        """
         result, error = None, None
         try:
             result = self._execute(command)
@@ -200,12 +230,30 @@ class InferenceEngine:
             logger.error(f"Command {type(command).__name__} failed on rank {self.rank}:\n{traceback.format_exc()}")
         errors = [e for e in self._gather_errors(error) if e]
         if errors:
+            if error is None and isinstance(command, OpenSession):
+                # Keep the sessions the same on all ranks: no rank keeps a session that another rank could not open.
+                self._discard_session(command.session_id)
             raise EngineError("; ".join(errors))
         return result
+
+    def _discard_session(self, session_id: str) -> None:
+        session = self.sessions.pop(session_id, None)
+        if session is None:
+            return
+        try:
+            self.model.close_session(session.state)
+        except Exception:
+            logger.error(f"Closing session {session_id} failed on rank {self.rank}:\n{traceback.format_exc()}")
 
     @torch.inference_mode()
     def _execute(self, command: Command) -> Any:
         if isinstance(command, (Heartbeat, Shutdown)):
+            return None
+        if isinstance(command, StartProfiler):
+            if self._profiler is None:
+                raise RuntimeError("No profiler is attached to this rank")
+            self._profiler.start()
+            self.profiling = True
             return None
         if isinstance(command, Infer):
             result = self._timed(lambda: self.model.infer(command.request))
@@ -237,6 +285,9 @@ class InferenceEngine:
     def _timed(self, call) -> ModelOutput:
         if torch.cuda.is_available():
             torch.cuda.synchronize()
+        if self._control_group is not None:
+            # All ranks start the call together, so the time on rank 0 is the time of the call.
+            dist.barrier(group=self._control_group)
         start = time.perf_counter()
         output = call()
         if torch.cuda.is_available():
@@ -245,8 +296,8 @@ class InferenceEngine:
         if not isinstance(output, ModelOutput):
             raise TypeError(f"{type(self.model).__name__} returned {type(output).__name__}, not a ModelOutput")
         output.metadata["time_s"] = elapsed
-        for hook in self._step_hooks:
-            hook()
+        if self.profiling:
+            self._profiler.step()
         return output
 
     def idle_sessions(self, timeout_s: float) -> List[str]:

@@ -108,3 +108,10 @@ The NCCL process group of xDiT times out after 10 minutes, and `barrier(timeout=
 1. A type check of saved data misses objects in tensor attributes.
 2. `float64` metrics reject or separately handle `float4_e2m1fn_x2` and `bits*` tensors.
 3. A bitwise float comparison tests `isinstance(a, float)`, so `numpy.float64` compares bitwise.
+
+## pytest-sibling-package-import.md
+
+pytest in its default import mode cannot import a package from a directory next to the test directory, and collects each `test_*.py` module of that package as tests.
+
+1. Such tests need a `conftest.py` in the common parent directory, a `pythonpath` setting, or an installed package.
+2. Modules of a non-test package avoid names that match `python_files`.

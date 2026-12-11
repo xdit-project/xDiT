@@ -442,13 +442,60 @@ def test_auto_alternates_between_both_hops_and_the_output_hop_alone():
     _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
 
-    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sol")
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sparge")
     assert fused_a2a_integration.get_fused_a2a_profile() == "none"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
 
     fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp6")
     assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+def _sol_prequantized(reason):
+    """Make this AITER serve Sol-Attn rows over pre-quantized operands (reason None) or not."""
+    return mock.patch("xfuser.core.attention.sparsity.sol.sol_attn_prequantized_unavailable", return_value=reason)
+
+
+# The Sol-Attn rows with an MXFP4 or MXFP6 operand, which need AITER to route and pool on their
+# codes, and their profiles.
+_SOL_MX_ROWS = pytest.mark.parametrize(
+    ("backend", "profile"),
+    [
+        ("aiter_f8f6_sol", "e4m3-mxfp6"),
+        ("aiter_mxfp6_sol", "mxfp6-e4m3"),
+        ("aiter_f6f6_sol", "mxfp6-mxfp6"),
+        ("aiter_f6f4_sol", "mxfp6-mxfp4"),
+        ("aiter_mxfp4_sol", "mxfp4-mxfp4"),
+    ],
+)
+
+
+@_SOL_MX_ROWS
+def test_auto_gives_an_mx_sol_row_both_hops_where_aiter_serves_it(backend, profile):
+    with _sol_prequantized(None):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), backend)
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == profile
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+@_SOL_MX_ROWS
+def test_auto_keeps_an_mx_sol_rows_steps_on_the_output_hop_with_an_aiter_that_cannot_serve_them(backend, profile):
+    with _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+        fused_a2a_integration.activate_attention_a2a_backend(backend)
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == "none"
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
+
+
+@_SOL_MX_ROWS
+def test_an_explicit_profile_refuses_the_mx_sol_row_aiter_cannot_serve(backend, profile):
+    with (
+        _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"),
+        pytest.raises(ValueError, match=f"input hop for {backend}: needs an AITER whose mha_v4_sol_prequantized"),
+    ):
+        _configure_on_tier1(AttentionA2AConfig(profile=profile, output="mori"), backend)
 
 
 def test_output_hop_follows_the_active_recipe():

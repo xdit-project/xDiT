@@ -144,9 +144,10 @@ def sol(query, key, value, call: AttnCall, *, recipe: str):
 def sol_attention_a2a_packed(q, k, v, q_descale, k_descale, v_descale, call: AttnCall, *, recipe: str):
     """Sol-Attn on `recipe`'s row over the operands Attention A2A's input hop delivers.
 
-    They arrive as BSHD bytes in the recipe's per-tensor formats with one float32 descale each,
-    and with the trailing key pad already dropped. Returns the BSHD output. Takes the call's beta,
-    block size and tilt rank as `sol` does; head costs and exact tokens have no route here.
+    They arrive as BSHD bytes in the recipe's formats with their descales or E8M0 scales (see
+    sol_attn_bshd_prequantized), with the trailing key pad already dropped. Returns the BSHD output.
+    Takes the call's beta, block size and tilt rank as `sol` does; head costs and exact tokens have
+    no route here.
     """
     kwargs = call.attention_kwargs
     for name in (COST_SINK_KEY, EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY):

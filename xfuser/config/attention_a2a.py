@@ -114,17 +114,25 @@ _BACKEND_PROFILES = {
     recipe["attention_backend"]: profile for profile, recipe in _PROFILE_RECIPES.items() if recipe.get("auto", True)
 }
 _BACKEND_PROFILES["aiter_f4f4"] = "mxfp4-mxfp4"
-# Sol-Attn's per-tensor rows route and pool on their codes, so the input hop's packed operands
-# serve them as they serve the dense rows of the same formats: backend -> (profile, Sol recipe).
+# Sol-Attn rows that consume the input hop's packed operands, each the profile of the dense row
+# with its formats: backend -> (profile, Sol recipe). The rows with addressable codes (per-tensor,
+# and MXFP8's FP8 codes under E8M0 scales) route and pool on them, as the dense rows of the same
+# formats read them. The rows with packed MXFP4 or MXFP6 operands route and pool on block means,
+# which AITER's mha_v4_sol_prequantized takes from the codes; the runtime keeps their steps on the
+# output hop alone with an AITER without it.
 _SOL_INPUT_RECIPES = {
     "aiter_i8fp8_sol": ("int8-e4m3", "i8fp8"),
     "aiter_fp8_sol": ("e4m3-e4m3", "fp8"),
+    "aiter_mxfp8_sol": ("mxfp8-e4m3", "mxfp8"),
+    "aiter_f8f6_sol": ("e4m3-mxfp6", "f8f6"),
+    "aiter_mxfp6_sol": ("mxfp6-e4m3", "mxfp6"),
+    "aiter_f6f6_sol": ("mxfp6-mxfp6", "f6f6"),
+    "aiter_f6f4_sol": ("mxfp6-mxfp4", "f6f4"),
+    "aiter_mxfp4_sol": ("mxfp4-mxfp4", "mxfp4"),
 }
 _BACKEND_PROFILES.update({backend: profile for backend, (profile, _) in _SOL_INPUT_RECIPES.items()})
-_SOL_MX_INPUT_REASON = "Sol-Attn's MX rows route on BF16 block means, which the packed input hop does not carry"
 _UNSUPPORTED_BACKEND_REASONS = {
     "aiter_mxfp4_sparge": "Attention A2A currently supports dense MHA-v4 only",
-    **{f"aiter_{recipe}_sol": _SOL_MX_INPUT_REASON for recipe in ("mxfp8", "f8f6", "mxfp6", "f6f6", "f6f4", "mxfp4")},
 }
 
 
@@ -133,6 +141,19 @@ def sol_input_recipe(backend) -> str | None:
     name = backend.name.lower() if hasattr(backend, "name") else str(backend).strip().lower()
     entry = _SOL_INPUT_RECIPES.get(name)
     return None if entry is None else entry[1]
+
+
+def sol_input_scales_span_kv_pad(backend) -> bool:
+    """Whether the input hop takes one of ``backend``'s Sol-Attn K/V scales over the whole exchanged
+    sequence, trailing pad included, which Sol-Attn's own quantization never sees: a per-tensor or
+    per-channel K or V scale, which the hop takes before it drops the pad."""
+    name = backend.name.lower() if hasattr(backend, "name") else str(backend).strip().lower()
+    entry = _SOL_INPUT_RECIPES.get(name)
+    if entry is None:
+        return False
+    recipe = _PROFILE_RECIPES[entry[0]]
+    spans = {"f32_per_tensor", "f32_per_channel"}
+    return bool(spans.intersection(recipe["scale_modes"][1:])) and not recipe.get("direct_kv_output", False)
 
 
 ATTENTION_A2A_PROFILES = ("none", "auto", *_PROFILE_RECIPES)
@@ -150,10 +171,9 @@ ATTENTION_A2A_OUTPUT_HOPS = ("none", "mori")
 class AttentionA2AConfig:
     """Validated configuration for the Ulysses Attention A2A hops.
 
-    ``profile`` selects the input hop, which needs an MHA v4 recipe: a dense row or one of
-    Sol-Attn's per-tensor rows. ``output`` selects the output hop, which serves any attention
-    backend. With ``profile`` none
-    and ``output`` mori only the output hop runs, after the regular input all-to-all.
+    ``profile`` selects the input hop, which needs an MHA v4 recipe: a dense row or a Sol-Attn
+    row. ``output`` selects the output hop, which serves any attention backend. With ``profile``
+    none and ``output`` mori only the output hop runs, after the regular input all-to-all.
     """
 
     profile: str = "none"

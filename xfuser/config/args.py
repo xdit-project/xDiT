@@ -227,7 +227,7 @@ def _add_attention_a2a_args(parser) -> None:
             "Ulysses all-to-all through MoRI. Requires a --gemm_quantization "
             "profile built from fp8, fp4, fp6, or a6w4. It serves any attention "
             "backend: with --attention_a2a none, or under --attention_a2a auto "
-            "for a backend without an input recipe such as Sol-Attn's MX rows, "
+            "for a backend without an input recipe such as a non-MHA-v4 one, "
             "the input takes the regular all-to-all and only the output hop runs."
         ),
     )

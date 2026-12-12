@@ -1,5 +1,7 @@
 """Ulysses attention with its all-to-alls on SDMA engines: the exchange, and USP on it."""
 
+import contextlib
+
 import pytest
 
 pytestmark = [pytest.mark.multi_gpu, pytest.mark.rocm]
@@ -77,6 +79,94 @@ def _configure(mode, head_groups, **options):
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 
     return _set_config(UlyssesA2AConfig(mode, head_groups, **{**_OPTIONS, **options}))
+
+
+@contextlib.contextmanager
+def _ranks(rank, world_size, init_method, cfg=1, compiled=False):
+    """This rank's parallel state (`_setup`, Ulysses over `world_size // cfg` ranks); yields its
+    device. On success the ranks meet at a barrier; the state is torn down either way."""
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+
+    try:
+        yield _setup(rank, world_size, init_method, world_size // cfg, cfg)
+        dist.barrier()
+    finally:
+        if compiled:
+            # Graphs that captured RCCL kernels keep destroying their communicator from returning.
+            torch.compiler.reset()
+            torch.cuda.synchronize()
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@contextlib.contextmanager
+def _configured(mode, head_groups, **options):
+    """The runtime's Ulysses all-to-all options set as `_configure` does, restored on exit."""
+    previous = _configure(mode, head_groups, **options)
+    try:
+        yield
+    finally:
+        _set_config(previous)
+
+
+@contextlib.contextmanager
+def _on_timeout(mode, wait_s):
+    """The transport's flag waits give up after `wait_s` seconds and then act per `mode`, as of
+    its first use; yields the transport module."""
+    import os
+
+    os.environ["XDIT_SDMA_WAIT_S"] = wait_s
+    from xfuser.core.distributed.sdma import transport
+
+    previous = transport.set_on_timeout(mode)
+    try:
+        yield transport
+    finally:
+        transport.set_on_timeout(previous)
+
+
+@contextlib.contextmanager
+def _counted_begins():
+    """Count the calls that go through the SDMA transport (one `PeerGroup.begin` each)."""
+    from xfuser.core.distributed.sdma import transport
+
+    original, calls = transport.PeerGroup.begin, []
+
+    def counted(group):
+        calls.append(1)
+        return original(group)
+
+    transport.PeerGroup.begin = counted
+    try:
+        yield calls
+    finally:
+        transport.PeerGroup.begin = original
+
+
+@contextlib.contextmanager
+def _fp8_comms(attn, scale):
+    """FP8 communication with the AITER FP8 backend and synced scales, as after calibration (a
+    fixed --fp8_comms_scale): `attn` is the one eligible layer, `owner` stands for the transformer."""
+    import torch
+
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed import fp8_comms, get_runtime_state
+
+    runtime = get_runtime_state()
+    # As the runtime's backend it prepares the rotation its FP8 path applies to Q and K.
+    runtime.set_attention_backend(AttentionBackendType.AITER_FP8.name)
+    owner = torch.nn.Module()
+    fp8_comms.register_fp8_comms_eligible_modules(owner, [attn])
+    fp8_comms.install_fp8_comms_layer_state(owner, [attn])
+    runtime.fp8_comms = fp8_comms.Fp8CommsState(fixed_scale=scale)
+    runtime.fp8_comms.register_model(owner, 1)
+    try:
+        yield
+    finally:
+        runtime.fp8_comms = None
 
 
 def _bhsd(generator, device, batch, seq, heads, head_dim=HEAD_DIM):
@@ -169,16 +259,12 @@ EXCHANGES = [
 
 
 def _exchange_worker(rank, world_size, init_method, cfg, rccl, kernel_issue=False):
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
-
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
 
     def mismatches(case, seed):
         return exchange_mismatches(get_ulysses_parallel_group(), case, seed, rccl, kernel_issue=kernel_issue)
 
-    try:
-        _setup(rank, world_size, init_method, world_size // cfg, cfg)
+    with _ranks(rank, world_size, init_method, cfg):
         for index, case in enumerate(EXCHANGES):
             # Several calls in a row, as layers make them, each with new data.
             for call in range(3):
@@ -191,10 +277,6 @@ def _exchange_worker(rank, world_size, init_method, cfg, rccl, kernel_issue=Fals
             for index, case in enumerate(EXCHANGES):
                 wrong = mismatches(case, 1000 + 100 * sweep + index)
                 assert wrong == 0, f"interleaved {case}: {wrong} wrong elements"
-        dist.barrier()
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 @pytest.mark.parametrize("world_size", [2, 4, 8])
@@ -208,24 +290,16 @@ def test_sdma_exchange_under_cfg_parallel(accelerator_ranks, world_size, kernel_
 
 
 def _reinit_worker(rank, world_size, init_method):
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
-
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
 
     small, large = EXCHANGES[0], EXCHANGES[-1]
     # The same process sets up the same Ulysses group again, as a long-lived runner can. The
     # second time, the large call grows the shared buffers, which is collective on the group.
     for setup, cases in enumerate([[small], [small, large]]):
-        try:
-            _setup(rank, world_size, f"{init_method}-{setup}", world_size)
+        with _ranks(rank, world_size, f"{init_method}-{setup}"):
             for index, case in enumerate(cases):
                 wrong = exchange_mismatches(get_ulysses_parallel_group(), case, 10 * setup + index)
                 assert wrong == 0, f"setup {setup}, {case}: {wrong} wrong elements"
-            dist.barrier()
-        finally:
-            destroy_model_parallel()
-            destroy_distributed_environment()
 
 
 def test_sdma_exchange_after_the_parallel_state_is_set_up_again(accelerator_ranks):
@@ -233,21 +307,13 @@ def test_sdma_exchange_after_the_parallel_state_is_set_up_again(accelerator_rank
 
 
 def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue):
-    import os
-
     import torch
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.core.distributed.sdma import transport
-
-    # A lost flag then raises in the next check, and does not abort the process.
-    os.environ["XDIT_SDMA_WAIT_S"] = "5"
-    previous_mode = transport.set_on_timeout("raise")
     nbytes = 1 << 20
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    # A lost flag then raises in the next check, and does not abort the process.
+    with _on_timeout("raise", "5") as transport, _ranks(rank, world_size, init_method) as device:
         group = get_ulysses_parallel_group()
         stream = torch.cuda.current_stream()
         for release in range(releases):
@@ -275,10 +341,6 @@ def _many_releases_worker(rank, world_size, init_method, releases, kernel_issue)
             assert not failures.item(), (
                 f"release {release}: {['', 'a flag wait gave up', 'wrong data'][int(failures.item())]}"
             )
-    finally:
-        transport.set_on_timeout(previous_mode)
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_sdma_exchange_after_many_releases(accelerator_ranks, kernel_issue):
@@ -291,10 +353,8 @@ def test_packed_exchange_over_rccl(accelerator_ranks):
 
 def _split_send_worker(rank, world_size, init_method, kernel_issue):
     from xfuser.core.distributed import get_ulysses_parallel_group
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
 
-    try:
-        _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method):
         for call in range(12):
             case = (1, 96 if call % 3 else 1024, 96 if call % 3 else 1024, 5, 5, 0, 0, True, 1 + call % 2, False)
             for qk_first in (False, True):
@@ -302,9 +362,6 @@ def _split_send_worker(rank, world_size, init_method, kernel_issue):
                     get_ulysses_parallel_group(), case, call, qk_first=qk_first, kernel_issue=kernel_issue
                 )
                 assert wrong == 0, f"qk_first={qk_first}, call={call}: {wrong} wrong elements"
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_head_groups_sent_in_parts(accelerator_ranks, kernel_issue):
@@ -357,14 +414,11 @@ def _rows_image(values, scales):
 
 def _packed_wire_worker(rank, world_size, init_method, kernel_issue):
     import torch
-    import torch.distributed as dist
 
     from xfuser.core.distributed import get_ulysses_parallel_group
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.core.distributed.sdma import ulysses
 
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method) as device:
         torch.set_grad_enabled(False)
         ulysses.register_packed_format("test-rows", _rows_format)
         group = get_ulysses_parallel_group()
@@ -445,10 +499,6 @@ def _packed_wire_worker(rank, world_size, init_method, kernel_issue):
             if wrong:
                 failures.append(f"rows {rows}, heads {heads}, trim {trim}, groups {groups}: {wrong}")
         assert not failures, failures
-        dist.barrier()
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_packed_wire_carries_a_format_buffers(accelerator_ranks, kernel_issue):
@@ -458,16 +508,12 @@ def test_packed_wire_carries_a_format_buffers(accelerator_ranks, kernel_issue):
 
 
 def _ring_wrap_worker(rank, world_size, init_method):
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
-
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.core.distributed.sdma import transport
 
     # Many head groups: many small sends per call, so the commands fill a queue quickly.
     case = (1, 32, 32, 16, 16, 0, 0, True, 16, False)
-    try:
-        _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method):
         group = get_ulysses_parallel_group()
         call = 0
         # Until every queue has been written twice over.
@@ -476,10 +522,6 @@ def _ring_wrap_worker(rank, world_size, init_method):
             assert wrong == 0, f"call {call}: {wrong} wrong elements"
             call += 1
             assert call < 20000, transport.debug_issued_bytes(group)
-        dist.barrier()
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_kernel_issued_sends_wrap_their_queue(accelerator_ranks, kernel_issued):
@@ -492,11 +534,9 @@ def _qk_first_compiled_worker(rank, world_size, init_method):
     from xfuser.core.distributed import get_ulysses_parallel_group
     from xfuser.core.distributed.sdma import ulysses
     from xfuser.model_executor.layers import usp_sdma
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers.usp import USP
 
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method) as device:
         group = get_ulysses_parallel_group()
 
         @torch.compile(fullgraph=True)
@@ -544,9 +584,6 @@ def _qk_first_compiled_worker(rank, world_size, init_method):
             expected = _usp_call(lambda inputs, weights: layer(inputs, weights, False), hidden, weight, "packed", 1)
             actual = layer(hidden, weight, True)
             torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=lambda message: f"call {call}: {message}")
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_qk_first_ops_compiled_match_packed(accelerator_ranks):
@@ -559,14 +596,11 @@ def _lifetime_worker(rank, world_size, init_method):
     import weakref
 
     import torch
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.core.distributed.sdma import ulysses
 
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method) as device:
         group = get_ulysses_parallel_group()
         generator = torch.Generator(device=device).manual_seed(rank)
         q, k, v = (_bhsd(generator, device, 1, 256, 4 * world_size) for _ in range(3))
@@ -584,10 +618,6 @@ def _lifetime_worker(rank, world_size, init_method):
         gc.collect()
         assert alive() is None
         torch.testing.assert_close(out, q.transpose(1, 2) * 2 + 1, rtol=0, atol=0)
-        dist.barrier()
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_packed_tensors_live_until_finish(accelerator_ranks):
@@ -596,12 +626,8 @@ def test_packed_tensors_live_until_finish(accelerator_ranks):
 
 def _compiled_worker(rank, world_size, init_method):
     import torch
-    import torch.distributed as dist
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method) as device:
         torch._dynamo.config.recompile_limit = 64
 
         @torch.compile
@@ -624,19 +650,11 @@ def _compiled_worker(rank, world_size, init_method):
             actual = _usp_call(layer, x, w, "sdma", groups)
             # The same layout either way, so the backend rounds both the same.
             torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=lambda m: f"call {call}: {m}")
-        dist.barrier()
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def _usp_call(fn, x, w, mode, head_groups):
-
-    previous = _configure(mode, head_groups)
-    try:
+    with _configured(mode, head_groups):
         return fn(x, w)
-    finally:
-        _set_config(previous)
 
 
 def test_compiled_sdma_matches_its_layout_over_rccl(accelerator_ranks):
@@ -645,23 +663,11 @@ def test_compiled_sdma_matches_its_layout_over_rccl(accelerator_ranks):
 
 def _cuda_graph_worker(rank, world_size, init_method):
     import torch
-    import torch.distributed as dist
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.core.distributed.sdma import transport
     from xfuser.model_executor.layers.usp import USP
 
-    original_begin = transport.PeerGroup.begin
-    calls = []
-
-    def counted_begin(group):
-        calls.append(1)
-        return original_begin(group)
-
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method, compiled=True) as device, _counted_begins() as calls:
         torch._dynamo.config.recompile_limit = 64
-        transport.PeerGroup.begin = counted_begin
 
         def layer(x, w):
             q, k, v = (torch.nn.functional.linear(x, w) * (i + 1) for i in range(3))
@@ -684,14 +690,6 @@ def _cuda_graph_worker(rank, world_size, init_method):
             actual = _usp_call(graphed, x, w, "sdma", 2).clone()
             assert len(calls) == before + 1, f"call {call}: the SDMA transport did not run"
             torch.testing.assert_close(actual, packed, rtol=0, atol=0, msg=lambda m: f"call {call}, sdma: {m}")
-        dist.barrier()
-    finally:
-        transport.PeerGroup.begin = original_begin
-        # Graphs that captured RCCL kernels keep destroying their communicator from returning.
-        torch.compiler.reset()
-        torch.cuda.synchronize()
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_compiled_with_cuda_graphs_the_ops_run_between_graphs(accelerator_ranks):
@@ -700,23 +698,11 @@ def test_compiled_with_cuda_graphs_the_ops_run_between_graphs(accelerator_ranks)
 
 def _captured_worker(rank, world_size, init_method):
     import torch
-    import torch.distributed as dist
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.core.distributed.sdma import transport
     from xfuser.model_executor.layers.usp import USP
 
-    original_begin = transport.PeerGroup.begin
-    calls = []
-
-    def counted_begin(group):
-        calls.append(1)
-        return original_begin(group)
-
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method, compiled=True) as device, _counted_begins() as calls:
         torch._dynamo.config.recompile_limit = 64
-        transport.PeerGroup.begin = counted_begin
         _OPTIONS["kernel_issue"] = True
 
         def layer(x, w):
@@ -745,24 +731,14 @@ def _captured_worker(rank, world_size, init_method):
             x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
             expected = _usp_call(reference, x, w, "packed", 2)
             before = len(calls)
-            previous = _configure("sdma", 2, group_streams=group_streams)
-            try:
+            with _configured("sdma", 2, group_streams=group_streams):
                 actual = graphed(x, w).clone()
-            finally:
-                _set_config(previous)
             # The same layout and the same compiled code either way.
             torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=lambda m: f"step {step}: {m}")
             # A warm-up run and the capture go through the transport; a replay runs no host code.
             replayed = seen.get((rows, group_streams), 0) >= 2
             seen[rows, group_streams] = seen.get((rows, group_streams), 0) + 1
             assert (len(calls) == before) == replayed, f"step {step}: {len(calls) - before} calls on the transport"
-        dist.barrier()
-    finally:
-        transport.PeerGroup.begin = original_begin
-        torch.compiler.reset()
-        torch.cuda.synchronize()
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 @pytest.mark.parametrize("world_size", [2, 8])
@@ -774,21 +750,14 @@ def test_kernel_issued_calls_replay_in_cuda_graphs(accelerator_ranks, kernel_iss
 def _usp(q, k, v, mode, head_groups, **kwargs):
     from xfuser.model_executor.layers.usp import USP
 
-    previous = _configure(mode, head_groups)
-    try:
+    with _configured(mode, head_groups):
         return USP(q, k, v, **kwargs)
-    finally:
-        _set_config(previous)
 
 
 def _usp_worker(rank, world_size, init_method, kernel_issue):
     import torch
-    import torch.distributed as dist
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method) as device:
         _OPTIONS["kernel_issue"] = kernel_issue
         generator = torch.Generator(device=device).manual_seed(rank)
         heads = 6 * world_size
@@ -825,10 +794,6 @@ def _usp_worker(rank, world_size, init_method, kernel_issue):
         expected = _usp(kq, kk, kv, "default", 1, kv_head_repeat=2, combine_qkv_a2a=True)
         actual = _usp(kq, kk, kv, "sdma", 2, kv_head_repeat=2)
         torch.testing.assert_close(actual, expected, msg=lambda m: f"grouped-query: {m}")
-        dist.barrier()
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_usp_on_sdma_matches_rccl(accelerator_ranks, kernel_issue):
@@ -837,50 +802,32 @@ def test_usp_on_sdma_matches_rccl(accelerator_ranks, kernel_issue):
 
 def _usp_fp8_worker(rank, world_size, init_method, kernel_issue):
     import torch
-    import torch.distributed as dist
 
-    from xfuser.core.attention.spec import AttentionBackendType
-    from xfuser.core.distributed import fp8_comms, get_runtime_state
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
 
-    runtime = None
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    scale = 0.02
+    with _ranks(rank, world_size, init_method) as device:
         _OPTIONS["kernel_issue"] = kernel_issue
-        runtime = get_runtime_state()
-        runtime.set_attention_backend(AttentionBackendType.AITER_FP8.name)
-        # Synced scales, as after calibration (a fixed --fp8_comms_scale): `owner` stands for the transformer.
-        scale = 0.02
-        attn, owner = torch.nn.Linear(1, 1, device=device), torch.nn.Module()
-        fp8_comms.register_fp8_comms_eligible_modules(owner, [attn])
-        fp8_comms.install_fp8_comms_layer_state(owner, [attn])
-        runtime.fp8_comms = fp8_comms.Fp8CommsState(fixed_scale=scale)
-        runtime.fp8_comms.register_model(owner, 1)
-        generator = torch.Generator(device=device).manual_seed(rank)
-        q, k, v = (_bhsd(generator, device, 1, 256, 2 * world_size, head_dim=128) for _ in range(3))
-        for name, kwargs in {
-            "plain": {},
-            "trailing pad": {"attention_kwargs": {"valid_kv_len": world_size * 256 - 7}},
-        }.items():
-            expected = _usp(q, k, v, "default", 1, attn_layer=attn, **kwargs)
-            packed = _usp(q, k, v, "packed", 2, attn_layer=attn, **kwargs)
-            actual = _usp(q, k, v, "sdma", 2, attn_layer=attn, **kwargs)
-            assert not usp_sdma._warned, f"{name}: the call left the path: {usp_sdma._warned}"
-            assert actual.dtype == q.dtype
-            torch.testing.assert_close(actual, packed, rtol=0, atol=0, msg=lambda m: f"{name}, sdma vs packed: {m}")
-            # Both dequantize the output's FP8 grid; the backend may round bshd views and
-            # contiguous bhsd differently.
-            error = (actual.float() - expected.float()).abs()
-            assert error.max().item() <= 3 * scale and error.mean().item() <= scale / 4, (
-                f"{name}: max {error.max().item():.4f}, mean {error.mean().item():.5f}"
-            )
-        dist.barrier()
-    finally:
-        if runtime is not None:
-            runtime.fp8_comms = None
-        destroy_model_parallel()
-        destroy_distributed_environment()
+        attn = torch.nn.Linear(1, 1, device=device)
+        with _fp8_comms(attn, scale):
+            generator = torch.Generator(device=device).manual_seed(rank)
+            q, k, v = (_bhsd(generator, device, 1, 256, 2 * world_size, head_dim=128) for _ in range(3))
+            for name, kwargs in {
+                "plain": {},
+                "trailing pad": {"attention_kwargs": {"valid_kv_len": world_size * 256 - 7}},
+            }.items():
+                expected = _usp(q, k, v, "default", 1, attn_layer=attn, **kwargs)
+                packed = _usp(q, k, v, "packed", 2, attn_layer=attn, **kwargs)
+                actual = _usp(q, k, v, "sdma", 2, attn_layer=attn, **kwargs)
+                assert not usp_sdma._warned, f"{name}: the call left the path: {usp_sdma._warned}"
+                assert actual.dtype == q.dtype
+                torch.testing.assert_close(actual, packed, rtol=0, atol=0, msg=lambda m: f"{name}, sdma vs packed: {m}")
+                # Both dequantize the output's FP8 grid; the backend may round bshd views and
+                # contiguous bhsd differently.
+                error = (actual.float() - expected.float()).abs()
+                assert error.max().item() <= 3 * scale and error.mean().item() <= scale / 4, (
+                    f"{name}: max {error.max().item():.4f}, mean {error.mean().item():.5f}"
+                )
 
 
 def test_usp_on_sdma_carries_fp8_communication(accelerator_ranks, kernel_issue):
@@ -983,10 +930,8 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
     from types import SimpleNamespace
 
     import torch
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
     from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
     from xfuser.model_executor.layers.usp import USP
@@ -1004,12 +949,9 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
             attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group(), pack=pack
         )
 
-    # The FlyDSL pack serves inference only. A pool rank runs its next test in the mode this one leaves.
-    grad_enabled = torch.is_grad_enabled()
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    # The FlyDSL pack serves inference only; the grad mode is restored for the pool rank's next test.
+    with _ranks(rank, world_size, init_method) as device, torch.set_grad_enabled(not fused):
         torch._dynamo.config.recompile_limit = 64
-        torch.set_grad_enabled(not fused)
         _OPTIONS["kernel_issue"] = kernel_issue
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
@@ -1020,8 +962,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
             if transposed:
                 # As the runner stores them on gfx942.
                 transpose_plain_linears(attn)
-            previous = _configure("sdma", groups, overlap_qkv=True)
-            try:
+            with _configured("sdma", groups, overlap_qkv=True):
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_layout[0] == world_size
                 assert attn._xfuser_sdma_qkv_transposed == transposed
@@ -1049,13 +990,6 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
                                 f"{groups} groups, transposed {transposed}, compiled {compiled}, call {call}: {m}"
                             ),
                         )
-            finally:
-                _set_config(previous)
-        dist.barrier()
-    finally:
-        torch.set_grad_enabled(grad_enabled)
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel_issue, fused):
@@ -1066,10 +1000,8 @@ def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
     from types import SimpleNamespace
 
     import torch
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
     from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
     from xfuser.model_executor.layers.usp import USP
@@ -1086,8 +1018,7 @@ def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
             attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group()
         )
 
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method) as device:
         torch._dynamo.config.recompile_limit = 64
         _OPTIONS["kernel_issue"] = kernel_issue
         torch.manual_seed(0)  # the same weights on every rank
@@ -1099,8 +1030,7 @@ def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
             setattr(attn, name, quantized)
         generator = torch.Generator(device=device).manual_seed(rank)
         for groups in (2, 3):
-            previous = _configure("sdma", groups, overlap_qkv=True)
-            try:
+            with _configured("sdma", groups, overlap_qkv=True):
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_mxfp6, "the MXFP6 Q/K/V were not split into head groups"
                 for compiled in (False, True):
@@ -1121,12 +1051,6 @@ def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
                             rtol=1.6e-2,
                             msg=lambda m: f"{groups} groups, compiled {compiled}, call {call}: {m}",
                         )
-            finally:
-                _set_config(previous)
-        dist.barrier()
-    finally:
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_issue):
@@ -1146,11 +1070,9 @@ def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
     from types import SimpleNamespace
 
     import torch
-    import torch.distributed as dist
 
     from xfuser.core.attention.spec import AttentionBackendType
-    from xfuser.core.distributed import fp8_comms, get_runtime_state, get_ulysses_parallel_group
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.core.distributed import fp8_comms, get_ulysses_parallel_group
     from xfuser.model_executor.layers import usp_sdma
     from xfuser.model_executor.layers.usp import USP
 
@@ -1187,29 +1109,15 @@ def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
             quant_pack=quant_pack(attn, rotary) if fused else None,
         )
 
-    grad_enabled = torch.is_grad_enabled()
-    runtime = None
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method) as device, torch.set_grad_enabled(False):
         torch._dynamo.config.recompile_limit = 64
-        torch.set_grad_enabled(False)
         _OPTIONS["kernel_issue"] = kernel_issue
-        runtime = get_runtime_state()
-        # As the runtime's backend it prepares the rotation its FP8 path applies to Q and K.
-        runtime.set_attention_backend(AttentionBackendType.AITER_FP8.name)
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
             attn.keep_norms_in_fp32()
-        # Synced scales, as after calibration: `owner` stands for the transformer.
-        owner = torch.nn.Module()
-        fp8_comms.register_fp8_comms_eligible_modules(owner, [attn])
-        fp8_comms.install_fp8_comms_layer_state(owner, [attn])
-        runtime.fp8_comms = fp8_comms.Fp8CommsState(fixed_scale=scale)
-        runtime.fp8_comms.register_model(owner, 1)
         generator = torch.Generator(device=device).manual_seed(rank)
-        previous = _configure("sdma", 2, overlap_qkv=True)
-        try:
+        with _fp8_comms(attn, scale), _configured("sdma", 2, overlap_qkv=True):
             usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
             if fused:
                 from xfuser.model_executor.layers import fused_qkv_norm_rope_flux3_flydsl as fused_module
@@ -1243,15 +1151,6 @@ def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
                     assert error.max().item() <= 3 * scale and error.mean().item() <= scale / 4, (
                         f"compiled {compiled}, call {call}: max {error.max().item():.4f}, mean {error.mean().item():.5f}"
                     )
-        finally:
-            _set_config(previous)
-        dist.barrier()
-    finally:
-        if runtime is not None:
-            runtime.fp8_comms = None
-        torch.set_grad_enabled(grad_enabled)
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_grouped_qkv_projection_carries_fp8_communication(accelerator_ranks, kernel_issue, fused):
@@ -1262,10 +1161,8 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
     from types import SimpleNamespace
 
     import torch
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
 
     Attention, make = _grouped_model(fused)
@@ -1280,20 +1177,16 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
             x = x + out.transpose(1, 2).flatten(2)[..., : x.shape[-1]]
         return x
 
-    # The FlyDSL pack serves inference only. A pool rank runs its next test in the mode this one leaves.
-    grad_enabled = torch.is_grad_enabled()
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    # The FlyDSL pack serves inference only; the grad mode is restored for the pool rank's next test.
+    with _ranks(rank, world_size, init_method, compiled=True) as device, torch.set_grad_enabled(not fused):
         torch._dynamo.config.recompile_limit = 64
-        torch.set_grad_enabled(not fused)
         _OPTIONS["kernel_issue"] = True
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
             attn.keep_norms_in_fp32()
         generator = torch.Generator(device=device).manual_seed(rank)
-        previous = _configure("sdma", 2, overlap_qkv=True)
-        try:
+        with _configured("sdma", 2, overlap_qkv=True):
             usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
             if fused:
                 _assert_pack_engages(attn, make, generator, device, world_size, 2)
@@ -1319,15 +1212,6 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
                     atol=0 if exact else 1e-2,
                     msg=lambda m: f"step {step}: {m}",
                 )
-        finally:
-            _set_config(previous)
-        dist.barrier()
-    finally:
-        torch.set_grad_enabled(grad_enabled)
-        torch.compiler.reset()
-        torch.cuda.synchronize()
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 @pytest.mark.parametrize("world_size", [4, 8])
@@ -1341,10 +1225,8 @@ def _grouped_call_order_worker(rank, world_size, init_method):
     from types import SimpleNamespace
 
     import torch
-    import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp_sdma
 
     Attention, make = _grouped_model()
@@ -1373,17 +1255,13 @@ def _grouped_call_order_worker(rank, world_size, init_method):
                     stack.append(n)
         return seen
 
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    with _ranks(rank, world_size, init_method, compiled=True) as device:
         torch.manual_seed(0)
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
-        previous = _configure("packed", 2, overlap_qkv=True)
-        try:
+        with _configured("packed", 2, overlap_qkv=True):
             usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
             x = torch.randn(1, 192, 256, device=device, dtype=torch.bfloat16)
             torch.compile(layer, backend=capture, fullgraph=True)(attn, x)
-        finally:
-            _set_config(previous)
         (graph,) = graphs
         ops = [n for n in graph.graph.nodes if n.op == "call_function" and "sdma_ulysses_" in str(n.target)]
         begins = [n for n in ops if "sdma_ulysses_begin" in str(n.target)]
@@ -1391,11 +1269,6 @@ def _grouped_call_order_worker(rank, world_size, init_method):
         assert len(begins) == len(finishes) == 2, [str(n.target) for n in ops]
         # Only a data dependency keeps Inductor from opening the second call while the first is open.
         assert finishes[0] in inputs_of(begins[1]), "the second call's begin does not depend on the first's finish"
-        dist.barrier()
-    finally:
-        torch.compiler.reset()
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 def test_a_grouped_call_opens_after_the_previous_one_finishes(accelerator_ranks):
@@ -1403,21 +1276,14 @@ def test_a_grouped_call_opens_after_the_previous_one_finishes(accelerator_ranks)
 
 
 def _lost_flag_worker(rank, world_size, init_method, first_mode, kernel_issue):
-    import os
     import time
 
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    os.environ["XDIT_SDMA_WAIT_S"] = "2"
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.core.distributed.sdma import transport
-
-    # The mode at the first use of the transport, when the watchdog starts.
-    previous_mode = transport.set_on_timeout(first_mode)
     case = (1, 64, 64, 5, 5, 0, 0, True, 1, False)
-    try:
-        _setup(rank, world_size, init_method, world_size)
+    # The mode at the first use of the transport, when the watchdog starts.
+    with _on_timeout(first_mode, "2") as transport, _ranks(rank, world_size, init_method):
         exchange_mismatches(get_ulysses_parallel_group(), case, 0, kernel_issue=kernel_issue)
         # A process that used the transport in abort mode, for example a long-lived test rank,
         # can change to raise mode: then a lost flag raises, and does not abort the process.
@@ -1438,10 +1304,6 @@ def _lost_flag_worker(rank, world_size, init_method, first_mode, kernel_issue):
         every = [None] * world_size
         dist.all_gather_object(every, message)
         assert every[0] == "" and "wait 1, flag words [0] never set" in every[1], every
-    finally:
-        transport.set_on_timeout(previous_mode)
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 @pytest.mark.parametrize("first_mode", ["raise", "abort"])
@@ -1452,23 +1314,21 @@ def test_lost_flag_is_reported_by_the_rank_that_waited(accelerator_ranks, first_
 def _held_wait_worker(rank, world_size, init_method, first_mode, kernel_issue):
     import os
     import threading
+    from unittest import mock
 
     import torch
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    os.environ["XDIT_SDMA_WAIT_S"] = "2"
-    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
-    from xfuser.core.distributed.sdma import transport
-
     # The watchdog calls os.abort(). Record the call, so that the rank can let its stream go on.
-    real_abort, aborted = os.abort, threading.Event()
-    os.abort = aborted.set
-    # The mode at the first use of the transport, when the watchdog starts.
-    previous_mode = transport.set_on_timeout(first_mode)
+    aborted = threading.Event()
     nbytes = 1 << 20
-    try:
-        device = _setup(rank, world_size, init_method, world_size)
+    # The mode at the first use of the transport, when the watchdog starts.
+    with (
+        mock.patch.object(os, "abort", aborted.set),
+        _on_timeout(first_mode, "2") as transport,
+        _ranks(rank, world_size, init_method) as device,
+    ):
         stream = torch.cuda.current_stream()
         g = transport.group_for(get_ulysses_parallel_group(), kernel_issue)
         inbox = g.buffer("inbox", nbytes)
@@ -1500,11 +1360,6 @@ def _held_wait_worker(rank, world_size, init_method, first_mode, kernel_issue):
         dist.all_gather_object(every, (aborted.is_set(), message))
         assert every[0] == (False, ""), every
         assert every[1][0] and "flag words [0] never set" in every[1][1], every
-    finally:
-        transport.set_on_timeout(previous_mode)
-        os.abort = real_abort
-        destroy_model_parallel()
-        destroy_distributed_environment()
 
 
 @pytest.mark.parametrize("first_mode", ["raise", "abort"])

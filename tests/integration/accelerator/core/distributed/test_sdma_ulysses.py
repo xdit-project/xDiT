@@ -926,7 +926,7 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
         assert packed is None, "the FlyDSL pack took a call on an architecture it does not serve"
 
 
-def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
+def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp6=False):
     from types import SimpleNamespace
 
     import torch
@@ -957,8 +957,16 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
             attn.keep_norms_in_fp32()
+        if mxfp6:
+            from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+
+            for name in ("to_q", "to_k", "to_v"):
+                linear = getattr(attn, name)
+                quantized = xFuserMXFP6Linear(linear.in_features, linear.out_features, device=device)
+                quantized.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
+                setattr(attn, name, quantized)
         generator = torch.Generator(device=device).manual_seed(rank)
-        for groups, transposed in ((2, False), (3, False), (2, True)):
+        for groups, transposed in ((2, False), (3, False)) + (() if mxfp6 else ((2, True),)):
             if transposed:
                 # As the runner stores them on gfx942.
                 transpose_plain_linears(attn)
@@ -966,6 +974,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_layout[0] == world_size
                 assert attn._xfuser_sdma_qkv_transposed == transposed
+                assert attn._xfuser_sdma_qkv_mxfp6 == mxfp6, "the Q/K/V linears were split as the wrong kind"
                 if fused:
                     _assert_pack_engages(attn, make, generator, device, world_size, groups)
                 for compiled in (False, True):
@@ -978,8 +987,9 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused):
                         _configure("default", 1)
                         expected = plain(attn, x, rotary)
                         _configure("sdma", groups, overlap_qkv=True)
-                        # Compiled, the norm stays in fp32 where the eager reference rounds to
-                        # bf16 in between; the FlyDSL pack rounds once, after its fp32 rotation,
+                        # Each group's GEMM (MXFP6 too) computes its rows of the whole projection
+                        # exactly. Compiled, the norm stays in fp32 where the eager reference rounds
+                        # to bf16 in between; the FlyDSL pack rounds once, after its fp32 rotation,
                         # with a fast rsqrt: differences of a bf16 step.
                         torch.testing.assert_close(
                             actual,
@@ -996,63 +1006,6 @@ def test_grouped_qkv_projection_matches_the_plain_path(accelerator_ranks, kernel
     accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, fused))
 
 
-def _grouped_mxfp6_worker(rank, world_size, init_method, kernel_issue):
-    from types import SimpleNamespace
-
-    import torch
-    from xfuser.core.distributed import get_ulysses_parallel_group
-
-    from xfuser.model_executor.layers import usp_sdma
-    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
-    from xfuser.model_executor.layers.usp import USP
-
-    Attention, make = _grouped_model()
-    norm_rope = make(None, None)[0]
-
-    def plain(attn, x):
-        q, k, v = (m(x).unflatten(-1, (-1, HEAD_DIM)) for m in (attn.to_q, attn.to_k, attn.to_v))
-        return USP(*(t.transpose(1, 2) for t in norm_rope(q, k, v)))
-
-    def grouped(attn, x):
-        return usp_sdma.grouped_qkv_attention(
-            attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group()
-        )
-
-    with _ranks(rank, world_size, init_method) as device:
-        torch._dynamo.config.recompile_limit = 64
-        _OPTIONS["kernel_issue"] = kernel_issue
-        torch.manual_seed(0)  # the same weights on every rank
-        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
-        for name in ("to_q", "to_k", "to_v"):
-            linear = getattr(attn, name)
-            quantized = xFuserMXFP6Linear(linear.in_features, linear.out_features, device=device)
-            quantized.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
-            setattr(attn, name, quantized)
-        generator = torch.Generator(device=device).manual_seed(rank)
-        for groups in (2, 3):
-            with _configured("sdma", groups, overlap_qkv=True):
-                usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
-                assert attn._xfuser_sdma_qkv_mxfp6, "the MXFP6 Q/K/V were not split into head groups"
-                for compiled in (False, True):
-                    fn = torch.compile(grouped) if compiled else grouped
-                    for call in range(3):
-                        x = torch.randn(1, 192, 256, generator=generator, device=device, dtype=torch.bfloat16)
-                        actual = fn(attn, x)
-                        assert actual is not None, "the grouped path declined the call"
-                        _configure("default", 1)
-                        expected = plain(attn, x)
-                        _configure("sdma", groups, overlap_qkv=True)
-                        # Each group's GEMM computes its rows of the whole projection exactly;
-                        # compiled, the norm stays in fp32 where the eager reference rounds.
-                        torch.testing.assert_close(
-                            actual,
-                            expected,
-                            atol=1e-2 if compiled else 1e-5,
-                            rtol=1.6e-2,
-                            msg=lambda m: f"{groups} groups, compiled {compiled}, call {call}: {m}",
-                        )
-
-
 def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_issue):
     import importlib.util
 
@@ -1063,7 +1016,7 @@ def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_is
     arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
     if arch != "gfx950":
         pytest.skip(f"AITER's MXFP6 GEMM requires gfx950, found {arch}")
-    accelerator_ranks(_grouped_mxfp6_worker, world_size=4, timeout=900, args=(kernel_issue,))
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, True))
 
 
 def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):

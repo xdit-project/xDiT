@@ -184,8 +184,8 @@ def _resblock_forward(self, x, feat_cache=None, feat_idx=[0]):  # noqa: B006 - d
 def _causal_conv_forward(self, x, cache_x=None):
     ctx: _Ctx = self._xfuser_sharded_ctx
     hist = _HISTORY.get(self.kernel_size)
-    if ctx.active and all(k == 1 for k in self.kernel_size):
-        return _pointwise(x, self.weight, self.bias)
+    if ctx.active and all(k == 1 for k in self.kernel_size[-2:]):
+        return _pointwise(self, x, cache_x)
     if not ctx.active or hist is None:
         assert not ctx.active or self.kernel_size[-2:] == (1, 1), f"spatial conv {self.kernel_size} without halos"
         return self._xfuser_orig_forward(x, cache_x)
@@ -253,10 +253,23 @@ def _gemm(x2, weight, bias):
     return torch.mm(x2, w) if bias is None else torch.addmm(bias, x2, w)
 
 
-def _pointwise(x, weight, bias):
-    """A 1x1(x1) conv of x [1, C, T, H, W] (any strides), returned channels-last."""
+def _pointwise(conv, x, cache_x=None):
+    """A spatially 1x1 causal conv (kt x 1 x 1, kt >= 1) of x [1, C, T, H, W] (any strides), returned channels-last:
+    one GEMM over the kt frames each output frame sees (cached ones, else zeros, in front)."""
     _, C, T, H, W = x.shape
-    y = _gemm(x[0].permute(1, 2, 3, 0).reshape(-1, C), weight, bias)
+    xs = x[0].permute(1, 2, 3, 0)
+    kt = conv.kernel_size[0] if len(conv.kernel_size) == 3 else 1
+    if kt == 1:
+        y = _gemm(xs.reshape(-1, C), conv.weight, conv.bias)
+    else:
+        pad = conv._padding[4]
+        nc = 0 if cache_x is None else min(cache_x.shape[2], pad)
+        front = [cache_x[0, :, cache_x.shape[2] - nc :].permute(1, 2, 3, 0)] if nc else []
+        if nc < pad:
+            front.insert(0, xs.new_zeros(pad - nc, H, W, C))
+        a = torch.cat(front + [xs])
+        cols = torch.cat([a[k : k + T] for k in range(kt)], dim=-1).view(-1, kt * C)
+        y = torch.addmm(conv.bias, cols, K._w2(conv.weight))  # K order (kt, cin)
     return y.view(T, H, W, -1).permute(3, 0, 1, 2).unsqueeze(0)
 
 

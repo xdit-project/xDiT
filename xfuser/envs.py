@@ -109,6 +109,10 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     "XDIT_SDMA_LIB": lambda: os.environ.get("XDIT_SDMA_LIB", ""),
     "XDIT_SDMA_WAIT_S": lambda: os.environ.get("XDIT_SDMA_WAIT_S", "30"),
     "XDIT_SDMA_ALLOW_UNTESTED": lambda: os.environ.get("XDIT_SDMA_ALLOW_UNTESTED", "0"),
+    # Convolution of the sharded VAE decode (--parallel_vae_impl sharded): empty uses AITER's FlyDSL
+    # implicit-GEMM conv when available, "triton" forces the built-in Triton kernel, "module:function" names
+    # another conv with flydsl_conv_implicit's signature.
+    "XDIT_VAE_SHARDED_CONV": lambda: os.environ.get("XDIT_VAE_SHARDED_CONV", ""),
 }
 
 

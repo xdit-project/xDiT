@@ -305,6 +305,23 @@ class PLATFORM(Requirement):
         return None
 
 
+@dataclass(frozen=True)
+class NOT_PLATFORM(Requirement):
+    """The backend must not run on this accelerator platform.
+
+    For kernels a platform reports as present but cannot execute -- a Triton
+    package that imports under the CANN backend on Ascend, say. Every other
+    platform is untouched: only this one is refused, and its reason names it.
+    """
+
+    name: str
+
+    def unmet(self) -> Optional[str]:
+        if _platform() == self.name:
+            return f"not supported on {self.name}"
+        return None
+
+
 @functools.lru_cache(maxsize=1)
 def _platform() -> str:
     """The accelerator this process can actually reach, or "cpu".

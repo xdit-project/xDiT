@@ -347,6 +347,22 @@ def compute_sparge_block_mask(
     block_m: int = 128,
     block_n: int = 128,
 ) -> torch.Tensor:
+    # NPU guard. Coverage: the Sparge block-mask paths that reach this builder
+    # are flex_sparge (FLEX_BLOCK_SPARGE) and the AITER Sparge rows (aiter_mha_v4
+    # *_SPARGE, aiter_sage AITER_SPARGE). The FLEX family is also rejected at
+    # backend selection by the flex spec's NOT_PLATFORM("npu"); the AITER Sage
+    # Sparge row has only a symbol gate, so this guard stays the final
+    # interception there. The SSTA path (flex_block via setup_ssta) never reaches
+    # this builder; it is covered by the backend-selection gate alone. The
+    # block-map Triton kernels are ROCm/CUDA-only.
+    from xfuser.envs import _is_npu
+
+    if _is_npu():
+        raise RuntimeError(
+            "Sparge attention is not enabled on NPU: the "
+            "block-map Triton kernels are ROCm/CUDA-only. Use a dense attention "
+            "backend on NPU."
+        )
     try:
         from xfuser.core.sparge_attention.block_mask import get_block_map_meansim
     except ModuleNotFoundError as error:

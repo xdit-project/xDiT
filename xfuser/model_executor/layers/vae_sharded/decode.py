@@ -184,6 +184,8 @@ def _resblock_forward(self, x, feat_cache=None, feat_idx=[0]):  # noqa: B006 - d
 def _causal_conv_forward(self, x, cache_x=None):
     ctx: _Ctx = self._xfuser_sharded_ctx
     hist = _HISTORY.get(self.kernel_size)
+    if ctx.active and all(k == 1 for k in self.kernel_size):
+        return _pointwise(x, self.weight, self.bias)
     if not ctx.active or hist is None:
         assert not ctx.active or self.kernel_size[-2:] == (1, 1), f"spatial conv {self.kernel_size} without halos"
         return self._xfuser_orig_forward(x, cache_x)
@@ -222,14 +224,15 @@ def _attention_forward(self, x):
     if not ctx.active:
         return self._xfuser_orig_forward(x)
     identity = x
-    b, C, t, Hb, W = x.shape
+    _, C, t, Hb, W = x.shape
     heights = ctx.band_heights
     assert heights[ctx.rank] == Hb, (heights, Hb)
     mh = max(heights)
-    xf = x.permute(0, 2, 1, 3, 4).reshape(b * t, C, Hb, W)
-    qkv = self.to_qkv(self.norm(xf)).reshape(b * t, 1, C * 3, -1).permute(0, 1, 3, 2).contiguous()
+    xs = torch.empty(t, Hb, W, C, device=x.device, dtype=x.dtype)
+    K.norm_silu_into(x, self.norm.gamma.view(-1), self.norm.scale, xs, silu=False)
+    qkv = _gemm(xs.view(-1, C), self.to_qkv.weight, self.to_qkv.bias).view(t, 1, Hb * W, 3 * C)
     q, kv = qkv[..., :C], qkv[..., C:]
-    padded = torch.zeros(b * t, 1, mh * W, 2 * C, device=x.device, dtype=x.dtype)
+    padded = torch.zeros(t, 1, mh * W, 2 * C, device=x.device, dtype=x.dtype)
     padded[:, :, : Hb * W] = kv
     if ctx.world == 1:
         KV = kv
@@ -238,8 +241,23 @@ def _attention_forward(self, x):
         dist.all_gather(parts, padded, group=ctx.group)
         KV = torch.cat([p[:, :, : h * W] for p, h in zip(parts, heights)], dim=2)
     y = K.attention(q.contiguous(), KV[..., :C].contiguous(), KV[..., C:].contiguous())
-    y = self.proj(y.squeeze(1).permute(0, 2, 1).reshape(b * t, C, Hb, W))
-    return y.view(b, t, C, Hb, W).permute(0, 2, 1, 3, 4) + identity
+    y = _gemm(y.view(-1, C), self.proj.weight, self.proj.bias).view(t, Hb, W, C)
+    y += identity[0].permute(1, 2, 3, 0)
+    return y.permute(3, 0, 1, 2).unsqueeze(0)
+
+
+def _gemm(x2, weight, bias):
+    """A 1x1 conv on channels-last pixels [P, Cin] -> [P, Cout]. A GEMM, not the conv: MIOpen times its algorithms
+    the first time it meets a shape, so with a cold cache the conv's output differed from process to process."""
+    w = weight.view(weight.shape[0], -1).t()
+    return torch.mm(x2, w) if bias is None else torch.addmm(bias, x2, w)
+
+
+def _pointwise(x, weight, bias):
+    """A 1x1(x1) conv of x [1, C, T, H, W] (any strides), returned channels-last."""
+    _, C, T, H, W = x.shape
+    y = _gemm(x[0].permute(1, 2, 3, 0).reshape(-1, C), weight, bias)
+    return y.view(T, H, W, -1).permute(3, 0, 1, 2).unsqueeze(0)
 
 
 class _UpConv(torch.nn.Module):

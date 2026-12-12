@@ -90,9 +90,18 @@ def _worker(rank, world_size, init_method, family, halos):
             small = vae.decode(zs).sample.float()
             rel = float((small - small_ref).norm() / small_ref.norm())
             assert rel < 2e-2, f"two-row bands differ from the stock decode by {rel:.3e}"
-            # fewer latent rows than ranks: every rank runs diffusers' own decode
+            # fewer latent rows than ranks: every rank runs diffusers' own decode (not bitwise against another
+            # instance: with a cold cache MIOpen may time its way to other conv algorithms)
             zt = z[:, :, :, : world_size - 1]
-            assert torch.equal(vae.decode(zt).sample, _small().decode(zt).sample)
+            sharded, real = [], wsd._decode_band
+            wsd._decode_band = lambda *a: sharded.append(1) or real(*a)
+            try:
+                own = vae.decode(zt).sample.float()
+            finally:
+                wsd._decode_band = real
+            assert not sharded, "fewer latent rows than ranks must not take the sharded path"
+            stock = _small().decode(zt).sample.float()
+            assert float((own - stock).norm() / stock.norm()) < 2e-2
         # bound per instance: a fresh VAE still decodes with diffusers' own modules
         assert "forward" not in vars(_small().decoder.up_blocks[0].resnets[0])
         dist.barrier()

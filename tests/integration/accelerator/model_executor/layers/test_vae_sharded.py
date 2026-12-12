@@ -4,8 +4,14 @@ import pytest
 
 pytestmark = [pytest.mark.multi_gpu]
 
-# family -> latent frames; Qwen-Image-2.1 decodes one image
-_LATENTS = {"wan": 3, "qwenimage21": 1, "hunyuanvideo15": 3}
+# family -> latent shape after the batch; Qwen-Image-2.1 decodes one frame, the GroupNorm VAEs 2D images
+_LATENTS = {
+    "wan": (16, 3, 16, 24),
+    "qwenimage21": (16, 1, 16, 24),
+    "hunyuanvideo15": (16, 3, 16, 24),
+    "kl": (4, 16, 24),
+    "flux2": (8, 16, 24),
+}
 _FAMILIES = list(_LATENTS)
 
 
@@ -30,6 +36,19 @@ def _small_vae(family):
             spatial_compression_ratio=8,
             temporal_compression_ratio=4,
         )
+    elif family in ("kl", "flux2"):
+        import diffusers
+
+        # mid-block attention, two upsamplers, 1x1 shortcuts where the width changes
+        cls = diffusers.AutoencoderKL if family == "kl" else diffusers.AutoencoderKLFlux2
+        vae = cls(
+            down_block_types=("DownEncoderBlock2D",) * 3,
+            up_block_types=("UpDecoderBlock2D",) * 3,
+            block_out_channels=(32, 64, 64),
+            layers_per_block=1,
+            latent_channels=_LATENTS[family][0],
+            norm_num_groups=8,
+        )
     else:
         from diffusers import AutoencoderKLQwenImage21
 
@@ -43,9 +62,10 @@ def _small_vae(family):
             temperal_downsample=[False, True, True],
             scale_factor_spatial=8,
         )
-    for p in vae.parameters():  # non-trivial norm scales and biases
+    for name, p in vae.named_parameters():  # non-trivial norm scales and biases
         if p.dim() <= 1 or p.shape[1:] == (1, 1, 1):
-            p.data.normal_(1.0 if p.dim() > 1 else 0.0, 0.1)
+            scale = p.dim() > 1 or ("norm" in name and name.endswith("weight"))
+            p.data.normal_(1.0 if scale else 0.0, 0.1)
     return vae.to(device="cuda", dtype=torch.bfloat16).eval()
 
 
@@ -60,9 +80,11 @@ def _worker(rank, world_size, init_method, family, halos):
     dist.init_process_group("nccl", init_method=init_method, rank=rank, world_size=world_size)
     try:
         g = torch.Generator(device="cuda").manual_seed(1)
-        z = torch.randn(1, 16, _LATENTS[family], 16, 24, device="cuda", dtype=torch.bfloat16, generator=g)
+        z = torch.randn(1, *_LATENTS[family], device="cuda", dtype=torch.bfloat16, generator=g)
+        # the reference is diffusers' decode in fp32: the sharded one rounds less often than diffusers' bf16 decode,
+        # which is ~2% off fp32 on these small random GroupNorm VAEs
         with torch.inference_mode():
-            ref = _small().decode(z).sample.float()
+            ref = _small().float().decode(z.float()).sample
         outs = {}
         for halo in halos:
             vae = _small()
@@ -72,7 +94,7 @@ def _worker(rank, world_size, init_method, family, halos):
                     out = vae.decode(z).sample.float()
             assert out.shape == ref.shape
             rel = float((out - ref).norm() / ref.norm())
-            assert rel < 2e-2, f"{halo}: sharded decode differs from the stock decode by {rel:.3e}"
+            assert rel < 2e-2, f"{halo}: sharded decode differs from the fp32 decode by {rel:.3e}"
             outs[halo] = out
         if len(outs) == 2:
             a, b = outs.values()
@@ -97,14 +119,14 @@ def _worker(rank, world_size, init_method, family, halos):
             assert torch.equal(both[0:1], vae.decode(z).sample)
             assert torch.equal(both[1:2], vae.decode(0.5 * z).sample)
             # bands of one or two latent rows (no interior rows to overlap the exchange with)
-            zs = z[:, :, :, : 2 * world_size - 1]
-            small_ref = _small().decode(zs).sample.float()
+            zs = z[..., : 2 * world_size - 1, :]
+            small_ref = _small().float().decode(zs.float()).sample
             small = vae.decode(zs).sample.float()
             rel = float((small - small_ref).norm() / small_ref.norm())
-            assert rel < 2e-2, f"two-row bands differ from the stock decode by {rel:.3e}"
+            assert rel < 2e-2, f"two-row bands differ from the fp32 decode by {rel:.3e}"
             # fewer latent rows than ranks: every rank runs diffusers' own decode (not bitwise against another
             # instance: with a cold cache MIOpen may time its way to other conv algorithms)
-            zt = z[:, :, :, : world_size - 1]
+            zt = z[..., : world_size - 1, :]
             sharded, real = [], wsd._decode_band
             wsd._decode_band = lambda *a: sharded.append(1) or real(*a)
             try:
@@ -126,7 +148,11 @@ def _worker(rank, world_size, init_method, family, halos):
 
 
 def _family(name):
-    classes = {"qwenimage21": "AutoencoderKLQwenImage21", "hunyuanvideo15": "AutoencoderKLHunyuanVideo15"}
+    classes = {
+        "qwenimage21": "AutoencoderKLQwenImage21",
+        "hunyuanvideo15": "AutoencoderKLHunyuanVideo15",
+        "flux2": "AutoencoderKLFlux2",
+    }
     if name in classes:
         import diffusers
 

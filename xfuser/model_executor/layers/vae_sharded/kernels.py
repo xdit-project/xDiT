@@ -6,7 +6,8 @@ conv runs without padding in H and with zero padding in W.
 
 - `conv_halo`: 3x3x3 or 3x3 conv over such a buffer. AITER's FlyDSL implicit-GEMM conv when available (tile hints
   for the Wan widths when it supports them), else a Triton implicit-GEMM kernel.
-- `norm_silu_into`: Wan RMS norm (+ SiLU) of a pixel-major tensor written into a (strided) buffer view.
+- `norm_silu_into`: Wan RMS norm (+ SiLU) of a pixel-major tensor written into a (strided) buffer view;
+  `affine_silu_into` the same with a per-channel scale and shift (a GroupNorm folded by `gn_stats` / `gn_affine`).
 - `up_conv2d_halo`: nearest-exact 2x upsample + 3x3 conv read straight from a haloed source (no 4x tensor).
 - `halo_pack` / `halo_unpack`: edge rows of the new frames to/from contiguous halo messages.
 - `attention`: single-head attention at head dim 384 as two GEMMs and an fp32 softmax (torch SDPA takes a slow
@@ -306,7 +307,7 @@ def up_conv2d_halo(x, weight, bias):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# RMS norm (+ SiLU), halo pack / unpack
+# RMS norm or per-channel affine (+ SiLU), halo pack / unpack
 # ---------------------------------------------------------------------------------------------------------------
 
 
@@ -315,6 +316,7 @@ def _norm_silu_kernel(
     X,
     OUT,
     GAMMA,
+    SHIFT,
     P,
     HW,
     W,
@@ -330,6 +332,7 @@ def _norm_silu_kernel(
     BC: tl.constexpr,
     BP: tl.constexpr,
     SILU: tl.constexpr,
+    AFFINE: tl.constexpr,
 ):
     p = tl.program_id(0) * BP + tl.arange(0, BP)
     c = tl.arange(0, BC)
@@ -342,8 +345,12 @@ def _norm_silu_kernel(
     m = pm[:, None] & cm[None, :]
     x = tl.load(X + (t.to(tl.int64) * sxt + h * sxh + w * sxw)[:, None] + (c * sxc)[None, :], mask=m, other=0.0)
     x = x.to(tl.float32)
-    nrm = tl.sqrt(tl.sum(x * x, axis=1))
-    y = x / tl.maximum(nrm, 1e-12)[:, None] * scale * tl.load(GAMMA + c, mask=cm, other=0.0).to(tl.float32)[None, :]
+    g = tl.load(GAMMA + c, mask=cm, other=0.0).to(tl.float32)[None, :]
+    if AFFINE:
+        y = x * g + tl.load(SHIFT + c, mask=cm, other=0.0)[None, :]
+    else:
+        nrm = tl.sqrt(tl.sum(x * x, axis=1))
+        y = x / tl.maximum(nrm, 1e-12)[:, None] * scale * g
     if SILU:
         y = y / (1.0 + tl.exp(-y))
     tl.store(OUT + (t.to(tl.int64) * sot + h * soh + w * sow)[:, None] + c[None, :], y.to(tl.bfloat16), mask=m)
@@ -352,6 +359,16 @@ def _norm_silu_kernel(
 def norm_silu_into(x5, gamma, scale, out, silu=True):
     """Wan RMS norm (F.normalize over channels * scale * gamma), then SiLU, of x5 [1, C, T, H, W] (any strides)
     into out [T, H, W, C] (unit channel stride, may be a strided view)."""
+    return _norm_launch(x5, out, gamma, gamma, float(scale), silu, False)
+
+
+def affine_silu_into(x5, a, b, out, silu=True):
+    """x * a[c] + b[c] (fp32 per-channel vectors: a GroupNorm with its statistics folded in), then SiLU, of x5
+    [1, C, T, H, W] into out [T, H, W, C], as norm_silu_into."""
+    return _norm_launch(x5, out, a, b, 1.0, silu, True)
+
+
+def _norm_launch(x5, out, gamma, shift, scale, silu, affine):
     _, C, T, H, W = x5.shape
     st, so = x5.stride(), out.stride()
     assert so[3] == 1
@@ -362,6 +379,7 @@ def norm_silu_into(x5, gamma, scale, out, silu=True):
         x5,
         out,
         gamma,
+        shift,
         P,
         H * W,
         W,
@@ -372,14 +390,100 @@ def norm_silu_into(x5, gamma, scale, out, silu=True):
         so[0],
         so[1],
         so[2],
-        float(scale),
+        scale,
         C,
         BC,
         BP,
         silu,
+        affine,
         num_warps=8,
     )
     return out
+
+
+# Programs of the GroupNorm statistics pass: its partial sums are what a rank all-gathers ([_GN_PROGS, 2, G]).
+_GN_PROGS = 64
+
+
+@triton.jit
+def _gn_stats_kernel(
+    X,
+    PART,
+    P,
+    HW,
+    W,
+    sxt,
+    sxh,
+    sxw,
+    sxc,
+    C: tl.constexpr,
+    G: tl.constexpr,
+    BP: tl.constexpr,
+    NPROG: tl.constexpr,
+):
+    pid = tl.program_id(0)
+    c = tl.arange(0, C)
+    s1 = tl.zeros([C], dtype=tl.float32)
+    s2 = tl.zeros([C], dtype=tl.float32)
+    for p0 in range(pid * BP, P, NPROG * BP):
+        p = p0 + tl.arange(0, BP)
+        t = p // HW
+        hw = p % HW
+        h = hw // W
+        w = hw % W
+        ptr = X + (t.to(tl.int64) * sxt + h * sxh + w * sxw)[:, None] + (c * sxc)[None, :]
+        x = tl.load(ptr, mask=(p < P)[:, None], other=0.0).to(tl.float32)
+        s1 += tl.sum(x, axis=0)
+        s2 += tl.sum(x * x, axis=0)
+    g = tl.arange(0, G)
+    tl.store(PART + pid * 2 * G + g, tl.sum(tl.reshape(s1, (G, C // G)), axis=1))
+    tl.store(PART + pid * 2 * G + G + g, tl.sum(tl.reshape(s2, (G, C // G)), axis=1))
+
+
+@triton.jit
+def _gn_finalize_kernel(PART, GAMMA, BETA, A, B, R, inv_n, eps, C: tl.constexpr, G: tl.constexpr, RB: tl.constexpr):
+    g = tl.arange(0, G)
+    s1 = tl.zeros([G], dtype=tl.float64)
+    s2 = tl.zeros([G], dtype=tl.float64)
+    for r0 in range(0, R, RB):
+        r = r0 + tl.arange(0, RB)
+        ptr = PART + (r * 2 * G)[:, None] + g[None, :]
+        m = (r < R)[:, None]
+        s1 += tl.sum(tl.load(ptr, mask=m, other=0.0).to(tl.float64), axis=0)
+        s2 += tl.sum(tl.load(ptr + G, mask=m, other=0.0).to(tl.float64), axis=0)
+    mean = s1 * inv_n
+    rstd = 1.0 / tl.sqrt(tl.maximum(s2 * inv_n - mean * mean, 0.0) + eps)
+    mean_c = tl.reshape(tl.broadcast_to(mean[:, None], (G, C // G)), (C,)).to(tl.float32)
+    rstd_c = tl.reshape(tl.broadcast_to(rstd[:, None], (G, C // G)), (C,)).to(tl.float32)
+    c = tl.arange(0, C)
+    a = tl.load(GAMMA + c).to(tl.float32) * rstd_c
+    tl.store(A + c, a)
+    tl.store(B + c, tl.load(BETA + c).to(tl.float32) - mean_c * a)
+
+
+def gn_stats(x5, groups):
+    """Partial per-group sums and sums of squares of x5 [1, C, T, H, W] (any strides; C and C / groups powers of
+    two): fp32 [_GN_PROGS, 2, groups], one row per program, always in the same order (bitwise reproducible)."""
+    _, C, T, H, W = x5.shape
+    assert C & (C - 1) == 0 and C % groups == 0, f"GroupNorm statistics need power-of-two channels, not {C}"
+    part = torch.empty(_GN_PROGS, 2, groups, device=x5.device, dtype=torch.float32)
+    st = x5.stride()
+    BP = max(1, 8192 // C)
+    _gn_stats_kernel[(_GN_PROGS,)](
+        x5, part, T * H * W, H * W, W, st[2], st[3], st[4], st[1], C, groups, BP, _GN_PROGS, num_warps=8
+    )
+    return part
+
+
+def gn_affine(parts, n, gn):
+    """GroupNorm `gn` folded into a per-channel scale and shift (fp32 [C] each) from partial sums `parts` [..., 2, G]
+    (gn_stats' rows of every rank) over `n` elements per group, summed in fp64 in row order."""
+    C, G = gn.num_channels, gn.num_groups
+    ab = torch.empty(2, C, device=parts.device, dtype=torch.float32)
+    R = parts.numel() // (2 * G)
+    RB = min(triton.next_power_of_2(R), max(1, 4096 // G))
+    _gn_finalize_kernel[(1,)](parts, gn.weight, gn.bias, ab[0], ab[1], R, 1.0 / n, gn.eps, C, G, RB, num_warps=4)
+    return ab[0], ab[1]
 
 
 @triton.jit

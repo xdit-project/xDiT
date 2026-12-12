@@ -1,7 +1,8 @@
 """Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B),
 AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same design folded to one image: 2D convs, a residual up block) and
 AutoencoderKLHunyuanVideo15 (HunyuanVideo-1.5: the whole clip at once, replicate padding, pixel-shuffle upsampling,
-frame-causal attention).
+frame-causal attention); and for the GroupNorm image decoders AutoencoderKL (FLUX.1, Z-Image, ...) and
+AutoencoderKLFlux2 (FLUX.2), whose norms take their statistics over the whole image (one small all-gather each).
 
 Every rank of the VAE group decodes a band of latent rows with the decoder's own module structure (diffusers' frame
 loop, feature caches and block order are unchanged) but with the hot modules re-bound on this VAE instance:
@@ -37,6 +38,7 @@ from typing import Callable, Dict, List, Optional
 
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 
 from xfuser.logger import init_logger
 from xfuser.model_executor.layers.vae_sharded import kernels as K
@@ -457,6 +459,111 @@ def _hv_attention_forward(self, x):
     return y.permute(3, 0, 1, 2).unsqueeze(0)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# GroupNorm decoders (AutoencoderKL, AutoencoderKLFlux2): 2D, statistics over the whole image
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def _gn(ctx, gn, silu=True):
+    """Norm factory of a GroupNorm (+ SiLU) over the whole image. factory(x5 band rows) sums this band per group (one
+    pass), all-gathers the partial sums (one small exchange) and folds the whole image's statistics into a per-channel
+    scale and shift, summed in the same order on every rank; the write applies them. Four launches a norm: the
+    sharded decode is launch-bound at 1024^2."""
+
+    def factory(x5):
+        _, C, T, H, W = x5.shape
+        part = K.gn_stats(x5, gn.num_groups)
+        if ctx.world > 1:
+            parts = part.new_empty(ctx.world, *part.shape)
+            dist.all_gather_into_tensor(parts, part, group=ctx.group)
+            part = parts
+        scale = H // ctx.band_heights[ctx.rank]
+        a, b = K.gn_affine(part, sum(ctx.band_heights) * scale * W * T * (C // gn.num_groups), gn)
+        return lambda rows, out: K.affine_silu_into(rows, a, b, out, silu)
+
+    return factory
+
+
+def _gn_resnet_forward(self, input_tensor, temb=None, *args, **kwargs):
+    """ResnetBlock2D without a time embedding or resampling (a VAE decoder's)."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(input_tensor, temb, *args, **kwargs)
+    assert temb is None and self.upsample is None and self.downsample is None and input_tensor.shape[0] == 1
+    sc = self.conv_shortcut
+    assert sc is None or sc.kernel_size == (1, 1)
+    shortcut = None if sc is None else (sc.weight.view(sc.out_channels, -1), sc.bias)
+    c1, c2 = self.conv1, self.conv2
+    n1, n2 = _gn(ctx, self.norm1), _gn(ctx, self.norm2)
+    x5 = input_tensor.unsqueeze(2)
+    out, _, _ = _residual(ctx, id(self), x5, n1, (c1.weight, c1.bias), n2, (c2.weight, c2.bias), shortcut, 0)
+    if self.output_scale_factor != 1:
+        out.div_(self.output_scale_factor)
+    return out.permute(0, 3, 1, 2)
+
+
+def _gn_conv_forward(self, x):
+    """nn.Conv2d of the decoder: 3x3 (padding 1) over a haloed buffer, 1x1 as a GEMM (see _gemm)."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    N, C, H, W = x.shape
+    if self.kernel_size == (1, 1):
+        return _gemm(x.permute(0, 2, 3, 1).reshape(-1, C), self.weight, self.bias).view(N, H, W, -1).permute(0, 3, 1, 2)
+    assert self.kernel_size == (3, 3) and self.padding == (1, 1) and self.stride == (1, 1) and N == 1
+    a = torch.empty(1, H + 2, W, C, device=x.device, dtype=x.dtype)
+    _copy_exchange(ctx, a, x.permute(0, 2, 3, 1), 0, H)
+    return K.conv_halo(a, self.weight, self.bias).permute(0, 3, 1, 2)
+
+
+def _gn_norm_forward(self, x):
+    """The decoder's nn.GroupNorm (conv_norm_out) over the whole image, channels-last out."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    x5 = x.unsqueeze(2)
+    y = torch.empty(1, x.shape[2], x.shape[3], x.shape[1], device=x.device, dtype=x.dtype)
+    _gn(ctx, self, silu=False)(x5)(x5, y)
+    return y.permute(0, 3, 1, 2)
+
+
+def _gn_upsample_forward(self, hidden_states, output_size=None, *args, **kwargs):
+    """Upsample2D: 2x nearest + 3x3 conv (one kernel over the haloed source rows)."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(hidden_states, output_size, *args, **kwargs)
+    assert self.norm is None and self.interpolate and self.use_conv and not self.use_conv_transpose
+    assert output_size is None
+    return _up_conv(ctx, hidden_states, self.conv if self.name == "conv" else self.Conv2d_0)
+
+
+def _gn_attention_forward(self, hidden_states, encoder_hidden_states=None, attention_mask=None, **kwargs):
+    """The mid block's self-attention (diffusers' Attention with a GroupNorm): queries are the band's pixels, keys and
+    values all-gathered, through SDPA as the stock processor."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(hidden_states, encoder_hidden_states, attention_mask, **kwargs)
+    assert encoder_hidden_states is None and attention_mask is None and self.spatial_norm is None
+    assert self.norm_q is None and self.norm_k is None
+    x5 = hidden_states.unsqueeze(2)
+    _, C, _, Hb, W = x5.shape
+    xs = torch.empty(1, Hb, W, C, device=x5.device, dtype=x5.dtype)
+    _gn(ctx, self.group_norm, silu=False)(x5)(x5, xs)
+    xs = xs.view(-1, C)
+    q = _gemm(xs, self.to_q.weight, self.to_q.bias)
+    kv = torch.cat([_gemm(xs, self.to_k.weight, self.to_k.bias), _gemm(xs, self.to_v.weight, self.to_v.bias)], -1)
+    kv = _gather_rows(ctx, kv.view(Hb, W, -1), 0).view(-1, kv.shape[-1])
+    h, d = self.heads, q.shape[-1] // self.heads
+    k, v = kv.split(q.shape[-1], dim=-1)
+    y = F.scaled_dot_product_attention(*(t.view(1, -1, h, d).transpose(1, 2) for t in (q, k, v)))
+    y = _gemm(y.transpose(1, 2).reshape(-1, h * d), self.to_out[0].weight, self.to_out[0].bias).view(1, Hb, W, C)
+    if self.residual_connection:
+        y += hidden_states.permute(0, 2, 3, 1)
+    if self.rescale_output_factor != 1:
+        y.div_(self.rescale_output_factor)
+    return y.permute(0, 3, 1, 2)
+
+
 def _bind(module, fn, ctx):
     if not hasattr(module, "_xfuser_orig_forward"):
         module._xfuser_orig_forward = module.forward
@@ -508,6 +615,14 @@ _HV_FORWARDS = {
     "AttnBlock": _hv_attention_forward,
     "Upsample": _hv_upsample_forward,
 }
+# diffusers' generic modules, under no prefix: only the decoder's (and the post-quant conv) are bound
+_GN_FORWARDS = {
+    "ResnetBlock2D": _gn_resnet_forward,
+    "Conv2d": _gn_conv_forward,
+    "GroupNorm": _gn_norm_forward,
+    "Upsample2D": _gn_upsample_forward,
+    "Attention": _gn_attention_forward,
+}
 
 
 @dataclass(frozen=True)
@@ -522,6 +637,8 @@ _FAMILIES = {
     "AutoencoderKLWan": _Family("Wan", _WAN_FORWARDS, patched=False),
     "AutoencoderKLQwenImage21": _Family("QwenImage21", _WAN_FORWARDS),
     "AutoencoderKLHunyuanVideo15": _Family("HunyuanVideo15", _HV_FORWARDS, replicate=True),
+    "AutoencoderKL": _Family("", _GN_FORWARDS),
+    "AutoencoderKLFlux2": _Family("", _GN_FORWARDS),
 }
 
 

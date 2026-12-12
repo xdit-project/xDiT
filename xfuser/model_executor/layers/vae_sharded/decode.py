@@ -385,7 +385,9 @@ def install(vae, process_group: Optional[dist.ProcessGroup] = None, halo: str = 
     prefix = _FAMILIES[type(vae).__name__]
     group = process_group if process_group is not None else dist.group.WORLD
     ctx = _Ctx(group, halo)
-    for m in vae.decoder.modules():
+    # the post-quant conv runs inside the VAE's _decode on the band, so it is bound too (a GEMM, see _gemm)
+    post_quant = [vae.post_quant_conv] if getattr(vae, "post_quant_conv", None) is not None else []
+    for m in [*vae.decoder.modules(), *post_quant]:
         name = type(m).__name__
         if not name.startswith(prefix):
             continue

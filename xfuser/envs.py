@@ -449,8 +449,17 @@ def bind_group_norm(use_aiter: bool) -> None:
     if not use_aiter:
         torch.nn.GroupNorm = _TORCH_GROUPNORM
         return
-    if not _is_hip() or not PACKAGES_CHECKER.packages_info.get("has_aiter", False):
+    GroupNorm = aiter_group_norm()
+    if GroupNorm is None:
         return
+    torch.nn.GroupNorm = GroupNorm
+    logger.info("Using AITER GroupNorm as torch.nn.GroupNorm")
+
+
+def aiter_group_norm():
+    """AITER's GroupNorm class (same constructor as torch's) on ROCm with AITER installed, else None."""
+    if not _is_hip() or not PACKAGES_CHECKER.packages_info.get("has_aiter", False):
+        return None
     from xfuser.core.utils.aiter_imports import load_aiter
 
     GroupNorm = getattr(load_aiter("aiter.ops.groupnorm"), "GroupNorm", None)
@@ -459,9 +468,7 @@ def bind_group_norm(use_aiter: bool) -> None:
             "Using AITER but AITER GroupNorm is not available, please update AITER. "
             "Defaulting to torch GroupNorm implementation"
         )
-        return
-    torch.nn.GroupNorm = GroupNorm
-    logger.info("Using AITER GroupNorm as torch.nn.GroupNorm")
+    return GroupNorm
 
 
 def __getattr__(name):

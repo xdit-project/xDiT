@@ -15,7 +15,7 @@ from xfuser.core.distributed.parallel_state import (
     get_vae_parallel_group,
     get_vae_parallel_world_size,
 )
-from xfuser.envs import _is_npu
+from xfuser.envs import _TORCH_GROUPNORM, _is_npu, aiter_group_norm
 from xfuser.core.utils.runner_utils import (
     convert_model_convs_to_channels_last,
     log,
@@ -137,6 +137,25 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
         module.forward = functools.partial(_padded_head_forward, module)
         padded += 1
     return padded
+
+
+def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
+    """Replace every torch GroupNorm in `model` by `group_norm_cls` (torch's constructor) holding the same parameters.
+
+    Returns the number replaced: none without a class (AITER missing) or without a GroupNorm.
+    """
+    if group_norm_cls is None:
+        return 0
+    swapped = 0
+    for parent in list(model.modules()):
+        for name, child in parent.named_children():
+            if type(child) is not _TORCH_GROUPNORM:
+                continue
+            norm = group_norm_cls(child.num_groups, child.num_channels, child.eps, child.affine)
+            norm.weight, norm.bias = child.weight, child.bias
+            setattr(parent, name, norm)
+            swapped += 1
+    return swapped
 
 
 class VAEManager:
@@ -275,10 +294,16 @@ class VAEManager:
                         f"Parallel VAE decode on {type(vae).__name__}: row-sharded over "
                         f"{coordinator.world_size} ranks, halo rows over {halo}."
                     )
-                    # the sharded decode only re-binds the decoder: the encoder still goes to DistVAE
+                    # the decoder only: a GroupNorm encoder runs whole on AITER (faster than DistVAE's split)
                     if self.capabilities.use_parallel_vae_encoder:
-                        adapter = vae_parallel.parallelize_encoder(vae, vae_group)
-                        log(f"Parallel VAE encoder enabled on {type(vae).__name__} via {adapter}.")
+                        swapped = _swap_group_norms(vae.encoder, aiter_group_norm())
+                        if swapped:
+                            log(
+                                f"{type(vae).__name__} encoder runs whole on every rank, {swapped} GroupNorms on AITER."
+                            )
+                        else:
+                            adapter = vae_parallel.parallelize_encoder(vae, vae_group)
+                            log(f"Parallel VAE encoder enabled on {type(vae).__name__} via {adapter}.")
                     continue
                 log(
                     f"--parallel_vae_impl sharded does not support {type(vae).__name__} with this "

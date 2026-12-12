@@ -70,7 +70,9 @@ all-gathers each band's per-group mean and variance, so every rank normalizes
 with the whole image's statistics. The
 mid-block attention gathers keys and values at latent resolution, and the decoded
 bands are gathered into the full output on every rank. The encoder, when it is
-parallelized, still uses DistVAE.
+parallelized, still uses DistVAE, except a GroupNorm encoder (`AutoencoderKL`,
+`AutoencoderKLFlux2`) on ROCm with AITER: every rank runs it whole on AITER's
+GroupNorm, which is faster than DistVAE's split.
 
 ```bash
 xdit --model Wan-AI/Wan2.2-T2V-A14B-Diffusers \

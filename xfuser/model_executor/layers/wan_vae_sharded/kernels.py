@@ -149,7 +149,8 @@ def _conv3d_halo_kernel(
 
 
 # Kept on the parameter itself, so a copy goes with its weight and cannot alias another conv's; the storage address
-# check rebuilds it after model CPU offload moves the weight back.
+# check rebuilds it after model CPU offload moves the weight back. The copies are GPU tensors: under model CPU offload
+# they stay resident while the VAE is on the CPU.
 def _derived(weight, name, make):
     hit = getattr(weight, name, None)
     if hit is None or hit[0] != weight.data_ptr():

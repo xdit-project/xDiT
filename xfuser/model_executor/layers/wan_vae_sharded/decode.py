@@ -397,6 +397,7 @@ def _decode_band(self, ctx, z):
         out = self._xfuser_orig_decode(z[:, :, :, r0 : r0 + hb].contiguous(), return_dict=False)[0]
     finally:
         ctx.active = False
+        ctx.bufs.clear()
     if n == 1:
         return out
     scale = out.shape[3] // hb

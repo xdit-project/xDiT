@@ -18,8 +18,8 @@ failure paths, the statuses, the metrics and the pytest integration follow.
       [requirements_appendix_a.md](requirements_appendix_a.md).
    2. Up-to-date specification files: [index.md](index.md), [test_definition.md](test_definition.md),
       [component_paths.md](component_paths.md), and [instance_a.md](instance_a.md).
-   3. Evidence and notes: [_facts/index.md](_facts/index.md),
-      [future_work/ci_refactoring.md](future_work/ci_refactoring.md), and handover document [spec_update.md](../spec_update.md).
+   3. Evidence and notes: [_facts/index.md](_facts/index.md) specify general established facts about various software behaviors,
+      [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, and the handover document [spec_update.md](../spec_update.md) describe future work on the specification.
    4. Locations that a gate step recorded in its location table (section 3.3.4). Such a location is authoritative
       even if its file is in the list of section 1.3.
 2. **Design basis.** [pytest_integration.md](pytest_integration.md), [prototype_changes.md](prototype_changes.md),
@@ -145,11 +145,9 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    prerequisites and reads the answer in that step.
 4. **Procedure.**
    1. The agent that runs the gate step compares each shared entity with the documents of section 1.
-   2. It shows the user the exact list of what is not defined, and the single-step questions. Then it stops.
+   2. It spawns a subagent (Opus, extra hard effort; pass it the definition of the facts database from inside of `<facts_db>` the user gave you verbatim) to analyze the exact list of undefined things and of unanswered questions as a whole, and for each of them, the subagent reads as much information as it needs, and infers an answer that solves the element and preferably other elements in the most effective way that serves the project purpose, fits all the project requirements and doesn't contradict any of the authoritative documents (section 1.1). Then the agent shows the user the exact list of what is not defined with its definition suggestions, and the single-step questions with suggested answers. Then it stops to get the user answers.
    3. The user has the specification updated in a specification session, and answers the single-step questions.
-   4. The agent checks again. For each shared entity it writes the file and section of the definition into the
-      location table of the gate step. It writes each answer of a single-step question into the step that uses
-      it: item 5 of a `code`, `test` or `doc` step, item 8 of a `spike` or `milestone` step.
+   4. The agent spawns a subagent (Opus, extra hard effort) to perform a deep adversarial review of the specification updates to insure its coherency with the requirements and the authoritative documents (section 1.1) and lack of contradictions. If it finds issues it reports them to the user with resolution suggestions. After the user resolves the issues, for each shared entity the agent writes the file and section of the definition into the location table of the gate step. It writes each answer of a single-step question into the step that uses it: item 5 of a `code`, `test` or `doc` step, item 8 of a `spike` or `milestone` step.
    5. The gate step is `done` when every shared entity has a location and every single-step question has an
       answer.
 5. **Blocking.** A step is blocked only by the shared entities and the single-step questions that it uses: it

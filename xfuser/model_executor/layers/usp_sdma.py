@@ -685,11 +685,12 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                     grouped += _prepare_grouped_qkv(attn, world)
             check = getattr(processor, "sdma_qk_first", None)
             if check is not None and check(attn):
-                # Its first parameter or buffer, by name: the same constant in every block.
+                # A plain tensor of its own: a quantized weight may be a tensor subclass
+                # (torchao's Float8Tensor) that unwraps itself on its way into the op.
                 v = attn.to_v
-                v._xfuser_sdma_after = next(
-                    n for n, t in (*v._parameters.items(), *v._buffers.items()) if t is not None
-                )
+                device = next(t.device for t in (*v.parameters(), *v.buffers()))
+                v.register_buffer("_xfuser_sdma_anchor", torch.empty(1, device=device), persistent=False)
+                v._xfuser_sdma_after = "_xfuser_sdma_anchor"
                 _order(v, v._xfuser_sdma_after)
                 qk_first += 1
         if grouped:

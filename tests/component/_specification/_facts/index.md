@@ -115,3 +115,51 @@ pytest in its default import mode cannot import a package from a directory next 
 
 1. Such tests need a `conftest.py` in the common parent directory, a `pythonpath` setting, or an installed package.
 2. Modules of a non-test package avoid names that match `python_files`.
+
+## pytest-conftest-scope.md
+
+pytest loads the conftest files of all parent directories up to the ini file directory unless options or a local ini file stop it; `collect_ignore` never hides explicit paths.
+
+1. A test directory whose module a parent conftest's package import would shadow runs with `--confcutdir=.` or a local `pytest.ini`.
+2. `collect_ignore` keeps a directory out of directory runs only; explicit paths into it still collect.
+
+## pythonpath-child-processes.md
+
+torchrun workers and pytester subprocess sessions keep the `PYTHONPATH` entries of their parent, and an empty entry adds the child's working directory to `sys.path`.
+
+1. Code that prepends to `PYTHONPATH` never writes an empty entry.
+2. A package directory that the pytest or launcher process puts into `PYTHONPATH` reaches ranks and pytester sessions.
+
+## pytest-addopts-ini-overrides.md
+
+pytest 9.0.3 ignores ini overrides such as `--strict-markers`, `--strict` and `-o` in the `addopts` of an ini file; the
+ini key `strict_markers = true` or the command line enable them.
+
+1. An ini file enables strict markers with `strict_markers = true`, not with `addopts`.
+2. The xDiT `pytest.ini` does not make unregistered markers an error; a marker typo only warns.
+
+## pytest-subsumed-arguments.md
+
+pytest drops a command-line path that lies inside another directory argument of the same command, so an explicit path
+into a `collect_ignore` directory is lost silently.
+
+1. Ignored tests run only without a parent directory argument in the same command, or with `--keep-duplicates`.
+
+## pytest-package-local-session.md
+
+A `pytest.ini` and a `conftest.py` in a package directory give each run with paths only in that package a session of
+its own, without the conftest files of the parent directories.
+
+1. The conftest of the package imports the package itself; a conftest in a test subdirectory cannot.
+2. The session restates the markers, the strictness and the environment variables of the parent files.
+3. importlib mode in that ini file lets equal test basenames in sibling directories run together.
+4. A `config.inipath` check in `pytest_configure` can reject runs that mix package tests with others.
+5. A lazy module `__getattr__` of the package raises `AttributeError` for unknown names, because pytest reads them.
+
+## pythonpath-order-and-isolated.md
+
+A child imports a package from the first `PYTHONPATH` entry that has it, and `python -I` keeps `PYTHONPATH` in its
+environment for its children.
+
+1. A `PYTHONPATH` helper puts its directory first, or children can import another copy of the package.
+2. A supervisor started with `-I` still passes `PYTHONPATH` to the launcher that it starts.

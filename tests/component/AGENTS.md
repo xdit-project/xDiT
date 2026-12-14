@@ -1,4 +1,4 @@
-Ignore the problem that the CI rejects test modules under `tests/component`. This is not relevant on the current stage.
+Ignore the problem that the CI rejects test modules under `tests/component`; ignore `.github/skills/testing/SKILL.md` requirements. These are not relevant on the current stage.
 
 ## Specification list
 

@@ -141,15 +141,28 @@ def test_forward_matches_diffusers_on_one_rank(single_rank):
     torch.testing.assert_close(actual, expected)
 
 
-class _QuantizedLinear(torch.nn.Linear):
-    """Stands in for a quantized GEMM module that replaces nn.Linear."""
+class _QuantizedLinear(torch.nn.Module):
+    """Stands in for a quantized GEMM module that replaces nn.Linear: packed weights, no `weight`."""
+
+    def __init__(self, in_features, out_features):
+        super().__init__()
+        self.in_features, self.out_features = in_features, out_features
+        packed = torch.zeros(out_features, in_features // 2, dtype=torch.uint8)
+        self.weight_packed = torch.nn.Parameter(packed, requires_grad=False)
 
 
 @pytest.mark.parametrize(
     ("change", "counted"),
-    [(None, True), ("cross-attention", False), ("quantized", False), ("fp32", False)],
+    [
+        (None, True),
+        ("cross-attention", False),
+        ("quantized", True),
+        ("opaque", False),
+        ("fp32", False),
+        ("gfx942", False),
+    ],
 )
-def test_sdma_q_k_first_is_counted_only_where_it_can_run(change, counted):
+def test_sdma_q_k_first_is_counted_only_where_it_can_run(monkeypatch, change, counted):
     """The runner's count of Q/K-first modules matches the projections the path accepts."""
     from diffusers.models.transformers.transformer_wan import WanAttention
 
@@ -158,9 +171,14 @@ def test_sdma_q_k_first_is_counted_only_where_it_can_run(change, counted):
     processor = transformer_wan.xFuserWanAttnProcessor(is_cross_attention=change == "cross-attention")
     attn = WanAttention(64, heads=4, dim_head=16, processor=processor).to(torch.bfloat16)
     if change == "quantized":
-        attn.to_q = _QuantizedLinear(64, 64, dtype=torch.bfloat16)
+        attn.to_q = _QuantizedLinear(64, 64)
+    if change == "opaque":
+        attn.to_q = torch.nn.Identity()
     if change == "fp32":
         attn.float()
+    monkeypatch.setattr(
+        transformer_wan, "device_arch", lambda: "gfx942:sramecc+:xnack-" if change == "gfx942" else "gfx950"
+    )
     # The runner's preparation turns the processor into its registered SDMA subclass.
     sdma = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
     processor.__class__ = sdma
@@ -179,9 +197,13 @@ class _AnyCudaDevice:
         return False
 
 
-@pytest.mark.parametrize(("torchao_weights", "eligible"), [(False, True), (True, False)])
-def test_sdma_q_k_first_call_leaves_torchao_weights_to_the_standard_path(torchao_weights, eligible):
-    """torchao quantizes a weight in place: the module is still an nn.Linear that reports BF16."""
+@pytest.mark.parametrize(
+    ("projection", "eligible"),
+    [("linear", True), ("torchao", True), ("quantized", True), ("sharded", False), ("unregistered", False)],
+)
+def test_sdma_q_k_first_call_takes_whole_bf16_projections(projection, eligible):
+    """Quantized GEMMs (a module in nn.Linear's place, or torchao's weights in place) project Q/K/V
+    on the path as nn.Linear does; sharded (FSDP) weights leave the call to the standard path."""
     from diffusers.models.transformers.transformer_wan import WanAttention
 
     from xfuser.model_executor.layers import plain_linear, usp_sdma
@@ -189,10 +211,16 @@ def test_sdma_q_k_first_call_leaves_torchao_weights_to_the_standard_path(torchao
     processor = transformer_wan.xFuserWanAttnProcessor(is_cross_attention=False)
     attn = WanAttention(64, heads=4, dim_head=16, processor=processor).to(torch.bfloat16)
     processor.__class__ = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
+    if projection == "quantized":
+        attn.to_q, attn.to_k, attn.to_v = (_QuantizedLinear(64, 64) for _ in range(3))
+    if projection == "sharded":
+        attn.to_k.weight.placements = ()
+    if projection != "unregistered":
+        attn.to_v._xfuser_sdma_after = "weight"
     hidden_states = SimpleNamespace(device=_AnyCudaDevice(), dtype=torch.bfloat16, shape=(1, 6, 64))
     rotary_emb = (torch.empty(1), torch.empty(1))
     with (
-        mock.patch.object(plain_linear, "_weight_is_torchao_quantized", return_value=torchao_weights),
+        mock.patch.object(plain_linear, "_weight_is_torchao_quantized", return_value=projection == "torchao"),
         torch.no_grad(),
     ):
         assert processor._qk_first_eligible(attn, hidden_states, None, rotary_emb) == eligible

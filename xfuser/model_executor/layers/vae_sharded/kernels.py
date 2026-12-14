@@ -65,6 +65,12 @@ def _resolve_conv():
     else:
         try:
             from aiter.ops.flydsl import flydsl_conv_implicit as fn
+
+            # the import succeeds on any ROCm GPU; the op refuses other archs only when called
+            supported = getattr(importlib.import_module(fn.__module__), "SUPPORTED_GFX", None)
+            arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
+            if supported is not None and arch not in supported:
+                fn = None
         except Exception:  # noqa: BLE001 - AITER is optional
             fn = None
     hints = False

@@ -787,6 +787,11 @@ def fused_qk_norm_rope_packed(
     return _fused_qk_norm_rope(query, key, norm_q, norm_k, freqs_cos, freqs_sin, heads, pack_world=world)
 
 
+def serves_fp8(t: torch.Tensor) -> bool:
+    """Whether `fused_qk_norm_rope_quant_packed` can serve FP8 communication on the device of `t`."""
+    return t.is_cuda and has_flydsl() and _arch(t) in FP8_FORMATS
+
+
 def fused_qk_norm_rope_quant_packed(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -806,7 +811,7 @@ def fused_qk_norm_rope_quant_packed(
         return None
     if any(s.dtype != torch.float32 or s.numel() != 1 for s in scales):
         return None
-    if not query.is_cuda or not has_flydsl() or FP8_FORMATS.get(_arch(query), (None,))[0] != fp8_dtype:
+    if not serves_fp8(query) or FP8_FORMATS[_arch(query)][0] != fp8_dtype:
         return None
     wave_size = get_device_wave_size(query)
     tiling = None if wave_size is None else _pick_tiling(heads, FP8_HEAD_DIM, wave_size)

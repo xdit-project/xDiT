@@ -40,6 +40,7 @@ from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
     fused_qk_norm_rope,
     fused_qk_norm_rope_packed,
     fused_qk_norm_rope_quant_packed,
+    serves_fp8,
     wan_flydsl_hadamard,
     has_flydsl,
 )
@@ -482,6 +483,8 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
         world = torch.distributed.get_world_size(group)
 
         def project_qk(scales, dtype):
+            if scales is not None and not serves_fp8(hidden_states):
+                return None
             query, key = attn.to_q(hidden_states), attn.to_k(hidden_states)
             args = (query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
             if scales is None:

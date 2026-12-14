@@ -468,11 +468,13 @@ class xFuserQwenImage21Model(xFuserModel):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
-        sharded = getattr(config, "parallel_vae_impl", "distvae") == "sharded"
+        # group and sequential offload send the sharded impl back to DistVAE, which cannot shard this VAE
+        leaf_offload = config.enable_group_cpu_offload or config.enable_sequential_cpu_offload
+        sharded = getattr(config, "parallel_vae_impl", "distvae") == "sharded" and not leaf_offload
         if config.use_parallel_vae and not config.enable_tiling and not sharded:
             raise ValueError(
                 "Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling, or use "
-                "--parallel_vae_impl sharded."
+                "--parallel_vae_impl sharded (not with group or sequential CPU offload)."
             )
 
     def _fuses_projections(self) -> bool:

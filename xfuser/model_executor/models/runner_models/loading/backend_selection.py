@@ -93,8 +93,10 @@ class QuantizationBackends:
             raise UnsupportedLoadContract(
                 f"this run asked for {format_name}, which nothing here can store: {self.why_not(format_name)}"
             )
-        adapter = adapter_class(format_name, impl)(self.capabilities.of(format_name, impl))
-        validate_fsdp_placement(adapter, required=self.places_under_fsdp2(format_name))
+        under_fsdp2 = self.places_under_fsdp2(format_name)
+        capability = self.capabilities.of(format_name, impl)
+        adapter = adapter_class(format_name, impl).for_run(capability, under_fsdp2=under_fsdp2)
+        validate_fsdp_placement(adapter, required=under_fsdp2)
         return adapter
 
     def _fsdp_target_paths(self) -> set:

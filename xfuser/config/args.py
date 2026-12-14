@@ -274,6 +274,11 @@ class xFuserArgs:
     warmup_steps: int = 1
     # use_cuda_graph: bool = True
     use_parallel_vae: bool = False
+    # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded Wan VAE decode on fused
+    # channels-last kernels, xfuser/model_executor/layers/wan_vae_sharded; falls back to DistVAE for other VAEs)
+    parallel_vae_impl: str = "distvae"
+    # halo rows of the sharded decode: "auto", "nccl", "sdma" or "sdma_kernel" (copies issued by a GPU kernel)
+    parallel_vae_halo: str = "auto"
     # use_profiler: bool = False
     use_torch_compile: bool = False
     use_onediff: bool = False
@@ -384,6 +389,7 @@ class xFuserArgs:
     output_directory: str = "."
     input_images: Optional[List[str]] = None
     resize_input_images: bool = False
+    prompt_upsampling: bool = False
     task: Optional[str] = None
     batch_size: Optional[int] = None
     dataset_path: Optional[str] = None
@@ -807,6 +813,19 @@ class xFuserArgs:
         runtime_group.add_argument("--warmup_steps", type=int, default=1, help="Warmup steps in generation.")
         # runtime_group.add_argument("--use_cuda_graph", action="store_true")
         runtime_group.add_argument("--use_parallel_vae", action="store_true")
+        runtime_group.add_argument(
+            "--parallel_vae_impl",
+            choices=("distvae", "sharded"),
+            default="distvae",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded Wan VAE decode (AutoencoderKLWan only).",
+        )
+        runtime_group.add_argument(
+            "--parallel_vae_halo",
+            choices=("auto", "nccl", "sdma", "sdma_kernel"),
+            default="auto",
+            help="Halo-row transport of --parallel_vae_impl sharded: SDMA copy engines (ROCm; sdma_kernel issues the "
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
+        )
         # runtime_group.add_argument("--use_profiler", action="store_true")
         runtime_group.add_argument(
             "--use_torch_compile",
@@ -1062,7 +1081,8 @@ class xFuserArgs:
             "--ulysses_sdma_head_groups",
             type=int,
             default=None,
-            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2); a "
+            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )
@@ -1206,6 +1226,19 @@ class xFuserArgs:
             "--use_parallel_vae",
             help="Distribute supported VAE work across existing ranks. DistVAE uses row sharding by default; tiling can select tile dispatch.",
             action="store_true",
+        )
+        parser.add_argument(
+            "--parallel_vae_impl",
+            choices=("distvae", "sharded"),
+            default="distvae",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded Wan VAE decode (AutoencoderKLWan only).",
+        )
+        parser.add_argument(
+            "--parallel_vae_halo",
+            choices=("auto", "nccl", "sdma", "sdma_kernel"),
+            default="auto",
+            help="Halo-row transport of the sharded Wan VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
         )
         parser.add_argument(
             "--use_torch_compile",
@@ -1511,7 +1544,8 @@ class xFuserArgs:
             "--ulysses_sdma_head_groups",
             type=int,
             default=None,
-            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2); a "
+            help="With --ulysses_a2a sdma: split each rank's heads into this many groups (default 2, or 1 "
+            "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
         )
@@ -1624,6 +1658,15 @@ class xFuserArgs:
             default=False,
             action="store_true",
             help="Whether to resize and crop the input image(s) to the specified width and height.",
+        )
+        parser.add_argument(
+            "--prompt_upsampling",
+            default=False,
+            action="store_true",
+            help=(
+                "Rewrite each prompt with the model's prompt upsampler before generation, on models that have one. "
+                "The upsampler can run code from the Hub; see the model's documentation."
+            ),
         )
         parser.add_argument(
             "--task", default=None, help="Task to perform. Only applicable if the model supports multiple tasks."
@@ -2032,7 +2075,7 @@ class xFuserArgs:
             ),
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
-                head_groups=self.ulysses_sdma_head_groups or 2,
+                head_groups=self.ulysses_sdma_head_groups,
                 group_streams=self.ulysses_sdma_group_streams,
                 overlap_qkv=self.ulysses_sdma_overlap_qkv,
                 kernel_issue=self.ulysses_sdma_kernel_issue,

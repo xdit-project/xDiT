@@ -32,7 +32,7 @@ from xfuser.core.attention.sparsity.sparge import (
 from xfuser.core.attention.spec import AttnCall
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
 
-from .spec import FORMATS, Fmt, MhaV4Format, Scale
+from .spec import FORMATS, SERVED_HEAD_DIMS, Fmt, MhaV4Format, Scale
 
 FORMAT = {f: getattr(AttentionFormat, f.name) for f in Fmt if f is not Fmt.NATIVE_FP8}
 FORMAT[Fmt.NATIVE_FP8] = native_fp8_format()
@@ -163,6 +163,28 @@ MISSING_KERNEL = {
     for fmt in FORMATS
     if fmt.sparge_on is not None and not SPARSE_GEOMETRY[fmt.name]
 }
+
+
+def _served_head_dims(fmt: MhaV4Format) -> tuple[int, ...]:
+    """The head dims the installed AITER has ``fmt``'s dense row for on this GPU.
+
+    Never raises: this runs when the module is imported, and every MHA v4 backend, at
+    head dim 128 too, imports it. Anything this AITER cannot answer leaves 128 alone,
+    as _missing_dense_kernel does.
+    """
+    try:
+        from aiter.ops.mha_v4 import _mha_v4_dense_kv_tile
+
+        operands = _operands(fmt)
+        served = [head_dim for head_dim in (128, 256) if _mha_v4_dense_kv_tile(operands, head_dim)]
+    except (ImportError, AttributeError, ValueError):
+        return (128,)
+    return tuple(served) or (128,)
+
+
+# Read once, here, at backend selection, for the reason SPARSE_GEOMETRY is; the spec's per-call
+# head-dim check reads the table.
+SERVED_HEAD_DIMS.update({f"AITER_{fmt.name}": _served_head_dims(fmt) for fmt in FORMATS if fmt.dense})
 
 
 def check_sparse_block_size(runtime_config, *, fmt: MhaV4Format) -> None:

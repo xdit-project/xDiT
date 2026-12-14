@@ -619,9 +619,10 @@ def test_a_load_does_not_hide_an_unexpected_failure_of_the_stream_config(monkeyp
 def test_a_torchao_config_that_diffusers_refuses_is_a_fallback(monkeypatch):
     adapter = _adapter("fp8", "torchao")
 
-    def refused(exclusions):
+    def refused(exclusions, quant_config):
         raise ValueError("unknown argument")
 
+    monkeypatch.setattr(type(adapter), "build_quant_config", staticmethod(lambda row_scales=False: object()))
     monkeypatch.setattr(type(adapter), "build_stream_config", staticmethod(refused))
 
     prepared = _native_load(adapter)
@@ -689,16 +690,46 @@ def test_an_aiter_fp8_load_names_whole_targets_only():
         _stream_names(adapter, _below_blocks("fp8"), whole=False)
 
 
-def test_the_installed_torchao_stream_config_keeps_the_fp8_settings():
-    pytest.importorskip("diffusers")
-    pytest.importorskip("torchao")
-    from torchao.quantization.granularity import PerTensor
+@pytest.mark.parametrize(
+    ("row_scales", "granularity", "storage"),
+    [(False, "tensor", "tensorwise_dynamic"), (True, "row", "rowwise_dynamic")],
+)
+def test_torchao_fp8_row_scales_reach_the_conversion_and_the_quantize_on_load(
+    monkeypatch, row_scales, granularity, storage
+):
+    from xfuser.core.utils import runner_utils
 
-    config = _adapter("fp8", "torchao").transformer_stream_config(["input_proj"])
+    converted = []
+    monkeypatch.setattr(
+        runner_utils, "build_torchao_fp8_config", lambda *, row_scales: "row" if row_scales else "tensor"
+    )
+    fakes = {
+        "diffusers": SimpleNamespace(TorchAoConfig=lambda quant_type, modules_to_not_convert: quant_type),
+        "torchao.quantization.quant_api": SimpleNamespace(quantize_=lambda module, config: converted.append(config)),
+        "xfuser.model_executor.quant.torchao_quantizer": SimpleNamespace(register_torchao_fp32_policy=lambda: None),
+    }
+    for name, fake in fakes.items():
+        monkeypatch.setitem(sys.modules, name, fake)
+    adapter = adapters.TorchaoFp8Adapter(AVAILABLE, row_scales=row_scales)
+
+    adapter.quantize_linear(nn.Linear(8, 8), device=None)
+
+    assert adapter.storage_semantics == storage
+    assert adapter.transformer_stream_config(["proj_out"]) == granularity
+    assert converted == [granularity]
+
+
+@pytest.mark.parametrize(("row_scales", "granularity"), [(False, "PerTensor"), (True, "PerRow")])
+def test_the_installed_torchao_stream_config_keeps_the_fp8_settings(row_scales, granularity):
+    pytest.importorskip("diffusers")
+    torchao_granularity = pytest.importorskip("torchao.quantization.granularity")
+
+    adapter = adapters.TorchaoFp8Adapter(AVAILABLE, row_scales=row_scales)
+    config = adapter.transformer_stream_config(["input_proj"])
 
     assert config.modules_to_not_convert == ["input_proj"]
     assert config.quant_type.set_inductor_config is False
-    assert all(isinstance(value, PerTensor) for value in config.quant_type.granularity)
+    assert all(isinstance(value, getattr(torchao_granularity, granularity)) for value in config.quant_type.granularity)
 
 
 @pytest.mark.accelerator

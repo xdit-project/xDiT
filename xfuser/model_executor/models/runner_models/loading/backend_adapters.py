@@ -308,16 +308,23 @@ class _TorchaoAdapter(QuantAdapter):
 
     @functools.cached_property
     def quant_config(self):
+        """The config of this adapter. The conversion after the load and the quantize-on-load both use it."""
         return self.build_quant_config()
 
     @classmethod
-    def build_stream_config(cls, exclusions):
+    def build_stream_config(cls, exclusions, quant_config=None):
+        """The Diffusers config that quantizes each linear layer, except ``exclusions``, during the load.
+
+        Without ``quant_config``, it uses the config from ``build_quant_config``.
+        """
         from diffusers import TorchAoConfig
 
         from xfuser.model_executor.quant.torchao_quantizer import register_torchao_fp32_policy
 
         register_torchao_fp32_policy()
-        return TorchAoConfig(cls.build_quant_config(), modules_to_not_convert=list(exclusions))
+        if quant_config is None:
+            quant_config = cls.build_quant_config()
+        return TorchAoConfig(quant_config, modules_to_not_convert=list(exclusions))
 
     def quantize_linear(self, linear, *, device):
         from torchao.quantization.quant_api import quantize_
@@ -362,7 +369,7 @@ class _TorchaoAdapter(QuantAdapter):
 
     def transformer_stream_config(self, names):
         try:
-            return self.build_stream_config(names)
+            return self.build_stream_config(names, self.quant_config)
         except Exception as exc:
             raise TargetMappingUnavailable(
                 f"Diffusers TorchAoConfig API is unavailable: {type(exc).__name__}: {exc}"
@@ -371,26 +378,36 @@ class _TorchaoAdapter(QuantAdapter):
 
 @register("fp8", "torchao")
 class TorchaoFp8Adapter(_TorchaoAdapter):
-    """Per-tensor dynamic FP8 through TorchAO."""
+    """Dynamic FP8 through TorchAO, with one scale per tensor, or per row where the device runs that faster."""
 
     label = "FP8 conversion"
     storage_semantics = "tensorwise_dynamic"
     parameter_semantics = "torchao_float8_tensor_subclass"
     places_text_encoder = True
 
+    def __init__(self, capability: Capability, *, row_scales: bool = False) -> None:
+        super().__init__(capability)
+        # One scale for each activation row and weight output channel, instead of one for each tensor.
+        self.row_scales = row_scales
+        if row_scales:
+            self.storage_semantics = "rowwise_dynamic"
+
+    @classmethod
+    def for_run(cls, capability: Capability, *, under_fsdp2: bool) -> "TorchaoFp8Adapter":
+        from xfuser.core.utils.runner_utils import prefers_fp8_row_scales
+
+        # The Float8Tensor patches for FSDP2 accept only one scale for each tensor.
+        return cls(capability, row_scales=prefers_fp8_row_scales() and not under_fsdp2)
+
     @staticmethod
-    def build_quant_config():
-        from torchao.quantization.granularity import PerTensor
-        from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig
+    def build_quant_config(row_scales: bool = False):
+        from xfuser.core.utils.runner_utils import build_torchao_fp8_config
 
-        from xfuser.core.utils.runner_utils import FP8_ACTIVATION_SCALE_FLOOR, _get_fp8_kernel_preference
+        return build_torchao_fp8_config(row_scales=row_scales)
 
-        return Float8DynamicActivationFloat8WeightConfig(
-            granularity=PerTensor(),
-            set_inductor_config=False,
-            kernel_preference=_get_fp8_kernel_preference(),
-            activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-        )
+    @functools.cached_property
+    def quant_config(self):
+        return self.build_quant_config(row_scales=self.row_scales)
 
     @classmethod
     def probe(cls) -> Capability:
@@ -411,6 +428,7 @@ class TorchaoFp8Adapter(_TorchaoAdapter):
             backend="torchao",
             targets=(),
             exclusions=names,
+            row_scales=self.row_scales,
         )
 
 

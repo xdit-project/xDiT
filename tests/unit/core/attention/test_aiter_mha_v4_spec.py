@@ -63,3 +63,36 @@ def test_dense_i8fp8_stays_available_on_gfx942():
     """AITER has a gfx942 I8FP8 kernel; the MX restriction must not reach it."""
     assert _served_on("AITER_I8FP8", "gfx942:sramecc+:xnack-")
     assert _served_on("AITER_I8FP8", "gfx950:sramecc+:xnack-")
+
+
+def _call_tensors(head_dim):
+    tensor = torch.zeros(1, 2, 128, head_dim)
+    return tensor, tensor, tensor
+
+
+@pytest.mark.parametrize("name", ["AITER_BF16", "AITER_MXFP8"])
+def test_a_dense_row_accepts_the_head_dims_its_kernel_serves_here(monkeypatch, name):
+    from xfuser.core.attention.backends.aiter_mha_v4 import spec as mha_v4_spec
+    from xfuser.core.attention.spec import AttnCall
+
+    accepts = registry.get(AttentionBackendType[name]).accepts
+
+    monkeypatch.setitem(mha_v4_spec.SERVED_HEAD_DIMS, name, (128, 256))
+    assert accepts.unmet(*_call_tensors(256), AttnCall()) is None
+    assert accepts.head_dims() == (128, 256)
+    assert accepts.unmet(*_call_tensors(64), AttnCall()) is not None
+
+    # Where the installed AITER has no 256 row (gfx942, an older AITER), the width is refused
+    # and the call takes the fallback.
+    monkeypatch.setitem(mha_v4_spec.SERVED_HEAD_DIMS, name, (128,))
+    assert accepts.unmet(*_call_tensors(256), AttnCall()) is not None
+    assert accepts.unmet(*_call_tensors(128), AttnCall()) is None
+    assert accepts.head_dims() == (128,)
+
+
+def test_sparge_rows_stay_at_head_dim_128(monkeypatch):
+    from xfuser.core.attention.backends.aiter_mha_v4 import spec as mha_v4_spec
+
+    monkeypatch.setitem(mha_v4_spec.SERVED_HEAD_DIMS, "AITER_BF16", (128, 256))
+
+    assert registry.get(AttentionBackendType.AITER_BF16_SPARGE).accepts.head_dims() == (128,)

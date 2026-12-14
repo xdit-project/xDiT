@@ -230,8 +230,14 @@ def fused_gated_residual_norm(
     for t in (gate, scale):
         if t.shape != (b, 1, d) or t.dtype != torch.bfloat16:
             return _ref()
+        # Kernel indexes gate/scale as packed (B, D). Non-contiguous views
+        # (chunk/expand) keep a strided reshape and would silently misread.
+        if t.device != res.device or t.stride(-1) != 1 or (b > 1 and t.stride(0) != d):
+            return _ref()
     # The kernel indexes rows linearly, so (B, S) must flatten without a copy
     # and the feature dim must be contiguous.
+    if y.device != res.device:
+        return _ref()
     if res.stride(-1) != 1 or y.stride(-1) != 1:
         return _ref()
     if res.stride(1) != d or y.stride(1) != d or res.stride(0) != s * d or y.stride(0) != s * d:

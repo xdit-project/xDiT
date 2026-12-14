@@ -319,6 +319,26 @@ def test_storage_that_fsdp_cannot_shard_is_refused_only_where_fsdp_wraps_it(full
         assert backends.adapter_for("fp8").impl == "torchao"
 
 
+@pytest.mark.parametrize(
+    ("prefers", "fully_shard_degree", "row_scales"),
+    [(True, 1, True), (True, 2, False), (False, 1, False)],
+)
+def test_torchao_fp8_takes_row_scales_where_preferred_and_not_under_fsdp2(
+    monkeypatch, prefers, fully_shard_degree, row_scales
+):
+    monkeypatch.setattr(runner_utils, "prefers_fp8_row_scales", lambda: prefers)
+    loader = _loader(
+        _plan("fp8"),
+        fully_shard_degree=fully_shard_degree,
+        fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
+    )
+
+    adapter = QuantizationBackends(loader, _capabilities(fp8_torchao=True)).adapter_for("fp8")
+
+    assert isinstance(adapter, backend_adapters.TorchaoFp8Adapter)
+    assert adapter.row_scales is row_scales
+
+
 def test_preflight_selects_only_the_formats_that_some_module_takes():
     capabilities = _capabilities(fp4_aiter=True)
     unused_high = QuantizationBackends(_loader(_plan("low=fp4,high=fp6")), capabilities)

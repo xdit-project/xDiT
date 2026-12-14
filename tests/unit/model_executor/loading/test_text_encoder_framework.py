@@ -106,7 +106,9 @@ def test_torchao_pipeline_mapping_uses_exact_exclusions_for_multiple_encoders(
     calls = []
     framework = a.TextEncoderFrameworkAdapter(
         pipeline_config_factory=lambda mapping: SimpleNamespace(quant_mapping=mapping),
-        torchao_config_factory=lambda exclusions: calls.append(exclusions) or ("torchao", tuple(exclusions)),
+        torchao_config_factory=lambda exclusions, row_scales: (
+            calls.append(exclusions) or ("torchao", tuple(exclusions))
+        ),
     )
 
     config = framework.pipeline_quantization_config(
@@ -219,6 +221,29 @@ def test_aiter_te_native_plan_names_its_targets(monkeypatch):
     partial = _prepare(adapter, whole=False)
     assert partial.quantization_config is None
     assert partial.descriptor.materialization_mode == "post_load"
+
+
+@pytest.mark.parametrize(("row_scales", "granularity"), [(False, "tensor"), (True, "row")])
+def test_torchao_te_streaming_follows_the_adapters_row_scales(monkeypatch, row_scales, granularity):
+    from xfuser.model_executor.models.runner_models.loading.backend_adapters import TorchaoFp8Adapter
+    from xfuser.model_executor.models.runner_models.loading.quant_adapter import Capability
+
+    adapter = TorchaoFp8Adapter(Capability(available=True, te_streams=True), row_scales=row_scales)
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(TorchAoConfig=lambda quant_type, modules_to_not_convert: quant_type),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "xfuser.core.utils.runner_utils",
+        SimpleNamespace(build_torchao_fp8_config=lambda *, row_scales: "row" if row_scales else "tensor"),
+    )
+
+    prepared = _prepare(adapter, model_factory=_encoder_structure)
+
+    assert prepared.descriptor.materialization_mode == "streaming"
+    assert prepared.quantization_config == granularity
 
 
 def test_transformers_4_aiter_falls_back_to_post_load():

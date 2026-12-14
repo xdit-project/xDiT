@@ -1,8 +1,7 @@
 """The interface of a GEMM quantization backend, and the registry of the backends.
 
 A backend stores one format with one implementation. ("fp8", "aiter") is block-128 FP8 through
-AITER, and ("fp8", "torchao") is per-tensor dynamic FP8 through TorchAO. The pair identifies the
-backend.
+AITER, and ("fp8", "torchao") is dynamic FP8 through TorchAO. The pair identifies the backend.
 
 The loader knows a backend only through ``QuantAdapter``. It reads the declared properties, asks
 ``unsupported_reason``, and calls ``quantize_linear``. Only the adapter classes in
@@ -166,6 +165,11 @@ class QuantAdapter:
 
     def __init__(self, capability: Capability) -> None:
         self.capability = capability
+
+    @classmethod
+    def for_run(cls, capability: Capability, *, under_fsdp2: bool) -> "QuantAdapter":
+        """The adapter of one run. ``under_fsdp2`` is set when FSDP2 shards the parameters that it stores."""
+        return cls(capability)
 
     @classmethod
     def probe(cls) -> Capability:

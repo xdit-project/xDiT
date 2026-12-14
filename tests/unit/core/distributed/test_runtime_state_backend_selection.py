@@ -63,6 +63,36 @@ def test_a_backend_without_lse_is_refused_under_context_parallelism(parallel_con
         state._check_if_backend_compatible_with_current_configuration(AttentionBackendType.SDPA)
 
 
+@pytest.mark.parametrize(
+    "parallel_config, refused",
+    [
+        (SimpleNamespace(ring_degree=2), True),
+        (SimpleNamespace(ring_degree=1, attn2d_row_degree=2, attn2d_col_degree=2), False),
+    ],
+)
+def test_attention2d_takes_a_backend_without_lse_that_the_fused_op_serves(monkeypatch, parallel_config, refused):
+    from xfuser.model_executor.layers import usp_attention2d
+
+    spec = Spec(
+        AttentionBackendType.SDPA,
+        impl=lambda q, k, v, c: (q, None),
+        ring=NEVER,
+        requires=ALWAYS,
+        accepts=ANY_CALL,
+    )
+    monkeypatch.setattr(usp_attention2d, "serves", lambda backend: True)
+    state = runtime_state.DiTRuntimeState.__new__(runtime_state.DiTRuntimeState)
+    state.runtime_config = RuntimeConfig()
+    state.parallel_config = parallel_config
+
+    with registry.using([spec]):
+        if refused:
+            with pytest.raises(RuntimeError, match="cannot be used with ring parallelism"):
+                state._check_if_backend_compatible_with_current_configuration(AttentionBackendType.SDPA)
+        else:
+            state._check_if_backend_compatible_with_current_configuration(AttentionBackendType.SDPA)
+
+
 def test_unrunnable_automatic_backend_falls_back_to_sdpa_with_a_warning(monkeypatch):
     # A CUDA build of torch reports cuDNN on a host with no visible GPU.
     monkeypatch.setattr(runtime_state.envs, "_is_hip", lambda: False)

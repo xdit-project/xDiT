@@ -162,14 +162,15 @@ def test_minimax_h3_wrapper_matches_diffusers_u1(monkeypatch):
 
     monkeypatch.setattr(
         transformer_minimax_h3,
-        "get_ulysses_parallel_world_size",
+        "get_sequence_parallel_world_size",
         lambda: 1,
     )
     monkeypatch.setattr(
         transformer_minimax_h3,
-        "get_ulysses_parallel_rank",
+        "get_sequence_parallel_rank",
         lambda: 0,
     )
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch)
 
     config = _tiny_config()
@@ -230,8 +231,9 @@ def test_minimax_h3_publishes_the_trailing_pad_length(monkeypatch):
         xFuserMiniMaxH3Transformer3DWrapper,
     )
 
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch)
 
     wrapper = xFuserMiniMaxH3Transformer3DWrapper(
@@ -261,8 +263,9 @@ def test_minimax_h3_declares_the_query_pad_and_its_exact_rows_for_sol(monkeypatc
         xFuserMiniMaxH3Transformer3DWrapper,
     )
 
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch)
     wrapper = xFuserMiniMaxH3Transformer3DWrapper(
         **_tiny_config(),
@@ -291,8 +294,9 @@ def test_the_token_refiner_stays_dense_under_sol(monkeypatch):
         xFuserMiniMaxH3Transformer3DWrapper,
     )
 
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch, attention_backend=AttentionBackendType.AITER_FP8_SOL)
     backends = []
 
@@ -358,8 +362,9 @@ def test_curve_ordered_video_changes_only_what_attention_sees(monkeypatch):
         xFuserMiniMaxH3Transformer3DWrapper,
     )
 
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch)
     wrapper = xFuserMiniMaxH3Transformer3DWrapper(
         **_tiny_config(),
@@ -390,8 +395,9 @@ def test_the_curve_order_is_built_once_per_layout(monkeypatch):
         xFuserMiniMaxH3Transformer3DWrapper,
     )
 
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch)
     built = []
     build = transformer_minimax_h3.curve_ordered_video_rows
@@ -668,15 +674,16 @@ def test_fasth3_wrapper_runs_vsa_attention(monkeypatch):
 
     monkeypatch.setattr(
         transformer_minimax_h3,
-        "get_ulysses_parallel_world_size",
+        "get_sequence_parallel_world_size",
         lambda: 1,
     )
     monkeypatch.setattr(
         transformer_minimax_h3,
-        "get_ulysses_parallel_rank",
+        "get_sequence_parallel_rank",
         lambda: 0,
     )
-    monkeypatch.setattr(usp, "get_ulysses_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
+    monkeypatch.setattr(usp, "get_sequence_parallel_world_size", lambda: 1)
     from xfuser.core.attention.spec import AttentionBackendType
 
     _patch_minimax_runtime_state(
@@ -2316,14 +2323,15 @@ def test_minimax_h3_forward_increments_hybrid_step_counter(monkeypatch):
 
     monkeypatch.setattr(
         transformer_minimax_h3,
-        "get_ulysses_parallel_world_size",
+        "get_sequence_parallel_world_size",
         lambda: 1,
     )
     monkeypatch.setattr(
         transformer_minimax_h3,
-        "get_ulysses_parallel_rank",
+        "get_sequence_parallel_rank",
         lambda: 0,
     )
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     calls = _patch_minimax_runtime_state(monkeypatch, track_steps=True)
 
     wrapper = xFuserMiniMaxH3Transformer3DWrapper(**_tiny_config()).eval()
@@ -2358,8 +2366,9 @@ def test_fasth3_vsa_transformer_compiles_fullgraph(monkeypatch, vsa_backend):
         xFuserMiniMaxH3Transformer3DWrapper,
     )
 
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch)
 
     device = torch.device("cuda")
@@ -2448,8 +2457,9 @@ def _vsa_geometry_transformer(monkeypatch):
         xFuserMiniMaxH3Transformer3DWrapper,
     )
 
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
-    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_minimax_h3, "is_attention2d_enabled", lambda: False)
     _patch_minimax_runtime_state(monkeypatch)
     return xFuserMiniMaxH3Transformer3DWrapper(
         **_tiny_config(),

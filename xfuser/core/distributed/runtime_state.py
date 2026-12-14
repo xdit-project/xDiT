@@ -299,6 +299,12 @@ class RuntimeState(metaclass=ABCMeta):
             return AttentionBackendType[engine_config.runtime_config.attention_backend.upper()]
         return select_default_attention_backend()
 
+    @staticmethod
+    def _fused_attention2d_serves(attention_backend: AttentionBackendType) -> bool:
+        from xfuser.model_executor.layers import usp_attention2d
+
+        return usp_attention2d.serves(attention_backend)
+
     def _check_if_backend_compatible_with_current_configuration(self, attention_backend: AttentionBackendType):
         """Refuse a backend the current machine or configuration cannot serve.
 
@@ -336,7 +342,9 @@ class RuntimeState(metaclass=ABCMeta):
             * getattr(self.parallel_config, "attn2d_col_degree", 1)
             > 1
         )
-        if self.parallel_config.ring_degree > 1 or attention2d:
+        if self.parallel_config.ring_degree > 1 or (
+            attention2d and not self._fused_attention2d_serves(attention_backend)
+        ):
             # Ring merges per-rank partials on a softmax log-sumexp. Whether a
             # backend has one can depend on the build and the device, so the
             # spec answers with a predicate and its reason is the message.

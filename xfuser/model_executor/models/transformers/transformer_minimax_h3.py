@@ -17,10 +17,12 @@ from diffusers.utils import apply_lora_scale
 
 from xfuser.core.distributed import (
     get_runtime_state,
+    get_sequence_parallel_rank,
+    get_sequence_parallel_world_size,
     get_sp_group,
-    get_ulysses_parallel_rank,
     get_ulysses_parallel_world_size,
     get_ulysses_parallel_group,
+    is_attention2d_enabled,
 )
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, AttentionBackendType, Sparsity
@@ -32,7 +34,7 @@ from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
     prepare_neox_rope_tables,
 )
-from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers import usp_attention2d, usp_sdma
 from xfuser.model_executor.layers.usp import (
     ULYSSES_EXTRA_INPUTS_KEY,
     USP,
@@ -57,17 +59,15 @@ def pad_packed_rows(
     timestep_indices: torch.Tensor,
     token_tags: torch.Tensor,
     position_ids: torch.Tensor,
+    alignment: int = MINIMAX_H3_PACKED_SEQUENCE_ALIGNMENT,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int]:
-    """Append rows to a packed MiniMax-H3 sequence up to the next multiple of 64.
+    """Append rows to a packed MiniMax-H3 sequence up to the next multiple of `alignment`
+    (default 64).
 
     The pad rows are tagged -1, so callers can tell them apart from real rows.
     """
     sequence_length = position_ids.shape[0]
-    padded_length = (
-        (sequence_length + MINIMAX_H3_PACKED_SEQUENCE_ALIGNMENT - 1)
-        // MINIMAX_H3_PACKED_SEQUENCE_ALIGNMENT
-        * MINIMAX_H3_PACKED_SEQUENCE_ALIGNMENT
-    )
+    padded_length = (sequence_length + alignment - 1) // alignment * alignment
     pad_amount = padded_length - sequence_length
     if pad_amount == 0:
         return hidden_states, timestep_indices, token_tags, position_ids, 0
@@ -200,7 +200,7 @@ class xFuserMiniMaxH3AttnProcessor(MiniMaxH3AttnProcessor):
         if self.dense_for_sol and (backend or get_runtime_state().attention_backend) in SOL_BACKENDS:
             backend = REFINER_DENSE_BACKEND
 
-        use_ulysses = self.use_ulysses_parallel_attention and get_ulysses_parallel_world_size() > 1
+        use_ulysses = self.use_ulysses_parallel_attention and get_sequence_parallel_world_size() > 1
         attention_function = USP if use_ulysses else attention
         attention_args = {
             "dropout_p": 0.0,
@@ -587,19 +587,23 @@ class xFuserMiniMaxH3Transformer3DWrapper(MiniMaxH3Transformer3DModel):
             timestep_indices,
             token_tags,
             position_ids,
+            alignment=math.lcm(
+                MINIMAX_H3_PACKED_SEQUENCE_ALIGNMENT,
+                usp_attention2d.pad_multiple(get_sequence_parallel_world_size()),
+            ),
         )
 
         padded_length = padded_position_ids.shape[0]
-        ulysses_world_size = get_ulysses_parallel_world_size()
-        ulysses_rank = get_ulysses_parallel_rank()
-        if padded_length % ulysses_world_size:
+        sp_world_size = get_sequence_parallel_world_size()
+        sp_rank = get_sequence_parallel_rank()
+        if padded_length % sp_world_size:
             raise ValueError(
                 f"MiniMax-H3 padded sequence length {padded_length} must be "
-                f"divisible by Ulysses degree {ulysses_world_size}."
+                f"divisible by the sequence-parallel degree {sp_world_size}."
             )
 
-        local_sequence_length = padded_length // ulysses_world_size
-        local_start = ulysses_rank * local_sequence_length
+        local_sequence_length = padded_length // sp_world_size
+        local_start = sp_rank * local_sequence_length
         local_stop = local_start + local_sequence_length
 
         rotary_emb = self.rope(padded_position_ids)
@@ -635,7 +639,10 @@ class xFuserMiniMaxH3Transformer3DWrapper(MiniMaxH3Transformer3DModel):
         local_token_tags = padded_token_tags[local_start:local_stop]
         adaln_indices = local_timestep_indices * MINIMAX_H3_MODALITY_NUM + local_token_tags.clamp(min=0)
 
-        if pad_amount:
+        valid_len = sequence_length if pad_amount else None
+        # With K/V split across ranks (Attention2D) the pad lies in the last rank's chunk, which
+        # the length alone describes; packed-key indices would address the whole sequence.
+        if pad_amount and not is_attention2d_enabled():
             indices_k = torch.arange(
                 sequence_length,
                 dtype=torch.long,
@@ -668,8 +675,8 @@ class xFuserMiniMaxH3Transformer3DWrapper(MiniMaxH3Transformer3DModel):
                 "max_seqlen_k": max_seqlen_k,
                 # _pad_rows appends its rows, so the valid keys are the leading
                 # sequence_length rows and nothing beyond them is real.
-                "valid_kv_len": max_seqlen_k,
-                "valid_q_len": max_seqlen_k,
+                "valid_kv_len": valid_len,
+                "valid_q_len": valid_len,
                 EXACT_KV_TOKENS_KEY: exact_tokens,
             }
         )
@@ -701,7 +708,7 @@ class xFuserMiniMaxH3Transformer3DWrapper(MiniMaxH3Transformer3DModel):
         local_video_output = self.proj_out(packed_hidden_states)
         local_audio_output = self.audio_proj_out(packed_hidden_states)
 
-        if ulysses_world_size > 1:
+        if sp_world_size > 1:
             video_width = local_video_output.shape[-1]
             packed_output = get_sp_group().all_gather(
                 torch.cat((local_video_output, local_audio_output), dim=-1),

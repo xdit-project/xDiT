@@ -715,6 +715,8 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
     capabilities = ModelCapabilities(
         ulysses_degree=True,
         ring_degree=False,
+        attn2d_row_degree=True,
+        attn2d_col_degree=True,
         data_parallel_degree=False,
         text_encoder_tp_degree=True,
         use_cfg_parallel=False,
@@ -791,10 +793,12 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
                 f"{sorted(_SUPPORTED_ULYSSES_DEGREES)}."
             )
         text_encoder_tp_degree = config.text_encoder_tp_degree or 1
-        if text_encoder_tp_degree not in (1, ulysses_degree):
+        sp_degree = ulysses_degree * (config.attn2d_row_degree or 1) * (config.attn2d_col_degree or 1)
+        if text_encoder_tp_degree not in (1, sp_degree):
             raise ValueError(
-                "MiniMax-H3 text encoder TP reuses the Ulysses ranks, so "
-                "--text_encoder_tp_degree must be 1 or match --ulysses_degree."
+                "MiniMax-H3 text encoder TP reuses the sequence-parallel ranks, so "
+                "--text_encoder_tp_degree must be 1 or match --ulysses_degree times "
+                "--attn2d_row_degree times --attn2d_col_degree."
             )
         if config.enable_sequential_cpu_offload or config.enable_group_cpu_offload:
             raise ValueError(
@@ -1305,6 +1309,8 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
     capabilities = dataclasses.replace(
         xFuserMiniMaxH3Model.capabilities,
         ulysses_degree=True,
+        attn2d_row_degree=False,
+        attn2d_col_degree=False,
         fully_shard_degree=False,
         use_fp8_gemms=True,
         use_fp4_gemms=False,

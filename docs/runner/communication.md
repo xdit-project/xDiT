@@ -79,7 +79,7 @@ use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
 | --- | --- |
 | `--ulysses_sdma_head_groups` | Splits each rank's heads into groups; default 2, or 1 with 3 K/V heads per rank. Exchanges overlap other groups' attention. |
 | `--ulysses_sdma_group_streams` | Runs each group's attention on a separate stream. |
-| `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy. Wan sends Q/K before projecting V, without that copy. With CPU offload, only Wan's approach applies. |
+| `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy. Wan sends Q/K before projecting V, without that copy, in one head group; on `gfx942` it keeps the base path, whose head groups overlap more. With CPU offload, only Wan's approach applies. |
 | `--ulysses_sdma_kernel_issue` | Issues the copies from a GPU kernel on the compute stream instead of from the host: CUDA graphs replay the exchange, and a send costs no host work. Validated on `gfx942` and `gfx950`. Needs a ROCm installation that ships the KFD thunk as a static library (`libhsakmt.a` with its headers), which the transport links to open copy-engine queues of its own. |
 
 These options require `--ulysses_a2a sdma`. Unsupported calls fall back to regular
@@ -90,7 +90,8 @@ Under FP8 communication the SDMA copies move FP8 tensors once the scales are
 calibrated. Where `--ulysses_sdma_overlap_qkv` projects Q/K/V one head group at a
 time, that needs a kernel that quantizes each group as it packs it (FLUX.3 on
 `gfx950` or `gfx942` with FlyDSL); without one, Q/K/V are projected whole and
-quantized before the exchange.
+quantized before the exchange. Wan's Q/K-first path quantizes Q/K in its packing
+kernel (`gfx950` with FlyDSL); elsewhere it takes the base path.
 While SDMA is selected without `--ulysses_sdma_kernel_issue`, the runner disables
 transformer CUDA graphs because host-issued copies cannot replay; other components
 can retain their graphs.

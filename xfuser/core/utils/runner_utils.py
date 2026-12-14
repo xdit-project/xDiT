@@ -109,6 +109,19 @@ def _get_fp8_kernel_preference():
     return KernelPreference.AUTO
 
 
+# Measured on gfx942: hipBLASLt runs the row-scaled FP8 GEMM as fast as the tensor-scaled one, and the
+# compiled graph fuses each row's amax into its quantization, which a tensor scale needs a reduction
+# pass for first.
+_ARCHS_PREFERRING_FP8_ROW_SCALES = ("gfx942",)
+
+
+def prefers_fp8_row_scales() -> bool:
+    """Whether dynamic FP8 linears run faster on this device with per-row than with per-tensor scales."""
+    from xfuser.core.attention.requirements import device_arch
+
+    return device_arch().split(":")[0] in _ARCHS_PREFERRING_FP8_ROW_SCALES
+
+
 # Smallest value the dynamic activation scale may be derived from. Without it a tensor whose values
 # are all zero gets scale = max_abs / 448 = 0, and quantizing divides by that scale, so the layer
 # returns all NaN instead of the bias. Zeros arrive in normal use: a model that zero-pads its text
@@ -118,6 +131,19 @@ def _get_fp8_kernel_preference():
 # path, and only binds when the largest value in the tensor is below it, so nothing else moves:
 # measured bit-identical output on ordinary activations.
 FP8_ACTIVATION_SCALE_FLOOR = 1e-12
+
+
+def build_torchao_fp8_config(*, row_scales: bool = False):
+    """The TorchAO dynamic FP8 linear config, with per-row or per-tensor scales."""
+    from torchao.quantization.granularity import PerRow, PerTensor
+    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig
+
+    return Float8DynamicActivationFloat8WeightConfig(
+        granularity=PerRow() if row_scales else PerTensor(),
+        set_inductor_config=False,
+        kernel_preference=_get_fp8_kernel_preference(),
+        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
+    )
 
 
 def _float8_tensor_op_table(float8_cls: type) -> dict:
@@ -504,10 +530,13 @@ def quantize_linear_layers_to_fp8(
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     include_suffixes: Optional[Tuple[str, ...]] = None,
     device: Optional[torch.device] = None,
+    row_scales: bool = False,
 ) -> None:
-    """Quantize all linear layers in the given module or module list to FP8."""
-    from torchao.quantization.granularity import PerTensor
-    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig, quantize_, _is_linear
+    """Quantize all linear layers in the given module or module list to FP8.
+
+    row_scales: one scale per activation row and weight output channel instead of one per tensor.
+    """
+    from torchao.quantization.quant_api import quantize_, _is_linear
 
     requested_filter = filter_fn
 
@@ -518,12 +547,7 @@ def quantize_linear_layers_to_fp8(
             return requested_filter(mod, fqn)
         return not include_suffixes or fqn.endswith(include_suffixes)
 
-    config = Float8DynamicActivationFloat8WeightConfig(
-        granularity=PerTensor(),
-        set_inductor_config=False,
-        kernel_preference=_get_fp8_kernel_preference(),
-        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-    )
+    config = build_torchao_fp8_config(row_scales=row_scales)
     if isinstance(module_or_module_list_to_quantize, torch.nn.Module):
         module_or_module_list_to_quantize = [module_or_module_list_to_quantize]
     for module in module_or_module_list_to_quantize:

@@ -1,0 +1,58 @@
+# Step 50: Data-file tests that need a GPU
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
+
+1. **Type and goal.** `test`. Test, on one GPU, the behavior of `harness/data_files.py` that a CPU test cannot
+   show: a device tensor in `expected` of `compare_outputs()`, the device of the tensors that `read_inputs()` gives,
+   and `save_outputs()` of device tensors.
+2. **Prerequisites.** Step 19 (`save_inputs()`, `save_outputs()`). Step 20 (`read_inputs()`, `read_outputs()`,
+   `compare_outputs()`). Step 44, if the answer to Q50.1 adds the tests of FD30.5. Step 01 (gate: E01.2.1.4:
+   the place of the tests that need a GPU). Step 17 (gate: E17.2, the payload that the tests read back). Step 46
+   (gate: E46.2, E46.5; Q50.1 answered).
+3. **Target files.**
+   1. `<harness tests>/test_data_files_gpu.py` (suggested; location from Step 01).
+4. **Authoritative references.**
+   1. Requirements: [requirements.md](../requirements.md) HL140, HL100, FD30.1, FD30.2, RL100.6.
+   2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 5.4.2, 7.4.1, 7.4.2 and 7.7.2.3; the
+      definition that the location table of Step 46 names for E46.5.
+   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 16, 24.5; `files.md`: 18).
+   4. Repository guidance: [SKILL.md](../../../../.github/skills/testing/SKILL.md).
+   5. Design basis: none.
+5. **Answers to single-step questions.**
+   1. Q50.1: not answered (asked in Step 46).
+6. **Scope and key invariants.**
+   1. The tests call the functions of `data_files.py` in one process. They start no rank and need no fake runner.
+      Reason: these functions use no rank log, so a script can call them (HL100;
+      [instance_a.md](../instance_a.md) section 2.3.4).
+   2. The reason that each test needs a GPU ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16):
+      1. `compare_outputs()` copies a device tensor of `expected` to the CPU for the byte view
+         ([instance_a.md](../instance_a.md) section 7.7.2.3);
+      2. `read_inputs()` gives no `map_location` to `torch.load()`, so each tensor gets the device that it had in
+         the run (FD30.1; [instance_a.md](../instance_a.md) section 7.4.1);
+      3. `save_outputs()` detaches each output tensor and copies it to a plain CPU `torch.Tensor`
+         ([instance_a.md](../instance_a.md) section 5.4.2).
+   3. The tests run on 1 GPU through the scheduler: `/opt/brr/brr run --gpus 1 -- <command>`. They write only into
+      the temporary directory of pytest.
+   4. A CPU run of the tests of the harness does not run these tests, by the selection of E46.5. A test that did
+      not run is not a validation ([SKILL.md](../../../../.github/skills/testing/SKILL.md)): the report of the step
+      gives the hardware, the command, and the numbers of passed, skipped and deselected tests.
+   5. Not in this step: the alignment of 512 bytes on a GPU (Step 82); the real model (Steps 31, 41, 61, 83).
+7. **Estimated production code lines.** 0 (test code only; about 100 lines).
+8. **Required tests.**
+   1. `compare_outputs()` with a `cuda` tensor in `expected` and a `cuda` tensor in `result`, and with a `cuda`
+      tensor on one side only: equal values give no difference, a different value gives the difference of the
+      bytes, and no case raises ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.5).
+   2. `save_inputs()` of `cuda` input tensors (a slice at a storage offset, and two views of one storage), then
+      `read_inputs()`: each tensor is on the same `cuda` device, with the dtype, the sizes, the strides, the storage
+      offset and the values of the run, and the two views share one storage (FD30.1).
+   3. `save_outputs()` of `cuda` output tensors, also a `torch.nn.Parameter`, then `read_outputs()`: each leaf is a
+      plain CPU `torch.Tensor` with the dtype, the sizes and the values of the output (FD30.2).
+   4. The tests that the answer to Q50.1 adds.
+9. **Verification command and reviewer checklist.**
+   1. Command: `/opt/brr/brr run --gpus 1 -- python -m pytest <harness tests>/test_data_files_gpu.py`, with the
+      packaging of Step 01 and the selection of E46.5.
+   2. Checklist:
+      1. each test has the reason why it needs a GPU;
+      2. the CPU run of the tests of the harness does not collect or does not run these tests, as E46.5 defines;
+      3. the tests ran on a GPU, and the report shows no skipped test;
+      4. the tests write no file outside the temporary directory of pytest.

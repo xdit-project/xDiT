@@ -1,0 +1,93 @@
+# Step 79: `pytester` fault scenarios
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.md](stage_7_pytest_integration.md).
+
+1. **Type and goal.** `test`. Test, in full sessions, that a fault on one rank gives the correct pytest outcome to
+   every case of the configuration (HL140), with the warnings of PM80, PM85 and PM90 and the errors of TD140 and
+   TD115.
+2. **Prerequisites.** Step 47 (the fault injection of the fake runner), Step 58, Step 77, Step 78 (the form of the
+   tests and the shared support code). Step 01 (gate, passed: E01.1, E01.2), Step 17 (gate, passed: E17.8), Step 46
+   (gate, passed: E46.1, E46.2, E46.4, E46.5; E46.3 only if its location gives this step a part of the status
+   permutations), Step 52 (gate, passed: E52.4, E52.6), Step 62 (gate, passed: E62.7, E62.8, E62.10) and Step 65
+   (gate, passed: E65.1). Step 73 has no question for this step.
+3. **Target files.**
+   1. `<harness tests>/test_pytest_faults.py` (suggested; location from Step 01).
+4. **Authoritative references.**
+   1. Requirements: [requirements.md](../requirements.md) UC2, UC10, HL50, HL60, HL130, HL140, HLS17, IA50, IA60,
+      IA80, TD100, TD115, TD120, TD140, TD200, RL125, FD30.5, FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90.
+   2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 6 and 8;
+      [instance_a.md](../instance_a.md) sections 2.2.6 and 9.
+   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 15, 16, 20, 21.6
+      and 24.1; `statuses.md`: 2, 9, 10 and 11; `pytest_integration.md`: 9, 10 and 12; `processes.md`: 17 and 22).
+      The test list of E46.2, at the location that Step 46 records.
+   4. Other: [SKILL.md](../../../../.github/skills/testing/SKILL.md) (no test repeats implementation logic).
+   5. Design basis: [prototype_changes.md](../prototype_changes.md) sections 1.3 and 2.1.
+5. **Answers to single-step questions.** None.
+6. **Scope and key invariants.**
+   1. **Form of the tests.** As Step 78.6.1, with the fault injection of Step 47 (E46.1). Each configuration of
+      a scenario has more than one case, and the test asserts the outcome of every case of the configuration
+      (HL140). E46.1 gives the control of the faults, also how a test selects the "random rank" and how a failed test
+      runs again with the same rank.
+   2. **Source of the list.** The list of E46.2 is authoritative for the `pytester` tests that it names. Items 4-10
+      are the scenarios that the requirements and [spec_update.md](../../spec_update.md) state. HL140 names the
+      events (a failed fidelity check, a crash, a hang) and not each phase; the step does not test every phase and
+      not every combination. The permutations of the statuses belong to Step 68.
+   3. **Expected outcomes.** Each test states the expected outcome of each case by hand, from PM10-PM50 and HLS17.
+      It does not call the outcome resolver of Step 67 to get the expected value. Reason: a test must not repeat
+      implementation logic ([SKILL.md](../../../../.github/skills/testing/SKILL.md)). A case without a failed call
+      keeps its outcome (HL50).
+   4. **Failed fidelity check on one rank** (IA50, IA60, PM40.4, PM50, PM80, UC10;
+      [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.1):
+      1. in A, without the flag of A: the case fails;
+      2. in A, with the flag of A set: the failed check does not fail the case, and the case fixture issues the
+         warning of PM80 with the call identifier, the ranks and the instance;
+      3. in B: the flag of B decides, and without a flag of B the flag of A applies
+         ([test_definition.md](../test_definition.md) section 8.3).
+   5. **Exception in a replay on one rank** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`:
+      24.1): the case fails, also when the flag of the instance is set (IA50).
+   6. **Crash of one rank** (IA80, TD120):
+      1. in A before the first DUMPED record: B does not start (TD115), and every case gets the outcome error (PM20);
+      2. in phase=replay of B: each case gets the outcome that PM20, PM40 and PM50 give for its records;
+      3. in both scenarios, each case gets the warning of PM85 for the instance that crashed.
+   7. **Hang of one rank**, also a hang inside a replay
+      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.1), with short deadlines in
+      `harness.Deadlines` of the configuration ([test_definition.md](../test_definition.md) section 6; TD100): the
+      launcher kills the instance, the records have HANGED, the outcomes follow as in item 6, and each case gets
+      the warning of PM85. E52.4 and E52.6 decide how long such a test runs.
+   8. **Crash and hang in phase=cleanup** (RL125; [spec_update.md](../../spec_update.md)
+      `harness_tests.md (new file)`: 15; `statuses.md`: 9): each case of the configuration gets the warning of PM85
+      and no outcome from the crash, so a case that passes without the fault still passes.
+   9. **Warnings in a rerun and with failed cases** ([spec_update.md](../../spec_update.md)
+      `harness_tests.md (new file)`: 20; `statuses.md`: 10): after a scenario of item 6, 7 or 8, a session with
+      `--xdit_allow_rerun` gives the warning of PM85 again, for cases that fail and for cases that are skipped.
+   10. **Warnings of a call** (PM90, FD30.6; [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`:
+       21.6; `statuses.md`: 11): a call with a text in a `warnings=` field gives one pytest warning with the call
+       identifier, the instance, the ranks and the text. The warning text comes from a call of the fake runner
+       whose inputs share memory as FD30.5 describes, if the fake runner of Step 47 has such a call. Otherwise the
+       test uses prepared rank logs in a rerun session.
+   11. **Failed launcher** (TD140, PM10.1): with a condition that makes the launcher exit with a nonzero code,
+       for example `PET_MAX_RESTARTS=1` in the environment
+       ([spec_update.md](../../spec_update.md) `processes.md`: 17), every case of the configuration gets the outcome
+       error, and the message has the reason of the launcher
+       ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 10). E62.10 gives the details.
+   12. **Unsupported instance** (TD200, TD120.1): with `profile: true` in `args`, every case gets the outcome error
+       through PM20, not skipped ([spec_update.md](../../spec_update.md) `statuses.md`: 2), and B does not start
+       (TD115).
+   13. After each scenario, no process of the instance is alive (HL130).
+   14. Not in this step: the records of single ranks in these scenarios (Steps 48 and 49); the launcher in these
+       scenarios (Steps 59 and 60); every permutation of logged statuses (HL140, Step 68), unless the location of
+       E46.3 (Step 46) puts a part of them into a pytest session and gives that part to this step.
+7. **Estimated production code lines.** 0. The step is test code, about 350-500 lines.
+8. **Required tests.** The tests of items 6.4-6.13.
+9. **Verification command and reviewer checklist.**
+   1. Command: `python -m pytest <harness tests>/test_pytest_faults.py`, with the working directory and the options
+      that Step 01 records.
+   2. Checklist:
+      1. each scenario asserts the outcome of every case of its configuration, and the rank with the fault follows
+         E46.1;
+      2. no test gets its expected outcome from the outcome resolver;
+      3. the message of PM80 is compared word for word, and the messages of PM85 and PM90 have the parts that the
+         requirements name;
+      4. each `pytester` fault test of the list of E46.2 has a test;
+      5. the tests run on CPU, use only temporary directories, carry the marker that E01.2.1.6 gives, follow
+         the selection of E46.5, and leave no process behind.

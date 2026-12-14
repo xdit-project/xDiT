@@ -1,0 +1,71 @@
+# Step 30: A on the fake runner: several ranks, best case
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
+
+1. **Type and goal.** `test`. Run instance A with two ranks on the fake runner, with `gloo`, on CPU, through a direct
+   start of torchrun, and examine the rank logs and the data files of the best case. This is the first test of the
+   complete rank program across ranks.
+2. **Prerequisites.** Steps 22 (the fake runner), 28 (the rank program), 29 (the command builder) and 23 (gate:
+   E23.6). Gate entities of earlier gates: E01.1 and E01.2 (Step 01), E13.1-E13.4 (Step 13) and E17.8 (Step 17).
+3. **Target files.**
+   1. `<harness tests>/test_rank_program_a.py` (suggested; location from Step 01).
+   2. `<harness tests>/torchrun_run.py` (suggested; location and import from Step 01, E01.2): the helper of item
+      6.3. The name does not match `test_*.py`, so pytest does not collect the file.
+4. **Authoritative references.**
+   1. Requirements: [requirements.md](../requirements.md) (HL20, HL120, HL140, IA20-IA40, RL10-RL130, HLS16, HLS17
+      rows 1, 2, 5 and 6).
+   2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.1, 2.2.5, 2.2.6, 2.5.4, 2.6, 2.7.3, 2.8,
+      5-8 and 10; [component_paths.md](../component_paths.md) section 5.6; the location of E23.6 in the table of Step
+      23; the location of E17.8 in the table of Step 17; the locations of E13.1-E13.4 (the form of the records); the
+      locations of E01.1 and E01.2 in the table of Step 01.
+   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 11, 12, 16, 23 and
+      24.9).
+   4. Design basis: none.
+5. **Answers to single-step questions.** None.
+6. **Scope and key invariants.**
+   1. The test builds a `RankInput` for instance A with cases of the fake runner of Step 22, builds the command with the
+      builder of Step 29 for two ranks, and starts it as a subprocess, with `XDITTEST_RUNNER_FACTORY` set to the fake
+      runner and the rendezvous of the location of E17.8. The ranks import `harness` and the module of the fake runner
+      as the location of E01.1 says. Two ranks is the number of [spec_update.md](../../spec_update.md)
+      (`harness_tests.md (new file)`: 23 and 24). HL20 permits the fake runner for the tests of the harness.
+   2. The run uses no launcher and no pytest session inside the test. The fake runner initializes `gloo`, so each rank
+      runs in CPU mode (instance_a.md sections 2.2.6.1.3 and 2.8.1; HL140). The marker of a test that starts `gloo`
+      ranks follows the location of E01.2 (E01.2.1.6 in Step 01).
+   3. A helper starts torchrun with a time limit. When the limit ends, the helper kills the processes of torchrun
+      and the ranks, and the test fails. Reason: a hang of a rank must not block the test session, and no launcher
+      enforces deadlines in this test. The tests of Steps 40, 47, 48 and 49 use the same helper.
+   4. The test reads the rank logs with a function of its own that decodes the lines as JSON, because the reader of
+      the rank logs comes with Step 37. The function is test code only, in the test file of this step: no harness
+      module and no test of another step uses it. [plan.md](../plan.md) section 2.5 limits the rule of the one
+      rank-log model to the harness modules, so the function is permitted. The tests of Steps 40 and 48 read the rank
+      logs with the reader of Step 37.
+   5. Best case only. This step does not test: failures and different replay lists (Step 48); crashes and hangs
+      (Step 59); instance B (Steps 40 and 49); the launcher (Steps 59 and 60); the `$` round trip through torchrun
+      (Step 60).
+7. **Estimated production code lines.** 0 (test code only).
+8. **Required tests.** One run, with these checks for each rank r of 0 and 1 and for each case of the rank input:
+   1. The exit code of torchrun is 0 (instance_a.md section 2.7.3).
+   2. The rank log `A_rank_<r>.jsonl` exists in `config_dir`; its first record is `started=true world_size=2`; the
+      record `runner_factory=<value>` follows (RL10, RL30; instance_a.md section 2.6.2).
+   3. The `phase=` records are initialization, loading, run, after_run, replay and cleanup, in this order; `flags=`
+      is in phase=initialization; the records of phase=run have `duration_excluded`, and the other records do not
+      (instance_a.md sections 2.1.2, 2.5.4.2 and 3.2.1).
+   4. The CP85.6 records agree with the elements of the cases (component_paths.md section 5.6).
+   5. Each call has ABOUT_TO_START and DUMPED with the same `files=`, then PRE_FIDELITY and FIDELITY_PASSED. Each
+      sequence of the statuses of a call is permitted by HLS17.
+   6. Both ranks have the same call identifiers in the same order in their fidelity checks (instance_a.md section
+      6.2.5.1). No rank log has CASE_CALLS_MISMATCH, NOT_REACHED, UNRESOLVABLE_PATH or UNSUPPORTED.
+   7. No rank log has PRE_REPLAY, CALL_A_NOT_APPROPRIATE or CALL_A_NOT_FOUND ([spec_update.md](../../spec_update.md)
+      `harness_tests.md (new file)`: 24.9; instance_a.md section 10.1).
+   8. The last record is `finished=true`, and no rank log has a record `exception=`
+      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12).
+   9. The data files of the field `files=` of each DUMPED record exist after the run: A deletes no data file
+      (instance_a.md section 7.2.2.2; RL120).
+   10. After the test, no process of the run stays.
+9. **Verification command and reviewer checklist.**
+   1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_rank_program_a.py`.
+   2. Checklist:
+      1. The run starts real torchrun with the command of Step 29 and two ranks.
+      2. The checks cover both ranks and all cases of the rank input.
+      3. The test runs on CPU and makes no CUDA call.
+      4. The timeout path stops all processes of the run.

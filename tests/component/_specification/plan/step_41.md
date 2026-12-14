@@ -1,0 +1,69 @@
+# Step 41: Milestone M2: B on Wan2.2
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage_2_instance_b.md).
+
+1. **Type and goal.** `milestone`. M2 shows that the rank program of B works on the real model: each rank of B
+   captures its calls, runs its fidelity checks, and replays the inputs of A
+   ([plan.md](../plan.md) section 3.5.5.2).
+2. **Prerequisites.** Step 31 (M1 is passed) and Step 40. Gate: Step 36 (Q41.1-Q41.6). Step 32 for E32.5 and
+   E32.6. Step 01 for E01.4 (the location of the milestone driver and of the data of the run). The facts of Step
+   04 show if B builds and runs on this machine with the vendor packages blocked.
+3. **What runs.**
+   1. The real harness code, with the configuration `wan2_2.default.gfx950` of
+      [test_definition.md](../test_definition.md) section 2.1, with the override `num_inference_steps: 5`, on 8
+      GPUs.
+   2. The milestone driver of Step 29, with the additions of Step 40, starts torchrun directly. The run uses no
+      launcher and no pytest. `XDITTEST_RUNNER_FACTORY` is absent from the environment, so the factory is
+      `xfuser.runner:xFuserModelRunner` ([instance_a.md](../instance_a.md) section 2.2.6).
+   3. B runs after a complete run of A (answer to Q41.1), for the cases of M1, with the settings of layer 3 of
+      Step 33 and the parameters of B of the answer to Q41.4. B gets the cases and the N of A as the locations of
+      E32.5 and E32.6 say.
+   4. Not in the run, because later steps implement these parts:
+      1. the support checks of the rank program (Step 43): the pre-build and post-build checks of
+         [instance_a.md](../instance_a.md) section 3.4, the check of the expected settings with `expected_flags`
+         and `expected_fields`, and the IB80 checks of B. Thus no rank writes the instance-level UNSUPPORTED, and
+         a configuration that these checks reject runs or crashes;
+      2. the handling of FD30.5 (Step 44). Thus a call whose inputs have views of one storage with different
+         dtypes is UNSUPPORTED, and storages that overlap give no warning (Step 19 states this state);
+      3. the warnings of FD30.4 (Step 44);
+      4. the dtype audit of IB30 (Step 45);
+      5. the deadlines of TD100, the records of TD120 and the deletion of TD150 (launcher, Stage 4).
+4. **Permission and command rules.**
+   1. The agent asks the user for permission for each run ([plan.md](../plan.md) section 3.5.1). The command is
+      `/opt/brr/brr run --gpus 8 -- <the command of the driver>`.
+   2. The driver uses a plain timeout (answer to Q41.2), because no launcher enforces the deadlines
+      ([plan.md](../plan.md) section 3.5.2).
+   3. The agent does not change xDiT source code. If the run needs such a change, the agent stops and asks the
+      user (HL90; [plan.md](../plan.md) section 3.5.4). Step 51 holds such a change.
+   4. Each edit of a fact file, of a plan file or of a specification file goes through the modification gate of
+      the user.
+5. **Success criteria.** With the answer to Q41.6 for the statuses that count:
+   1. Each rank of B dumps the calls of the cases, reads them back, replays them, and writes a fidelity status
+      for each call of its final replay list.
+   2. Each rank of B replays the inputs of A for each call of the list of A's calls, to REPLAYED.
+   3. Each rank log of B has `finished=true`.
+6. **What to record and where.**
+   1. The agent tells the user the result of the run with the evidence: the command, the exit code, and the
+      records of the rank logs that show each criterion of item 5.
+   2. The agent records the results that other sessions can use in the facts database [_facts/](../_facts/), as
+      its `_rules.md` says ([plan.md](../plan.md) section 3.5.3). The answer to Q41.5 gives the list of the
+      results.
+7. **What to do on failure.**
+   1. The agent stops. It changes no code inside the milestone. It shows the user the evidence: the criterion that
+      failed, the exit code, the output of the run, and the last records of each rank log.
+   2. If the cause needs a change of xDiT source code: item 4.3 applies.
+   3. If the cause contradicts a statement of the specification or an answer of a gate step: this is a change of
+      an earlier decision. The agent tells the user the problem and a suggestion, with all effects on the
+      requirements, the specification, the plan and the code. The user decides, and one change then updates all of
+      them ([plan.md](../plan.md) sections 3.4.2 and 3.4.3).
+   4. If the cause is a defect of the code of an earlier step: the agent tells the user the defect and a
+      correction, and it corrects the code only with the approval of the user. Then the run repeats, with a
+      permission of its own.
+   5. The milestone is not passed until one run meets all criteria of item 5.
+8. **Answers to single-step questions.**
+   1. Q41.1: not answered (asked in Step 36).
+   2. Q41.2: not answered (asked in Step 36).
+   3. Q41.3: not answered (asked in Step 36).
+   4. Q41.4: not answered (asked in Step 36).
+   5. Q41.5: not answered (asked in Step 36).
+   6. Q41.6: not answered (asked in Step 36).

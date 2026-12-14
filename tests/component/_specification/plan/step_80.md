@@ -1,0 +1,98 @@
+# Step 80: Specification gate: Wan2.2 module and closure
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md](stage_8_wan22_and_closure.md).
+
+1. **Type and goal.** `gate`. The step gets the answers to the single-step questions of Steps 81-85. It defines
+   no shared entity and contains no coding.
+2. **Prerequisites.** None for the questions of Steps 81, 82, 84 and 85. The questions Q83.2-Q83.4 use the run
+   times and the sizes of the data files that Steps 31, 41 and 61 record; ask them after Step 61.
+3. **Shared entities.** This step defines none. Steps 81-85 use these entities of other gate steps:
+   1. Step 17: E17.1 (content identifiers; Step 84);
+   2. Step 46 ([step_46.md](step_46.md)): E46.2 (list of the tests of the harness;
+      Steps 82 and 85) and E46.5 (selection of the tests that need a GPU, and the command of the CPU run; Steps 82,
+      83 and 85);
+   3. Step 52: E52.8 (the document that tells the user about the 10-minute timeout of the NCCL process group;
+      Step 84);
+   4. Step 62: E62.4 (how pytest loads the plugin; Step 81);
+   5. Step 32: only E32.4.2.4 (IB18 with the reference dtype `float16`; Step 84);
+   6. Step 42: E42.6 (the rule of the dtype audit, for the entry of the IB30 limitation; Step 84).
+4. **Single-step questions.**
+   1. Step 81:
+      1. **Q81.1.** Which tolerances, fidelity check override flags, deadlines and parameters of B does the module
+         have before M4 sets them? Evidence: the values of the example "only show the syntax. They are not tuned
+         values" ([test_definition.md](../test_definition.md) section 2.1.1). Candidates: the defaults
+         (`harness.Tolerance()`, no flag, no deadline, no `reference`), with which a case usually fails until the user
+         sets the tolerances ([test_definition.md](../test_definition.md) section 5.1.3), or the values of the
+         example.
+   2. Step 82:
+      1. **Q82.1.** What does the test of the alignment of 512 bytes assert? Evidence:
+         [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 21.3) says only "The test of the
+         alignment of 512 bytes needs a GPU". Candidates: (a) the data pointers of device tensors of several sizes
+         have the remainder 0 modulo `device.alignment()` of their device; (b) inputs with device tensors that go
+         through `save_inputs()` and `read_inputs()` give no warning of `alignment_warnings()`, also for a view at a
+         storage offset; (c) both.
+   3. Step 83:
+      1. **Q83.1.** What is the success of M4: each of the 8 cases passed with the tolerances that the user set,
+         or each case has an outcome that the user accepts (for example a failure that is a documented limitation,
+         HL70)? Is a separate run with `--xdit_allow_rerun` part of the success? Evidence:
+         [index.md](../index.md) section 2.1.2 fixes only that version 1 "must run end to end" for these
+         configurations.
+      2. **Q83.2.** How are the tolerances set: who proposes the values from the metrics files, with which margin
+         above the measured values, how many runs the step can use, and do these runs use `--xdit_no_cache_passed`?
+         Evidence: the user sets the tolerances from the metrics that the test reports
+         ([test_definition.md](../test_definition.md) section 5.1.3; UC6), and a rerun compares the stored data again
+         with other tolerances (UC7); no source gives a procedure. Without `--xdit_no_cache_passed`, a passed case
+         loses its data files and a rerun skips it (PI30).
+      3. **Q83.3.** Which `--xdit_data_dir` and `--xdit_metrics_dir` does the run use, and do the metrics files of
+         the milestone stay? Evidence: the defaults are `./_data` and `./_metrics` relative to the working directory
+         (PI20.2); no source gives the directories of a milestone or the disk space that the data files need.
+      4. **Q83.4.** Which time limit does the plain `timeout` of the command have, and do the two configurations
+         run in one session or in two? Evidence: the launcher bounds each instance (TD100, TD110), and no source
+         defines a limit for the pytest process.
+      5. **Q83.5.** Who decides a change of a fidelity check override flag or of a deadline of the module when the
+         run shows FIDELITY_FAILED or a missed deadline? Evidence: the flags and the deadlines of the example are not
+         tuned values ([test_definition.md](../test_definition.md) section 2.1.1); UC10 and TD100 make them
+         parameters of the configuration and name no rule for their values.
+   4. Step 84:
+      1. **Q84.1.** Which file holds the limitations of version 1 and the accepted deviations (HL70), and for which
+         reader? Evidence: HL70 requires the documentation and names no file. [index.md](../index.md) section 2.3.12
+         lists requirement identifiers only, and `future_work/index.md` lists future work. Candidates: a section of
+         `index.md`, a file of the specification, or `tests/component/README.md`. Item 1.2 of E52.8 (Step 52) asks
+         for the document of one limitation, the 10-minute timeout of the NCCL process group; the two answers must
+         agree.
+      2. **Q84.2.** Does the document also list the responsibilities of the user that the sources state (for
+         example UC7, HL15, TD70, TD200, RL80, IB15, TM70.2, PI60.2, FD10, and
+         [test_definition.md](../test_definition.md) sections 1.4.3, 1.6.1 and 5.1.4)? Evidence: HL70 names
+         limitations and deviations only.
+      3. **Q84.3.** Is the definition of the content identifiers at the location of E17.1 the documentation that
+         TD75.4 requires, or does the user want it in a second place? Evidence: TD75.4 says "consistent and
+         documented" and names no place.
+      4. **Q84.4.** Who applies the document items of [spec_update.md](../../spec_update.md) that no other step
+         owns: Step 84, with the approval of the user for each edit, or the specification sessions of the user? The
+         items: `index.md`: 1-3; `harness_tests.md (new file)`: 7; `future_work/index.md`: 7 with its two links from
+         [instance_a.md](../instance_a.md) sections 6.5 and 7.8; `processes.md`: 21 ("Document it"); and each item of
+         a section whose file the plan uses only as an outdated hint, if no gate step resolved it. The document of
+         `processes.md`: 20 is E52.8.1.2 (Step 52) and is not asked again here. Evidence:
+         [AGENTS.md](../../AGENTS.md) requires that documents stay synchronized with the code, and no source names
+         the owner of these edits.
+   5. Step 85:
+      1. **Q85.1.** Where does the closure check record its result: only in the report to the user, in
+         [plan.md](../plan.md), or in a file? Evidence: no source defines a record of the closure.
+      2. **Q85.2.** Where is a decision of the user recorded that an item of the section `harness_tests.md (new
+         file)` of [spec_update.md](../../spec_update.md) needs no test? Candidates: Step 85.5, or the
+         harness test list of E46.2. Evidence: the gate rules of [plan.md](../plan.md) section 3.3.4 define a place
+         only for the locations of the entities and for the answers to single-step questions.
+5. **Procedure.** The gate rules of [plan.md](../plan.md) section 3.3.4 apply:
+   1. The agent asks the user each question of item 4 and writes each answer into the step that uses it: Steps 81.5, 82.5, 84.5 and 85.5 (`code`, `test` and `doc` steps), and Step 83.8 (`milestone` step).
+   2. A step is blocked only by the questions and the entities that it uses ([plan.md](../plan.md) section 3.3.5);
+      Steps 81.2, 82.2, 83.2, 84.2 and 85.2 name them.
+   3. If an answer shows an entity that more than one step uses, the specification gets its definition first, and
+      item 6 gets a row for it.
+   4. Each edit of a plan document is part of a plan that the user approves ([plan.md](../plan.md) section 3.2.8).
+6. **Location table.**
+
+   | Entity | Defined in (file, section) |
+   |---|---|
+
+7. **Pass criteria.** Item 5 of each of the Steps 81, 82, 84 and 85, and Step 83.8, has an answer for each
+   question of that step.

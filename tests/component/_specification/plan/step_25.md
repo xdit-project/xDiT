@@ -1,0 +1,175 @@
+# Step 25: `phase=run` capture
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
+
+1. **Type and goal.** `code`. Implement `harness/capture.py` with `run_phase()` and `Capture`: the path checks, the
+   interception records, the pipeline run, the capture of RL60, the synchronizations of RL65.1-RL65.3, and the saves
+   inside `excluded()` (RL70). The step implements the complete procedure of [instance_a.md](../instance_a.md) section
+   5 and stays in one piece.
+2. **Prerequisites.** Steps 02 (`data_file_name()`, `check_basename_length()`), 10 and 11 (`resolve_paths()`), 12
+   (`CallTracker`, `CallObserver`), 15 (the writer, `end_with_exception()`), 16 (`device.py`), 19 (`save_inputs()`,
+   `save_outputs()`, `UnsupportedData`, the content identifiers), 24 (`ExtensionPoints`) and 23 (gate: E23.4, E23.5,
+   Q25.1-Q25.3). Gate entities and questions of earlier gates: E13.1 (the keys of the records) and E13.4 (Step 13),
+   E17.1 (Step 17), and Q09.2 (asked in Step 01; its answer is in Step 09.5).
+3. **Target files.**
+   1. `xDiT/tests/component/harness/capture.py` (mandated: instance_a.md section 2.3).
+   2. `<harness tests>/test_capture.py` (suggested; location from Step 01).
+4. **Authoritative references.**
+   1. Requirements: [requirements.md](../requirements.md) (CP85.6, CP140, IA20, IA30, IA80, RL60, RL65, RL70,
+      FD30.6, FD40, HL80, HL140, HLS17 rows 1-4 and 18).
+   2. Up-to-date specification: instance_a.md sections 2.3, 2.4, 2.5.4, 2.7.2, 2.8.3, 5 and 6.4.3.1;
+      [component_paths.md](../component_paths.md) sections 4.1, 5.1, 5.5 and 5.6; the locations of E23.4 and E23.5 in
+      the table of Step 23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
+   3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 17 and 19;
+      `harness_tests.md (new file)`: 21.6, 22.1-22.4 and 22.6-22.10).
+   4. Facts: [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md).
+   5. Design basis: none.
+5. **Answers to single-step questions.**
+   1. Q25.1: not answered (asked in Step 23).
+   2. Q25.2: not answered (asked in Step 23).
+   3. Q25.3: not answered (asked in Step 23).
+6. **Scope and key invariants.**
+   1. **`run_phase()`** has the interface of the location of E23.5 and does the steps of instance_a.md section 5.1 in
+      this order:
+      1. It calls `resolve_paths(runner.model, cases)`. For each case of `cases` with an entry in
+         `PathResolution.errors`, in the order of `cases`, it writes `status=UNRESOLVABLE_PATH case=<case_id>
+         reason=<reason>` (section 5.1.1; CP140).
+      2. It makes the capture with the cases without a path error and with `points`, and then
+         `CallTracker(resolution, capture)` (section 5.1.2).
+      3. For each record of `tracker.interception_records()`, in its order, it writes `call_rule=<rule>
+         mechanism=<mechanism> element=<element> cases=<list of case identifiers>`, without `case=`. The rank with
+         `LOCAL_RANK` 0 also prints each record to stdout, in the form of the answer to Q25.1 (section 5.1.3;
+         component_paths.md section 5.6).
+      4. It calls `runner.run(input_args)` once, inside `with points.model_execution_context():` and `with
+         tracker.counting():`. The two contexts wrap this call only. The call also runs when each case has a path
+         error. `run_phase()` ignores the return value (section 5.1.4).
+      5. It returns the capture, the tracker and the `set[str]` of the case identifiers of the UNRESOLVABLE_PATH
+         records. It removes no interception (section 5.1.5).
+      6. It catches no exception of items 6.1.1-6.1.4. Such an exception, also an exception that leaves
+         `runner.run()`, ends the rank through the top level of Step 28 (sections 5.1.6 and 5.5.5).
+   2. **State of `Capture`** (section 5.2.1): the unseen cases set, at the start the cases without a path error in the
+      order of `cases`; the call-to-case map; the replay list; and the basenames of the data files of each call of the
+      map. `Capture` gives this state through the interface of the location of E23.5.
+   3. **`call_started(case_id, call_id, args, kwargs)`** runs its body inside `with points.pause_audit():` and does
+      these steps (section 5.2.3):
+      1. RL65.3: it calls `device.synchronize()`. If the call raises, the capture adds the note `before the call
+         <call_id> of the case <case_id> (RL65.3)` with `add_note()` and calls `end_with_exception(exc, writer)`. The
+         call then has no ABOUT_TO_START record (section 5.6.2).
+      2. RL60.1, in this order: it removes the case from the unseen cases set, if the case is in it; it adds the call
+         to the call-to-case map; it makes the two basenames with `data_file_name(instance, rank, call_id,
+         content_id)`, with the content identifiers of the inputs file and of the outputs file; then it writes
+         `status=ABOUT_TO_START case=<case_id> call=<call_id> files=[[<inputs file>], [<outputs file>]]`. The map
+         has the call before the record exists (sections 5.2.3.2 and 6.4.3.1).
+      3. RL60.2, inside `writer.excluded()`: it gets the random-number states with `device.get_rng_states()`, outside
+         the `try` of the problems of the call. Then it calls `check_basename_length()` for both basenames, and
+         `save_inputs(path, args, kwargs, rng_states)`, where `path` is `config_dir` joined with the basename of the
+         inputs file (sections 5.2.3.3, 5.3.2.1 and 5.8.1.4).
+      4. A problem of RL60.2 is `(reason: str, traceback_text: str | None)`. The capture makes it inside the `except`
+         clause and keeps no exception object (section 5.2.3.3). The rules of section 5.5.2 give its content:
+         1. The capture catches the `ValueError` of `check_basename_length()` around this call only. The reason is
+            the message, and the problem has no traceback text.
+         2. An `UnsupportedData` of `save_inputs()` is a problem of the data: the reason is its reason, and the
+            problem has no traceback text (section 5.5.1).
+         3. Each other `Exception` of `save_inputs()`, for example an `OSError` or an out-of-memory error, gives a
+            reason with the type and the message of the exception (the answer to Q25.3) and the formatted traceback
+            (the location of E23.4).
+      5. `save_inputs()` returns the warnings of the call. A save that raises returns no warnings (section 5.3).
+      6. It returns a token with the case identifier, the call identifier, the basenames, the problem of RL60.2 or
+         `None`, and the list of the warnings of the call (section 5.2.3.4). The token agrees with the answer to
+         Q09.2 in Step 09.5 (can `call_started()` return `None` as its token).
+   4. **`call_ended(token, result, exception)`** runs its body inside `with points.pause_audit():` and does these
+      steps (section 5.2.4):
+      1. If `exception` is `None`, it calls `device.synchronize()` (RL65.1). An exception of this call becomes the
+         exception of the call.
+      2. If the call raised, or the synchronization of item 6.4.1 raised: it writes `status=CALL_EXCEPTION
+         case=<case_id> call=<call_id> reason=<type>: <message> traceback=<text>`. If RL60.2 found a problem, the
+         reason also names it, as the answer to Q25.2 says, and no UNSUPPORTED record exists for the call (section
+         5.5.3). Then it calls `device.synchronize()` (RL65.2); if this call raises, the capture calls
+         `end_with_exception(exc, writer)` (section 5.6.4). It does not do RL60.4 and RL60.5. If the call raised,
+         `call_ended()` returns. If the synchronization of item 6.4.1 raised, `call_ended()` raises that exception at
+         the end of this item.
+      3. Otherwise, if RL60.2 found a problem: it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
+         reason=<reason>`, with `traceback=` only if the problem has a traceback text. It saves no outputs.
+      4. Otherwise, RL60.4, inside `writer.excluded()`: it calls `save_outputs(path, result)`. If the save raises an
+         `Exception`, the capture makes the problem as item 6.3.4.2 or 6.3.4.3 says and writes UNSUPPORTED with it.
+         Otherwise, RL60.5: it writes `status=DUMPED case=<case_id> call=<call_id> files=<files>`, with the value of
+         `files=` of the ABOUT_TO_START record, and appends the call identifier to the replay list.
+      5. The record of items 6.4.2-6.4.4 comes after the `excluded()` blocks of the call. It carries the warnings of
+         the call, in the form of E13.4, and then the list of the warnings is empty (section 5.2.4; FD30.6).
+   5. **Exceptions inside the capture** (section 5.2.5). `call_started()` does not raise, and `call_ended()` raises
+      only the exception of item 6.4.1. The capture catches each other `Exception` of the two methods, for example a
+      `ValueError` of `data_file_name()` or an exception of `device.get_rng_states()`, and calls
+      `end_with_exception(exc, writer)`. The exception that `call_ended()` raises at the end of item 6.4.2 is not such
+      an exception. An error of a write of the rank log ends the rank in the writer (instance_a.md section 2.5.6).
+   6. **Nested calls.** Each open call of a selected case gets its own `call_ended()`, so its own CALL_EXCEPTION
+      record and its own synchronization of RL65.2 (section 5.5.4).
+   7. **`device.py`.** The capture calls `device.synchronize()` and `device.get_rng_states()` through the module
+      object `device`, and it does not test `is_cpu_mode()` at the call (instance_a.md section 2.8.3).
+   8. **`duration_excluded`.** Only the saves of items 6.3.3 and 6.4.4 run inside `excluded()`. The records, the path
+      checks, the installation of the interceptions, the interception records and the synchronizations run outside
+      (section 5.7).
+   9. **After the run.** `dumped_paths(call_id) -> tuple[str, ...]` returns `config_dir` joined with each basename of
+      the field `files=` of the DUMPED record of the call. The capture does not call `dumped_call_settled()` (section
+      5.8).
+   10. `capture.py` imports no pytest. Its dependencies are those of its row in instance_a.md section 2.3.
+   11. This step does not implement: the warnings of FD30.5 in `save_inputs()` (Step 44; the capture carries the
+       warnings that `save_inputs()` returns); the top level and the exit codes (Step 28); the tests of the capture in
+       a rank process with a runner that fails (Steps 47 and 48).
+   12. State until Step 44 (Step 19.6.5): `save_inputs()` returns an empty list, and for inputs with views of
+       one storage with different dtypes `torch.save()` raises, so the call gets UNSUPPORTED with `traceback=`
+       (item 6.3.4.3; instance_a.md sections 5.3.5.1 and 5.5.2).
+7. **Estimated production code lines.** About 160. The procedure is cohesive, so the step stays in one piece.
+8. **Required tests.** The tests run in the test process on CPU, with stand-ins that the test makes: a runner object
+   with `model` (a small tree of `torch.nn.Module` objects; HL20 permits this for the tests of the harness) and
+   `run(input_args)`; a subclass of `ExtensionPoints` that records its calls; replacements of `device.synchronize()`,
+   `device.get_rng_states()` and `end_with_exception()`. The replacement of `end_with_exception()` records its
+   arguments and raises a `BaseException` of the test. Reason: `end_with_exception()` ends the process through
+   `end_rank()` and `os._exit()` and does not return (instance_a.md sections 2.7.1 and 2.7.2), so the code after its
+   call must not run in the test, and the capture does not catch a `BaseException` that is not an `Exception` (item
+   6.5). `resolve_paths()`, `CallTracker`, the writer and the saves are the code of the earlier steps.
+   1. A call of a selected case: ABOUT_TO_START and DUMPED with the same `files=`; both files exist; the replay list,
+      the call-to-case map and `dumped_paths()` have the call ([spec_update.md](../../spec_update.md)
+      `harness_tests.md (new file)`: 22.7).
+   2. The UNRESOLVABLE_PATH records are in the order of `cases`; the returned set has their cases; then the CP85.6
+      records come in the order of `interception_records()`, without `case=`; only rank 0 prints them; a call that no
+      case selects has no record ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.9).
+   3. `runner.run()` runs once also when each case has a path error. `model_execution_context()` is entered once,
+      around `runner.run()` only. `pause_audit()` is entered around the bodies of `call_started()` and `call_ended()`.
+   4. The call-to-case map has the call when the writer gets the ABOUT_TO_START record (item 6.3.2).
+   5. Nested calls with an exception: one CALL_EXCEPTION for each open call, each with its synchronization of RL65.2,
+      and the caller of the outer call gets the exception ([spec_update.md](../../spec_update.md)
+      `harness_tests.md (new file)`: 22.1).
+   6. A problem of RL60.2 and then an exception of the call: one CALL_EXCEPTION whose reason names both, and no
+      UNSUPPORTED ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.2).
+   7. An exception of the synchronization of RL65.1: CALL_EXCEPTION, no outputs file, the synchronization of RL65.2 runs
+      after the record, and the caller of the component gets the exception ([spec_update.md](../../spec_update.md)
+      `harness_tests.md (new file)`: 22.3).
+   8. An exception of the synchronization of RL65.2: `end_with_exception()` gets it. An exception of the synchronization
+      of RL65.3: no ABOUT_TO_START, and `end_with_exception()` gets the exception with the note of item 6.3.1
+      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.6, the part without a rank process).
+   9. UNSUPPORTED: a basename longer than 255 bytes (the reason is the message of the `ValueError`, no `traceback=`, the
+      component still runs, no outputs file); an `UnsupportedData` of `save_inputs()` (no `traceback=`); an inputs file
+      that exists already (`traceback=` present); outputs with a mapping key that is not a `str`, and with an object
+      that TM40 does not permit; an outputs file that exists already ([spec_update.md](../../spec_update.md)
+      `harness_tests.md (new file)`: 22.4 and 22.8, and 21.4 for the record of one value that FD30.3 does not permit;
+      the tests of each condition of the data are in Steps 18, 19 and 44).
+   10. `duration_excluded` grows by the time of the saves and not by the time of the synchronizations
+       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.10).
+   11. Warnings: with a stand-in for `save_inputs()` that returns two warnings, both are in the record that ends the
+       call, and ABOUT_TO_START has none ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.6 and
+       22.7).
+   12. Defects: an exception of `data_file_name()` and an exception of `device.get_rng_states()` reach
+       `end_with_exception()`; the exception of RL65.1 does not.
+   13. The token holds only texts for a problem of RL60.2, and no exception object.
+   14. An exception that the stand-in pipeline does not handle leaves `run_phase()` after the CALL_EXCEPTION record
+       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.5, the part without a rank process).
+9. **Verification command and reviewer checklist.**
+   1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_capture.py`.
+   2. Checklist:
+      1. The order of the steps agrees with instance_a.md sections 5.1, 5.2.3 and 5.2.4.
+      2. The `try` of the problems of the call wraps only `check_basename_length()` and the saves; `get_rng_states()`
+         is outside it.
+      3. No exception object stays in a token or in the capture.
+      4. `device.*` is called through the module object.
+      5. The texts of Q25.1-Q25.3 agree with the answers in item 5.
+      6. No pytest import.

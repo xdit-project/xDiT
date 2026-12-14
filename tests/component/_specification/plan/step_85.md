@@ -1,0 +1,70 @@
+# Step 85: Closure check
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md](stage_8_wan22_and_closure.md).
+
+1. **Type and goal.** `test`. The step checks that the plan is complete: all gate steps are passed, no deferred
+   part is open, and each harness-test item of [spec_update.md](../../spec_update.md) has a test or a recorded
+   decision of the user.
+2. **Prerequisites.** Steps 01-84. Gates: Step 46 (E46.2, E46.5) and Step 80 (Q85.1, Q85.2).
+3. **Target files.** None, unless the answer of Q85.1 names a file.
+4. **Authoritative references.**
+   1. Requirements: [requirements.md](../requirements.md) (HL90, HL140).
+   2. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 1-24).
+   3. Plan: [plan.md](../plan.md) (section 3.3: gate rules), [tracker.md](tracker.md) and the step files.
+   4. Entities: E46.2 (Step 46, the list of the tests of the harness with its table of items and steps) and E46.5
+      (Step 46, the command that runs all CPU tests of the harness).
+5. **Answers to single-step questions.**
+   1. Q85.1: not answered (asked in Step 80).
+   2. Q85.2: not answered (asked in Step 80).
+6. **Scope and key invariants.**
+   1. **Gate steps.** For each step of the type `gate` in [tracker.md](tracker.md):
+      1. each row of its location table has a file and a section, and the text at that location defines the entity;
+      2. each single-step question has its answer in the step that uses it: item 5 of a `code`, `test` or `doc`
+         step, item 8 of a `spike` or `milestone` step ([plan.md](../plan.md) section 3.3.4.4). No step file holds
+         the mark of an open question.
+   2. **Deferred parts.** For each statement in item 6 of a step that the step does not implement a part and that
+      another step does: the named step has the status `done`, and its scope and its tests cover the part. Step 51
+      (xDiT changes) is done, or it is closed as not needed with a result that lists each candidate and the decision
+      of the user for it (Step 51.6.5). Each stop for an xDiT change (HL90) has a decision of the user.
+   3. **Harness-test items.** For each item and sub-item 2-5 and 8-24 of the section `harness_tests.md (new file)`
+      of [spec_update.md](../../spec_update.md), the check names one of these: the test (file and test name) that
+      covers it; for an item that states a rule for the tests (for example items 5 and 16), the place that meets the
+      rule; or the recorded decision of the user (Q85.2). The list of the tests of the harness at the location of
+      E46.2, and the table of E46.2 that gives each item to steps, are the start; the check compares them with the
+      test code of the named steps. Items 1 and 7 are document items (item 6.4); item 6 needs no action. The check
+      looks at these parts with special care, because a test of the item as a whole can leave them out:
+      1. 9.3: the limitations of [component_paths.md](../component_paths.md) section 5.2.6; the attribute wrapper
+         for a method that a wrapper with `__getattr__` forwards, for a classmethod, and for a bound method stored
+         under another name (the interception, not only the path check);
+      2. 10: CALL_A_NOT_FOUND for a call that A dumped and that has CASE_CALLS_MISMATCH in A;
+      3. 12: no record `exception=` for the end after `finished=true`;
+      4. 15: the call-level status for an open call from a caught `BaseException` that is not an `Exception`, after
+         a crash or a hang in phase=cleanup;
+      5. 16: the list of the tests that need a GPU, with the reason for each (Steps 50 and 82);
+      6. 17: in a separate interpreter, `import harness.support` and `import harness.rank_input` load no `pytest`
+         module;
+      7. 19: an abbreviation of the flag of a forced setting gives UNSUPPORTED; in B, `gemm_quantization` `none`
+         and a removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives
+         UNSUPPORTED;
+      8. 21.2: two storages that start at the same address with different dtypes;
+      9. 21.4: each kind of value that FD30.3 does not permit gives UNSUPPORTED;
+      10. 21.6: two warnings of one call in one record, no warning in the next record of the call, and the warnings
+          of PM90 (Steps 66 and 67 hold the parts of the pytest side);
+      11. 24.7: a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in a rank that the test starts directly, without the
+          launcher.
+   4. **Document items.** Each item that Q84.4 lists is done or has a recorded decision of the user.
+   5. **Result.** The check changes no code and no test. For each open point it reports the step that owns it. The
+      user decides the next action. The record of the result follows the answer of Q85.1.
+7. **Estimated production code lines.** 0.
+8. **Required tests.**
+   1. The checks of items 6.1-6.4.
+   2. The complete test run of the harness on CPU, with the command that the location of E46.5 gives, and the
+      GPU-only tests of Steps 50 and 82 through `/opt/brr/brr run --gpus 1`. A skipped or deselected test does not
+      count as a test of its item.
+9. **Verification command and reviewer checklist.**
+   1. Command: `grep -n -E "Q[0-9]+\.[0-9]+: not answered" _specification/plan/step_*.md`, started in
+      `xDiT/tests/component`, finds no line.
+   2. Command: the test runs of item 8.2, started as the packaging of Step 01 defines.
+   3. Checklist: each gate step has a complete location table; each deferred part names a step with the status
+      `done`; each item of 6.3 has a test that ran and passed, or a recorded decision of the user; each item of 6.4
+      is done or decided; the report lists every open point with its step.

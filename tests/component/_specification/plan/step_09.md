@@ -1,0 +1,141 @@
+# Step 09: Call interception mechanisms
+
+Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_discovery.md](stage_0_foundation_and_discovery.md).
+
+1. **Type and goal.** `code`. Implement in `harness/call_tracking.py` the three mechanisms that intercept the
+   calls of a tracked element: hooks on an `nn.Module`, the class swap, and the attribute wrapper, with the
+   subclass factory and its table. The mechanisms reach the tracker only through one internal interface, so the
+   tests of this step need no tracker.
+2. **Prerequisites.** Step 01: E01.1, E01.2 and E01.3 are defined, and Q09.1 and Q09.2 are answered. Step 02.
+   This step does not need Steps 06, 10, 11 and 12.
+3. **Target files.**
+   1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md),
+      section 1.4.2).
+   2. `<harness tests>/test_interception.py` (suggested; location from Step 01).
+4. **Authoritative references.**
+   1. Requirements: [requirements.md](../requirements.md) (CP15, CP80.1, CP85.1-CP85.3, HL70, HL100).
+   2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 1.4, 3.2 and 5.1-5.5.
+   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.3).
+   4. Design basis: none.
+5. **Answers to single-step questions.**
+   1. Q09.1: not answered (asked in Step 01).
+   2. Q09.2: not answered (asked in Step 01).
+6. **Scope and key invariants.**
+   1. **The three mechanisms.** Each mechanism is code that installs one interception: on one module (section
+      5.2), on one other object (section 5.3), or on one attribute of an owner object (section 5.4) of
+      [component_paths.md](../component_paths.md). `CallTracker` (Step 12) calls this code for each tracked
+      element (section 5.1.1).
+   2. **Call handler (internal seam).** [component_paths.md](../component_paths.md), sections 5.1.3, 5.3.3 and
+      5.5, make each mechanism depend on four operations of the tracker:
+      1. tell if counting is on (section 5.1.3);
+      2. tell if the tracker intercepted an object (section 5.3.3);
+      3. start a call: update the counters, check the selection, and call `call_started()` for a selected call
+         (section 5.5.1);
+      4. end a call: call `call_ended()` (section 5.5.3).
+
+      This step defines one internal interface with these four operations, the call handler. The mechanisms use
+      the tracker only through it. The sources do not define this interface: it is private to
+      `harness/call_tracking.py`, and the implementing agent chooses its form. Rationale: the tests of this step
+      give the mechanisms a stub call handler, so they need no counters, no selection and no `CallTracker`.
+      Step 12 makes `CallTracker` provide the call handler and does not change this interface
+      ([plan.md](../plan.md), section 3.4.1).
+   3. **Start and end of a call.** The start of a call gets what identifies the element, and `args` and `kwargs`
+      as the caller passed them: for a module, the values that the pre-hook gets; for the class swap, the
+      arguments of `obj(...)` without `self`; for the attribute wrapper, the arguments of the wrapper (section
+      5.5.2). It tells the mechanism if a case selects the call. For a selected call, the mechanism ends the call
+      exactly once: when the call returns, with the return value and `None`; when the call raises, with `None`
+      and the exception (section 5.5.3). For a call that no case selects, the mechanism does not end the call
+      (sections 5.5.1 and 5.5.3). The answer to Q09.2 defines how the mechanism knows that a case selected the
+      call.
+   4. **Counting off.** With counting off, the hooks return at once, and the class swap and the attribute wrapper
+      only call the original (section 5.1.3; CP80.1).
+   5. **Hooks** (section 5.2; CP85.1).
+      1. The code registers a forward pre-hook with `prepend=True, with_kwargs=True` and a forward hook with
+         `with_kwargs=True, always_call=True` (section 5.2.1).
+      2. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds
+         the exception that `sys.exc_info()` returns at that time, and the token of the observer, or `None` if no
+         case selects the call. Thus the entry is on the stack also when the start of the call raises (section
+         5.2.3).
+      3. The forward hook returns immediately if the stack is empty. Otherwise it pops the entry (section 5.2.3).
+      4. The forward hook decides that the call raised only if `sys.exc_info()` returns another exception than
+         the one in the entry (section 5.2.4; CP85.1.2).
+      5. When the call raised, the forward hook does not raise. When the call returned, the forward hook raises
+         again the exception of the end of the call, if there is one (section 5.2.5; CP85.1.3).
+      6. The limitations of section 5.2.6 are accepted (HL70). The code does not work around them.
+   6. **Subclass factory and table** (section 5.3.2; CP85.2). The subclass:
+      1. is made with the metaclass of the original class: `type(cls)(cls.__name__, (cls,), namespace)`;
+      2. has the `__name__`, `__qualname__` and `__module__` of the original class;
+      3. defines `__slots__ = ()`;
+      4. overrides only `__call__`, made with `functools.wraps(cls.__call__)`;
+      5. is made once for each original class. A table maps the original class to the subclass, and it notes each
+         class for which the subclass cannot be made. The answer to Q09.1 defines the owner and the lifetime of
+         the table.
+
+      Step 10 uses this factory for the class swap test
+      ([component_paths.md](../component_paths.md), section 4.2.4.2), which runs before the rank makes
+      `CallTracker` (section 5.1.1). Implementation need, which the sources do not state: if the answer to Q09.1
+      lets a subclass exist before a `CallTracker` exists, the override finds the call handler of an object when
+      the object is called, not when the subclass is made. Rationale: no call handler exists when the subclass is
+      made.
+   7. **Class swap** (section 5.3). The code sets `obj.__class__` to the subclass. The override calls only
+      `cls.__call__(self, *args, **kwargs)` of the original class if counting is off, or if the tracker did not
+      intercept `self`, for example after `copy.copy()` of an intercepted object (section 5.3.3). Otherwise it
+      starts the call, calls the original `__call__` inside `try: ... except Exception:`, ends the call, and then
+      raises the exception of the call again or returns the result (section 5.3.4). Modules get no class swap
+      (section 5.3.5).
+   8. **Attribute wrapper** (section 5.4; CP85.3). The wrapper is a function made with
+      `functools.wraps(<original value>)`, and the code sets it with `setattr(owner, name, wrapper)` (section
+      5.4.2). If counting is off, the wrapper only calls the original value. Otherwise it works as the override
+      of item 7 (section 5.4.3). Step 10 uses the code that makes the wrapper for the attribute test.
+   9. **Exceptions.** The mechanisms handle only `Exception`. Another exception, for example
+      `KeyboardInterrupt`, passes without an end of the call (section 5.5.6). The exception of a call reaches the
+      caller. When the call returned, an exception of the end of the call becomes the exception of the call
+      (section 5.5.5).
+   10. **Lifetime.** The code has no removal of an interception: the interceptions stay installed until the rank
+       ends (section 5.1.4). An exception of torch during the registration of a hook passes to the caller of the
+       installation (section 5.1.5).
+   11. The module does not read or write rank logs or data files, and it does not use pytest
+       ([component_paths.md](../component_paths.md), section 1.4; HL100).
+   12. This step does not implement the counters, the selection, the call identifiers, `counting()`,
+       `interception_records()` and `replay_target()` (Step 12), and it does not implement the path checks
+       (Steps 10 and 11).
+7. **Estimated production code lines.** About 135-150.
+8. **Required tests.** The tests use fake objects and a stub call handler. A test can set the stub to: counting
+   off; object not intercepted; call not selected; the start raises; the end raises. The stub records its calls.
+   1. Hooks: nested calls of one module (each forward hook gets the entry of its pre-hook); a module that raises
+      (the end gets the exception, the hook does not raise, the caller gets the exception of the module); a call
+      of a module while the caller handles another exception (CP85.1.2); an exception of the end after a normal
+      return reaches the caller; a `prepend=True` pre-hook that is registered later and raises before the pre-hook
+      of the harness pushes (the guard for the empty stack); a start that raises, alone and inside a nested call
+      of the same module (the outer call still gets its own entry); the handler gets the arguments of the caller
+      when a pre-hook that is registered earlier replaces the arguments (CP85.1.1); counting off (no call of
+      start or end, no entry on the stack); a call that no case selects (no end); the two limitations of
+      [component_paths.md](../component_paths.md), section 5.2.6, with the behavior that the section describes.
+   2. Subclass factory and class swap: a plain callable object; an object of a class with `__slots__`; an object
+      of a class with the metaclass `ABCMeta`; `inspect.signature` gives the signature of the original
+      `__call__`; the subclass has the `__name__`, `__qualname__` and `__module__` of the original class; two
+      objects of one class get the same subclass; a class for which the subclass cannot be made is noted, for
+      example `function`; `copy.copy()` of an intercepted object only calls the original; counting off only
+      calls the original; an exception of the call reaches the end of the call and then the caller; a
+      `BaseException` that is not an `Exception` passes without an end of the call.
+   3. Attribute wrapper: a bound method, a plain function and a `functools.partial` object as the original
+      value; `inspect.signature` gives the signature of the original value; a reference that code saved before
+      the installation does not reach the handler (CP15); a method that a wrapper object with `__getattr__`
+      forwards, with the harness wrapper on the wrapped object: the calls through the wrapper object and the
+      calls inside the wrapped object reach the handler ([component_paths.md](../component_paths.md), section
+      3.2, example 3); counting off only calls the original value.
+   4. The contract of [component_paths.md](../component_paths.md), section 5.5, for each mechanism: `args` and
+      `kwargs` as the caller passed them; exactly one end for each selected start; an exception that passes
+      through open selected calls of two elements gives each call its own end with the exception (section 5.5.7).
+   5. The behavior that the answers to Q09.1 and Q09.2 define.
+9. **Verification command and reviewer checklist.**
+   1. Command: `python -m pytest <harness tests>/test_interception.py` (suggested path; location from Step 01),
+      started as E01.1 defines.
+   2. Checklist:
+      1. the pre-hook pushes its entry before it starts the call;
+      2. the guard for the empty stack and the comparison of `sys.exc_info()` agree with
+         [component_paths.md](../component_paths.md), sections 5.2.3 and 5.2.4;
+      3. the mechanisms use the tracker only through the call handler, and no test needs Step 12;
+      4. with counting off, each mechanism only passes the call through;
+      5. the subclass and the wrapper keep the signature, and the subclass keeps the names and the layout;
+      6. no rank log code, no data file code and no pytest.

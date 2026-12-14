@@ -302,8 +302,10 @@ def _dup_up_forward(self, x, first_chunk=False):
     src = torch.arange(cout * self.factor, device=x.device).view(cout, ft, fs, fs).permute(1, 2, 3, 0)
     xs = x[0].permute(1, 2, 3, 0)  # [T, H, W, Cin]
     T, H, W, _ = xs.shape
+    if first_chunk and T == 1:  # only the last temporal sub-frame is kept: gather just that one
+        src, first_chunk = src[ft - 1 :], False
     y = xs[..., src // self.repeats]  # [T, H, W, ft, fs, fs, Cout]
-    y = y.permute(0, 3, 1, 4, 2, 5, 6).reshape(T * ft, H * fs, W * fs, cout)
+    y = y.permute(0, 3, 1, 4, 2, 5, 6).reshape(T * src.shape[0], H * fs, W * fs, cout)
     if first_chunk:
         y = y[ft - 1 :]
     return y.permute(3, 0, 1, 2).unsqueeze(0)

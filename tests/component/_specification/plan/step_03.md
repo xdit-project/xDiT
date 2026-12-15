@@ -50,11 +50,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       file, and its section in [_facts/index.md](../_facts/index.md) ([plan.md](../plan.md), section 3.5.3). The
       fact file also gives the command, the xDiT commit, the versions of torch and diffusers, and the answers to
       Q03.1-Q03.6 that the run used.
-   2. The edit of the facts database goes through the modification gate of the user.
-   3. These gate steps use the facts: Step 17 uses the types of the leaves and of the containers of the inputs
+   2. These gate steps use the facts: Step 17 uses the types of the leaves and of the containers of the inputs
       and the outputs for E17.3 and E17.4. Step 23 uses the result of the interception and of the replays for the
       questions of Step 31. Step 46 uses the facts for Q51.1.
-   4. The dumps stay in `harness/_temp/data/spike/`, because Step 04 replays them
+   3. The dumps stay in `harness/_temp/data/spike/`, because Step 04 replays them
       ([harness_tests.md](../harness_tests.md), section 4.5).
 7. **What to do on failure.**
    1. A run that ends with an error, or that the `timeout` stops, is a result. Record what failed, with the

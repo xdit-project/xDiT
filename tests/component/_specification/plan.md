@@ -192,7 +192,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 1. Each run on the real model uses `/opt/brr/brr run --gpus 8 -- ...`.
 2. Each run command has a plain timeout. Before Step 61 no launcher enforces the deadlines; in Steps 61 and 83 the
    timeout bounds the launcher under test and the pytest process.
-3. Results that other sessions can reuse go to the facts database ([_facts/](_facts/)), by its `_rules.md`.
+3. Results that other sessions can reuse go to the facts database ([_facts/](_facts/)), by its `_rules.md`. Adding new fact files and new sections of `_facts/index.md`, and changing only what the agent added in the same conversation, is not a protected document modification. It is not part of the modification plan of a step, and it needs no approval. All other changes of the facts database go through the modification gate.
 4. If a run shows that xDiT source code must change, the agent stops and asks the user (HL90). Step 51 holds the
    approved changes.
 5. Milestones:
@@ -214,4 +214,4 @@ do, for example in a list of handover items that a step applies, the agent remov
 
 ### 3.7 Subagent use
 
-When spawning a subagent, pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it.
+When spawning a subagent, pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it. The block gives the subagent the same permission for the facts database as the agent that spawns it. The subagent records each reusable fact at once, by the block and by `_rules.md`, also when its task is otherwise read-only. It reports each fact file that it adds or changes. A "read-only" or "do not modify" instruction in a subagent prompt does not cover the facts database, unless the prompt names the facts database explicitly.

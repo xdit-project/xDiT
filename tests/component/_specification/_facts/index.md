@@ -179,3 +179,28 @@ A YAML read of a text-mode file with undecodable bytes raises `UnicodeDecodeErro
 
 1. Error rules for YAML reads also cover `UnicodeDecodeError`, or read the file in binary mode.
 2. Wrapping "in a new exception of the same class" fails for `UnicodeDecodeError`.
+
+## byte-view-one-element-stride.md
+
+A one-element tensor with a stride other than 1 counts as contiguous, and its `.contiguous()` byte view raises.
+
+1. Byte views reshape first and clone when the stride is not 1.
+2. Real inputs have such tensors, for example an expanded `timestep` of batch size 1.
+
+## xfuser-is-inference-branch.md
+
+In xDiT and its diffusers and DistVAE trees, only the Flux3 per-call cache acts differently for inference tensors and
+normal tensors.
+
+1. Replay inputs loaded under `inference_mode()` keep the Flux3 cache behavior of the run.
+2. Normal-tensor replay inputs can change results only in Flux3 components, through stale-cache detection.
+
+## wan22-spike-a-results.md
+
+On Wan2.2 I2V with 8 Ulysses ranks, hooks and a `decode` wrapper see all component calls, `torch.save()`/`torch.load()` restore them, and same-process replays are bitwise equal.
+
+1. The interception mechanisms of component_paths.md section 5 work on the real objects without xDiT changes.
+2. Data files must keep tuples, dicts, `None`, `bool` and strided CUDA tensors, including stride-0 one-element views.
+3. Chunk views make `blocks[0]` input files 8 times larger than the views; budget about 18 GB per rank.
+4. The original signature of `pipe.vae.decode` is already `(*args, **kwargs)`.
+

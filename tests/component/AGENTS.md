@@ -16,7 +16,7 @@ Ignore the problem that the CI rejects test modules under `tests/component`; ign
 
 Don't enforce or verify line length in documents of this directory tree. One line - one paragraph.
 
-Modifications to "documents" ARE PROTECTED and require EXPLICIT UNAMBIGUOUS sanction from the user for each modification on per-message basis.
+Modifications to "documents" ARE PROTECTED and require EXPLICIT UNAMBIGUOUS sanction from the user for each modification on per-message basis. The only exception is `_specification/_facts/` subdirectory to which this not applies.
 
 "Documents" must stay synchronized with the "code" they refer to, or that implements them, and vice-versa: "code" must stay synchronized with its "applicable document". To achieve that:
 

@@ -11,7 +11,8 @@ For the byte view `bv(t) = t.resolve_conj().resolve_neg().contiguous().reshape(-
 2. Shapes `()`, `(0,)`, `(0, 3)`, and `(1,)` succeed in `bv(t)` for `float32`, `float16`, `complex64`, `bool`, and
    `uint8`. Shapes `()`, `(0,)`, `(3,)`, and transposed `(4, 3)` succeed for `float4_e2m1fn_x2`, `bits8`, `bits16`,
    `bits1x8`, `bits2x4`, and `bits4x2`. `complex32` and `complex32.conj()` also succeed (with a `UserWarning` that
-   ComplexHalf support is experimental).
+   ComplexHalf support is experimental). The shape `(1,)` was probed only with stride 1; a one-element tensor with
+   another stride makes `bv(t)` raise ([byte-view-one-element-stride.md](byte-view-one-element-stride.md)).
 3. Two `torch.bool` tensors whose underlying bytes are `0x01` and `0x02` (made via `.view(torch.bool)`) print as
    `tensor([True])` and give `torch.equal(b1, b2) == True`, while `torch.equal(bv(b1), bv(b2))` is `False` (raw bytes
    `[1]` vs `[2]`).

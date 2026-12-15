@@ -1625,6 +1625,15 @@ class xFuserModel(abc.ABC):
         """Whether a compiled component records CUDA graphs; override when one component's mode differs."""
         return self._get_compile_mode() in self.CUDAGRAPH_COMPILE_MODES
 
+    def _cudagraph_capture_steps(self, input_args: dict) -> Optional[int]:
+        """Steps of the untimed call that records CUDA graphs, or None for the full call.
+
+        Fewer steps suffice when every denoising step replays the same graphs, which takes
+        a step boundary per transformer call (``torch.compiler.cudagraph_mark_step_begin``).
+        Without one, each step of a call records graphs of its own.
+        """
+        return None
+
     def _warmup_cudagraph_capture(self, input_args: dict) -> bool:
         """Record CUDA graphs once, before timings, and report whether that happened.
 
@@ -1644,6 +1653,9 @@ class xFuserModel(abc.ABC):
         capture_args = copy.deepcopy(input_args)
         if self.config.batch_size and isinstance(capture_args.get("prompt"), list):
             capture_args["prompt"] = capture_args["prompt"][: self.config.batch_size]
+        steps = self._cudagraph_capture_steps(input_args)
+        if steps is not None:
+            capture_args["num_inference_steps"] = steps
         log("CUDA graph capture warmup (untimed, excluded from timings)...")
         _output, timing = self._run_timed_pipe(capture_args)
         del _output

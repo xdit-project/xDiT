@@ -570,9 +570,7 @@ class xFuserArgs:
                 "use --ulysses_a2a default (hccl A2A)."
             )
         tuning = (
-            self.ulysses_sdma_head_groups is not None
-            or self.ulysses_sdma_overlap_qkv
-            or self.ulysses_sdma_kernel_issue
+            self.ulysses_sdma_head_groups is not None or self.ulysses_sdma_overlap_qkv or self.ulysses_sdma_kernel_issue
         )
         if tuning and self.ulysses_a2a != "sdma":
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")

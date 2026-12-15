@@ -130,7 +130,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    into the specification first, with the procedure of section 3.3.
 5. **Implement and test.** Set the status to `in_progress`, implement the code and the required tests, and run the
    verification command of the step.
-6. **Review loop** (`code`, `test` and `doc` steps). Set the status to `in_review` and hand over to the reviewer
+6. **Review loop** (`code`, `test` and `doc` steps). Set the status to `in_review` and hand over to the reviewer subagent (Opus, xhard effort)
    with the step number, the changed files, the decisions that the user confirmed, and the test results. The
    reviewer verifies each item of the reviewer checklist against the authoritative references. The reviewer reads the documents of section 3.2.2 and the changed files. Repeat until the
    reviewer approves.
@@ -211,3 +211,7 @@ part of an item, the same modification plan removes that item or that part from 
 items keep their numbers, so that the references to them stay valid. The agent replaces each reference to a removed
 item or part with a reference to the section that now holds the information. Where a reference only names work to
 do, for example in a list of handover items that a step applies, the agent removes the reference.
+
+### 3.7 Subagent use
+
+When spawning a subagent, pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it.

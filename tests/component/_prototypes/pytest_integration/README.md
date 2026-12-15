@@ -120,7 +120,9 @@ processes. With `-s`, each test also prints its two strings, for example `mytest
    belong to which group.
 2. The pseudo-terminal is custom code and must be small. Its tests are in `terminal_tests/`.
 3. The tests for the harness cover only the output, and they are in `harness_output_tests/`.
-4. No `pytest.ini`. Tests in subdirectories import their module from the parent directory.
+4. The directory has a `pytest.ini` with only `[pytest]`, so a run of the prototype does not load the
+   conftest files of its parent directories. Tests in subdirectories import their module from the parent
+   directory.
 
 ## 3. How it works
 

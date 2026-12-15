@@ -11,6 +11,7 @@ from xfuser.core.distributed import (
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.model_executor.models.transformers.transformer_ideogram4 import (
     make_xfuser_ideogram_attention_processor,
+    prompt_exact_tokens,
 )
 from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
@@ -78,7 +79,8 @@ def _make_xfuser_ideogram46_transformer_wrapper():
         terms added in the same order, and the left pad (only there when a batch mixes
         prompt lengths, which this wrapper refuses) is dropped. The remaining
         sequence is padded at its end to a multiple of the SP degree and split evenly
-        across ranks; ``valid_kv_len`` drops the pad keys after the all-to-all.
+        across ranks; ``valid_kv_len`` drops the pad keys after the all-to-all, and the
+        prompt's rows are marked exact for backends that select KV blocks.
 
         Only image rows carry a prediction; the output's other rows are zeros.
         """
@@ -96,6 +98,8 @@ def _make_xfuser_ideogram46_transformer_wrapper():
             # The layout, text projection and RoPE tables of a call's conditioning, which
             # its steps share.
             self._step_constants = PerCallCache()
+            # The prompt's rows per (text length, padded length, device), for block-selecting backends.
+            self._exact_tokens: dict[tuple[int, int, torch.device], torch.Tensor] = {}
 
         def release_step_constants(self) -> None:
             """Drop the per-call cache, and with it the conditioning tensors it holds."""
@@ -176,6 +180,11 @@ def _make_xfuser_ideogram46_transformer_wrapper():
             )
             image_rotary_emb = (cos.to(hidden_states.dtype), sin.to(hidden_states.dtype))
             self._processor.valid_kv_len = sequence_length if pad else None
+            # The prompt leads the joint sequence: a backend that selects KV blocks (Sol-Attn)
+            # computes its keys and rows exactly. The reference and image rows are routed.
+            self._processor.exact_tokens = prompt_exact_tokens(
+                self._exact_tokens, num_text, sequence_length + pad, hidden_states.device
+            )
 
             for block in self.layers:
                 if torch.is_grad_enabled() and self.gradient_checkpointing:

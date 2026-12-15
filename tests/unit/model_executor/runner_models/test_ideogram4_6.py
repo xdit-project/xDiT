@@ -541,3 +541,32 @@ def test_runtime_state_sees_the_heads_the_processor_pads_to(build_ideogram46, ul
 
     assert view.transformer.config.num_attention_heads == heads
     assert view.vae_scale_factor == 16
+
+
+@needs_ideogram46
+def test_the_prompt_rows_are_marked_exact_for_a_block_selecting_backend(monkeypatch):
+    """The prompt leads the joint sequence; references and image rows are left to the backend's routing."""
+    from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
+    from xfuser.model_executor.models.transformers import transformer_ideogram4_6
+
+    # The forward advances the per-step schedules; outside the runner there are none.
+    monkeypatch.setattr(
+        transformer_ideogram4_6, "get_runtime_state", lambda: SimpleNamespace(increment_step_counter=lambda: None)
+    )
+
+    wrapper = _tiny_wrapper()
+    seen = []
+
+    def attend(query, key, value, attention_kwargs=None, **_):
+        seen.append(attention_kwargs)
+        return torch.nn.functional.scaled_dot_product_attention(query, key, value)
+
+    wrapper._processor.attention_function = attend
+    inputs = _packed_inputs([3], [[(1, 2)]], grid=(2, 3))
+    with torch.no_grad():
+        wrapper(**inputs)
+
+    assert len(seen) == 2
+    for kwargs in seen:
+        assert kwargs[EXACT_KV_TOKENS_KEY] is kwargs[EXACT_Q_TOKENS_KEY]
+        assert kwargs[EXACT_KV_TOKENS_KEY].tolist() == [True] * 3 + [False] * (2 + 6)

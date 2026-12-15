@@ -33,6 +33,26 @@ def _ulysses_degree() -> int:
         return 1
 
 
+def prompt_exact_tokens(
+    cache: dict, num_text_tokens: int, padded_len: int, device: torch.device
+) -> torch.Tensor | None:
+    """The prompt's rows of the padded joint sequence, for backends that select KV blocks.
+
+    The prompt leads the joint sequence. A backend that selects KV blocks keeps its keys exact
+    for every query and computes its own rows exactly: every later layer reads them back. One
+    tensor per shape, kept in ``cache``, so a compiled forward sees the same input.
+    """
+    if num_text_tokens == 0:
+        return None
+    key = (num_text_tokens, padded_len, device)
+    exact_tokens = cache.get(key)
+    if exact_tokens is None:
+        exact_tokens = torch.zeros(padded_len, dtype=torch.bool, device=device)
+        exact_tokens[:num_text_tokens] = True
+        cache[key] = exact_tokens
+    return exact_tokens
+
+
 def make_xfuser_ideogram_attention_processor(base_processor_class):
     """The USP processor for an Ideogram attention processor class.
 
@@ -144,18 +164,7 @@ def _make_xfuser_ideogram4_transformer_wrapper():
                 layer.attention.set_processor(self._xfuser_processor)
 
         def _prompt_tokens(self, num_text_tokens: int, padded_len: int, device: torch.device) -> torch.Tensor | None:
-            # The prompt leads the joint sequence. A backend that selects KV blocks keeps its keys
-            # exact for every query and computes its own rows exactly: every later layer reads
-            # them back. One tensor per shape, kept, so a compiled forward sees the same input.
-            if num_text_tokens == 0:
-                return None
-            key = (num_text_tokens, padded_len, device)
-            exact_tokens = self._exact_tokens.get(key)
-            if exact_tokens is None:
-                exact_tokens = torch.zeros(padded_len, dtype=torch.bool, device=device)
-                exact_tokens[:num_text_tokens] = True
-                self._exact_tokens[key] = exact_tokens
-            return exact_tokens
+            return prompt_exact_tokens(self._exact_tokens, num_text_tokens, padded_len, device)
 
         @classmethod
         def from_pretrained(cls, *args, **kwargs):

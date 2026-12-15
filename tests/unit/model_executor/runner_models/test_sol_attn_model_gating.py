@@ -125,12 +125,12 @@ def test_flux3_serves_sol_beside_a_dense_text_stage(model):
         _build_flux3(model, attention_backend="aiter_fp8_sol", cross_attention_backend="aiter_fp8_sol")
 
 
-def _build_ideogram4(**config):
+def _build_ideogram4(model="Ideogram-4", **config):
     from xfuser import xFuserArgs
-    from xfuser.model_executor.models.runner_models import ideogram4  # noqa: F401  registers
+    from xfuser.model_executor.models.runner_models import ideogram4, ideogram4_6  # noqa: F401  registers
     from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
 
-    return MODEL_REGISTRY["Ideogram-4"](xFuserArgs(model="Ideogram-4", **config))
+    return MODEL_REGISTRY[model](xFuserArgs(model=model, **config))
 
 
 def _aiter_build(monkeypatch, *, hd256, sol_rows=None):
@@ -165,19 +165,24 @@ def _aiter_build(monkeypatch, *, hd256, sol_rows=None):
 HD256_BACKENDS = ["aiter_bf16_sol", "aiter_mxfp8_sol", "aiter_f6f6_sol", "aiter_mxfp4_sol"]
 
 
+IDEOGRAM_MODELS = ["Ideogram-4", "Ideogram-4.6"]
+
+
+@pytest.mark.parametrize("model", IDEOGRAM_MODELS)
 @pytest.mark.parametrize("backend", HD256_BACKENDS)
-def test_ideogram4_serves_the_sol_recipes_with_an_hd256_row(monkeypatch, backend):
-    """Ideogram 4 runs head dim 256 and has no text-only attention to put on a dense backend."""
+def test_ideogram4_serves_the_sol_recipes_with_an_hd256_row(monkeypatch, backend, model):
+    """Ideogram 4 and 4.6 run head dim 256 and have no text-only attention to put on a dense backend."""
     _aiter_build(monkeypatch, hd256=True)
-    _build_ideogram4(attention_backend=backend, ulysses_degree=2)
+    _build_ideogram4(model, attention_backend=backend, ulysses_degree=2)
 
 
+@pytest.mark.parametrize("model", IDEOGRAM_MODELS)
 @pytest.mark.parametrize("sol_rows", [False, None], ids=["hd256-quantizers-only", "hd128-build"])
 @pytest.mark.parametrize("backend", HD256_BACKENDS)
-def test_ideogram4_refuses_sol_before_loading_on_an_aiter_without_hd256_rows(monkeypatch, backend, sol_rows):
+def test_ideogram4_refuses_sol_before_loading_on_an_aiter_without_hd256_rows(monkeypatch, backend, sol_rows, model):
     _aiter_build(monkeypatch, hd256=sol_rows is False, sol_rows=sol_rows)
     with pytest.raises(ValueError, match="runs head dimension 256 and that backend serves only 128"):
-        _build_ideogram4(attention_backend=backend, ulysses_degree=2)
+        _build_ideogram4(model, attention_backend=backend, ulysses_degree=2)
 
 
 @pytest.mark.parametrize("backend", ["aiter_fp8_sol", "aiter_f6f4_sol"])

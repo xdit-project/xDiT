@@ -131,3 +131,29 @@ def test_modes_without_cuda_graphs_still_drop_the_first_iteration(monkeypatch, c
     _, timings = model.run({"prompt": "p"})
 
     assert timings == [2.0, 3.0]
+
+
+@pytest.mark.parametrize(
+    "short, fully_shard_degree, pipefusion_parallel_degree, steps",
+    [
+        pytest.param(False, 1, 1, 50, id="not-opted-in"),
+        pytest.param(True, 1, 1, 2, id="opted-in"),
+        pytest.param(True, 2, 1, 50, id="sharded"),
+        pytest.param(True, 1, 2, 50, id="pipefusion"),
+    ],
+)
+def test_cuda_graph_capture_call_is_short_only_where_opted_in_and_compiled_whole(
+    monkeypatch, short, fully_shard_degree, pipefusion_parallel_degree, steps
+):
+    model = _runner(
+        monkeypatch, warmup_calls=0, num_iterations=1, use_torch_compile=True, compile_mode="reduce-overhead"
+    )
+    model.SHORT_CUDAGRAPH_CAPTURE = short
+    model.config.fully_shard_degree = fully_shard_degree
+    model.config.pipefusion_parallel_degree = pipefusion_parallel_degree
+    model._compile_warmup_steps = lambda input_args: 2
+    calls = []
+    model._run_timed_pipe = lambda args: (calls.append(args["num_inference_steps"]), 0.0)
+
+    assert model._warmup_cudagraph_capture({"prompt": "p", "num_inference_steps": 50})
+    assert calls == [steps]

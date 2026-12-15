@@ -181,3 +181,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    2. **M2 (Step 41):** each rank of B does the same, and also replays the inputs of A to REPLAYED.
    3. **M3 (Step 61):** the launcher runs A, then B.
    4. **M4 (Step 83):** the full pytest run of `test_c_wan22_i2v.py`.
+
+### 3.6 This plan and authoritative documents (section 1.1) update workflow
+
+The agent implementing a step where a clarification, a definition of previously undefined something, or an answer is received, if the need of that could span through more than one step, the agent adds to its modification plan an item that writes the obtained information to the relevant section of an existing authoritative document (section 1.1), or if no relevant document exists, to a new document. When the most relevant document is an outdated specification file (section 1.3), instead of updating that old document, create a new document with the same name and `_new` suffix (for example, instead of `files.md`, use `files_new.md`). When the agent creates a new document, it adds it to the list of "Up-to-date specification files" in section 1.1.2 of this file. The new information is referred to by referencing its section in the file.

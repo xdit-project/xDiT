@@ -85,6 +85,7 @@ class _Flux3Model(xFuserModel):
         # ~16.4k image tokens), what Sol-Attn's routing is for. The joint blocks compute the
         # prompt's KV blocks and its own query rows exactly.
         supports_sol_attention_backends=True,
+        profile_capture_phase=True,
     )
     # Shared by both checkpoints, which add their model and output names with replace().
     settings = ModelSettings(

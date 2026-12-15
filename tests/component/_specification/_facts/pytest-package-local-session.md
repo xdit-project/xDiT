@@ -13,7 +13,9 @@ In pytest `9.0.3` (Python `3.12.3`), in a copy of the layout of `xDiT/tests/comp
    This held for `python -m pytest` from `tests/component` with the paths `harness/harness_tests` and
    `harness/harness_tests/cpu/test_x.py`; for `pytest` and `python -m pytest` from `harness/` without paths (the
    `testpaths` of `harness/pytest.ini` apply) and from `harness/harness_tests/cpu` without paths; and for `pytest`
-   from `<root>` with the path `tests/component/harness/harness_tests`.
+   from `<root>` with the path `tests/component/harness/harness_tests`; and for `python -m pytest` from
+   `harness/harness_tests` without paths and with the paths `cpu/test_x.py gpu/test_x.py`, and for `pytest` from
+   there with `cpu/test_x.py::test_info`.
 2. pytest imports `harness/conftest.py` as the module `harness.conftest`, because `harness/` has an `__init__.py`,
    and it imports the package `harness` before. In importlib mode, pytest does not change `sys.path` for this:
    `tests/component` was not on `sys.path`, and `import harness` and `import harness.testing.fake_runner` in the
@@ -52,5 +54,5 @@ In pytest `9.0.3` (Python `3.12.3`), in a copy of the layout of `xDiT/tests/comp
 
 ## How the facts were established
 
-CPU probe on 2026-12-14 with `/venv/bin/python` (Python `3.12.3`, pytest `9.0.3`) under `/tmp`; the files, the
+CPU probes on 2026-12-14 and 2026-12-15 with `/venv/bin/python` (Python `3.12.3`, pytest `9.0.3`) under `/tmp`; the files, the
 commands and the results are in [pytest-package-local-session_code.md](pytest-package-local-session_code.md).

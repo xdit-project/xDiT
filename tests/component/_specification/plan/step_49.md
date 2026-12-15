@@ -21,7 +21,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       01) and of E17.8 (Step 17).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 2, 12, 13, 16, 17;
       `harness_tests.md (new file)`: 2, 12, 14, 19, 23, 24.1, 24.2, 24.4).
-   4. Repository guidance: [SKILL.md](../../../../.github/skills/testing/SKILL.md).
+   4. Repository guidance: none. The testing skill does not apply ([index.md](../index.md), section 1.2).
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q49.1: not answered (asked in Step 46).

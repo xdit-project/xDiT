@@ -8,7 +8,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    location of the test helpers and for the marker of a test that starts a `gloo` rank), Step 16
    (`device.configure_mode()` in the smoke test), Step 17 (gate: Q22.1 and E17.8), Step 21.
 3. **Target files.**
-   1. `<harness tests>/fake_runner.py` (suggested; location from Step 01).
+   1. `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: [harness_tests.md](../harness_tests.md),
+      section 2.5.4). `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:<factory>` names its factory.
    2. `<harness tests>/test_fake_runner.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (HL20, HL140).
@@ -52,7 +53,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.6), which are in Step 47;
       2. what the fake runner holds for the weight cast and the replays of B (E32.7 of Step 32 and Q40.1 of Step
          36), which Step 40 adds;
-      3. the runs with several ranks under torchrun (Step 30 is the first).
+      3. the runs with several ranks under torchrun (Step 30 has such runs).
 7. **Estimated production code lines.** 0 (test code; about 100 lines of test support code).
 8. **Required tests.**
    1. Smoke test in a child process with one rank, through the functions of Step 21. The master address, the

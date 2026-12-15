@@ -61,15 +61,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          4. JSON that the harness owns is strict JSON (HL160).
          5. E17.8 (Step 17) owns the master address, the master port and the environment of the ranks that a test
             starts. This entity does not ask them again.
-      3. Candidate owning file: `harness_tests.md`, which does not exist ([spec_update.md](../../spec_update.md)
+      3. Candidate owning file: [harness_tests.md](../harness_tests.md) ([spec_update.md](../../spec_update.md)
          `harness_tests.md (new file)`: 1 says that it describes the fake runner) (candidate; the user decides).
       4. Used by: Steps 47, 48, 49, 59, 79. The entity E62.7 (Step 62) names this entity and asks nothing about it.
       5. User decisions: none.
    2. **E46.2: the list of the tests of the harness.**
       1. Undefined:
-         1. the file `harness_tests.md` does not exist. [spec_update.md](../../spec_update.md)
-            (`harness_tests.md (new file)`: 1) says: "Create the file (user decision, 2026-12-01). It lists the tests of
-            the harness itself, the fake runner that they need, and the location of the tests";
+         1. the list of the tests in [harness_tests.md](../harness_tests.md). [spec_update.md](../../spec_update.md)
+            (`harness_tests.md (new file)`: 1) says: "The file lists the tests of the harness itself and the fake
+            runner that they need (user decision, 2026-12-01).";
          2. the step of this plan that holds the test of each item 2-24 of that section. The table below is the
             assignment that this plan uses. A row names a step only if the text of that step holds a test of the
             item, or the part of it that the parentheses give. The gate session checks each row against the text
@@ -139,21 +139,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          4. The file ignores the CI layout check of [AGENTS.md](../../AGENTS.md)
             ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 6).
          5. How a test selects the rank with the fault is E46.1.1.5, not a point of this entity.
-      3. Candidate owning file: `harness_tests.md`; then [index.md](../index.md) sections 2.2.9 and 6 get the link
-         ([spec_update.md](../../spec_update.md) `index.md`: 1; `harness_tests.md (new file)`: 7) (candidate; the user
-         decides).
+      3. Candidate owning file: [harness_tests.md](../harness_tests.md), which [index.md](../index.md) links in
+         sections 2.2.9 and 6 (candidate; the user decides).
       4. Used by: Steps 47-50, 59, 60, 68, 78, 79, 82, 85.
-      5. User decisions: the file is created ([spec_update.md](../../spec_update.md)
-         `harness_tests.md (new file)`: 1).
+      5. User decisions: [harness_tests.md](../harness_tests.md) lists the tests of the harness and the fake runner
+         ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 1).
    3. **E46.3: the oracle of the status-permutation tests.**
       1. Undefined:
          1. the space of the permutations and its limits: the statuses for each call and rank, the number of ranks,
             calls and cases, the fidelity check override flags, and the result of the launcher;
          2. how a test makes the rank logs of a permutation;
          3. the form of the expected outcomes. Evidence: an oracle that computes the outcome with the rules of
-            PM10-PM50 repeats the logic of the implementation, which the testing skill of xDiT forbids
-            ([SKILL.md](../../../../.github/skills/testing/SKILL.md): "Do not add tests that ... repeat
-            implementation logic");
+            PM10-PM50 repeats the logic of the implementation;
          4. the level of the tests: do the status permutations run only at the level of the outcome resolver
             (Step 68), or does a part run through a pytest session, and which step (78 or 79) holds that part.
       2. Fixed by the sources:
@@ -197,19 +194,22 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       5. User decisions: none.
    5. **E46.5: the selection of the tests of the harness that need a GPU or that start ranks.**
       1. Undefined:
-         1. how a CPU run of the tests of the harness leaves out the tests that need a GPU: a pytest marker, a skip
-            when no device is available, a file name, or a directory;
+         1. how a CPU run of the tests of the harness leaves out the tests that need a GPU: defined. The tests that
+            need a GPU are in `harness/harness_tests/gpu/`, and a CPU run names `cpu`
+            ([harness_tests.md](../harness_tests.md), sections 2.1 and 3.3). This item asks nothing more;
          2. E01.2.1.6 (Step 01) owns the marker of the tests that start `gloo` ranks, also for Steps 48
             and 49. This entity asks only if that answer also applies to the tests that start ranks through the
             launcher (Steps 59 and 60) and through `pytester` (Steps 76-79);
-         3. the command that runs all CPU tests of the harness (Step 85 uses it).
+         3. the command that runs all CPU tests of the harness (Step 85 uses it): defined. It is
+            `python -m pytest cpu`, started in `harness/harness_tests/` ([harness_tests.md](../harness_tests.md),
+            section 3.3.4). This item asks nothing more.
       2. Fixed by the sources:
          1. The tests of the harness run on CPU only, unless the tested behavior needs a GPU (HL140).
-         2. "pytest markers and CI integration" are not in version 1 ([index.md](../index.md) section 2.3.11).
-         3. [pytest.ini](../../../../pytest.ini) registers the markers `accelerator`, `nvidia`, `rocm`, `multi_gpu`,
-            `gloo`, `network`, `slow` and `e2e`, and uses `--strict-markers`. The testing skill of xDiT requires the
-            marker `accelerator` for a test that allocates a tensor on an accelerator, and it says that a skipped test
-            is not a validation ([SKILL.md](../../../../.github/skills/testing/SKILL.md)).
+         2. "Markers of the component tests, and CI integration" are not in version 1 ([index.md](../index.md)
+            section 2.3.11).
+         3. The tests of the harness run with `harness/pytest.ini`, which registers only the marker `gloo` and sets
+            `strict_markers = true`. The tests are in `harness/harness_tests/cpu/` and `harness/harness_tests/gpu/`
+            ([harness_tests.md](../harness_tests.md), sections 2.1 and 3.1).
          4. The tests that need a GPU in this plan are those of Step 50 and of Step 82.
       3. Candidate owning file: `harness_tests.md` (candidate; the user decides).
       4. Used by: Steps 47-50, 59, 60, 76-79, 82, 83, 85. Steps 74 and 75 start no rank in their tests. The entity E62.7

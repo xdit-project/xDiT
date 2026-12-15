@@ -10,8 +10,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    6.3).
 3. **Target files.**
    1. The files of `xDiT/xfuser/` that an approved change names. No file is known before the user decides.
-   2. The tests of the change, in the test trees of xDiT that
-      [SKILL.md](../../../../.github/skills/testing/SKILL.md) gives.
+   2. The tests of the change, in `xDiT/tests/component/harness/harness_tests/cpu/` or `gpu/`
+      ([harness_tests.md](../harness_tests.md), sections 1.1 and 2.1).
    3. The place that documents the change. [index.md](../index.md) section 2.2.4 points to
       [xdit_changes.md](../xdit_changes.md), which [plan.md](../plan.md) section 1.3 lists as outdated. The agent
       asks the user where the change is documented, and each edit of a document needs the approval of the user.
@@ -20,8 +20,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. Up-to-date specification: [index.md](../index.md) sections 2.1, 2.2.3, 2.2.4 and 2.2.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 9, 15; `xdit_changes.md`: 6).
    4. Repository guidance: [AGENTS.md](../../../../AGENTS.md) of xDiT, with
-      [SKILL.md](../../../../.github/skills/testing/SKILL.md) for a code change and
-      `.github/skills/documentation/SKILL.md` for a change of documentation.
+      `.github/skills/documentation/SKILL.md` for a change of documentation. The testing skill does not apply
+      ([index.md](../index.md), section 1.2).
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q51.1: not answered (asked in Step 46).
@@ -59,16 +59,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    estimate with each change that it proposes; a change above about 150 lines ([plan.md](../plan.md) section 2.7)
    is a reason to ask the user for a split.
 8. **Required tests.**
-   1. For each approved change: the tests that [SKILL.md](../../../../.github/skills/testing/SKILL.md) requires for
-      the changed code, at the lowest stable API boundary that proves the behavior.
+   1. For each approved change: tests of the changed code at the lowest stable API boundary that proves the
+      behavior.
    2. The check that showed the need runs again and passes. If that check is a spike or a milestone on the real
       model, [plan.md](../plan.md) section 3.5.1 applies: the agent asks the user for the permission for
       `/opt/brr/brr run --gpus 8 -- ...` each time.
    3. The tests of the harness that the change can affect pass.
 9. **Verification command and reviewer checklist.**
-   1. Command: the selectors of [SKILL.md](../../../../.github/skills/testing/SKILL.md) for the changed code, for
-      example `python -m pytest tests/unit -m "not accelerator"` in `xDiT/`, and the command of the check of item
-      8.2.
+   1. Command: the commands of the tests of item 8.1, started in `xDiT/tests/component/harness/harness_tests/`
+      ([harness_tests.md](../harness_tests.md), section 3.3), and the command of the check of item 8.2.
    2. Checklist:
       1. each change has an approval of the user and serves a configuration of [index.md](../index.md) section
          2.2.3;

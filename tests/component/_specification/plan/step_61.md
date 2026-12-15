@@ -39,6 +39,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       in a barrier and how the instance ended (E52.8); the time that the GPU processes need to end after SIGTERM, if
       a run shows it (E52.4); the size of the rank input against `MAX_ARG_STRLEN`.
    2. In the report to the user: the commands, the exit codes, and each difference from item 5.
+   3. When the step is complete, the agent deletes `harness/_temp/data/m3/` ([harness_tests.md](../harness_tests.md),
+      section 4.5). After a failed run, it keeps the data.
 7. **What to do on failure.**
    1. A failure of the harness code: report the evidence to the user, and correct the code in the step that owns it,
       with its tests. Then repeat the run with a permission for that run.

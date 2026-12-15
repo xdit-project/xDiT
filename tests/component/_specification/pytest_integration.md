@@ -96,7 +96,7 @@ rule. [prototype_changes.md](prototype_changes.md) lists the changes that the ha
 ## 7. Selection
 
 1. `-k`, node IDs, `-m`, `--deselect` and `--lf` work, because the configuration fixture reads the final list of
-   tests (section 3, item 3). `--lf` keeps the order of the tests.
+   tests (section 3.3). `--lf` keeps the order of the tests.
 2. `-k` matches substrings ([component_paths.md](component_paths.md), section 6). For example, `-k gfx950` selects
    the cases of every configuration whose name contains `gfx950`.
 3. Selection by a node ID that contains nested brackets, for example
@@ -104,4 +104,4 @@ rule. [prototype_changes.md](prototype_changes.md) lists the changes that the ha
 4. `--ff` (failed tests first) is not supported. It moves the failed tests to the front after pytest made the list
    of tests ([cacheprovider.py:369-399](../../../../../venv/lib/python3.12/site-packages/_pytest/cacheprovider.py#L369-L399)).
    The cases of one configuration can then run in two parts. The configuration fixture then starts a second time,
-   and the check of a second start gives "error" to the cases of the second part (section 3, item 2).
+   and the check of a second start gives "error" to the cases of the second part (section 3.2).

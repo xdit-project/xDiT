@@ -13,9 +13,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    1. Requirements: [requirements.md](../requirements.md) (HL70, TD75.4).
    2. Up-to-date specification: [index.md](../index.md) sections 2.1.3 and 2.3; [instance_a.md](../instance_a.md)
       sections 2.3, 3.3.4, 6.5 and 7.8; [component_paths.md](../component_paths.md) section 5.2.6.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`index.md`: 1-3; `instance_b.md`: 6, 15;
+   3. Handover notes: [spec_update.md](../../spec_update.md) (`index.md`: 2-3; `instance_b.md`: 6, 15;
       `processes.md`: 20, 21; `files.md`: 12; `unsupported.md`: 11; `future_work/index.md`: 7;
-      `harness_tests.md (new file)`: 1, 7).
+      `harness_tests.md (new file)`: 1).
    4. Design basis: [prototype_changes.md](../prototype_changes.md) section 3.
    5. Entities: E17.1 (Step 17), E32.4 (Step 32), E42.6 (Step 42), E52.8 (Step 52).
    6. Rules for documents: [AGENTS.md](../../AGENTS.md), [_specification/AGENTS.md](../AGENTS.md).
@@ -66,9 +66,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    5. **Limits of the step.** The step changes no code. If the code and a document disagree, the agent tells the
       user and asks which of the two changes ([AGENTS.md](../../AGENTS.md)).
 7. **Estimated production code lines.** 0.
-8. **Required tests.** None as code: a test that reads the text of a document is a test of source text, which the
-   testing skill excludes ([SKILL.md](../../../../.github/skills/testing/SKILL.md)). The checks of item 9 replace
-   it.
+8. **Required tests.** None as code: a test that reads the text of a document tests source text, not behavior. The
+   checks of item 9 replace it.
 9. **Verification command and reviewer checklist.**
    1. Command: none.
    2. Checklist: each item of 6.1.1-6.1.7 has an entry or a recorded decision of the user to leave it out; each

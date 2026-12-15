@@ -108,8 +108,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             ([test_definition.md](../test_definition.md) section 7.4.1;
             [spec_update.md](../../spec_update.md) `pytest_integration.md`: 6). The plugin also registers the options
             of PI20.
-         2. `tests/component/conftest.py` exists from Step 02 on with `collect_ignore = ["_prototypes"]` (design
-            basis: [pytest_integration.md](../pytest_integration.md) section 1.5), and pytest needs a `conftest.py`
+         2. `tests/component/conftest.py` exists from Step 02 on with `collect_ignore = ["harness", "_prototypes"]`
+            ([test_definition.md](../test_definition.md) section 1.3.1), and pytest needs a `conftest.py`
             in `tests/component` to import `harness`
             ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md) fact 2; E01.1).
          3. The `testpaths` of [pytest.ini](../../../../pytest.ini) do not contain `tests/component`. The design basis
@@ -184,18 +184,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       5. User decisions: none.
    7. **E62.7: `pytester` and the inner sessions of the tests of the harness.**
       1. Undefined:
-         1. how the tests get the `pytester` fixture. The `pytester` plugin is not active by default.
-            [pytest.ini](../../../../pytest.ini) and [conftest.py](../../../conftest.py) of `tests/` do not enable it,
-            and both files are outside `tests/component`. The fact of item 3.4.2.4.1 limits a `pytest_plugins`
-            variable in `tests/component/conftest.py`;
+         1. how the tests get the `pytester` fixture: defined. `harness/conftest.py` sets
+            `pytest_plugins = ["pytester"]` ([harness_tests.md](../harness_tests.md), section 3.2.2). This item asks
+            nothing more;
          2. which tests run the inner session in the test process and which in a separate process.
             [test_definition.md](../test_definition.md) section 7.4.1 names `pytester` runs in one process. The output
             tests of the prototype use a separate process, "so the inner session writes to a real pipe as in CI, or to
             a pseudo-terminal"
             ([test_harness_output.py:3-4](../../_prototypes/pytest_integration/harness_output_tests/test_harness_output.py#L3-L4));
          3. how an inner session, whose working directory is a temporary directory, imports `harness`, loads the
-            plugin (E62.4), and makes `harness` importable for the launcher and the ranks that it starts ("from the
-            working directory or from `PYTHONPATH`", [spec_update.md](../../spec_update.md) `processes.md`: 11).
+            plugin (E62.4), and makes `harness` importable for the launcher and the ranks that it starts
+            ([test_definition.md](../test_definition.md), section 1.3).
       2. Fixed by the sources:
          1. The tests for the errors during collection run pytest several times in one process, "for example with
             `pytester`" ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8).
@@ -209,8 +208,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             way in which the control of the faults reaches the ranks through pytest and the launcher (E46.1.1.6,
             Step 46), the marker of the tests that start `gloo` ranks (E01.2.1.6, Step 01), and the
             selection of the tests of the harness in a CPU run (E46.5, Step 46).
-      3. Candidate owning file: `harness_tests.md`, which [spec_update.md](../../spec_update.md)
-         (`harness_tests.md (new file)`: 1) asks for (candidate; the user decides).
+      3. Candidate owning file: [harness_tests.md](../harness_tests.md) (candidate; the user decides).
       4. Used by: Steps 74, 75, 76, 77, 78, 79.
       5. User decisions: none.
    8. **E62.8: the channel of the warnings of PM80, PM85 and PM90.**
@@ -286,6 +284,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          and not a `bool`", and no source gives the tolerances a rule of their own. If the answer for the tolerances
          differs from the answer to Q08.2, the specification must state the two rules. A change of the code of Step
          08 is a change of an earlier decision, which the user decides ([plan.md](../plan.md) section 3.4.2).
+         Answered in Step 01 with Q08.2: the general rule of [test_definition.md](../test_definition.md) section
+         1.9.3.4 applies; Step 63.5.2 holds the answer.
    2. Step 64:
       1. **Q64.1.** Which checks run at [test_definition.md](../test_definition.md) section 1.9.1.1 and which at
          section 1.9.1.4, where two sections state the same rule? Evidence: section 2.2.4 says that `components` "is

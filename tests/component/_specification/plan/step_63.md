@@ -24,7 +24,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q63.1: not answered (asked in Step 62).
-   2. Q63.2: not answered (asked in Step 62).
+   2. Q63.2: yes. The general rule of [test_definition.md](../test_definition.md) section 1.9.3.4 applies to `abs`
+      and `rel`: a `bool` is a `TypeError`, and a value of the right type outside its range is a `ValueError`
+      (answered in Step 01 with Q08.2).
 6. **Scope and key invariants.**
    1. `harness.Tolerance` is a `typing.NamedTuple` with the fields `abs` and `rel`. The default of each field is
       `1e-10` ([test_definition.md](../test_definition.md) section 5.1.3; TM10, TM50).

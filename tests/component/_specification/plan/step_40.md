@@ -10,8 +10,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. `<harness tests>/test_rank_a_then_b.py` (suggested; location from Step 01).
    2. The fake runner of Step 22 (suggested; location from Step 01), only for the additions of the answer to
       Q40.1.
-   3. The milestone driver of Step 29 (suggested; location from Step 01, E01.4). Step 29 builds the rank input of
-      A only. This step adds the rank input of B to the driver.
+   3. The permanent modules of E23.6.2.3 (Step 23; [harness_tests.md](../harness_tests.md), section 4.2), which
+      Step 29 creates, and the milestone driver `harness/_temp/milestone_driver.py` (mandated:
+      [harness_tests.md](../harness_tests.md), section 4.1). Step 29 builds the rank input of A only. This step adds
+      the rank input of B to these modules, and only the command-line option for B to the driver.
+   4. `xDiT/tests/component/harness/testing/instance_runs.py` (suggested), for the helper of item 6.7.
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (HL20, HL140, IB10, IB18, IB20, IB40, IB50, RL80, RL90,
       RL100, RL120, RL130, TD115, HLS17 rows 2, 5, 6, 10 and 15).
@@ -25,20 +28,22 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 5. **Answers to single-step questions.**
    1. Q40.1: not answered (asked in Step 36).
 6. **Scope and key invariants.**
-   1. The test starts torchrun directly, with the command builder of Step 29 and the helper of Step 30 (item 6.6).
-      The rank inputs come from the code of the milestone driver of Step 29 (item 6.2), so that M2 runs code that
-      this test covers. The test uses no launcher and no pytest fixture of the harness.
-      `XDITTEST_RUNNER_FACTORY` names the fake runner
+   1. The test starts torchrun directly, with the command builder of Step 29 and the code of E23.6.2.3 (Step 29)
+      that runs torchrun with a time limit (item 6.6).
+      The rank inputs come from the permanent modules of E23.6.2.3 (Step 23) that the milestone driver of Step 29
+      uses (item 6.2), so that M2 runs code that this test covers. The test uses no launcher and no pytest fixture
+      of the harness. `XDITTEST_RUNNER_FACTORY` names the fake runner
       ([instance_a.md](../instance_a.md) section 2.2.6), which initializes the default process group with `gloo`,
       so the ranks run in CPU mode (HL140; [instance_a.md](../instance_a.md) section 2.8.1). The test runs at least
       2 ranks and makes no CUDA call. The ranks import `harness` and the module of the fake runner as the location
       of E01.1 says. The master address, the master port and the environment of the ranks follow the location of
       E17.8 (Step 17).
    2. A runs first, to `finished=true` in each rank log. Then B runs in the same configuration directory, with
-      the same cases (TD115, IB10.6; E32.6) and the same N (IB10, HL120; E32.5). The driver builds the rank input of
-      B with the builders of Step 33: the flags of the settings with layer 3, `expected_flags`, `expected_fields`
-      and `reference`. The additions to the driver follow the answers to Q29.1-Q29.8 (Step 29.5) and add no
-      second copy of code of the driver. The interface of the driver for A does not change (Q29.2).
+      the same cases (TD115, IB10.6; E32.6) and the same N (IB10, HL120; E32.5). The permanent modules of
+      E23.6.2.3 build the rank input of B with the builders of Step 33: the flags of the settings with layer 3,
+      `expected_flags`, `expected_fields` and `reference`. The additions follow the answers to Q29.1-Q29.8
+      (Step 29.5) and add no second copy of code of these modules or of the driver. The interface of the driver for
+      A does not change (Q29.2).
    3. The test checks for each rank of B:
       1. the exit code 0 of torchrun, `started=true world_size=<N>` and `finished=true` (RL30, RL130);
       2. for each call of the final replay list: DUMPED, PRE_FIDELITY, FIDELITY_PASSED, PRE_REPLAY with `file=`,
@@ -51,16 +56,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. The test shows the effects of IB20 (Step 35) and of RL100.2 (Step 39), in the way that the answer to Q40.1
       defines.
    5. The test reads the rank logs with the reader of Step 37.
-   6. The test starts torchrun with the helper of Step 30, which has a time limit: when the limit ends, the helper
-      kills the processes of torchrun and the ranks, and the test fails. The step adds no second copy of this
-      helper. Reason: no launcher enforces the deadlines in this test, and a hang of a rank must not block the
+   6. The test starts torchrun with the code of E23.6.2.3 (Step 29), which has a time limit: when the limit ends,
+      this code kills the processes of torchrun and the ranks, and the test fails. The step adds no second copy of
+      this code. Reason: no launcher enforces the deadlines in this test, and a hang of a rank must not block the
       test session.
-   7. The code that runs A and then B in one configuration directory is a helper in the test support code. Step 49
-      uses this helper.
+   7. The code that runs A and then B in one configuration directory is a helper in `harness/testing/instance_runs.py` ([harness_tests.md](../harness_tests.md), section 2.5). Step 49 uses this helper.
    8. The test does not cover: failures of a rank (Steps 48 and 49), the launcher and TD150 (Steps 59 and 60), the
       IB80 checks (Step 43), FD30.5 (Step 44), and the dtype audit of IB30 (Step 45).
-7. **Estimated production code lines.** 0 lines of harness code. About 20 lines for the rank input of B in the
-   milestone driver. The additions to the fake runner are test infrastructure.
+7. **Estimated production code lines.** About 20 lines for the rank input of B in the permanent modules of E23.6.2.3,
+   and a few lines for the command-line option for B in the driver ([plan.md](../plan.md), section 3.1.2). The additions
+   to the fake runner are test infrastructure.
 8. **Required tests.** The test of item 6, for one configuration with at least two cases.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_rank_a_then_b.py`, with the packaging of Step 01. If the

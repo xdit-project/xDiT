@@ -12,9 +12,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    passed: E62.2, E62.4, E62.5, E62.6, E62.7, E62.9) and Step 73 (gate: Q74.1, Q74.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/plugin.py` (suggested; E62.4 gives the mechanism and can give another module).
-   2. `xDiT/tests/component/conftest.py` (design basis: [pytest_integration.md](../pytest_integration.md) sections
-      1.3 and 1.5). The file exists from Step 02 on; this step adds only what E62.4 requires and keeps
-      `collect_ignore = ["_prototypes"]`.
+   2. `xDiT/tests/component/conftest.py` (mandated: [test_definition.md](../test_definition.md), section 1.3.1; design
+      basis of the additions: [pytest_integration.md](../pytest_integration.md) sections 1.3 and 1.5). The file exists
+      from Step 02 on; this step adds only what E62.4 requires and keeps `collect_ignore = ["harness", "_prototypes"]`
+      ([test_definition.md](../test_definition.md), section 1.3.1).
    3. `<harness tests>/test_session_mode.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) UC7, HL15, HL120, TD70, TM60, PI10, PI20, PI30, PI40,
@@ -99,5 +100,5 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       2. the deletion runs in the session fixture, before any configuration fixture, and never touches
          `--xdit_metrics_dir`;
       3. the step has no second reader of the rank logs and no second rule for N;
-      4. `collect_ignore = ["_prototypes"]` is still in `conftest.py`;
+      4. `collect_ignore = ["harness", "_prototypes"]` is still in `conftest.py`;
       5. the plugin module does not match `python_files` (E01.3).

@@ -9,14 +9,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 2. **Prerequisites.** Step 01: E01.4 is defined, and Q04.1-Q04.6 are answered. Step 03: its facts are recorded,
    and its dumps exist.
 3. **What runs.**
-   1. The script of Step 03, extended. The size limit of Step 03.3.1 applies to the script of both steps
-      together.
+   1. The script of Step 03, `harness/_temp/spike_wan22.py`, extended.
    2. The configuration of Step 03.3.2, with these changes: the vendor packages are blocked, the attention
       backends are the defaults of B ([test_definition.md](../test_definition.md), sections 4.2 and 4.3), and
       the weights are fp32.
-   3. The script builds and runs xDiT in this form, and it replays the dump of A that Step 03 wrote. The answers
-      of item 8 fix the details.
-4. **Permission and command rules.** The rules of Step 03.4 apply, with the limit of Q04.6.
+   3. The script builds and runs xDiT in this form. It reads the dumps of A that Step 03 wrote into
+      `harness/_temp/data/spike/rank<r>/`, replays each dumped call, and compares the results of B with the
+      outputs of A in the dumps. B writes no dumps ([harness_tests.md](../harness_tests.md), section 4.4.1). The
+      answers of item 8 fix the details.
+4. **Permission and command rules.** The rules of Step 03.4 apply, with the limit of Q04.6 (`40m` in place of
+   `20m`).
 5. **Questions to answer.** The spike is complete when it answers each question. A negative answer is also a
    result.
    1. Does B build and run? If it does not: which import, which check or which call fails?
@@ -32,12 +34,28 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       E32.7. Step 42 uses the result of the build and the run of B with the vendor packages blocked. Step 46 uses
       the facts for Q51.1.
    3. The memory of the ranks and the result of the build and the run are also evidence for M2 (Step 41).
+   4. When the step is complete, delete `harness/_temp/data/spike/` ([harness_tests.md](../harness_tests.md),
+      section 4.5). After a failed run, keep the dumps.
 7. **What to do on failure.** The rules of Step 03.7 apply. If B cannot build or run without a change of
    xDiT, stop and ask the user (HL90; [plan.md](../plan.md), section 3.5.4).
 8. **Answers to single-step questions.**
-   1. Q04.1: not answered (asked in Step 01).
-   2. Q04.2: not answered (asked in Step 01).
-   3. Q04.3: not answered (asked in Step 01).
-   4. Q04.4: not answered (asked in Step 01).
-   5. Q04.5: not answered (asked in Step 01).
-   6. Q04.6: not answered (asked in Step 01).
+   1. Q04.1: in B mode only, before the first `import torch`, the script sets `sys.modules[name] = None` for each
+      blocked package, so that its import raises `ImportError`. Blocked: `aiter`, `flash_attn`,
+      `flash_attn_interface`, `flex_block_attn`, `sageattention`, `sol_attn`, `transformer_engine`,
+      `spas_sage_attn`, `flashinfer` and `flydsl`. Not blocked: `triton`, `yunchang` and `torch_npu`. Risk:
+      `torch/__init__.py` raises `RuntimeError` at lines 3030-3034 if a blocked package registers a
+      `torch.backends` entry point; locally, none does.
+   2. Q04.2: the settings of A, with `attention_backend: sdpa_efficient` and without `cross_attention_backend`.
+      The script sets the matrix precision of IB10.1 before the build.
+   3. Q04.3: the runner loads the weights in bf16. After `initialize()`, the script casts each floating parameter
+      and buffer with a type less precise than fp32 of each `nn.Module` in `runner.model.pipe.components` with
+      `t.data = t.data.to(torch.float32)`. It records the counts of the dtypes, and the tensors that are plain
+      attributes and not parameters or buffers.
+   4. Q04.4: on each rank, the device values `max_memory_allocated()`, `max_memory_reserved()` and `mem_get_info()`
+      at 4 points: after `initialize()`, after the cast, after the run, and after the replays. The script resets
+      the peaks after each point. At the end, it records the host value `ru_maxrss`.
+   5. Q04.5: the inputs of A get a plain `.to(torch.float32)` (IB18). The script records the layouts of the
+      inputs. Each replay uses the random-number states of A. For each call and rank, the script records the
+      maximum absolute deviation in float64, the relative L2 deviation and the cosine similarity between the
+      result of B and the output of A. B reads the dumps of A and writes none.
+   6. Q04.6: 40 minutes (user decision).

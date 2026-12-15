@@ -8,7 +8,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 3. **Target files.**
    1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md),
       section 1.4.2).
-   2. `<harness tests>/test_path_resolution.py` (suggested; location from Step 01).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_path_resolution.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (CP80.5, CP85.4, CP120, CP140).
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 3.3, 3.4, 4.1, 4.3, 4.4
@@ -56,8 +56,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       names every path that it overlaps.
    3. A path with a path error of stage 1 does not take part in stages 2 and 3.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_path_resolution.py` (suggested path; location from
-      Step 01), started as E01.1 defines.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_path_resolution.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the order of the three stages, and the rules of the parents, agree with
          [component_paths.md](../component_paths.md), sections 4.1.2 and 4.3;

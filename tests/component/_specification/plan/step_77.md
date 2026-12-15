@@ -12,8 +12,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    (gate, passed: E65.1, E65.7, E65.8, E65.10). Step 73 has no question for this step.
 3. **Target files.**
    1. `xDiT/tests/component/harness/fixtures.py` (suggested).
-   2. `xDiT/tests/component/harness/<decorator module>.py` (suggested; the name is E01.3): the wiring of the
-      members.
+   2. `xDiT/tests/component/harness/config_decorator.py` (mandated: [test_definition.md](../test_definition.md)
+      section 1.3.6): the wiring of the members.
    3. `<harness tests>/test_case_fixture_wiring.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) HLS40, TD10, TD40, TD140, IA50, PI30, PI50, PI60.3, PM10,

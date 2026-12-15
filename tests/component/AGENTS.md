@@ -14,6 +14,8 @@ Ignore the problem that the CI rejects test modules under `tests/component`; ign
 
 **Rules**:
 
+Don't enforce or verify line length in documents of this directory tree. One line - one paragraph.
+
 Modifications to "documents" ARE PROTECTED and require EXPLICIT UNAMBIGUOUS sanction from the user for each modification on per-message basis.
 
 "Documents" must stay synchronized with the "code" they refer to, or that implements them, and vice-versa: "code" must stay synchronized with its "applicable document". To achieve that:

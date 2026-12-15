@@ -6,11 +6,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    content of E46.4 that Step 22 does not hold, so that the tests of Steps 48, 49, 59 and 79 can make each failure
    path on a selected rank and call, on CPU, without a model (HL20, HL140).
 2. **Prerequisites.** Step 22 (the fake runner with the contract of the runner). Step 16 (`device.py`, whose
-   synchronization the fake runner replaces). Step 30 (the helper of the tests that starts torchrun with the fake
-   runner). Step 40 (the content of the fake runner for B). Step 01 (gate: E01.1, E01.2). Step 17 (gate: E17.8; the
-   answer to Q22.1 in Step 22). Step 32 (gate: E32.7). Step 46 (gate: E46.1, E46.2, E46.4, E46.5).
+   synchronization the fake runner replaces). Step 30 (the best-case test of A on several ranks, which starts torchrun
+   with the fake runner and the code of E23.6.2.3). Step 40 (the content of the fake runner for B). Step 01 (gate:
+   E01.1, E01.2). Step 17 (gate: E17.8; the answer to Q22.1 in Step 22). Step 32 (gate: E32.7). Step 46 (gate: E46.1,
+   E46.2, E46.4, E46.5).
 3. **Target files.**
-   1. `<harness tests>/fake_runner.py` (suggested; location from Step 01; the same module as in Step 22).
+   1. `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: [harness_tests.md](../harness_tests.md),
+      section 2.5.4; the same module as in Step 22).
    2. `<harness tests>/test_fake_runner_faults.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) HL20, HL140, HL160, RL65, IA80.
@@ -58,10 +60,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 7. **Estimated production code lines.** 0 (test code only; about 200 lines of the fake runner and 100 lines of
    tests).
 8. **Required tests.**
-   1. For each fault of E46.1: the fault acts at its address and not at another rank, call, phase or instance. A
-      test runs at the lowest level that shows this: in one process where the fault needs no rank process, and with
-      the torchrun helper of Step 30 otherwise. The ranks get the master address, the master port and the
-      environment of E17.8.
+   1. For each fault of E46.1: the fault acts at its address and not at another rank, call, phase or instance. A test
+      runs at the lowest level that shows this: in one process where the fault needs no rank process, and with the code
+      of E23.6.2.3 (Step 29) that runs torchrun with a time limit otherwise. The ranks get the master address, the
+      master port and the environment of E17.8.
    2. Without a setting of the control, the tests of Steps 22, 30 and 40 pass without a change.
    3. The replacement of the synchronization of `device.py` works in a rank process in CPU mode: a rank with the
       fault of RL65.3 ends with the exit code 1.

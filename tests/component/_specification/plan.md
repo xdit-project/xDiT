@@ -17,7 +17,8 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    1. Requirements: [requirements.md](requirements.md) and
       [requirements_appendix_a.md](requirements_appendix_a.md).
    2. Up-to-date specification files: [index.md](index.md), [test_definition.md](test_definition.md),
-      [component_paths.md](component_paths.md), and [instance_a.md](instance_a.md).
+      [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md),
+      and [prototype_changes_new.md](prototype_changes_new.md).
    3. Evidence and notes: [_facts/index.md](_facts/index.md) specify general established facts about various software behaviors,
       [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, and the handover document [spec_update.md](../spec_update.md) describe future work on the specification.
    4. Locations that a gate step recorded in its location table (section 3.3.4). Such a location is authoritative
@@ -32,8 +33,14 @@ failure paths, the statuses, the metrics and the pytest integration follow.
       2. The lock and the marker file: PI60 applies.
       3. "Instance status CLEAN": TD115 applies.
       4. `record_property`: the documents of section 1.1 do not use it.
-   2. Where the design basis is silent, or conflicts with section 1.1 in another way, the point is a question for a
-      gate step.
+   2. Other conflicts with section 1.1:
+      1. If the agent sees how to apply section 1.1 cleanly (section 1.1 defines the point, and its application
+         needs no new decision), it applies section 1.1 without a question. It lists the conflict in its report to
+         the user, so that the next specification session corrects the design-basis document.
+      2. If the resolution is unclear, or it has large or far-reaching consequences that the documents of section
+         1.1 do not plan, the agent escalates the conflict to the user with its analysis and a resolution
+         suggestion.
+   3. Where the design basis is silent, the point is a question for a gate step.
 3. **Outdated specification files.** [instance_b.md](instance_b.md), [checks.md](checks.md),
    [statuses.md](statuses.md), [files.md](files.md), [unsupported.md](unsupported.md) and
    [xdit_changes.md](xdit_changes.md) are non-binding hints. Where they conflict with section 1.1 or section 1.2, they do not
@@ -70,11 +77,11 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    section 1.4 uses), or carry a mark where they must live in another module. Each carries a docstring or comment that names the
    `run.py` counterpart and the section of [future_work/ci_refactoring.md](future_work/ci_refactoring.md), and says
    that the code is shared with CI and is a subject of refactoring.
-4. **Packaging and harness tests (HL140).** The import mechanism of the `harness` package, the location of the
-   harness tests, and the names of the harness modules that pytest must not collect are shared entities of Step 01.
-   A harness module must not match the pytest file patterns `test_*.py` and `*_test.py`
-   ([_facts/pytest-sibling-package-import.md](_facts/pytest-sibling-package-import.md)). Harness tests run on CPU
-   unless a behavior needs a GPU. The unit tests of a module are written in the step of the module.
+4. **Packaging and harness tests (HL140).** The import mechanism of the `harness` package, the location of the harness
+   tests, and the names of the harness modules that pytest must not collect are shared entities of Step 01. A harness
+   module, other than a test module of `harness/harness_tests/`, must not match the pytest file patterns `test_*.py` and
+   `*_test.py` ([_facts/pytest-sibling-package-import.md](_facts/pytest-sibling-package-import.md)). Harness tests run
+   on CPU unless a behavior needs a GPU. The unit tests of a module are written in the step of the module.
 5. **One rank-log model.** Only Step 15 writes rank-log records from a rank, and only Step 37 reads rank logs,
    folds statuses and appends records after a rank ended. No other harness module has its own line decoder,
    HLS16 status table, fold or rule for N ([index.md](index.md) section 2.1.6). Test code of a step before
@@ -92,7 +99,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 
 1. `code`: production code with its unit tests.
 2. `test`: test code only (fake runner, integration tests, checks). Exception: Step 40 also extends the milestone
-   driver of Step 29.
+   driver of Step 29 and its permanent modules (E23.6.2.3 in Step 23).
 3. `gate`: a specification gate (section 3.3). It contains no coding.
 4. `spike`: a small throwaway script on the real model that answers questions for gate steps (section 3.5).
 5. `milestone`: a run of the real harness code on the real model (section 3.5).
@@ -143,13 +150,26 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 3. **Single-step questions.** A gate step also holds the open questions that one step answers in its text, for
    each step up to the next gate step. Another step that needs such an answer names the question in its
    prerequisites and reads the answer in that step.
-4. **Procedure.**
+4. **Procedure.** Where the procedure item or the pass criteria of a gate step differ from section 3.3.4, section 3.3.4 applies; the other content of these items also applies.
    1. The agent that runs the gate step compares each shared entity with the documents of section 1.
    2. It spawns a subagent (Opus, extra hard effort; pass it the definition of the facts database from inside of `<facts_db>` the user gave you verbatim) to analyze the exact list of undefined things and of unanswered questions as a whole, and for each of them, the subagent reads as much information as it needs, and infers an answer that solves the element and preferably other elements in the most effective way that serves the project purpose, fits all the project requirements and doesn't contradict any of the authoritative documents (section 1.1). Then the agent shows the user the exact list of what is not defined with its definition suggestions, and the single-step questions with suggested answers. Then it stops to get the user answers.
-   3. The user has the specification updated in a specification session, and answers the single-step questions.
-   4. The agent spawns a subagent (Opus, extra hard effort) to perform a deep adversarial review of the specification updates to insure its coherency with the requirements and the authoritative documents (section 1.1) and lack of contradictions. If it finds issues it reports them to the user with resolution suggestions. After the user resolves the issues, for each shared entity the agent writes the file and section of the definition into the location table of the gate step. It writes each answer of a single-step question into the step that uses it: item 5 of a `code`, `test` or `doc` step, item 8 of a `spike` or `milestone` step.
-   5. The gate step is `done` when every shared entity has a location and every single-step question has an
-      answer.
+   3. The user decides the definitions of the shared entities and answers the single-step questions. The agent writes the definitions, and the answers that more than one step uses, into the specification (section 3.6), unless the user has the specification updated in a specification session.
+   4. The agent spawns a subagent (Opus, extra hard effort) to perform a deep adversarial review of the changes of
+      the gate step, to ensure their coherency with the requirements and the authoritative documents (section 1.1)
+      and the lack of contradictions. Coherency and the lack of contradictions are the main criteria of the review.
+      1. Each change that ends up in a file of this project gets such a review: the specification updates, the
+         answers, the edits of this plan, of the step files and of the tracker, the resolutions of review issues,
+         and each later correction. The changes of the facts database ([_facts/](_facts/)) need no review. A change
+         can be written to its file before or after its review.
+      2. While a review runs, the agent makes no modification for the step. A review is clean when it reports no issue. Until the last review of the step is clean, the agent continues the gate step only with the resolutions of section 3.3.4.4.4.
+      3. The user can override a review: skip it, or accept the issues that it reports. The agent then continues as
+         after a clean review.
+      4. The agent reports all findings of the review to the user, each with a resolution suggestion: the issues and the other findings. All review feedback goes into the files: after the user decides the resolutions, the agent (section 3.6) or a specification session puts each resolution into the files. A change that the review finds detrimental is dropped completely, and the agent proposes a better alternative to the user. Then the agent runs the review again on the resolutions and on what they affect.
+      5. After the last review of the step is clean, for each shared entity the agent writes the file and section of the
+         definition into the location table of the gate step. It writes each answer of a single-step question into the
+         step that uses it: item 5 of a `code`, `test` or `doc` step, item 8 of a `spike` or `milestone` step. Section
+         3.3.4.4.1 also applies to these edits.
+   5. The gate step is `done` when every shared entity has a location and every single-step question has an answer, and the last review of the step (section 3.3.4.4) is clean or the user overrode it.
 5. **Blocking.** A step is blocked only by the shared entities and the single-step questions that it uses: it
    waits until the gate step holds the location of each such entity and the step holds the answer to each such
    question. The agent does not code a provisional answer.
@@ -185,3 +205,9 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 ### 3.6 This plan and authoritative documents (section 1.1) update workflow
 
 The agent implementing a step where a clarification, a definition of previously undefined something, or an answer is received, if the need of that could span through more than one step, the agent adds to its modification plan an item that writes the obtained information to the relevant section of an existing authoritative document (section 1.1), or if no relevant document exists, to a new document. When the most relevant document is an outdated specification file (section 1.3), instead of updating that old document, create a new document with the same name and `_new` suffix (for example, instead of `files.md`, use `files_new.md`). When the agent creates a new document, it adds it to the list of "Up-to-date specification files" in section 1.1.2 of this file. The new information is referred to by referencing its section in the file.
+
+When the written information implements an item of the handover document [spec_update.md](../spec_update.md), or a
+part of an item, the same modification plan removes that item or that part from the handover document. The other
+items keep their numbers, so that the references to them stay valid. The agent replaces each reference to a removed
+item or part with a reference to the section that now holds the information. Where a reference only names work to
+do, for example in a list of handover items that a step applies, the agent removes the reference.

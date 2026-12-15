@@ -33,9 +33,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          2. A test module is `xDiT/tests/component/test_c_<model>.py`. `tests/` and `tests/component/` have no
             `__init__.py`, so pytest imports a test module by its basename
             ([test_definition.md](../test_definition.md), section 1.2).
-         3. The command of the ranks runs `-m harness.instance_rank`, and "The package `harness` must be importable
-            in the ranks, from the working directory or from `PYTHONPATH`"
-            ([spec_update.md](../../spec_update.md) `processes.md`: 11).
+         3. The command of the ranks runs `-m harness.instance_rank` ([spec_update.md](../../spec_update.md)
+            `processes.md`: 11), and the ranks import `harness` through the `PYTHONPATH` that they inherit
+            ([test_definition.md](../test_definition.md), section 1.3.3).
          4. A rank imports the module that `XDITTEST_RUNNER_FACTORY` names
             ([instance_a.md](../instance_a.md), section 2.2.6.2).
          5. With the settings of [pytest.ini](../../../../pytest.ini) (no `pythonpath`, no `--import-mode`), a test
@@ -78,29 +78,23 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), fact 3 and
             consequence 2). The module name of the fake runner in `XDITTEST_RUNNER_FACTORY` follows from this
             location (E01.1.1.4).
-         6. Do the tests that start `gloo` ranks get the marker `gloo` of [pytest.ini](../../../../pytest.ini)?
-            The first such tests are in Steps 22, 30 and 40, before Step 46. [pytest.ini](../../../../pytest.ini)
-            sets `--strict-markers` and registers the marker `gloo` ("spawns multiple ranks over Gloo on CPU; no
-            accelerator required"). [index.md](../index.md), section 2.3.11, puts "pytest markers and CI
-            integration" outside version 1. The answer applies to each test of the harness that starts `gloo`
-            ranks. E46.5 (Step 46) refers to this item and asks only what goes beyond it.
+         6. Do the tests that start `gloo` ranks get the marker `gloo` of [pytest.ini](../../../../pytest.ini)? Such tests start in Step 22, before Step 46. [pytest.ini](../../../../pytest.ini) sets `--strict-markers` and registers the marker `gloo` ("spawns multiple ranks over Gloo on CPU; no accelerator required"). [index.md](../index.md), section 2.3.11, puts "Markers of the component tests, and CI integration." outside version 1. The answer applies to each test of the harness that starts `gloo` ranks. E46.5 (Step 46) refers to this item and asks only what goes beyond it.
       2. Fixed by the sources:
          1. The harness has a test set. Its tests run on CPU only, unless the tested behavior needs a GPU (HL140).
-         2. The file `harness_tests.md` lists the tests of the harness, the fake runner and the location of the
-            tests ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 1). The file does not
-            exist.
+         2. The file [harness_tests.md](../harness_tests.md) gives the location of the tests (section 2). It lists
+            the tests of the harness and the fake runner ([spec_update.md](../../spec_update.md)
+            `harness_tests.md (new file)`: 1).
          3. The file names the tests that need a GPU and the reason for each
             ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16).
-      3. Candidate owning file (candidate; the user decides): `harness_tests.md`. If the user chooses this file, the
-         specification session also does the items that wait for it: [spec_update.md](../../spec_update.md)
-         (`index.md`: 1; `harness_tests.md (new file)`: 7).
+      3. Candidate owning file (candidate; the user decides): `harness_tests.md`. [index.md](../index.md) links it in
+         sections 2.2.9 and 6.
       4. Used by: every `code` and `test` step (target files and verification commands); Steps 22 and 47 (the fake
          runner); Steps 50 and 82 (the GPU tests); Step 10 (the fake objects of the path tests); Steps 28, 30 and
          40 (the fake runner module, and the marker of the tests that start `gloo` ranks); Step 78 (the support
          code that Steps 78 and 79 share). The entities E17.8 (Step 17), E46.2 and E46.5 (Step 46), and E62.7
          (Step 62) build on this entity.
-      5. User decisions: the file `harness_tests.md` must be created (user decision, 2026-12-01;
-         [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 1).
+      5. User decisions: the file [harness_tests.md](../harness_tests.md) lists the tests of the harness and the fake
+         runner (user decision, 2026-12-01; [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 1).
    3. **E01.3: names of harness modules that pytest must not collect.**
       1. Undefined:
          1. The name of the module of the decorator `harness.configuration()`. The plan writes it as
@@ -109,9 +103,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             module of `harness/` matches `test_*.py` or `*_test.py`), an exclusion of `harness/` from the
             collection, or both?
       2. Fixed by the sources:
-         1. When pytest collects `tests/component`, it collects a module `harness/test_definition.py` as a test
-            module, and a module-level function `test_c` of it becomes a test. A module of a package that is not a
-            test package must not match `python_files`
+         1. When a command names `harness/` or a directory below it, pytest collects a module of `harness/` whose
+            name matches `test_*.py` or `*_test.py` as a test module, and a module-level function `test_c` of it
+            becomes a test ([test_definition.md](../test_definition.md), section 1.3.5.2). A module of a package that
+            is not a test package must not match `python_files`
             ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), fact 3 and
             consequence 2).
          2. [pytest.ini](../../../../pytest.ini) sets no `python_files`, so the patterns are `test_*.py` and
@@ -314,17 +309,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    2. For each entity of item 3, the agent reads the sources and checks if a specification file defines the entity
       completely. It shows the user the exact list of what is missing, together with the questions of item 4, and
       stops. The agent does not decide an entity or a question, and it writes no code.
-   3. The user has the specification updated in a specification session, and answers the questions of item 4. A
-      step is blocked only by the entities and the questions that it uses: it waits until the table of item 6
-      holds the location of each such entity, and until the step holds the answer to each such question
+   3. The user decides the definitions of the entities and answers the questions of item 4. The agent writes the
+      definitions, and the answers that more than one step uses, into the specification ([plan.md](../plan.md),
+      sections 3.3.4.3 and 3.6), unless the user has the specification updated in a specification session. A step
+      is blocked only by the entities and the questions that it uses: it waits until the table of item 6 holds the
+      location of each such entity, and until the step holds the answer to each such question
       ([plan.md](../plan.md), section 3.3.5).
-   4. When the specification defines an entity, the agent writes the file and the section of the definition into
-      the table of item 6. This location is the authority for the later steps, also if the file is otherwise an
-      outdated hint ([plan.md](../plan.md), section 1.1.4).
-   5. The agent writes the answer to each question of item 4 into the step that uses it, in place of "not
-      answered": into item 5 of a `code`, `test` or `doc` step, and into item 8 of a `spike` or `milestone` step
-      ([plan.md](../plan.md), section 3.3.4.4). For the questions of this step, these places are Steps 03.8 and 04.8, and Steps 05.5, 08.5, 09.5 and 10.5. If an answer changes a target file, a prerequisite
-      or the scope of a step, the agent changes that step text in the same edit.
+   4. After the last review of the changes of this step is clean, or the user overrode it ([plan.md](../plan.md),
+      section 3.3.4.4), the agent writes the file and the section of each definition into the table of item 6. This
+      location is the authority for the later steps, also if the file is otherwise an outdated hint
+      ([plan.md](../plan.md), section 1.1.4).
+   5. After the same review, the agent writes the answer to each question of item 4 into the step that uses it, in place
+      of "not answered": into item 5 of a `code`, `test` or `doc` step, and into item 8 of a `spike` or `milestone` step
+      ([plan.md](../plan.md), section 3.3.4.4.5). For the questions of this step, these places are Steps 03.8 and 04.8,
+      and Steps 05.5, 08.5, 09.5 and 10.5. If an answer changes a target file, a prerequisite or the scope of a step,
+      the agent changes that step text in the same edit.
    6. Each edit of a plan document and of a specification file is a protected document
       modification. It is a part of the modification plan that the user approves
       ([plan.md](../plan.md), section 3.2.8).
@@ -332,13 +331,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E01.1 | |
-   | E01.2 | |
-   | E01.3 | |
-   | E01.4 | |
-   | E01.5 | |
-   | E01.6 | |
-   | E01.7 | |
+   | E01.1 | [test_definition.md](../test_definition.md), section 1.3, [harness_tests.md](../harness_tests.md), sections 3.1, 3.2 and 4.3, and [instance_a.md](../instance_a.md), section 2.2.5 |
+   | E01.2 | [harness_tests.md](../harness_tests.md), sections 2 and 3 |
+   | E01.3 | [test_definition.md](../test_definition.md), section 1.3 |
+   | E01.4 | [harness_tests.md](../harness_tests.md), section 4 |
+   | E01.5 | [prototype_changes_new.md](../prototype_changes_new.md) |
+   | E01.6 | [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4, and [test_definition.md](../test_definition.md), section 3.1.1.2 |
+   | E01.7 | [test_definition.md](../test_definition.md), sections 1.9.1.3, 1.9.1.5 and 3.1.4.1 |
 
 7. **Pass criteria.**
    1. Each entity E01.1-E01.7 has its file and section in the table of item 6, and the specification text there
@@ -347,3 +346,5 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Each test path `<harness tests>/...` and each verification command of Steps 02-12 agrees with the definitions
       of E01.1 and E01.2.
    4. The user approved each edit.
+   5. The last review of the changes of this step is clean, or the user overrode it ([plan.md](../plan.md), sections
+      3.3.4.4 and 3.3.4.5).

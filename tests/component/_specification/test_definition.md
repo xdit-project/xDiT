@@ -17,6 +17,58 @@ errors during collection.
 3. The harness package goes into `xDiT/tests/component/harness/`. `harness/__init__.py` exports its public names
    lazily (a PEP 562 module `__getattr__`), and imports no harness module, no torch, no xfuser and no pytest at module
    level ([instance_a.md](instance_a.md), section 2.3.3).
+   1. **How the package becomes importable.** The first statements of `xDiT/tests/component/conftest.py`, at module
+      level, import the module `harness/pythonpath.py` and call its function `inject_self_to_pythonpath()` (section
+      1.3.2). Then the conftest sets `collect_ignore = ["harness", "_prototypes"]` (section 1.3.5 and
+      [prototype_changes_new.md](prototype_changes_new.md)). pytest puts the directory of each `conftest.py` that it
+      loads on `sys.path`, so the conftest and the test modules can import `harness`
+      ([pytest-sibling-package-import.md](_facts/pytest-sibling-package-import.md), fact 2). In a session of the
+      component tests, pytest loads this conftest before it imports a test module
+      ([pytest-conftest-scope.md](_facts/pytest-conftest-scope.md), fact 1), so the helper runs before a test or a
+      fixture starts a child process. A session that uses `harness/pytest.ini` ([harness_tests.md](harness_tests.md),
+      section 3.1) does not load this conftest; `harness/conftest.py` calls the helper there (section 3.2 of that file).
+   2. **The helper** `inject_self_to_pythonpath() -> str`. The module `harness/pythonpath.py` imports only `os`.
+      1. The root is the parent directory of the package directory, from `os.path.abspath` of the path of the
+         package. The helper does not resolve symbolic links.
+      2. If `PYTHONPATH` is unset or empty, the helper sets it to the root alone. Reason: an empty entry puts the
+         working directory of each child process on `sys.path`
+         ([pythonpath-child-processes.md](_facts/pythonpath-child-processes.md), fact 1).
+      3. If the first entry of `PYTHONPATH` is an absolute path that is equal to the root after `os.path.normpath`,
+         the helper changes nothing. Otherwise it puts the root first: the root, `os.pathsep` and the old value,
+         unchanged. Reasons:
+         1. A child process imports `harness` from the first entry that contains a package `harness`. Thus only the
+            first position makes the children import the same copy of the package as the pytest process
+            ([pythonpath-order-and-isolated.md](_facts/pythonpath-order-and-isolated.md), fact 1). A second entry
+            of the root does no harm.
+         2. A relative entry does not count, because each child process resolves it against its own working
+            directory.
+      4. The helper is idempotent. It changes only `os.environ`, not `sys.path`, and it returns the root.
+   3. **Child processes.** Each process that the pytest process starts, directly or through other processes, inherits
+      `PYTHONPATH` and thus imports `harness` from the root: the supervisor of `run_in_pty()` that starts the launcher
+      ([processes.md](processes.md), section 1.2), the launcher, torchrun, the ranks, and the child processes and the
+      `pytester` sessions of the tests
+      ([pythonpath-child-processes.md](_facts/pythonpath-child-processes.md), facts 2-4).
+      1. The supervisor imports only the standard library. Thus it also works when it is started with `python -I`, as
+         in the prototype. `-I` keeps `PYTHONPATH` in `os.environ`
+         ([pythonpath-order-and-isolated.md](_facts/pythonpath-order-and-isolated.md), fact 2).
+      2. Each environment that the harness builds for a child process starts from `os.environ`.
+      3. The launcher has no code for `PYTHONPATH` ([instance_a.md](instance_a.md), section 2.2.5).
+   4. **Commands.** In version 1, a pytest command of the component tests starts in `xDiT/tests/component/` and needs
+      no extra options. [harness_tests.md](harness_tests.md), sections 3 and 4, gives the commands of the harness
+      tests and of the scripts that a user starts by hand.
+   5. **Collection.** pytest does not collect `harness/` or its subdirectories:
+      1. `collect_ignore` (section 1.3.1) removes `harness/` from the collection of the directory `xDiT/tests/component`
+         and of its parent directories. It does not remove an explicit path below `harness/`
+         ([pytest-conftest-scope.md](_facts/pytest-conftest-scope.md), fact 6).
+      2. No module below `harness/`, other than the test modules of `harness/harness_tests/`, has a name that matches
+         `test_*.py` or `*_test.py`. Reason: pytest collects such a module as a test module when a command names
+         `harness/` or a directory below it
+         ([pytest-sibling-package-import.md](_facts/pytest-sibling-package-import.md), fact 3 and consequence 2).
+   6. **Module names.** No module or subpackage of `harness` has the name of a public name that `harness/__init__.py`
+      exports lazily. Reason: after the import of such a submodule, the attribute of the package is the submodule,
+      and the module `__getattr__` does not run for that name. The decorator `harness.configuration()` is in
+      `harness/config_decorator.py`. A test module uses `import harness` with `@harness.configuration(...)`, or
+      `from harness import configuration`.
 4. **Configuration class.** Each configuration is one class of the test module with one call of the decorator
    `harness.configuration()`: the configuration call (TD10, section 2). The decorated object must be a class. The class
    must follow these rules:
@@ -96,10 +148,12 @@ errors during collection.
       the first error:
       1. the parameters of the configuration call and their types (section 2.2);
       2. the rules of the configuration class (item 4);
-      3. the merged xDiT settings: TD20, TD30, HL120 and HL160 (section 3.1);
+      3. the merged xDiT settings: TD20, TD30, HL120 and HL160 (section 3.1). Among them: `name` is present,
+         otherwise `ValueError`, and it is a `str`, otherwise `TypeError` (section 3.1.4.1);
       4. the parameters of B (section 4), the tolerances (section 5.1), the deadlines (section 6) and the fidelity
          check override flags (section 8);
-      5. the configuration name (TD80, section 7.3);
+      5. the configuration name (TD80, section 7.3): the decorator calls `check_config_name()` of Appendix A, and it
+         chains the error of this function (section 1.9.3.2);
       6. the path errors that need no model: a path that breaks the syntax of CP30 or of CP50, and a call number that
          is not a non-negative integer or the call number 0 on the last element (CP60, CP140).
          [component_paths.md](component_paths.md), section 2, gives the rules;
@@ -121,6 +175,11 @@ errors during collection.
          `raise ... from`.
       3. Python itself raises the `TypeError` for a missing or an unknown parameter of `harness.configuration()`. This
          message does not name the class.
+      4. A `bool` where a rule says "not a `bool`" is a value of a wrong type, so it raises `TypeError`. A value of the
+         right type outside its permitted range raises `ValueError`.
+      5. For a `TypeError` of the entry helper (section 3.1.1.3), the decorator raises a new `TypeError`, chained
+         (section 1.9.3.2). For each other `Exception` of the helper or of the read of the file (for example
+         `ValueError`, `OSError`, `UnicodeDecodeError` or `yaml.YAMLError`), it raises a new `ValueError`, chained.
    4. An error in the decorator stops the import of the test module, so pytest collects no configuration of that
       module. An error in `pytest_generate_tests()` stops the collection of one configuration class.
    5. With an error during collection, pytest by default runs no test of the session
@@ -234,14 +293,20 @@ The configuration call has no `name` parameter. The configuration name is the `n
 1. **The entry** (TD20). A helper gives the entry from `yaml_path` and `entry`.
    1. If both are `None`, the entry is an empty mapping. The merged xDiT settings then come from `overrides` only.
    2. If both are set, the helper reads the file with `yaml.safe_load` and goes through the items of the top-level
-      list, as CI does ([run.py:617-623](../../../../.ci/run.py#L617-L623)). It skips the items that are not mappings.
-      It returns one entry whose `name` is equal to `entry`, as `_filter_experiments_by_name()` of CI selects entries
+      list ([run.py:617-623](../../../../.ci/run.py#L617-L623)). An item that is not a mapping has no `name`; the
+      helper does not select it and does not check it ([future_work/ci_refactoring.md](future_work/ci_refactoring.md),
+      section 1.5.2). CI raises `TypeError` for such an item. The helper returns one entry whose `name` is equal to
+      `entry`, as `_filter_experiments_by_name()` of CI selects entries
       ([run.py:201-208](../../../../.ci/run.py#L201-L208)). If several entries have this name, the helper may return
       any of them. The user is responsible for unique entry names in a YAML file. The helper does not check the other
       entries of the file. **Shared with CI**
       ([future_work/ci_refactoring.md](future_work/ci_refactoring.md), sections 2.2 and 2.3).
-   3. These are errors: only one of `yaml_path` and `entry` is set; the file cannot be read or is not valid YAML; the
-      top level is not a list; no mapping in the list has the `name` `entry`.
+   3. These are errors, each with its exception class:
+      1. only one of `yaml_path` and `entry` is set: `ValueError`;
+      2. the file cannot be read, cannot be decoded, or is not valid YAML: the exception of the read, which the
+         decorator turns into a chained `ValueError` (section 1.9.3.5);
+      3. the top level is not a list: `TypeError`;
+      4. no mapping in the list has the `name` `entry`: `ValueError`.
 2. **Fields** (TD30). The permitted fields of the entry and of `overrides` are the fields of the `Experiment` class of
    CI ([run.py:84-93](../../../../.ci/run.py#L84-L93)): `name`, `tags`, `runner`, `model`, `args`, `entrypoint`,
    `num_gpus` and `revision`. Another field in the entry or in `overrides` is an error, also with the value `None`. CI
@@ -261,7 +326,7 @@ The configuration call has no `name` parameter. The configuration name is the `n
       end. Reason: the flags follow the order of `args` (item 6), and argparse keeps the last of two spellings of one
       flag (section 3.2.4).
 4. **Checks of the merged xDiT settings.**
-   1. `name` is required and follows TD80 (section 7).
+   1. `name` is required and is a `str`. The decorator checks TD80 (section 7.3) at section 1.9.1.5.
    2. `model` is required and is a non-empty `str`.
    3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also each
       value in a list or in a `dict`, is `None`, a `bool`, an `int`, a finite `float` (`math.isfinite`), a `str`, a
@@ -320,8 +385,9 @@ The configuration call has no `name` parameter. The configuration name is the `n
 
 ### 3.2 The xDiT settings of an instance
 
-The configuration fixture makes the xDiT settings of each instance from the merged xDiT settings (TD40). It applies
-these layers in this order:
+The configuration fixture makes the xDiT settings of each instance from the merged xDiT settings (TD40). Layers 2
+and 3 change `args` with the key order of a `dict` update, as the merge does (section 3.1.3.4): a key that `args`
+already has keeps its position, and a new key goes to the end. The fixture applies these layers in this order:
 
 1. the merged xDiT settings (section 3.1);
 2. the forced settings (TD90), in A and in B: in `args`, `warmup_calls` is `0`, `num_iterations` is `1` and

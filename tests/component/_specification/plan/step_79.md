@@ -20,7 +20,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 15, 16, 20, 21.6
       and 24.1; `statuses.md`: 2, 9, 10 and 11; `pytest_integration.md`: 9, 10 and 12; `processes.md`: 17 and 22).
       The test list of E46.2, at the location that Step 46 records.
-   4. Other: [SKILL.md](../../../../.github/skills/testing/SKILL.md) (no test repeats implementation logic).
+   4. Other: none. The testing skill does not apply ([index.md](../index.md), section 1.2).
    5. Design basis: [prototype_changes.md](../prototype_changes.md) sections 1.3 and 2.1.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -34,7 +34,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       not every combination. The permutations of the statuses belong to Step 68.
    3. **Expected outcomes.** Each test states the expected outcome of each case by hand, from PM10-PM50 and HLS17.
       It does not call the outcome resolver of Step 67 to get the expected value. Reason: a test must not repeat
-      implementation logic ([SKILL.md](../../../../.github/skills/testing/SKILL.md)). A case without a failed call
+      implementation logic. A case without a failed call
       keeps its outcome (HL50).
    4. **Failed fidelity check on one rank** (IA50, IA60, PM40.4, PM50, PM80, UC10;
       [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.1):

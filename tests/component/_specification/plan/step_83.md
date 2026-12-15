@@ -46,9 +46,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    2. The tolerances, flags and deadlines that the user decides go into `test_c_wan22_i2v.py`. The edit is part of
       a plan that the user approves.
    3. Each wrong report or deviation that the user accepts (HL70) is an input of Step 84.
-   4. The report to the user holds the model, the hardware, each command and its result
-      ([SKILL.md](../../../../.github/skills/testing/SKILL.md): "record the model, hardware, command, and result in
-      the pull request" for a complete model run). The result includes the outcome of each case.
+   4. The report to the user holds the model, the hardware, each command and its result. The result includes the
+      outcome of each case.
    5. The status of the step in [plan.md](../plan.md) changes with the approval of the user.
 7. **What to do on failure.** Stop, and give the user the evidence: the pytest report, the rank logs and the stderr
    reason of the launcher. Do not start another fresh run before the user has the evidence, because a fresh run

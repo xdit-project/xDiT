@@ -198,8 +198,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             `RankInput` or its JSON text), and its result.
          2. The printed command: its text (for example one line with shell quoting), the stream, and the time of the
             print.
+         3. The permanent modules of the harness that hold the code that the milestone driver of Step 29 shares with
+            the permanent tests: the code that builds the rank inputs, and the code that runs torchrun with a time
+            limit and stops it. Their names and their interfaces. The script `harness/_temp/milestone_driver.py`
+            holds only its command-line interface ([harness_tests.md](../harness_tests.md), sections 4.1 and 4.2).
       3. Candidate owning file: `processes.md` (candidate; the user decides).
-      4. Used by: Steps 29, 30, 55 and 58.
+      4. Used by: Steps 29, 30, 40, 47, 48, 49, 55 and 58.
       5. User decisions: the `$` escape of item 3.6.1.2 ([spec_update.md](../../spec_update.md) `processes.md`: 11,
          "User's decision").
 4. **Single-step questions.**
@@ -255,9 +259,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          it, and what does the driver do when the directory holds files of an earlier run? Evidence: a rank log that
          exists makes the rank return 1 (instance_a.md section 2.5.1.1), and a data file that exists makes its call
          UNSUPPORTED (instance_a.md section 5.3.8.2).
-      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes
-         it stops, with which signals, and its exit code). Evidence: the deadlines of TD100 are values of the
-         launcher; no source gives a value or a stop procedure for a direct start.
+      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of TD100 are values of the launcher; no source gives a value or a stop procedure for a direct start. Steps 30.6.3, 40.6.6 and 48.6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
       6. **Q29.6.** The environment of the ranks. Does the driver set `HSA_DISABLE_COREDUMP_ON_EXCEPTION` (TD130 gives
          this to the launcher)? Does it do the checks of `PYTHONOPTIMIZE`, `PET_VIRTUAL_LOCAL_RANK`, `PET_MAX_RESTARTS`
          and `TORCH_FORCE_WEIGHTS_ONLY_LOAD` ([spec_update.md](../../spec_update.md) `processes.md`: 11.1, 17 and 24;
@@ -265,9 +267,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       7. **Q29.7.** The output and the exit code of the driver. Does the driver examine the rank logs for the success
          criteria of Step 31, or does the agent of Step 31 examine them? Evidence: the reader of the rank logs comes
          with Step 37.
-      8. **Q29.8.** The tests of the driver. Does a test run the driver on CPU with the fake runner of Step 22?
+      8. **Q29.8.** The tests of the permanent modules of E23.6.2.3. Does a test run them on CPU with the fake runner
+         of Step 22? The script `harness/_temp/milestone_driver.py` is deleted with `harness/_temp/`, so the tests
+         cover only the permanent modules ([harness_tests.md](../harness_tests.md), sections 4.1 and 4.2).
    7. Step 30: none. E17.8 (Step 17) gives the rendezvous of the test, and E01.2 (Step 01) gives the place of the
-      helpers of the tests.
+      test file.
    8. Step 31. [plan.md](../plan.md) section 3.5.5.1 gives the success criteria of M1; the points below are not in
       it.
       1. **Q31.1.** The cases of the run. Evidence: test_definition.md section 2.1 lists four component paths for

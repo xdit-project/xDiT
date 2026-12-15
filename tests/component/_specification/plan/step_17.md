@@ -181,8 +181,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             ([spec_update.md](../../spec_update.md) `processes.md`: 21; FD10).
          4. Some tests start a rank directly, without the launcher
             ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12 and 24.7).
-      3. Candidate owning file (candidate; the user decides): `harness_tests.md`, which does not exist
-         ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 1).
+      3. Candidate owning file (candidate; the user decides): [harness_tests.md](../harness_tests.md).
       4. Used by: Step 22 (the first use), and Steps 28, 30, 34, 40, 43, 47, 48, 49, 59, 60, 76, 77, 78 and 79. The
          entity E46.1 (Step 46) refers to this entity and does not ask it again. The entity E62.7 (Step 62) names this
          entity and asks nothing about it.

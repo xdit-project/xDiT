@@ -63,6 +63,10 @@ with harness/pytest.ini (first with addopts = --strict-markers -p pytester --imp
   harness$ pytest -q ; harness$ python -m pytest -q                 6 passed each (testpaths)
   cpu$ pytest -q ; cpu$ python -m pytest -q                         5 passed each
   <root>$ pytest -q tests/component/harness/harness_tests           6 passed
+  harness_tests$ python -m pytest -q ; ... cpu/test_x.py gpu/test_x.py   (2026-12-15, without _temp, test_x.py
+       of cpu with test_info, a child import, the gloo marker and a pytester subprocess run; gpu with one test):
+       rootdir=harness, inifile=harness/pytest.ini, importlib, PYTHONPATH=<C>, HSA=1: 5 passed each
+  harness_tests$ pytest -q cpu/test_x.py::test_info                 same rootdir, inifile and mode: 1 passed
   C$ python -m pytest -q harness/_temp/test_strict_probe.py         addopts --strict-markers: 1 passed, 1 warning
                                                                     strict_markers = true: collection error
   C$ python -m pytest -q test_c_demo.py harness/harness_tests/cpu/test_x.py

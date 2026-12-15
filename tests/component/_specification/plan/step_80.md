@@ -69,7 +69,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          documented" and names no place.
       4. **Q84.4.** Who applies the document items of [spec_update.md](../../spec_update.md) that no other step
          owns: Step 84, with the approval of the user for each edit, or the specification sessions of the user? The
-         items: `index.md`: 1-3; `harness_tests.md (new file)`: 7; `future_work/index.md`: 7 with its two links from
+         items: `index.md`: 2-3; `future_work/index.md`: 7 with its two links from
          [instance_a.md](../instance_a.md) sections 6.5 and 7.8; `processes.md`: 21 ("Document it"); and each item of
          a section whose file the plan uses only as an outdated hint, if no gate step resolved it. The document of
          `processes.md`: 20 is E52.8.1.2 (Step 52) and is not asked again here. Evidence:

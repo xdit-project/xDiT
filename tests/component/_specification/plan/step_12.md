@@ -5,12 +5,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 1. **Type and goal.** `code`. Complete `harness/call_tracking.py` with `CallObserver` and `CallTracker`: the
    installation of the interceptions, the counters and their resets, the selection, the call identifiers,
    `counting()`, `interception_records()` and `replay_target()`.
-2. **Prerequisites.** Step 01: E01.1 and E01.2 are defined. Step 09 (the mechanisms and the call handler).
+2. **Prerequisites.** Step 01: E01.1 and E01.2 are defined, and Q09.1 is answered. Step 09 (the mechanisms and the
+   call handler).
    Steps 10 and 11 (`resolve_paths()` and `PathResolution`).
 3. **Target files.**
    1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md),
       section 1.4.2).
-   2. `<harness tests>/test_call_tracker.py` (suggested; location from Step 01).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_call_tracker.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (CP50, CP60, CP70, CP80, CP85, CP90, CP100, CP110,
       CP130, IA80, HL100).
@@ -94,9 +95,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       the calls inside the wrapped object reach the observer ([component_paths.md](../component_paths.md),
       section 3.2, example 3).
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_call_tracker.py <harness tests>/test_interception.py
-      <harness tests>/test_path_resolution.py` (suggested paths; location from Step 01), started as E01.1
-      defines.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_call_tracker.py cpu/test_interception.py cpu/test_path_resolution.py`
+      ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the update of the counter and the reset of all descendants come before the selection;
       2. `CallObserver` is the Protocol of [component_paths.md](../component_paths.md), section 5.5;

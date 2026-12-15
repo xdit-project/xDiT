@@ -216,6 +216,11 @@ The rank tests items 2 and 3 during the path checks with a change that it undoes
       gets no interception and no NOT_REACHED (RL60).
    2. The resolved paths without a path error, with the objects, the rules, the owner objects and the parents of
       their elements. `CallTracker` uses them (section 5).
+   3. The subclass table of section 5.3.2.5: a private object of `harness/call_tracking.py` that `resolve_paths()`
+      creates. Its keys are `id(cls)` of the original classes, and it keeps a strong reference to each class, so that
+      Python cannot give the `id` of a class to another object while the table lives. `CallTracker` takes the table
+      from the `PathResolution`. The module keeps no table at module level. Reason: `resolve_paths()` needs the
+      subclass for the class swap test (section 4.2.4.2) before the rank creates `CallTracker` (section 5.1.1).
 4. The checks see only the selected cases. Thus the result of stages 2 and 3 can depend on the selection: a path can
    be valid when it is the only selected path, and have a path error when an earlier path of `components` is also
    selected. The user is responsible for the selection (HL15).
@@ -372,9 +377,10 @@ Each reason starts with the requirement ID and names the element as the path wri
    the arguments as the caller passed them. Reason: a pre-hook can replace the arguments, and a replay `m(...)` runs
    the pre-hooks again (CP85.1.1).
 3. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds the
-   exception that `sys.exc_info()` returns at that time (usually `None`), and the token of the observer, or `None` if
-   no case selects the call. The forward hook checks if the stack is empty and returns immediately if so (guarding
-   against an unmatched invocation when a `_global_forward_pre_hook` or a later `prepend=True` pre-hook raises before
+   exception that `sys.exc_info()` returns at that time (usually `None`), and the token of the observer, or a marker of
+   the tracker if no case selects the call. The marker is a private object, not `None`, because an observer can return
+   `None` as its token (section 5.5). The forward hook checks if the stack is empty and returns immediately if so
+   (guarding against an unmatched invocation when a `_global_forward_pre_hook` or a later `prepend=True` pre-hook raises before
    our pre-hook pushes), and otherwise pops the entry. It finds its entry also when the start of the
    call raises, because torch then also calls the forward hook (item 4). Calls of one module are properly nested in one
    thread, so the stack pairs each forward hook with its pre-hook.
@@ -406,8 +412,8 @@ Each reason starts with the requirement ID and names the element as the path wri
    4. overrides only `__call__`, made with `functools.wraps(cls.__call__)`, so that `inspect.signature` gives the
       signature of the original `__call__` (CP85.2.1). Reason: diffusers passes some keyword arguments only if the
       signature names them, for example to an attention processor or to `scheduler.step`;
-   5. is made once for each original class (CP85.2.2). The tracker keeps a table from the original class to the
-      subclass. It also notes each class for which the subclass cannot be made.
+   5. is made once for each original class (CP85.2.2). The table of the `PathResolution` (section 4.1.3.3) maps the
+      original class to the subclass. It also notes each class for which the subclass cannot be made.
 3. The override calls `cls.__call__(self, *args, **kwargs)` of the original class. It does only this if counting is
    off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
    gives a new object with the subclass.

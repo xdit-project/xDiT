@@ -5,9 +5,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 1. **Type and goal.** `code`. The settings module gets the builder of the xDiT settings of B (layer 3), the
    `expected_flags` and `expected_fields` of B, and the builder of the field `reference` of the rank input.
 2. **Prerequisites.** Steps 05 and 08. Gate: Step 32 (E32.1, E32.3). Step 01 for E01.1 and E01.2 (the packaging
-   and the location of the tests).
+   and the location of the tests), and for Q08.1 (the key order of layer 3, Step 08.5.1).
 3. **Target files.**
-   1. The settings module of Step 08, `xDiT/tests/component/harness/settings.py` (suggested).
+   1. The settings module of Step 08, `xDiT/tests/component/harness/settings.py` (suggested;
+      [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4, names this module, so keep the name unless
+      the user decides otherwise).
    2. `<harness tests>/test_settings_b.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (IB10, IB70, IB80, HL120, HL160).

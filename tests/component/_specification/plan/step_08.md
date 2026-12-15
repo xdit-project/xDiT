@@ -5,28 +5,38 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 1. **Type and goal.** `code`. Implement the merge of a YAML entry with `overrides`, the checks of the merged
    xDiT settings (TD20, TD30, HL120, HL160), and the forced settings of layer 2 (TD90) with `expected_flags` and
    `expected_fields` for A.
-2. **Prerequisites.** Step 01: E01.1, E01.2, E01.3, E01.6 and E01.7 are defined, and Q08.1 and Q08.2 are
-   answered. Step 02 (the package `harness`; also `check_config_name()`, if E01.7 puts the TD80 check into this
-   step). Step 05.
+2. **Prerequisites.** Step 01: E01.1, E01.2, E01.3, E01.6 and E01.7 are defined, and Q05.2, Q08.1 and Q08.2 are
+   answered. Step 02 (the package `harness`). Step 05.
 3. **Target files.**
-   1. `xDiT/tests/component/harness/settings.py` (suggested).
-   2. `<harness tests>/test_settings.py` (suggested; location from Step 01).
+   1. `xDiT/tests/component/harness/settings.py` (suggested; [ci_refactoring.md](../future_work/ci_refactoring.md),
+      section 1.4, names this module, so keep the name unless the user decides otherwise).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_settings.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (TD20, TD30, TD40, TD60, TD80, TD90, HL120, HL160).
    2. Up-to-date specification: [test_definition.md](../test_definition.md), sections 1.9.3, 2.2.1-2.2.3, 2.2.8,
       3.1, 3.2.1, 3.2.2 and 7.1; [instance_a.md](../instance_a.md), sections 2.2.3 and 3.4.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 8, 11;
       `processes.md`: 9.1).
-   4. Step 01.6: the definitions of E01.6 and E01.7.
+   4. Step 01.6: the definitions of E01.6 and E01.7. Notes: [ci_refactoring.md](../future_work/ci_refactoring.md),
+      section 1.4 (the rules of the entry helper).
    5. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q08.1: not answered (asked in Step 01).
-   2. Q08.2: not answered (asked in Step 01).
+   1. Q08.1: layer 2 changes `args` with the key order of a `dict` update: a key that `args` already has keeps its
+      position, and a new key goes to the end. Layer 3 does the same ([test_definition.md](../test_definition.md),
+      section 3.2).
+   2. Q08.2: a `bool` for `num_gpus` is a `TypeError`. The general rule: a `bool` where a rule says "not a `bool`"
+      is a `TypeError`, and a value of the right type outside its range is a `ValueError`
+      ([test_definition.md](../test_definition.md), section 1.9.3.4). This also answers Q63.2 (Step 62).
+   3. Q05.2 (Step 05.5.2): no mapping with the name `entry` is a `ValueError` of the entry helper
+      ([test_definition.md](../test_definition.md), section 3.1.1.3).
 6. **Scope and key invariants.**
    1. **Entry** (TD20; [test_definition.md](../test_definition.md), section 3.1.1). The helper gives the entry
       from `yaml_path` and `entry` with the reader of Step 05. If both are `None`, the entry is an empty mapping.
       If only one of them is set, the helper raises an error. A relative `yaml_path` resolves from `os.getcwd()`
-      at the time of the call (section 2.2.1). E01.6 defines which of these rules are in this step.
+      at the time of the call (section 2.2.1). The helper is in `harness/settings.py`
+      ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4). It calls `read_entries()` and the
+      selector of Step 05. Only one of `yaml_path` and `entry` set, and an empty list from the selector, are a
+      `ValueError`. If the selector returns several items, the helper may return any of them (section 3.1.1).
    2. **Fields** (TD30; section 3.1.2). A field of the entry or of `overrides` that is not in the set of field
       names of Step 05 is an error, also with the value `None`.
    3. **Merge** (TD30; section 3.1.3). The merged xDiT settings are `dict` objects: a deep copy of the entry,
@@ -44,14 +54,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       5. The merge keeps the key order of a `dict` update: a replaced key keeps its position, and a key that the
          entry does not have goes to the end (section 3.1.3.4).
    4. **Checks** (section 3.1.4).
-      1. `name`: the checks that E01.7 puts into this step.
+      1. `name` is present, otherwise `ValueError`, and it is a `str`, otherwise `TypeError` (sections 1.9.1.3 and
+         3.1.4.1). This step does not call `check_config_name()`: the decorator checks TD80 (section 1.9.1.5; Step
+         64).
       2. `model` is required and is a non-empty `str`.
       3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also
          each value in a list or in a `dict`, is `None`, a `bool`, an `int`, a finite `float`, a `str`, a `list`
          or a `dict` with `str` keys. Another type is a `TypeError`, and a non-finite `float` is a `ValueError`.
       4. `runner` is absent or `"xdit"`.
       5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). The answer to Q08.2
-         defines the exception class for a `bool`.
+         answers that a `bool` is a `TypeError`.
       6. `tags`, `entrypoint` and `revision` have no check.
    5. **Error classes.** A value of a wrong type raises `TypeError`, and every other error raises `ValueError`.
       The code checks the type of a value before it uses the value
@@ -59,8 +71,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       decorator adds the module and the class (section 1.9.3.2; Step 64).
    6. **Layer 2** (TD90; section 3.2.2). In `args`, `warmup_calls` is `0`, `num_iterations` is `1` and
       `use_torch_compile` is `False`. These values replace the values of the merged xDiT settings. If the
-      settings have no `args`, this layer adds it. The key order follows the answer to Q08.1. The function does
-      not change the merged xDiT settings that it gets.
+      settings have no `args`, this layer adds it. The key order is the order of a `dict` update (Q08.1). The
+      function does not change the merged xDiT settings that it gets.
    7. **`expected_flags` and `expected_fields`** ([instance_a.md](../instance_a.md), section 2.2.3). The code
       that makes a layer also makes these two values ([instance_a.md](../instance_a.md), section 3.4.3.1.4;
       [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8). `expected_flags` holds the flags of
@@ -86,10 +98,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       (`TypeError`); a field that is not permitted, in the entry and in `overrides`, also with the value `None`;
       a relative `yaml_path`; a change of the caller's `overrides` after the merge does not change the result,
       and the merge does not change the caller's `overrides`; a `types.MappingProxyType` as `overrides`.
-   2. The checks: the checks of `name` that the location of E01.7 puts into this step (a missing `name`; a `name`
-      that is not a `str`, which is a `TypeError` by section 1.9.3.1; a name that breaks TD80); a missing
-      `model`, an empty `model`, and a `model` that is not a `str`; a wrong `runner`; `num_gpus` with `True` (the
-      exception class of the answer to Q08.2), `0`, `-1`, `"2"`, `None` and `8`;
+   2. The checks: a missing `name` (`ValueError`) and a `name` that is not a `str` (`TypeError`); a missing
+      `model`, an empty `model`, and a `model` that is not a `str`; a wrong `runner`; `num_gpus` with `True`
+      (`TypeError`, Q08.2), `0`, `-1`, `"2"`, `None` and `8`;
       `args` that is not a mapping after the merge (`TypeError`); an `args` key that is not a `str`
       (`TypeError`) and an empty `args` key (`ValueError`); values of a type that is not permitted (`tuple`,
       `set`, another object; `TypeError`), also inside a `list` and a `dict`; a `NaN` and an infinite `float`,
@@ -98,18 +109,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       key order of Q08.1; `expected_flags` (it starts with `--model` and the model, and `use_torch_compile` gives
       no flag) and `expected_fields`; the merged xDiT settings stay unchanged.
    4. In a fresh interpreter: the import of the module loads no `torch` and no `xfuser` module.
-   5. The tests of the three entry rules whose place E01.6 defines: `yaml_path=None` with `entry=None` gives an
-      empty mapping; only one of `yaml_path` and `entry` set is an error; an item of the top-level list that is
-      not a mapping is skipped ([test_definition.md](../test_definition.md), sections 3.1.1.1-3.1.1.3). The test
-      of a rule is in this step if the location of E01.6 puts the rule into this step. Otherwise Step 05 holds
-      the test (Step 05.8.5).
+   5. The entry helper: `yaml_path=None` with `entry=None` gives an empty mapping; only one of `yaml_path` and
+      `entry` set is a `ValueError`; a file without a mapping with the name is a `ValueError`; several items with
+      the name give one of them ([test_definition.md](../test_definition.md), sections 3.1.1.1-3.1.1.3). Step
+      05.8.5 holds the test of an item that is not a mapping.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_settings.py` (suggested path; location from Step 01),
-      started as E01.1 defines.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_settings.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the merge, the key order and the split between `TypeError` and `ValueError` agree with
          [test_definition.md](../test_definition.md), sections 1.9.3 and 3.1;
-      2. the place of the `name` checks agrees with E01.7, and the place of the entry rules agrees with E01.6;
+      2. the `name` checks agree with [test_definition.md](../test_definition.md), sections 1.9.1.3 and 3.1.4.1,
+         and the entry rules agree with [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4;
       3. layer 2, `expected_flags` and `expected_fields` agree with
          [test_definition.md](../test_definition.md), section 3.2.2, and [instance_a.md](../instance_a.md),
          section 2.2.3;

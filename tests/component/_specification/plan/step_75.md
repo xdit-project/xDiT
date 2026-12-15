@@ -10,7 +10,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    (gate, passed: E62.1, E62.5, E62.7). Step 73 has no question for this step.
 3. **Target files.**
    1. `xDiT/tests/component/harness/console.py` (suggested).
-   2. `<harness tests>/test_console_output.py` (suggested; location from Step 01).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_console_output.py` (suggested;
+      [prototype_changes_new.md](../prototype_changes_new.md), item 3).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) HL130, TD110, UC8.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) section 2.2.3 (the field `cases`).
@@ -54,6 +55,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       `harness.py` has the name of the package ([prototype_changes.md](../prototype_changes.md) section 2.13), and
       the prototype test puts the prototype directory on `sys.path`
       ([test_harness_output.py:14-21](../../_prototypes/pytest_integration/harness_output_tests/test_harness_output.py#L14-L21)).
+      The port has no `sys.path.insert` ([prototype_changes_new.md](../prototype_changes_new.md), item 3).
    7. All ranks share one pseudo-terminal, so progress bars can mix their `\r` updates. This is a limitation that
       stays ([pytest_integration.md](../pytest_integration.md) section 6.3;
       [prototype_changes.md](../prototype_changes.md) section 3.2).
@@ -73,8 +75,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       one module (each gets only its own cases); another test function of the class is not a case; the order of
       `components`; no duplicates.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_console_output.py`, with the working directory and the options
-      that Step 01 records.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_console_output.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. a comparison with the prototype file shows only the differences of item 6.6;
       2. all six output tests of the prototype have a port, and none is weaker;

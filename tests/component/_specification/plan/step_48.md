@@ -6,10 +6,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    ranks that torchrun starts directly: the instance-level UNSUPPORTED, the ends of a rank with the record
    `exception=`, the records of phase=after_run when the replay lists differ, and the lock step of phase=replay
    after a failure on one rank (HL140).
-2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, with its helper that starts torchrun).
-   Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of FD30.5). Step 47
-   (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7,
-   E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
+2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, which starts torchrun with the code of E23.6.2.3). Step 29 (the answer to Q29.5). Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of FD30.5). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7, E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
 3. **Target files.**
    1. `<harness tests>/test_rank_a_failures.py` (suggested; location from Step 01).
 4. **Authoritative references.**
@@ -20,27 +17,27 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       (Step 01), E17.8 (Step 17), E42.1, E42.2 and E42.4 (Step 42), and E46.1, E46.2, E46.4 and E46.5 (Step 46).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 3, 12, 19, 21.4, 21.6,
       22.5, 22.6, 23, 24.1, 24.2, 24.7, 24.8, 24.9, and 22.3 only for the test of item 8.3.4).
-   4. Repository guidance: [SKILL.md](../../../../.github/skills/testing/SKILL.md).
+   4. Repository guidance: none. The testing skill does not apply ([index.md](../index.md), section 1.2).
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q48.1: not answered (asked in Step 46).
    2. Q48.2: not answered (asked in Step 46).
 6. **Scope and key invariants.**
-   1. Each test starts torchrun with the command of Step 29 and the helper of Step 30, with `XDITTEST_RUNNER_FACTORY`
+   1. Each test starts torchrun with the command of Step 29 and the code of E23.6.2.3 (Step 29) that runs torchrun
+      with a time limit, with `XDITTEST_RUNNER_FACTORY`
       set to the fake runner, 2 ranks and `gloo` ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`:
       16, 23, 24). The master address, the master port and the environment of the ranks follow E17.8. The ranks
       import `harness` and the module of the fake runner as the location of E01.1 says, and the marker of the tests
       follows the location of E01.2.1.6. No test uses the launcher (Stage 4) or pytest fixtures of the
       harness (Stage 7).
-   2. No launcher enforces a deadline in these tests. Thus each torchrun call has the time limit of the helper of
-      Step 30, and the helper kills the processes of torchrun when the limit ends (Step 30.6.3). The tests
-      of a hang and of a crash with their statuses are in Step 59.
+   2. No launcher enforces a deadline in these tests. Thus each torchrun call has the time limit of the code of
+      E23.6.2.3 (Step 29), which kills the processes of torchrun and the ranks when the limit ends (Step 30.6.3). The
+      tests of a hang and of a crash with their statuses are in Step 59.
    3. When one rank exits with a nonzero code, torchrun stops the other ranks
       ([instance_a.md](../instance_a.md) section 2.7.4). Thus a test of an end of a rank asserts the rank log of
       the rank that ends, and requires no record in the logs of the other ranks.
    4. A test asserts the records of the rank logs, which it reads with the reader of Step 37, and the exit code of
-      torchrun. It does not compute an expected value with the logic of the implementation
-      ([SKILL.md](../../../../.github/skills/testing/SKILL.md)).
+      torchrun. It does not compute an expected value with the logic of the implementation.
    5. A scenario that a test of Steps 25-28 proves in one process is not a part of this step. This step proves
       what needs rank processes: exit codes, the top level of `instance_rank.py`, the gather, and the barriers.
    6. The configurations of the tests have several cases, and a test of a fault asserts the records of each case

@@ -3,14 +3,12 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `test`. Run instance A with two ranks on the fake runner, with `gloo`, on CPU, through a direct
-   start of torchrun, and examine the rank logs and the data files of the best case. This is the first test of the
-   complete rank program across ranks.
-2. **Prerequisites.** Steps 22 (the fake runner), 28 (the rank program), 29 (the command builder) and 23 (gate:
-   E23.6). Gate entities of earlier gates: E01.1 and E01.2 (Step 01), E13.1-E13.4 (Step 13) and E17.8 (Step 17).
+   start of torchrun, and examine the rank logs and the data files of the best case. This test runs the complete rank
+   program across ranks.
+2. **Prerequisites.** Steps 22 (the fake runner), 28 (the rank program), 29 (the command builder, and the answer to Q29.5) and 23 (gate: E23.6). Gate entities of earlier gates: E01.1 and E01.2 (Step 01), E13.1-E13.4 (Step 13) and E17.8 (Step 17).
 3. **Target files.**
    1. `<harness tests>/test_rank_program_a.py` (suggested; location from Step 01).
-   2. `<harness tests>/torchrun_run.py` (suggested; location and import from Step 01, E01.2): the helper of item
-      6.3. The name does not match `test_*.py`, so pytest does not collect the file.
+   2. The code of item 6.3 is the code of E23.6.2.3 (Step 23) that Step 29 creates; this step adds no file for it.
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (HL20, HL120, HL140, IA20-IA40, RL10-RL130, HLS16, HLS17
       rows 1, 2, 5 and 6).
@@ -31,9 +29,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. The run uses no launcher and no pytest session inside the test. The fake runner initializes `gloo`, so each rank
       runs in CPU mode (instance_a.md sections 2.2.6.1.3 and 2.8.1; HL140). The marker of a test that starts `gloo`
       ranks follows the location of E01.2 (E01.2.1.6 in Step 01).
-   3. A helper starts torchrun with a time limit. When the limit ends, the helper kills the processes of torchrun
-      and the ranks, and the test fails. Reason: a hang of a rank must not block the test session, and no launcher
-      enforces deadlines in this test. The tests of Steps 40, 47, 48 and 49 use the same helper.
+   3. The code of E23.6.2.3 starts torchrun with a time limit. When the limit ends, this code kills the processes of
+      torchrun and the ranks, and the test fails. Reason: a hang of a rank must not block the test session, and no
+      launcher enforces deadlines in this test. The tests of Steps 40, 47, 48 and 49 use the same code.
    4. The test reads the rank logs with a function of its own that decodes the lines as JSON, because the reader of
       the rank logs comes with Step 37. The function is test code only, in the test file of this step: no harness
       module and no test of another step uses it. [plan.md](../plan.md) section 2.5 limits the rule of the one

@@ -120,6 +120,9 @@ instance A. B runs the same program, with its own steps at the extension points 
    3. the variables that `torch.distributed` reads, for example `RANK`, `WORLD_SIZE`, `MASTER_ADDR` and
       `MASTER_PORT`. With `RANK` set, the import of `xfuser.runner` does not change them
       ([runner.py:18-22](../../../xfuser/runner.py#L18-L22)).
+
+   The rank imports `harness` through the `PYTHONPATH` that it inherits through the launcher and torchrun
+   ([test_definition.md](test_definition.md), section 1.3.3). The launcher has no code for this.
 6. **Runner factory** (HL20, HL140). The environment variable `XDITTEST_RUNNER_FACTORY` names the factory of the
    runner as `<module>:<qualified name>`. When the variable is absent from `os.environ`, the factory is
    `xfuser.runner:xFuserModelRunner`. If the variable is present with an empty string `""`, it is treated as set to an
@@ -220,10 +223,10 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    | `after_run_shared(rank) -> tuple[object, object]` | Before the gather of RL80 (section 6.1.2). `rank` is `int(LOCAL_RANK)`. Returns `(shared_value, local_state)`. `shared_value` goes into the gather, so pickle must be able to save it; `local_state` is passed directly to `lists_of_a()`. | Returns `(None, None)`. | Reads the rank log of rank `rank` of A, returning `(shared_value, local_state)` where `shared_value` holds the DUMPED and CASE_CALLS_MISMATCH call identifiers of rank `rank` of A and `local_state` holds the `(call_id, case_id)` DUMPED items in file order (section 6.4.1). |
    | `lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases) -> ListsOfA` | After the CASE_CALLS_MISMATCH records (section 6.1.6). `gathered_shared` holds the `shared_value` results of all ranks in rank order; `local_state` is the second element returned by `after_run_shared(rank)`. | Returns `ListsOfA([], {}, [])`. | Returns the list of A's calls, the calls for CALL_A_NOT_APPROPRIATE, and the calls for CALL_A_NOT_FOUND (section 6.4.2). |
    | `dumped_call_settled(call_id: str, paths: tuple[str, ...]) -> None` | Directly after CASE_CALLS_MISMATCH (section 6.3), REPLAYED, CALL_A_NOT_APPROPRIATE (section 7.1), and after RL65.2 synchronization on replay failures of A's inputs (section 7.3.3). In B, these are the records that settle a DUMPED call (HLS16). The statuses of the fidelity check, which settle the call in A, are not places of this method. `paths` is a flat tuple of the absolute path strings from the field `files=` of the DUMPED record (section 5.8). No DUMPED call settles in phase=run (HLS17 rows 5 and 20). | Nothing. | Deletes the files of `paths` (RL120). |
-   | `cast_inputs_of_a(args, kwargs) -> tuple[tuple, dict]` | RL100 step 2 of the replay of the inputs of A, after the read (section 7.2.2.2). `args` and `kwargs` are the inputs of A of the read. The replay uses the result. Contract: the method does not mutate `args`, `kwargs` or the objects in them. The result has the structure of `args` and `kwargs`, with one object for each object that they contain several times (FD30.1), and each tensor that the method does not cast stays the same object. Thus `alignment_warnings()` identifies tensors created by the cast by object identity (section 7.5): if the method mutated a container of `args` or `kwargs` in place to hold a cast tensor, `alignment_warnings()` would reach that cast tensor while walking `read.args`/`read.kwargs` and mistakenly check its alignment. | Returns `(args, kwargs)`. A never calls it, because its list of A's calls is empty (section 7.1.4). | Casts the inputs to the reference dtype (IB18) and keeps their layout (FD30.1). |
+   | `cast_inputs_of_a(args, kwargs) -> tuple[tuple, dict]` | RL100.2 of the replay of the inputs of A, after the read (section 7.2.2.2). `args` and `kwargs` are the inputs of A of the read. The replay uses the result. Contract: the method does not mutate `args`, `kwargs` or the objects in them. The result has the structure of `args` and `kwargs`, with one object for each object that they contain several times (FD30.1), and each tensor that the method does not cast stays the same object. Thus `alignment_warnings()` identifies tensors created by the cast by object identity (section 7.5): if the method mutated a container of `args` or `kwargs` in place to hold a cast tensor, `alignment_warnings()` would reach that cast tensor while walking `read.args`/`read.kwargs` and mistakenly check its alignment. | Returns `(args, kwargs)`. A never calls it, because its list of A's calls is empty (section 7.1.4). | Casts the inputs to the reference dtype (IB18) and keeps their layout (FD30.1). |
 
 2. An exception of an extension point ends the rank, as section 2.7 says. One method differs: an `Exception` of
-   `cast_inputs_of_a()` gives REPLAY_CAST_FAILED (RL100 step 2, section 7.3).
+   `cast_inputs_of_a()` gives REPLAY_CAST_FAILED (RL100.2, section 7.3).
 3. Reason for the parameters of `dumped_call_settled()`: the rank keeps the paths of the files of each DUMPED call
    (section 5.8), so B needs no second copy of the rules of the file names, and the call identifier lets B name the
    call in a message.
@@ -292,7 +295,7 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
    4. It runs phase=initialization (section 3). `process_setup()` is the first step of this phase. Directly after
       `process_setup()`, the rank enters `torch.inference_mode()`, as `main()` of the xDiT runner runs inside it
       ([runner.py:217-219](../../../xfuser/runner.py#L217-L219)). The block stays until the rank ends, so the pipeline
-      run, the replays with the reads and the casts of RL100 step 2, and the cleanup run inside it (RL90). Reason: `run()` of the model also runs under
+      run, the replays with the reads and the casts of RL100.2, and the cleanup run inside it (RL90). Reason: `run()` of the model also runs under
       `torch.inference_mode()`
       ([base_model.py:1434-1435](../../../xfuser/model_executor/models/runner_models/base_model.py#L1434-L1435)), so
       the replays run in the autograd mode in which `run()` starts the pipeline. Code inside `run()` can still change
@@ -1288,11 +1291,7 @@ steps of section 7.1:
    2.5);
 5. `instance` and `config_dir` are fields of the rank input (section 2.2.3), and `rank` is `int(LOCAL_RANK)`.
 
-The rank is still inside the `torch.inference_mode()` block of section 2.6.1.4, so the replays, with the reads and the
-casts of RL100 step 2, run under `torch.inference_mode()` (RL90). Only the call `target(*args, **kwargs)` in step 4
-enters `points.model_execution_context()` (section 7.2.4), so B's dtype audit (IB30) checks component execution without
-seeing harness data-file reads, casts, barriers, saves, or comparisons. When `replay_phase()`
-returns, the rank continues with section 8.1.
+The rank is still inside the `torch.inference_mode()` block of section 2.6.1.4, so the replays, with the reads and the casts of RL100.2, run under `torch.inference_mode()` (RL90). Only the call `target(*args, **kwargs)` in RL100.4 enters `points.model_execution_context()` (section 7.2.4), so B's dtype audit (IB30) checks component execution without seeing harness data-file reads, casts, barriers, saves, or comparisons. When `replay_phase()` returns, the rank continues with section 8.1.
 
 **Deadlines.** phase=replay has no phase deadline (TD100.1, TD100.2). The deadline `call` (TD100.3) runs from
 PRE_FIDELITY or PRE_REPLAY to the record that ends the procedure of the call (section 7.2.8): FIDELITY_PASSED,
@@ -1482,20 +1481,8 @@ place can give stale metadata.
    section 5.3.6). The read gives no `map_location` to `torch.load()`, so each tensor gets the device that it had in the
    run (FD30.1, section 2.8.3). Before returning, `read_inputs()` validates:
    1. `data_ptrs` has an `int` entry for every input tensor name produced by walking `args` and `kwargs` (section 5.3.7);
-   2. `rng_states` is a 2-tuple `(cpu_state, cuda_state)` whose CPU state is a 1-D CPU `uint8` tensor of valid size
-      and, when `cpu_mode` is provided (from `device.is_cpu_mode()` in RL100 step 2), whose `cuda_state` is `None` in
-      CPU mode or a 1-D CPU `uint8` tensor in GPU mode. Any validation failure raises so RL100 step 2 records
-      FIDELITY_READ_FAILED or REPLAY_READ_FAILED instead of crashing in step 4 or wasting GPU memory in
-      `cast_inputs_of_a()`.
-2. **`read_outputs(path) -> dict[str, object]`.** The result maps the output names of TM40
-   ([test_definition.md](test_definition.md), section 5.2) to the leaves, whatever form of the outputs file
-   [files.md](files.md) defines. The read gives `map_location="cpu"` to `torch.load()`. Before returning,
-   `read_outputs()` validates that every key is a `str`, every tensor leaf satisfies `is_supported_tensor()` (section
-   5.4.1), and every other leaf is a permitted TM40 leaf type (`float`, `int`, `bool`, `str`, or `None`); a corrupt
-   file thus raises in RL100 step 2 (FIDELITY_READ_FAILED) instead of crashing the rank in step 6. Reasons for
-   `map_location="cpu"`: the comparison of section 7.7 runs on the CPU, the outputs of the read then use no device
-   memory during the replay, and FD30.2 does not keep the device of an output. The pytest part reads the outputs with
-   the same function (section 9).
+   2. `rng_states` is a 2-tuple `(cpu_state, cuda_state)` whose CPU state is a 1-D CPU `uint8` tensor of valid size and, when `cpu_mode` is provided (from `device.is_cpu_mode()` in RL100.2), whose `cuda_state` is `None` in CPU mode or a 1-D CPU `uint8` tensor in GPU mode. Any validation failure raises so RL100.2 records FIDELITY_READ_FAILED or REPLAY_READ_FAILED instead of crashing in RL100.4 or wasting GPU memory in `cast_inputs_of_a()`.
+2. **`read_outputs(path) -> dict[str, object]`.** The result maps the output names of TM40 ([test_definition.md](test_definition.md), section 5.2) to the leaves, whatever form of the outputs file [files.md](files.md) defines. The read gives `map_location="cpu"` to `torch.load()`. Before returning, `read_outputs()` validates that every key is a `str`, every tensor leaf satisfies `is_supported_tensor()` (section 5.4.1), and every other leaf is a permitted TM40 leaf type (`float`, `int`, `bool`, `str`, or `None`); a corrupt file thus raises in RL100.2 (FIDELITY_READ_FAILED) instead of crashing the rank in RL100.6. Reasons for `map_location="cpu"`: the comparison of section 7.7 runs on the CPU, the outputs of the read then use no device memory during the replay, and FD30.2 does not keep the device of an output. The pytest part reads the outputs with the same function (section 9).
 3. **`torch.load()`.** Both reads go through one helper of `data_files.py`, which opens `path` with `open(path, "rb")`
    and passes the file object to `torch.load(file, weights_only=False)` (FD30: the data files are not a security
    boundary). A missing file thus raises `FileNotFoundError` directly, before `torch.load()`. A file that does not have

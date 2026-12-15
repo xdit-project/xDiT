@@ -10,7 +10,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    E01.2, E01.3 and E01.7; the answer to Q05.2, which Step 05.5 holds) and Step 62 (gate, passed: E62.1 and
    E62.2, and the answer to Q64.1). The tests of this step do not need Step 74: they empty the registry themselves.
 3. **Target files.**
-   1. `xDiT/tests/component/harness/<decorator module>.py` (suggested; the name is E01.3).
+   1. `xDiT/tests/component/harness/config_decorator.py` (mandated: [test_definition.md](../test_definition.md)
+      section 1.3.6).
    2. `xDiT/tests/component/harness/__init__.py` (mandated: [test_definition.md](../test_definition.md) section 1.3).
       The file exists from Step 02 on and imports nothing; this step adds the lazy exports.
    3. `<harness tests>/test_configuration_decorator.py` (suggested; location from Step 01).
@@ -35,8 +36,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       has no `name` parameter ([test_definition.md](../test_definition.md) section 2.2; TD60).
    2. `harness.configuration(...)` only stores its parameters and returns the decorator. The decorator checks the
       rules when it gets the class, in the order of [test_definition.md](../test_definition.md) sections
-      1.9.1.1-1.9.1.8, and stops at the first error. E01.7 gives the place of the checks of `name`, and the answer to
-      Q64.1 gives the place of the rules that two sections state.
+      1.9.1.1-1.9.1.8, and stops at the first error. The checks of `name` run at section 1.9.1.3 (present, a
+      `str`) and at section 1.9.1.5 (TD80 with `check_config_name()`, chained), and the answer to Q64.1 gives the
+      place of the rules that two sections state.
    3. The rules of the configuration class ([test_definition.md](../test_definition.md) section 1.4): the decorated
       object is a class; its name starts with `Test` (TD10); its only base class is `object`; the keys of
       `cls.__dict__` do not contain `__init__`, `__new__`, `__test__`, `test_c`, `pytest_generate_tests` or a name
@@ -52,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    5. Messages and exception types ([test_definition.md](../test_definition.md) section 1.9.3): a value of a wrong
       type raises `TypeError`, and every other error raises `ValueError`. The message names the module, the class and
       the rule. If a function that the decorator calls raises the error, the decorator raises an exception with this
-      information, chained with `raise ... from` (section 1.9.3.2). The answer to Q05.2 (Step 01) gives the class of
+      information, chained with `raise ... from` (section 1.9.3.2). The answer to Q05.2 (Step 05.5.2) gives the class of
       an error of the YAML reader of Step 05. Python itself raises the `TypeError` for a
       missing or an unknown parameter of `harness.configuration()` (section 1.9.3.3).
    6. The TD70 registry ([test_definition.md](../test_definition.md) section 7.4): one registry of the pytest
@@ -94,7 +96,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
        that [test_definition.md](../test_definition.md) sections 2.1, 2.2, 4, 5.1 and 6 use, with a module
        `__getattr__` (PEP 562). It imports no harness module, no torch, no xfuser and no pytest at module level
        ([test_definition.md](../test_definition.md) section 1.3; [instance_a.md](../instance_a.md) sections 2.3.3 and
-       2.3.4).
+       2.3.4). The module `__getattr__` raises `AttributeError` for every other name, because pytest reads names
+       such as `__test__` and `pytest_plugins` of the package through it
+       ([pytest-package-local-session.md](../_facts/pytest-package-local-session.md), fact 7). No module of the
+       package has the name of an exported name ([test_definition.md](../test_definition.md) section 1.3.6).
    12. Not in this step: the check for an added parametrization of `test_c` (the harness has none,
        [test_definition.md](../test_definition.md) section 1.6.1); the reset of the registry in `pytest_configure`
        and the session fixture (Step 74); the configuration fixture (Step 76); the case fixture and `test_c`
@@ -104,15 +109,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    reset (about 20), the four members with their deferred imports (about 25), `pytest_generate_tests()` (about 20),
    and the lazy exports (about 15).
 8. **Required tests.** Each test empties the registry itself before it uses the decorator.
-   1. Each error of [test_definition.md](../test_definition.md) section 1.9.1, and the order of two errors of
-      different items: wrong parameter types; an object that is not a class; a class name without `Test`; a base
-      class other than `object`; each forbidden member name; a class in a function and a class in a class; an error
-      of the merged xDiT settings (for example no `model`), which arrives with the module, the class and the rule and
-      with the chained cause; errors of the parameters of B, of the tolerances, of the deadlines and of the flags; a
-      wrong configuration name; a `name` that is not a `str`, which is a `TypeError` (section 1.9.3.1), if the
-      location of E01.7 puts the checks of `name` into this step; a path that breaks the syntax and the call number
-      0 on the last element; a metrics basename longer than 255 bytes; the same configuration name in two classes,
-      with both classes and both modules in the message; the same module and qualified name two times.
+   1. Each error of [test_definition.md](../test_definition.md) section 1.9.1, and the order of two errors of different
+      items: wrong parameter types; an object that is not a class; a class name without `Test`; a base class other than
+      `object`; each forbidden member name; a class in a function and a class in a class; an error of the merged xDiT
+      settings (for example no `model`), which arrives with the module, the class and the rule and with the chained
+      cause; errors of the parameters of B, of the tolerances, of the deadlines and of the flags; a missing `name`
+      (`ValueError`) and a `name` that is not a `str` (`TypeError`) at section 1.9.1.3; a configuration name that breaks
+      TD80 (a chained `ValueError` at section 1.9.1.5); a path that breaks the syntax and the call number 0 on the last
+      element; a metrics basename longer than 255 bytes; the same configuration name in two classes, with both classes
+      and both modules in the message; the same module and qualified name two times.
    2. A configuration whose check fails is not in the registry: the same name is free for a later valid class.
    3. The permitted members stay permitted: helper methods, class attributes, other test functions, fixtures and
       `pytestmark` ([test_definition.md](../test_definition.md) section 1.4.3).

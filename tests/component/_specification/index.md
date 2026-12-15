@@ -8,8 +8,8 @@ documents in section 6 give the details.
 1. The requirements in [requirements.md](requirements.md) and its appendix
    [requirements_appendix_a.md](requirements_appendix_a.md) have an absolute priority over the specification text.
    Where this specification conflicts with the requirements, the requirements apply.
-2. Where this specification conflicts with the testing skill in
-   [SKILL.md](../../../.github/skills/testing/SKILL.md), this specification takes priority.
+2. In version 1, the testing skill in [SKILL.md](../../../.github/skills/testing/SKILL.md) does not apply to the
+   harness, to its tests, or to the xDiT changes of section 2.2.4.
 
 ## 2. Version 1
 
@@ -57,7 +57,8 @@ documents in section 6 give the details.
 7. **Hardware.** Version 1 is built on an MI355X machine (gfx950). Later, the harness must also work on at least
    MI300X (gfx942) (UC11).
 8. **One input set.** The run arguments of the configuration are the only input set.
-9. **Tests of the harness.** The harness has its own test set (HL140).
+9. **Tests of the harness.** The harness has its own test set (HL140). [harness_tests.md](harness_tests.md) describes
+   it.
 
 ### 2.3 Not in version 1
 
@@ -72,7 +73,7 @@ documents in section 6 give the details.
 8. Recovery from crashes and hangs. Version 1 detects and attributes them, but it does not recover (IA80, TD120).
 9. The configurations and features in [unsupported.md](unsupported.md) (TD200).
 10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
-11. pytest markers and CI integration.
+11. Markers of the component tests, and CI integration.
 12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5,
     IB15, IB30, RL70, RL80, RL100, FD30.3, FD30.5 and FD30.7. [future_work/index.md](future_work/index.md) lists the future work for the
     limitations of version 1.
@@ -159,7 +160,7 @@ documents in section 6 give the details.
    share a storage in that run share one storage, except in the cases of FD30.5 (FD30.1). The data pointer can have
    another alignment (FD30.4), and the sharing with objects that are not inputs is lost (FD30.7). In B, the cast of
    the inputs of A keeps the sizes, the strides, the storage offsets and the storage sharing, counted in elements
-   (RL100 step 2).
+   (RL100.2).
 4. **Fidelity check.** A bitwise comparison of the output of a replay with the captured output of the same call in
    the same instance (IA40, RL100.6).
 5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in
@@ -313,3 +314,7 @@ PM10 gives the order of the rules that select the outcome of a case.
     harness uses.
 13. [prototype_changes.md](prototype_changes.md): the changes that the `pytest_integration` prototype needs.
 14. [future_work/index.md](future_work/index.md): all future work.
+15. [harness_tests.md](harness_tests.md): the tests of the harness: their location, their sessions and commands,
+    their helpers, and the temporary scripts that build the harness.
+16. [prototype_changes_new.md](prototype_changes_new.md): additions to [prototype_changes.md](prototype_changes.md):
+    how the prototype and the package `harness` exist side by side.

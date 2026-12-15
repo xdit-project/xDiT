@@ -8,7 +8,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 3. **Target files.**
    1. `xDiT/tests/component/harness/component_paths.py` (mandated:
       [component_paths.md](../component_paths.md), section 1.4.1).
-   2. `<harness tests>/test_component_paths.py` (suggested; location from Step 01).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_component_paths.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (CP20, CP30, CP50, CP60, CP140, HL100).
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 1.4 and 2.
@@ -60,8 +60,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. In a fresh interpreter: `import harness.component_paths` loads no `torch`, no `xfuser` and no `pytest`
       module.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_component_paths.py` (suggested path; location from
-      Step 01), started as E01.1 defines.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_component_paths.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the dataclasses and the parser agree with [component_paths.md](../component_paths.md), section 2;
       2. each error message has the requirement ID, the path and the position;

@@ -10,13 +10,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    the place of the tests that need a GPU). Step 17 (gate: E17.2, the payload that the tests read back). Step 46
    (gate: E46.2, E46.5; Q50.1 answered).
 3. **Target files.**
-   1. `<harness tests>/test_data_files_gpu.py` (suggested; location from Step 01).
+   1. `xDiT/tests/component/harness/harness_tests/gpu/test_data_files.py` (suggested;
+      [harness_tests.md](../harness_tests.md), section 2.1.2).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) HL140, HL100, FD30.1, FD30.2, RL100.6.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 5.4.2, 7.4.1, 7.4.2 and 7.7.2.3; the
       definition that the location table of Step 46 names for E46.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 16, 24.5; `files.md`: 18).
-   4. Repository guidance: [SKILL.md](../../../../.github/skills/testing/SKILL.md).
+   4. Repository guidance: none. The testing skill does not apply ([index.md](../index.md), section 1.2).
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q50.1: not answered (asked in Step 46).
@@ -34,7 +35,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    3. The tests run on 1 GPU through the scheduler: `/opt/brr/brr run --gpus 1 -- <command>`. They write only into
       the temporary directory of pytest.
    4. A CPU run of the tests of the harness does not run these tests, by the selection of E46.5. A test that did
-      not run is not a validation ([SKILL.md](../../../../.github/skills/testing/SKILL.md)): the report of the step
+      not run is not a validation: the report of the step
       gives the hardware, the command, and the numbers of passed, skipped and deselected tests.
    5. Not in this step: the alignment of 512 bytes on a GPU (Step 82); the real model (Steps 31, 41, 61, 83).
 7. **Estimated production code lines.** 0 (test code only; about 100 lines).
@@ -49,8 +50,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       plain CPU `torch.Tensor` with the dtype, the sizes and the values of the output (FD30.2).
    4. The tests that the answer to Q50.1 adds.
 9. **Verification command and reviewer checklist.**
-   1. Command: `/opt/brr/brr run --gpus 1 -- python -m pytest <harness tests>/test_data_files_gpu.py`, with the
-      packaging of Step 01 and the selection of E46.5.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `/opt/brr/brr run --gpus 1 -- python -m pytest gpu/test_data_files.py` ([harness_tests.md](../harness_tests.md),
+      section 3.3), with the selection of E46.5.
    2. Checklist:
       1. each test has the reason why it needs a GPU;
       2. the CPU run of the tests of the harness does not collect or does not run these tests, as E46.5 defines;

@@ -48,6 +48,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. The agent records the results that other sessions can use in the facts database [_facts/](../_facts/), as
       its `_rules.md` says ([plan.md](../plan.md) section 3.5.3). The answer to Q41.5 gives the list of the
       results.
+   3. When the step is complete, the agent deletes `harness/_temp/data/milestones/`
+      ([harness_tests.md](../harness_tests.md), section 4.5). After a failed run, it keeps the data.
 7. **What to do on failure.**
    1. The agent stops. It changes no code inside the milestone. It shows the user the evidence: the criterion that
       failed, the exit code, the output of the run, and the last records of each rank log.

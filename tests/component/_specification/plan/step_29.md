@@ -10,10 +10,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    Q29.1-Q29.8). The code of this step does not import `instance_rank.py`; a run of the driver needs Step 28.
 3. **Target files.**
    1. `xDiT/tests/component/harness/torchrun_command.py` (suggested).
-   2. `<milestone driver location>/<driver file>` (suggested; location and name from Step 01, E01.4).
+   2. `xDiT/tests/component/harness/_temp/milestone_driver.py` (mandated: [harness_tests.md](../harness_tests.md),
+      section 4.1): the command-line interface of the driver. The code that the permanent tests use is in the
+      permanent modules of E23.6.2.3 (Step 23; [harness_tests.md](../harness_tests.md), section 4.2).
    3. `<harness tests>/test_torchrun_command.py` (suggested; location from Step 01).
    4. `<harness tests>/test_milestone_driver.py` (suggested; location from Step 01; its content follows the answer to
       Q29.8).
+   5. The permanent modules of E23.6.2.3 (names and interfaces from Step 23; [harness_tests.md](../harness_tests.md),
+      section 4.2): the code that builds the rank input of A, and the code that runs torchrun with a time limit and
+      stops it.
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (HL120, TD50, TD90, RL10).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.1.1, 2.2 and 7.4.5;
@@ -64,8 +69,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    6. **The driver.** The driver builds one `RankInput` for instance A of one configuration, builds the command with the
       builder, prints it, and starts it as a subprocess with a plain timeout. It uses no launcher and no pytest. Reason:
       Step 31 runs before the launcher exists, so no launcher enforces the deadlines ([plan.md](../plan.md) section
-      3.5.2). The driver makes the package `harness` importable in the ranks, from the working directory or from
-      `PYTHONPATH`, as the location of E01.1 says ([spec_update.md](../../spec_update.md) `processes.md`: 11).
+      3.5.2). The driver has no code for `PYTHONPATH`: it expects `PYTHONPATH` from its starter, and the ranks
+      inherit it ([test_definition.md](../test_definition.md), section 1.3.3;
+      [harness_tests.md](../harness_tests.md), section 4.3).
    7. **The settings and the flags of the driver.** The driver gets the entry, the merged xDiT settings and the
       forced settings of TD90 from the code of Steps 05 and 08, and the flags, `expected_flags` and `expected_fields`
       from the flag builder of `harness/ci_shared.py` and from Step 08 (test_definition.md sections 3.1.6 and 3.2;
@@ -95,11 +101,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       The test with a real torchrun start is in Step 60.
    3. The printed command has the form of the location of E23.6.
    4. In a fresh interpreter, the import of the builder module leaves `sys.modules` without `torch`.
-   5. The driver, without a start of torchrun: the rank input that it builds for the configuration of the answer to
-      Q29.2 has the instance `"A"`, the cases, the flags with the forced settings of TD90, `expected_flags` and
-      `expected_fields`.
-   6. The driver with a stand-in command that does not end: the timeout path does what the answer to Q29.5 says, and
-      no process of the stand-in stays.
+   5. The code of E23.6.2.3, without a start of torchrun: the rank input that it builds for the configuration of the
+      answer to Q29.2 has the instance `"A"`, the cases, the flags with the forced settings of TD90, `expected_flags`
+      and `expected_fields`.
+   6. The code of E23.6.2.3 with a stand-in command that does not end: the timeout path does what the answer to Q29.5
+      says, and no process of the stand-in stays.
    7. The tests that the answer to Q29.8 adds.
 9. **Verification command and reviewer checklist.**
    1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_torchrun_command.py

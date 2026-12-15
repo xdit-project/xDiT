@@ -11,15 +11,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 3. **Target files.**
    1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md),
       section 1.4.2).
-   2. `<harness tests>/test_interception.py` (suggested; location from Step 01).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_interception.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (CP15, CP80.1, CP85.1-CP85.3, HL70, HL100).
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 1.4, 3.2 and 5.1-5.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.3).
    4. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q09.1: not answered (asked in Step 01).
-   2. Q09.2: not answered (asked in Step 01).
+   1. Q09.1: the subclass table is a private object of `call_tracking.py`. `resolve_paths()` creates it and keeps
+      it in the `PathResolution`, and `CallTracker` takes it from there. Its keys are `id(cls)`, with a strong
+      reference to each class. The module keeps no table at module level
+      ([component_paths.md](../component_paths.md), sections 4.1.3.3 and 5.3.2.5).
+   2. Q09.2: yes, the token of the observer can be `None`. The stack entry holds a private marker of the tracker,
+      not `None`, for a call that no case selects ([component_paths.md](../component_paths.md), section 5.2.3).
 6. **Scope and key invariants.**
    1. **The three mechanisms.** Each mechanism is code that installs one interception: on one module (section
       5.2), on one other object (section 5.3), or on one attribute of an owner object (section 5.4) of
@@ -45,17 +49,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       5.5.2). It tells the mechanism if a case selects the call. For a selected call, the mechanism ends the call
       exactly once: when the call returns, with the return value and `None`; when the call raises, with `None`
       and the exception (section 5.5.3). For a call that no case selects, the mechanism does not end the call
-      (sections 5.5.1 and 5.5.3). The answer to Q09.2 defines how the mechanism knows that a case selected the
-      call.
+      (sections 5.5.1 and 5.5.3). The mechanism knows that a case selected the call by the private marker of the
+      tracker, not by `None`, because the token can be `None` (Q09.2).
    4. **Counting off.** With counting off, the hooks return at once, and the class swap and the attribute wrapper
       only call the original (section 5.1.3; CP80.1).
    5. **Hooks** (section 5.2; CP85.1).
       1. The code registers a forward pre-hook with `prepend=True, with_kwargs=True` and a forward hook with
          `with_kwargs=True, always_call=True` (section 5.2.1).
       2. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds
-         the exception that `sys.exc_info()` returns at that time, and the token of the observer, or `None` if no
-         case selects the call. Thus the entry is on the stack also when the start of the call raises (section
-         5.2.3).
+         the exception that `sys.exc_info()` returns at that time, and the token of the observer, or the private
+         marker of the tracker if no case selects the call. Thus the entry is on the stack also when the start of
+         the call raises (section 5.2.3).
       3. The forward hook returns immediately if the stack is empty. Otherwise it pops the entry (section 5.2.3).
       4. The forward hook decides that the call raised only if `sys.exc_info()` returns another exception than
          the one in the entry (section 5.2.4; CP85.1.2).
@@ -68,15 +72,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       3. defines `__slots__ = ()`;
       4. overrides only `__call__`, made with `functools.wraps(cls.__call__)`;
       5. is made once for each original class. A table maps the original class to the subclass, and it notes each
-         class for which the subclass cannot be made. The answer to Q09.1 defines the owner and the lifetime of
-         the table.
+         class for which the subclass cannot be made. The table is the object of Q09.1; the factory keeps no table
+         of its own.
 
       Step 10 uses this factory for the class swap test
       ([component_paths.md](../component_paths.md), section 4.2.4.2), which runs before the rank makes
-      `CallTracker` (section 5.1.1). Implementation need, which the sources do not state: if the answer to Q09.1
-      lets a subclass exist before a `CallTracker` exists, the override finds the call handler of an object when
-      the object is called, not when the subclass is made. Rationale: no call handler exists when the subclass is
-      made.
+      `CallTracker` (section 5.1.1). Implementation need, which the sources do not state: by Q09.1, a subclass
+      exists before a `CallTracker` exists, so the override finds the call handler of an object when the object is
+      called, not when the subclass is made. Rationale: no call handler exists when the subclass is made.
    7. **Class swap** (section 5.3). The code sets `obj.__class__` to the subclass. The override calls only
       `cls.__call__(self, *args, **kwargs)` of the original class if counting is off, or if the tracker did not
       intercept `self`, for example after `copy.copy()` of an intercepted object (section 5.3.3). Otherwise it
@@ -127,10 +130,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    4. The contract of [component_paths.md](../component_paths.md), section 5.5, for each mechanism: `args` and
       `kwargs` as the caller passed them; exactly one end for each selected start; an exception that passes
       through open selected calls of two elements gives each call its own end with the exception (section 5.5.7).
-   5. The behavior that the answers to Q09.1 and Q09.2 define.
+   5. The behavior of Q09.1 and Q09.2: one subclass for each class in one table, and no table at module level; an
+      observer that returns `None` as its token gets its `call_ended()` call.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_interception.py` (suggested path; location from Step 01),
-      started as E01.1 defines.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_interception.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the pre-hook pushes its entry before it starts the call;
       2. the guard for the empty stack and the comparison of `sys.exc_info()` agree with

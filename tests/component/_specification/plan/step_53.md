@@ -10,7 +10,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    does not wait for Step 52 ([plan.md](../plan.md) section 3.3.5).
 3. **Target files.**
    1. `xDiT/tests/component/harness/terminal.py` (suggested).
-   2. `<harness tests>/test_terminal.py` (suggested; location from Step 01).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_terminal.py` (suggested;
+      [prototype_changes_new.md](../prototype_changes_new.md), item 3).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (HL130, TD110).
    2. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 5).
@@ -34,12 +35,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       ([terminal.py:89](../../_prototypes/pytest_integration/terminal.py#L89-L89),
       [terminal.py:330-332](../../_prototypes/pytest_integration/terminal.py#L330-L332)). In that process the file
       is not a module of the package, and `-I` removes the working directory and `PYTHONPATH` from `sys.path`.
-   4. The tests are the 19 test functions of the prototype test file. They differ from the prototype only in the
-      import of the module: the import at the top
-      ([test_terminal.py:13-15](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py#L13-L15)) and
-      the import in the child process of `_start_caller()`
-      ([test_terminal.py:104-112](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py#L104-L112)).
-      Both import the module of the harness package with the mechanism of E01.1.
+   4. The tests are the 19 test functions of the prototype test file. They differ from the prototype only in the import
+      of the module: the import at the top
+      ([test_terminal.py:13-15](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py#L13-L15)) and the
+      import in the child process of `_start_caller()`
+      ([test_terminal.py:104-112](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py#L104-L112)). Both
+      import the module of the harness package without `sys.path.insert`: the test session imports `harness` when pytest
+      imports `harness.conftest` ([harness_tests.md](../harness_tests.md), section 3.2), and the child process through
+      the `PYTHONPATH` that it inherits ([test_definition.md](../test_definition.md), section 1.3.3;
+      [prototype_changes_new.md](../prototype_changes_new.md), item 3).
    5. The tests do not put the prototype directory on `sys.path` (E01.5). Reason: the directory holds
       [harness.py](../../_prototypes/pytest_integration/harness.py), which then hides the package `harness`
       ([prototype_changes.md](../prototype_changes.md) section 2.13;
@@ -56,8 +60,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    tests (leftover grandchild, daemon after `setsid()` and a double fork, grandchild that ignores SIGTERM, exception
    in the caller, SIGKILL of the caller, SIGKILL of the process group of the caller).
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_terminal.py`, from the directory and with the import mechanism
-      of E01.1.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`: `python -m pytest cpu/test_terminal.py`
+      ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist: `harness/terminal.py` has no difference from the prototype module; the test file has all 19 test
       functions with the assertions of the prototype; no test puts the prototype directory on `sys.path`; the tests
       leave no process behind.

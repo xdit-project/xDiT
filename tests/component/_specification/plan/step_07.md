@@ -7,7 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 2. **Prerequisites.** Step 01: E01.1, E01.2 and E01.3 are defined. Step 02.
 3. **Target files.**
    1. `xDiT/tests/component/harness/replay_lists.py` (mandated: [instance_a.md](../instance_a.md), section 2.3).
-   2. `<harness tests>/test_replay_lists.py` (suggested; location from Step 01).
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_replay_lists.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (RL80, RL100, HLS17 rows 20, 26 and 27, HL50, HL120).
    2. Up-to-date specification: [instance_a.md](../instance_a.md), sections 2.3, 6.2, 6.3, 6.4.2, 6.4.3, 6.4.6
@@ -74,8 +74,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 10; RL80).
    5. In a fresh interpreter: `import harness.replay_lists` loads no `torch`, no `xfuser` and no `pytest` module.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_replay_lists.py` (suggested path; location from Step 01),
-      started as E01.1 defines.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_replay_lists.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the signatures, the fields and the `ValueError` rules agree with [instance_a.md](../instance_a.md),
          sections 6.2 and 6.4;

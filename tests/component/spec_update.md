@@ -7,8 +7,7 @@ One section for each file in [xDiT/tests/component/_specification/](../../../xDi
 
 These items wait for a condition. Keep each item until its condition is true.
 
-1. When `harness_tests.md` exists: add it to the document map (section 6), and link it from the scope item for HL140
-   (section 2.2.9).
+1. (Empty.)
 2. When the update of another file changes what that file covers: update the line of that file in the document map
    (section 6).
 3. When an update adds, renames or removes a term that several files use: update the terms (section 3).
@@ -28,7 +27,7 @@ RL130, FD30 (the save and the read of the data of a call, the alignment check an
 
 Coverage: IB10-IB80, HL40, RL80 (a reference to instance_a.md section 6, which describes the variant of B), RL90 and
 RL100 (a reference to instance_a.md section 7, which describes the replays of the inputs of A; instance_b.md describes
-the cast of RL100 step 2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
+the cast of RL100.2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
 
 1. Default backends: IB80 makes `sdpa_efficient` the default self-attention backend of B. If
    the user sets the cross-attention backend of B, B passes it to xDiT. Otherwise B removes `cross_attention_backend`
@@ -46,7 +45,7 @@ the cast of RL100 step 2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A
 4. Section 4.9: B replays the inputs of A at least two times and compares the replays. RL100: one replay for
    each call, with PRE_REPLAY, REPLAYED and the failure statuses REPLAY_READ_FAILED, REPLAY_CAST_FAILED,
    REPLAY_EXCEPTION and REPLAY_WRITE_FAILED. instance_a.md sections 7.1-7.3 describe this replay. instance_b.md refers
-   to them and describes only the cast of RL100 step 2 (items 13.8 and 19).
+   to them and describes only the cast of RL100.2 (items 13.8 and 19).
 5. Sections 4.2 and 4.5: the load dtype and the conversion follow IB18 (the mantissa rule) and IB20 (bf16, or the
    dtype of A if it is more precise).
 6. Section 2.4.4: the case state records the warnings of the dtype audit. IB30: B only prints them. That they
@@ -62,7 +61,7 @@ the cast of RL100 step 2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A
     ([test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 4): `dtype`,
     `self_attention_backend`, `cross_attention_backend`, `fidelity_check_override` and `deadlines`. The configuration
     fixture applies the settings of B as the third layer of test_definition.md section 3.2. The check after the parse
-    (test_definition.md section 3.2, item 4.3) covers all settings of this layer: list each setting of B (IB10), and
+    (test_definition.md section 3.2.4.3) covers all settings of this layer: list each setting of B (IB10), and
     whether layer 3 sets it or removes it. The configuration fixture gives these settings to the rank in the fields
     `expected_flags` and `expected_fields` of the rank input (instance_a.md sections 2.2 and 3.4, item 3). Layer 3 also
     resets backend-specific attention options (`solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`,
@@ -102,7 +101,7 @@ the cast of RL100 step 2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A
     3. `after_load(runner)`: the cast of IB20;
     4. `model_execution_context()` and `pause_audit()`: the dtype audit of IB30, entered only around
        `runner.run(input_args)` (paused inside `Capture` via `pause_audit()`) and around `target(*args, **kwargs)` in
-       RL100 step 4 (User's decision);
+       RL100.4 (User's decision);
     5. `dumped_call_settled(call_id: str, paths: tuple[str, ...])`: the deletion of the files of `paths` (RL120),
        called after RL65.2 synchronization on replay failures (instance_a.md section 7.3.3). Decide what a failed
        deletion does: an exception of an extension point ends the rank (instance_a.md section 2.4.2). The launcher
@@ -111,7 +110,7 @@ the cast of RL100 step 2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A
        `(shared_value, local_state)` (instance_a.md section 6.4.1);
     7. `lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases)`: the list of A's
        calls, the calls for CALL_A_NOT_APPROPRIATE, and the calls for CALL_A_NOT_FOUND (instance_a.md section 6.4.2);
-    8. `cast_inputs_of_a(args, kwargs)`: the cast of RL100 step 2 (IB18, item 19). instance_a.md section 2.4 gives the
+    8. `cast_inputs_of_a(args, kwargs)`: the cast of RL100.2 (IB18, item 19). instance_a.md section 2.4 gives the
        contract: the method does not mutate the arguments or the objects in them, the result has the structure of the
        arguments with one object for each object that they contain several times (FD30.1), and each tensor that the
        method does not cast stays the same object, so the alignment check skips exactly the tensors of the cast
@@ -143,15 +142,15 @@ the cast of RL100 step 2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A
     ([kernel.py:36-45](../../../xDiT/xfuser/core/attention/backends/vsa_h3/kernel.py#L36-L45)), and its `Spec` has no
     `fallback` ([spec.py:29-36](../../../xDiT/xfuser/core/attention/backends/vsa_h3/spec.py#L29-L36)), though
     `Sparsity.H3` is already UNSUPPORTED in version 1 (the unsupported.md section, item 9).
-17. The audit of IB30 uses `model_execution_context()` around `runner.run(input_args)` and RL100 step 4's
+17. The audit of IB30 uses `model_execution_context()` around `runner.run(input_args)` and RL100.4's
     `target(*args, **kwargs)`, and `pause_audit()` (re-entrant counter inside the `TorchDispatchMode`) inside `Capture`
     (instance_a.md sections 2.4, 5.1.4, 5.2, and 7.2.4; User's decision). Thus harness saves, clones, reads, casts,
     comparisons, `all_gather_object()`, and barriers never trigger false-positive IB30 warnings.
 18. The links at instance_b.md:100 (instance_a.md section 2, item 1) change to instance_a.md sections 3 and 4. The link
     at instance_b.md:117 (instance_a.md section 4.3, the algorithm of the fidelity check) changes to instance_a.md
     section 7.2. RL100 has one fidelity check replay (item 3).
-19. The cast of RL100 step 2 (IB18) keeps the sizes, the strides, the storage offsets and the storage sharing of the
-    inputs, counted in elements (FD30.1). Write it in instance_b.md section 4, item 9.2.
+19. The cast of RL100.2 (IB18) keeps the sizes, the strides, the storage offsets and the storage sharing of the
+    inputs, counted in elements (FD30.1). Write it in instance_b.md section 4.9.2.
     1. `Tensor.to()` for each tensor does not keep them. A probe with torch 2.13 on the CPU showed that
        `.to(torch.float32)` of a slice with the strides (8, 1) at the storage offset 10 gives the strides (4, 1) at the
        offset 0, and of an expanded tensor with the strides (0, 1) gives the strides (8, 1). Each call also makes its
@@ -206,7 +205,7 @@ function writes).
 10. The comparison of a metric with its tolerance is strictly less: a metric passes only if it is below its tolerance
     (TM70, user decision 2026-12-01). Reason: a comparison with NaN is false, so a NaN metric fails. Do not use a negated
     comparison such as `not (metric > tolerance)`, which is true for NaN. A tolerance of 0 thus never passes; the user
-    is responsible for it (test_definition.md section 5.1, item 4).
+    is responsible for it (test_definition.md section 5.1.4).
 11. Output tensors are restricted by `is_supported_tensor()` (instance_a.md section 5.4.1) to exact `torch.Tensor` or
     `torch.nn.Parameter` that are strided, not nested, on `cpu` or `cuda`, not quantized, and not sub-byte integer
     dtypes (`int1`-`int7` and `uint1`-`uint7`), and `save_outputs()` also rejects `torch.float4_e2m1fn_x2` and `bits*`
@@ -268,7 +267,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
 (what the launcher does with the rank logs), RL70 (how the launcher computes the duration).
 
 1. Section 1.4: N and the torchrun options follow HL120 (item 9). The xDiT guard handles a mismatch of N with the
-   parallel degrees (instance_a.md section 3.3, item 3).
+   parallel degrees (instance_a.md section 3.3.3).
 2. Section 3.1: `conftest.py` sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION`. TD130: the launcher sets it when it is
    not defined. For B, the launcher also sets `PYTORCH_ALLOC_CONF=expandable_segments:True` when none of
    `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and `PYTORCH_HIP_ALLOC_CONF` is defined.
@@ -282,18 +281,18 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
 7. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
 8. `harness.Deadlines` ([test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md)
    section 6) has the fields `loading`, `run`, `after_run`, `cleanup`, `call` and `since_last_record`, with separate
-   values for A and B. The decorator checks `num_gpus` during collection (test_definition.md section 3.1, item 4.5), so
+   values for A and B. The decorator checks `num_gpus` during collection (test_definition.md section 3.1.4.5), so
    the launcher gets it absent, `None`, or a positive `int`. Mark the option `--nproc_per_node=<num_gpus>` as **Shared
    with CI** ([future_work/ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md),
-   section 2, item 5).
-9. The launcher steps of HL120 (test_definition.md section 3.1, items 4.3, 5.5, 6 and 7):
+   section 2.5).
+9. The launcher steps of HL120 (test_definition.md sections 3.1.4.3, 3.1.5.5, 3.1.6 and 3.1.7):
    1. The xDiT settings of an instance go from the configuration fixture to the launcher as strict JSON
       (`allow_nan=False`, HL160, no float-string decoding; User's decision). The decorator permits only JSON types and
       finite floats in `args` (test_definition.md section 3.1.4.3).
    2. The launcher builds the arguments of `xdit` with the shared flag builder: `--nproc_per_node=<num_gpus>` if the
       field is set, then the flags of TD50. Mark the flag builder **Shared with CI**
       ([future_work/ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md),
-      section 2, items 4 and 5).
+      sections 2.4 and 2.5).
    3. Then it runs the steps of `main()` of `xfuser/cli.py`
       ([cli.py:181-197](../../../xDiT/xfuser/cli.py#L181-L197)) with the functions of `cli.py`:
       `_launcher_parser().parse_args()`, `extract_torchrun_args()`, `_shortened_launcher_flag()`, and
@@ -318,8 +317,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     cli.py:206-210>, "-m", "harness.instance_rank", <the $-escaped rank input>]` (instance_a.md sections 2.2 and 2.3).
     Because `torchrun` runs `macros.substitute()` (`string.Template.safe_substitute(local_rank=...)`) on every worker
     CLI argument, the launcher escapes every `$` in the serialized rank input JSON to `$$` when building this command
-    (User's decision). The package `harness` must be importable in the ranks, from the working directory or from
-    `PYTHONPATH`. The launcher prints the command.
+    (User's decision). The launcher prints the command.
     1. If `PYTHONOPTIMIZE` is set to a non-empty value that does not parse as integer `0` in the environment of the
        launcher, the launcher fails (TD140) with a message that names the variable. Reason: the variable reaches the
        ranks through torchrun and removes the `assert` statements with which xDiT checks N (instance_a.md section
@@ -349,18 +347,18 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     3. The deadline `cleanup` applies to phase=cleanup (RL125, instance_a.md section 8).
     4. A phase deadline of TD100.1 and TD100.2 ends at the next `phase=` record or at `finished=true`. After
        `finished=true`, only TD100.4 applies (TD100).
-    5. The barrier at the end of phase=replay (RL125, instance_a.md section 8, item 1) comes before the record
+    5. The barrier at the end of phase=replay (RL125, instance_a.md section 8.1) comes before the record
        `phase=cleanup`, so TD100.4 applies while a rank waits in it.
 15. After a kill, the last line of a rank log can have no `\n`. The launcher starts its own records on a new line, and
     it does not read a line without `\n` as a record.
 16. The variable `XDITTEST_RUNNER_FACTORY` goes through the launcher and torchrun to the ranks without a change
-    (instance_a.md section 2.2, item 6).
+    (instance_a.md section 2.2.6).
 17. torchrun reads its options also from the environment variables `PET_<option>` (the actions `env` and `check_env`
     of `torch.distributed.argparse_util`, torch 2.13). Two of them change behavior that the harness relies on:
     1. `PET_MAX_RESTARTS` greater than 0 makes torchrun restart the ranks after a failure, in place of stopping them
-       (instance_a.md section 2.7, item 4);
+       (instance_a.md section 2.7.4);
     2. `PET_VIRTUAL_LOCAL_RANK` sets `LOCAL_RANK` to 0 on each rank, so all ranks use the same rank log name
-       (instance_a.md section 2.2, item 5).
+       (instance_a.md section 2.2.5).
 
     User decisions: the launcher fails (TD140) instead of removing the variable (as for `PYTHONOPTIMIZE`, item 11.1)
     when `PET_VIRTUAL_LOCAL_RANK` or `PET_MAX_RESTARTS` is set and `int()` does not read its value as 0. Like
@@ -408,7 +406,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
 25. phase=after_run ends with a barrier of all ranks before `phase=replay`, still under the `after_run` deadline
     (RL80, RL90; instance_a.md section 6; User's decision). phase=replay has no phase deadline (TD100.1, TD100.2). The
     deadline `call` (TD100.3) runs from PRE_FIDELITY or PRE_REPLAY to the record that ends the procedure of the call.
-    TD100.4 applies to all other steps, also to the synchronization of RL65.2 and the barriers of RL100 steps 3 and 5
+    TD100.4 applies to all other steps, also to the synchronization of RL65.2 and the barriers of RL100.3 and RL100.5
     after a failure status, to CALL_A_NOT_APPROPRIATE and to the deletions of RL120
     ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 7). Describe the enforcement of
     the deadlines in phase=after_run and phase=replay with these facts.
@@ -439,7 +437,7 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
 6. Collection: test_definition.md section 1.9 lists all errors during collection (among them
    TD20, TD30, HL120, TD70, TD80, CP60, CP140 and FD40), and section 7.4 describes the TD70 checks, also the checks in
    `pytest_generate_tests()` (the module and the name of the class node). Refer to these sections instead of a second
-   list. The harness plugin empties the TD70 registry in `pytest_configure` (test_definition.md section 7, item 4.1).
+   list. The harness plugin empties the TD70 registry in `pytest_configure` (test_definition.md section 7.4.1).
 7. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
 8. The configuration fixture makes the fields `expected_flags` and `expected_fields` of the rank input
    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) sections 2.2 and 3.4.3) in the same code
@@ -505,23 +503,23 @@ format), UC6.
     how the records are written: with `ensure_ascii=True` (the default of `json.dumps`, as in the example of HL160),
     a `grep` for the raw text in a rank log finds nothing; with `ensure_ascii=False`, the files must be opened with
     `encoding="utf-8"`. The fields with free text can also contain such characters: `flags`, `exception`, `traceback`,
-    `reason` and `runner_factory` (instance_a.md section 2.6, item 2).
+    `reason` and `runner_factory` (instance_a.md section 2.6.2).
 11. HL160 (User's decision): all JSON writes use strict JSON (`json.dumps(..., allow_nan=False)`). Encoding non-finite
     floats to `"NaN"`, `"Infinity"`, and `"-Infinity"` on write and decoding those strings back to `float` on read
     applies **only** to float-typed metric value fields in TM70 metrics files, never to string fields, rank logs
     (`duration_excluded` is a finite `float`), `RankInput`, or xDiT settings JSON. Thus string fields such as
     `config_name`, `case`, `call`, `flags`, `runner_factory`, and `yaml_entry` have no `"NaN"`/`"Infinity"` string bans.
-12. TD75 and RL100 step 1: in B, the rank logs one field `file=` for the outputs of a replay of the inputs of A. Thus
+12. TD75 and RL100.1: in B, the rank logs one field `file=` for the outputs of a replay of the inputs of A. Thus
     the outputs of one call are one data file, although TD75.4 permits several files for one call identifier. Define
     three content identifiers:
     1. the inputs file: the arguments, the random-number states and the data pointers of the inputs
        (instance_a.md section 5.3.1 gives the reasons for one file);
     2. the outputs file of the capture (instance_a.md section 5.4);
-    3. in B, the outputs file of the replay of the inputs of A (RL100 step 1). It must differ from item 12.2, because
+    3. in B, the outputs file of the replay of the inputs of A (RL100.1). It must differ from item 12.2, because
        a rank of B writes both files for one call identifier, and `dumped_call_settled()` deletes the files of the
        DUMPED record (RL120; instance_a.md section 2.4), while the test function still needs the outputs of the
        replay (TM10). Its content identifier must not be longer, in bytes, than the one of item 12.2. Then the check of
-       FD40 in RL60 step 2 (instance_a.md section 5.3.2.1), which checks the basename of item 12.2 for the same call
+       FD40 in RL60.2 (instance_a.md section 5.3.2.1), which checks the basename of item 12.2 for the same call
        identifier in B, also covers the basename of this file. Otherwise a basename that is too long shows only as
        REPLAY_WRITE_FAILED in phase=replay. instance_a.md section 7.2.1 relies on this rule and does not check the
        basename in phase=replay.
@@ -786,8 +784,7 @@ requirements accept.
 
 Coverage: HL140, and the exception of HL20 for the tests of the harness.
 
-1. Create the file (user decision, 2026-12-01). It lists the tests of the harness itself, the fake runner that they
-   need, and the location of the tests.
+1. The file lists the tests of the harness itself and the fake runner that they need (user decision, 2026-12-01).
 2. HL140 names the most important tests: a random rank fails a fidelity check, crashes or hangs, and the pytest
    outcomes of all cases of the configuration are correct; every permutation of logged statuses gives the correct
    pytest outcomes.
@@ -797,11 +794,11 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
    that the runner calls two times, and a direct call by the runner.
 5. HL20 permits the tests of the harness to build components themselves.
 6. Ignore the CI layout check ([tests/component/AGENTS.md](../../../xDiT/tests/component/AGENTS.md)).
-7. After you create the file, do item 1 of the index.md section.
+7. (Empty.)
 8. Tests for the errors during collection of
    [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 1.9. These tests run
    pytest several times in one process, for example with `pytester`, so they depend on the reset of the TD70 registry
-   in `pytest_configure` (test_definition.md section 7, item 4.1).
+   in `pytest_configure` (test_definition.md section 7.4.1).
 9. Tests of the path code of
    [component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md). They need no model: fake
    objects are enough.
@@ -874,7 +871,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     `1` and a value that `int()` rejects are launcher failures, and `0` is not (the processes.md section, item 17).
     `TORCH_FORCE_WEIGHTS_ONLY_LOAD`: the values `1`, `Y`, `yes` and `TRUE` are launcher failures, and `0` and an empty
     value are not (the processes.md section, item 24).
-19. The check of the expected settings (instance_a.md section 3.4, item 3): an `args` key with `-` in place of `_`,
+19. The check of the expected settings (instance_a.md section 3.4.3): an `args` key with `-` in place of `_`,
     and an abbreviation of the flag of a forced setting, give UNSUPPORTED. In B, `gemm_quantization` `none` and a
     removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives UNSUPPORTED.
 20. The warnings of PM85: one warning for each instance with an instance-level CRASHED or HANGED, also when the cases
@@ -898,7 +895,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
        PM90.
 22. Tests of the capture ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 5):
     1. nested calls with an exception: a CALL_EXCEPTION record for each open call (section 5.5.4);
-    2. a problem in RL60 step 2 and then an exception of the call: one CALL_EXCEPTION whose reason names both
+    2. a problem in RL60.2 and then an exception of the call: one CALL_EXCEPTION whose reason names both
        (section 5.5.3);
     3. an exception of the synchronization of RL65.1 after a return: CALL_EXCEPTION, and the caller gets the
        exception (section 5.6.3). The test replaces the synchronization as item 22.6 says;

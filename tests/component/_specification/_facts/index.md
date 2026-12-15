@@ -150,7 +150,8 @@ into a `collect_ignore` directory is lost silently.
 A `pytest.ini` and a `conftest.py` in a package directory give each run with paths only in that package a session of
 its own, without the conftest files of the parent directories.
 
-1. The conftest of the package imports the package itself; a conftest in a test subdirectory cannot.
+1. The conftest of the package imports the package itself. A conftest in a test subdirectory cannot when the ini file
+   is in that subdirectory; with the ini file in the package directory, it can (pytest-subdir-conftest-import.md).
 2. The session restates the markers, the strictness and the environment variables of the parent files.
 3. importlib mode in that ini file lets equal test basenames in sibling directories run together.
 4. A `config.inipath` check in `pytest_configure` can reject runs that mix package tests with others.
@@ -163,3 +164,18 @@ environment for its children.
 
 1. A `PYTHONPATH` helper puts its directory first, or children can import another copy of the package.
 2. A supervisor started with `-I` still passes `PYTHONPATH` to the launcher that it starts.
+
+## pytest-subdir-conftest-import.md
+
+When a package directory holds the ini file and a `conftest.py`, a `conftest.py` in a test subdirectory of that package
+can import the package, in importlib and prepend mode.
+
+1. The rationale "a test-subdirectory conftest cannot import the package" holds only with the ini file in that subdirectory.
+
+## yaml-read-unicode-error.md
+
+A YAML read of a text-mode file with undecodable bytes raises `UnicodeDecodeError`, neither `OSError` nor
+`yaml.YAMLError`, and that class cannot be rebuilt from one message.
+
+1. Error rules for YAML reads also cover `UnicodeDecodeError`, or read the file in binary mode.
+2. Wrapping "in a new exception of the same class" fails for `UnicodeDecodeError`.

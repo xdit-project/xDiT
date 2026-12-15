@@ -8,7 +8,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    (`alignment_warnings()`). Gates: Step 01 (E01.2.1.4: the place of the tests that need a GPU), Step 46 (E46.2,
    E46.5) and Step 80 (Q82.1).
 3. **Target files.**
-   1. `<harness tests>/test_gpu_alignment.py` (suggested; location from Step 01).
+   1. `xDiT/tests/component/harness/harness_tests/gpu/test_gpu_alignment.py` (suggested;
+      [harness_tests.md](../harness_tests.md), section 2.1.2).
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (HL140, FD30.1, FD30.4).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.8.3.7 and 7.5.
@@ -31,8 +32,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
 7. **Estimated production code lines.** 0 (test code only).
 8. **Required tests.** The assertions of the answer of Q82.1.
 9. **Verification command and reviewer checklist.**
-   1. Command: `/opt/brr/brr run --gpus 1 -- python -m pytest <harness tests>/test_gpu_alignment.py`, started as
-      the packaging of Step 01 defines, with the selection of E46.5.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `/opt/brr/brr run --gpus 1 -- python -m pytest gpu/test_gpu_alignment.py`
+      ([harness_tests.md](../harness_tests.md), section 3.3), with the selection of E46.5.
    2. Command: the CPU run of the tests of the harness, as E46.5 defines it, does not run this test.
    3. Checklist: the test passed on a GPU and is not counted when it is skipped or deselected; no assertion only
       repeats the constant of `device.alignment()`; the collection works without a GPU.

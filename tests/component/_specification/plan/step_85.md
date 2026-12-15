@@ -9,10 +9,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
 3. **Target files.** None, unless the answer of Q85.1 names a file.
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (HL90, HL140).
-   2. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 1-24).
+   2. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 1-6 and 8-24).
    3. Plan: [plan.md](../plan.md) (section 3.3: gate rules), [tracker.md](tracker.md) and the step files.
    4. Entities: E46.2 (Step 46, the list of the tests of the harness with its table of items and steps) and E46.5
-      (Step 46, the command that runs all CPU tests of the harness).
+      (Step 46).
 5. **Answers to single-step questions.**
    1. Q85.1: not answered (asked in Step 80).
    2. Q85.2: not answered (asked in Step 80).
@@ -53,18 +53,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       11. 24.7: a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in a rank that the test starts directly, without the
           launcher.
    4. **Document items.** Each item that Q84.4 lists is done or has a recorded decision of the user.
-   5. **Result.** The check changes no code and no test. For each open point it reports the step that owns it. The
-      user decides the next action. The record of the result follows the answer of Q85.1.
+   5. **Temporary scripts.** When the checks of items 6.1-6.4 pass, the agent deletes `harness/_temp/`, with the
+      approval of the user ([harness_tests.md](../harness_tests.md), section 4.1).
+   6. **Result.** Apart from item 6.5, the check changes no code and no test. For each open point it reports the step
+      that owns it. The user decides the next action. The record of the result follows the answer of Q85.1.
 7. **Estimated production code lines.** 0.
 8. **Required tests.**
    1. The checks of items 6.1-6.4.
-   2. The complete test run of the harness on CPU, with the command that the location of E46.5 gives, and the
+   2. The complete test run of the harness on CPU, `python -m pytest cpu`, started in
+      `xDiT/tests/component/harness/harness_tests/` ([harness_tests.md](../harness_tests.md), section 3.3.4), and the
       GPU-only tests of Steps 50 and 82 through `/opt/brr/brr run --gpus 1`. A skipped or deselected test does not
       count as a test of its item.
 9. **Verification command and reviewer checklist.**
    1. Command: `grep -n -E "Q[0-9]+\.[0-9]+: not answered" _specification/plan/step_*.md`, started in
       `xDiT/tests/component`, finds no line.
-   2. Command: the test runs of item 8.2, started as the packaging of Step 01 defines.
+   2. Command: the test runs of item 8.2.
    3. Checklist: each gate step has a complete location table; each deferred part names a step with the status
       `done`; each item of 6.3 has a test that ran and passed, or a recorded decision of the user; each item of 6.4
       is done or decided; the report lists every open point with its step.

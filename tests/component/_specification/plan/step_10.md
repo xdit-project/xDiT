@@ -6,15 +6,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    case_ids)` with its result `PathResolution` and with stage 1 of the path checks: the walk over the elements,
    the callable checks, and the test that finds the rule of each callable element. This step also provides the
    fake objects that the tests of Steps 10-12 use.
-2. **Prerequisites.** Step 01: E01.1, E01.2 and E01.3 are defined, and Q10.1 is answered. Step 02. Step 06
+2. **Prerequisites.** Step 01: E01.1, E01.2 and E01.3 are defined, and Q09.1 and Q10.1 are answered. Step 02. Step 06
    (`parse_component_path()`). Step 09 (the subclass factory with its table, and the code that makes the
    attribute wrapper).
 3. **Target files.**
    1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md),
       section 1.4.2).
-   2. `<harness tests>/test_path_resolution.py` (suggested; location from Step 01).
-   3. `<harness tests>/path_fakes.py` (suggested; location and import from Step 01): the factories of the fake
-      objects. The name does not match `test_*.py`.
+   2. `xDiT/tests/component/harness/harness_tests/cpu/test_path_resolution.py` (suggested).
+   3. `xDiT/tests/component/harness/testing/path_fakes.py` (suggested), with an empty
+      `xDiT/tests/component/harness/testing/__init__.py` (mandated: [harness_tests.md](../harness_tests.md),
+      section 2.5): the factories of the fake objects. The tests import them as
+      `from harness.testing import path_fakes`.
 4. **Authoritative references.**
    1. Requirements: [requirements.md](../requirements.md) (CP10, CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
       IA80, HL100).
@@ -22,7 +24,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.2, 9.3).
    4. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q10.1: not answered (asked in Step 01).
+   1. Q10.1: the path checks of stage 1 handle `Exception`.
+      1. Any `Exception` of the first `vars(owner)` means that the owner refuses the wrapper.
+      2. An `Exception` of `setattr` or of `getattr(previous, name)` means that the attribute rule does not apply.
+         The reason names the step and gives `<type>: <message>` of the exception.
+      3. An exception while the attribute test makes its wrapper ([component_paths.md](../component_paths.md),
+         section 5.4) means that the attribute rule does not apply, and the reason names the step.
+      4. An exception of the check of `vars(owner)` after `setattr` means that the attribute rule does not apply,
+         and the undo still runs.
+      5. Once `setattr` was reached, the undo always runs (`try`/`finally`). An exception of the undo, also of a
+         read inside the undo, passes out of `resolve_paths()` (section 4.1.6).
+      6. The class swap test follows the same rules.
 6. **Scope and key invariants.**
    1. **Interface** ([component_paths.md](../component_paths.md), section 4.1). `resolve_paths(root, case_ids)`
       gets the runner model object and the case identifiers in the order of `components`. It returns a
@@ -77,11 +89,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    6. **Reasons** (section 4.5). Each reason starts with the requirement ID and names the element as the path
       writes it. Stage 1 has the six path errors of the table of section 4.5.
    7. **Other exceptions.** An exception in `resolve_paths()` that is not a path error, for example from an undo
-      of item 4, passes to the caller (section 4.1.6). The answer to Q10.1 defines the exception class of a path
-      error and the steps of the attribute test that have no rule in the sources.
-   8. **Fake objects.** `path_fakes.py` gives the tests the factories of fake runner model objects with elements
-      of each kind of [component_paths.md](../component_paths.md), section 3.2: modules in an `nn.ModuleList` and
-      in an `nn.ModuleDict`, other callable objects, functions, bound methods, and owners that refuse a wrapper.
+      of item 4, passes to the caller (section 4.1.6). Q10.1 gives the exception class that stage 1 handles and
+      the rules of the steps of the attribute test that the sources do not cover.
+   8. **Fake objects.** `harness/testing/path_fakes.py` gives the tests the factories of fake runner model objects
+      with elements of each kind of [component_paths.md](../component_paths.md), section 3.2: modules in an
+      `nn.ModuleList` and in an `nn.ModuleDict`, other callable objects, functions, bound methods, and owners that
+      refuse a wrapper.
       The tests of Steps 11 and 12 use the same factories. The tests need no model
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9).
    9. The module does not read or write rank logs or data files, and it does not use pytest
@@ -115,10 +128,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       section 4.1.6).
    9. Identity: two paths that reach the same object, for example with the indexes `[0]` and `[-N]`, give the
       same identity; an object whose class overrides `__hash__` and `__eq__` gives no call of these methods.
-   10. The behavior that the answer to Q10.1 defines.
+   10. The rules of Q10.1: an `Exception` of each step of the attribute test and of the class swap test, with
+       its reason, and the undo after an exception of the check after `setattr`.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_path_resolution.py` (suggested path; location from
-      Step 01), started as E01.1 defines.
+   1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
+      `python -m pytest cpu/test_path_resolution.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the order of the checks and of the rule tests agrees with [component_paths.md](../component_paths.md),
          section 4.2;

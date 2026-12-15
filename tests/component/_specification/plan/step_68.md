@@ -13,8 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       TD120, RL125, PI30, PM10-PM50, PM80-PM90).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) section 10.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 20).
-   4. Testing skill: [SKILL.md](../../../../.github/skills/testing/SKILL.md) ("Do not add tests that ... repeat
-      implementation logic").
+   4. Testing skill: it does not apply ([index.md](../index.md), section 1.2).
    5. Entities: E46.2 and E46.3 (Step 46, [step_46.md](step_46.md)); E62.10 (Step
       62); E65.1 and E65.7 (Step 65).
 5. **Answers to single-step questions.**

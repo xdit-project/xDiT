@@ -111,6 +111,7 @@ class _SingleFrameVAEMixin:
 class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
+    SHORT_CUDAGRAPH_CAPTURE = True
 
     min_diffusers_version = "0.37.0"
 
@@ -293,6 +294,7 @@ class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
 class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
+    SHORT_CUDAGRAPH_CAPTURE = True
 
     min_diffusers_version = "0.37.0"
 

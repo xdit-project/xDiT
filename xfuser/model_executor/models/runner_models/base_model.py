@@ -439,6 +439,10 @@ class xFuserModel(abc.ABC):
     # buffer pool and are therefore only valid until the next replay.
     CUDAGRAPH_COMPILE_MODES = frozenset({"reduce-overhead", "max-autotune"})
 
+    # Measured to replay one CUDA-graph recording at every step when the transformer compiles whole;
+    # such a runner records its graphs in a call of the compile warmup's steps (_cudagraph_capture_steps).
+    SHORT_CUDAGRAPH_CAPTURE = False
+
     # Head dimensions this model's attention runs at, checked against what a backend serves.
     # Left empty where the value is only known from the loaded checkpoint; empty means no claim.
     attention_head_dims: frozenset[int] = frozenset()
@@ -1628,11 +1632,21 @@ class xFuserModel(abc.ABC):
     def _cudagraph_capture_steps(self, input_args: dict) -> Optional[int]:
         """Steps of the untimed call that records CUDA graphs, or None for the full call.
 
-        Fewer steps suffice when every denoising step replays the same graphs, which takes
-        a step boundary per transformer call (``torch.compiler.cudagraph_mark_step_begin``).
-        Without one, each step of a call records graphs of its own.
+        Fewer steps suffice when every denoising step replays the same graphs: a step boundary
+        per transformer call (``torch.compiler.cudagraph_mark_step_begin``) gives that, and so do
+        outputs that are dead before the next call, as ``_compile_whole`` clones them. Otherwise
+        each step of a call records graphs of its own. Compiled block by block (sharding,
+        PipeFusion), the short call is unmeasured and stays off.
         """
-        return None
+        config = self.config
+        if (
+            not self.SHORT_CUDAGRAPH_CAPTURE
+            or config.fully_shard_degree > 1
+            or config.pipefusion_parallel_degree > 1
+            or self._prefer_blockwise_compile()
+        ):
+            return None
+        return self._compile_warmup_steps(input_args)
 
     def _warmup_cudagraph_capture(self, input_args: dict) -> bool:
         """Record CUDA graphs once, before timings, and report whether that happened.

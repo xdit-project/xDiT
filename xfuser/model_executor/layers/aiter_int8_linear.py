@@ -25,7 +25,7 @@ if triton is not None:
         source_stride,
         BLOCK: tl.constexpr,
     ):
-        row = tl.program_id(0)
+        row = tl.program_id(0).to(tl.int64)
         column = tl.arange(0, BLOCK)
         mask = column < columns
         values = tl.load(

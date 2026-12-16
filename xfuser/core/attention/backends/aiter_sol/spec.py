@@ -14,7 +14,6 @@ from typing import Optional, Tuple
 
 from xfuser.core.attention.constraints import (
     BF16,
-    HEAD_DIM,
     CallConstraint,
     NO_DROPOUT,
     NON_CAUSAL,
@@ -74,6 +73,11 @@ class _SolRow(Requirement):
         return None
 
 
+# The head dims each recipe's rows are built at on this aiter and GPU, by recipe id. Filled by
+# the kernel module on import, at backend selection.
+SERVED_HEAD_DIMS: dict[str, Tuple[int, ...]] = {}
+
+
 @dataclass(frozen=True)
 class _SolHeadDims(CallConstraint):
     """HEAD_DIM over the head dims this aiter build has `recipe`'s rows at.
@@ -81,20 +85,33 @@ class _SolHeadDims(CallConstraint):
     The hd128 rows come with every Sol build, wider ones only with builds that ship them. The
     model gate reads head_dims() at selection, so a model whose head dim has no row here is
     refused before it loads rather than at its first attention call.
+
+    Answering means reading aiter's manifest, which Dynamo cannot trace. The kernel module fills
+    SERVED_HEAD_DIMS once when it is imported, at backend selection and outside any compiled
+    region, so the per-call check is a dict read. Asked before that, as config validation does,
+    the answer is computed directly.
     """
 
     recipe: str
 
-    def _built(self) -> HEAD_DIM:
+    def _dims(self) -> Tuple[int, ...]:
+        dims = SERVED_HEAD_DIMS.get(self.recipe)
+        if dims is not None:
+            return dims
         from xfuser.core.attention.sparsity.sol import sol_attn_head_dims_built
 
-        return HEAD_DIM(*sol_attn_head_dims_built(self.recipe))
+        return sol_attn_head_dims_built(self.recipe)
 
     def unmet(self, query, key, value, call) -> Optional[str]:
-        return self._built().unmet(query, key, value, call)
+        dims = self._dims()
+        found = query.shape[-1]
+        if found in dims:
+            return None
+        allowed = ", ".join(str(d) for d in dims)
+        return f"supports head dimension {allowed} only, got {found}"
 
     def head_dims(self) -> Tuple[int, ...]:
-        return self._built().head_dims()
+        return self._dims()
 
 
 # Sol-Attn has no mask, so a packed call's pad is dropped from K/V by length

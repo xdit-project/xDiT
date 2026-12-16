@@ -1116,7 +1116,7 @@ def test_the_hd256_capped_term_and_tilt_hold_one_graph(recipe, options):
 
 
 def test_an_hd256_call_refuses_a_block_size_its_row_lacks():
-    """The run's block size is checked against the hd128 rows at selection; an hd256 call checks
+    """Selection accepts a block size any of the recipe's head dims serves; an hd256 call checks
     its own row, which is 256x64 only."""
     _require_hd256("bf16")
     from xfuser.core.attention.sparsity.sol import SolAttnUnsupported, sol_attn_bhsd
@@ -1133,3 +1133,20 @@ def test_an_hd256_call_is_refused_on_a_recipe_without_an_hd256_row():
     query, key, value = _operands(seqlen=1024, head_dim=256)
     with pytest.raises(SolAttnUnsupported, match="no head dim 256 row"):
         sol_attn_bhsd(query, key, value, recipe="fp8")
+
+
+@pytest.mark.parametrize("recipe", ["mxfp8", "f6f6", "mxfp4"])
+def test_the_hd256_block_size_is_accepted_at_selection_and_refused_by_an_hd128_call(recipe):
+    """gfx950's hd256 MX rows are 256x64, their hd128 rows 256x128 and 64x64: Ideogram can name its
+    rows' geometry, and a model at head dim 128 is still refused it, by its first call."""
+    _require_hd256(recipe)
+    from xfuser.config.config import RuntimeConfig
+    from xfuser.core.attention.sparsity.sol import SolAttnUnsupported, sol_attn_bhsd
+
+    if _serves(recipe, (256, 64)):
+        pytest.skip(f"this build's hd128 '{recipe}' row serves 256x64 too.")
+    registry.get(_backend(recipe)).validate(RuntimeConfig(sparseattn_block_size=(256, 64)))
+
+    query, key, value = _operands(seqlen=1024)
+    with pytest.raises(SolAttnUnsupported, match="--sparseattn_block_size 256x64"):
+        sol_attn_bhsd(query, key, value, recipe=recipe, block_tile=(256, 64))

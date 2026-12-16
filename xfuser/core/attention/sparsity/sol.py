@@ -1047,9 +1047,9 @@ def sol_attn_bhsd(
         raise _sol_attn_unavailable() from _AITER_IMPORT_ERROR
     check_sol_attn_supported(query, key, value, is_causal, ring_world_size=ring_world_size)
     recipe = _resolve_recipe(recipe, query.shape[-1])
-    if block_tile is not None and recipe.head_dim != 128:
-        # The run's block size is checked against the hd128 rows when the backend is selected,
-        # before any call shows the model's head dim.
+    if block_tile is not None:
+        # Selection accepts a block size any of the recipe's head dims serves, before a call shows
+        # the model's; each call checks the row for its own head dim.
         _check_block_tile(recipe, block_tile)
     block_tile = sol_attn_block_tile(recipe, block_tile)
 

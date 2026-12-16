@@ -273,18 +273,72 @@ def test_a_block_size_no_sol_kernel_serves_is_refused_at_selection(monkeypatch):
 
     checked = []
 
-    def refuse(recipe, block_tile=None):
-        checked.append((recipe, block_tile))
+    def refuse(recipe, block_tile=None, head_dim=128):
+        checked.append((recipe, block_tile, head_dim))
         raise kernel.SolAttnUnsupported("--sparseattn_block_size 64x64 has no Sol-Attn kernel")
 
     monkeypatch.setattr(kernel, "check_sol_attn_recipe", refuse)
+    monkeypatch.setitem(kernel.SERVED_HEAD_DIMS, "f6f4", (128,))
     spec = registry.get(AttentionBackendType.AITER_F6F4_SOL)
 
     spec.validate(RuntimeConfig())
     with pytest.raises(ValueError, match="has no Sol-Attn kernel"):
         spec.validate(RuntimeConfig(sparseattn_block_size=(64, 64)))
 
-    assert checked == [("f6f4", (64, 64))]
+    assert checked == [("f6f4", (64, 64), 128)]
+
+
+def _rows_at(monkeypatch, recipe, head_dims, serves):
+    """A build whose `recipe` rows are at `head_dims`, serving the (head dim, block size) pairs in `serves`."""
+    from xfuser.core.attention.backends.aiter_sol import kernel
+
+    checked = []
+
+    def check(recipe_id, block_tile=None, head_dim=128):
+        checked.append(head_dim)
+        if (head_dim, tuple(block_tile)) not in serves:
+            raise kernel.SolAttnUnsupported(f"--sparseattn_block_size has no Sol-Attn kernel at head dim {head_dim}")
+
+    monkeypatch.setattr(kernel, "check_sol_attn_recipe", check)
+    monkeypatch.setitem(kernel.SERVED_HEAD_DIMS, recipe, head_dims)
+    return checked
+
+
+def test_a_block_size_only_the_hd256_rows_serve_is_accepted_at_selection(monkeypatch):
+    """gfx950's hd128 MX rows serve 256x128 and 64x64 and their hd256 rows 256x64; selection cannot
+    tell which head dim the model runs, so a size some head dim serves passes, and each call checks
+    its own row."""
+    from xfuser.config.config import RuntimeConfig
+
+    checked = _rows_at(monkeypatch, "mxfp8", (128, 256), {(128, (256, 128)), (256, (256, 64))})
+
+    registry.get(AttentionBackendType.AITER_MXFP8_SOL).validate(RuntimeConfig(sparseattn_block_size=(256, 64)))
+
+    assert checked == [128, 256]
+
+
+def test_a_block_size_no_head_dim_serves_is_refused_at_selection(monkeypatch):
+    from xfuser.config.config import RuntimeConfig
+
+    _rows_at(monkeypatch, "mxfp8", (128, 256), {(128, (256, 128)), (256, (256, 64))})
+
+    with pytest.raises(ValueError, match="no Sol-Attn kernel at head dim 128"):
+        registry.get(AttentionBackendType.AITER_MXFP8_SOL).validate(RuntimeConfig(sparseattn_block_size=(64, 32)))
+
+
+def test_after_selection_the_head_dim_check_is_a_table_read(monkeypatch):
+    """Answering from aiter reads its manifest, which a compiled attention call cannot; once the
+    kernel module has filled the table, each call only reads it."""
+    from xfuser.core.attention.backends.aiter_sol import spec
+    from xfuser.core.attention.sparsity import sol
+
+    monkeypatch.setitem(spec.SERVED_HEAD_DIMS, "bf16", (128, 256))
+    monkeypatch.setattr(sol, "sol_attn_head_dims_built", lambda recipe: pytest.fail("queried aiter per call"))
+    accepts = registry.get(AttentionBackendType.AITER_BF16_SOL).accepts
+    tensor = torch.zeros((1, 2, 8, 256), dtype=torch.bfloat16)
+
+    assert accepts.unmet(tensor, tensor, tensor, AttnCall()) is None
+    assert accepts.head_dims() == (128, 256)
 
 
 def _a2a_operands():
@@ -409,6 +463,10 @@ def _aiter_build(monkeypatch, *, hd256, sol_rows=None):
 
     monkeypatch.setattr(sol, "_AITER", Build())
     monkeypatch.setattr(sol, "_GEOMETRY_TAKES_HEAD_DIM", hd256)
+    # The table the kernel module fills at selection answers for the real build; this one is a fake.
+    from xfuser.core.attention.backends.aiter_sol import spec
+
+    monkeypatch.setattr(spec, "SERVED_HEAD_DIMS", {})
 
 
 @pytest.mark.parametrize("hd256", [True, False], ids=["hd256-build", "hd128-build"])

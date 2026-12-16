@@ -72,7 +72,10 @@ an unknown field or a missing file stops the command with the field name.
 `xdit run` saves the outputs of the last iteration in `run.output_directory`, one
 `<name>.json` index per call with its metadata and output files, and `timings.json`
 with one time per model call. Calls that return no outputs, such as session steps that
-only collect history, are not timed. With `run.profile`, the profiler starts after the
+only collect history, are not timed. `run.warmup_calls` runs that many untimed passes
+over the entire request file (every request in a list or a full session episode) before
+the `run.num_iterations` timed passes, unlike the v1 runner flag `--warmup_calls`,
+which counts individual pipeline calls. With `run.profile`, the profiler starts after the
 warmup passes, so `profile_wait`, `profile_warmup` and `profile_active` count the timed
 calls only.
 
@@ -80,12 +83,13 @@ calls only.
 inputs and reference outputs.
 
 An error on any process reaches rank 0 and stops the call with the error of each
-process; the deployment keeps running. This works when the failing process gets to the
-end of the call. A process that fails before a collective that the other processes
-already wait in (for example, an exception before an all-reduce in the model) leaves them
-waiting until the collective times out. Set `XDIT_DUMP_STACKS_AFTER=<seconds>` to make
-every process write the stacks of all its threads after that time, and again at that
-interval, to find where a hung run waits.
+process; the deployment keeps running. When a session step fails, the engine closes that
+session on every process so the ranks cannot drift apart, and the caller must reopen it.
+This works when the failing process gets to the end of the call. A process that fails
+before a collective that the other processes already wait in (for example, an exception
+before an all-reduce in the model) leaves them waiting until the collective times out.
+Set `XDIT_DUMP_STACKS_AFTER=<seconds>` to make every process write the stacks of all its
+threads after that time, and again at that interval, to find where a hung run waits.
 
 ## Give a model a typed interface
 
@@ -95,8 +99,8 @@ A new model subclasses `xFuserInterfaceModel`
 `_load_model`, `infer`, `example_request` and, with sessions, `open_session` and `step`.
 Array inputs and video frames are read-only, because one request can run more than once
 (warmup and timed passes); copy them before you change them. `close_session` must not
-run collectives: when a session opens on some processes only, the engine closes it on
-those processes.
+run collectives: the engine calls it on the processes that opened a partially failed
+session, and on every process after a failed session step.
 
 An existing flag-based runner can also run with a v2 config: put `TypedDiffusionModel`
 before the runner class. The runner keeps its flags and its `DiffusionOutput`; the

@@ -48,7 +48,7 @@ class CloseSession:
 
 @dataclasses.dataclass
 class StartProfiler:
-    """Start the profiler of each rank (see ``attach_profiler``); each later model call steps it."""
+    """Start the profiler of each rank (see ``attach_profiler``); each later timed model call steps it."""
 
 
 @dataclasses.dataclass
@@ -131,7 +131,7 @@ class InferenceEngine:
         self.model = None
         self._control_group = None
         self._profiler = None
-        # True after StartProfiler: each model call then steps the profiler.
+        # True after StartProfiler: each timed model call (non-empty output) then steps the profiler.
         self.profiling = False
 
     # Set up
@@ -230,20 +230,25 @@ class InferenceEngine:
             logger.error(f"Command {type(command).__name__} failed on rank {self.rank}:\n{traceback.format_exc()}")
         errors = [e for e in self._gather_errors(error) if e]
         if errors:
+            suffix = ""
             if error is None and isinstance(command, OpenSession):
                 # Keep the sessions the same on all ranks: no rank keeps a session that another rank could not open.
                 self._discard_session(command.session_id)
-            raise EngineError("; ".join(errors))
+            elif isinstance(command, Step) and self._discard_session(command.session_id):
+                # A failed step may have updated session state on some ranks only, so every rank closes it.
+                suffix = f"; session {command.session_id} was closed and must be reopened"
+            raise EngineError("; ".join(errors) + suffix)
         return result
 
-    def _discard_session(self, session_id: str) -> None:
+    def _discard_session(self, session_id: str) -> bool:
         session = self.sessions.pop(session_id, None)
         if session is None:
-            return
+            return False
         try:
             self.model.close_session(session.state)
         except Exception:
             logger.error(f"Closing session {session_id} failed on rank {self.rank}:\n{traceback.format_exc()}")
+        return True
 
     @torch.inference_mode()
     def _execute(self, command: Command) -> Any:
@@ -296,7 +301,7 @@ class InferenceEngine:
         if not isinstance(output, ModelOutput):
             raise TypeError(f"{type(self.model).__name__} returned {type(output).__name__}, not a ModelOutput")
         output.metadata["time_s"] = elapsed
-        if self.profiling:
+        if self.profiling and len(output):
             self._profiler.step()
         return output
 

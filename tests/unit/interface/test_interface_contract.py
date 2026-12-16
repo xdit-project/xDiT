@@ -145,6 +145,9 @@ def test_task_field_selects_the_request_type():
     assert isinstance(interface.parse_request({"task": "walk", "steps": 3}), Walk)
     with pytest.raises(ValueError, match=r"task: expected one of \['look', 'walk'\], got 'run'"):
         interface.parse_request({"task": "run"})
+    for bad_task in ([], {}):
+        with pytest.raises(ValueError, match=r"task: expected one of \['look', 'walk'\]"):
+            interface.parse_request({"task": bad_task})
     with pytest.raises(ValidationError, match="target"):
         interface.parse_request({"task": "look"})
     schema = interface.json_schemas()["request"]

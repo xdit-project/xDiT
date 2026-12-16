@@ -50,7 +50,9 @@ class RunSection(_Section):
     """Repetition, profiling and output for `xdit run`."""
 
     num_iterations: Optional[int] = Field(None, ge=1, description="Timed repetitions of the request file.")
-    warmup_calls: Optional[int] = Field(None, ge=0, description="Untimed calls before the timed repetitions.")
+    warmup_calls: Optional[int] = Field(
+        None, ge=0, description="Untimed passes over the entire request file before timed repetitions."
+    )
     output_directory: Optional[str] = Field(None, description="Directory for outputs, timings and profiles.")
     profile: Optional[bool] = Field(None, description="Profile with torch.profiler instead of timing.")
     profile_wait: Optional[int] = Field(None, ge=0, description="Profiler schedule: calls to skip.")

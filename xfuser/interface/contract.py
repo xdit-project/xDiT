@@ -98,7 +98,7 @@ class ModelInterface:
             return self.request_type.parse(data, base_dir=base_dir, allow_paths=allow_paths)
         tasks = self.tasks()
         task = data.get(TASK_FIELD) if isinstance(data, dict) else None
-        if task not in tasks:
+        if not isinstance(task, str) or task not in tasks:
             raise ValueError(f"{TASK_FIELD}: expected one of {sorted(tasks)}, got {task!r}")
         return tasks[task].parse(data, base_dir=base_dir, allow_paths=allow_paths)
 

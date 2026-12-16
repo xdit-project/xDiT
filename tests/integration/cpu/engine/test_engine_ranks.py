@@ -26,6 +26,7 @@ class Observe(Request):
 
     state: ArrayInput = array_field("Current state.", shape=(2,), unit="1")
     fail_on_rank: int = Field(-1, description="Raise on this rank, to test error reporting.")
+    emit_output: bool = Field(True, description="Return outputs; False simulates a history-only step.")
 
 
 class Options(Request):
@@ -80,6 +81,8 @@ class EchoPolicy(xFuserInterfaceModel):
     def step(self, state, request):
         current = request.state.numpy() * self._rank_factor(request)
         state["sum"] = current if state["sum"] is None else state["sum"] * state["decay"] + current
+        if not request.emit_output:
+            return ModelOutput()
         return self._output(state["sum"], "step")
 
     @classmethod
@@ -147,6 +150,20 @@ def _engine_worker(rank, world_size, init_method, result_queue, output_dir):
         # No rank kept s2, so it opens again on every rank.
         engine.submit(OpenSession("s2", options.parse({})))
         engine.submit(CloseSession("s2"))
+        # A failed step closes the session on every rank so state cannot drift between ranks.
+        try:
+            engine.submit(Step("s1", observe.parse({"state": [1.0, 0.0], "fail_on_rank": world_size - 1})))
+        except EngineError as e:
+            results["step_error"] = str(e)
+        results["sessions_after_step_error"] = sorted(engine.sessions)
+        try:
+            engine.submit(Step("s1", observe.parse({"state": [1.0, 0.0]})))
+        except EngineError as e:
+            results["step_after_close_error"] = str(e)
+        engine.submit(OpenSession("s1", options.parse({"decay": 0.5})))
+        results["reopened_step"] = (
+            engine.submit(Step("s1", observe.parse({"state": [1.0, 0.0]}))).get("actions").actions.tolist()
+        )
         engine.submit(CloseSession("s1"))
         engine.shutdown()
         np.testing.assert_allclose(results["infer"], [[factor, 2 * factor]])
@@ -203,6 +220,11 @@ def test_commands_run_on_every_rank_and_errors_reach_rank_zero(tmp_path, run_spa
     assert by_rank[0]["after_error"][0][0] == world_size * (world_size - 1) / 2 + 1
     assert f"rank {world_size - 1}: RuntimeError: cannot open the session" in by_rank[0]["open_error"]
     assert by_rank[0]["sessions_after_open_error"] == ["s1"]
+    assert f"rank {world_size - 1}: RuntimeError: failing as asked" in by_rank[0]["step_error"]
+    assert "session s1 was closed and must be reopened" in by_rank[0]["step_error"]
+    assert by_rank[0]["sessions_after_step_error"] == []
+    assert "No open session s1" in by_rank[0]["step_after_close_error"]
+    assert by_rank[0]["reopened_step"] == [[world_size * (world_size - 1) / 2 + 1, 0.0]]
     for rank in range(1, world_size):
         assert by_rank[rank] == []  # the worker closed its copies of the sessions
 
@@ -255,3 +277,40 @@ def test_run_main_profiles_the_timed_calls_on_every_rank(tmp_path, run_spawned):
     for rank in range(2):
         assert (output_dir / f"profile_trace_rank_{rank}.json.gz").stat().st_size > 0
     assert len(json.loads((output_dir / "timings.json").read_text())) == 1
+
+
+def test_run_main_profiles_only_timed_calls_when_steps_return_empty_outputs(tmp_path, run_spawned):
+    _require_gloo()
+    request_path = tmp_path / "episode.json"
+    request_path.write_text(
+        json.dumps(
+            {
+                "session": {"decay": 0.5},
+                "steps": [
+                    {"state": [1.0, 0.0], "emit_output": False},
+                    {"state": [0.0, 1.0], "emit_output": False},
+                    {"state": [1.0, 1.0], "emit_output": True},
+                ],
+            }
+        )
+    )
+    output_dir = tmp_path / "out"
+    profile = {
+        "num_iterations": 1,
+        "warmup_calls": 0,
+        "profile": True,
+        "profile_wait": 0,
+        "profile_warmup": 1,
+        "profile_active": 1,
+    }
+
+    run_spawned(
+        _run_main_worker,
+        f"file://{tmp_path / 'profile-empty-init'}",
+        world_size=2,
+        args=(str(output_dir), str(request_path), profile),
+    )
+
+    for rank in range(2):
+        assert (output_dir / f"profile_trace_rank_{rank}.json.gz").stat().st_size > 0
+    assert len(json.loads((output_dir / "timings.json").read_text())) == 2

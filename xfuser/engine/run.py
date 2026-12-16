@@ -118,20 +118,27 @@ def _drive(engine: InferenceEngine, plan: Plan, output_directory: Path, profilin
         log(f"Warmup pass {warmup + 1}/{args.warmup_calls}")
         _run_pass(engine, fresh_session_ids(plan), timed=False)
 
-    passes = args.num_iterations
+    calls_needed = args.profile_wait + args.profile_warmup + args.profile_active if profiling else 0
     if profiling:
-        calls_needed = args.profile_wait + args.profile_warmup + args.profile_active
-        passes = max(passes, -(-calls_needed // max(plan.calls(), 1)))
         # The profiler schedule counts the timed calls only, not the warmup passes.
         engine.submit(StartProfiler())
     timings: List[float] = []
     outputs = []
-    for iteration in range(passes):
-        log(f"Running iteration {iteration + 1}/{passes}")
+    iteration = 0
+    while iteration < args.num_iterations or (profiling and len(timings) < calls_needed):
+        iteration += 1
+        log(
+            f"Running iteration {iteration}/{args.num_iterations}"
+            if not profiling
+            else f"Running iteration {iteration}"
+        )
         # Only the outputs of the last pass are saved; release the previous ones first.
         outputs = []
         outputs, pass_timings = _run_pass(engine, fresh_session_ids(plan), timed=True)
         timings += pass_timings
+        if profiling and not pass_timings and iteration >= args.num_iterations:
+            log("Stopping profiling passes: the request file produced no timed calls.")
+            break
 
     output_directory.mkdir(parents=True, exist_ok=True)
     stem = engine.model.settings.output_name or "output"

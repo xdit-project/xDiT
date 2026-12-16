@@ -131,7 +131,9 @@ xdit --model Ideogram-4.6 --prompt "A travel poster that reads 'VISIT SALTWICK'"
 ```
 
 The runner requires `--num_hybrid_attn_high_precision_steps` with an explicit
-schedule, but the schedule sets the backends.
+schedule, but the schedule sets the backends. Ideogram 4 takes the same kind of
+schedule. Without CFG parallelism it runs two transformer forwards per step, so
+its list needs two entries per step.
 
 ### FlyDSL FP8 behavior
 

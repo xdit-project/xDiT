@@ -14,7 +14,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [01](step_01.md) | gate | Specification gate: packaging, and the single-step questions of Steps 02-12 | - | - | done |
 | [02](step_02.md) | code | Package skeleton, `conftest.py`, and the names of Appendix A | 01 | 01 | done |
 | [03](step_03.md) | spike | Spike A on Wan2.2 | 01 | 01 | done |
-| [04](step_04.md) | spike | Spike B on Wan2.2 | 01, 03 | 01 | pending |
+| [04](step_04.md) | spike | Spike B on Wan2.2 | 01, 03 | 01 | done |
 | [05](step_05.md) | code | CI-shared YAML reader and flag builders | 01, 02 | 01 | pending |
 | [06](step_06.md) | code | Component path syntax parser | 01, 02 | 01 | pending |
 | [07](step_07.md) | code | Pure RL80 replay-list functions | 01, 02 | 01 | pending |

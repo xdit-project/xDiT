@@ -22,6 +22,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             A, so the weights load in the dtypes that the runner model uses. "instance_a.md has no extension point in
             the load. If IB20 needs another load dtype, add one, and write it into the table of instance_a.md section
             2.4."
+         4. Facts of Step 04 ([_facts/wan22-spike-b-results.md](../_facts/wan22-spike-b-results.md),
+            [_facts/inference-param-cast-outside.md](../_facts/inference-param-cast-outside.md)): after
+            `initialize()`, the weights of Wan2.2 are bf16 inference tensors. A cast with `t.data = t.data.to(...)` in
+            the inference mode of each tensor converted all components to fp32, and the run and the replays worked. A
+            cast of an inference tensor outside inference mode succeeds, but each later forward with it raises.
       2. Undefined:
          1. Is the load dtype that the code of A gives the load dtype that IB20 requires for B, for each configuration
             of [index.md](../index.md) section 2.2.3? The facts of Step 04 give the evidence.
@@ -35,7 +40,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          dtype of B (candidate; the user decides).
       4. Used by: Steps 24, 28 and 35. If the definition adds an extension point, Step 24 has its method in
          `ExtensionPoints`, Step 28 has its call, and Step 35 has its method in `InstanceB`. Step 21 only in the case of
-         item 3.1.2.3.
+         item 3.1.2.3. The cast of Step 35 runs in the inference mode of each tensor (item 3.1.1.4).
       5. User decisions: none.
    2. **E23.2: the types in the signatures of the extension points.**
       1. Fixed by the sources:

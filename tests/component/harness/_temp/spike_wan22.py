@@ -1,9 +1,10 @@
-"""Spike A on Wan2.2: intercept, dump, read back and replay component calls.
+"""Spikes A and B on Wan2.2: intercept, dump, read back and replay component calls.
 
-Throwaway script of plan Step 03 (`_specification/plan/step_03.md`). It uses no harness code. Start it in
-`xDiT/tests/component/` with the command of Step 03.4.1 (torchrun, 8 ranks).
+Throwaway script of plan Steps 03 and 04 (`_specification/plan/step_03.md`, `step_04.md`). It uses no harness code.
+Start it in `xDiT/tests/component/` with torchrun on 8 ranks: `--instance a` (the default; the command of Step
+03.4.1) runs spike A, `--instance b` runs spike B.
 
-Each rank:
+Each rank of spike A:
 
 1. builds the flags of `wan2_2.default.gfx950` with `num_inference_steps: 5` and the forced settings of TD90, and
    builds and initializes the xDiT runner (Q03.3);
@@ -13,10 +14,23 @@ Each rank:
 3. reads each call back, replays it in the start order of the calls with the hooks inactive, and compares the result
    with the dumped output bitwise (Q03.5);
 4. writes `report.json` with the answers of Step 03.5 into its directory.
+
+Each rank of spike B (Q04.1-Q04.5):
+
+1. blocks the vendor packages before the first `import torch`, sets the fp32 matrix precision of IB10.1, and builds
+   and initializes the runner with the flags of A, `attention_backend: sdpa_efficient` and no
+   `cross_attention_backend`;
+2. casts the weights of `pipe.components` and of the modules outside them to fp32 and calls `run()` once, without
+   hooks and without dumps, under the dtype audit of IB30 (`DtypeAudit`);
+3. replays the dumped calls of A of its rank, with the inputs cast to fp32, the RNG states of A and the dtype audit
+   around each call, and records the deviations of its results from the outputs of A;
+4. writes `report_b.json` into the directory of A's dumps of its rank; it changes no file of A.
 """
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import copy
 import functools
 import hashlib
@@ -26,6 +40,7 @@ import math
 import os
 import platform
 import re
+import resource
 import struct
 import subprocess
 import sys
@@ -33,9 +48,32 @@ import time
 import traceback
 from pathlib import Path
 
-import torch
-import torch.distributed as dist
-import yaml
+# Q04.1. The vendor packages of B (IB10.4). A `None` entry in `sys.modules` makes each import of the package, and of
+# its submodules, raise `ModuleNotFoundError`, and makes `importlib.util.find_spec()` of the top-level name return
+# `None`; `importlib.metadata` still finds the installed distribution (_facts/sys-modules-none-block.md). The block
+# must precede the first `import torch`, because torch and the packages that it imports can import these packages.
+BLOCKED_PACKAGES = (
+    "aiter", "flash_attn", "flash_attn_interface", "flex_block_attn", "sageattention", "sol_attn",
+    "transformer_engine", "spas_sage_attn", "flashinfer", "flydsl",
+)
+
+
+def _parse_cli() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Spike A or spike B on Wan2.2 (plan Steps 03 and 04).")
+    parser.add_argument("--instance", choices=("a", "b"), default="a")
+    return parser.parse_args()
+
+
+CLI = _parse_cli()
+if CLI.instance == "b":
+    for _name in BLOCKED_PACKAGES:
+        sys.modules[_name] = None
+
+import torch  # noqa: E402  (after the block of the vendor packages)
+import torch.distributed as dist  # noqa: E402
+import yaml  # noqa: E402
+from torch.utils._python_dispatch import TorchDispatchMode  # noqa: E402
+from torch.utils._pytree import tree_flatten  # noqa: E402
 
 YAML_PATH = Path("/app/.ci/benchmark_configs/wan2_2.yaml")
 ENTRY = "wan2_2.default.gfx950"
@@ -68,10 +106,19 @@ EXPECTED_MECHANISM = {
     "pipe.vae.decode": "attribute_wrapper",
 }
 
+# Q04.2: the settings of B that replace (`B_ARGS`) or remove (`B_REMOVED_ARGS`) settings of A (IB80).
+B_ARGS = {"attention_backend": "sdpa_efficient"}
+B_REMOVED_ARGS = ("cross_attention_backend",)
+
 DATA_ROOT = Path(__file__).resolve().parent / "data" / "spike"
-# Step 03.4.1; recorded in the report because `sys.argv` of a worker holds only the script path.
-COMMAND = ("/opt/brr/brr run --gpus 8 -- env HSA_DISABLE_COREDUMP_ON_EXCEPTION=1 timeout --kill-after=60s 20m "
-           "torchrun --standalone --nproc_per_node=8 harness/_temp/spike_wan22.py")
+# Step 03.4.1 and Step 04.4 (the user set 20 minutes for this run of B); recorded in the report, because `sys.argv`
+# of a worker holds only the script path and its options.
+COMMANDS = {
+    "a": ("/opt/brr/brr run --gpus 8 -- env HSA_DISABLE_COREDUMP_ON_EXCEPTION=1 timeout --kill-after=60s 20m "
+          "torchrun --standalone --nproc_per_node=8 harness/_temp/spike_wan22.py"),
+    "b": ("/opt/brr/brr run --gpus 8 -- env HSA_DISABLE_COREDUMP_ON_EXCEPTION=1 timeout --kill-after=60s 20m "
+          "torchrun --standalone --nproc_per_node=8 harness/_temp/spike_wan22.py --instance b"),
+}
 
 
 def _exc_text(exc: BaseException) -> str:
@@ -94,13 +141,18 @@ def _json_float(x: float) -> float | str:
 # Flags and runner (Q03.3)
 
 
-def build_flags() -> list[str]:
-    """Flags of the entry with the override and TD90, by the CI rules (test_definition.md, section 3.1.6)."""
+def build_flags(instance: str) -> list[str]:
+    """Flags of the entry with the override, TD90 and, in B, the settings of B (test_definition.md, section 3.2), by
+    the CI rules (test_definition.md, section 3.1.6)."""
     entries = yaml.safe_load(YAML_PATH.read_text())
     entry = next(e for e in entries if isinstance(e, dict) and e.get("name") == ENTRY)
     args = copy.deepcopy(entry.get("args") or {})
     args.update(OVERRIDE_ARGS)
     args.update(FORCED_ARGS)
+    if instance == "b":
+        args.update(B_ARGS)
+        for key in B_REMOVED_ARGS:
+            args.pop(key, None)
     flags = ["--model", entry["model"]]
     for key, value in args.items():
         flag = f"--{key}"
@@ -118,14 +170,19 @@ def build_flags() -> list[str]:
     return flags
 
 
-def parse_flags(flags: list[str]):
+def parse_flags(flags: list[str], instance: str):
     from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 
     ns = xFuserArgs.add_runner_args(FlexibleArgumentParser(description="xFuser Arguments")).parse_args(flags)
-    # Check after the parse (test_definition.md, section 3.2.4.1).
-    for key, value in FORCED_ARGS.items():
+    # Check after the parse (test_definition.md, sections 3.2.4.1 and 3.2.4.2). `None` is the parser default of a
+    # removed setting.
+    expected = dict(FORCED_ARGS)
+    if instance == "b":
+        expected.update(B_ARGS)
+        expected.update(dict.fromkeys(B_REMOVED_ARGS))
+    for key, value in expected.items():
         if getattr(ns, key) != value:
-            raise RuntimeError(f"forced setting {key}={value!r} did not take effect: {getattr(ns, key)!r}")
+            raise RuntimeError(f"setting {key}={value!r} did not take effect: {getattr(ns, key)!r}")
     return ns
 
 
@@ -143,11 +200,12 @@ def byte_view(t: torch.Tensor) -> torch.Tensor:
     return x.view(torch.uint8)
 
 
-def describe(obj: object, groups: dict[int, int]) -> dict:
+def describe(obj: object, groups: dict[int, int], hashes: bool = True) -> dict:
     """Describe the containers and leaves of `obj`.
 
     `groups` maps the data pointer of each storage met so far to a group number, so that storage sharing between
-    the tensors of one call shows as equal `storage_group` values, independent of the addresses.
+    the tensors of one call shows as equal `storage_group` values, independent of the addresses. `hashes=False`
+    omits the sha256 values, which copy each whole storage to the host; the layout records of B need no values.
     """
     d: dict = {"type": _qualname(obj)}
     if isinstance(obj, torch.Tensor):
@@ -169,18 +227,21 @@ def describe(obj: object, groups: dict[int, int]) -> dict:
                 storage_offset=obj.storage_offset(),
                 storage_nbytes=storage.nbytes(),
                 storage_group=groups.setdefault(storage.data_ptr(), len(groups)),
-                sha256=hashlib.sha256(byte_view(obj).cpu().numpy()).hexdigest(),
-                # FD30.1 requires the whole storage, not only the viewed bytes, to be restored.
-                storage_sha256=hashlib.sha256(
-                    torch.empty(0, dtype=torch.uint8, device=storage.device).set_(storage).cpu().numpy()
-                ).hexdigest(),
             )
+            if hashes:
+                d.update(
+                    sha256=hashlib.sha256(byte_view(obj).cpu().numpy()).hexdigest(),
+                    # FD30.1 requires the whole storage, not only the viewed bytes, to be restored.
+                    storage_sha256=hashlib.sha256(
+                        torch.empty(0, dtype=torch.uint8, device=storage.device).set_(storage).cpu().numpy()
+                    ).hexdigest(),
+                )
     elif isinstance(obj, torch.nn.Module):
         d["module"] = True
     elif isinstance(obj, (list, tuple)):
-        d["items"] = [describe(v, groups) for v in obj]
+        d["items"] = [describe(v, groups, hashes) for v in obj]
     elif isinstance(obj, dict):
-        d["items"] = {repr(k): describe(v, groups) for k, v in obj.items()}
+        d["items"] = {repr(k): describe(v, groups, hashes) for k, v in obj.items()}
     else:
         text = repr(obj)
         d["repr"] = text if len(text) <= 120 else text[:117] + "..."
@@ -214,35 +275,277 @@ def readback_diffs(before: dict, after: dict, path: str = "") -> list[str]:
     return diffs
 
 
-def compare(expected: object, actual: object, path: str = "") -> list[dict]:
-    """Bitwise comparison of RL100.6; for each tensor that differs, its maximum absolute deviation in float64."""
+def _walk_pair(expected: object, actual: object, path: str, on_tensor) -> list[dict]:
+    """Walk the containers of `expected` and `actual` together and return the records of their differences.
+
+    `on_tensor(expected, actual, where)` returns the records of two tensors of the same type; the walk itself records
+    the differences of types, lengths, keys and non-tensor leaves (floats bitwise).
+    """
     where = path or "<root>"
     if type(expected) is not type(actual):
         return [{"path": where, "what": f"type {_qualname(expected)} != {_qualname(actual)}"}]
     if isinstance(expected, torch.Tensor):
-        if expected.is_quantized or actual.is_quantized:
-            # The byte view of a quantized tensor kills the process (_facts/quantized-byte-view-crash.md).
-            return [{"path": where, "what": "quantized tensor; not compared"}]
-        if expected.dtype != actual.dtype or expected.shape != actual.shape:
-            return [{"path": where, "what": f"{expected.dtype}{list(expected.shape)} != "
-                                            f"{actual.dtype}{list(actual.shape)}"}]
-        if torch.equal(byte_view(expected), byte_view(actual.to(expected.device))):
-            return []
-        dev = (expected.detach().double() - actual.detach().to(expected.device).double()).abs().max().item()
-        return [{"path": where, "what": "values differ", "max_abs_dev_f64": _json_float(dev)}]
+        return on_tensor(expected, actual, where)
     if isinstance(expected, (list, tuple)):
         if len(expected) != len(actual):
             return [{"path": where, "what": f"length {len(expected)} != {len(actual)}"}]
-        return [d for i, (e, a) in enumerate(zip(expected, actual)) for d in compare(e, a, f"{path}[{i}]")]
+        return [d for i, (e, a) in enumerate(zip(expected, actual))
+                for d in _walk_pair(e, a, f"{path}[{i}]", on_tensor)]
     if isinstance(expected, dict):
         if list(expected) != list(actual):
             return [{"path": where, "what": "keys differ"}]
-        return [d for k in expected for d in compare(expected[k], actual[k], f"{path}[{k!r}]")]
+        return [d for k in expected for d in _walk_pair(expected[k], actual[k], f"{path}[{k!r}]", on_tensor)]
     if isinstance(expected, float):
         same = struct.pack("<d", expected) == struct.pack("<d", actual)
     else:
         same = expected == actual
     return [] if same else [{"path": where, "what": f"{expected!r} != {actual!r}"}]
+
+
+def _bitwise_tensor(expected: torch.Tensor, actual: torch.Tensor, where: str) -> list[dict]:
+    if expected.is_quantized or actual.is_quantized:
+        # The byte view of a quantized tensor kills the process (_facts/quantized-byte-view-crash.md).
+        return [{"path": where, "what": "quantized tensor; not compared"}]
+    if expected.dtype != actual.dtype or expected.shape != actual.shape:
+        return [{"path": where, "what": f"{expected.dtype}{list(expected.shape)} != "
+                                        f"{actual.dtype}{list(actual.shape)}"}]
+    if torch.equal(byte_view(expected), byte_view(actual.to(expected.device))):
+        return []
+    dev = (expected.detach().double() - actual.detach().to(expected.device).double()).abs().max().item()
+    return [{"path": where, "what": "values differ", "max_abs_dev_f64": _json_float(dev)}]
+
+
+def compare(expected: object, actual: object, path: str = "") -> list[dict]:
+    """Bitwise comparison of RL100.6; for each tensor that differs, its maximum absolute deviation in float64."""
+    return _walk_pair(expected, actual, path, _bitwise_tensor)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Casts, deviations, matrix precision and memory of B (Q04.2-Q04.5)
+
+
+@functools.lru_cache(maxsize=None)  # The audit calls it for each tensor of each operation.
+def less_precise_than_fp32(dtype: torch.dtype) -> bool:
+    """The mantissa rule of IB18: floating and complex dtypes with fewer mantissa bits (a larger `eps`) than fp32.
+    IB18 exempts only boolean and integer dtypes, so a complex dtype counts by its real part (`complex32`)."""
+    if dtype.is_complex:
+        dtype = dtype.to_real()
+    if not dtype.is_floating_point:
+        return False
+    try:
+        return torch.finfo(dtype).eps > torch.finfo(torch.float32).eps
+    except (TypeError, NotImplementedError):
+        # Sub-byte floats such as `float4_e2m1fn_x2` have no `finfo`; all of them have fewer bits than fp32.
+        return True
+
+
+def fp32_target(dtype: torch.dtype) -> torch.dtype:
+    """The reference dtype for a tensor that `less_precise_than_fp32()` selects: a complex tensor keeps its imaginary
+    part (`complex64`), any other becomes `float32`."""
+    return torch.complex64 if dtype.is_complex else torch.float32
+
+
+def cast_to_fp32(obj: object) -> object:
+    """The plain cast of the inputs of A (Q04.5, IB18). It keeps neither strides nor storage sharing; the layout
+    records of the replays show the effect."""
+    if isinstance(obj, torch.Tensor):
+        return obj.to(fp32_target(obj.dtype)) if less_precise_than_fp32(obj.dtype) else obj
+    if isinstance(obj, tuple):
+        return tuple(cast_to_fp32(v) for v in obj)
+    if isinstance(obj, list):
+        return [cast_to_fp32(v) for v in obj]
+    if isinstance(obj, dict):
+        return {k: cast_to_fp32(v) for k, v in obj.items()}
+    return obj
+
+
+def _deviation_tensor(expected: torch.Tensor, actual: torch.Tensor, where: str) -> list[dict]:
+    rec = {"path": where, "dtype_a": str(expected.dtype), "dtype_b": str(actual.dtype),
+           "shape_a": list(expected.shape), "shape_b": list(actual.shape)}
+    if expected.shape != actual.shape or expected.numel() == 0:
+        rec["what"] = "shapes differ" if expected.shape != actual.shape else "empty"
+        return [rec]
+    a = expected.detach().to(device=actual.device, dtype=torch.float64)
+    b = actual.detach().to(torch.float64)
+    a_norm, b_norm = torch.linalg.vector_norm(a), torch.linalg.vector_norm(b)
+    diff = b - a
+    rec.update(
+        max_abs_dev=_json_float(diff.abs().max().item()),
+        rel_l2=_json_float((torch.linalg.vector_norm(diff) / a_norm).item()),
+        cosine=_json_float((torch.sum(a * b) / (a_norm * b_norm)).item()),
+    )
+    return [rec]
+
+
+def deviations(expected: object, actual: object, path: str = "") -> list[dict]:
+    """For each tensor of A's output `expected` and B's result `actual`: the dtypes, the sizes, and in float64 the
+    maximum absolute deviation, the relative L2 deviation `|b - a|_2 / |a|_2` and the cosine similarity (Q04.5)."""
+    return _walk_pair(expected, actual, path, _deviation_tensor)
+
+
+def _dtype_counts(module: torch.nn.Module) -> dict:
+    """Counts of the parameters and the buffers of `module` by dtype, and of those that are inference tensors."""
+    counts: dict = {}
+    for kind, tensors in (("parameters", module.parameters()), ("buffers", module.buffers())):
+        by_dtype: dict[str, int] = {}
+        inference = 0
+        for t in tensors:
+            by_dtype[str(t.dtype)] = by_dtype.get(str(t.dtype), 0) + 1
+            inference += t.is_inference()
+        counts[kind] = {"dtypes": by_dtype, "inference_tensors": inference}
+    return counts
+
+
+def _cast_module(module: torch.nn.Module, seen: set[int]) -> dict:
+    """Cast the parameters and buffers less precise than fp32 of `module` to `fp32_target()` in place (Q04.3); return the
+    record of the module. `seen` holds the ids of the tensors already met, so a shared tensor is cast once."""
+    # "before_cast", not "after_load": a module outside the components can hold a component, cast already.
+    entry = {"type": _qualname(module), "before_cast": _dtype_counts(module), "cast": 0}
+    for t in [*module.parameters(), *module.buffers()]:
+        if id(t) in seen:
+            continue
+        seen.add(id(t))
+        if less_precise_than_fp32(t.dtype):
+            # `initialize()` runs under `inference_mode()`, so the weights are inference tensors. A cast of an
+            # inference tensor outside that mode succeeds, but the new tensor has no version counter, and each
+            # later forward raises (_facts/inference-param-cast-outside.md). The cast thus keeps the mode of t.
+            with torch.inference_mode(t.is_inference()):
+                t.data = t.data.to(fp32_target(t.dtype))
+            entry["cast"] += 1
+    entry["after_cast"] = _dtype_counts(module)
+    return entry
+
+
+def _plain_attribute_tensors(name: str, module: torch.nn.Module, scanned: set[int]) -> list[dict]:
+    """The tensors in `vars(m)` of the submodules `m` of `module` that are not in `scanned` (ids), which it extends."""
+    # Parameters and buffers live in `_parameters` and `_buffers`, so each tensor in `vars(m)` is a plain attribute,
+    # which the cast does not reach.
+    found = []
+    for module_name, m in module.named_modules():
+        if id(m) in scanned:
+            continue
+        scanned.add(id(m))
+        found += [{"where": f"{name}.{module_name}.{attr}" if module_name else f"{name}.{attr}",
+                   "dtype": str(value.dtype), "shape": list(value.shape), "device": str(value.device)}
+                  for attr, value in vars(m).items() if isinstance(value, torch.Tensor)]
+    return found
+
+
+def modules_outside_components(model: object, components: dict) -> list[tuple[str, torch.nn.Module]]:
+    """The modules that the walk of Q04.3 (Step 04.8.3.2) finds and that no module of `components` reaches.
+
+    The walk is that of `_set_eval_mode()` of the xDiT runner (base_model.py:608-640): the attributes of `model` and
+    of its attribute objects, two levels deep. A module that holds a module of `components` stays in the list; the
+    cast meets each tensor once, so the shared tensors are not cast twice.
+    """
+    reached = {id(m) for c in components.values() if isinstance(c, torch.nn.Module) for m in c.modules()}
+    candidates = []
+    for name, value in vars(model).items():
+        if isinstance(value, torch.nn.Module):
+            candidates.append((name, value))
+        elif isinstance(getattr(value, "__dict__", None), dict):
+            candidates.extend((f"{name}.{sub_name}", sub_value) for sub_name, sub_value in vars(value).items()
+                              if isinstance(sub_value, torch.nn.Module))
+    found, ids = [], set()
+    for name, module in candidates:
+        if id(module) not in reached and id(module) not in ids:
+            ids.add(id(module))
+            found.append((name, module))
+    return found
+
+
+def cast_weights(model: object) -> dict:
+    """Q04.3: cast the weights of the modules of `model.pipe.components` and of the modules outside them to the
+    reference dtype (`fp32_target()`) in place, and record their dtype counts and the tensors that are plain attributes."""
+    seen: set[int] = set()
+    scanned: set[int] = set()
+    components = model.pipe.components
+    rec: dict = {"components": {}, "outside_components": {}, "non_module_components": {},
+                 "plain_attribute_tensors": []}
+    for name, component in components.items():
+        if not isinstance(component, torch.nn.Module):
+            rec["non_module_components"][name] = _qualname(component)
+            continue
+        rec["components"][name] = _cast_module(component, seen)
+        rec["plain_attribute_tensors"] += _plain_attribute_tensors(name, component, scanned)
+    for name, module in modules_outside_components(model, components):
+        rec["outside_components"][name] = _cast_module(module, seen)
+        rec["plain_attribute_tensors"] += _plain_attribute_tensors(name, module, scanned)
+    return rec
+
+
+# The known limits of `DtypeAudit` (known_limitations.md, section "The dtype audit of B is partial and never fails a
+# case"); the report and the summary carry them, so that an empty audit result is not read as a full proof.
+AUDIT_LIMITS = (
+    "kernels that bypass the PyTorch dispatcher (for example Triton kernels launched from Python) are not seen",
+    "under torch.inference_mode() a composite operation (for example aten::linear) is seen as one operation, "
+    "not the operations inside it",
+    "operations that the code under test runs in its own threads are not seen (the audit is thread-local)",
+)
+
+
+class DtypeAudit(TorchDispatchMode):
+    """The dtype audit of IB30 (Q04.7) for one scope: the run of B or one replay call.
+
+    It records, and does not stop anything: the count of all operations (so that an empty result shows that the
+    audit was active), each operation with a floating tensor less precise than fp32 among its inputs and outputs,
+    and each operation outside the `aten` namespace. Only operations that go through the dispatcher are seen.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.operations = 0
+        self.imprecise: dict[str, dict] = {}
+        self.non_aten: dict[str, int] = {}
+        self.errors: list[str] = []
+        self.error_count = 0
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        kwargs = kwargs or {}
+        out = func(*args, **kwargs)
+        self.operations += 1
+        try:  # The audit records and never stops the code under test (Q04.7).
+            name = func.name() if hasattr(func, "name") else str(func)
+            if getattr(func, "namespace", None) != "aten":
+                self.non_aten[name] = self.non_aten.get(name, 0) + 1
+            low = {str(t.dtype) for t in tree_flatten((args, kwargs, out))[0]
+                   if isinstance(t, torch.Tensor) and less_precise_than_fp32(t.dtype)}
+            if low:
+                entry = self.imprecise.setdefault(name, {"count": 0, "dtypes": []})
+                entry["count"] += 1
+                entry["dtypes"] = sorted(set(entry["dtypes"]) | low)
+        except Exception as exc:
+            self.error_count += 1
+            if len(self.errors) < 10:  # Text only (_facts/stored-exception-keeps-locals.md); bounded.
+                self.errors.append(f"{func}: {type(exc).__name__}: {exc}")
+        return out
+
+    def record(self) -> dict:
+        return {"operations": self.operations, "imprecise": self.imprecise, "non_aten": self.non_aten,
+                "error_count": self.error_count, "errors": self.errors}
+
+
+def set_fp32_matrix_precision() -> None:
+    """IB10.1 (Q04.2): full fp32 matrix precision, before the build of the runner."""
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    torch.set_float32_matmul_precision("highest")
+
+
+def matrix_precision() -> dict:
+    # Recorded at several points, because xDiT code could change the settings that `set_fp32_matrix_precision()` set.
+    return {"cuda_matmul_allow_tf32": torch.backends.cuda.matmul.allow_tf32,
+            "cudnn_allow_tf32": torch.backends.cudnn.allow_tf32,
+            "float32_matmul_precision": torch.get_float32_matmul_precision()}
+
+
+def memory_point() -> dict:
+    """Q04.4: the device peaks since the last point, and the free and total device memory; resets the peaks."""
+    free, total = torch.cuda.mem_get_info()
+    point = {"max_memory_allocated": torch.cuda.max_memory_allocated(),
+             "max_memory_reserved": torch.cuda.max_memory_reserved(), "free": free, "total": total}
+    torch.cuda.reset_peak_memory_stats()
+    return point
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -282,7 +585,7 @@ class Spike:
 
     @staticmethod
     def class_swap_test(obj: object) -> str:
-        """Try the class swap of component_paths.md, section 5.3, and undo it at once (section 3.2, item 2)."""
+        """Try the class swap of component_paths.md, section 5.3, and undo it at once (section 3.2.2)."""
         cls = type(obj)
         try:
             sub = type(cls)(cls.__name__, (cls,), {"__slots__": (), "__qualname__": cls.__qualname__,
@@ -488,8 +791,8 @@ class Spike:
             self._replay_one(call)
             after_each()
 
-    def _load(self, call: dict, rep: dict):
-        """Read the files of a call back; return (inputs, outputs) or (None, None) with `not_replayed` set."""
+    def _read_files(self, call: dict, rep: dict):
+        """Read the files of a call; return (inputs, outputs) or (None, None) with `not_replayed` set."""
         if not call.get("dumped"):
             rep["not_replayed"] = f"not dumped: {call.get('not_dumped') or call.get('raised')}"
             return None, None
@@ -503,7 +806,13 @@ class Spike:
             except Exception as exc:  # Q03.6
                 rep["not_replayed"] = f"{path}: {type(exc).__name__}: {exc}"
                 return None, None
-        inputs, outputs = loaded
+        return loaded[0], loaded[1]
+
+    def _load(self, call: dict, rep: dict):
+        """Read the files of a call back and check them against the descriptions of the run."""
+        inputs, outputs = self._read_files(call, rep)
+        if inputs is None:
+            return None, None
         # Separate tries, so that a failure for the inputs keeps the result for the output.
         try:
             groups: dict[int, int] = {}
@@ -545,7 +854,7 @@ class Spike:
                 torch.set_rng_state(inputs["cpu_rng"])
                 torch.cuda.set_rng_state(inputs["cuda_rng"])
                 start = time.monotonic()
-                with torch.inference_mode():
+                with torch.inference_mode(), self._audit(rep):
                     result = self.replay_targets[call["element"]](*inputs["args"], **inputs["kwargs"])
                 torch.cuda.synchronize()
                 rep["seconds"] = round(time.monotonic() - start, 3)
@@ -560,13 +869,78 @@ class Spike:
         if inputs is not None and "exception" not in rep:
             try:
                 with torch.inference_mode():
-                    diffs = compare(outputs["output"], result)
-                rep["bitwise_equal"] = not diffs
-                rep["diffs"] = diffs
+                    self._compare(rep, outputs["output"], result)
             except Exception as exc:
                 rep["compare_error"] = f"{type(exc).__name__}: {exc}"
                 self.hook_errors.append({"stem": call["stem"], "where": "compare", "error": _exc_text(exc)})
         del inputs, outputs, result
+
+    @staticmethod
+    def _audit(rep: dict):
+        """The context of a replay call: none in A; the dtype audit in B (`SpikeB._audit`)."""
+        return contextlib.nullcontext()
+
+    @staticmethod
+    def _compare(rep: dict, expected: object, result: object) -> None:
+        diffs = compare(expected, result)
+        rep["bitwise_equal"] = not diffs
+        rep["diffs"] = diffs
+
+
+class SpikeB(Spike):
+    """The replays of the dumps of A in B (Q04.5). B installs no hooks and writes no dumps.
+
+    `calls` holds the calls of A's `report.json` of the same rank, in start order, so `replay_all()` replays them in
+    the order of spike A, with its lock step. Each replay reads the files of A, casts the inputs to fp32, uses the
+    RNG states of A, and records the deviations of the result of B from the output of A.
+
+    The hook state that `Spike` sets up (`active`, `counts`, `stacks`, `elements`) stays unused, and `hook_errors`
+    holds the errors of the replays, so that the replay loop of `Spike` works unchanged.
+    """
+
+    def __init__(self, rank: int, out_dir: Path, a_calls: list[dict]) -> None:
+        super().__init__(rank, out_dir)
+        # The fields that the replay loop reads; the descriptions of A's run stay in A's report.
+        keys = ("seq", "element", "n", "stem", "dumped", "not_dumped", "raised")
+        self.calls = [{k: c[k] for k in keys if k in c} for c in sorted(a_calls, key=lambda c: c["seq"])]
+
+    def resolve_targets(self, model: object) -> None:
+        # Without wrappers in B, the attribute `pipe.vae.decode` is the original value, the replay target of A.
+        for element in ELEMENTS:
+            self.replay_targets[element] = self.resolve(model, element)[1]
+
+    def _load(self, call: dict, rep: dict):
+        # Spike A checked the read-back of these files against the descriptions of its run; B does not repeat it.
+        inputs, outputs = self._read_files(call, rep)
+        if inputs is None:
+            return None, None
+        try:
+            with torch.inference_mode():
+                layouts = {"before_cast": describe({"args": inputs["args"], "kwargs": inputs["kwargs"]}, {},
+                                                   hashes=False)}
+                inputs = {**inputs, "args": cast_to_fp32(inputs["args"]), "kwargs": cast_to_fp32(inputs["kwargs"])}
+                layouts["after_cast"] = describe({"args": inputs["args"], "kwargs": inputs["kwargs"]}, {},
+                                                 hashes=False)
+            rep["input_layouts"] = layouts
+        except Exception as exc:
+            rep["not_replayed"] = f"cast of the inputs: {type(exc).__name__}: {exc}"
+            self.hook_errors.append({"stem": call["stem"], "where": "cast_inputs", "error": _exc_text(exc)})
+            return None, None
+        return inputs, outputs
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _audit(rep: dict):
+        audit = DtypeAudit()
+        try:
+            with audit:
+                yield
+        finally:
+            rep["audit"] = audit.record()
+
+    @staticmethod
+    def _compare(rep: dict, expected: object, result: object) -> None:
+        rep["deviations"] = deviations(expected, result)
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -582,80 +956,172 @@ def _git(directory: Path, *args: str) -> str:
         return f"unknown: {exc}"
 
 
+def _replay_phase(spike: Spike, report: dict, write_report) -> None:
+    dist.barrier()
+    start = time.monotonic()
+    spike.replay_all(write_report)
+    report["same_order_on_all_ranks"] = spike.same_order_on_all_ranks
+    report["phases"]["replay_s"] = round(time.monotonic() - start, 1)
+    write_report()
+
+
+def _run_a(runner, input_args: dict, spike: Spike, report: dict, write_report) -> dict:
+    """Spike A after `initialize()`: hooked run with dumps, then the replays; returns the summary of the rank."""
+    spike.install(runner.model)
+    t1 = time.monotonic()
+    spike.active = True
+    try:
+        with torch.inference_mode():
+            runner.run(input_args)
+    finally:
+        spike.active = False
+    report["phases"]["run_s"] = round(time.monotonic() - t1, 1)
+    write_report()
+
+    _replay_phase(spike, report, write_report)
+    return {
+        "counts": spike.counts,
+        "dumped": sum(bool(c.get("dumped")) for c in spike.calls),
+        "bitwise_equal": sum(bool(c.get("replay", {}).get("bitwise_equal")) for c in spike.calls),
+        "replayed": sum("bitwise_equal" in c.get("replay", {}) for c in spike.calls),
+    }
+
+
+def _run_b(runner, input_args: dict, spike: SpikeB, report: dict, write_report) -> dict:
+    """Spike B after `initialize()` (Q04.3-Q04.5): weight cast, run without hooks, replays of the dumps of A, with
+    the memory points of Q04.4; returns the summary of the rank."""
+    from xfuser.core.distributed.runtime_state import get_runtime_state
+
+    # The backends that xDiT uses after the build, as evidence for IB80 (Step 04.5.1); `str()`, because a backend is
+    # an `AttentionBackendType` member.
+    state = get_runtime_state()
+    report["attention_backends"] = {"self": str(state.attention_backend),
+                                    "cross": str(state.get_cross_attention_backend())}
+    memory = report["memory"]
+    memory["after_initialize"] = memory_point()
+    report["matrix_precision"]["after_initialize"] = matrix_precision()
+    t1 = time.monotonic()
+    report["weight_cast"] = cast_weights(runner.model)
+    torch.cuda.synchronize()  # The time of the cast includes its device work, not only the launches.
+    report["phases"]["cast_s"] = round(time.monotonic() - t1, 1)
+    memory["after_cast"] = memory_point()
+    write_report()
+
+    t2 = time.monotonic()
+    audit = DtypeAudit()
+    try:
+        # Only the run is audited: the work of the script before and after it is not code under test (Q04.7).
+        with torch.inference_mode(), audit:
+            runner.run(input_args)
+    finally:
+        report["audit_run"] = audit.record()
+    report["phases"]["run_s"] = round(time.monotonic() - t2, 1)
+    memory["after_run"] = memory_point()
+    report["matrix_precision"]["after_run"] = matrix_precision()
+    write_report()
+
+    spike.resolve_targets(runner.model)
+    _replay_phase(spike, report, write_report)
+    memory["after_replays"] = memory_point()
+    write_report()
+    replay_audits = [c["replay"]["audit"] for c in spike.calls if "audit" in c.get("replay", {})]
+    return {
+        "calls_of_a": len(spike.calls),
+        "replayed": sum("deviations" in c.get("replay", {}) for c in spike.calls),
+        "max_abs_dev": {c["stem"]: [d.get("max_abs_dev") for d in c["replay"]["deviations"]]
+                        for c in spike.calls if "deviations" in c.get("replay", {})},
+        # IB30 warnings (Q04.7): the imprecise and the non-`aten` operations of the run and of the replays.
+        "audit_run": {"operations": report["audit_run"]["operations"],
+                      "imprecise": sorted(report["audit_run"]["imprecise"]),
+                      "non_aten": sorted(report["audit_run"]["non_aten"]),
+                      "error_count": report["audit_run"]["error_count"]},
+        "audit_replays": {
+            "audited": len(replay_audits),
+            "operations": sum(a["operations"] for a in replay_audits),
+            "imprecise": sorted({op for a in replay_audits for op in a["imprecise"]}),
+            "non_aten": sorted({op for a in replay_audits for op in a["non_aten"]}),
+            "error_count": sum(a["error_count"] for a in replay_audits),
+        },
+    }
+
+
 def main() -> int:
     rank = int(os.environ["RANK"])
+    instance = CLI.instance
     out_dir = DATA_ROOT / f"rank{rank}"
-    if out_dir.exists() and any(out_dir.iterdir()):
-        # Dumps of two runs must not mix; no script deletes a data directory (harness_tests.md, section 4.5).
-        print(f"rank {rank}: {out_dir} is not empty; remove it first", file=sys.stderr)
-        return 2
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if instance == "a":
+        if out_dir.exists() and any(out_dir.iterdir()):
+            # Dumps of two runs must not mix; no script deletes a data directory (harness_tests.md, section 4.5).
+            print(f"rank {rank}: {out_dir} is not empty; remove it first", file=sys.stderr)
+            return 2
+        out_dir.mkdir(parents=True, exist_ok=True)
+        report_path = out_dir / "report.json"
+        spike: Spike = Spike(rank, out_dir)
+    else:
+        # B replays only the dumps of a complete run of A. It writes its own report and no other file (Step 04.3.3).
+        # The report of an earlier run of B goes first, so that a refusal below leaves no old result in place.
+        report_path = out_dir / "report_b.json"
+        report_path.unlink(missing_ok=True)
+        try:
+            a_report = json.loads((out_dir / "report.json").read_text())
+        except (OSError, ValueError) as exc:
+            print(f"rank {rank}: no readable report of A in {out_dir}: {exc}", file=sys.stderr)
+            return 2
+        if a_report.get("finished") is not True:
+            print(f"rank {rank}: the run of A in {out_dir} did not finish", file=sys.stderr)
+            return 2
+        spike = SpikeB(rank, out_dir, a_report["calls"])
+        set_fp32_matrix_precision()
 
-    from xfuser.runner import setup_logging, xFuserModelRunner
-    import diffusers
-
-    setup_logging()
     report: dict = {
         "rank": rank,
-        "command": COMMAND,
+        "instance": instance,
+        "command": COMMANDS[instance],
         "xdit_commit": _git(Path(__file__).resolve().parent, "rev-parse", "HEAD"),
         "xdit_dirty_xfuser": _git(Path(__file__).resolve().parent, "status", "--porcelain", "--", "../../../../xfuser"),
         "torch": torch.__version__,
         "hip": torch.version.hip,
-        "diffusers": diffusers.__version__,
-        "diffusers_commit": _git(Path(diffusers.__file__).resolve().parent, "rev-parse", "HEAD"),
         "python": platform.python_version(),
         "TORCH_FORCE_WEIGHTS_ONLY_LOAD": os.environ.get("TORCH_FORCE_WEIGHTS_ONLY_LOAD"),
         "phases": {},
     }
-    spike = Spike(rank, out_dir)
+    if instance == "b":
+        report.update(blocked_packages=list(BLOCKED_PACKAGES), audit_limits=list(AUDIT_LIMITS), memory={},
+                      matrix_precision={"before_build": matrix_precision()})
 
     def write_report() -> None:
-        report.update(elements=spike.elements, counts=spike.counts,
-                      expected_counts=EXPECTED_CALLS, calls=spike.calls, hook_errors=spike.hook_errors)
-        (out_dir / "report.json").write_text(json.dumps(report, indent=1, allow_nan=False, default=str))
+        if instance == "a":
+            report.update(elements=spike.elements, counts=spike.counts, expected_counts=EXPECTED_CALLS)
+        report.update(calls=spike.calls, hook_errors=spike.hook_errors)
+        report_path.write_text(json.dumps(report, indent=1, allow_nan=False, default=str))
 
-    t0 = time.monotonic()
     try:
-        flags = build_flags()
+        # Inside the `try`, so that the report records an import that the block of B breaks (Step 04.5.1).
+        from xfuser.runner import setup_logging, xFuserModelRunner
+        import diffusers
+
+        setup_logging()
+        report.update(diffusers=diffusers.__version__,
+                      diffusers_commit=_git(Path(diffusers.__file__).resolve().parent, "rev-parse", "HEAD"))
+        t0 = time.monotonic()  # After the imports and the `git` call, as in spike A, so that the phase times compare.
+        flags = build_flags(instance)
         report["flags"] = flags
-        ns = parse_flags(flags)
+        ns = parse_flags(flags, instance)
         runner = xFuserModelRunner(vars(ns))
         runner.print_args(vars(ns))
         input_args = runner.preprocess_args(vars(ns))
         runner.initialize(input_args)
         report["phases"]["initialize_s"] = round(time.monotonic() - t0, 1)
 
-        spike.install(runner.model)
-        t1 = time.monotonic()
-        spike.active = True
-        try:
-            with torch.inference_mode():
-                runner.run(input_args)
-        finally:
-            spike.active = False
-        report["phases"]["run_s"] = round(time.monotonic() - t1, 1)
-        write_report()
-
-        dist.barrier()
-        t2 = time.monotonic()
-        spike.replay_all(write_report)
-        report["same_order_on_all_ranks"] = spike.same_order_on_all_ranks
-        report["phases"]["replay_s"] = round(time.monotonic() - t2, 1)
-        write_report()
-
-        summary = {
-            "rank": rank,
-            "counts": spike.counts,
-            "dumped": sum(bool(c.get("dumped")) for c in spike.calls),
-            "bitwise_equal": sum(bool(c.get("replay", {}).get("bitwise_equal")) for c in spike.calls),
-            "replayed": sum("bitwise_equal" in c.get("replay", {}) for c in spike.calls),
-            "hook_errors": len(spike.hook_errors),
-        }
+        run_phases = _run_a if instance == "a" else _run_b
+        summary = {"rank": rank, **run_phases(runner, input_args, spike, report, write_report),
+                   "hook_errors": len(spike.hook_errors)}
         gathered: list = [None] * dist.get_world_size()
         dist.all_gather_object(gathered, summary)
         if rank == 0:
-            print("SPIKE SUMMARY " + json.dumps(gathered), flush=True)
+            print("SPIKE SUMMARY " + json.dumps(gathered, default=str), flush=True)
+            if instance == "b":
+                print("AUDIT LIMITS " + json.dumps(AUDIT_LIMITS), flush=True)
 
         dist.barrier()
         runner.cleanup()
@@ -665,6 +1131,11 @@ def main() -> int:
         report["error"] = _exc_text(exc)
         raise
     finally:
+        if instance == "b":
+            # Q04.4: the host peak, in KiB on Linux. The block holds if no code replaced the `None` entries (Q04.1).
+            report["ru_maxrss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            report["blocked_still_none"] = {name: name in sys.modules and sys.modules[name] is None
+                                            for name in BLOCKED_PACKAGES}
         write_report()
     return 0
 

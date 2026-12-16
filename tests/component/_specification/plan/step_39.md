@@ -52,7 +52,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       plain `torch.Tensor` and `t.__dict__`. The method never gets a `torch.complex32` tensor or a tensor with the
       neg bit ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.6, User's decision;
       [instance_a.md](../instance_a.md) sections 5.3.2.4 and 5.3.3). The answer to Q39.3 says if the method has
-      code for the conj bit.
+      code for the conj bit. A tensor whose dtype the helper selects but `Tensor.to()` cannot convert (for example
+      `float4_e2m1fn_x2`) does not reach the method, because [instance_a.md](../instance_a.md) section 5.3.3 makes
+      such an input UNSUPPORTED before the save; if one reached it, item 6.8 applies. A complex tensor stays complex
+      and keeps its imaginary part (Step 35, item 6.4).
    6. The walk keeps one object for an object that the inputs contain several times, with a memo keyed by `id()`
       ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.3). The method walks the containers with the
       input walk of Step 18 and makes the containers of the result with the rules of the location of E17.5. The

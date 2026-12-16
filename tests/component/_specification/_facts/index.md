@@ -233,3 +233,13 @@ A `TorchDispatchMode` active in one thread does not see the operations that a pl
 
 1. A dispatch-mode dtype audit misses torch work that the code under test runs in its own threads.
 2. An audit result is complete only after the code under test is checked for such threads.
+
+## wan22-spike-b-results.md
+
+On Wan2.2 I2V with 8 Ulysses ranks, B builds and runs with blocked vendor packages, `sdpa_efficient` and fp32 weights; the dtype audit finds no sub-fp32 operation, and A's calls replay.
+
+1. A reference instance B needs no xDiT change for this configuration.
+2. An in-place `t.data` cast of `pipe.components`, in each tensor's inference mode, reaches all Wan2.2 weights.
+3. fp32 weights add about 64 GiB per rank; the reserved peak is about 171 GiB.
+4. A plain cast of A's inputs loses storage offsets, sizes and sharing; RL100.2 needs its own cast.
+5. A-vs-B deviations reach relative L2 about 1 % and cosine 0.99994 for these elements.

@@ -26,12 +26,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       Steps 39 and 45 use this helper.
    2. `after_load(runner)` runs at the end of phase=loading, after the check of the rank numbers and after
       `device.configure_mode()` ([instance_a.md](../instance_a.md) sections 2.4.1 and 4.4). The rank is inside
-      `torch.inference_mode()` at that time ([instance_a.md](../instance_a.md) section 2.6.1.4).
+      `torch.inference_mode()` at that time ([instance_a.md](../instance_a.md) section 2.6.1.4). The cast of each
+      tensor runs in the inference mode of that tensor (`torch.inference_mode(t.is_inference())`): after
+      `initialize()` the weights are inference tensors, and a cast of an inference tensor outside inference mode
+      succeeds, but each later forward with it raises `RuntimeError: Inference tensors do not track version
+      counter.` ([_facts/inference-param-cast-outside.md](../_facts/inference-param-cast-outside.md),
+      [_facts/wan22-spike-b-results.md](../_facts/wan22-spike-b-results.md)).
    3. `after_load()` converts all components in this one call (IB20). It finds them with the rule of the location
       of E32.7. The reference dtype comes from `reference` of the rank input (location of E32.3).
    4. For each tensor that the rule of E32.7 gives, `after_load()` casts the tensor to the reference dtype if the
       helper says yes. Each other tensor keeps its dtype. Example of IB20: with the reference dtype bf16, fp32 data
-      stays unchanged. The answer to Q35.1 gives the mechanism.
+      stays unchanged. A complex tensor stays complex and keeps its imaginary part: a cast to a real dtype drops the
+      imaginary part. The answer to Q35.1 gives the mechanism.
    5. IB20 requires a load in bf16, or in the dtype of A if that dtype is more precise, and no load of a
       checkpoint in the reference dtype, unless this dtype is the one that A uses. B loads the model with the code
       of A, so the weights load in the dtypes that the runner model uses
@@ -43,6 +49,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    6. An exception of `after_load()` ends the rank ([instance_a.md](../instance_a.md) section 2.4.2).
    7. `instance_b.py` still imports no torch at module level. `after_load()` imports torch inside the function.
    8. The step does not implement the dtype audit of IB30 (`model_execution_context()`, `pause_audit()`): Step 45.
+   9. **Dtypes that cannot be cast.** The helper can select a tensor whose dtype `Tensor.to()` cannot convert to the
+      reference dtype; `float4_e2m1fn_x2` is such a dtype in torch `2.13.0+git3369fa2` (`NotImplementedError`). Then
+      `after_load()` raises an exception whose message names the tensor and its dtype, and B ends as a crash (item
+      6.6; IA80). A later support of such a cast removes this case.
 7. **Estimated production code lines.** About 65 (helper: about 20; discovery and cast: about 45). The answers to
    E32.7 and Q35.1 can change the second number. The method of a load extension point (item 6.5.1) is not in
    this number.
@@ -58,6 +68,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       3. the values after the cast are the values of `tensor.to(reference_dtype)` of the tensor before the cast;
       4. a module or a parameter that two components share: the result that the location of E32.7 defines;
       5. each component that the rule of E32.7 finds is converted after one call.
+      6. a complex tensor that the helper selects stays complex, with the real and the imaginary parts of the
+         tensor before the cast.
+      7. with parameters and buffers made under `torch.inference_mode()`, a forward of the converted modules under
+         `torch.inference_mode()` runs without an error and gives results in the reference dtype.
    3. The property that the answer to Q35.1 defines (object identity of the parameters and of the modules after
       the cast).
    4. Only if the location of E23.1 adds a load extension point: the method of `InstanceB` has the behavior that
@@ -71,3 +85,6 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       4. No audit code. No change of the load, unless the location of E23.1 adds a load extension point; then
          the method of `InstanceB` agrees with that location.
       5. No module-level import of torch or xfuser in `instance_b.py`.
+      6. A tensor that `after_load()` cannot cast ends the rank with an exception that names the tensor and its
+         dtype (item 6.9).
+      7. The cast of each tensor runs in the inference mode of that tensor (item 6.2).

@@ -257,6 +257,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          defines the metrics (Step 69). No source says what a spike does.
       6. **Q04.6.** Which time limit does the plain `timeout` of one run have? Evidence: as Q03.4, with the
          deadlines of B.
+      7. **Q04.7.** How does the spike check IB30: around which code is the `TorchDispatchMode` audit active, what
+         does it record, and what counts as an imprecise operation? Evidence: IB30 requires the audit for the run
+         and the replays of B; [_facts/dispatch-mode-harness-ops.md](../_facts/dispatch-mode-harness-ops.md) shows
+         that the audit also sees the operations of the harness. No source says what a spike does.
    4. **Step 05.**
       1. **Q05.1.** What does the flag builder do when `args` is absent or `None`? Evidence: the merged xDiT
          settings can have no `args` ([test_definition.md](../test_definition.md), section 3.1.4.3).

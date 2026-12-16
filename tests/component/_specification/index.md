@@ -1,14 +1,14 @@
 # xDiT component test harness: specification
 
-This specification describes version 1 of a test harness for components of xDiT diffusion models. Start here. The
-documents in section 6 give the details.
+This specification describes version 1 of a test harness for components of xDiT diffusion models. Start here. The documents in section 6 give the details.
 
 ## 1. Priorities
 
 1. The requirements in [requirements.md](requirements.md) and its appendix
-   [requirements_appendix_a.md](requirements_appendix_a.md) have an absolute priority over the specification text.
+   [requirements_appendix_a.md](requirements_appendix_a.md) have an absolute priority over any specification text.
    Where this specification conflicts with the requirements, the requirements apply.
-2. In version 1, the testing skill in [SKILL.md](../../../.github/skills/testing/SKILL.md) does not apply to the
+2. Up-to-date documents from section 6.1 have an absolute priority over the outdated documents from section 6.3.
+4. In version 1, the testing skill in [SKILL.md](../../../.github/skills/testing/SKILL.md) does not apply to the
    harness, to its tests, or to the xDiT changes of section 2.2.4.
 
 ## 2. Version 1
@@ -285,7 +285,11 @@ PM10 gives the order of the rules that select the outcome of a case.
    commit `cfaab4d`.
 6. "Not confirmed" marks a statement that the user did not confirm.
 
-## 6. Document map
+## 6. Document map and the state of the specification
+
+### 1. Up-to-date files
+
+These files contain binding statements and other up-to-date information.
 
 1. [requirements.md](requirements.md): the use cases and the requirements.
    [requirements_appendix_a.md](requirements_appendix_a.md): Appendix A, the reference implementation of the names of
@@ -299,24 +303,32 @@ PM10 gives the order of the rules that select the outcome of a case.
 4. [instance_a.md](instance_a.md): the rank program of A and B: rank input, extension points, CPU mode, phases, model
    build, capture, replay lists, fidelity checks, the replays of the inputs of A, exceptions, cleanup, the outputs that
    the test compares, the statuses that a rank writes.
-5. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
-   load dtype and casts, the dtype audit, the cast of the inputs of A, the deletion of the dumps of B.
-6. [checks.md](checks.md): the checks of the test function and the metric definitions.
-7. [statuses.md](statuses.md): the statuses, their classes and transitions, and how the statuses of all ranks give
-   the pytest outcome of a case.
-8. [processes.md](processes.md): the launcher, torchrun and N, the environment, the enforcement of the deadlines,
-   the processing of the rank logs after an instance ends.
-9. [pytest_integration.md](pytest_integration.md): command-line options, run modes, collection, fixtures, test case
-   IDs, selection, live output.
-10. [files.md](files.md): directories, file names, the format of rank log records, the serialization of data files,
-    pass records, the metrics file.
-11. [unsupported.md](unsupported.md): what version 1 does not support and how the harness detects it.
-12. [xdit_changes.md](xdit_changes.md): the changes that version 1 needs in xDiT, and the xDiT interfaces that the
-    harness uses.
-13. [prototype_changes.md](prototype_changes.md): the changes that the `pytest_integration` prototype needs.
-14. [future_work/index.md](future_work/index.md): all future work.
-15. [harness_tests.md](harness_tests.md): the tests of the harness: their location, their sessions and commands,
+5. [prototype_changes_new.md](prototype_changes_new.md): up-to-date statements related to the scope of [prototype_changes.md](prototype_changes.md): how the `pytest_prototype` and the package `harness` exist side by side.
+6. [harness_tests.md](harness_tests.md): the tests of the harness: their location, their sessions and commands,
     their helpers, and the temporary scripts that build the harness.
-16. [prototype_changes_new.md](prototype_changes_new.md): additions to [prototype_changes.md](prototype_changes.md):
-    how the prototype and the package `harness` exist side by side.
-17. [known_limitations.md](known_limitations.md): known limitations that aren't a future work
+7. [plan.md](plan.md) and all files in `./plan/` directory: the harness implementation plan
+8. [_facts/index.md](_facts/index.md): reports about various experiments clarifying platform and implementation behavior.
+9. [known_limitations.md](known_limitations.md): known limitations that aren't a future work
+10. [future_work/index_new.md](future_work/index_new.md) and [future_work/ci_refactoring.md](future_work/ci_refactoring.md): future work items.
+
+### 3. Outdated files
+
+These files contains no binding statements and serves as a hint and design direction only.
+
+1. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
+   load dtype and casts, the dtype audit, the cast of the inputs of A, the deletion of the dumps of B.
+2. [checks.md](checks.md): the checks of the test function and the metric definitions.
+3. [statuses.md](statuses.md): the statuses, their classes and transitions, and how the statuses of all ranks give
+   the pytest outcome of a case.
+4. [processes.md](processes.md): the launcher, torchrun and N, the environment, the enforcement of the deadlines,
+   the processing of the rank logs after an instance ends.
+5. [pytest_integration.md](pytest_integration.md): command-line options, run modes, collection, fixtures, test case
+   IDs, selection, live output.
+6. [files.md](files.md): directories, file names, the format of rank log records, the serialization of data files,
+    pass records, the metrics file.
+7. [unsupported.md](unsupported.md): what version 1 does not support and how the harness detects it.
+8. [xdit_changes.md](xdit_changes.md): the changes that version 1 needs in xDiT, and the xDiT interfaces that the
+    harness uses.
+9. [prototype_changes.md](prototype_changes.md): the changes that the `pytest_integration` prototype needs.
+
+10. [future_work/index.md](future_work/index.md), [future_work/compiled_mode.md](future_work/compiled_mode.md) and [future_work/multiple_input_sets.md](future_work/multiple_input_sets.md): future work items.

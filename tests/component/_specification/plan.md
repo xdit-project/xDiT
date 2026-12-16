@@ -17,10 +17,9 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    1. Requirements: [requirements.md](requirements.md) and
       [requirements_appendix_a.md](requirements_appendix_a.md).
    2. Up-to-date specification files: [index.md](index.md), [test_definition.md](test_definition.md),
-      [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md),
-      and [prototype_changes_new.md](prototype_changes_new.md).
-   3. Evidence and notes: [_facts/index.md](_facts/index.md) specify general established facts about various software behaviors,
-      [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, and the handover document [spec_update.md](../spec_update.md) describe future work on the specification.
+      [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md), and [prototype_changes_new.md](prototype_changes_new.md).
+   3. Evidence and notes: [_facts/index.md](_facts/index.md) specify general established facts about various software behaviors, [future_work/index_new.md](future_work/index_new.md) is a list of new future work items,
+      [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, the handover document [spec_update.md](../spec_update.md) describe future work on the specification, and [known_limitations.md](known_limitations.md) describes known harness limitations that don't currently have a future work item.
    4. Locations that a gate step recorded in its location table (section 3.3.4). Such a location is authoritative
       even if its file is in the list of section 1.3.
 2. **Design basis.** [pytest_integration.md](pytest_integration.md), [prototype_changes.md](prototype_changes.md),
@@ -219,13 +218,13 @@ When spawning a subagent, pass it the <facts_db> block you get from the user. If
 ### 3.8 When you discover an unknown limitation
 
 During work you might discover undocumented limitations of technologies mandated by the specification. Follow the following workflow to ensure it's documented:
-1. if you don't know if the limitation is listed in `./future_work/index.md` or `./known_limitations.md`, spawn a Haiku, high subagent to check if the limitation is listed any of these files. If it is there - it is documented and you're done with the workflow.
+1. if you don't know if the limitation is listed in `./future_work/index.md`, `./future_work/index_new.md` or `./known_limitations.md`, spawn a Haiku, medium subagent to check if the limitation is listed any of these files. If it is there - it is documented and you're done with the workflow.
 2. Surface the limitation to the user and ask them how to document them:
    - if the user say it's not a limitation, stop the workflow.
-   - if the user decides it's a future work item, you will add it to the Section 2 of `./future_work/index.md` with its description.
+   - if the user decides it's a future work item, you will add it to the `./future_work/index_new.md` with its description.
    - otherwise you'll add it to `./known_limitations.md`.
 
    The description for both cases is a new section with an ordinal number and the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to files where the limitation surfaced, or was discovered, or is affecting on.
 
-   Refer to a limitation documented in `./known_limitations.md` by its number, like "Section N"
+   Refer to a limitation documented in any of 3 files of item 1 by its hierarchical number, like "<file>: limitation X.Y".
 

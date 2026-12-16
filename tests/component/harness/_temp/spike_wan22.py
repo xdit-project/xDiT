@@ -474,7 +474,7 @@ def cast_weights(model: object) -> dict:
     return rec
 
 
-# The known limits of `DtypeAudit` (known_limitations.md, section 6); the report and the summary carry them, so that an empty audit result is not read as a full proof.
+# The known limits of `DtypeAudit` (known_limitations.md, limitation 40); the report and the summary carry them, so that an empty audit result is not read as a full proof.
 AUDIT_LIMITS = (
     "kernels that bypass the PyTorch dispatcher (for example Triton kernels launched from Python) are not seen",
     "under torch.inference_mode() a composite operation (for example aten::linear) is seen as one operation, "

@@ -225,4 +225,7 @@ During work you might discover undocumented limitations of technologies mandated
    - if the user decides it's a future work item, you will add it to the Section 2 of `./future_work/index.md` with its description.
    - otherwise you'll add it to `./known_limitations.md`.
 
-   The description for both cases is a new section with a the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to files where the limitation surfaced, or was discovered, or is affecting on.
+   The description for both cases is a new section with an ordinal number and the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to files where the limitation surfaced, or was discovered, or is affecting on.
+
+   Refer to a limitation documented in `./known_limitations.md` by its number, like "Section N"
+

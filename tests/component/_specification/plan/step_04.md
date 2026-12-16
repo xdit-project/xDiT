@@ -34,8 +34,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       through the PyTorch dispatcher; a kernel that bypasses the dispatcher, for example a Triton kernel launched
       from Python, stays unseen. Under `torch.inference_mode()`, in which B runs, the audit sees a composite
       operation, for example `aten::linear`, as one operation, and not the operations inside it
-      ([known_limitations.md](../known_limitations.md), section "The dtype audit of B is partial and never fails a
-      case").
+      ([known_limitations.md](../known_limitations.md), section 46).
 6. **What to record and where.**
    1. Record the answers of item 5 as Step 03.6 says, with the answers to Q04.1-Q04.7 that the run used.
    2. These gate steps use the facts: Step 23 uses the load dtype and the cast of the weights (IB20) for E23.1.

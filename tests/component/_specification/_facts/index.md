@@ -243,3 +243,19 @@ On Wan2.2 I2V with 8 Ulysses ranks, B builds and runs with blocked vendor packag
 3. fp32 weights add about 64 GiB per rank; the reserved peak is about 171 GiB.
 4. A plain cast of A's inputs loses storage offsets, sizes and sharing; RL100.2 needs its own cast.
 5. A-vs-B deviations reach relative L2 about 1 % and cosine 0.99994 for these elements.
+
+## yaml-tagged-scalar-errors.md
+
+Some malformed explicitly tagged YAML scalar values make `yaml.safe_load()` raise plain Python exceptions without a
+file position, not `yaml.YAMLError`.
+
+1. Error rules for YAML reads catch every `Exception`, not only `OSError`, `UnicodeDecodeError` and `yaml.YAMLError`.
+2. Messages for conversion errors use a source position when available and independently identify the file otherwise.
+3. The exception class alone cannot separate read errors from the caller's own `ValueError` or `KeyError` checks.
+
+## yaml-scalar-error-scope.md
+
+Untagged YAML scalars can raise plain `ValueError`, and malformed explicitly tagged scalars can raise `yaml.YAMLError` with a source position.
+
+1. Handle conversion errors outside `yaml.YAMLError` even for files without explicit tags.
+2. Use a source position when available without requiring one.

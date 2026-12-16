@@ -129,10 +129,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    into the specification first, with the procedure of section 3.3.
 5. **Implement and test.** Set the status to `in_progress`, implement the code and the required tests, and run the
    verification command of the step.
-6. **Review loop** (`code`, `test` and `doc` steps). Set the status to `in_review` and hand over to the reviewer subagent (Opus, xhard effort)
-   with the step number, the changed files, the decisions that the user confirmed, and the test results. The
-   reviewer verifies each item of the reviewer checklist against the authoritative references. The reviewer reads the documents of section 3.2.2 and the changed files. Repeat until the
-   reviewer approves.
+6. **Review loop** (`code`, `test` and `doc` steps). Set the status to `in_review` and hand over to the reviewer subagent (Opus, xhard effort) with the step number, the changed files, the decisions that the user confirmed, and the test results. The reviewer does deep adversarial review of all the changes from the software engineering standpoint; verifies the conformance to the specification; verifies that tests specify required behavior, not the limitations; verifies each item of the reviewer checklist against the authoritative references. Repeat until the reviewer approves.
 7. **Complete.** Set the status to `done` and continue with the next ready step.
 8. **Document edits.** Each status edit in [plan/tracker.md](plan/tracker.md), and each other edit of a plan or specification document, is
    a protected document modification ([AGENTS.md](../AGENTS.md)). It is part of the modification plan that the

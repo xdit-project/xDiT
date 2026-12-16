@@ -1,4 +1,5 @@
-# Requests AMD benchmarks and accelerator tests manually, by PR comment, or nightly.
+# Requests AMD accelerator tests, and benchmarks when asked for, manually, by PR comment, or nightly.
+# The nightly and a bare /ci-rocm run the tests only.
 # Scheduled runs require their GitHub actor in the downstream XDIT_CI_ALLOWED_ACTORS.
 # Editing the cron schedule can change that actor; if they are not allowed, the nightly is skipped downstream.
 name: ROCm Hardware CI
@@ -12,8 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       benchmarks:
-        description: 'Benchmark names or --name/--tag filters to run'
-        required: true
+        description: 'Benchmark names or --name/--tag filters; empty runs the predefined set. Used only with Run benchmarks'
+        required: false
+        default: ''
       architectures:
         description: 'Comma-separated GPU architectures to test'
         required: true
@@ -30,12 +32,12 @@ on:
         description: 'Run benchmarks'
         type: boolean
         required: false
-        default: true
+        default: false
       run_tests:
         description: 'Run tests'
         type: boolean
         required: false
-        default: false
+        default: true
       original_run_id:
         description: 'Automatic retry only; leave empty'
         required: false
@@ -75,7 +77,9 @@ jobs:
       SELF_WORKFLOW: rocm-hardware-ci.yml
       ORIGINAL_RUN_ID: ${{ inputs.original_run_id || github.run_id }}
       CONTINUATION_COUNT: ${{ inputs.original_run_id && inputs.continuation_count || '0' }}
-      BENCHMARKS: ${{ inputs.benchmarks }}
+      # The predefined set, as DEFAULT_REQUEST in rocm_ci_request.py; comment and scheduled
+      # requests replace it with the parser's value.
+      BENCHMARKS: ${{ inputs.benchmarks || '--tag nightly' }}
       ARCHITECTURES: ${{ inputs.architectures }}
       AMD_REF: ${{ inputs.amd_ref }}
       DOWNSTREAM_CONFIGS: ${{ inputs.downstream_configs && 'true' || 'false' }}
@@ -95,7 +99,7 @@ jobs:
           python3 .github/scripts/rocm_ci_request.py --schedule
 
       - name: Select nightly configuration source
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && env.RUN_BENCHMARKS == 'true'
         run: |
           # The downstream image copies xDiT's .ci/configs/*.yaml into its upstream benchmark config directory.
           shopt -s nullglob
@@ -175,6 +179,8 @@ jobs:
 
       - name: Validate request
         id: request
+        env:
+          REQUESTED_BENCHMARKS: ${{ inputs.benchmarks }}
         run: |
           set -euo pipefail
 
@@ -218,6 +224,11 @@ jobs:
           if [[ "$RUN_BENCHMARKS" == false && "$RUN_TESTS" == false ]]; then
             echo "::error::Nothing to do: enable run_benchmarks, run_tests, or both."
             exit 1
+          fi
+          # On a manual run the checkbox decides; a filled-in benchmarks field does not imply it.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$CONTINUATION_COUNT" -eq 0 &&
+                "$RUN_BENCHMARKS" == false && -n "$REQUESTED_BENCHMARKS" ]]; then
+            echo "::warning::Run benchmarks is off, so the benchmarks input '${REQUESTED_BENCHMARKS}' is ignored."
           fi
           # Continuations wait on an already validated request; their GITHUB_SHA is the dispatch ref, not the tested commit.
           if [[ "$CONTINUATION_COUNT" -eq 0 && "$RUN_BENCHMARKS" == true && "$DOWNSTREAM_CONFIGS" == false ]]; then

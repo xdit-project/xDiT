@@ -371,6 +371,9 @@ class xFuserIdeogram4Model(IdeogramFP8LoadingMixin, xFuserModel):
         # what Sol-Attn's routing is for, on its hd256 rows. The prompt's KV blocks and its own
         # query rows are computed exactly.
         supports_sol_attention_backends=True,
+        # The transformers advance the per-step schedules once per forward, and the step multiplier
+        # counts both guidance branches, so a schedule can put the first steps on a dense backend.
+        use_hybrid_attn_schedule=True,
     )
     default_input_values = DefaultInputValues(
         height=2048,

@@ -160,6 +160,10 @@ def _aiter_build(monkeypatch, *, hd256, sol_rows=None):
 
     monkeypatch.setattr(sol, "_AITER", Build())
     monkeypatch.setattr(sol, "_GEOMETRY_TAKES_HEAD_DIM", hd256)
+    # The table the kernel module fills at selection answers for the real build; this one is a fake.
+    from xfuser.core.attention.backends.aiter_sol import spec
+
+    monkeypatch.setattr(spec, "SERVED_HEAD_DIMS", {})
 
 
 HD256_BACKENDS = ["aiter_bf16_sol", "aiter_mxfp8_sol", "aiter_f6f6_sol", "aiter_mxfp4_sol"]
@@ -190,3 +194,21 @@ def test_ideogram4_refuses_a_sol_recipe_without_an_hd256_row(monkeypatch, backen
     _aiter_build(monkeypatch, hd256=True)
     with pytest.raises(ValueError, match="runs head dimension 256 and that backend serves only 128"):
         _build_ideogram4(attention_backend=backend)
+
+
+@pytest.mark.parametrize(("cfg_parallel", "forwards"), [(False, 2), (True, 1)])
+def test_ideogram4_takes_a_hybrid_dense_then_sol_schedule(monkeypatch, cfg_parallel, forwards):
+    """Lettering needs the first steps dense; Ideogram 4 counts both guidance branches as one step."""
+    _aiter_build(monkeypatch, hd256=True)
+    from xfuser.core.attention.backends.aiter_mha_v4 import spec
+
+    monkeypatch.setitem(spec.SERVED_HEAD_DIMS, "AITER_BF16", (128, 256))
+    schedule = ",".join(["aiter_bf16"] * 2 + ["aiter_bf16_sol"] * 2)
+    model = _build_ideogram4(
+        use_hybrid_attn_schedule=True,
+        num_hybrid_attn_high_precision_steps=2,
+        hybrid_attn_schedule=schedule,
+        use_cfg_parallel=cfg_parallel,
+    )
+
+    assert model._calculate_hybrid_attention_step_multiplier({}) == forwards

@@ -204,7 +204,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 
 ### 3.6 This plan and authoritative documents (section 1.1) update workflow
 
-The agent implementing a step where a clarification, a definition of previously undefined something, or an answer is received, if the need of that could span through more than one step, the agent adds to its modification plan an item that writes the obtained information to the relevant section of an existing authoritative document (section 1.1), or if no relevant document exists, to a new document. When the most relevant document is an outdated specification file (section 1.3), instead of updating that old document, create a new document with the same name and `_new` suffix (for example, instead of `files.md`, use `files_new.md`). When the agent creates a new document, it adds it to the list of "Up-to-date specification files" in section 1.1.2 of this file. The new information is referred to by referencing its section in the file.
+The agent implementing a step where a clarification, a definition of previously undefined something, or an answer is received, if the need of that could span through more than one step, the agent adds to its modification plan an item that writes the obtained information to the relevant section of an existing authoritative document (section 1.1), or if no relevant document exists, to a new document. When the most relevant document is an outdated specification file (section 1.3), instead of updating that old document, create a new document with the same name and `_new` suffix (for example, instead of `files.md`, use `files_new.md`). When the agent creates a new document, it adds it to the list of "Up-to-date specification files" in section 1.1.2 of this file, and to the list of Section 6 in `index.md`. The new information is referred to by referencing its section in the file.
 
 When the written information implements an item of the handover document [spec_update.md](../spec_update.md), or a
 part of an item, the same modification plan removes that item or that part from the handover document. The other
@@ -215,3 +215,14 @@ do, for example in a list of handover items that a step applies, the agent remov
 ### 3.7 Subagent use
 
 When spawning a subagent, pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it. The block gives the subagent the same permission for the facts database as the agent that spawns it. The subagent records each reusable fact at once, by the block and by `_rules.md`, also when its task is otherwise read-only. It reports each fact file that it adds or changes. A "read-only" or "do not modify" instruction in a subagent prompt does not cover the facts database, unless the prompt names the facts database explicitly.
+
+### 3.8 When you discover an unknown limitation
+
+During work you might discover undocumented limitations of technologies mandated by the specification. Follow the following workflow to ensure it's documented:
+1. if you don't know if the limitation is listed in `./future_work/index.md` or `./known_limitations.md`, spawn a Haiku, high subagent to check if the limitation is listed any of these files. If it is there - it is documented and you're done with the workflow.
+2. Surface the limitation to the user and ask them how to document them:
+   - if the user say it's not a limitation, stop the workflow.
+   - if the user decides it's a future work item, you will add it to the Section 2 of `./future_work/index.md` with its description.
+   - otherwise you'll add it to `./known_limitations.md`.
+
+   The description for both cases is a new section with a the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to files where the limitation surfaced, or was discovered, or is affecting on.

@@ -204,3 +204,32 @@ On Wan2.2 I2V with 8 Ulysses ranks, hooks and a `decode` wrapper see all compone
 3. Chunk views make `blocks[0]` input files 8 times larger than the views; budget about 18 GB per rank.
 4. The original signature of `pipe.vae.decode` is already `(*args, **kwargs)`.
 
+## inference-param-cast-outside.md
+
+A dtype cast of weights made under `inference_mode()`, done outside it, succeeds silently, but every later forward with these weights raises.
+
+1. Weight casts after xDiT `initialize()` run inside `inference_mode()` or follow each tensor's `is_inference()`.
+2. The error shows at the first forward, not at the cast, which misleads the diagnosis.
+
+## sys-modules-none-block.md
+
+A `None` entry in `sys.modules` makes imports of a package and its submodules fail, but dotted `find_spec()` raises and package metadata still finds it.
+
+1. Vendor-package blocks cover top-level names; diffusers and xDiT detection then see the package as missing.
+2. Code that checks package metadata or dotted `find_spec()` names can bypass the block or raise.
+
+## dispatch-mode-composite-ops.md
+
+Inside `inference_mode()`, a `TorchDispatchMode` gets composite operations such as `linear` or SDPA undecomposed, and
+the operations inside them stay unseen; outside it, the mode gets the decomposed operations.
+
+1. A dtype audit around xDiT `run()` checks only the inputs and outputs of composite operations.
+2. Lower-precision tensors inside composite kernels, and the kernel that composite SDPA selects, stay unseen.
+3. Running the C++ composite kernel under the mode exposes inner operations; `decompose()` can replace backend kernels.
+
+## dispatch-mode-thread-local.md
+
+A `TorchDispatchMode` active in one thread does not see the operations that a plain Python thread runs meanwhile.
+
+1. A dispatch-mode dtype audit misses torch work that the code under test runs in its own threads.
+2. An audit result is complete only after the code under test is checked for such threads.

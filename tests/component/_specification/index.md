@@ -26,6 +26,7 @@ documents in section 6 give the details.
    are in [future_work/index.md](future_work/index.md).
 6. Future versions of the harness will run dozens of configurations across dozens of models, so all the relevant
    code should be properly modularized to prevent duplication in future.
+7. Known limitations that aren't a future work are documented in [known_limitations.md](known_limitations.md)
 
 ### 2.2 Scope
 
@@ -318,3 +319,4 @@ PM10 gives the order of the rules that select the outcome of a case.
     their helpers, and the temporary scripts that build the harness.
 16. [prototype_changes_new.md](prototype_changes_new.md): additions to [prototype_changes.md](prototype_changes.md):
     how the prototype and the package `harness` exist side by side.
+17. [known_limitations.md](known_limitations.md): known limitations that aren't a future work

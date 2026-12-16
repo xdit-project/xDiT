@@ -392,7 +392,7 @@ Backlinks:
 2. [instance_b.md:72](instance_b.md#L72)
 3. [xdit_changes.md:12-13](xdit_changes.md#L12-L13)
 
-## The dtype audit of B is partial and never fails a case
+## The dtype audit of B is partial
 
 The audit sees only the inputs and outputs of each `aten` operation, so a kernel that computes in lower precision inside one operation is not reported. Three cases widen this gap. Under `torch.inference_mode()`, in which B runs, a composite operation (for example `aten::linear`, `layer_norm` or `scaled_dot_product_attention`) reaches the audit as one operation, so the operations inside it are not seen. A kernel that bypasses the PyTorch dispatcher (for example a Triton kernel launched from Python, or an extension without a registered torch operator) is not seen at all. Operations that the code under test runs in its own threads are not seen, because the audit is thread-local. It only prints warnings (not recorded, only during B runs) and never fails a test.
 

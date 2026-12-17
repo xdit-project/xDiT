@@ -301,6 +301,95 @@ jobs:
           set -euo pipefail
           marker="[xdit-run:${ORIGINAL_RUN_ID}]"
           api_failures=0
+          started=$(date +%s)
+          last_output=$started
+          hardware_url=""
+          declare -A job_state=()
+          active=()
+
+          stamp() {
+            local elapsed=$(( $(date +%s) - started ))
+            printf '[%d:%02d:%02d]' $(( elapsed / 3600 )) $(( elapsed % 3600 / 60 )) $(( elapsed % 60 ))
+          }
+          # Names and messages come from the other repository. The runner reads a line as a workflow
+          # command when it starts with "::" after any leading whitespace, so every line printed here
+          # starts with something else.
+          say() {
+            echo "$(stamp) $*"
+            last_output=$(date +%s)
+          }
+
+          # Names and messages come from the other repository: one line, no control characters.
+          # shellcheck disable=SC2016
+          jq_clean='def clean: gsub("[\\x00-\\x1f]"; " ") | .[:300];'
+
+          # Says so when a job starts, changes step or finishes; skipped jobs stay silent.
+          # Jobs that are not finished are left in $active.
+          report_jobs() {
+            local jobs_json=$1 name job_status conclusion step state
+            active=()
+            [ -n "$jobs_json" ] || return 0
+            while IFS=$'\t' read -r name job_status conclusion step; do
+              case "$job_status" in
+                completed) state=$conclusion ;;
+                in_progress) state="running"; [ "$step" = - ] || state="running: ${step}" ;;
+                *) state="waiting for a runner" ;;
+              esac
+              if [ "${job_state[$name]:-}" != "$state" ]; then
+                job_state[$name]=$state
+                say "${name}: ${state}"
+              fi
+              if [ "$job_status" != completed ]; then
+                active+=("${name}: ${state}")
+              fi
+            done < <(jq -r "${jq_clean}"'
+              .jobs[] | select(.conclusion != "skipped")
+              | [(.name | clean), .status, (.conclusion // "-"),
+                 (([.steps[]? | select(.status == "in_progress") | .name] | first // "-") | clean)]
+              | join("\t")' <<< "$jobs_json" 2>/dev/null)
+          }
+
+          # What went wrong in the jobs that failed, with the errors their steps reported.
+          report_failures() {
+            local jobs_json=$1 id name step annotations message
+            [ -n "$jobs_json" ] || return 0
+            while IFS=$'\t' read -r id name step; do
+              echo "- ${name}: failed at step '${step}'"
+              annotations=$(gh api "repos/${PARTNER_REPO}/check-runs/${id}/annotations?per_page=20" 2>/dev/null </dev/null) || annotations="[]"
+              while IFS= read -r message; do
+                echo "  > ${message}"
+              done < <(jq -r "${jq_clean}"'
+                [.[] | select(.annotation_level == "failure") | .message | clean] | .[:5][]' <<< "$annotations" 2>/dev/null)
+            done < <(jq -r "${jq_clean}"'
+              .jobs[] | select(.conclusion | IN("failure", "timed_out", "cancelled"))
+              | [.id, (.name | clean),
+                 (([.steps[]? | select(.conclusion == "failure") | .name] | first // "-") | clean)]
+              | join("\t")' <<< "$jobs_json" 2>/dev/null)
+          }
+
+          write_job_table() {
+            local jobs_json=$1
+            [ -n "$jobs_json" ] || return 0
+            {
+              echo ""
+              echo "| Job | Result | Duration |"
+              echo "|---|---|---|"
+              jq -r "${jq_clean}"'
+                .jobs[] | select(.conclusion != "skipped")
+                | (if .started_at and .completed_at
+                   then ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) as $s
+                        | "\($s / 60 | floor)m \($s % 60)s"
+                   else "-" end) as $duration
+                | "| \(.name | clean | gsub("\\|"; "/")) | \(.conclusion // .status) | \($duration) |"' \
+                <<< "$jobs_json" 2>/dev/null || true
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if [ "$CONTINUATION_COUNT" -gt 0 ]; then
+            say "Still following request ${ORIGINAL_RUN_ID} (automatic retry ${CONTINUATION_COUNT}/3)."
+          else
+            say "Waiting for the hardware CI to pick up request ${ORIGINAL_RUN_ID}."
+          fi
 
           while [ "$(date +%s)" -lt "$WAIT_DEADLINE" ]; do
             if ! runs=$(gh api "repos/${PARTNER_REPO}/actions/workflows/${PARTNER_WORKFLOW}/runs?per_page=100"); then
@@ -320,7 +409,14 @@ jobs:
             if [ -n "$run" ]; then
               status=$(echo "$run" | jq -r '.status')
               url=$(echo "$run" | jq -r '.html_url')
-              echo "hardware_url=${url}" >> "$GITHUB_OUTPUT"
+              if [ "$url" != "$hardware_url" ]; then
+                hardware_url=$url
+                echo "hardware_url=${url}" >> "$GITHUB_OUTPUT"
+                say "Hardware run found: ${url}"
+              fi
+              # Progress is informational, so a failed request only skips this update.
+              jobs_json=$(gh api "repos/${PARTNER_REPO}/actions/runs/$(echo "$run" | jq -r '.id')/jobs?per_page=100" 2>/dev/null) || jobs_json=""
+              report_jobs "$jobs_json"
               if [ "$status" = "completed" ]; then
                 conclusion=$(echo "$run" | jq -r '.conclusion')
                 {
@@ -328,10 +424,26 @@ jobs:
                   echo ""
                   echo "[Full run details](${url})"
                 } >> "$GITHUB_STEP_SUMMARY"
-                echo "concluded: ${conclusion} (${url})"
-                [ "$conclusion" = "success" ] && exit 0 || exit 1
+                write_job_table "$jobs_json"
+                say "Hardware run concluded: ${conclusion} (${url})"
+                if [ "$conclusion" = "success" ]; then
+                  exit 0
+                fi
+                report_failures "$jobs_json"
+                exit 1
               fi
-              echo "hardware run ${status}: ${url}"
+            fi
+
+            if [ $(( $(date +%s) - last_output )) -ge 600 ]; then
+              if [ -z "$hardware_url" ]; then
+                say "Still waiting for the hardware CI to pick up the request."
+              elif [ "${#active[@]}" -eq 0 ]; then
+                say "Still running; no job is active at the moment."
+              else
+                for entry in "${active[@]}"; do
+                  say "Still running, ${entry}"
+                done
+              fi
             fi
             sleep 60
           done

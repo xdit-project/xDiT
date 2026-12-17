@@ -48,6 +48,7 @@ def test_torchao_fp8_projection_matches_dynamic_activation_quantization(activati
         linear,
         torchao_quantization.Float8DynamicActivationFloat8WeightConfig(
             granularity=PerTensor(),
+            set_inductor_config=False,
             kernel_preference=_get_fp8_kernel_preference(),
             activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
         ),

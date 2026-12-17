@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Generator, Union
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -116,14 +116,32 @@ MODEL_REGISTRY = {}
 DIFFUSERS_FROM_SOURCE = "source"
 
 
-def register_model(name: str) -> Callable:
-    """Decorator to register a model in the registry."""
+# Per-platform overrides of registered names: (platform, name) -> runner class. The registry above stays the same on
+# every host; resolve_model_class picks an override for the platform the run is on.
+PLATFORM_MODEL_REGISTRY: Dict[Tuple[str, str], type] = {}
+
+
+def register_model(name: str, *, platform: Optional[str] = None) -> Callable:
+    """Decorator to register a model in the registry; with `platform` ("rocm"), as that platform's runner for a name
+    another runner registers."""
 
     def decorator(cls):
-        MODEL_REGISTRY[name] = cls
+        if platform is None:
+            MODEL_REGISTRY[name] = cls
+        else:
+            PLATFORM_MODEL_REGISTRY[(platform, name)] = cls
         return cls
 
     return decorator
+
+
+def resolve_model_class(name: str) -> Optional[type]:
+    """The runner class for `name` on the platform the run is on (checked here, not at import)."""
+    if _is_hip():
+        cls = PLATFORM_MODEL_REGISTRY.get(("rocm", name))
+        if cls is not None:
+            return cls
+    return MODEL_REGISTRY.get(name)
 
 
 # Derived from the backend specs rather than listed here: each backend declares

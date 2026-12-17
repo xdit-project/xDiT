@@ -16,8 +16,9 @@ CUDA-only pieces of the reference (FA3, MagiAttention, MagiCompiler) are replace
 eager execution (magi2/rocm/); everything else runs the vendored reference code.
 
 Weights: the ``sand-ai/MAGI-2-preview`` snapshot (``preview/``, ``text_encoder/``, ``vae/``,
-``turbo_vae/``, ``stable-audio-open-1.0/``, ``refiner/``): ``--model`` when it is a local directory,
-otherwise the Hugging Face cache (downloaded there on first use).
+``turbo_vae/``, ``stable-audio-open-1.0/``, ``refiner/``): ``MAGI2_CKPT_ROOT`` when it is set (a local checkpoint
+directory), otherwise the Hugging Face cache (downloaded there on first use). ``MAGI2_*_OFFLOAD_MODE`` set by the
+user are kept; otherwise every component stays on the GPU.
 """
 
 import os
@@ -29,7 +30,6 @@ import torch.distributed as dist
 from xfuser.config import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_world_group
-from xfuser.envs import _is_hip
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -102,13 +102,8 @@ class _Magi2Pipe:
         return {"model": self.model}
 
 
-def _register_rocm(name):
-    """Register for ROCm: on CUDA the same names select runner_models/magi2_usp.py."""
-    return register_model(name) if _is_hip() else (lambda cls: cls)
-
-
-@_register_rocm("sand-ai/MAGI-2-preview")
-@_register_rocm("MAGI-2-preview")
+@register_model("sand-ai/MAGI-2-preview", platform="rocm")
+@register_model("MAGI-2-preview", platform="rocm")
 class xFuserMagi2PreviewModel(xFuserModel):
     attention_heads = 24
     attention_head_dims = frozenset({128})
@@ -185,17 +180,13 @@ class xFuserMagi2PreviewModel(xFuserModel):
         cp = self.config.ulysses_degree or 1
         if cp != world:  # before any download
             raise ValueError(f"MAGI-2 runs Ulysses over every rank: --ulysses_degree must be {world}, got {cp}")
-        # The vendored code reads its checkpoint root and component placement from these (its own config,
-        # not user-facing).
-        model = getattr(self.config, "model", None)
-        if model and os.path.isdir(model):
-            os.environ["MAGI2_CKPT_ROOT"] = model
-        elif not os.environ.get("MAGI2_CKPT_ROOT"):
+        # The vendored code reads its checkpoint root and component placement from these.
+        if not os.environ.get("MAGI2_CKPT_ROOT"):
             from huggingface_hub import snapshot_download
 
             os.environ["MAGI2_CKPT_ROOT"] = snapshot_download(_HF_REPO)
         for key, value in _OFFLOAD_DEFAULTS.items():
-            os.environ[key] = value
+            os.environ.setdefault(key, value)  # a user's own placement wins (e.g. a smaller GPU)
         options = _magi2_options(self.config, self._output_size, world, moe_heads=12)
         opts.set_options(options)
         name = "magi2_refiner.json" if options.refiner_size else "magi2_preview.json"
@@ -245,20 +236,19 @@ class xFuserMagi2PreviewModel(xFuserModel):
         return _Magi2Pipe(Magi2Pipeline(cfg))
 
     def _install_phase_timers(self, engine) -> None:
-        """Time the engine's phases (a synchronize around each, a handful per request) and log them per run."""
-        import time
-
-        self._phase_times = {}
+        """Time the engine's phases with CUDA events on the current stream (no synchronize inside the run); read once
+        after the request (_log_phase_times)."""
+        self._phase_events = []
 
         def wrap(obj, name):
             fn = getattr(obj, name)
 
             def timed(*args, **kwargs):
-                torch.cuda.synchronize()
-                t = time.perf_counter()
+                start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                start.record()
                 out = fn(*args, **kwargs)
-                torch.cuda.synchronize()
-                self._phase_times[name] = self._phase_times.get(name, 0.0) + time.perf_counter() - t
+                end.record()
+                self._phase_events.append((name, start, end))
                 return out
 
             setattr(obj, name, timed)
@@ -325,6 +315,15 @@ class xFuserMagi2PreviewModel(xFuserModel):
                     "negative prompt and CFG scales."
                 )
 
+    def _log_phase_times(self) -> None:
+        times = {}
+        for name, start, end in self._phase_events:
+            end.synchronize()
+            times[name] = times.get(name, 0.0) + start.elapsed_time(end) / 1000.0
+        self._phase_events.clear()
+        if dist.get_rank() == 0:  # the rank that decodes the video and audio
+            log("MAGI-2 phases: " + " ".join(f"{k}={v:.2f}s" for k, v in times.items()), log_from_all_processes=True)
+
     def _validate_args(self, input_args: dict) -> None:
         super()._validate_args(input_args)
         self._refuse_unused_inputs(input_args)
@@ -354,9 +353,8 @@ class xFuserMagi2PreviewModel(xFuserModel):
         torch.cuda.manual_seed_all(seed)
 
         engine = self.pipe.engine
-        if not hasattr(self, "_phase_times"):
+        if not hasattr(self, "_phase_events"):
             self._install_phase_timers(engine)
-        self._phase_times.clear()
         from xfuser.model_executor.models.magi2.rocm import options as opts
 
         size = opts.get().refiner_size
@@ -374,9 +372,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
             br_num_inference_steps=input_args["num_inference_steps"],
             **refiner,
         )
-        if dist.get_rank() == 0:
-            times = " ".join(f"{k}={v:.2f}s" for k, v in self._phase_times.items())
-            print(f"[magi2 timing] rank 0: {times}", flush=True)
+        self._log_phase_times()
         self._audio = (audio_np, engine.audio_vae.sample_rate) if audio_np is not None else None
         # The refiner doubles the latent frames (2T - 1), so the clip plays at twice the frame rate.
         self._video_fps = float(self._magi2_cfg.evaluation_config.fps) * (2 if size else 1)
@@ -397,7 +393,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
             log(f"Output video saved to {prefix}.mp4", log_from_all_processes=True)  # only the saving rank runs this
 
 
-@_register_rocm("MAGI-2-preview-1080p")
+@register_model("MAGI-2-preview-1080p", platform="rocm")
 class xFuserMagi2Preview1080pModel(xFuserMagi2PreviewModel):
     """The 1080p tier (the preview, then the refiner to 1088x1920) by default; other sizes as for MAGI-2-preview."""
 

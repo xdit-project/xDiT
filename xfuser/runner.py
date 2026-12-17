@@ -125,7 +125,10 @@ class xFuserModelRunner:
 
     def _select_model(self, model_name: str, config: xFuserArgs) -> xFuserModel:
         """Select and instantiate model from registry"""
-        model = _model_registry().get(model_name, None)
+        from xfuser.model_executor.models.runner_models.base_model import resolve_model_class
+
+        _model_registry()  # loads the runner modules
+        model = resolve_model_class(model_name)
         if not model:
             raise ValueError(f"Model {model_name} not found in registry.")
         if 1 not in model.config_versions:

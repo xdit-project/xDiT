@@ -6,20 +6,6 @@ import numpy as np
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def _cuda_runner_names(monkeypatch):
-    """On ROCm these names select runner_models/magi2.py; these tests are about the CUDA runner on any platform."""
-    from xfuser.model_executor.models.runner_models import magi2_usp
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
-
-    for name, cls in {
-        "MAGI-2-preview": magi2_usp.xFuserMagi2PreviewUSPModel,
-        "sand-ai/MAGI-2-preview": magi2_usp.xFuserMagi2PreviewUSPModel,
-        "MAGI-2-preview-1080p": magi2_usp.xFuserMagi2RefinedModel,
-    }.items():
-        monkeypatch.setitem(MODEL_REGISTRY, name, cls)
-
-
 def test_runner_applies_guidance_and_resets_the_negative_prompt(monkeypatch, tmp_path):
     from xfuser import xFuserArgs
     from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
@@ -117,10 +103,12 @@ def test_model_alias_uses_usp_independent_of_native_configuration(
     monkeypatch, tmp_path, model_name, native_config, expected_frames
 ):
     from xfuser import xFuserArgs
+    from xfuser.model_executor.models.runner_models import base_model
     from xfuser.runner import xFuserModelRunner
 
     monkeypatch.setenv("RANK", "0")
     monkeypatch.setenv("WORLD_SIZE", "1")
+    monkeypatch.setattr(base_model, "_is_hip", lambda: False)  # on ROCm these names select runner_models/magi2.py
     if native_config:
         monkeypatch.setenv("MAGI2_CONFIG", native_config)
     else:

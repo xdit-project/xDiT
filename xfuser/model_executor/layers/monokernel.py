@@ -23,6 +23,8 @@ logger = init_logger(__name__)
 # Q/K Hadamard placements the GEMM epilogue reproduces; others take the Attention A2A path.
 MONOKERNEL_HADAMARD = ("preprocess", "none")
 HEAD_DIM = 128
+# AITER's tiled K/V layouts take each rank's rows in 128-token tiles.
+ROWS_MULTIPLE = 128
 # The session's call counter is host state, so Inductor runs the op between CUDA graph
 # partitions instead of capturing it.
 _HOST_STATE = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_unsafe") else ()
@@ -57,17 +59,95 @@ def rope_tables(freqs_cos: torch.Tensor, freqs_sin: torch.Tensor, head_dim: int)
     return torch.cat((cos, sin), dim=1).float().contiguous()
 
 
+def _prep(norm, rope, has_bias, hadamard, eps):
+    from aiter.ops.flydsl.pre_attention_monokernel import PrepSpec
+
+    return PrepSpec(norm=norm, rope=rope, bias=has_bias, hadamard=hadamard, eps=eps)
+
+
+def _direct_valid_kv_len(valid_kv_len, rows, world):
+    """Direct K/V profiles receive K and V trimmed to valid_kv_len, as AITER's push sends them."""
+    from xfuser.core.distributed import attention_a2a
+
+    return attention_a2a._select_direct_valid_kv_len(attention_a2a._ATTENTION_A2A_CONFIG, valid_kv_len, rows, world)
+
+
+@torch.compiler.assume_constant_result
+def monokernel_serves(
+    rows: int,
+    in_features: int,
+    heads: int,
+    norm: str,
+    rope: str,
+    has_bias: bool,
+    hadamard: bool,
+    eps: float,
+    valid_kv_len: Optional[int],
+    profile: str,
+    gemm: str,
+    sol_recipe: Optional[str],
+) -> bool:
+    """Whether ``monokernel_attention`` takes this call; the reason it does not is logged once.
+    The arguments are ``monokernel_attention``'s, with ``rows`` per rank, and ``sol_recipe``
+    the step's Sol-Attn recipe, which the monokernel's dense MHA does not run."""
+    return (
+        monokernel_refusal(
+            rows, in_features, heads, norm, rope, has_bias, hadamard, eps, valid_kv_len, profile, gemm, sol_recipe
+        )
+        is None
+    )
+
+
+def monokernel_refusal(
+    rows, in_features, heads, norm, rope, has_bias, hadamard, eps, valid_kv_len, profile, gemm, sol_recipe
+) -> Optional[str]:
+    """Why ``monokernel_attention`` cannot take this call, or None when it can."""
+    from xfuser.core.distributed import get_ulysses_parallel_world_size
+
+    if sol_recipe is not None:
+        return _refuse(f"Sol-Attn recipe {sol_recipe} takes the Attention A2A path")
+    world = get_ulysses_parallel_world_size()
+    direct = _direct_valid_kv_len(valid_kv_len, rows, world)
+    return _aiter_refusal(world, rows, in_features, heads, norm, rope, has_bias, hadamard, eps, direct, profile, gemm)
+
+
+@functools.cache
+def _aiter_refusal(world, rows, in_features, heads, norm, rope, has_bias, hadamard, eps, valid_kv_len, profile, gemm):
+    from aiter.ops.flydsl.pre_attention_monokernel import pre_attention_monokernel_unsupported
+
+    reason = pre_attention_monokernel_unsupported(
+        world_size=world,
+        rows=rows,
+        K=in_features,
+        heads=heads,
+        profile=profile,
+        gemm=gemm,
+        prep=_prep(norm, rope, has_bias, hadamard, eps),
+        valid_kv_len=valid_kv_len,
+    )
+    if reason is None:
+        return None
+    return _refuse(f"{rows} rows per rank, profile {profile}, {gemm} host take the Attention A2A path: {reason}")
+
+
+@functools.cache
+def _refuse(reason: str) -> str:
+    logger.warning("--pre_attention_monokernel: %s", reason)
+    return reason
+
+
 def _session(rows, in_features, heads, prep, profile, valid_kv_len, gemm):
-    key = (rows, in_features, heads, prep, profile, valid_kv_len, gemm)
+    from xfuser.core.distributed import (
+        get_ulysses_parallel_group,
+        get_ulysses_parallel_rank,
+        get_ulysses_parallel_world_size,
+    )
+
+    group = get_ulysses_parallel_group()
+    key = (id(group), rows, in_features, heads, prep, profile, valid_kv_len, gemm)
     session = _SESSIONS.get(key)
     if session is None:
         from aiter.ops.flydsl.pre_attention_monokernel import PreAttentionMonokernel
-
-        from xfuser.core.distributed import (
-            get_ulysses_parallel_group,
-            get_ulysses_parallel_rank,
-            get_ulysses_parallel_world_size,
-        )
 
         session = PreAttentionMonokernel(
             rank=get_ulysses_parallel_rank(),
@@ -76,7 +156,7 @@ def _session(rows, in_features, heads, prep, profile, valid_kv_len, gemm):
             K=in_features,
             heads=heads,
             profile=profile,
-            group=get_ulysses_parallel_group(),
+            group=group,
             prep=prep,
             valid_kv_len=valid_kv_len,
             gemm=gemm,
@@ -94,12 +174,29 @@ def _session(rows, in_features, heads, prep, profile, valid_kv_len, gemm):
     return session
 
 
+def shutdown_monokernel() -> None:
+    """Collective: close every cached session, as each rank's last call, and drop the packed columns."""
+    sessions = list(_SESSIONS.values())
+    _SESSIONS.clear()
+    _COLUMNS.clear()
+    first_error = None
+    for session in sessions:
+        try:
+            session.close()
+        except Exception as exc:  # noqa: BLE001 - every session still has to be closed
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise RuntimeError("failed to close a pre-attention monokernel session") from first_error
+
+
 def _columns(prep, weight_scale, bias, columns, heads, gemm):
     """The fused Q/K/V weight's column operand, as ``PrepSpec.pack_columns`` packs it: the
     INT8 column scales (none for the A6W6 host, whose MFMA applies the block scales), the
     biases, then the prep's column vectors, Q's and K's from ``columns`` (Q's, then K's, each
-    in the spec's order) and ones for V. The parameters live as long as the model, so their
-    addresses name the module."""
+    in the spec's order) and ones for V. The parameters stay at their addresses for the life of
+    the model, so the addresses name the module; xFuserArgs refuses the CPU offload and FSDP
+    modes that free and reuse them."""
     tensors = (weight_scale, bias, *columns)
     key = (prep, gemm) + tuple(None if t is None else t.data_ptr() for t in tensors)
     packed = _COLUMNS.get(key)
@@ -152,21 +249,18 @@ def monokernel_attention(
     packed in the A6W6 host's row order (``xFuserMXFP6Linear.weight_packed_host``,
     ``weight_scale_host``).
     """
-    from aiter.ops.flydsl.pre_attention_monokernel import PrepSpec
-
     from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
         packed_output_views,
         trim_aiter_mha_v4_a2a_padding,
     )
-    from xfuser.core.distributed import attention_a2a, get_ulysses_parallel_world_size
+    from xfuser.core.distributed import get_ulysses_parallel_world_size
     from xfuser.core.distributed.attention_a2a import get_fused_a2a_codecs, launch_attention_a2a_packed
 
     world = get_ulysses_parallel_world_size()
     rows, in_features = x_2d.shape
     codecs = get_fused_a2a_codecs()
-    prep = PrepSpec(norm=norm, rope=rope, bias=bias is not None, hadamard=hadamard, eps=eps)
-    # Direct K/V profiles receive K and V trimmed to valid_kv_len, as AITER's push sends them.
-    direct = attention_a2a._select_direct_valid_kv_len(attention_a2a._ATTENTION_A2A_CONFIG, valid_kv_len, rows, world)
+    prep = _prep(norm, rope, bias is not None, hadamard, eps)
+    direct = _direct_valid_kv_len(valid_kv_len, rows, world)
     session = _session(rows, in_features, heads, prep, profile, direct, gemm)
     packed = _columns(prep, weight_scale, bias, columns, heads, gemm)
     x_quantized, x_scale = _quantize(x_2d, gemm)

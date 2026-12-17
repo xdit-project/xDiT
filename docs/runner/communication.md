@@ -262,6 +262,14 @@ weights to `int8` or `fp6`. With a `low=...,high=...` profile it runs only where
 format is one of those two. Layers it cannot serve keep the Attention A2A path. With
 `--attention_a2a_output mori`, the monokernel's attention output takes the output hop.
 
+The monokernel applies each profile's own Q/K Hadamard, so it takes
+`--attention_a2a_hadamard auto` only. It refuses `--enable_sequential_cpu_offload`,
+`--enable_model_cpu_offload`, `--enable_group_cpu_offload` and `--fully_shard_degree`
+above 1, which move the weights it reads. Steps on a Sol-Attn backend
+(`aiter_fp8_sol`, `aiter_i8fp8_sol`), and shapes or environments that AITER's
+monokernel refuses, take the Attention A2A path, with one warning per reason. The
+sequence is padded to a multiple of 128 tokens per rank, as the tiled MX profiles need.
+
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),
 and [A2A validation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/attention_a2a.py)

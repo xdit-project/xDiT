@@ -1,3 +1,5 @@
+import math
+
 import torch
 from typing import Optional, Union, Dict, Any, Tuple
 
@@ -25,6 +27,7 @@ from xfuser.core.distributed.attention_a2a import (
     use_fused_a2a_interleave,
     use_fused_a2a_output,
 )
+from xfuser.config.attention_a2a import sol_input_recipe
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.core.distributed import (
     get_sequence_parallel_world_size,
@@ -51,7 +54,13 @@ from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.core.attention.requirements import device_arch
 from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
-from xfuser.model_executor.layers.monokernel import MONOKERNEL_HADAMARD, monokernel_profiles, rope_tables
+from xfuser.model_executor.layers.monokernel import (
+    MONOKERNEL_HADAMARD,
+    ROWS_MULTIPLE,
+    monokernel_profiles,
+    monokernel_serves,
+    rope_tables,
+)
 from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
 env_info = PACKAGES_CHECKER.get_packages_info()
@@ -226,12 +235,29 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             mono_gemm = "int8"
         elif isinstance(qkv, xFuserMXFP6Linear) and hasattr(qkv, "weight_packed_host"):
             mono_gemm = "a6w6"
-        if (
+        use_monokernel = (
             getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False)
             and mono_gemm is not None
             and hadamard_placement in MONOKERNEL_HADAMARD
             and get_fused_a2a_profile() in monokernel_profiles()
-        ):
+        )
+        if use_monokernel:
+            eps = attn.norm_q.eps if attn.norm_q.eps is not None else torch.finfo(torch.float32).eps
+            use_monokernel = monokernel_serves(
+                hidden_states.numel() // qkv.in_features,
+                qkv.in_features,
+                attn.heads,
+                "rms_across_heads",
+                "interleaved",
+                qkv.bias is not None,
+                hadamard_placement == "preprocess",
+                eps,
+                valid_kv_len,
+                get_fused_a2a_profile(),
+                mono_gemm,
+                sol_input_recipe(get_runtime_state().attention_backend),
+            )
+        if use_monokernel:
             # One launch: the fused Q/K/V projection with Wan's Q/K prep (RMSNorm across all
             # heads, interleaved RoPE, the projection's bias and the profile's Q/K Hadamard),
             # the scale exchange, the profile's quantization and the input hop; then the
@@ -244,7 +270,6 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             tables = self.attention_kwargs.get("rope_tables")
             if tables is None:
                 tables = rope_tables(rotary_emb[0], rotary_emb[1], qkv.out_features // (3 * attn.heads))
-            eps = attn.norm_q.eps if attn.norm_q.eps is not None else torch.finfo(torch.float32).eps
             output = torch.ops.xfuser.monokernel_attention(
                 hidden_states.reshape(-1, qkv.in_features).contiguous(),
                 weight,
@@ -747,7 +772,12 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
             and not is_attention2d_enabled()
             and not get_runtime_state().runtime_config.use_sparseattn_head_balance
         )
+        pre_attention_monokernel = attention_a2a_padding and getattr(
+            get_runtime_state().runtime_config, "pre_attention_monokernel", False
+        )
         pad_multiple = fused_a2a_pad_multiple(sp_world_size) if attention_a2a_padding else sp_world_size
+        if pre_attention_monokernel:
+            pad_multiple = math.lcm(pad_multiple, sp_world_size * ROWS_MULTIPLE)
         pad_amount = (pad_multiple - (hidden_states.shape[1] % pad_multiple)) % pad_multiple
         # Padded keys would act as an attention sink. Publish the real global
         # length for ordinary USP slicing or direct packed K/V output.
@@ -768,7 +798,7 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         freqs_cos = get_rotary_emb_chunk(freqs_cos, pad_amount)
         freqs_sin = get_rotary_emb_chunk(freqs_sin, pad_amount)
         rotary_emb = (freqs_cos, freqs_sin)
-        if attention_a2a_padding and getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False):
+        if pre_attention_monokernel:
             # Every block's monokernel reads the same tables.
             self._self_attn_kwargs["rope_tables"] = rope_tables(freqs_cos, freqs_sin, self.config.attention_head_dim)
 

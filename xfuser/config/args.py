@@ -531,6 +531,7 @@ class xFuserArgs:
             )
         self._resolve_gemm_quantization()
         self._validate_attention_a2a_output()
+        self._validate_pre_attention_monokernel()
         if self.cache_method is None:
             if self.use_fbcache:
                 warnings.warn(
@@ -610,6 +611,11 @@ class xFuserArgs:
         self.attention_a2a = config.profile
         self.attention_a2a_hadamard = config.hadamard
         self.attention_a2a_output = config.output
+        if self.pre_attention_monokernel and config.hadamard != "auto":
+            raise ValueError(
+                "--pre_attention_monokernel takes --attention_a2a_hadamard auto (the recipe's placement); "
+                f"got {config.hadamard}"
+            )
         if not config.any_enabled:
             return
         option = "--attention_a2a" if config.enabled else "--attention_a2a_output mori"
@@ -691,6 +697,29 @@ class xFuserArgs:
             raise ValueError(
                 "--attention_a2a_output mori requires --gemm_quantization built from "
                 f"{', '.join(GEMM_FORMAT_OUTPUT_CODECS)}; got {self.gemm_quantization_spec}"
+            )
+
+    def _validate_pre_attention_monokernel(self) -> None:
+        if not self.pre_attention_monokernel:
+            return
+        if self.enable_sequential_cpu_offload:
+            raise ValueError(
+                "--pre_attention_monokernel does not support --enable_sequential_cpu_offload: "
+                "it reads the Q/K/V weights and norm weights outside the layers' offload hooks"
+            )
+        moved = [
+            option
+            for option, enabled in (
+                ("--enable_model_cpu_offload", self.enable_model_cpu_offload),
+                ("--enable_group_cpu_offload", self.enable_group_cpu_offload),
+                ("--fully_shard_degree > 1", self.fully_shard_degree > 1),
+            )
+            if enabled
+        ]
+        if moved:
+            raise ValueError(
+                f"--pre_attention_monokernel does not support {', '.join(moved)}: it keeps each layer's "
+                "packed column operand by the parameters' addresses, which these free and reuse"
             )
 
     @property

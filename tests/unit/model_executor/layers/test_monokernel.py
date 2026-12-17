@@ -26,6 +26,154 @@ def test_monokernel_has_the_attention_a2a_requirements():
         xFuserArgs(model="test", attention_backend="aiter_fp8", pre_attention_monokernel=True)
 
 
+@pytest.mark.parametrize(
+    ("backend", "hadamard"), [("aiter_fp8", "none"), ("aiter_i8fp8", "preprocess"), ("aiter_fp8", "transport")]
+)
+def test_monokernel_takes_each_profiles_own_hadamard(backend, hadamard):
+    """AITER's prep follows the profile's Q/K Hadamard: on for the MX/FP8 profiles, off for int8-e4m3."""
+    from xfuser.config.args import xFuserArgs
+
+    common = dict(model="test", ulysses_degree=8, attention_backend=backend, pre_attention_monokernel=True)
+    assert xFuserArgs(**common).attention_a2a_hadamard == "auto"
+    with pytest.raises(
+        ValueError, match=r"takes --attention_a2a_hadamard auto \(the recipe's placement\); got " + hadamard
+    ):
+        xFuserArgs(attention_a2a_hadamard=hadamard, **common)
+
+
+@pytest.mark.parametrize(
+    ("option", "message"),
+    [
+        (dict(enable_sequential_cpu_offload=True), "outside the layers' offload hooks"),
+        (dict(enable_model_cpu_offload=True), "--enable_model_cpu_offload: it keeps each layer's packed column"),
+        (dict(enable_group_cpu_offload=True), "--enable_group_cpu_offload: it keeps each layer's packed column"),
+        (dict(fully_shard_degree=2), "--fully_shard_degree > 1: it keeps each layer's packed column"),
+    ],
+)
+def test_monokernel_refuses_the_modes_that_move_its_parameters(option, message):
+    from xfuser.config.args import xFuserArgs
+
+    with pytest.raises(ValueError, match=message):
+        xFuserArgs(
+            model="test", ulysses_degree=8, attention_backend="aiter_fp8", pre_attention_monokernel=True, **option
+        )
+
+
+@pytest.fixture
+def refusal(monkeypatch):
+    """``monokernel_refusal`` on 8 ranks, against an AITER check that refuses with ``refusal.reason``."""
+    from xfuser.core import distributed
+
+    asked, logged = [], []
+
+    def unsupported(**kwargs):
+        asked.append(kwargs)
+        return state.reason
+
+    state = SimpleNamespace(reason=None, asked=asked, logged=logged)
+    module = SimpleNamespace(pre_attention_monokernel_unsupported=unsupported, PrepSpec=lambda **kwargs: kwargs)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.pre_attention_monokernel", module)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: 8)
+    monkeypatch.setattr(monokernel, "_direct_valid_kv_len", lambda valid_kv_len, rows, world: valid_kv_len)
+    monkeypatch.setattr(monokernel.logger, "warning", lambda message, *args: logged.append(message % args))
+    monokernel._aiter_refusal.cache_clear()
+    monokernel._refuse.cache_clear()
+    yield state
+    monokernel._aiter_refusal.cache_clear()
+    monokernel._refuse.cache_clear()
+
+
+def _ask(rows=9472, sol_recipe=None):
+    return monokernel.monokernel_refusal(
+        rows, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, 75600, "mxfp6-mxfp6", "a6w6", sol_recipe
+    )
+
+
+def test_monokernel_refusal_asks_aiter_once_per_configuration(refusal):
+    serves = monokernel.monokernel_serves(
+        9472, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, 75600, "mxfp6-mxfp6", "a6w6", None
+    )
+    assert serves is True and _ask() is None
+
+    (asked,) = refusal.asked
+    assert asked == dict(
+        world_size=8,
+        rows=9472,
+        K=5120,
+        heads=40,
+        profile="mxfp6-mxfp6",
+        gemm="a6w6",
+        prep=dict(norm="rms_across_heads", rope="interleaved", bias=True, hadamard=True, eps=1e-6),
+        valid_kv_len=75600,
+    )
+    assert refusal.logged == []
+
+
+def test_monokernel_refusal_logs_aiters_reason_once(refusal):
+    refusal.reason = "tiled mxfp6 K needs rows per rank divisible by 128"
+
+    reason = _ask(rows=4728)
+
+    assert reason == _ask(rows=4728)
+    assert reason.endswith(": tiled mxfp6 K needs rows per rank divisible by 128")
+    assert refusal.logged == ["--pre_attention_monokernel: " + reason]
+
+
+def test_monokernel_refuses_sol_attention_without_asking_aiter(refusal):
+    assert _ask(sol_recipe="fp8") == "Sol-Attn recipe fp8 takes the Attention A2A path"
+    serves = monokernel.monokernel_serves(
+        9472, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, 75600, "mxfp6-mxfp6", "a6w6", "fp8"
+    )
+    assert serves is False and refusal.asked == []
+
+
+def test_monokernel_serves_is_a_constant_of_the_compiled_graph(refusal):
+    """Dynamo asks once while tracing; the check's imports and environment reads stay out of the graph."""
+
+    def attend(hidden_states):
+        rows = hidden_states.numel() // 5120
+        if monokernel.monokernel_serves(
+            rows, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, None, "mxfp6-mxfp6", "a6w6", None
+        ):
+            return hidden_states + 1
+        return hidden_states - 1
+
+    torch._dynamo.reset()
+    try:
+        compiled = torch.compile(attend, backend="eager", fullgraph=True)
+        assert torch.equal(compiled(torch.zeros(4, 5120)), torch.ones(4, 5120))
+        assert torch.equal(compiled(torch.zeros(4, 5120)), torch.ones(4, 5120))
+    finally:
+        torch._dynamo.reset()
+    (asked,) = refusal.asked
+    assert asked["rows"] == 4
+
+
+def test_shutdown_closes_every_session_and_drops_the_columns(monkeypatch):
+    closed = []
+
+    class Session:
+        def __init__(self, name, error=None):
+            self.name, self.error = name, error
+
+        def close(self):
+            closed.append(self.name)
+            if self.error is not None:
+                raise self.error
+
+    sessions = {"a": Session("a", ValueError("window")), "b": Session("b")}
+    monkeypatch.setattr(monokernel, "_SESSIONS", sessions)
+    monkeypatch.setattr(monokernel, "_COLUMNS", {"key": torch.zeros(1)})
+
+    with pytest.raises(RuntimeError, match="failed to close a pre-attention monokernel session") as error:
+        monokernel.shutdown_monokernel()
+
+    assert closed == ["a", "b"] and isinstance(error.value.__cause__, ValueError)
+    assert monokernel._SESSIONS == {} and monokernel._COLUMNS == {}
+    monokernel.shutdown_monokernel()
+    assert closed == ["a", "b"]
+
+
 class _StubInt8Linear(torch.nn.Module):
     def __init__(self, in_features, out_features, bias=True, device=None, dtype=None):
         super().__init__()
@@ -87,9 +235,12 @@ def test_session_runs_on_xdits_ulysses_group(monkeypatch):
     monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: 8)
     monkeypatch.setattr(monokernel, "_SESSIONS", {})
 
-    monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6")
+    session = monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6")
 
     assert made["group"] is group and made["rank"] == 3 and made["world_size"] == 8
+    assert monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6") is session
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: object())
+    assert monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6") is not session
 
 
 def test_rope_tables_keep_one_value_per_rotation_pair():

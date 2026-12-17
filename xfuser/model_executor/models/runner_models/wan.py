@@ -1,3 +1,4 @@
+import copy
 import re
 import torch
 from dataclasses import replace
@@ -146,6 +147,24 @@ def _distilled_scheduler_sigmas() -> torch.Tensor:
     sigma_shifted = sample_shift * sigma_linear / (1.0 + (sample_shift - 1.0) * sigma_linear)
     indices = [0, 250, 500, 750]  # 1000 - [1000, 750, 500, 250]
     return torch.cat([sigma_shifted[indices], torch.zeros(1)])
+
+
+def _steps_reaching_low_noise_expert(pipe, num_inference_steps: int) -> Optional[int]:
+    """Fewest steps whose schedule reaches the low-noise expert, or None for the full schedule.
+
+    Each expert is its own compiled graph, so a warmup that stays on the high-noise one
+    leaves the other to compile in the middle of the first timed run.
+    """
+    ratio = pipe.config.boundary_ratio
+    if ratio is None or pipe.transformer_2 is None:
+        return None
+    boundary = ratio * pipe.scheduler.config.num_train_timesteps
+    scheduler = copy.deepcopy(pipe.scheduler)  # keeps the runner's flow_shift, set as an attribute
+    for steps in range(2, num_inference_steps):
+        scheduler.set_timesteps(steps)
+        if (scheduler.timesteps < boundary).any():
+            return steps
+    return None
 
 
 class _DistilledWanScheduler(FlowMatchEulerDiscreteScheduler):
@@ -459,7 +478,7 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
         return ["transformer", "transformer_2"]
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
-        return None  # full warmup cycle
+        return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
 
 
 @register_model("Wan2.2-Distilled-I2V")
@@ -928,7 +947,7 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         return ["transformer", "transformer_2"]
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
-        return None  # full warmup cycle
+        return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
 
 
 @register_model("Wan-AI/Wan2.2-TI2V-5B-Diffusers")

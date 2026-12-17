@@ -366,7 +366,6 @@ class xFuserArgs:
     # count is None when not given (2 with --ulysses_a2a sdma), so an explicit one is checked.
     ulysses_a2a: str = "default"
     ulysses_sdma_head_groups: Optional[int] = None
-    ulysses_sdma_group_streams: bool = False
     ulysses_sdma_overlap_qkv: bool = False
     ulysses_sdma_kernel_issue: bool = False
     gemm_high_precision_targets: str = "model"
@@ -571,10 +570,7 @@ class xFuserArgs:
                 "use --ulysses_a2a default (hccl A2A)."
             )
         tuning = (
-            self.ulysses_sdma_head_groups is not None
-            or self.ulysses_sdma_group_streams
-            or self.ulysses_sdma_overlap_qkv
-            or self.ulysses_sdma_kernel_issue
+            self.ulysses_sdma_head_groups is not None or self.ulysses_sdma_overlap_qkv or self.ulysses_sdma_kernel_issue
         )
         if tuning and self.ulysses_a2a != "sdma":
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
@@ -1098,11 +1094,6 @@ class xFuserArgs:
             "later groups attend.",
         )
         runtime_group.add_argument(
-            "--ulysses_sdma_group_streams",
-            action="store_true",
-            help="With --ulysses_a2a sdma: attend each head group on a stream of its own.",
-        )
-        runtime_group.add_argument(
             "--ulysses_sdma_overlap_qkv",
             action="store_true",
             help="With --ulysses_a2a sdma: overlap the Q/K/V projection with the exchange, in models that "
@@ -1554,11 +1545,6 @@ class xFuserArgs:
             "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
-        )
-        parser.add_argument(
-            "--ulysses_sdma_group_streams",
-            action="store_true",
-            help="With --ulysses_a2a sdma: attend each head group on a stream of its own.",
         )
         parser.add_argument(
             "--ulysses_sdma_overlap_qkv",
@@ -2113,7 +2099,6 @@ class xFuserArgs:
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
                 head_groups=self.ulysses_sdma_head_groups,
-                group_streams=self.ulysses_sdma_group_streams,
                 overlap_qkv=self.ulysses_sdma_overlap_qkv,
                 kernel_issue=self.ulysses_sdma_kernel_issue,
             ),

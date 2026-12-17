@@ -123,3 +123,92 @@ def test_flux3_serves_sol_beside_a_dense_text_stage(model):
         _build_flux3(model, attention_backend="aiter_fp8_sol")
     with pytest.raises(ValueError, match="cannot be AITER_FP8_SOL"):
         _build_flux3(model, attention_backend="aiter_fp8_sol", cross_attention_backend="aiter_fp8_sol")
+
+
+def _build_ideogram4(model="Ideogram-4", **config):
+    from xfuser import xFuserArgs
+    from xfuser.model_executor.models.runner_models import ideogram4, ideogram4_6  # noqa: F401  registers
+    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+
+    return MODEL_REGISTRY[model](xFuserArgs(model=model, **config))
+
+
+def _aiter_build(monkeypatch, *, hd256, sol_rows=None):
+    """Stand in for an aiter build with or without the hd256 rows (see test_aiter_sol_contracts)."""
+    from xfuser.core.attention.sparsity import sol
+
+    sol_rows = hd256 if sol_rows is None else sol_rows
+
+    class Names:
+        def __getattr__(self, name):
+            return name
+
+    class Build:
+        fmt = pack = Names()
+
+        def native_fp8_format(self):
+            return "fp8"
+
+        def operands(self, *values):
+            return values
+
+        def block_tiles(self, operands, mode, head_dim=128):
+            return ((256, 64),) if head_dim == 128 or sol_rows else ()
+
+        def __getattr__(self, name):
+            return object() if hd256 or not name.endswith("_hd256") else None
+
+    monkeypatch.setattr(sol, "_AITER", Build())
+    monkeypatch.setattr(sol, "_GEOMETRY_TAKES_HEAD_DIM", hd256)
+    # The table the kernel module fills at selection answers for the real build; this one is a fake.
+    from xfuser.core.attention.backends.aiter_sol import spec
+
+    monkeypatch.setattr(spec, "SERVED_HEAD_DIMS", {})
+
+
+HD256_BACKENDS = ["aiter_bf16_sol", "aiter_mxfp8_sol", "aiter_f6f6_sol", "aiter_mxfp4_sol"]
+
+
+IDEOGRAM_MODELS = ["Ideogram-4", "Ideogram-4.6"]
+
+
+@pytest.mark.parametrize("model", IDEOGRAM_MODELS)
+@pytest.mark.parametrize("backend", HD256_BACKENDS)
+def test_ideogram4_serves_the_sol_recipes_with_an_hd256_row(monkeypatch, backend, model):
+    """Ideogram 4 and 4.6 run head dim 256 and have no text-only attention to put on a dense backend."""
+    _aiter_build(monkeypatch, hd256=True)
+    _build_ideogram4(model, attention_backend=backend, ulysses_degree=2)
+
+
+@pytest.mark.parametrize("model", IDEOGRAM_MODELS)
+@pytest.mark.parametrize("sol_rows", [False, None], ids=["hd256-quantizers-only", "hd128-build"])
+@pytest.mark.parametrize("backend", HD256_BACKENDS)
+def test_ideogram4_refuses_sol_before_loading_on_an_aiter_without_hd256_rows(monkeypatch, backend, sol_rows, model):
+    _aiter_build(monkeypatch, hd256=sol_rows is False, sol_rows=sol_rows)
+    with pytest.raises(ValueError, match="runs head dimension 256 and that backend serves only 128"):
+        _build_ideogram4(model, attention_backend=backend, ulysses_degree=2)
+
+
+@pytest.mark.parametrize("backend", ["aiter_fp8_sol", "aiter_f6f4_sol"])
+def test_ideogram4_refuses_a_sol_recipe_without_an_hd256_row(monkeypatch, backend):
+    _aiter_build(monkeypatch, hd256=True)
+    with pytest.raises(ValueError, match="runs head dimension 256 and that backend serves only 128"):
+        _build_ideogram4(attention_backend=backend)
+
+
+@pytest.mark.parametrize(("cfg_parallel", "forwards"), [(False, 2), (True, 1)])
+def test_ideogram4_takes_a_hybrid_dense_then_sol_schedule(monkeypatch, cfg_parallel, forwards):
+    """Lettering needs the first steps dense; Ideogram 4 counts both guidance branches as one step."""
+    _aiter_build(monkeypatch, hd256=True)
+    from xfuser.core.attention.backends.aiter_mha_v4 import spec
+
+    monkeypatch.setitem(spec.SERVED_HEAD_DIMS, "AITER_BF16", (128, 256))
+    schedule = ",".join(["aiter_bf16"] * 2 + ["aiter_bf16_sol"] * 2)
+    model = _build_ideogram4(
+        use_hybrid_attn_schedule=True,
+        num_hybrid_attn_high_precision_steps=2,
+        hybrid_attn_schedule=schedule,
+        use_cfg_parallel=cfg_parallel,
+    )
+
+    assert model._calculate_hybrid_attention_step_multiplier({}) == forwards

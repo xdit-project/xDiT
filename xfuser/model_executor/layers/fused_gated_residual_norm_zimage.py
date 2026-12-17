@@ -87,7 +87,7 @@ if _HAS_TRITON:
         HAS_W_POST: tl.constexpr,
         HAS_W_PRE: tl.constexpr,
     ):
-        row = tl.program_id(0)
+        row = tl.program_id(0).to(tl.int64)
         cols = tl.arange(0, BLOCK)
         mask = cols < D
         # The modulation is (B, 1, D) broadcast over the sequence; rows of the

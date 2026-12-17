@@ -162,16 +162,15 @@ def test_runner_options_select_the_transport():
             "sdma",
             "--ulysses_sdma_head_groups",
             "3",
-            "--ulysses_sdma_group_streams",
+            "--ulysses_sdma_overlap_qkv",
         ]
     )
     assert (
         args.ulysses_a2a,
         args.ulysses_sdma_head_groups,
-        args.ulysses_sdma_group_streams,
         args.ulysses_sdma_overlap_qkv,
         args.ulysses_sdma_kernel_issue,
-    ) == ("sdma", 3, True, False, False)
+    ) == ("sdma", 3, True, False)
     assert parser.parse_args(["--model", "Wan2.2-T2V"]).ulysses_a2a == "default"
 
 
@@ -187,7 +186,6 @@ def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_gr
     "option",
     [
         {"ulysses_sdma_head_groups": 2},
-        {"ulysses_sdma_group_streams": True},
         {"ulysses_sdma_overlap_qkv": True},
         {"ulysses_sdma_kernel_issue": True},
     ],
@@ -316,8 +314,24 @@ def test_q_k_first_modules_are_reported_with_their_one_head_group(monkeypatch, r
     assert not hasattr(other, "_xfuser_sdma_after")
     x = torch.randn(3, 4)
     torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
-    # A quantized module's loader may replace the tensor that finds it after `prepare`.
+    # A move may replace the tensor that finds it after `prepare`.
     setattr(v, v._xfuser_sdma_after, torch.nn.Parameter(torch.randn(6, 4)))
+    torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
+
+
+def test_q_k_first_v_projection_is_found_with_a_tensor_subclass_weight(monkeypatch, registered):
+    """A quantizer may swap V's weight for a tensor subclass (torchao's Float8Tensor) that unwraps
+    itself on its way into an op; the op finds the projection all the same."""
+    from torch.testing._internal.two_tensor import TwoTensor
+
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    monkeypatch.setattr(usp_sdma, "_prepare_grouped_qkv", lambda attn, world: False)
+    pipe = _pipe((_Processor("a"), True))
+    v = pipe.transformer.attn0.to_v
+    weight = v.weight.detach()
+    v.weight = torch.nn.Parameter(TwoTensor(weight, weight.clone()), requires_grad=False)
+    usp_sdma.prepare(pipe, ["transformer"], cpu_offload=False)
+    x = torch.randn(3, 4)
     torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
 
 
@@ -487,6 +501,7 @@ def test_qk_first_attention_declines_attention2d(monkeypatch):
     monkeypatch.setattr(usp_sdma.dist, "get_world_size", unexpected)
     assert (
         usp_sdma.qk_first_attention(
+            torch.nn.Module(),
             torch.zeros(1, 4, 16, dtype=torch.bfloat16),
             unexpected,
             unexpected,

@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import Callable, List, Optional, Tuple, Generator, Union
+from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -104,6 +104,9 @@ def _profiler_device_activities() -> list:
             pass
     return [ProfilerActivity.CPU, ProfilerActivity.CUDA]
 
+
+if TYPE_CHECKING:
+    from xfuser.interface.outputs import ModelOutput
 
 MODEL_REGISTRY = {}
 
@@ -267,6 +270,7 @@ class ModelCapabilities:
     use_fp8_comms: bool = False
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
+    pre_attention_monokernel: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False
@@ -422,6 +426,45 @@ class DiffusionOutput:
         else:
             raise NotImplementedError(f"DiffusionOutput does not support output type: {output_type}")
 
+    def to_model_output(self, fps: Optional[float] = None) -> "ModelOutput":
+        """The same outputs as typed items, for the v2 interface.
+
+        Items are named ``image``/``video`` when there is one, else ``image_<i>``/``video_<i>``.
+        An output that carries ``audio`` (one waveform per video) and ``audio_sample_rate``
+        also gets ``audio``/``audio_<i>`` items. Videos need ``fps``.
+        """
+        from xfuser.interface.outputs import AudioOutput, ImageOutput, ModelOutput, VideoOutput
+
+        def name(kind: str, index: int, count: int) -> str:
+            return kind if count == 1 else f"{kind}_{index}"
+
+        items = []
+        images = list(self.images or [])
+        for index, image in enumerate(images):
+            items.append(ImageOutput(name("image", index, len(images)), image))
+        videos = list(self.videos or [])
+        if videos and not fps:
+            raise ValueError("A video output needs its frame rate (fps)")
+        for index, video in enumerate(videos):
+            if hasattr(video, "detach"):
+                # uint8 frames stay uint8; floating frames (values in [0, 1]) become float32.
+                video = video.detach().cpu()
+                video = (video if video.dtype == torch.uint8 else video.float()).numpy()
+            items.append(VideoOutput(name("video", index, len(videos)), np.asarray(video), fps=fps))
+        audio = getattr(self, "audio", None)
+        if audio is not None:
+            # One waveform [channels, samples] per video: a list, a batch tensor, or one tensor.
+            if hasattr(audio, "ndim") and audio.ndim < 3:
+                audio = [audio]
+            sample_rate = getattr(self, "audio_sample_rate", None)
+            if sample_rate is not None:
+                sample_rate = int(sample_rate)
+            for index, waveform in enumerate(audio):
+                if hasattr(waveform, "detach"):
+                    waveform = waveform.detach().float().cpu().numpy()
+                items.append(AudioOutput(name("audio", index, len(audio)), np.asarray(waveform), sample_rate))
+        return ModelOutput(items=items)
+
     def get_outputs(self) -> Generator[Tuple[Image | np.ndarray, dict], None, None]:
         """Returns a generator that yields output items along with their used input arguments"""
         if self.images:
@@ -438,6 +481,10 @@ class xFuserModel(abc.ABC):
     # torch.compile modes that run the graph under CUDA Graphs, whose outputs live in a fixed
     # buffer pool and are therefore only valid until the next replay.
     CUDAGRAPH_COMPILE_MODES = frozenset({"reduce-overhead", "max-autotune"})
+
+    # Measured to replay one CUDA-graph recording at every step when the transformer compiles whole;
+    # such a runner records its graphs in a call of the compile warmup's steps (_cudagraph_capture_steps).
+    SHORT_CUDAGRAPH_CAPTURE = False
 
     # Head dimensions this model's attention runs at, checked against what a backend serves.
     # Left empty where the value is only known from the loaded checkpoint; empty means no claim.
@@ -458,6 +505,12 @@ class xFuserModel(abc.ABC):
     # should be refused, not assumed correct.
     supported_attn_backends: Optional[frozenset] = None
     unsupported_attn_backend_reason: str = ""
+
+    # Config formats this model runs with: 1 is the runner flags, 2 is a v2 config with a
+    # typed request (see xfuser.config.v2 and xfuser.interface).
+    config_versions: frozenset = frozenset({1})
+    # The declared request and output types; set by models that run v2 configs.
+    interface = None
 
     capabilities: ModelCapabilities = ModelCapabilities()
     features: ModelFeatures = ModelFeatures()
@@ -1416,6 +1469,16 @@ class xFuserModel(abc.ABC):
                 log(f"Captured {len(capture.calls)} PipeFusion stage signature(s).", log_from_all_processes=True)
                 self._reset_pipefusion_compile_state(stages)
 
+        if not getattr(self.config, "inductor_autotune_reductions", False):
+            # Inductor benchmarks the RBLOCK candidates of a reduction at its first launch, and does
+            # not cache the choice when dynamic RBLOCK scaling added the candidate. Each process can
+            # then pick a different RBLOCK, so LayerNorms sum in a different order and videos differ
+            # from run to run. One heuristic config per reduction keeps runs bit-identical.
+            test_configs = getattr(torch._inductor.config, "test_configs", None)
+            if test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs"):
+                test_configs.force_filter_reduction_configs = True
+            if hasattr(torch._inductor.config, "dynamic_scale_rblock"):
+                torch._inductor.config.dynamic_scale_rblock = False
         for name, module in components.items():
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
@@ -1625,6 +1688,25 @@ class xFuserModel(abc.ABC):
         """Whether a compiled component records CUDA graphs; override when one component's mode differs."""
         return self._get_compile_mode() in self.CUDAGRAPH_COMPILE_MODES
 
+    def _cudagraph_capture_steps(self, input_args: dict) -> Optional[int]:
+        """Steps of the untimed call that records CUDA graphs, or None for the full call.
+
+        Fewer steps suffice when every denoising step replays the same graphs: a step boundary
+        per transformer call (``torch.compiler.cudagraph_mark_step_begin``) gives that, and so do
+        outputs that are dead before the next call, as ``_compile_whole`` clones them. Otherwise
+        each step of a call records graphs of its own. Compiled block by block (sharding,
+        PipeFusion), the short call is unmeasured and stays off.
+        """
+        config = self.config
+        if (
+            not self.SHORT_CUDAGRAPH_CAPTURE
+            or config.fully_shard_degree > 1
+            or config.pipefusion_parallel_degree > 1
+            or self._prefer_blockwise_compile()
+        ):
+            return None
+        return self._compile_warmup_steps(input_args)
+
     def _warmup_cudagraph_capture(self, input_args: dict) -> bool:
         """Record CUDA graphs once, before timings, and report whether that happened.
 
@@ -1644,6 +1726,9 @@ class xFuserModel(abc.ABC):
         capture_args = copy.deepcopy(input_args)
         if self.config.batch_size and isinstance(capture_args.get("prompt"), list):
             capture_args["prompt"] = capture_args["prompt"][: self.config.batch_size]
+        steps = self._cudagraph_capture_steps(input_args)
+        if steps is not None:
+            capture_args["num_inference_steps"] = steps
         log("CUDA graph capture warmup (untimed, excluded from timings)...")
         _output, timing = self._run_timed_pipe(capture_args)
         del _output
@@ -1802,9 +1887,12 @@ class xFuserModel(abc.ABC):
             self._run_timed_pipe(compile_args)
             return
 
-        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step).
+        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step). A compiled function that runs more
+        # than once in a call, such as a text encoder or a block-wise compiled transformer, would record its graph
+        # here, outside the profiler. Keeping every function in warmup leaves each recording to phase 2.
         compile_args["num_inference_steps"] = 1
-        self._run_timed_pipe(compile_args)
+        with torch._inductor.config.patch({"triton.force_cudagraphs_warmup": True}):
+            self._run_timed_pipe(compile_args)
 
         # Phase 2: CUDA graph recording under profiler (1 step).
         log("Profiling CUDA graph recording phase for shape trace...")

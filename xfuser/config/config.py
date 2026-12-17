@@ -85,6 +85,7 @@ class RuntimeConfig:
     fp8_comms_scale: Optional[float] = None
     fp8_comms_safety_factor: float = DEFAULT_FP8_COMMS_SAFETY_FACTOR
     attention_a2a: AttentionA2AConfig = field(default_factory=AttentionA2AConfig)
+    pre_attention_monokernel: bool = False
     ulysses_a2a: UlyssesA2AConfig = field(default_factory=UlyssesA2AConfig)
 
     def __post_init__(self):

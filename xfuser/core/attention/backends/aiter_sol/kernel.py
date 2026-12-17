@@ -12,6 +12,7 @@ from xfuser.core.attention.sparsity.sol import (
     sol_attn_bhsd,
     sol_attn_bshd_prequantized,
     sol_attn_code_dtypes,
+    sol_attn_head_dims_built,
 )
 from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY, AttnCall
 from xfuser.core.distributed.attention_schedule import SolAttnBetaSchedule
@@ -21,7 +22,13 @@ from xfuser.core.distributed.runtime_state import (
 )
 from xfuser.logger import init_logger
 
+from .spec import RECIPES, SERVED_HEAD_DIMS
+
 logger = init_logger(__name__)
+
+# Read once, here, at backend selection: answering reads aiter's manifest, which a compiled
+# attention call cannot. The spec's per-call head-dim check reads the table.
+SERVED_HEAD_DIMS.update({row.recipe: sol_attn_head_dims_built(row.recipe) for row in RECIPES})
 
 # --solattn_beta_schedule for this process's run, or None when --solattn_beta stands.
 _BETA_SCHEDULE: Optional[SolAttnBetaSchedule] = None
@@ -103,10 +110,27 @@ def check_run_config(runtime_config, *, recipe: str) -> None:
     """Refuse a --sparseattn_block_size or --solattn_tilt_rank that `recipe`'s Sol-Attn row cannot serve."""
     try:
         check_sol_tilt(recipe, runtime_config.solattn_tilt_rank)
-        if runtime_config.sparseattn_block_size is not None:
-            check_sol_attn_recipe(recipe, block_tile=runtime_config.sparseattn_block_size)
+        block_size = runtime_config.sparseattn_block_size
+        if block_size is not None:
+            _check_block_size(recipe, block_size)
     except SolAttnUnsupported as error:
         raise ValueError(str(error)) from None
+
+
+def _check_block_size(recipe: str, block_size) -> None:
+    """Accept a block size some head dim of `recipe`'s rows serves; each call checks its own.
+
+    Selection does not know the model's head dim, and a recipe's rows differ by head dim: the
+    gfx950 hd128 MX rows serve 256x128 and 64x64, their hd256 rows 256x64.
+    """
+    refusal = None
+    for head_dim in SERVED_HEAD_DIMS.get(recipe) or sol_attn_head_dims_built(recipe):
+        try:
+            check_sol_attn_recipe(recipe, block_tile=block_size, head_dim=head_dim)
+            return
+        except SolAttnUnsupported as error:
+            refusal = refusal or error
+    raise refusal
 
 
 def sol(query, key, value, call: AttnCall, *, recipe: str):

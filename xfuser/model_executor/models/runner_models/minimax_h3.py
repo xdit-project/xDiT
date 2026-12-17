@@ -10,6 +10,7 @@ from types import MethodType, SimpleNamespace
 
 import numpy as np
 import torch
+from torch.utils._pytree import tree_map_only
 
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.backends.aiter_mha_v4.spec import (
@@ -438,7 +439,7 @@ def _pad_timestep(timestep):
     return torch.cat((timestep, timestep[-1:].expand(missing)))
 
 
-def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
+def _wrap_compiled_forward(transformer, original_forward, compiled_forward, cudagraphs=False):
     """Do everything that has to happen outside the compiled region.
 
     Two jobs, both of which would otherwise force a recompile or a graph break:
@@ -453,6 +454,10 @@ def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
 
     One ``signature.bind`` serves both, which is also what lets the timestep be
     found by name whether it arrived positionally or not.
+
+    Under CUDA graphs every call also starts a graph step, so all denoising steps
+    replay one recording rather than each recording its own, and its outputs are
+    copied out of the graph pool that the next replay reuses.
     """
     signature = inspect.signature(original_forward)
     prime_vsa_h3 = getattr(transformer, "use_vsa_h3", False)
@@ -470,7 +475,10 @@ def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
                 bound.arguments["audio_indices"],
                 bound.arguments["text_indices"],
             )
-        return compiled_forward(*bound.args, **bound.kwargs)
+        if not cudagraphs:
+            return compiled_forward(*bound.args, **bound.kwargs)
+        torch.compiler.cudagraph_mark_step_begin()
+        return tree_map_only(torch.Tensor, torch.clone, compiled_forward(*bound.args, **bound.kwargs))
 
     # The denoise block picks which layout fields to pass by inspecting
     # signature(transformer.forward), so the wrapper has to expose the real
@@ -989,11 +997,19 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
 
         # Padding the timestep to a fixed length fixes a recompile: it avoids
         # more than one graph realizing after compile-warmup.
-        transformer.forward = _wrap_compiled_forward(transformer, original_forward, compiled_forward)
+        transformer.forward = _wrap_compiled_forward(
+            transformer, original_forward, compiled_forward, cudagraphs=self._records_cudagraphs()
+        )
         compile_args = copy.deepcopy(input_args)
         if not get_runtime_state().has_attention_schedule():
             compile_args["num_inference_steps"] = self._warmup_num_inference_steps
         self._run_timed_pipe(compile_args)
+
+    def _cudagraph_capture_steps(self, input_args: dict) -> int | None:
+        # Only _wrap_compiled_forward marks a graph step per call; sharding compiles through the base class.
+        if self.config.fully_shard_degree > 1 or get_runtime_state().has_attention_schedule():
+            return None
+        return self._warmup_num_inference_steps
 
     def _transformer_compile_mode(self, mode: str, use_hybrid: bool) -> str:
         """CUDA graphs for the transformer; the video VAE decoder's mode comes from _get_vae_compile_mode."""

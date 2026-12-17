@@ -51,8 +51,41 @@ especially for video VAEs with temporal state outside the spatial window.
 MiniMax-H3 uses native tile dispatch instead of DistVAE row adapters. LTX-2's
 diffusion decoder enables native tiling with parallel VAE. Some pipelines enable
 VAE tiling during loading. These pipelines use tiling without an explicit
-`--enable_tiling` flag. Qwen-Image-2.1's VAE has no row adapter: there
-`--use_parallel_vae` needs `--enable_tiling` and distributes whole tiles.
+`--enable_tiling` flag. Qwen-Image-2.1's VAE has no DistVAE row adapter: there
+`--use_parallel_vae` needs `--enable_tiling` and distributes whole tiles, unless
+it uses the sharded decode below.
+
+## Sharded VAE decode
+
+For Wan's `AutoencoderKLWan` (Wan2.1 and Wan2.2 A14B), Qwen-Image-2.1's
+`AutoencoderKLQwenImage21`, HunyuanVideo-1.5's `AutoencoderKLHunyuanVideo15`,
+`AutoencoderKL` (FLUX.1, FLUX.1 Kontext, Z-Image) and FLUX.2's `AutoencoderKLFlux2`,
+`--parallel_vae_impl sharded`
+replaces the DistVAE decoder with a row-sharded decode on fused channels-last
+kernels. Each rank decodes a band of latent rows. Before each 3x3 convolution
+it exchanges boundary rows with its neighbors. On ROCm the exchange uses the SDMA
+copy engines, with the copies issued by a GPU kernel on MI300X, MI325X, MI350X
+and MI355X; otherwise it uses NCCL (`--parallel_vae_halo`). A GroupNorm
+all-gathers each band's per-group mean and variance, so every rank normalizes
+with the whole image's statistics. The
+mid-block attention gathers keys and values at latent resolution, and the decoded
+bands are gathered into the full output on every rank. The encoder, when it is
+parallelized, still uses DistVAE, except a GroupNorm encoder (`AutoencoderKL`,
+`AutoencoderKLFlux2`) on ROCm with AITER: every rank runs it whole on AITER's
+GroupNorm, which is faster than DistVAE's split.
+
+```bash
+xdit --model Wan-AI/Wan2.2-T2V-A14B-Diffusers \
+    --prompt "A coastal lighthouse above calm water at sunrise" \
+    --ulysses_degree 8 --use_parallel_vae --parallel_vae_impl sharded
+```
+
+The convolutions use AITER's FlyDSL implicit-GEMM kernel when it is available,
+and a built-in Triton kernel otherwise. Set `XDIT_VAE_SHARDED_CONV=triton` to force
+the Triton kernel. Results are bitwise reproducible run to run, and identical
+for every halo transport. Other VAEs, tiling, patched Wan VAEs (TI2V-5B),
+VAEs not loaded in bf16, and group or sequential CPU offload keep the DistVAE
+path. Batches decode one sample at a time.
 
 ## Set an exact tile window
 

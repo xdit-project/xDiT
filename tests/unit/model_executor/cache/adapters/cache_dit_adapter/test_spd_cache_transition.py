@@ -34,6 +34,7 @@ def step(manager, name, cfg=False):
             manager.add_cached_step()
         else:
             manager.set_Fn_buffer(residual, prefix=PREFIX)
+            manager.set_Bn_buffer(residual, prefix="blocks_Bn_residual")
         decisions.append(can_cache)
     return decisions
 

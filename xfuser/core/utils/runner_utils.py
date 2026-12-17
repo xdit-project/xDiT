@@ -109,6 +109,19 @@ def _get_fp8_kernel_preference():
     return KernelPreference.AUTO
 
 
+# Measured on gfx942: hipBLASLt runs the row-scaled FP8 GEMM as fast as the tensor-scaled one, and the
+# compiled graph fuses each row's amax into its quantization, which a tensor scale needs a reduction
+# pass for first.
+_ARCHS_PREFERRING_FP8_ROW_SCALES = ("gfx942",)
+
+
+def prefers_fp8_row_scales() -> bool:
+    """Whether dynamic FP8 linears run faster on this device with per-row than with per-tensor scales."""
+    from xfuser.core.attention.requirements import device_arch
+
+    return device_arch().split(":")[0] in _ARCHS_PREFERRING_FP8_ROW_SCALES
+
+
 # Smallest value the dynamic activation scale may be derived from. Without it a tensor whose values
 # are all zero gets scale = max_abs / 448 = 0, and quantizing divides by that scale, so the layer
 # returns all NaN instead of the bias. Zeros arrive in normal use: a model that zero-pads its text
@@ -118,6 +131,19 @@ def _get_fp8_kernel_preference():
 # path, and only binds when the largest value in the tensor is below it, so nothing else moves:
 # measured bit-identical output on ordinary activations.
 FP8_ACTIVATION_SCALE_FLOOR = 1e-12
+
+
+def build_torchao_fp8_config(*, row_scales: bool = False):
+    """The TorchAO dynamic FP8 linear config, with per-row or per-tensor scales."""
+    from torchao.quantization.granularity import PerRow, PerTensor
+    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig
+
+    return Float8DynamicActivationFloat8WeightConfig(
+        granularity=PerRow() if row_scales else PerTensor(),
+        set_inductor_config=False,
+        kernel_preference=_get_fp8_kernel_preference(),
+        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
+    )
 
 
 def _float8_tensor_op_table(float8_cls: type) -> dict:
@@ -468,15 +494,36 @@ def _replace_linear_leaves(
     return replaced
 
 
+def fuse_wan_self_attention_qkv(model: torch.nn.Module) -> None:
+    """Give every Wan self-attention in ``model`` one Q/K/V projection, ``to_qkv``.
+
+    The separate projections are removed, so they are neither quantized nor kept.
+    """
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    for module in model.modules():
+        if isinstance(module, WanAttention) and not module.is_cross_attention and not module.fused_projections:
+            module.fuse_projections()
+            del module.to_q, module.to_k, module.to_v
+
+
 def quantize_linear_layers_to_aiter_int8(
     model: torch.nn.Module,
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     device: torch.device | str | None = None,
+    fuse_qkv: bool = False,
 ) -> int:
-    """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear."""
+    """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear.
+
+    ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, which the
+    pre-attention monokernel runs as one.
+    """
     from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
 
     from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
+
+    if fuse_qkv:
+        fuse_wan_self_attention_qkv(model)
 
     def select(module: torch.nn.Linear, name: str) -> bool:
         return (
@@ -504,10 +551,13 @@ def quantize_linear_layers_to_fp8(
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     include_suffixes: Optional[Tuple[str, ...]] = None,
     device: Optional[torch.device] = None,
+    row_scales: bool = False,
 ) -> None:
-    """Quantize all linear layers in the given module or module list to FP8."""
-    from torchao.quantization.granularity import PerTensor
-    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig, quantize_, _is_linear
+    """Quantize all linear layers in the given module or module list to FP8.
+
+    row_scales: one scale per activation row and weight output channel instead of one per tensor.
+    """
+    from torchao.quantization.quant_api import quantize_, _is_linear
 
     requested_filter = filter_fn
 
@@ -518,12 +568,7 @@ def quantize_linear_layers_to_fp8(
             return requested_filter(mod, fqn)
         return not include_suffixes or fqn.endswith(include_suffixes)
 
-    config = Float8DynamicActivationFloat8WeightConfig(
-        granularity=PerTensor(),
-        set_inductor_config=False,
-        kernel_preference=_get_fp8_kernel_preference(),
-        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-    )
+    config = build_torchao_fp8_config(row_scales=row_scales)
     if isinstance(module_or_module_list_to_quantize, torch.nn.Module):
         module_or_module_list_to_quantize = [module_or_module_list_to_quantize]
     for module in module_or_module_list_to_quantize:
@@ -605,17 +650,22 @@ def quantize_linear_layers_to_fp6(
     filter_fn: Callable[[torch.nn.Module, str], bool] | None = None,
     device: torch.device | None = None,
     offload_to_cpu: bool = False,
+    fuse_qkv: bool = False,
 ) -> int:
     """Replace selected ``nn.Linear`` leaves with AITER MXFP6 linears.
 
     The source module remains fully intact until the packed replacement is
     installed. ``device`` is the transient packing/final device;
     ``offload_to_cpu`` evicts each converted leaf immediately after packing.
+    ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, and also
+    packs each fused projection for the pre-attention monokernel's A6W6 host.
     Returns the number of leaves replaced.
     """
 
     from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
+    if fuse_qkv:
+        fuse_wan_self_attention_qkv(model)
     replaced = 0
     for name, module in list(model.named_children()):
         full_name = f"{parent_name}.{name}" if parent_name else name
@@ -631,6 +681,7 @@ def quantize_linear_layers_to_fp6(
                 bias=module.bias is not None,
                 device="meta",
                 dtype=weight.dtype,
+                host_layout=fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0,
             )
             fp6_layer.train(module.training)
             fp6_layer.load_and_quantize_weights(weight, bias, device=device)
@@ -645,6 +696,7 @@ def quantize_linear_layers_to_fp6(
                 filter_fn=filter_fn,
                 device=device,
                 offload_to_cpu=offload_to_cpu,
+                fuse_qkv=fuse_qkv,
             )
     return replaced
 

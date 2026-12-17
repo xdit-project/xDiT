@@ -1,8 +1,8 @@
 {
   "xFuserCausalWanModel": {"input": "Text; i2v requires one image"},
   "xFuserChromaModel": {"input": "Text"},
-  "xFuserCosmos3NanoModel": {"input": "Text; optional image"},
-  "xFuserCosmos3SuperModel": {"input": "Text; optional image"},
+  "xFuserCosmos3NanoModel": {"input": "Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics)", "output": "video; action chunk (v2 action tasks)"},
+  "xFuserCosmos3SuperModel": {"input": "Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics)", "output": "video; action chunk (v2 action tasks)"},
   "xFuserFastH3DenseModel": {"input": "Text (t2va)", "output": "video + audio"},
   "xFuserFastH3Model": {"input": "Text (t2va)", "output": "video + audio"},
   "xFuserFastH3V2Model": {"input": "Text (t2va)", "output": "video + audio"},

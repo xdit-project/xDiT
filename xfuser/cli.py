@@ -13,7 +13,7 @@ import sys
 import os
 import signal
 import subprocess
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 # Torchrun-specific arguments that should be extracted and not passed to the runner
 TORCHRUN_ARGS = {
@@ -23,6 +23,10 @@ TORCHRUN_ARGS = {
     "--master_port": "29500",
     "--nproc_per_node": None,  # Will be computed
 }
+
+
+# Subcommands for models with a typed interface (v2 config); see xfuser.engine.cli.
+V2_COMMANDS = ("run", "serve", "describe", "models", "example")
 
 
 # Runner flags whose product is the number of processes the run needs.
@@ -178,6 +182,12 @@ def main(args: Optional[List[str]] = None) -> None:
     if args is None:
         args = sys.argv[1:]
 
+    if args and args[0] in V2_COMMANDS:
+        from xfuser.engine.cli import main as v2_main
+
+        v2_main(args)
+        return
+
     # Show --help and report argument errors here, before torchrun starts:
     # one message, and no torch import in torchrun and in each runner process.
     parser = _launcher_parser()
@@ -198,9 +208,20 @@ def main(args: Optional[List[str]] = None) -> None:
             sys.exit(f"xdit: {error}")
         torchrun_values["--nproc_per_node"] = str(nproc_per_node)
 
-    runner_module = "xfuser.runner"
+    launch_torchrun(torchrun_values, "xfuser.runner", runner_args)
 
-    # Build the torchrun command
+
+def launch_torchrun(
+    torchrun_values: dict,
+    module: str,
+    module_args: List[str],
+    stop: Optional[Callable[[subprocess.Popen], None]] = None,
+) -> None:
+    """Run ``python -m module module_args`` under torchrun and exit with its return code.
+
+    On the first SIGINT or SIGTERM, ``stop(process)`` asks the job to stop, when given;
+    otherwise, and on a second signal, the whole process group gets SIGTERM.
+    """
     cmd = [
         sys.executable,
         "-m",
@@ -211,23 +232,31 @@ def main(args: Optional[List[str]] = None) -> None:
         f"--master_addr={torchrun_values['--master_addr']}",
         f"--master_port={torchrun_values['--master_port']}",
         "-m",
-        runner_module,
-    ] + runner_args
+        module,
+    ] + module_args
 
     # Start the subprocess with a new process group so we can kill all children
     process = subprocess.Popen(
         cmd,
         start_new_session=True,  # Create new process group
     )
+    interrupts = []
 
-    def signal_handler(signum, frame):
-        """Handle Ctrl+C by killing the entire process group."""
-        print("\nReceived interrupt signal, terminating all processes...")
+    def kill_group() -> None:
         try:
-            # Kill the entire process group
             os.killpg(os.getpgid(process.pid), signal.SIGTERM)
         except ProcessLookupError:
             pass  # Process already terminated
+
+    def signal_handler(signum, frame):
+        """Handle Ctrl+C: ask the job to stop, or kill the entire process group."""
+        interrupts.append(signum)
+        if stop is not None and len(interrupts) == 1:
+            print("\nStopping; interrupt again to terminate all processes...")
+            stop(process)
+            return
+        print("\nReceived interrupt signal, terminating all processes...")
+        kill_group()
         sys.exit(1)
 
     # Register signal handlers

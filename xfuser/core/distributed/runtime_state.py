@@ -156,6 +156,10 @@ class RuntimeState(metaclass=ABCMeta):
             self.runtime_config.attention_a2a,
             self.attention_backend,
         )
+        if self.runtime_config.pre_attention_monokernel:
+            from xfuser.model_executor.layers.monokernel import require_pre_attention_monokernel
+
+            require_pre_attention_monokernel()
         cross_attention_backend = self._select_cross_attention_backend(config)
         self.set_cross_attention_backend(cross_attention_backend)
         self.fp8_comms = Fp8CommsState.from_config(config)
@@ -205,7 +209,12 @@ class RuntimeState(metaclass=ABCMeta):
                 )
 
     def destroy_distributed_env(self):
-        shutdown_attention_a2a()
+        from xfuser.model_executor.layers.monokernel import shutdown_monokernel
+
+        try:
+            shutdown_monokernel()
+        finally:
+            shutdown_attention_a2a()
         if model_parallel_is_initialized():
             destroy_model_parallel()
         destroy_distributed_environment()

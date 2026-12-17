@@ -15,7 +15,7 @@ from xfuser.core.distributed.parallel_state import (
     get_vae_parallel_group,
     get_vae_parallel_world_size,
 )
-from xfuser.envs import _is_npu
+from xfuser.envs import _TORCH_GROUPNORM, _is_npu, aiter_group_norm
 from xfuser.core.utils.runner_utils import (
     convert_model_convs_to_channels_last,
     log,
@@ -137,6 +137,26 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
         module.forward = functools.partial(_padded_head_forward, module)
         padded += 1
     return padded
+
+
+def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
+    """Replace every torch GroupNorm in `model` by `group_norm_cls` (torch's constructor) holding the same parameters.
+
+    Returns the number replaced: none without a class (AITER missing) or without a GroupNorm.
+    """
+    if group_norm_cls is None:
+        return 0
+    swapped = 0
+    for parent in list(model.modules()):
+        for name, child in parent.named_children():
+            if type(child) is not _TORCH_GROUPNORM:
+                continue
+            norm = group_norm_cls(child.num_groups, child.num_channels, child.eps, child.affine)
+            norm.weight, norm.bias = child.weight, child.bias
+            norm.train(child.training)
+            setattr(parent, name, norm)
+            swapped += 1
+    return swapped
 
 
 class VAEManager:
@@ -263,6 +283,33 @@ class VAEManager:
             AutoencoderKLMiniMaxH3Image = None
 
         for vae in vaes:
+            if getattr(self.config, "parallel_vae_impl", "distvae") == "sharded":
+                from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
+
+                # Group and sequential offload hook the leaf modules, whose weights the sharded decode reads
+                # without calling them.
+                leaf_offload = self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload
+                if vae_sharded.supports(vae) and not self._tiles(vae) and not leaf_offload:
+                    halo = vae_sharded.install(vae, vae_group, halo=getattr(self.config, "parallel_vae_halo", "auto"))
+                    log(
+                        f"Parallel VAE decode on {type(vae).__name__}: row-sharded over "
+                        f"{coordinator.world_size} ranks, halo rows over {halo}."
+                    )
+                    # the decoder only: a GroupNorm encoder runs whole on AITER (faster than DistVAE's split)
+                    if self.capabilities.use_parallel_vae_encoder:
+                        swapped = _swap_group_norms(vae.encoder, aiter_group_norm())
+                        if swapped:
+                            log(
+                                f"{type(vae).__name__} encoder runs whole on every rank, {swapped} GroupNorms on AITER."
+                            )
+                        else:
+                            adapter = vae_parallel.parallelize_encoder(vae, vae_group)
+                            log(f"Parallel VAE encoder enabled on {type(vae).__name__} via {adapter}.")
+                    continue
+                log(
+                    f"--parallel_vae_impl sharded does not support {type(vae).__name__} with this "
+                    "configuration; using DistVAE."
+                )
             if AutoencoderKLMiniMaxH3 is not None and isinstance(vae, AutoencoderKLMiniMaxH3):
                 from xfuser.model_executor.models.runner_models.minimax_h3 import (
                     install_minimax_h3_vae_tile_parallel,

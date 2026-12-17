@@ -2,8 +2,7 @@
 
 Selected with --ulysses_a2a sdma (the default is `default`: the process group's
 all-to-all). --ulysses_sdma_head_groups (default 2, or 1 with 3 K/V heads per rank) splits each rank's heads into groups
-whose exchanges overlap the other groups' attention, and --ulysses_sdma_group_streams runs
-each group's attention on a stream of its own; see xfuser/core/distributed/sdma/ulysses.py.
+whose exchanges overlap the other groups' attention; see xfuser/core/distributed/sdma/ulysses.py.
 The options are the runtime config's `ulysses_a2a` (xfuser/config/ulysses_a2a.py); its
 internal mode "packed" runs the same layout and head groups over the default all-to-all,
 which tells the transport's share of a gain from the layout's.
@@ -339,7 +338,6 @@ def finish(
         kwargs.get("valid_kv_len"),
         kwargs.get("max_seqlen_k"),
         int(kv_head_repeat),
-        _config().group_streams,
         group.group_name,
         list(scales or ()),
     )
@@ -548,7 +546,6 @@ def _finish_fake(
     valid_kv_len,
     max_seqlen_k,
     kv_head_repeat,
-    concurrent,
     group_name,
     wire_scales,
 ):
@@ -573,7 +570,6 @@ def _sdma_ulysses_finish(
     valid_kv_len: Optional[int],
     max_seqlen_k: Optional[int],
     kv_head_repeat: int,
-    concurrent: bool,
     group_name: str,
     wire_scales: List[torch.Tensor],
 ) -> torch.Tensor:
@@ -597,7 +593,7 @@ def _sdma_ulysses_finish(
         wire_scales,
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
-    return ulysses.finish(_group(group_name), attend, local, concurrent)
+    return ulysses.finish(_group(group_name), attend, local)
 
 
 # --- SDMA attention processors -----------------------------------------------------------------
@@ -685,11 +681,12 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                     grouped += _prepare_grouped_qkv(attn, world)
             check = getattr(processor, "sdma_qk_first", None)
             if check is not None and check(attn):
-                # Its first parameter or buffer, by name: the same constant in every block.
+                # A plain tensor of its own: a quantized weight may be a tensor subclass
+                # (torchao's Float8Tensor) that unwraps itself on its way into the op.
                 v = attn.to_v
-                v._xfuser_sdma_after = next(
-                    n for n, t in (*v._parameters.items(), *v._buffers.items()) if t is not None
-                )
+                device = next(t.device for t in (*v.parameters(), *v.buffers()))
+                v.register_buffer("_xfuser_sdma_anchor", torch.empty(1, device=device), persistent=False)
+                v._xfuser_sdma_after = "_xfuser_sdma_anchor"
                 _order(v, v._xfuser_sdma_after)
                 qk_first += 1
         if grouped:
@@ -769,13 +766,15 @@ def _mxfp6_qkv(attn):
 
 
 def qk_first_attention(
-    ref, project_qk, project_v, *, heads, head_dim, backend, attention_kwargs, group: dist.ProcessGroup
+    attn, ref, project_qk, project_v, *, heads, head_dim, backend, attention_kwargs, group: dist.ProcessGroup
 ):
     """Ulysses attention in one head group with Q/K sent before V is projected; returns USP's
     [b, H, s, d], or None when the call cannot take this path (the processor runs its usual one).
 
-    `ref` is the [b, s, ...] input (batch, rows, dtype). `project_qk()` returns Q and K packed
-    peer by peer: for each rank p, Q's then K's [b, s, H/P, d] slice of rank p's heads.
+    `ref` is the [b, s, ...] input (batch, rows, dtype). `project_qk(scales, dtype)` returns Q and
+    K packed peer by peer: for each rank p, Q's then K's [b, s, H/P, d] slice of rank p's heads;
+    under FP8 communication (`scales`: Q's and K's, else None) quantized to `dtype` as
+    `fp8_comms.quantize_inputs` with hadamard.rotate_qk would, or None to leave the call.
     `project_v(token)` returns V as [b, H, s, d]; it should project through
     `after(token, attn.to_v, ...)`, which keeps the projection after the Q/K send under
     torch.compile, whatever module `attn.to_v` is (`prepare` registers it).
@@ -786,17 +785,29 @@ def qk_first_attention(
     world = dist.get_world_size(group)
     if world <= 1 or heads % world:
         return None
-    found = _overlap_backend(backend, attention_kwargs)
+    found = _overlap_backend(backend, attention_kwargs, attn)
     if found is None:
         return None
-    backend, _ = found
+    backend, scales = found
+    wire_dtype = None if scales is None else fp8.hadamard_wire_dtype(backend)
+    if scales is not None and wire_dtype is None:
+        return None
+    packed_qk = project_qk(None if scales is None else scales[:2], wire_dtype)
+    if packed_qk is None:
+        return None
     per_rank = heads // world
+
+    def pack_v(token):
+        value = project_v(token)
+        if scales is not None:
+            value = fp8.quantize_output(value, scales.v_scale)
+        return ulysses.pack_group([ulysses.pieces_from_heads(value, world, 0, per_rank)])
+
     spec = ulysses.encode(world, ref.shape[0], head_dim, [ref.shape[1]] * 3, [per_rank] * 3, [(0, 0)] * 3, 1)
-    stages = [
-        (0, (0, 1), lambda token: project_qk()),
-        (0, (2,), lambda token: ulysses.pack_group([ulysses.pieces_from_heads(project_v(token), world, 0, per_rank)])),
-    ]
-    return staged(stages, spec, backend=backend, attention_kwargs=attention_kwargs, group=group)
+    stages = [(0, (0, 1), lambda token: packed_qk), (0, (2,), pack_v)]
+    return staged(
+        stages, spec, backend=backend, attention_kwargs=attention_kwargs, group=group, scales=scales, dtype=ref.dtype
+    )
 
 
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:

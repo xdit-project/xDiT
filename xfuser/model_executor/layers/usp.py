@@ -926,12 +926,7 @@ def usp_attention_a2a_projected(
         return projection(query.new_zeros(logical_shape))
     if not use_fused_a2a_output():
         raise ValueError("usp_attention_a2a_projected requires the Attention A2A output hop")
-    codec = attention_output_codec(projection)
-    if codec is None:
-        raise RuntimeError(
-            "--attention_a2a_output mori requires a quantized output projection; "
-            f"{type(projection).__name__} consumes a BF16 activation"
-        )
+    codec = output_hop_codec(projection)
 
     if get_fused_a2a_mode() > 0:
         output = _attention_a2a_mha(
@@ -964,6 +959,27 @@ def usp_attention_a2a_projected(
             .transpose(1, 2)
             .contiguous()
         )
+    return output_hop_projected(output, projection=projection, codec=codec, logical_shape=logical_shape)
+
+
+def output_hop_codec(projection) -> str:
+    """The activation format the output hop sends to ``projection``; checked before any transport."""
+    codec = attention_output_codec(projection)
+    if codec is None:
+        raise RuntimeError(
+            "--attention_a2a_output mori requires a quantized output projection; "
+            f"{type(projection).__name__} consumes a BF16 activation"
+        )
+    return codec
+
+
+def output_hop_projected(output, *, projection, codec, logical_shape):
+    """Send this rank's BSHD attention output over the full sequence through the output hop.
+
+    Returns ``projection`` applied to this rank's sequence shard, ``logical_shape``. The
+    quantized activation aliases transport buffers that later attention calls rewrite, so
+    it is projected before this function returns.
+    """
     payload, scale = fused_a2a_output(output, get_ulysses_parallel_group(), get_ulysses_parallel_rank(), codec)
     return project_attention_output(projection, QuantizedAttentionOutput(payload, scale, codec), logical_shape)
 

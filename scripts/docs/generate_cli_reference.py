@@ -70,14 +70,25 @@ def _category(action: argparse.Action) -> str:
         "enable_group_cpu_offload",
     }:
         return "Loading and CPU offload"
-    if name.startswith(("vae_", "use_vae_")) or name in {"use_parallel_vae", "enable_tiling", "enable_slicing"}:
+    if name.startswith(("vae_", "use_vae_")) or name in {
+        "use_parallel_vae",
+        "parallel_vae_impl",
+        "parallel_vae_halo",
+        "enable_tiling",
+        "enable_slicing",
+    }:
         return "VAE memory and layout"
-    if "gemm" in name or name in {"use_torch_compile", "use_fp8_text_encoder"} or name.startswith("fp8_precision_"):
+    if (
+        "gemm" in name
+        or name in {"use_torch_compile", "inductor_autotune_reductions", "use_fp8_text_encoder"}
+        or name.startswith("fp8_precision_")
+    ):
         return "Compilation and GEMM quantization"
     if name.startswith(
         ("attention_", "cross_attention_", "mha_", "hybrid_attn_", "fp8_comms_", "ulysses_sdma_")
     ) or name in {
         "ulysses_a2a",
+        "pre_attention_monokernel",
         "use_hybrid_attn_schedule",
         "num_hybrid_attn_high_precision_steps",
         "use_fp8_comms",

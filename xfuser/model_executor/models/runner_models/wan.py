@@ -1,3 +1,4 @@
+import copy
 import re
 import torch
 from dataclasses import replace
@@ -98,6 +99,13 @@ class xFuserWanModel(xFuserModel):
         super().prepare_run(input_args)
         get_runtime_state().reset_vsa_schedule_state(int(input_args["num_inference_steps"]))
 
+    def _compile_warmup_steps(self, input_args: dict) -> Optional[int]:
+        # Jenga's drop-rate schedule scales with the run length and stays dense through a
+        # short run, so only the full cycle reaches AITER VSA's sparse path.
+        if _build_attention_kwargs(self.config)["vsa_drop_rates"]:
+            return None
+        return super()._compile_warmup_steps(input_args)
+
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:
     """Remap a LightX2V-format state dict key to the diffusers WanTransformer3DModel naming."""
@@ -146,6 +154,24 @@ def _distilled_scheduler_sigmas() -> torch.Tensor:
     sigma_shifted = sample_shift * sigma_linear / (1.0 + (sample_shift - 1.0) * sigma_linear)
     indices = [0, 250, 500, 750]  # 1000 - [1000, 750, 500, 250]
     return torch.cat([sigma_shifted[indices], torch.zeros(1)])
+
+
+def _steps_reaching_low_noise_expert(pipe, num_inference_steps: int) -> Optional[int]:
+    """Fewest steps whose schedule reaches the low-noise expert, or None for the full schedule.
+
+    Each expert is its own compiled graph, so a warmup that stays on the high-noise one
+    leaves the other to compile in the middle of the first timed run.
+    """
+    ratio = pipe.config.boundary_ratio
+    if ratio is None or pipe.transformer_2 is None:
+        return None
+    boundary = ratio * pipe.scheduler.config.num_train_timesteps
+    scheduler = copy.deepcopy(pipe.scheduler)  # keeps the runner's flow_shift, set as an attribute
+    for steps in range(2, num_inference_steps):
+        scheduler.set_timesteps(steps)
+        if (scheduler.timesteps < boundary).any():
+            return steps
+    return None
 
 
 class _DistilledWanScheduler(FlowMatchEulerDiscreteScheduler):
@@ -459,7 +485,7 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
         return ["transformer", "transformer_2"]
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
-        return None  # full warmup cycle
+        return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
 
 
 @register_model("Wan2.2-Distilled-I2V")
@@ -828,6 +854,7 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         use_hybrid_gemm_schedule=True,
         supports_attention_a2a=True,
         supports_attention_a2a_output=True,
+        pre_attention_monokernel=True,
     )
 
     def _customize_settings(self, config: xFuserArgs) -> None:
@@ -915,11 +942,19 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         )
         return pipe
 
+    def _post_load_and_state_initialization(self, input_args: dict) -> None:
+        super()._post_load_and_state_initialization(input_args)
+        if self.config.pre_attention_monokernel:
+            from xfuser.model_executor.models.transformers.transformer_wan import require_monokernel_qkv
+
+            for name in self.settings.transformer_attr_names:
+                require_monokernel_qkv(getattr(self.pipe, name), name)
+
     def _get_compiled_pipe_components(self):
         return ["transformer", "transformer_2"]
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
-        return None  # full warmup cycle
+        return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
 
 
 @register_model("Wan-AI/Wan2.2-TI2V-5B-Diffusers")

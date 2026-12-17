@@ -288,7 +288,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
 9. The launcher steps of HL120 (test_definition.md sections 3.1.4.3, 3.1.5.5, 3.1.6 and 3.1.7):
    1. The xDiT settings of an instance go from the configuration fixture to the launcher as strict JSON
       (`allow_nan=False`, HL160, no float-string decoding; User's decision). The decorator permits only JSON types and
-      finite floats in `args` (test_definition.md section 3.1.4.3).
+      finite floats in `args`, `tags`, `entrypoint` and `revision` (test_definition.md sections 3.1.4.3 and 3.1.4.6).
    2. The launcher builds the arguments of `xdit` with the shared flag builder: `--nproc_per_node=<num_gpus>` if the
       field is set, then the flags of TD50. Mark the flag builder **Shared with CI**
       ([future_work/ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md),

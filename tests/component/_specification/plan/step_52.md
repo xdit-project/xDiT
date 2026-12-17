@@ -35,8 +35,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             `expected_fields`, the selected cases, the deadlines, and in B the field `reference`
             ([spec_update.md](../../spec_update.md) `processes.md`: 12).
          2. The xDiT settings go to the launcher as strict JSON (`allow_nan=False`, HL160, no float-string decoding;
-            [spec_update.md](../../spec_update.md) `processes.md`: 9.1). `args` holds only JSON types and finite
-            floats ([test_definition.md](../test_definition.md) section 3.1.4.3).
+            [spec_update.md](../../spec_update.md) `processes.md`: 9.1). All fields of the merged xDiT settings hold
+            only JSON types and finite floats ([test_definition.md](../test_definition.md) section 3.1.4).
          3. The launcher gets `num_gpus` absent, `None`, or a positive `int`
             ([spec_update.md](../../spec_update.md) `processes.md`: 8; [test_definition.md](../test_definition.md)
             section 3.1.4.5).

@@ -61,10 +61,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also
          each value in a list or in a `dict`, is `None`, a `bool`, an `int`, a finite `float`, a `str`, a `list`
          or a `dict` with `str` keys. Another type is a `TypeError`, and a non-finite `float` is a `ValueError`.
+         A value that contains itself is a `ValueError`.
       4. `runner` is absent or `"xdit"`.
       5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). The answer to Q08.2
          answers that a `bool` is a `TypeError`.
-      6. `tags`, `entrypoint` and `revision` have no check.
+      6. `tags`, `entrypoint` and `revision`: no check of their meaning. A present value follows the rules of item
+         6.4.3 for a value of `args` ([test_definition.md](../test_definition.md), section 3.1.4.6).
    5. **Error classes.** A value of a wrong type raises `TypeError`, and every other error raises `ValueError`.
       The code checks the type of a value before it uses the value
       ([test_definition.md](../test_definition.md), sections 1.9.3 and 1.9.3.1). The message names the rule. The
@@ -104,7 +106,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `args` that is not a mapping after the merge (`TypeError`); an `args` key that is not a `str`
       (`TypeError`) and an empty `args` key (`ValueError`); values of a type that is not permitted (`tuple`,
       `set`, another object; `TypeError`), also inside a `list` and a `dict`; a `NaN` and an infinite `float`,
-      also nested (`ValueError`); a nested `dict` with a key that is not a `str` (`TypeError`).
+      also nested (`ValueError`); a nested `dict` with a key that is not a `str` (`TypeError`); permitted values
+      of `tags`, `entrypoint` and `revision`, and for each of them a value of a type that is not permitted, also
+      nested and also a `datetime.date` from an unquoted YAML date (`TypeError`), and a non-finite `float`
+      (`ValueError`); a value that contains itself through a YAML alias, in `args` and in each of these three
+      fields (`ValueError`), and a list that appears twice without a cycle (valid).
    3. Layer 2: it replaces existing values of the three settings; it adds `args` when the settings have none; the
       key order of Q08.1; `expected_flags` (it starts with `--model` and the model, and `use_torch_compile` gives
       no flag) and `expected_fields`; the merged xDiT settings stay unchanged.

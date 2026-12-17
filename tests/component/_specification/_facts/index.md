@@ -275,3 +275,26 @@ In exhaustive pair and random-string tests, `str.isidentifier()` equals a check 
 
 1. A per-character scan can report the first character that breaks `isidentifier()`, without a second rule.
 2. Rules allowing only identifier-continue characters, ASCII digits and `.[]:-` reject whitespace; a separate check changes only messages and error order.
+
+## yaml-values-strict-json.md
+
+`yaml.safe_load()` gives dates, timestamps, tagged `bytes`/`set`, tuple pairs and non-`str` keys that strict JSON
+rejects or silently changes.
+
+1. Unchecked YAML fields sent as strict JSON can fail at encode time, far from the read.
+2. A strict-JSON value check of YAML data also rejects tuples and non-`str` keys, which encode without error.
+
+## yaml-cyclic-alias-values.md
+
+YAML anchors and aliases can give self-containing lists and mappings, which survive `copy.deepcopy()` and fail strict-JSON encoding.
+
+1. Recursive value checks of YAML data detect cycles, or they raise `RecursionError`.
+2. A strict-JSON check that mirrors the encoder rejects a cycle with `ValueError`.
+3. Cycle checks track only enclosing containers, because aliases also share values without a cycle.
+
+## open-int-path-is-fd.md
+
+`open()` reads a `bool` or `int` path as a file descriptor, and closing the file closes that descriptor.
+
+1. A path parameter needs a type check that rejects `bool` and `int` before `open()`.
+2. Otherwise `True` or `1` reads and closes the standard output of the process.

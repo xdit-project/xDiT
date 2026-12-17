@@ -103,7 +103,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       `types.MappingProxyType` is accepted.
    7. The split between `TypeError` and `ValueError` for each rule, with the answers to Q08.2 and Q63.2.
    8. `yaml_path` and `entry`: a `str`, an `os.PathLike` object and `None` are valid for `yaml_path`, a `str` and
-      `None` for `entry`, and a value of another type is a `TypeError`.
+      `None` for `entry`, and a value of another type is a `TypeError`, also `True` and `1` for `yaml_path`. Reason
+      for these two cases: `open()` takes an `int`, also a `bool`, as a file descriptor, and the entry helper of Step
+      08 reads from it and closes it at the end of its `with` block (for `True` and `1`, the standard output), so the
+      type check must reject them before the entry helper runs.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_config_types.py`, with the working directory and the options
       that Step 01 records.

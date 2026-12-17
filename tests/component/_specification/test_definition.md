@@ -330,13 +330,20 @@ The configuration call has no `name` parameter. The configuration name is the `n
    3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also each
       value in a list or in a `dict`, is `None`, a `bool`, an `int`, a finite `float` (`math.isfinite`), a `str`, a
       `list` or a `dict` with `str` keys. Another type is a `TypeError`, and a non-finite `float` is a `ValueError`.
-      Reason: the settings go from the configuration fixture to the launcher, and the flags go from the launcher to the
-      ranks, as strict JSON (`allow_nan=False`, HL160), and strict JSON keeps only these types and finite floats (User's
+      A value that contains itself, for example through a YAML alias, is a `ValueError`, as in `json.dumps` (User's
+      decision; [yaml-cyclic-alias-values.md](_facts/yaml-cyclic-alias-values.md)). Reason: the settings go from the
+      configuration fixture to the launcher, and the flags go from the launcher to the ranks, as strict JSON
+      (`allow_nan=False`, HL160), and strict JSON keeps only these types and finite floats, and no cycles (User's
       decision). All entries of the CI benchmark files follow this rule.
    4. `runner` is absent or `"xdit"`. Reason: the harness runs only the xDiT runner (HL20).
    5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). `None` means that the field is not
       set.
-   6. The harness does not check `tags`, `entrypoint` and `revision`.
+   6. The harness does not check the meaning of `tags`, `entrypoint` and `revision`. If such a field is present, its
+      value follows the rules of item 4.3 for a value of `args`: another type is a `TypeError`, and a non-finite `float`
+      and a value that contains itself are a `ValueError`. Reason: the xDiT settings go to the launcher as strict JSON (HL160), and `yaml.safe_load()`
+      can give values that strict JSON rejects or changes, for example an unquoted date
+      ([yaml-values-strict-json.md](_facts/yaml-values-strict-json.md)). All entries of the CI benchmark files follow
+      this rule.
 5. **Use of the fields.**
    1. `name`: the configuration name (section 7).
    2. `model`: the flag `--model` (item 6).

@@ -15,11 +15,24 @@ from xfuser.model_executor.models.runner_models.base_model import xFuserModel
 
 
 @pytest.fixture(autouse=True)
-def _restore_recompile_limit():
+def _restore_compiler_config():
     # Assigned directly: monkeypatch.setattr deletes this config key on teardown in torch 2.15.
     original = torch._dynamo.config.recompile_limit
-    yield
-    torch._dynamo.config.recompile_limit = original
+    inductor_config = torch._inductor.config
+    saved_inductor = {
+        name: list(val) if isinstance(val := getattr(inductor_config, name), list) else val
+        for name in (
+            "reorder_for_compute_comm_overlap",
+            "reorder_for_compute_comm_overlap_passes",
+        )
+        if hasattr(inductor_config, name)
+    }
+    try:
+        yield
+    finally:
+        torch._dynamo.config.recompile_limit = original
+        for name, value in saved_inductor.items():
+            setattr(inductor_config, name, value)
 
 
 class _Runner(xFuserModel):

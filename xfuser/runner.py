@@ -14,12 +14,13 @@ def setup_logging():
     )
 
 
-# Allow single-GPU runs to work without torchrun, debugging
-if not os.environ.get("RANK"):
-    os.environ["RANK"] = "0"
-    os.environ["WORLD_SIZE"] = "1"
-    os.environ["MASTER_ADDR"] = "localhost"
-    os.environ["MASTER_PORT"] = "12355"
+def _set_single_rank_defaults() -> None:
+    """Populate single-rank rendezvous defaults when launched without torchrun."""
+    if not os.environ.get("RANK"):
+        os.environ["RANK"] = "0"
+        os.environ["WORLD_SIZE"] = "1"
+        os.environ["MASTER_ADDR"] = "localhost"
+        os.environ["MASTER_PORT"] = "12355"
 
 
 # ruff: noqa: E402
@@ -105,6 +106,7 @@ class xFuserModelRunner:
     """
 
     def __init__(self, config: dict) -> None:
+        _set_single_rank_defaults()
         # Before the runtime loads: its imports can be the process's first GPU use.
         _set_rocr_options(config)
         # Keep the startup order from before the lazy imports: load the runtime

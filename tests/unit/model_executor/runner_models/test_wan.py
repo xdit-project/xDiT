@@ -186,3 +186,17 @@ def test_wan22_compile_warmup_runs_the_full_schedule_without_a_second_expert():
     model.pipe = _wan22_pipe(None, 5.0)
 
     assert model._get_compile_warmup_steps({"num_inference_steps": 40}) is None
+
+
+@pytest.mark.parametrize("model_name", ["Wan2.2-I2V", "Wan2.2-T2V"])
+@pytest.mark.parametrize(
+    ("backends", "full_cycle"),
+    [({"attention_backend": "aiter_vsa", "cross_attention_backend": "aiter"}, True), ({}, False)],
+)
+def test_wan22_compile_warmup_runs_the_full_schedule_under_vsa(model_name, backends, full_cycle):
+    """Jenga's drop-rate schedule stays dense through a short warmup; only the full
+    cycle reaches AITER VSA's sparse path before the timed calls."""
+    model = _build(model_name, **backends)
+    model.pipe = _wan22_pipe(0.9, 5.0)
+
+    assert (model._compile_warmup_steps({"num_inference_steps": 40}) is None) == full_cycle

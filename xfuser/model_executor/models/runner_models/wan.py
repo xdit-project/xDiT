@@ -99,6 +99,13 @@ class xFuserWanModel(xFuserModel):
         super().prepare_run(input_args)
         get_runtime_state().reset_vsa_schedule_state(int(input_args["num_inference_steps"]))
 
+    def _compile_warmup_steps(self, input_args: dict) -> Optional[int]:
+        # Jenga's drop-rate schedule scales with the run length and stays dense through a
+        # short run, so only the full cycle reaches AITER VSA's sparse path.
+        if _build_attention_kwargs(self.config)["vsa_drop_rates"]:
+            return None
+        return super()._compile_warmup_steps(input_args)
+
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:
     """Remap a LightX2V-format state dict key to the diffusers WanTransformer3DModel naming."""

@@ -11,6 +11,9 @@ with the settings below (README, "Action generation"):
     xdit run --config <dir>/config.yaml --request <dir>/requests.json
     python tests/e2e/cosmos3_action_assets.py compare <dir>
 
+With a server, replay the requests with ``python -m xfuser.engine.client ... --save
+<dir>/served`` and compare the responses with ``compare <dir> --served``.
+
 ``compare`` reports the action MSE against the reference (NVIDIA's cosmos-framework tests
 accept up to 0.05) next to the MSE of all-zero actions, and the PSNR of the video against
 the reference (those tests accept 14 dB and above).
@@ -86,11 +89,28 @@ def _psnr(a: np.ndarray, b: np.ndarray) -> float:
     return float("inf") if mse == 0 else 10 * np.log10(255.0**2 / mse)
 
 
-def compare(directory: Path) -> None:
-    outputs = directory / "outputs"
+def _served_actions(path: Path) -> np.ndarray:
+    from xfuser.interface.arrays import decode_array
+
+    return decode_array(json.loads(path.read_text())["outputs"]["actions"]["actions"]).astype(np.float64)
+
+
+def _served_video(path: Path, directory: Path) -> Path:
+    import base64
+
+    video = directory / f"{path.stem}_video.mp4"
+    video.write_bytes(base64.b64decode(json.loads(path.read_text())["outputs"]["video"]["data"]))
+    return video
+
+
+def compare(directory: Path, served: bool = False) -> None:
+    outputs = directory / ("served" if served else "outputs")
     stem = "cosmos3_super"
     for index in (0, 1):
-        predicted = np.asarray(json.loads((outputs / f"{stem}_{index:03d}_actions.json").read_text())["actions"])
+        if served:
+            predicted = _served_actions(outputs / f"{index:03d}.json")
+        else:
+            predicted = np.asarray(json.loads((outputs / f"{stem}_{index:03d}_actions.json").read_text())["actions"])
         reference = json.loads(_asset(f"example_action_id_av_{index}_output.json").read_text())
         reference = np.asarray(reference["data"], dtype=np.float64).reshape(reference["shape"])
         mse = float(np.mean((predicted - reference) ** 2))
@@ -99,7 +119,8 @@ def compare(directory: Path) -> None:
         print(f"inverse_dynamics av_{index}: shape {predicted.shape}, MSE {mse:.5f} (all-zero actions: {zeros:.5f})")
         print(f"  per-dim MSE: {np.round(per_dim, 5).tolist()}")
 
-    ours = _read_video(outputs / f"{stem}_002_video.mp4")
+    video_path = _served_video(outputs / "002.json", outputs) if served else outputs / f"{stem}_002_video.mp4"
+    ours = _read_video(video_path)
     reference = _read_video(_asset("example_action_fd_agibotworld_4chunk_output.mp4"))
     generated = ours[1:]  # the first frame is the conditioning frame
     reference = reference[: len(generated)]
@@ -119,8 +140,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("prepare", "compare"))
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--served", action="store_true", help="Compare the responses that the client saved.")
     args = parser.parse_args()
-    prepare(args.directory) if args.command == "prepare" else compare(args.directory)
+    prepare(args.directory) if args.command == "prepare" else compare(args.directory, args.served)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ import sys
 import os
 import signal
 import subprocess
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 # Torchrun-specific arguments that should be extracted and not passed to the runner
 TORCHRUN_ARGS = {
@@ -26,7 +26,7 @@ TORCHRUN_ARGS = {
 
 
 # Subcommands for models with a typed interface (v2 config); see xfuser.engine.cli.
-V2_COMMANDS = ("run", "describe", "models", "example")
+V2_COMMANDS = ("run", "serve", "describe", "models", "example")
 
 
 # Runner flags whose product is the number of processes the run needs.
@@ -211,8 +211,17 @@ def main(args: Optional[List[str]] = None) -> None:
     launch_torchrun(torchrun_values, "xfuser.runner", runner_args)
 
 
-def launch_torchrun(torchrun_values: dict, module: str, module_args: List[str]) -> None:
-    """Run ``python -m module module_args`` under torchrun and exit with its return code."""
+def launch_torchrun(
+    torchrun_values: dict,
+    module: str,
+    module_args: List[str],
+    stop: Optional[Callable[[subprocess.Popen], None]] = None,
+) -> None:
+    """Run ``python -m module module_args`` under torchrun and exit with its return code.
+
+    On the first SIGINT or SIGTERM, ``stop(process)`` asks the job to stop, when given;
+    otherwise, and on a second signal, the whole process group gets SIGTERM.
+    """
     cmd = [
         sys.executable,
         "-m",
@@ -231,15 +240,23 @@ def launch_torchrun(torchrun_values: dict, module: str, module_args: List[str]) 
         cmd,
         start_new_session=True,  # Create new process group
     )
+    interrupts = []
 
-    def signal_handler(signum, frame):
-        """Handle Ctrl+C by killing the entire process group."""
-        print("\nReceived interrupt signal, terminating all processes...")
+    def kill_group() -> None:
         try:
-            # Kill the entire process group
             os.killpg(os.getpgid(process.pid), signal.SIGTERM)
         except ProcessLookupError:
             pass  # Process already terminated
+
+    def signal_handler(signum, frame):
+        """Handle Ctrl+C: ask the job to stop, or kill the entire process group."""
+        interrupts.append(signum)
+        if stop is not None and len(interrupts) == 1:
+            print("\nStopping; interrupt again to terminate all processes...")
+            stop(process)
+            return
+        print("\nReceived interrupt signal, terminating all processes...")
+        kill_group()
         sys.exit(1)
 
     # Register signal handlers

@@ -70,12 +70,12 @@ def test_overrides_reach_nested_keys_with_yaml_types():
         {"model": "m"},
         dict(
             parse_override(text)
-            for text in ["run.num_iterations=4", "parallel.use_cfg_parallel=true", "runtime.seed=7"]
+            for text in ["run.num_iterations=4", "parallel.use_cfg_parallel=true", "serve.port=9000"]
         ),
     )
     assert config.run.num_iterations == 4
     assert config.parallel.use_cfg_parallel is True
-    assert config.runtime.seed == 7
+    assert config.serve.port == 9000
     assert "--num_iterations=4" in to_argv(config)
 
 

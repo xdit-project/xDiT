@@ -256,19 +256,26 @@ xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
 ```
 
 `--pre_attention_monokernel` implies `--attention_a2a auto` unless a profile is given,
-and has the same requirements. It also needs INT8 or MXFP6 Q/K/V GEMMs: the runner
-fuses each self-attention's Q/K/V projections into one GEMM when it quantizes the
-weights to `int8` or `fp6`. With a `low=...,high=...` profile it runs only where the
-format is one of those two. Layers it cannot serve keep the Attention A2A path. With
-`--attention_a2a_output mori`, the monokernel's attention output takes the output hop.
+and has the same requirements. With `--attention_a2a_output mori`, the monokernel's
+attention output takes the output hop.
 
-The monokernel applies each profile's own Q/K Hadamard, so it takes
-`--attention_a2a_hadamard auto` only. It refuses `--enable_sequential_cpu_offload`,
-`--enable_model_cpu_offload`, `--enable_group_cpu_offload` and `--fully_shard_degree`
-above 1, which move the weights it reads. Steps on a Sol-Attn backend
-(`aiter_fp8_sol`, `aiter_i8fp8_sol`), and shapes or environments that AITER's
-monokernel refuses, take the Attention A2A path, with one warning per reason. The
-sequence is padded to a multiple of 128 tokens per rank, as the tiled MX profiles need.
+The monokernel runs in every self-attention or the run stops: a configuration it
+cannot serve is refused with the reason, and with Attention A2A as the alternative
+where Attention A2A serves it. It needs:
+
+- `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
+  one GEMM; other formats, `low=...,high=...` pairs included, are refused.
+- a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
+  schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
+  `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.
+- `--attention_a2a_hadamard auto`, since it applies each profile's own Q/K Hadamard.
+- no `--enable_sequential_cpu_offload`, `--enable_model_cpu_offload`,
+  `--enable_group_cpu_offload` or `--fully_shard_degree` above 1, which move the
+  weights it reads.
+
+The sequence is padded to a multiple of 128 tokens per rank, as the tiled MX profiles
+need. Shapes or environments that AITER's monokernel refuses stop the run at the first
+self-attention, with AITER's reason.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

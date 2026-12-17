@@ -37,6 +37,7 @@ def single_rank():
     """One sequence-parallel rank, with attention run as plain SDPA on CPU."""
     module = transformer_wan.__name__
     runtime_state = SimpleNamespace(
+        runtime_config=SimpleNamespace(pre_attention_monokernel=False),
         increment_step_counter=lambda: None,
         get_cross_attention_backend=lambda: None,
     )

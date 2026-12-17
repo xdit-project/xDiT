@@ -58,12 +58,39 @@ from xfuser.model_executor.layers.monokernel import (
     MONOKERNEL_HADAMARD,
     ROWS_MULTIPLE,
     monokernel_profiles,
-    monokernel_serves,
+    require_monokernel,
     rope_tables,
 )
 from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
 env_info = PACKAGES_CHECKER.get_packages_info()
+
+
+def monokernel_qkv_gemm(qkv) -> Optional[str]:
+    """The host GEMM of the pre-attention monokernel for a fused Q/K/V projection, or None if it has none."""
+    if isinstance(qkv, xFuserAiterInt8Linear) and hasattr(qkv, "weight_int8"):
+        return "int8"
+    if isinstance(qkv, xFuserMXFP6Linear) and hasattr(qkv, "weight_packed_host"):
+        return "a6w6"
+    return None
+
+
+def _monokernel_qkv_refusal(where: str, attn: WanAttention) -> str:
+    projection = getattr(attn, "to_qkv", None)
+    found = f"a fused {type(projection).__name__}" if projection is not None else f"{type(attn.to_q).__name__} Q/K/V"
+    return (
+        f"--pre_attention_monokernel needs a fused AITER INT8 or MXFP6 Q/K/V projection in every "
+        f"self-attention, and {where} has {found}: use --gemm_quantization int8 or fp6. "
+        "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
+    )
+
+
+def require_monokernel_qkv(transformer: torch.nn.Module, name: str) -> None:
+    """Raise where a self-attention of ``transformer`` gives the pre-attention monokernel no host GEMM."""
+    for path, module in transformer.named_modules():
+        if isinstance(module, WanAttention) and not module.is_cross_attention:
+            if monokernel_qkv_gemm(getattr(module, "to_qkv", None)) is None:
+                raise ValueError(_monokernel_qkv_refusal(f"{name}.{path}", module))
 
 
 @xFuserAttentionProcessorRegister.register(WanAttnProcessor)
@@ -128,6 +155,13 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 hidden_states,
                 encoder_hidden_states,
                 rotary_emb,
+            )
+        if not self.is_cross_attention and getattr(
+            get_runtime_state().runtime_config, "pre_attention_monokernel", False
+        ):
+            raise RuntimeError(
+                "--pre_attention_monokernel needs Attention A2A's input hop on every self-attention step, "
+                f"which attention backend {get_runtime_state().attention_backend} does not take"
             )
         return self._call_standard(
             attn,
@@ -229,21 +263,20 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         pending = None
         interleave = use_fused_a2a_interleave() and not attn.fused_projections
 
-        qkv = getattr(attn, "to_qkv", None)
-        mono_gemm = None
-        if isinstance(qkv, xFuserAiterInt8Linear) and hasattr(qkv, "weight_int8"):
-            mono_gemm = "int8"
-        elif isinstance(qkv, xFuserMXFP6Linear) and hasattr(qkv, "weight_packed_host"):
-            mono_gemm = "a6w6"
-        use_monokernel = (
-            getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False)
-            and mono_gemm is not None
-            and hadamard_placement in MONOKERNEL_HADAMARD
-            and get_fused_a2a_profile() in monokernel_profiles()
-        )
-        if use_monokernel:
+        if getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False):
+            qkv = getattr(attn, "to_qkv", None)
+            mono_gemm = monokernel_qkv_gemm(qkv)
+            if mono_gemm is None:
+                raise RuntimeError(_monokernel_qkv_refusal("this self-attention", attn))
+            profile = get_fused_a2a_profile()
+            if hadamard_placement not in MONOKERNEL_HADAMARD or profile not in monokernel_profiles():
+                raise RuntimeError(
+                    f"--pre_attention_monokernel cannot run Attention A2A profile {profile} with its Q/K "
+                    f"Hadamard in {hadamard_placement}; the installed AITER's monokernel writes "
+                    f"{', '.join(monokernel_profiles())} with the Hadamard in {' or '.join(MONOKERNEL_HADAMARD)}"
+                )
             eps = attn.norm_q.eps if attn.norm_q.eps is not None else torch.finfo(torch.float32).eps
-            use_monokernel = monokernel_serves(
+            require_monokernel(
                 hidden_states.numel() // qkv.in_features,
                 qkv.in_features,
                 attn.heads,
@@ -253,11 +286,10 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 hadamard_placement == "preprocess",
                 eps,
                 valid_kv_len,
-                get_fused_a2a_profile(),
+                profile,
                 mono_gemm,
                 sol_input_recipe(get_runtime_state().attention_backend),
             )
-        if use_monokernel:
             # One launch: the fused Q/K/V projection with Wan's Q/K prep (RMSNorm across all
             # heads, interleaved RoPE, the projection's bias and the profile's Q/K Hadamard),
             # the scale exchange, the profile's quantization and the input hop; then the
@@ -283,7 +315,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                 hadamard_placement == "preprocess",
                 eps,
                 valid_kv_len,
-                get_fused_a2a_profile(),
+                profile,
                 mono_gemm,
             )
             if output_codec is not None:

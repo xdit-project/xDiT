@@ -44,7 +44,9 @@ def test_wan_cross_attention_stays_on_standard_path():
 
 def _patch_standard_path(stack, processor, *, output_hop):
     qkv = tuple(torch.empty(1, 4, 2, 128) for _ in range(3))
+    runtime_state = SimpleNamespace(runtime_config=SimpleNamespace(pre_attention_monokernel=False))
     for patch in (
+        mock.patch.object(transformer_wan, "get_runtime_state", return_value=runtime_state),
         mock.patch.object(transformer_wan, "get_fused_a2a_mode", return_value=0),
         mock.patch.object(transformer_wan, "use_fused_a2a_output", return_value=output_hop),
         mock.patch.object(transformer_wan, "has_flydsl", lambda: False),
@@ -171,7 +173,7 @@ def _monokernel_layer(
     monkeypatch, projection, pre_attention, output_hop=False, attention_backend="aiter_fp8", refusal=None
 ):
     """A fused Wan self-attention under Attention A2A, with --pre_attention_monokernel set or not.
-    AITER's eligibility check answers ``refusal``; ``layer.refusals`` records what it was asked."""
+    The eligibility check raises ``refusal``; ``layer.refusals`` records what it was asked."""
     monkeypatch.setattr(transformer_wan, "use_fused_a2a_output", lambda: output_hop)
     monkeypatch.setattr(transformer_wan, "xFuserAiterInt8Linear", _Int8Projection)
     monkeypatch.setattr(transformer_wan, "xFuserMXFP6Linear", _HostProjection)
@@ -183,11 +185,12 @@ def _monokernel_layer(
     monkeypatch.setattr(transformer_wan, "get_runtime_state", lambda: runtime_state)
     refusals = []
 
-    def monokernel_serves(*args):
+    def require_monokernel(*args):
         refusals.append(args)
-        return refusal is None
+        if refusal is not None:
+            raise RuntimeError(refusal)
 
-    monkeypatch.setattr(transformer_wan, "monokernel_serves", monokernel_serves)
+    monkeypatch.setattr(transformer_wan, "require_monokernel", require_monokernel)
     monkeypatch.setattr(transformer_wan, "get_fused_a2a_hadamard_placement", lambda: "preprocess")
     monkeypatch.setattr(transformer_wan, "get_fused_a2a_profile", lambda: "e4m3-e4m3")
     monkeypatch.setattr(transformer_wan, "monokernel_profiles", lambda: ("e4m3-e4m3",))
@@ -249,25 +252,82 @@ def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, proj
     ("attention_backend", "refusal", "sol"),
     [
         ("aiter_fp8", "tiled mxfp6 K needs rows per rank divisible by 128", None),
-        ("aiter_fp8_sol", "Sol-Attn recipe fp8 takes the Attention A2A path", "fp8"),
+        ("aiter_fp8_sol", "Sol-Attn", "fp8"),
     ],
 )
-def test_wan_self_attention_takes_the_a2a_path_where_the_monokernel_refuses(
-    monkeypatch, attention_backend, refusal, sol
-):
-    """AITER's refusals and Sol-Attn steps, whose sparse MHA the monokernel's dense MHA does not run."""
+def test_wan_self_attention_raises_where_the_monokernel_refuses(monkeypatch, attention_backend, refusal, sol):
+    """AITER's refusals and Sol-Attn steps, whose sparse MHA the monokernel's dense MHA does not run,
+    stop the run instead of taking the Attention A2A path."""
     attn = _monokernel_layer(
         monkeypatch, _HostProjection(), pre_attention=True, attention_backend=attention_backend, refusal=refusal
     )
     processor = transformer_wan.xFuserWanAttnProcessor()
     monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention", mock.Mock(side_effect=AssertionError))
-    monkeypatch.setattr(processor, "_get_qkv_projections", mock.Mock(side_effect=RuntimeError("A2A path")))
+    monkeypatch.setattr(processor, "_get_qkv_projections", mock.Mock(side_effect=AssertionError))
 
-    with pytest.raises(RuntimeError, match="A2A path"):
+    with pytest.raises(RuntimeError, match=refusal):
         processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
 
     ((*_, recipe),) = attn.refusals
     assert recipe == sol
+
+
+def test_wan_self_attention_raises_without_a_monokernel_host_gemm(monkeypatch):
+    attn = _monokernel_layer(monkeypatch, _Projection(), pre_attention=True)
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    monkeypatch.setattr(processor, "_get_qkv_projections", mock.Mock(side_effect=AssertionError))
+
+    with pytest.raises(RuntimeError) as error:
+        processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
+
+    assert str(error.value) == (
+        "--pre_attention_monokernel needs a fused AITER INT8 or MXFP6 Q/K/V projection in every self-attention, "
+        "and this self-attention has a fused _Projection: use --gemm_quantization int8 or fp6. "
+        "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
+    )
+    assert attn.refusals == []
+
+
+def test_wan_self_attention_raises_on_a_profile_the_monokernel_does_not_write(monkeypatch):
+    attn = _monokernel_layer(monkeypatch, _HostProjection(), pre_attention=True)
+    monkeypatch.setattr(transformer_wan, "get_fused_a2a_hadamard_placement", lambda: "transport")
+    processor = transformer_wan.xFuserWanAttnProcessor()
+
+    with pytest.raises(
+        RuntimeError, match="cannot run Attention A2A profile e4m3-e4m3 with its Q/K Hadamard in transport"
+    ):
+        processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
+
+
+def test_wan_self_attention_raises_on_a_step_without_the_input_hop(monkeypatch):
+    _monokernel_layer(monkeypatch, _HostProjection(), pre_attention=True, attention_backend="aiter_mxfp6_sol")
+    monkeypatch.setattr(transformer_wan, "get_fused_a2a_mode", lambda: 0)
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    monkeypatch.setattr(processor, "_call_standard", mock.Mock(side_effect=AssertionError))
+
+    with pytest.raises(RuntimeError, match="which attention backend aiter_mxfp6_sol does not take"):
+        processor(SimpleNamespace(), torch.zeros(1, 4, 16), rotary_emb=_ROTARY)
+
+
+def test_wan22_t2v_refuses_a_self_attention_without_a_monokernel_host_gemm(monkeypatch):
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    class HostLinear(torch.nn.Module):
+        weight_packed_host = None
+
+    monkeypatch.setattr(transformer_wan, "xFuserMXFP6Linear", HostLinear)
+    transformer = torch.nn.Module()
+    transformer.blocks = torch.nn.ModuleList([torch.nn.Module(), torch.nn.Module()])
+    for block in transformer.blocks:
+        block.attn1 = WanAttention(dim=128, heads=1, dim_head=128)
+        block.attn2 = WanAttention(dim=128, heads=1, dim_head=128, cross_attention_dim_head=128)
+        block.attn1.fuse_projections()
+        block.attn1.to_qkv = HostLinear()
+    transformer_wan.require_monokernel_qkv(transformer, "transformer")
+
+    transformer.blocks[1].attn1.to_qkv = torch.nn.Linear(128, 384)
+    with pytest.raises(ValueError, match="and transformer.blocks.1.attn1 has a fused Linear: use --gemm_quantization"):
+        transformer_wan.require_monokernel_qkv(transformer, "transformer")
 
 
 def test_wan_monokernel_sends_its_attention_output_through_the_output_hop(monkeypatch):

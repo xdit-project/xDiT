@@ -14,6 +14,7 @@ from xfuser.config.attention_a2a import (
     ATTENTION_A2A_OUTPUT_HOPS,
     ATTENTION_A2A_PROFILES,
     AttentionA2AConfig,
+    sol_input_recipe,
 )
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
 from xfuser.config.ulysses_a2a import UlyssesA2AConfig
@@ -238,9 +239,10 @@ def _add_attention_a2a_args(parser) -> None:
             "Run Wan2.2 T2V's self-attention input through AITER's pre-attention "
             "monokernel: one kernel for the fused Q/K/V projection, the Q/K prep, the "
             "quantization into the Attention A2A profile and the Ulysses all-to-all. "
-            "Implies --attention_a2a auto unless a profile is given. It runs where "
-            "--gemm_quantization makes the Q/K/V GEMMs INT8 or MXFP6; other layers keep "
-            "the Attention A2A path."
+            "Implies --attention_a2a auto unless a profile is given. It needs "
+            "--gemm_quantization int8 or fp6 and a dense MHA v4 backend with an Attention "
+            "A2A input recipe; a configuration it cannot serve in every self-attention "
+            "is refused."
         ),
     )
 
@@ -629,6 +631,8 @@ class xFuserArgs:
                 f"{option} is not enabled on NPU: Attention A2A uses the "
                 "AITER CUDA/ROCm quantized-sidestream transport."
             )
+        if self.pre_attention_monokernel:
+            self._validate_pre_attention_monokernel_backends()
         if config.enabled:
             self._validate_attention_a2a_backends(config)
         if self.use_fp8_comms:
@@ -647,6 +651,34 @@ class xFuserArgs:
         if self.use_sparseattn_head_balance:
             raise ValueError(f"{option} does not support sparse-attention head balancing")
 
+    def _scheduled_attention_backends(self) -> list:
+        """Every self-attention backend the run schedules."""
+        if not self.use_hybrid_attn_schedule:
+            return [] if self.attention_backend is None else [self.attention_backend]
+        if self.hybrid_attn_schedule:
+            return self.hybrid_attn_schedule.split(",")
+        return [
+            backend
+            for backend in (self.hybrid_attn_low_precision_backend, self.hybrid_attn_high_precision_backend)
+            if backend is not None
+        ]
+
+    def _validate_pre_attention_monokernel_backends(self) -> None:
+        """The monokernel writes Attention A2A's input hop for a dense MHA v4 recipe, on every step."""
+        for backend in self._scheduled_attention_backends():
+            if sol_input_recipe(backend) is not None:
+                raise ValueError(
+                    f"--pre_attention_monokernel does not run attention backend {backend}: Sol-Attn routes on "
+                    "Attention A2A's input hop, not the monokernel's dense attention. Attention A2A runs it: "
+                    "drop --pre_attention_monokernel and keep --attention_a2a auto"
+                )
+            if not AttentionA2AConfig(profile="auto", output="mori").resolve_for_backend(backend).enabled:
+                raise ValueError(
+                    f"--pre_attention_monokernel does not run attention backend {backend}: it has no Attention A2A "
+                    "input recipe for the monokernel to write. Attention A2A serves only its output: drop "
+                    "--pre_attention_monokernel; --attention_a2a_output mori runs the output hop"
+                )
+
     def _validate_attention_a2a_backends(self, config: AttentionA2AConfig) -> None:
         """Resolve the input-hop profile of every attention backend the run schedules.
 
@@ -658,19 +690,7 @@ class xFuserArgs:
                     "hybrid attention requires --attention_a2a auto so the A2A "
                     "recipe can follow each scheduled attention backend"
                 )
-            scheduled = []
-            if self.hybrid_attn_schedule:
-                scheduled.extend(self.hybrid_attn_schedule.split(","))
-            else:
-                scheduled.extend(
-                    backend
-                    for backend in (
-                        self.hybrid_attn_low_precision_backend,
-                        self.hybrid_attn_high_precision_backend,
-                    )
-                    if backend is not None
-                )
-            for backend in scheduled:
+            for backend in self._scheduled_attention_backends():
                 config.resolve_for_backend(backend)
         elif config.is_auto:
             if self.attention_backend is None:
@@ -702,6 +722,13 @@ class xFuserArgs:
     def _validate_pre_attention_monokernel(self) -> None:
         if not self.pre_attention_monokernel:
             return
+        gemm = self.gemm_quantization_spec
+        if not (gemm.is_pure("int8") or gemm.is_pure("fp6")):
+            raise ValueError(
+                "--pre_attention_monokernel runs on AITER's INT8 or MXFP6 GEMM in every self-attention: use "
+                f"--gemm_quantization int8 or fp6, got {gemm}. Attention A2A runs other GEMMs: drop "
+                "--pre_attention_monokernel and keep --attention_a2a auto"
+            )
         if self.enable_sequential_cpu_offload:
             raise ValueError(
                 "--pre_attention_monokernel does not support --enable_sequential_cpu_offload: "

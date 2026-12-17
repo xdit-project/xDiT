@@ -916,6 +916,14 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         )
         return pipe
 
+    def _post_load_and_state_initialization(self, input_args: dict) -> None:
+        super()._post_load_and_state_initialization(input_args)
+        if self.config.pre_attention_monokernel:
+            from xfuser.model_executor.models.transformers.transformer_wan import require_monokernel_qkv
+
+            for name in self.settings.transformer_attr_names:
+                require_monokernel_qkv(getattr(self.pipe, name), name)
+
     def _get_compiled_pipe_components(self):
         return ["transformer", "transformer_2"]
 

@@ -21,7 +21,7 @@ from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
 
-# Q/K Hadamard placements the GEMM epilogue reproduces; others take the Attention A2A path.
+# Q/K Hadamard placements the GEMM epilogue reproduces.
 MONOKERNEL_HADAMARD = ("preprocess", "none")
 HEAD_DIM = 128
 # AITER's tiled K/V layouts take each rank's rows in 128-token tiles.
@@ -73,7 +73,7 @@ def _direct_valid_kv_len(valid_kv_len, rows, world):
     return attention_a2a._select_direct_valid_kv_len(attention_a2a._ATTENTION_A2A_CONFIG, valid_kv_len, rows, world)
 
 
-def monokernel_serves(
+def require_monokernel(
     rows: int,
     in_features: int,
     heads: int,
@@ -86,30 +86,27 @@ def monokernel_serves(
     profile: str,
     gemm: str,
     sol_recipe: Optional[str],
-) -> bool:
-    """Whether ``monokernel_attention`` takes this call; the reason it does not is logged once.
+) -> None:
+    """Raise, with the reason, where ``monokernel_attention`` cannot take this call.
     The arguments are ``monokernel_attention``'s, with ``rows`` per rank, and ``sol_recipe``
     the step's Sol-Attn recipe, which the monokernel's dense MHA does not run."""
     # assume_constant_result takes no symbolic row count; operator.index specializes one with a guard.
-    return _serves(
-        operator.index(rows),
-        in_features,
-        heads,
-        norm,
-        rope,
-        has_bias,
-        hadamard,
-        eps,
-        valid_kv_len,
-        profile,
-        gemm,
-        sol_recipe,
-    )
+    args = (operator.index(rows), in_features, heads, norm, rope, has_bias, hadamard, eps, valid_kv_len, profile, gemm)
+    if not _serves(*args, sol_recipe):
+        _raise_refusal(*args, sol_recipe)
 
 
 @torch.compiler.assume_constant_result
 def _serves(*args) -> bool:
     return monokernel_refusal(*args) is None
+
+
+@torch._dynamo.disable
+def _raise_refusal(*args):
+    raise RuntimeError(
+        f"--pre_attention_monokernel cannot run this self-attention: {monokernel_refusal(*args)}. "
+        "Attention A2A runs it: drop --pre_attention_monokernel and keep --attention_a2a auto"
+    )
 
 
 def monokernel_refusal(
@@ -119,7 +116,7 @@ def monokernel_refusal(
     from xfuser.core.distributed import get_ulysses_parallel_world_size
 
     if sol_recipe is not None:
-        return _refuse(f"Sol-Attn recipe {sol_recipe} takes the Attention A2A path")
+        return f"Sol-Attn ({sol_recipe}) routes on Attention A2A's input hop, not the monokernel's dense attention"
     world = get_ulysses_parallel_world_size()
     direct = _direct_valid_kv_len(valid_kv_len, rows, world)
     return _aiter_refusal(world, rows, in_features, heads, norm, rope, has_bias, hadamard, eps, direct, profile, gemm)
@@ -141,13 +138,7 @@ def _aiter_refusal(world, rows, in_features, heads, norm, rope, has_bias, hadama
     )
     if reason is None:
         return None
-    return _refuse(f"{rows} rows per rank, profile {profile}, {gemm} host take the Attention A2A path: {reason}")
-
-
-@functools.cache
-def _refuse(reason: str) -> str:
-    logger.warning("--pre_attention_monokernel: %s", reason)
-    return reason
+    return f"AITER refuses {rows} rows per rank on profile {profile} with the {gemm} host: {reason}"
 
 
 def _session(rows, in_features, heads, prep, profile, valid_kv_len, gemm):

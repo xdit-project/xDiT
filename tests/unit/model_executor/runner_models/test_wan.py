@@ -137,4 +137,10 @@ def test_monokernel_is_enabled_for_wan22_t2v():
 @pytest.mark.parametrize("model_name", ["Wan2.1-I2V", "Wan2.2-I2V"])
 def test_monokernel_is_rejected_for_unvalidated_wan_runners(model_name):
     with pytest.raises(ValueError, match="does not support pre_attention_monokernel"):
-        _build(model_name, ulysses_degree=8, attention_backend="aiter_fp8", pre_attention_monokernel=True)
+        _build(
+            model_name,
+            ulysses_degree=8,
+            attention_backend="aiter_fp8",
+            gemm_quantization="fp6",
+            pre_attention_monokernel=True,
+        )

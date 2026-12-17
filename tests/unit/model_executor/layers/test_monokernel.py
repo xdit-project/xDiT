@@ -13,7 +13,7 @@ from xfuser.model_executor.layers import monokernel
 def test_monokernel_implies_attention_a2a_auto_unless_a_profile_is_given():
     from xfuser.config.args import xFuserArgs
 
-    common = dict(model="test", ulysses_degree=8, attention_backend="aiter_fp8")
+    common = dict(model="test", ulysses_degree=8, attention_backend="aiter_fp8", gemm_quantization="fp6")
     assert xFuserArgs(pre_attention_monokernel=True, **common).attention_a2a == "auto"
     assert xFuserArgs(pre_attention_monokernel=True, attention_a2a="e4m3-e4m3", **common).attention_a2a == "e4m3-e4m3"
     assert xFuserArgs(**common).attention_a2a == "none"
@@ -33,7 +33,13 @@ def test_monokernel_takes_each_profiles_own_hadamard(backend, hadamard):
     """AITER's prep follows the profile's Q/K Hadamard: on for the MX/FP8 profiles, off for int8-e4m3."""
     from xfuser.config.args import xFuserArgs
 
-    common = dict(model="test", ulysses_degree=8, attention_backend=backend, pre_attention_monokernel=True)
+    common = dict(
+        model="test",
+        ulysses_degree=8,
+        attention_backend=backend,
+        gemm_quantization="fp6",
+        pre_attention_monokernel=True,
+    )
     assert xFuserArgs(**common).attention_a2a_hadamard == "auto"
     with pytest.raises(
         ValueError, match=r"takes --attention_a2a_hadamard auto \(the recipe's placement\); got " + hadamard
@@ -55,8 +61,65 @@ def test_monokernel_refuses_the_modes_that_move_its_parameters(option, message):
 
     with pytest.raises(ValueError, match=message):
         xFuserArgs(
-            model="test", ulysses_degree=8, attention_backend="aiter_fp8", pre_attention_monokernel=True, **option
+            model="test",
+            ulysses_degree=8,
+            attention_backend="aiter_fp8",
+            gemm_quantization="fp6",
+            pre_attention_monokernel=True,
+            **option,
         )
+
+
+@pytest.mark.parametrize("gemm", [None, "fp8", "fp4", "low=fp4,high=fp6"])
+def test_monokernel_refuses_gemms_without_its_host(gemm):
+    """Tiered GEMMs too: their FP4 adapter does not fuse Q/K/V, so no self-attention would run it."""
+    from xfuser.config.args import xFuserArgs
+
+    with pytest.raises(ValueError) as error:
+        xFuserArgs(
+            model="test",
+            ulysses_degree=8,
+            attention_backend="aiter_fp8",
+            gemm_quantization=gemm,
+            pre_attention_monokernel=True,
+        )
+
+    assert str(error.value).startswith(
+        "--pre_attention_monokernel runs on AITER's INT8 or MXFP6 GEMM in every self-attention: use "
+        "--gemm_quantization int8 or fp6, got "
+    )
+    assert str(error.value).endswith(
+        "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
+    )
+
+
+@pytest.mark.parametrize(
+    ("backends", "message"),
+    [
+        (dict(attention_backend="aiter_fp8_sol"), "aiter_fp8_sol: Sol-Attn routes on Attention A2A's input hop"),
+        (dict(attention_backend="aiter_i8fp8_sol"), "aiter_i8fp8_sol: Sol-Attn routes on Attention A2A's input hop"),
+        (
+            dict(attention_backend="aiter_mxfp6_sol", attention_a2a_output="mori"),
+            "aiter_mxfp6_sol: it has no Attention A2A input recipe for the monokernel to write. "
+            "Attention A2A serves only its output",
+        ),
+        (dict(attention_backend="aiter_mxfp6_sol"), "aiter_mxfp6_sol: it has no Attention A2A input recipe"),
+        (
+            dict(
+                use_hybrid_attn_schedule=True,
+                hybrid_attn_high_precision_backend="aiter_i8fp8",
+                hybrid_attn_low_precision_backend="aiter_fp8_sol",
+            ),
+            "aiter_fp8_sol: Sol-Attn routes",
+        ),
+    ],
+)
+def test_monokernel_refuses_backends_it_does_not_run(backends, message):
+    """On every scheduled step, with or without the output hop."""
+    from xfuser.config.args import xFuserArgs
+
+    with pytest.raises(ValueError, match="--pre_attention_monokernel does not run attention backend " + message):
+        xFuserArgs(model="test", ulysses_degree=8, gemm_quantization="fp6", pre_attention_monokernel=True, **backends)
 
 
 @pytest.fixture
@@ -64,36 +127,31 @@ def refusal(monkeypatch):
     """``monokernel_refusal`` on 8 ranks, against an AITER check that refuses with ``refusal.reason``."""
     from xfuser.core import distributed
 
-    asked, logged = [], []
+    asked = []
 
     def unsupported(**kwargs):
         asked.append(kwargs)
         return state.reason
 
-    state = SimpleNamespace(reason=None, asked=asked, logged=logged)
+    state = SimpleNamespace(reason=None, asked=asked)
     module = SimpleNamespace(pre_attention_monokernel_unsupported=unsupported, PrepSpec=lambda **kwargs: kwargs)
     monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.pre_attention_monokernel", module)
     monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: 8)
     monkeypatch.setattr(monokernel, "_direct_valid_kv_len", lambda valid_kv_len, rows, world: valid_kv_len)
-    monkeypatch.setattr(monokernel.logger, "warning", lambda message, *args: logged.append(message % args))
     monokernel._aiter_refusal.cache_clear()
-    monokernel._refuse.cache_clear()
     yield state
     monokernel._aiter_refusal.cache_clear()
-    monokernel._refuse.cache_clear()
 
 
-def _ask(rows=9472, sol_recipe=None):
-    return monokernel.monokernel_refusal(
+def _require(rows=9472, sol_recipe=None):
+    monokernel.require_monokernel(
         rows, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, 75600, "mxfp6-mxfp6", "a6w6", sol_recipe
     )
 
 
-def test_monokernel_refusal_asks_aiter_once_per_configuration(refusal):
-    serves = monokernel.monokernel_serves(
-        9472, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, 75600, "mxfp6-mxfp6", "a6w6", None
-    )
-    assert serves is True and _ask() is None
+def test_monokernel_asks_aiter_once_per_configuration(refusal):
+    _require()
+    _require()
 
     (asked,) = refusal.asked
     assert asked == dict(
@@ -106,31 +164,33 @@ def test_monokernel_refusal_asks_aiter_once_per_configuration(refusal):
         prep=dict(norm="rms_across_heads", rope="interleaved", bias=True, hadamard=True, eps=1e-6),
         valid_kv_len=75600,
     )
-    assert refusal.logged == []
 
 
-def test_monokernel_refusal_logs_aiters_reason_once(refusal):
+def test_monokernel_raises_aiters_reason(refusal):
     refusal.reason = "tiled mxfp6 K needs rows per rank divisible by 128"
 
-    reason = _ask(rows=4728)
+    with pytest.raises(RuntimeError) as error:
+        _require(rows=4728)
 
-    assert reason == _ask(rows=4728)
-    assert reason.endswith(": tiled mxfp6 K needs rows per rank divisible by 128")
-    assert refusal.logged == ["--pre_attention_monokernel: " + reason]
-
-
-def test_monokernel_refuses_sol_attention_without_asking_aiter(refusal):
-    assert _ask(sol_recipe="fp8") == "Sol-Attn recipe fp8 takes the Attention A2A path"
-    serves = monokernel.monokernel_serves(
-        9472, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, 75600, "mxfp6-mxfp6", "a6w6", "fp8"
+    assert str(error.value) == (
+        "--pre_attention_monokernel cannot run this self-attention: AITER refuses 4728 rows per rank on profile "
+        "mxfp6-mxfp6 with the a6w6 host: tiled mxfp6 K needs rows per rank divisible by 128. "
+        "Attention A2A runs it: drop --pre_attention_monokernel and keep --attention_a2a auto"
     )
-    assert serves is False and refusal.asked == []
+
+
+def test_monokernel_raises_on_sol_attention_without_asking_aiter(refusal):
+    with pytest.raises(RuntimeError, match=r"Sol-Attn \(fp8\) routes on Attention A2A's input hop"):
+        _require(sol_recipe="fp8")
+
+    assert refusal.asked == []
 
 
 @pytest.mark.parametrize("dynamic", [None, True])
-def test_monokernel_serves_is_a_constant_of_the_compiled_graph(refusal, dynamic):
+def test_monokernel_check_is_a_constant_of_the_compiled_graph(refusal, dynamic):
     """Dynamo asks once per row count while tracing, with no graph break, also where it traces the
-    rows symbolically; the check's imports and environment reads stay out of the graph."""
+    rows symbolically; the check's imports and environment reads stay out of the graph. A refused
+    shape raises AITER's reason from the compiled call."""
     from torch._dynamo.utils import counters
 
     def unsupported(**kwargs):
@@ -140,21 +200,31 @@ def test_monokernel_serves_is_a_constant_of_the_compiled_graph(refusal, dynamic)
     sys.modules["aiter.ops.flydsl.pre_attention_monokernel"].pre_attention_monokernel_unsupported = unsupported
 
     def attend(hidden_states):
-        rows = hidden_states.numel() // 64
-        if monokernel.monokernel_serves(
-            rows, 64, 4, "rms_across_heads", "interleaved", True, True, 1e-6, None, "mxfp6-mxfp6", "a6w6", None
-        ):
-            return hidden_states + 1
-        return hidden_states - 1
+        monokernel.require_monokernel(
+            hidden_states.numel() // 64,
+            64,
+            4,
+            "rms_across_heads",
+            "interleaved",
+            True,
+            True,
+            1e-6,
+            None,
+            "mxfp6-mxfp6",
+            "a6w6",
+            None,
+        )
+        return hidden_states + 1
 
     torch._dynamo.reset()
     counters.clear()
     try:
         compiled = torch.compile(attend, backend="eager", dynamic=dynamic, fullgraph=True)
-        for rows in (128, 256, 100, 128, 100):
-            got = compiled(torch.zeros(rows, 64))
-            assert torch.equal(got, torch.full((rows, 64), 1.0 if rows % 128 == 0 else -1.0))
-        assert counters["stats"]["unique_graphs"] == 3
+        for rows in (128, 256, 128):
+            assert torch.equal(compiled(torch.zeros(rows, 64)), torch.ones(rows, 64))
+        assert counters["stats"]["unique_graphs"] == 2
+        with pytest.raises(RuntimeError, match="AITER refuses 100 rows per rank"):
+            torch.compile(attend, backend="eager", dynamic=dynamic)(torch.zeros(100, 64))
     finally:
         torch._dynamo.reset()
     assert [asked["rows"] for asked in refusal.asked] == [128, 256, 100]

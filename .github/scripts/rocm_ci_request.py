@@ -6,15 +6,12 @@ import os
 from pathlib import Path
 import shlex
 
-# Benchmarks run only when asked for: with run_benchmarks=true, or by naming them in
-# benchmarks=, which then implies run_benchmarks=true. "benchmarks" is the predefined
-# set; the downstream request format needs a selection even when none runs.
+# Benchmarks run only when benchmarks= selects them; without it, a request runs the tests only.
 DEFAULT_REQUEST = {
-    "benchmarks": "--tag nightly",
+    "benchmarks": "",
     "architectures": "gfx942,gfx950",
     "amd_ref": "main",
     "downstream_configs": "false",
-    "run_benchmarks": "false",
     "run_tests": "true",
 }
 # The nightly runs the tests only, as a bare /ci-rocm does.
@@ -35,14 +32,10 @@ def parse_command(body: str) -> dict[str, str]:
             raise ValueError(f"Unknown, duplicate, or malformed input: {token!r}")
         if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
             raise ValueError(f"Input {key!r} must be a non-empty single-line value.")
-        if key in {"downstream_configs", "run_benchmarks", "run_tests"} and value not in {"true", "false"}:
+        if key in {"downstream_configs", "run_tests"} and value not in {"true", "false"}:
             raise ValueError(f"{key} must be true or false.")
         request[key] = value
         seen.add(key)
-    if "benchmarks" in seen:
-        if request["run_benchmarks"] == "false" and "run_benchmarks" in seen:
-            raise ValueError("benchmarks= selects benchmarks to run; it cannot be combined with run_benchmarks=false.")
-        request["run_benchmarks"] = "true"
     return request
 
 

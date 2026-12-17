@@ -1,4 +1,4 @@
-# Requests AMD accelerator tests, and benchmarks when asked for, manually, by PR comment, or nightly.
+# Requests AMD accelerator tests, and benchmarks when a selection is given, manually, by PR comment, or nightly.
 # The nightly and a bare /ci-rocm run the tests only.
 # Scheduled runs require their GitHub actor in the downstream XDIT_CI_ALLOWED_ACTORS.
 # Editing the cron schedule can change that actor; if they are not allowed, the nightly is skipped downstream.
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       benchmarks:
-        description: 'Benchmark names or --name/--tag filters; empty runs the predefined set. Used only with Run benchmarks'
+        description: 'Benchmark names or --name/--tag filters to run; leave empty to run the tests only'
         required: false
         default: ''
       architectures:
@@ -25,11 +25,6 @@ on:
         default: 'main'
       downstream_configs:
         description: 'Use downstream benchmark configurations'
-        type: boolean
-        required: false
-        default: false
-      run_benchmarks:
-        description: 'Run benchmarks'
         type: boolean
         required: false
         default: false
@@ -77,13 +72,11 @@ jobs:
       SELF_WORKFLOW: rocm-hardware-ci.yml
       ORIGINAL_RUN_ID: ${{ inputs.original_run_id || github.run_id }}
       CONTINUATION_COUNT: ${{ inputs.original_run_id && inputs.continuation_count || '0' }}
-      # The predefined set, as DEFAULT_REQUEST in rocm_ci_request.py; comment and scheduled
-      # requests replace it with the parser's value.
-      BENCHMARKS: ${{ inputs.benchmarks || '--tag nightly' }}
+      # Comment and scheduled requests replace these with the parser's values.
+      BENCHMARKS: ${{ inputs.benchmarks }}
       ARCHITECTURES: ${{ inputs.architectures }}
       AMD_REF: ${{ inputs.amd_ref }}
       DOWNSTREAM_CONFIGS: ${{ inputs.downstream_configs && 'true' || 'false' }}
-      RUN_BENCHMARKS: ${{ inputs.run_benchmarks && 'true' || 'false' }}
       RUN_TESTS: ${{ inputs.run_tests && 'true' || 'false' }}
       PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
     steps:
@@ -99,7 +92,7 @@ jobs:
           python3 .github/scripts/rocm_ci_request.py --schedule
 
       - name: Select nightly configuration source
-        if: github.event_name == 'schedule' && env.RUN_BENCHMARKS == 'true'
+        if: github.event_name == 'schedule' && env.BENCHMARKS != ''
         run: |
           # The downstream image copies xDiT's .ci/configs/*.yaml into its upstream benchmark config directory.
           shopt -s nullglob
@@ -179,8 +172,6 @@ jobs:
 
       - name: Validate request
         id: request
-        env:
-          REQUESTED_BENCHMARKS: ${{ inputs.benchmarks }}
         run: |
           set -euo pipefail
 
@@ -196,8 +187,8 @@ jobs:
             echo "::error::Invalid PR number: ${PR_NUMBER}"
             exit 1
           fi
-          if [[ -z "$BENCHMARKS" || "$BENCHMARKS" == *$'\n'* || "$BENCHMARKS" == *$'\r'* ]]; then
-            echo "::error::Benchmarks must be a non-empty single-line value."
+          if [[ "$BENCHMARKS" == *$'\n'* || "$BENCHMARKS" == *$'\r'* ]]; then
+            echo "::error::Benchmarks must be a single-line value."
             exit 1
           fi
           if [[ -z "$ARCHITECTURES" || "$ARCHITECTURES" == *$'\n'* || "$ARCHITECTURES" == *$'\r'* ]]; then
@@ -213,25 +204,21 @@ jobs:
             echo "::error::downstream_configs must be true or false."
             exit 1
           fi
-          if [[ "$RUN_BENCHMARKS" != true && "$RUN_BENCHMARKS" != false ]]; then
-            echo "::error::run_benchmarks must be true or false."
-            exit 1
-          fi
           if [[ "$RUN_TESTS" != true && "$RUN_TESTS" != false ]]; then
             echo "::error::run_tests must be true or false."
             exit 1
           fi
-          if [[ "$RUN_BENCHMARKS" == false && "$RUN_TESTS" == false ]]; then
-            echo "::error::Nothing to do: enable run_benchmarks, run_tests, or both."
+          # Benchmarks run when a selection is given, and only then.
+          selection=${BENCHMARKS#"${BENCHMARKS%%[![:space:]]*}"}
+          selection=${selection%"${selection##*[![:space:]]}"}
+          run_benchmarks=false
+          [[ -z "$selection" ]] || run_benchmarks=true
+          if [[ "$run_benchmarks" == false && "$RUN_TESTS" == false ]]; then
+            echo "::error::Nothing to do: select benchmarks, run the tests, or both."
             exit 1
           fi
-          # On a manual run the checkbox decides; a filled-in benchmarks field does not imply it.
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$CONTINUATION_COUNT" -eq 0 &&
-                "$RUN_BENCHMARKS" == false && -n "$REQUESTED_BENCHMARKS" ]]; then
-            echo "::warning::Run benchmarks is off, so the benchmarks input '${REQUESTED_BENCHMARKS}' is ignored."
-          fi
           # Continuations wait on an already validated request; their GITHUB_SHA is the dispatch ref, not the tested commit.
-          if [[ "$CONTINUATION_COUNT" -eq 0 && "$RUN_BENCHMARKS" == true && "$DOWNSTREAM_CONFIGS" == false ]]; then
+          if [[ "$CONTINUATION_COUNT" -eq 0 && "$run_benchmarks" == true && "$DOWNSTREAM_CONFIGS" == false ]]; then
             xdit_sha="${XDIT_SHA:-$GITHUB_SHA}"
             if [[ ! "$xdit_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
               echo "::error::Cannot verify benchmark configs: invalid xDiT commit SHA '${xdit_sha}'."
@@ -254,6 +241,10 @@ jobs:
           fi
 
           echo "WAIT_DEADLINE=$(( $(date +%s) + 21000 ))" >> "$GITHUB_ENV"
+          {
+            echo "BENCHMARKS=${selection}"
+            echo "RUN_BENCHMARKS=${run_benchmarks}"
+          } >> "$GITHUB_ENV"
           echo "pr_number=${PR_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - name: Acknowledge command
@@ -269,8 +260,13 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'issue_comment' || inputs.original_run_id == ''
         run: |
           mkdir -p request
+          selection=$BENCHMARKS
+          if [[ "$RUN_BENCHMARKS" == false ]]; then
+            # The downstream request format requires a selection even when no benchmarks run.
+            selection="--tag nightly"
+          fi
           jq -n \
-            --arg benchmarks "$BENCHMARKS" \
+            --arg benchmarks "$selection" \
             --arg architectures "$ARCHITECTURES" \
             --arg amd_ref "$AMD_REF" \
             --arg xdit_sha "${XDIT_SHA:-$GITHUB_SHA}" \
@@ -460,7 +456,6 @@ jobs:
             -f 'inputs[architectures]='"$ARCHITECTURES" \
             -f 'inputs[amd_ref]='"$AMD_REF" \
             -F 'inputs[downstream_configs]='"$DOWNSTREAM_CONFIGS" \
-            -F 'inputs[run_benchmarks]='"$RUN_BENCHMARKS" \
             -F 'inputs[run_tests]='"$RUN_TESTS" \
             -f 'inputs[original_run_id]='"$ORIGINAL_RUN_ID" \
             -f 'inputs[continuation_count]='"$next_continuation" \

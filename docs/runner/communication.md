@@ -12,6 +12,7 @@ path and measure your workload before changing the transport.
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V on `gfx950`, and a quantized output-projection GEMM profile |
+| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
 use the default HCCL all-to-all. The AITER transport options above stay unavailable
@@ -240,6 +241,41 @@ hops and a step whose backend has none takes the output hop alone.
 `--attention_a2a none --attention_a2a_output mori` runs the output hop alone for
 every step. Either way the batch size 1, Ulysses-only, intranode and
 no-FP8-communication requirements above still apply.
+
+## Pre-attention monokernel
+
+On Wan2.2 T2V, `--pre_attention_monokernel` runs each self-attention's input as one
+AITER kernel: the fused Q/K/V projection, the Q/K RMSNorm, RoPE and Hadamard, the
+quantization into the Attention A2A profile, and the input exchange. The attention
+that follows reads the same packed buffers as with Attention A2A.
+
+```bash
+xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
+    --ulysses_degree 8 --attention_backend aiter_fp8 \
+    --gemm_quantization fp6 --pre_attention_monokernel --use_torch_compile
+```
+
+`--pre_attention_monokernel` implies `--attention_a2a auto` unless a profile is given,
+and has the same requirements. With `--attention_a2a_output mori`, the monokernel's
+attention output takes the output hop.
+
+The monokernel runs in every self-attention or the run stops: a configuration it
+cannot serve is refused with the reason, and with Attention A2A as the alternative
+where Attention A2A serves it. It needs:
+
+- `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
+  one GEMM; other formats, `low=...,high=...` pairs included, are refused.
+- a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
+  schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
+  `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.
+- `--attention_a2a_hadamard auto`, since it applies each profile's own Q/K Hadamard.
+- no `--enable_sequential_cpu_offload`, `--enable_model_cpu_offload`,
+  `--enable_group_cpu_offload` or `--fully_shard_degree` above 1, which move the
+  weights it reads.
+
+The sequence is padded to a multiple of 128 tokens per rank, as the tiled MX profiles
+need. Shapes or environments that AITER's monokernel refuses stop the run at the first
+self-attention, with AITER's reason.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

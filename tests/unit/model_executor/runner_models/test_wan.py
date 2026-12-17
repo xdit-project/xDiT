@@ -122,3 +122,25 @@ def test_int8_gemms_are_enabled_for_wan22_t2v():
 def test_int8_gemms_are_rejected_for_unvalidated_wan_runners():
     with pytest.raises(ValueError, match="does not support use_int8_gemms"):
         _build("Wan2.1-T2V", gemm_quantization="int8")
+
+
+def test_monokernel_is_enabled_for_wan22_t2v():
+    _build(
+        "Wan2.2-T2V",
+        ulysses_degree=8,
+        attention_backend="aiter_fp8",
+        gemm_quantization="fp6",
+        pre_attention_monokernel=True,
+    )
+
+
+@pytest.mark.parametrize("model_name", ["Wan2.1-I2V", "Wan2.2-I2V"])
+def test_monokernel_is_rejected_for_unvalidated_wan_runners(model_name):
+    with pytest.raises(ValueError, match="does not support pre_attention_monokernel"):
+        _build(
+            model_name,
+            ulysses_degree=8,
+            attention_backend="aiter_fp8",
+            gemm_quantization="fp6",
+            pre_attention_monokernel=True,
+        )

@@ -270,6 +270,7 @@ class ModelCapabilities:
     use_fp8_comms: bool = False
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
+    pre_attention_monokernel: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False
@@ -1468,6 +1469,16 @@ class xFuserModel(abc.ABC):
                 log(f"Captured {len(capture.calls)} PipeFusion stage signature(s).", log_from_all_processes=True)
                 self._reset_pipefusion_compile_state(stages)
 
+        if not getattr(self.config, "inductor_autotune_reductions", False):
+            # Inductor benchmarks the RBLOCK candidates of a reduction at its first launch, and does
+            # not cache the choice when dynamic RBLOCK scaling added the candidate. Each process can
+            # then pick a different RBLOCK, so LayerNorms sum in a different order and videos differ
+            # from run to run. One heuristic config per reduction keeps runs bit-identical.
+            test_configs = getattr(torch._inductor.config, "test_configs", None)
+            if test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs"):
+                test_configs.force_filter_reduction_configs = True
+            if hasattr(torch._inductor.config, "dynamic_scale_rblock"):
+                torch._inductor.config.dynamic_scale_rblock = False
         for name, module in components.items():
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:

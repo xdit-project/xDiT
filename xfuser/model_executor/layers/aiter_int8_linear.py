@@ -67,12 +67,19 @@ def _quantize_rows_int8(tensor: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     return quantized, scale
 
 
+# AITER adds a bias in the INT8 GEMM's epilogue, before the BF16 rounding. Releases without
+# it reject the bias; after the first rejection the bias is added to the output instead.
+_FUSES_BIAS = True
+
+
 @torch.library.custom_op("xfuser::aiter_int8_gemm", mutates_args=())
 def _aiter_int8_gemm(
     input_2d: torch.Tensor,
     weight_preshuffled: torch.Tensor,
     weight_scale: torch.Tensor,
+    bias: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
+    global _FUSES_BIAS
     import aiter
 
     if input_2d.dim() != 2 or weight_preshuffled.dim() != 2:
@@ -84,12 +91,16 @@ def _aiter_int8_gemm(
     if weight_k != k:
         raise ValueError(f"AITER INT8 GEMM K mismatch: {k} and {weight_k}")
     x_quantized, x_scale = _quantize_rows_int8(input_2d)
-    return aiter.gemm_a8w8_bpreshuffle(
-        x_quantized,
-        weight_preshuffled,
-        x_scale.view(-1, 1),
-        weight_scale.view(1, -1),
-    )
+    operands = (x_quantized, weight_preshuffled, x_scale.view(-1, 1), weight_scale.view(1, -1))
+    if bias is not None and _FUSES_BIAS:
+        try:
+            return aiter.gemm_a8w8_bpreshuffle(*operands, bias=bias)
+        except ValueError as error:
+            if "does not fuse bias" not in str(error):
+                raise
+            _FUSES_BIAS = False
+    output = aiter.gemm_a8w8_bpreshuffle(*operands)
+    return output if bias is None else output + bias
 
 
 @_aiter_int8_gemm.register_fake
@@ -97,6 +108,7 @@ def _(
     input_2d: torch.Tensor,
     weight_preshuffled: torch.Tensor,
     weight_scale: torch.Tensor,
+    bias: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     return torch.empty(
         (input_2d.shape[0], weight_preshuffled.shape[0]),
@@ -215,9 +227,8 @@ class xFuserAiterInt8Linear(nn.Module):
             input_2d,
             self.weight_int8,
             self.weight_scale,
+            self.bias,
         )
-        if self.bias is not None:
-            output = output + self.bias
         return output.reshape(*original_shape[:-1], self.out_features)
 
     def extra_repr(self) -> str:

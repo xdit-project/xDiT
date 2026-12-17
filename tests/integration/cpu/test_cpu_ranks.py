@@ -194,6 +194,34 @@ def _identity(rank, world_size, init_method, results):
     results.put(("returned", rank, os.getpid()))
 
 
+def _leak_inductor_setting(rank, world_size, init_method, results):
+    import torch._inductor.config as inductor_config
+
+    inductor_config.coordinate_descent_tuning = not inductor_config.coordinate_descent_tuning
+    results.put(("returned", rank, os.getpid()))
+
+
+def _scoped_inductor_patch(rank, world_size, init_method, results):
+    import torch._inductor.config as inductor_config
+
+    with inductor_config.patch(coordinate_descent_tuning=not inductor_config.coordinate_descent_tuning):
+        pass
+    results.put(("returned", rank, os.getpid()))
+
+
+@_POOL_ONLY
+def test_pool_rank_fails_and_replaces_pool_on_leaked_global_state(tmp_path, run_spawned):
+    ((_, _, before),) = run_spawned(_identity, str(tmp_path), world_size=1, timeout=120)
+    ((_, _, same),) = run_spawned(_scoped_inductor_patch, str(tmp_path), world_size=1, timeout=120)
+    assert same == before
+
+    with pytest.raises(pytest.fail.Exception, match="torch._inductor.config.coordinate_descent_tuning"):
+        run_spawned(_leak_inductor_setting, str(tmp_path), world_size=1, timeout=120)
+
+    ((_, _, after),) = run_spawned(_identity, str(tmp_path), world_size=1, timeout=120)
+    assert after != before
+
+
 @pytest.mark.parametrize("use_environment", [False, True], ids=["argument", "environment"])
 def test_a_call_can_require_fresh_processes(tmp_path, run_spawned, monkeypatch, use_environment):
     if use_environment:

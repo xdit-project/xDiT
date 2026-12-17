@@ -1225,7 +1225,7 @@ for these places, so its methods return `(None, None)` and an empty `ListsOfA`.
       with `gathered_shared` as `a_rank_calls`: `a_rank_calls` must have at least one rank (`len(a_rank_calls) >= 1`;
       reason: `N >= 1` per HL120, avoiding vacuous truth in `all(...)`); if empty, the function raises `ValueError`.
       `a_rank_calls[r]` is `(dumped_ids, mismatched_ids)` of rank r of A; the function converts each rank's lists to
-      `set`s for linear lookup. The first result is the list of A's calls: the calls of `final_replay_list` that are in
+      `set`s, so that each membership check takes constant time. The first result is the list of A's calls: the calls of `final_replay_list` that are in
       `dumped_ids` and not in `mismatched_ids` for every rank r of A, in the order of `final_replay_list` (RL80;
       [index.md](index.md), section 3.4.2.2). The second result maps each other call of
       `final_replay_list`, in its order, to `(missing_dumped_ranks, mismatched_ranks)` — the ranks of A without DUMPED

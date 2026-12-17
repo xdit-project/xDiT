@@ -35,9 +35,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       4. no leading dot, no trailing dot, no empty element and no whitespace (CP30).
    4. The call number 0 is permitted on an element that is not the last element, and it is an error on the last
       element (CP60; [component_paths.md](../component_paths.md), section 2.3.1.3).
-   5. An error raises `ValueError`. The message gives the requirement ID of the rule, the path, and the position
-      of the wrong part, counted from 0. For a name that is not in NFKC form, the message also gives the NFKC
-      form ([component_paths.md](../component_paths.md), section 2.3.2).
+   5. An error raises `ValueError`. The message gives the requirement ID of the rule, the path, and the position that [component_paths.md](../component_paths.md), section 2.3.2, defines. For a name that is not in NFKC form, the message also gives the NFKC form.
    6. The parser does not change the text ([component_paths.md](../component_paths.md), section 2.2.4; CP20).
    7. The module imports no torch ([component_paths.md](../component_paths.md), section 1.4.1) and no xfuser
       ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11). It does not read or write rank logs

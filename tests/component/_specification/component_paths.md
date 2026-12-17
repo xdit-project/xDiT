@@ -94,9 +94,12 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
    2. a call number that is not a sequence of ASCII digits (CP60);
    3. the call number 0 on the last element (CP60). The counter of the last element is at least 1 when the rank
       checks the selection (CP80.2, section 6.1), so such a path never selects a call.
-2. The parser raises `ValueError`. The message gives the requirement ID of the rule, the path and the position of the
-   wrong part, counted from 0. For a name that is not in NFKC form, the message also gives the NFKC form, for example
-   `filter` for `ﬁlter`.
+2. The parser raises `ValueError`. The message gives the requirement ID of the rule, the path and a position, counted from 0:
+   1. the position of the first wrong character;
+   2. for a rule on a whole part, the position where the part starts: an empty path, a name that is not in NFKC form, an empty name, an empty text in brackets, an empty call number, and the call number 0 on the last element. NFKC can merge characters, for example `e` and U+0301 into `é`, so a name that is not in NFKC form has no single wrong character;
+   3. for a `[` without a `]`, the position of the `[`.
+
+   For a name that is not in NFKC form, the message also gives the NFKC form, for example `filter` for `ﬁlter`.
 3. The decorator raises its own error with the module and the class, chained with `raise ... from`
    ([test_definition.md](test_definition.md), section 1.9.3).
 4. All other path errors need the model. The ranks find them (section 4).

@@ -76,6 +76,37 @@ def test_relative_entry_that_resolves_to_root_does_not_count(monkeypatch):
     assert sys.path == old_sys_path
 
 
+def test_inject_self_to_pythonpath_keeps_symbolic_link_root(tmp_path):
+    # A process that imported the package through a symbolic link keeps the link in the root, so the entry that it
+    # imported the package from counts as the root (test_definition.md, section 1.3.2.1).
+    link = tmp_path / "link"
+    link.symlink_to(COMPONENT_ROOT, target_is_directory=True)
+    code = """
+import json
+import os
+import harness
+import harness.pythonpath
+
+root = harness.pythonpath.inject_self_to_pythonpath()
+print(json.dumps({"root": root, "pythonpath": os.environ["PYTHONPATH"], "file": harness.__file__}))
+"""
+
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(link)},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert json.loads(completed.stdout) == {
+        "root": str(link),
+        "pythonpath": str(link),
+        "file": os.path.join(str(link), "harness", "__init__.py"),
+    }
+
+
 def test_package_import_is_isolated_in_another_working_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHONPATH", "/not-the-package")
     inject_self_to_pythonpath()

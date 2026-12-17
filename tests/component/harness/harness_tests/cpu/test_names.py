@@ -73,6 +73,20 @@ def test_file_codec_rejects_empty_identifier():
 
 
 @pytest.mark.parametrize(
+    ("identifier", "encoded"),
+    [
+        ("pipe.Transformer_2:5.blocks[-1]", "pipe.Transformer_2@5.blocks{-1}"),
+        (".a", "%2Ea"),
+        ("-a", "%2Da"),
+        ("é", "%C3%A9"),
+    ],
+)
+def test_file_codec_encodes_as_fd40_defines(identifier, encoded):
+    assert path_id_to_file_part(identifier) == encoded
+    assert path_id_from_file_part(encoded) == identifier
+
+
+@pytest.mark.parametrize(
     "case_id",
     [
         "pipe.transformer.blocks[0]",
@@ -91,9 +105,14 @@ def test_case_id_round_trip(case_id):
     assert parse_tstcase_id(test_id) == ("config-1.0", case_id)
 
 
-@pytest.mark.parametrize("case_id", ["pipe.transformer_2:5[0]", "pipe.transformer.blocks[-1]"])
+@pytest.mark.parametrize("case_id", ["pipe.transformer_2:5[0]", "pipe.transformer.blocks[-1]", "Pipe.X"])
 def test_case_id_leaves_allowed_ascii_unchanged(case_id):
     assert tstcase_id("config", case_id) == f"config/{case_id}"
+
+
+@pytest.mark.parametrize(("case_id", "part"), [("pipe.é", "pipe.+C3+A9"), ("a/b", "a+2Fb")])
+def test_case_id_encodes_other_characters_as_pi50_defines(case_id, part):
+    assert tstcase_id("config", case_id) == f"config/{part}"
 
 
 @pytest.mark.parametrize("part", ["", "+", "+2", "+2f", "+41", "+FF", "+C3", "+GG", "中文", "a/b"])
@@ -115,7 +134,7 @@ def test_case_id_rejects_bad_syntax(test_id):
 
 @pytest.mark.parametrize(
     "name",
-    ["a", "_", "A.b-c_d", "a" * CONFIG_NAME_MAX],
+    ["a", "_", "A.b-c_d", "1config", "a" * CONFIG_NAME_MAX],
 )
 def test_valid_config_names(name):
     assert check_config_name(name) == name
@@ -172,9 +191,11 @@ def test_metrics_file_path_round_trip(tmp_path):
     assert parse_metrics_file_path(path) == ("config-1", "中文/case")
 
 
-def test_roots_must_be_separate(tmp_path):
-    data = tmp_path / "data"
-    metrics = tmp_path / "metrics"
+# Roots whose names share a prefix are still separate directories (FD10).
+@pytest.mark.parametrize(("data_name", "metrics_name"), [("data", "metrics"), ("data", "data2"), ("data2", "data")])
+def test_roots_must_be_separate(tmp_path, data_name, metrics_name):
+    data = tmp_path / data_name
+    metrics = tmp_path / metrics_name
     data.mkdir()
     metrics.mkdir()
 
@@ -210,11 +231,12 @@ def test_roots_reject_equal_paths_and_symlinks(tmp_path):
         check_roots(str(data), str(alias))
 
 
-def test_rank_log_name_round_trip():
-    name = rank_log_name("B", 12)
+@pytest.mark.parametrize(("instance", "rank", "expected"), [("B", 12, "B_rank_12.jsonl"), ("A", 0, "A_rank_0.jsonl")])
+def test_rank_log_name_round_trip(instance, rank, expected):
+    name = rank_log_name(instance, rank)
 
-    assert name == "B_rank_12.jsonl"
-    assert parse_rank_log_name(name) == ("B", 12)
+    assert name == expected
+    assert parse_rank_log_name(name) == (instance, rank)
 
 
 @pytest.mark.parametrize("name", ["C_rank_1.jsonl", "A_rank_-1.jsonl", "A_rank_01.jsonl", "A_rank_1.pt"])
@@ -229,10 +251,17 @@ def test_rank_log_name_rejects_bad_values(instance, rank):
         rank_log_name(instance, rank)
 
 
-def test_data_file_name_round_trip_with_underscores_in_call_id():
-    name = data_file_name("A", 3, "call_with_under:scores", "output.pt")
+@pytest.mark.parametrize(
+    ("instance", "rank", "call_id", "content_id"),
+    [
+        ("A", 3, "call_with_under:scores", "output.pt"),
+        ("B", 0, "pipe:1.vae:0.decode:1", "Inputs-2.pt"),
+    ],
+)
+def test_data_file_name_round_trip(instance, rank, call_id, content_id):
+    name = data_file_name(instance, rank, call_id, content_id)
 
-    assert parse_data_file_name(name) == ("A", 3, "call_with_under:scores", "output.pt")
+    assert parse_data_file_name(name) == (instance, rank, call_id, content_id)
 
 
 @pytest.mark.parametrize(

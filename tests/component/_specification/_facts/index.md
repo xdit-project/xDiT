@@ -259,3 +259,19 @@ Untagged YAML scalars can raise plain `ValueError`, and malformed explicitly tag
 
 1. Handle conversion errors outside `yaml.YAMLError` even for files without explicit tags.
 2. Use a source position when available without requiring one.
+
+## symlinked-cwd-import-paths.md
+
+Under a working directory reached through a symbolic link, relative paths resolve the link, while absolute paths and
+`PYTHONPATH` entries through the link keep it in module paths.
+
+1. Commands that name paths relative to the working directory see resolved package paths; link resolution changes nothing.
+2. Resolving a `PYTHONPATH` root changes only the path strings of children, not the imported files.
+3. Cross-process path checks use `os.path.samefile()` to stay independent of link resolution.
+
+## identifier-per-char-check.md
+
+In exhaustive pair and random-string tests, `str.isidentifier()` equals a check of the first character alone and of `("_" + c).isidentifier()` for each other character; no whitespace character passes.
+
+1. A per-character scan can report the first character that breaks `isidentifier()`, without a second rule.
+2. Rules allowing only identifier-continue characters, ASCII digits and `.[]:-` reject whitespace; a separate check changes only messages and error order.

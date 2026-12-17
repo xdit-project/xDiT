@@ -1,6 +1,7 @@
 from dataclasses import FrozenInstanceError
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -36,6 +37,20 @@ COMPONENT_PATHS_PATH = os.path.abspath(
             ("pipe", "blocks[0][-1][2-1][q]"),
         ),
         ("é", (PathElement("é", (), None),), ("é",)),
+        (
+            "pipe.transformer_2",
+            (PathElement("pipe", (), None), PathElement("transformer_2", (), None)),
+            ("pipe", "transformer_2"),
+        ),
+        ("_legacy_pipe", (PathElement("_legacy_pipe", (), None),), ("_legacy_pipe",)),
+        (
+            "pipe.blocks[a_b][e\u0301]",
+            (
+                PathElement("pipe", (), None),
+                PathElement("blocks", ("a_b", "e\u0301"), None),
+            ),
+            ("pipe", "blocks[a_b][e\u0301]"),
+        ),
         (
             "pipe.transformer:03",
             (PathElement("pipe", (), None), PathElement("transformer", (), 3)),
@@ -88,54 +103,66 @@ def test_path_types_are_frozen():
 
 
 def test_call_number_has_no_decimal_conversion_limit():
-    number_text = "3" * 5_000
+    # The smallest limit that Python accepts makes the test independent of PYTHONINTMAXSTRDIGITS.
+    limit = sys.int_info.str_digits_check_threshold
+    number_text = "3" * (limit + 1)
+    old_limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        parsed = parse_component_path(f"pipe:{number_text}.decode")
+    finally:
+        sys.set_int_max_str_digits(old_limit)
 
-    parsed = parse_component_path(f"pipe:{number_text}.decode")
-
-    assert parsed.elements[0].call_number == (10**5_000 - 1) // 3
+    assert parsed.elements[0].call_number == (10 ** len(number_text) - 1) // 3
 
 
+# Where a path breaks two rules, component_paths.md, section 2.3, does not say which rule the message names, so
+# such a case accepts each of their requirement IDs.
 @pytest.mark.parametrize(
-    ("text", "requirement", "position", "extra"),
+    ("text", "requirements", "position", "extra"),
     [
-        ("", "CP30", 0, None),
-        (".pipe", "CP30", 0, None),
-        ("pipe.", "CP30", 4, None),
-        ("pipe..vae", "CP30", 5, None),
-        ("pipe.[0]", "CP30", 5, None),
-        ("[0]", "CP30", 0, None),
-        ("pipe. vae", "CP30", 5, None),
-        ("pipe: 3", "CP30", 5, None),
-        ("pipe.bad-name", "CP30", 5, None),
-        ("pipe.ﬁlter", "CP30", 5, "filter"),
-        ("pipe.x²", "CP30", 5, "x2"),
-        ("pipe[]", "CP30", 5, None),
-        ("pipe[0", "CP30", 4, None),
-        ("pipe[0.vae]", "CP30", 6, None),
-        ("pipe[bad!]", "CP30", 8, None),
-        ("pipe]x", "CP30", 4, None),
-        ("pipe[0]xy", "CP30", 7, None),
-        ("pipe:", "CP50", 5, None),
-        ("pipe:.vae", "CP50", 5, None),
-        ("pipe:3[0]", "CP60", 6, None),
-        ("pipe:3:4", "CP60", 6, None),
-        ("pipe:٣", "CP60", 5, None),
-        ("pipe:-1", "CP60", 5, None),
-        ("pipe:0", "CP60", 5, None),
-        ("pipe:00", "CP60", 5, None),
-        ("pipe.vae:0.decode:0", "CP60", 18, None),
+        ("", ("CP30",), 0, None),
+        (".pipe", ("CP30",), 0, None),
+        ("pipe.", ("CP30",), 4, None),
+        ("pipe..vae", ("CP30",), 5, None),
+        ("pipe.[0]", ("CP30",), 5, None),
+        ("[0]", ("CP30",), 0, None),
+        ("pipe. vae", ("CP30",), 5, None),
+        ("pipe: 3", ("CP30", "CP60"), 5, None),
+        ("pipe.bad-name", ("CP30",), 8, None),
+        ("pipe.2vae", ("CP30",), 5, None),
+        ("pipe.2a-b", ("CP30",), 5, None),
+        ("pipe.a2-b", ("CP30",), 7, None),
+        ("pipe.ﬁlter", ("CP30",), 5, "filter"),
+        ("pipe.x²", ("CP30",), 5, "x2"),
+        ("pipe[]", ("CP30",), 5, None),
+        ("pipe[0", ("CP30",), 4, None),
+        ("pipe[0.vae]", ("CP30",), 6, None),
+        ("pipe[bad!]", ("CP30",), 8, None),
+        ("pipe.blocks[²]", ("CP30",), 12, None),
+        ("pipe]x", ("CP30",), 4, None),
+        ("pipe[0]xy", ("CP30",), 7, None),
+        ("pipe:", ("CP50", "CP60"), 5, None),
+        ("pipe:.vae", ("CP50", "CP60"), 5, None),
+        ("pipe:3[0]", ("CP60",), 6, None),
+        ("pipe:3:4", ("CP60",), 6, None),
+        ("pipe:٣", ("CP60",), 5, None),
+        ("pipe:-1", ("CP60",), 5, None),
+        ("pipe:0", ("CP60",), 5, None),
+        ("pipe:00", ("CP60",), 5, None),
+        ("pipe.vae:0.decode:0", ("CP60",), 18, None),
     ],
 )
-def test_parse_errors_report_requirement_path_and_position(
-    text, requirement, position, extra
-):
+def test_parse_errors_report_requirement_path_and_position(text, requirements, position, extra):
     with pytest.raises(ValueError) as exc_info:
         parse_component_path(text)
 
     message = str(exc_info.value)
-    assert requirement in message
+    match = re.fullmatch(r"(CP\d+): .* at position (\d+): .+", message, re.DOTALL)
+    assert match is not None, message
+    assert match[1] in requirements
+    assert int(match[2]) == position
     assert repr(text) in message
-    assert f"position {position}" in message
     if extra is not None:
         assert repr(extra) in message
 

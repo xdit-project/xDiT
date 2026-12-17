@@ -28,8 +28,7 @@ errors during collection.
       fixture starts a child process. A session that uses `harness/pytest.ini` ([harness_tests.md](harness_tests.md),
       section 3.1) does not load this conftest; `harness/conftest.py` calls the helper there (section 3.2 of that file).
    2. **The helper** `inject_self_to_pythonpath() -> str`. The module `harness/pythonpath.py` imports only `os`.
-      1. The root is the parent directory of the package directory, from `os.path.abspath` of the path of the
-         package. The helper does not resolve symbolic links.
+      1. The root is the parent directory of the package directory, from `os.path.abspath` of the path of the package. The helper does not resolve symbolic links. Reason: the root is then the path through which the process that calls the helper imported the package, also through a symbolic link. Thus its child processes import the package under the same paths, and an absolute first entry of `PYTHONPATH` through which the process imported the package counts as the root ([symlinked-cwd-import-paths.md](_facts/symlinked-cwd-import-paths.md)).
       2. If `PYTHONPATH` is unset or empty, the helper sets it to the root alone. Reason: an empty entry puts the
          working directory of each child process on `sys.path`
          ([pythonpath-child-processes.md](_facts/pythonpath-child-processes.md), fact 1).

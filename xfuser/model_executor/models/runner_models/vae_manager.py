@@ -153,6 +153,7 @@ def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
                 continue
             norm = group_norm_cls(child.num_groups, child.num_channels, child.eps, child.affine)
             norm.weight, norm.bias = child.weight, child.bias
+            norm.train(child.training)
             setattr(parent, name, norm)
             swapped += 1
     return swapped

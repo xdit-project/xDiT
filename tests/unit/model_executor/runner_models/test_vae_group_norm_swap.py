@@ -38,6 +38,7 @@ def test_every_group_norm_moves_to_the_given_class_with_its_parameters():
     for name, m in after.items():
         assert type(m) is _OtherGroupNorm
         assert m.weight is before[name][0] and m.bias is before[name][1]
+        assert not m.training, "keeps the encoder's eval mode"
     with torch.no_grad():
         assert torch.equal(encoder(x), ref)
     assert _swap_group_norms(encoder, _OtherGroupNorm) == 0, "nothing left to swap"

@@ -127,26 +127,37 @@ def test_monokernel_refuses_sol_attention_without_asking_aiter(refusal):
     assert serves is False and refusal.asked == []
 
 
-def test_monokernel_serves_is_a_constant_of_the_compiled_graph(refusal):
-    """Dynamo asks once while tracing; the check's imports and environment reads stay out of the graph."""
+@pytest.mark.parametrize("dynamic", [None, True])
+def test_monokernel_serves_is_a_constant_of_the_compiled_graph(refusal, dynamic):
+    """Dynamo asks once per row count while tracing, with no graph break, also where it traces the
+    rows symbolically; the check's imports and environment reads stay out of the graph."""
+    from torch._dynamo.utils import counters
+
+    def unsupported(**kwargs):
+        refusal.asked.append(kwargs)
+        return None if kwargs["rows"] % 128 == 0 else "rows per rank not divisible by 128"
+
+    sys.modules["aiter.ops.flydsl.pre_attention_monokernel"].pre_attention_monokernel_unsupported = unsupported
 
     def attend(hidden_states):
-        rows = hidden_states.numel() // 5120
+        rows = hidden_states.numel() // 64
         if monokernel.monokernel_serves(
-            rows, 5120, 40, "rms_across_heads", "interleaved", True, True, 1e-6, None, "mxfp6-mxfp6", "a6w6", None
+            rows, 64, 4, "rms_across_heads", "interleaved", True, True, 1e-6, None, "mxfp6-mxfp6", "a6w6", None
         ):
             return hidden_states + 1
         return hidden_states - 1
 
     torch._dynamo.reset()
+    counters.clear()
     try:
-        compiled = torch.compile(attend, backend="eager", fullgraph=True)
-        assert torch.equal(compiled(torch.zeros(4, 5120)), torch.ones(4, 5120))
-        assert torch.equal(compiled(torch.zeros(4, 5120)), torch.ones(4, 5120))
+        compiled = torch.compile(attend, backend="eager", dynamic=dynamic, fullgraph=True)
+        for rows in (128, 256, 100, 128, 100):
+            got = compiled(torch.zeros(rows, 64))
+            assert torch.equal(got, torch.full((rows, 64), 1.0 if rows % 128 == 0 else -1.0))
+        assert counters["stats"]["unique_graphs"] == 3
     finally:
         torch._dynamo.reset()
-    (asked,) = refusal.asked
-    assert asked["rows"] == 4
+    assert [asked["rows"] for asked in refusal.asked] == [128, 256, 100]
 
 
 def test_shutdown_closes_every_session_and_drops_the_columns(monkeypatch):

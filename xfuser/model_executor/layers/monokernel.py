@@ -12,6 +12,7 @@ norm weights), and the spec's per-token tables side by side (``rope_tables``).
 """
 
 import functools
+import operator
 from typing import List, Optional
 
 import torch
@@ -72,7 +73,6 @@ def _direct_valid_kv_len(valid_kv_len, rows, world):
     return attention_a2a._select_direct_valid_kv_len(attention_a2a._ATTENTION_A2A_CONFIG, valid_kv_len, rows, world)
 
 
-@torch.compiler.assume_constant_result
 def monokernel_serves(
     rows: int,
     in_features: int,
@@ -90,12 +90,26 @@ def monokernel_serves(
     """Whether ``monokernel_attention`` takes this call; the reason it does not is logged once.
     The arguments are ``monokernel_attention``'s, with ``rows`` per rank, and ``sol_recipe``
     the step's Sol-Attn recipe, which the monokernel's dense MHA does not run."""
-    return (
-        monokernel_refusal(
-            rows, in_features, heads, norm, rope, has_bias, hadamard, eps, valid_kv_len, profile, gemm, sol_recipe
-        )
-        is None
+    # assume_constant_result takes no symbolic row count; operator.index specializes one with a guard.
+    return _serves(
+        operator.index(rows),
+        in_features,
+        heads,
+        norm,
+        rope,
+        has_bias,
+        hadamard,
+        eps,
+        valid_kv_len,
+        profile,
+        gemm,
+        sol_recipe,
     )
+
+
+@torch.compiler.assume_constant_result
+def _serves(*args) -> bool:
+    return monokernel_refusal(*args) is None
 
 
 def monokernel_refusal(

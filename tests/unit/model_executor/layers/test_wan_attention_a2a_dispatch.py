@@ -284,6 +284,18 @@ def test_wan_self_attention_raises_where_the_monokernel_refuses(monkeypatch, att
     assert recipe == sol
 
 
+def test_wan_post_attention_stack_raises_where_the_monokernel_refuses(monkeypatch):
+    """The fused block hands self-attention a prequantized MXFP6 input, which only the monokernel takes."""
+    attn = _monokernel_layer(
+        monkeypatch, _HostProjection(), pre_attention=True, post_attention=True, refusal="rows per rank"
+    )
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention_projected", mock.Mock(side_effect=AssertionError))
+
+    with pytest.raises(RuntimeError, match="rows per rank"):
+        processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY, prequantized=(None, None))
+
+
 def test_wan_self_attention_raises_without_a_monokernel_host_gemm(monkeypatch):
     attn = _monokernel_layer(monkeypatch, _Projection(), pre_attention=True)
     processor = transformer_wan.xFuserWanAttnProcessor()

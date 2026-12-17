@@ -66,6 +66,12 @@ def test_the_base_model_validates_with_cfg_parallel(build_flux3):
     build_flux3("FLUX.3-image-klein-base", use_cfg_parallel=True)
 
 
+@pytest.mark.parametrize("name", ["FLUX.3-image-klein", "FLUX.3-image-klein-base"])
+def test_both_checkpoints_accept_capture_phase_profiling(build_flux3, name):
+    # Construction validates the config and raises for a flag the model does not support.
+    build_flux3(name, profile_capture_phase=True)
+
+
 @pytest.mark.parametrize(("cfg_parallel", "ulysses_degree"), [(False, 4), (True, 2)])
 def test_base_dbcache_requires_the_supported_cfg_layout(build_flux3, cfg_parallel, ulysses_degree):
     with pytest.raises(ValueError, match="DBCache requires CFG parallel with Ulysses degree 4"):

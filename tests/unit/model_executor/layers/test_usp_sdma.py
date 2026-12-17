@@ -162,16 +162,15 @@ def test_runner_options_select_the_transport():
             "sdma",
             "--ulysses_sdma_head_groups",
             "3",
-            "--ulysses_sdma_group_streams",
+            "--ulysses_sdma_overlap_qkv",
         ]
     )
     assert (
         args.ulysses_a2a,
         args.ulysses_sdma_head_groups,
-        args.ulysses_sdma_group_streams,
         args.ulysses_sdma_overlap_qkv,
         args.ulysses_sdma_kernel_issue,
-    ) == ("sdma", 3, True, False, False)
+    ) == ("sdma", 3, True, False)
     assert parser.parse_args(["--model", "Wan2.2-T2V"]).ulysses_a2a == "default"
 
 
@@ -187,7 +186,6 @@ def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_gr
     "option",
     [
         {"ulysses_sdma_head_groups": 2},
-        {"ulysses_sdma_group_streams": True},
         {"ulysses_sdma_overlap_qkv": True},
         {"ulysses_sdma_kernel_issue": True},
     ],

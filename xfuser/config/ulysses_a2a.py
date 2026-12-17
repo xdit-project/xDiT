@@ -23,7 +23,6 @@ class UlyssesA2AConfig:
 
     mode: str = "default"
     head_groups: Optional[int] = None
-    group_streams: bool = False
     overlap_qkv: bool = False
     kernel_issue: bool = False
 

@@ -187,7 +187,7 @@ def exchange_mismatches(group, case, seed, rccl=False, qk_first=False, kernel_is
 
     from xfuser.core.distributed.sdma import ulysses
 
-    batch, s_q, s_kv, hq, hkv, extras, joint_rows, front, groups, concurrent = case
+    batch, s_q, s_kv, hq, hkv, extras, joint_rows, front, groups = case
     world, rank = dist.get_world_size(group), dist.get_rank(group)
     device = torch.device("cuda", torch.cuda.current_device())
     generator = torch.Generator(device=device).manual_seed(seed * 1000 + dist.get_rank())
@@ -231,28 +231,27 @@ def exchange_mismatches(group, case, seed, rccl=False, qk_first=False, kernel_is
             offsets = [o + h for o, h in zip(offsets, group_sizes)]
             ulysses.send(group, gi, ulysses.pack_group(pieces[:2]), (0, 1))
             ulysses.send(group, gi, ulysses.pack_group(pieces[2:]))
-        out = ulysses.finish(group, attend, local, concurrent)
+        out = ulysses.finish(group, attend, local)
     else:
-        out = ulysses.attention(tensors, attend, group, groups, concurrent, reserved, local, rccl, kernel_issue)
+        out = ulysses.attention(tensors, attend, group, groups, reserved, local, rccl, kernel_issue)
     wrong = (out != q.transpose(1, 2) * 2 + 1).sum() + sum(counts)
     return int(wrong.item())
 
 
 # (batch, Q rows, K/V rows, Q heads per rank, K/V heads per rank, extra tensors, joint rows,
-#  joint in front, head groups, group streams)
+#  joint in front, head groups)
 EXCHANGES = [
-    (1, 96, 96, 5, 5, 0, 0, True, 1, False),
-    (1, 96, 96, 5, 5, 0, 0, True, 2, False),
-    (1, 96, 96, 5, 5, 0, 0, True, 5, False),
-    (1, 96, 96, 5, 5, 0, 0, True, 2, True),
-    (2, 64, 64, 6, 6, 0, 0, True, 3, False),
+    (1, 96, 96, 5, 5, 0, 0, True, 1),
+    (1, 96, 96, 5, 5, 0, 0, True, 2),
+    (1, 96, 96, 5, 5, 0, 0, True, 5),
+    (2, 64, 64, 6, 6, 0, 0, True, 3),
     # Joint text in front and behind: Q carries the joint rows, K/V get them locally.
-    (1, 72, 64, 6, 6, 0, 8, True, 2, False),
-    (1, 72, 64, 6, 6, 0, 8, False, 3, True),
+    (1, 72, 64, 6, 6, 0, 8, True, 2),
+    (1, 72, 64, 6, 6, 0, 8, False, 3),
     # Grouped-query K/V (4 query heads per K/V head) and an extra Q-shaped tensor.
-    (1, 64, 64, 8, 2, 1, 0, True, 2, False),
+    (1, 64, 64, 8, 2, 1, 0, True, 2),
     # Larger than every call before it: the shared buffers grow.
-    (1, 1024, 1024, 5, 5, 0, 0, True, 2, False),
+    (1, 1024, 1024, 5, 5, 0, 0, True, 2),
 ]
 
 
@@ -358,7 +357,7 @@ def _split_send_worker(rank, world_size, init_method, kernel_issue):
 
     with _ranks(rank, world_size, init_method):
         for call in range(12):
-            case = (1, 96 if call % 3 else 1024, 96 if call % 3 else 1024, 5, 5, 0, 0, True, 1 + call % 2, False)
+            case = (1, 96 if call % 3 else 1024, 96 if call % 3 else 1024, 5, 5, 0, 0, True, 1 + call % 2)
             for qk_first in (False, True):
                 wrong = exchange_mismatches(
                     get_ulysses_parallel_group(), case, call, qk_first=qk_first, kernel_issue=kernel_issue
@@ -427,7 +426,7 @@ def _packed_wire_worker(rank, world_size, init_method, kernel_issue):
         failures = []
         # (rows per rank, heads, K/V rows trimmed off the end, head groups), each after a dense call.
         for call, (rows, heads, trim, groups) in enumerate([(64, 8, 0, 1), (64, 8, 40, 2), (256, 16, 100, 4)]):
-            wrong = exchange_mismatches(group, (1, 96, 96, 5, 5, 0, 0, True, 2, False), call, kernel_issue=kernel_issue)
+            wrong = exchange_mismatches(group, (1, 96, 96, 5, 5, 0, 0, True, 2), call, kernel_issue=kernel_issue)
             if wrong:
                 failures.append(f"dense call before packed call {call}: {wrong} wrong elements")
             valid = rows * world_size - trim if trim else None
@@ -516,7 +515,7 @@ def _ring_wrap_worker(rank, world_size, init_method):
     from xfuser.core.distributed.sdma import transport
 
     # Many head groups: many small sends per call, so the commands fill a queue quickly.
-    case = (1, 32, 32, 16, 16, 0, 0, True, 16, False)
+    case = (1, 32, 32, 16, 16, 0, 0, True, 16)
     with _ranks(rank, world_size, init_method):
         group = get_ulysses_parallel_group()
         call = 0
@@ -735,21 +734,20 @@ def _captured_worker(rank, world_size, init_method):
         # shapes take turns so that a graph is captured after another shape's warm-up has grown the
         # transport's buffers (its routes are made anew inside the capture), and replayed after a
         # third shape has grown them again (it still sends into the buffers it captured, on every
-        # rank). Last, group streams: the capture then attends on the capturing stream.
+        # rank).
         schedule = [384, 1536, 384, 1536, 384, 1536, 2304, 2304, 2304, 384, 1536, 2304]
-        schedule = [(rows, False) for rows in schedule] + [(384, True)] * 4
         seen = {}
-        for step, (rows, group_streams) in enumerate(schedule):
+        for step, rows in enumerate(schedule):
             x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
             expected = _usp_call(reference, x, w, "packed", 2)
             before = len(calls)
-            with _configured("sdma", 2, group_streams=group_streams):
+            with _configured("sdma", 2):
                 actual = graphed(x, w).clone()
             # The same layout and the same compiled code either way.
             torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=lambda m: f"step {step}: {m}")
             # A warm-up run and the capture go through the transport; a replay runs no host code.
-            replayed = seen.get((rows, group_streams), 0) >= 2
-            seen[rows, group_streams] = seen.get((rows, group_streams), 0) + 1
+            replayed = seen.get(rows, 0) >= 2
+            seen[rows] = seen.get(rows, 0) + 1
             assert (len(calls) == before) == replayed, f"step {step}: {len(calls) - before} calls on the transport"
         dist.barrier()
 
@@ -1259,7 +1257,7 @@ def _lost_flag_worker(rank, world_size, init_method, first_mode, kernel_issue):
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
 
-    case = (1, 64, 64, 5, 5, 0, 0, True, 1, False)
+    case = (1, 64, 64, 5, 5, 0, 0, True, 1)
     # The mode at the first use of the transport, when the watchdog starts.
     with _on_timeout(first_mode, "2") as transport, _ranks(rank, world_size, init_method):
         exchange_mismatches(get_ulysses_parallel_group(), case, 0, kernel_issue=kernel_issue)

@@ -360,7 +360,6 @@ class _State:
 # the graph pool and outlive the graph.
 _states: Dict[tuple, _State] = {}
 _state_keys: Dict[dist.ProcessGroup, tuple] = {}
-_side_streams: Dict[torch.device, List[torch.cuda.Stream]] = {}
 
 
 def _state(process_group: dist.ProcessGroup) -> _State:
@@ -377,14 +376,6 @@ def reset() -> None:
     """Forget the open calls and the held outputs of every group, before the groups are destroyed."""
     _states.clear()
     _state_keys.clear()
-
-
-def _streams(device: torch.device, count: int) -> List[torch.cuda.Stream]:
-    """`count` side streams on `device`, the first at high priority."""
-    streams = _side_streams.setdefault(device, [])
-    while len(streams) < count:
-        streams.append(torch.cuda.Stream(device=device, priority=-1 if not streams else 0))
-    return streams
 
 
 def _buffer_bytes(ex: Exchange):
@@ -588,16 +579,13 @@ def finish(
     process_group: dist.ProcessGroup,
     attend: Attend,
     local: Optional[Sequence[Optional[torch.Tensor]]] = None,
-    concurrent: bool = False,
 ) -> torch.Tensor:
     """Attend group by group and exchange the output back; returns this rank's rows for every head
     as a contiguous [b, s_q, H, d].
 
     `local[t]`, if given, is this rank's own
     rows for tensor t's reserved inbox rows, [b, heads[t], before + after, d], heads split by
-    group like the exchanged ones. With `concurrent`, each head group attends on a stream of its
-    own (the first at high priority), so a group whose data has landed fills the GPU while the
-    one before it drains: fewer heads per kernel leave more of its last wave idle.
+    group like the exchanged ones.
     """
     state = _state(process_group)
     c = state.open
@@ -610,37 +598,22 @@ def finish(
     ex, P, r, b, d, G = c.exchange, g.world, g.rank, c.exchange.batch, c.exchange.head_dim, c.exchange.groups
     inbox, outbox, elt = _buffers(g, ex)
     stream = torch.cuda.current_stream()
-    # A CUDA graph capture records the capturing stream: a captured call attends on it.
-    concurrent = concurrent and not torch.cuda.is_current_stream_capturing()
-    if concurrent:
-        ready = torch.cuda.Event()
-        ready.record(stream)
-        side = _streams(stream.device, G)
     held = []
     for gi in range(G):
-        group_stream = stream
-        if concurrent:
-            group_stream = side[gi]
-            group_stream.wait_event(ready)
-        with torch.cuda.stream(group_stream):
-            c.call.wait(gi, group_stream)
-            if ex.wire is not None:
-                out = attend(*_packed_views(ex, gi, inbox), heads=ex.sizes[gi][0]).transpose(1, 2)
-            else:
-                out = attend(*_dense_views(ex, gi, inbox, local)).transpose(1, 2)
-            if out.dtype != ex.dtype:
-                out = out.to(ex.dtype)
-            if not out.is_contiguous():
-                out = out.contiguous()
-            held.append(out)
-            route = g.route((ex, "out", gi), lambda: _out_copies(g, ex, gi, outbox, elt), MAX_HEAD_GROUPS + gi)
-            # On side streams the groups' sends are not in order: none is known to be the last.
-            c.call.send(route, out, group_stream, last=gi == G - 1 and not concurrent)
-            h, s = ex.sizes[gi][0], ex.rows[0]
-            _outbox(outbox, ex, gi, elt)[r].copy_(out.view(b, P, s, h, d)[:, r])
-    if concurrent:
-        for gi in range(G):
-            stream.wait_stream(side[gi])
+        c.call.wait(gi, stream)
+        if ex.wire is not None:
+            out = attend(*_packed_views(ex, gi, inbox), heads=ex.sizes[gi][0]).transpose(1, 2)
+        else:
+            out = attend(*_dense_views(ex, gi, inbox, local)).transpose(1, 2)
+        if out.dtype != ex.dtype:
+            out = out.to(ex.dtype)
+        if not out.is_contiguous():
+            out = out.contiguous()
+        held.append(out)
+        route = g.route((ex, "out", gi), lambda: _out_copies(g, ex, gi, outbox, elt), MAX_HEAD_GROUPS + gi)
+        c.call.send(route, out, stream, last=gi == G - 1)
+        h, s = ex.sizes[gi][0], ex.rows[0]
+        _outbox(outbox, ex, gi, elt)[r].copy_(out.view(b, P, s, h, d)[:, r])
 
     s = ex.rows[0]
     result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=inbox.local.device)
@@ -715,7 +688,6 @@ def attention(
     attend: Attend,
     process_group: dist.ProcessGroup,
     head_groups: int = 2,
-    concurrent: bool = False,
     reserved: Optional[Sequence[Tuple[int, int]]] = None,
     local: Optional[Sequence[Optional[torch.Tensor]]] = None,
     rccl: bool = False,
@@ -742,4 +714,4 @@ def attention(
     for gi in range(ex.groups):
         pieces = [pieces_from_heads(x, world, ex.head_offset(gi, t), ex.sizes[gi][t]) for t, x in enumerate(tensors)]
         send(process_group, gi, pack_group(pieces))
-    return finish(process_group, attend, local, concurrent)
+    return finish(process_group, attend, local)

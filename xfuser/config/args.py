@@ -283,8 +283,9 @@ class xFuserArgs:
     warmup_steps: int = 1
     # use_cuda_graph: bool = True
     use_parallel_vae: bool = False
-    # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded Wan VAE decode on fused
-    # channels-last kernels, xfuser/model_executor/layers/wan_vae_sharded; falls back to DistVAE for other VAEs)
+    # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded decode of the Wan and
+    # Qwen-Image-2.1 VAEs on fused channels-last kernels, xfuser/model_executor/layers/vae_sharded; falls back to
+    # DistVAE for other VAEs)
     parallel_vae_impl: str = "distvae"
     # halo rows of the sharded decode: "auto", "nccl", "sdma" or "sdma_kernel" (copies issued by a GPU kernel)
     parallel_vae_halo: str = "auto"
@@ -379,7 +380,6 @@ class xFuserArgs:
     # count is None when not given (2 with --ulysses_a2a sdma), so an explicit one is checked.
     ulysses_a2a: str = "default"
     ulysses_sdma_head_groups: Optional[int] = None
-    ulysses_sdma_group_streams: bool = False
     ulysses_sdma_overlap_qkv: bool = False
     ulysses_sdma_kernel_issue: bool = False
     gemm_high_precision_targets: str = "model"
@@ -584,10 +584,7 @@ class xFuserArgs:
                 "use --ulysses_a2a default (hccl A2A)."
             )
         tuning = (
-            self.ulysses_sdma_head_groups is not None
-            or self.ulysses_sdma_group_streams
-            or self.ulysses_sdma_overlap_qkv
-            or self.ulysses_sdma_kernel_issue
+            self.ulysses_sdma_head_groups is not None or self.ulysses_sdma_overlap_qkv or self.ulysses_sdma_kernel_issue
         )
         if tuning and self.ulysses_a2a != "sdma":
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
@@ -843,7 +840,8 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded Wan VAE decode (AutoencoderKLWan only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan and Qwen-Image-2.1 "
+            "VAEs only).",
         )
         runtime_group.add_argument(
             "--parallel_vae_halo",
@@ -1113,11 +1111,6 @@ class xFuserArgs:
             "later groups attend.",
         )
         runtime_group.add_argument(
-            "--ulysses_sdma_group_streams",
-            action="store_true",
-            help="With --ulysses_a2a sdma: attend each head group on a stream of its own.",
-        )
-        runtime_group.add_argument(
             "--ulysses_sdma_overlap_qkv",
             action="store_true",
             help="With --ulysses_a2a sdma: overlap the Q/K/V projection with the exchange, in models that "
@@ -1257,13 +1250,14 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded Wan VAE decode (AutoencoderKLWan only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan and Qwen-Image-2.1 "
+            "VAEs only).",
         )
         parser.add_argument(
             "--parallel_vae_halo",
             choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
-            help="Halo-row transport of the sharded Wan VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
+            help="Halo-row transport of the sharded VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
             "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
         )
         parser.add_argument(
@@ -1577,11 +1571,6 @@ class xFuserArgs:
             "with 3 K/V heads per rank); a "
             "group attends while later groups' data is still moving, and its output goes back while "
             "later groups attend.",
-        )
-        parser.add_argument(
-            "--ulysses_sdma_group_streams",
-            action="store_true",
-            help="With --ulysses_a2a sdma: attend each head group on a stream of its own.",
         )
         parser.add_argument(
             "--ulysses_sdma_overlap_qkv",
@@ -2137,7 +2126,6 @@ class xFuserArgs:
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
                 head_groups=self.ulysses_sdma_head_groups,
-                group_streams=self.ulysses_sdma_group_streams,
                 overlap_qkv=self.ulysses_sdma_overlap_qkv,
                 kernel_issue=self.ulysses_sdma_kernel_issue,
             ),

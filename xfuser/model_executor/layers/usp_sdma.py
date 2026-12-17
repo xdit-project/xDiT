@@ -2,8 +2,7 @@
 
 Selected with --ulysses_a2a sdma (the default is `default`: the process group's
 all-to-all). --ulysses_sdma_head_groups (default 2, or 1 with 3 K/V heads per rank) splits each rank's heads into groups
-whose exchanges overlap the other groups' attention, and --ulysses_sdma_group_streams runs
-each group's attention on a stream of its own; see xfuser/core/distributed/sdma/ulysses.py.
+whose exchanges overlap the other groups' attention; see xfuser/core/distributed/sdma/ulysses.py.
 The options are the runtime config's `ulysses_a2a` (xfuser/config/ulysses_a2a.py); its
 internal mode "packed" runs the same layout and head groups over the default all-to-all,
 which tells the transport's share of a gain from the layout's.
@@ -339,7 +338,6 @@ def finish(
         kwargs.get("valid_kv_len"),
         kwargs.get("max_seqlen_k"),
         int(kv_head_repeat),
-        _config().group_streams,
         group.group_name,
         list(scales or ()),
     )
@@ -548,7 +546,6 @@ def _finish_fake(
     valid_kv_len,
     max_seqlen_k,
     kv_head_repeat,
-    concurrent,
     group_name,
     wire_scales,
 ):
@@ -573,7 +570,6 @@ def _sdma_ulysses_finish(
     valid_kv_len: Optional[int],
     max_seqlen_k: Optional[int],
     kv_head_repeat: int,
-    concurrent: bool,
     group_name: str,
     wire_scales: List[torch.Tensor],
 ) -> torch.Tensor:
@@ -597,7 +593,7 @@ def _sdma_ulysses_finish(
         wire_scales,
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
-    return ulysses.finish(_group(group_name), attend, local, concurrent)
+    return ulysses.finish(_group(group_name), attend, local)
 
 
 # --- SDMA attention processors -----------------------------------------------------------------

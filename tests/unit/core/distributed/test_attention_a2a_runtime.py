@@ -282,7 +282,14 @@ def test_output_hop_caches_one_op_and_returns_its_buffers(fake_output_transport)
     assert scale.data_ptr() == op.scale.data_ptr()
 
 
-def test_e4m3_external_scale_quantizes_each_destination_with_its_own_amax(fake_output_transport):
+@pytest.mark.parametrize(
+    ("arch", "float8_dtype"),
+    [("gfx950:sramecc+:xnack-", torch.float8_e4m3fn), ("gfx942:sramecc+:xnack-", torch.float8_e4m3fnuz)],
+)
+def test_e4m3_external_scale_quantizes_each_destination_with_its_own_amax(
+    fake_output_transport, monkeypatch, arch, float8_dtype
+):
+    monkeypatch.setattr(fused_a2a_integration, "device_arch", lambda: arch)
     output = torch.zeros(1, 8, 2, 128, dtype=torch.bfloat16)
     output[:, :4] = 0.5
     output[:, 4:, 1, 7] = -3.140625
@@ -290,7 +297,7 @@ def test_e4m3_external_scale_quantizes_each_destination_with_its_own_amax(fake_o
     _, scale = fused_a2a_integration.fused_a2a_output(output, fake_output_transport, 1, "e4m3_external_scale")
 
     (op,) = _FakeOutputOp.instances
-    expected = e4m3_external_scale_from_amax(torch.tensor([0.5, 3.140625], dtype=torch.bfloat16))
+    expected = e4m3_external_scale_from_amax(torch.tensor([0.5, 3.140625], dtype=torch.bfloat16), float8_dtype)
     assert torch.equal(op.destination_scales[0], expected)
     assert torch.equal(scale, expected[1:].view(1, 1))
     assert scale.storage_offset() == 0
@@ -327,11 +334,13 @@ def test_output_preflight_requires_every_consumer_codec(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, _OUTPUT_MODULE, module)
 
-    with pytest.raises(RuntimeError, match=r"lacks attention-output A2A codec\(s\) e4m3_external_scale, mxfp6"):
-        fused_a2a_integration._check_attention_output_a2a_contract()
+    with pytest.raises(
+        RuntimeError, match=r"does not serve attention-output A2A codec\(s\) e4m3_external_scale, mxfp6 on gfx950"
+    ):
+        fused_a2a_integration._check_attention_output_a2a_contract("gfx950")
 
     module.ATTENTION_OUTPUT_A2A_CODECS = ("e4m3", "e4m3_external_scale", "mxfp4", "mxfp6")
-    fused_a2a_integration._check_attention_output_a2a_contract()
+    fused_a2a_integration._check_attention_output_a2a_contract("gfx950")
 
 
 _INPUT_MODULE = "aiter.ops.flydsl.attention_a2a_intranode"
@@ -390,9 +399,24 @@ def test_preflight_refuses_other_architectures(fake_preflight):
         fake_preflight(AttentionA2AConfig(profile="e4m3-e4m3"), "gfx90a")
 
 
-def test_gfx942_preflight_refuses_the_output_hop(fake_preflight):
-    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx950"):
-        fake_preflight(AttentionA2AConfig(profile="e4m3-e4m3", output="mori"), "gfx942")
+def test_gfx942_output_hop_needs_an_aiter_that_serves_external_scale_there(fake_preflight, monkeypatch):
+    module = SimpleNamespace(
+        ATTENTION_OUTPUT_A2A_CODECS=("e4m3", "e4m3_external_scale", "mxfp4", "mxfp6"),
+        PackedAttentionOutputResult=namedtuple("PackedAttentionOutputResult", ("payload", "scale")),
+    )
+    monkeypatch.setitem(sys.modules, _OUTPUT_MODULE, module)
+    config = AttentionA2AConfig(profile="e4m3-e4m3", output="mori")
+
+    with pytest.raises(
+        RuntimeError, match=r"does not serve attention-output A2A codec\(s\) e4m3_external_scale on gfx942"
+    ):
+        fake_preflight(config, "gfx942")
+
+    module.ATTENTION_OUTPUT_A2A_ARCH_CODECS = {
+        "gfx942": ("e4m3", "e4m3_external_scale"),
+        "gfx950": module.ATTENTION_OUTPUT_A2A_CODECS,
+    }
+    fake_preflight(config, "gfx942")
 
 
 def test_output_only_preflight_checks_the_output_hop_but_not_the_input_transport(fake_preflight, monkeypatch):
@@ -411,10 +435,16 @@ def test_output_only_preflight_checks_the_output_hop_but_not_the_input_transport
     fake_preflight(AttentionA2AConfig(output="mori"), "gfx950", input_op=_FakeInputOpWithoutPackedV)
 
     output_module.ATTENTION_OUTPUT_A2A_CODECS = ("e4m3",)
-    with pytest.raises(RuntimeError, match=r"lacks attention-output A2A codec\(s\)"):
+    with pytest.raises(RuntimeError, match=r"does not serve attention-output A2A codec\(s\)"):
         fake_preflight(AttentionA2AConfig(output="mori"), "gfx950")
-    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx950"):
+    with pytest.raises(
+        RuntimeError, match=r"does not serve attention-output A2A codec\(s\) e4m3_external_scale on gfx942"
+    ):
         fake_preflight(AttentionA2AConfig(output="mori"), "gfx942")
+    output_module.ATTENTION_OUTPUT_A2A_ARCH_CODECS = {"gfx942": ("e4m3", "e4m3_external_scale")}
+    fake_preflight(AttentionA2AConfig(output="mori"), "gfx942")
+    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx942 or gfx950, found gfx90a"):
+        fake_preflight(AttentionA2AConfig(output="mori"), "gfx90a")
 
 
 def _configure_on_tier1(config, backend):

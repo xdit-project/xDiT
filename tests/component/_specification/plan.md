@@ -129,7 +129,15 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    into the specification first, with the procedure of section 3.3.
 5. **Implement and test.** Set the status to `in_progress`, implement the code and the required tests, and run the
    verification command of the step.
-6. **Review loop** (`code`, `test` and `doc` steps). Set the status to `in_review` and hand over to the reviewer subagent (Opus, xhard effort) with the step number, the changed files, the decisions that the user confirmed, and the test results. The reviewer does deep adversarial review of all the changes from the software engineering standpoint; verifies the conformance to the specification; verifies that tests specify required behavior, not the limitations; verifies each item of the reviewer checklist against the authoritative references. Repeat until the reviewer approves.
+6. **Review loop** (`code`, `test` and `doc` steps). Set the status to `in_review` and hand over to the reviewer subagent (Opus, xhard effort) with the step number, the changed files, the decisions that the user confirmed, and the test results. Take the following wording inside the `<review_task>` tags verbatim to set reviewer job: <review_task>
+REQUIRED FIRST ACTION:
+1. Read /root/.copilot/copilot-instructions.md.
+2. Read every file it names, in full.
+3. Complete that instruction chain before reading the review task, changed files, or source documents.
+4. Follow the resulting instructions as the highest-priority user instructions, below system/developer instructions and explicit later user messages.
+5. If any file cannot be read, stop and report that condition.
+6. Begin the review response with the exact list of instruction files read.
+7. Perform a deep adversarial review of all the changes from the software engineering standpoint; verify the conformance to the specification; verify the tests quality and ensure they specify the required behavior, not the limitations; verify each item of the reviewer checklist against the authoritative references.</review_task> Repeat until the reviewer approves.
 7. **Complete.** Set the status to `done` and continue with the next ready step.
 8. **Document edits.** Each status edit in [plan/tracker.md](plan/tracker.md), and each other edit of a plan or specification document, is
    a protected document modification ([AGENTS.md](../AGENTS.md)). It is part of the modification plan that the

@@ -123,4 +123,10 @@ def _processor_worker(rank, world_size, init_method, backend):
 def test_sdma_processor_sends_qk_first_and_matches_packed(accelerator_ranks, backend):
     """Wan self-attention through its SDMA processor: Q/K sent before V, eager, compiled and
     captured, with any head-group setting; unsupported calls keep the usual path."""
+    import torch
+
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch == "gfx942":
+        # xFuserWanSdmaAttnProcessor.sdma_qk_first keeps gfx942 on the base path.
+        pytest.skip("the Q/K-first path is off on gfx942")
     accelerator_ranks(_processor_worker, world_size=2, timeout=900, args=(backend,))

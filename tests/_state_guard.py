@@ -77,7 +77,7 @@ class StateSnapshot:
 
 
 def snapshot_state(*, include_process_state: bool = True, include_xfuser_state: bool = True) -> StateSnapshot:
-    """Capture Tier 1 global state without importing unloaded libraries."""
+    """Capture process-global state without importing unloaded libraries."""
     snap = StateSnapshot(
         include_process_state=include_process_state,
         include_xfuser_state=include_xfuser_state,

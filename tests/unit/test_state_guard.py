@@ -1,4 +1,4 @@
-"""Regression tests for the shared Tier 1 process-global state guard."""
+"""Regression tests for the shared process-global state guard."""
 
 from __future__ import annotations
 

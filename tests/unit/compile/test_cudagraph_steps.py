@@ -14,6 +14,24 @@ import torch
 from xfuser.model_executor.models.runner_models.base_model import xFuserModel
 
 
+@pytest.fixture(autouse=True)
+def _restore_inductor_reduction_config():
+    # _compile_model disables Inductor reduction autotuning unless opted out;
+    # keep those global options scoped to each test.
+    inductor_config = torch._inductor.config
+    changes = {}
+    if hasattr(inductor_config, "dynamic_scale_rblock"):
+        changes["dynamic_scale_rblock"] = inductor_config.dynamic_scale_rblock
+    test_configs = getattr(inductor_config, "test_configs", None)
+    if test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs"):
+        changes["test_configs.force_filter_reduction_configs"] = test_configs.force_filter_reduction_configs
+    if not changes:
+        yield
+        return
+    with inductor_config.patch(changes):
+        yield
+
+
 class _Runner(xFuserModel):
     """The smallest concrete runner, since compilation is defined on the base class."""
 

@@ -99,6 +99,10 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         supports_lora=True,
         # Opt-in: the upsampler's blocks are remote code from PROMPT_ENHANCER_REPO.
         prompt_upsampling=True,
+        # The joint [prompt; references; image] attention is ~65.6k tokens at 4096², what Sol-Attn's
+        # routing is for, on the hd256 rows of an aiter that has them. The prompt's KV blocks and
+        # its own query rows are computed exactly.
+        supports_sol_attention_backends=True,
     )
     default_input_values = DefaultInputValues(
         num_inference_steps=12,

@@ -1,11 +1,16 @@
+from typing import Any
+
 import torch
 import torch.nn.functional as F
 
+from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
 from xfuser.core.distributed import (
+    get_runtime_state,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_ulysses_parallel_world_size,
 )
+from xfuser.core.distributed.runtime_state import runtime_state_is_initialized
 from xfuser.model_executor.layers.usp import USP
 from xfuser.model_executor.layers.attention_processor import (
     xFuserAttentionProcessorRegister,
@@ -28,13 +33,36 @@ def _ulysses_degree() -> int:
         return 1
 
 
+def prompt_exact_tokens(
+    cache: dict, num_text_tokens: int, padded_len: int, device: torch.device
+) -> torch.Tensor | None:
+    """The prompt's rows of the padded joint sequence, for backends that select KV blocks.
+
+    The prompt leads the joint sequence. A backend that selects KV blocks keeps its keys exact
+    for every query and computes its own rows exactly: every later layer reads them back. One
+    tensor per shape, kept in ``cache``, so a compiled forward sees the same input.
+    """
+    if num_text_tokens == 0:
+        return None
+    key = (num_text_tokens, padded_len, device)
+    exact_tokens = cache.get(key)
+    if exact_tokens is None:
+        exact_tokens = torch.zeros(padded_len, dtype=torch.bool, device=device)
+        exact_tokens[:num_text_tokens] = True
+        cache[key] = exact_tokens
+    return exact_tokens
+
+
 def make_xfuser_ideogram_attention_processor(base_processor_class):
     """The USP processor for an Ideogram attention processor class.
 
     Ideogram 4.6 copies Ideogram 4's processor, so both models share this body.
-    ``valid_kv_len`` is the real sequence length when the transformer padded the
-    sequence to a multiple of the SP degree, so the pad keys are dropped after the
-    all-to-all; None when there is no pad.
+    Every layer of one transformer shares an instance. Before the layers run, the
+    transformer sets ``valid_kv_len`` to the joint sequence's real length when the SP
+    pad made it longer, so the pad keys are dropped after the all-to-all, and
+    ``exact_tokens`` to the prompt's tokens over the padded sequence, for backends
+    that select KV blocks: their keys and their own query rows are computed exactly.
+    Every other backend ignores it.
     """
 
     @xFuserAttentionProcessorRegister.register(base_processor_class)
@@ -43,6 +71,16 @@ def make_xfuser_ideogram_attention_processor(base_processor_class):
             super().__init__()
             self.attention_function = USP
             self.valid_kv_len: int | None = None
+            self.exact_tokens: torch.Tensor | None = None
+
+        def _attention_kwargs(self) -> dict[str, Any] | None:
+            if self.valid_kv_len is None and self.exact_tokens is None:
+                return None
+            return {
+                "valid_kv_len": self.valid_kv_len,
+                EXACT_KV_TOKENS_KEY: self.exact_tokens,
+                EXACT_Q_TOKENS_KEY: self.exact_tokens,
+            }
 
         def __call__(
             self,
@@ -79,14 +117,13 @@ def make_xfuser_ideogram_attention_processor(base_processor_class):
             pad_heads = -attn.num_heads % _ulysses_degree()
             if pad_heads:
                 query, key, value = (F.pad(x, (0, 0, 0, 0, 0, pad_heads)) for x in (query, key, value))
-            attention_kwargs = None if self.valid_kv_len is None else {"valid_kv_len": self.valid_kv_len}
             # One all-to-all carries Q, K and V; attn_layer finds the layer's FP8-comms state.
             hidden_states = self.attention_function(
                 query,
                 key,
                 value,
                 attn_layer=attn,
-                attention_kwargs=attention_kwargs,
+                attention_kwargs=self._attention_kwargs(),
                 combine_qkv_a2a=True,
             )
             hidden_states = hidden_states[:, : attn.num_heads].transpose(1, 2)
@@ -122,8 +159,12 @@ def _make_xfuser_ideogram4_transformer_wrapper():
         def _install_xfuser_processors(self) -> None:
             # One processor for every layer, so the forward sets valid_kv_len once per call.
             self._xfuser_processor = processor_class()
+            self._exact_tokens: dict[tuple[int, int, torch.device], torch.Tensor] = {}
             for layer in self.layers:
                 layer.attention.set_processor(self._xfuser_processor)
+
+        def _prompt_tokens(self, num_text_tokens: int, padded_len: int, device: torch.device) -> torch.Tensor | None:
+            return prompt_exact_tokens(self._exact_tokens, num_text_tokens, padded_len, device)
 
         @classmethod
         def from_pretrained(cls, *args, **kwargs):
@@ -201,6 +242,9 @@ def _make_xfuser_ideogram4_transformer_wrapper():
         ):
             sp_rank = self._sp_rank
             sp_size = self._sp_size
+            if runtime_state_is_initialized():
+                # One forward is one entry of the per-step schedules (--solattn_beta_schedule).
+                get_runtime_state().increment_step_counter()
 
             batch_size, _, in_channels = hidden_states.shape
             if in_channels != self.in_channels:
@@ -256,6 +300,11 @@ def _make_xfuser_ideogram4_transformer_wrapper():
 
             sequence_length = num_text_tokens + num_image_tokens
             pad_amount = (sp_size - sequence_length % sp_size) % sp_size
+            # The pad rows would otherwise take part in every row's attention as keys.
+            self._xfuser_processor.valid_kv_len = sequence_length if pad_amount else None
+            self._xfuser_processor.exact_tokens = self._prompt_tokens(
+                num_text_tokens, sequence_length + pad_amount, hidden_states.device
+            )
             hidden_states = chunk_and_pad_sequence(
                 hidden_states,
                 sp_rank,
@@ -276,8 +325,6 @@ def _make_xfuser_ideogram4_transformer_wrapper():
                 cos.to(hidden_states.dtype),
                 sin.to(hidden_states.dtype),
             )
-            # The pad rows would otherwise take part in every row's attention as keys.
-            self._xfuser_processor.valid_kv_len = sequence_length if pad_amount else None
 
             for block in self.layers:
                 if torch.is_grad_enabled() and self.gradient_checkpointing:

@@ -1,7 +1,8 @@
 """Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B),
 AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same design folded to one image: 2D convs, a residual up block) and
 AutoencoderKLHunyuanVideo15 (HunyuanVideo-1.5: the whole clip at once, replicate padding, pixel-shuffle upsampling,
-frame-causal attention).
+frame-causal attention); and for the GroupNorm image decoders AutoencoderKL (FLUX.1, Z-Image, ...) and
+AutoencoderKLFlux2 (FLUX.2), whose norms take their statistics over the whole image (one small all-gather each).
 
 Every rank of the VAE group decodes a band of latent rows with the decoder's own module structure (diffusers' frame
 loop, feature caches and block order are unchanged) but with the hot modules re-bound on this VAE instance:
@@ -32,10 +33,12 @@ the class-name prefix of its VAE's modules and a table of forwards by class-name
 
 import inspect
 import types
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional
 
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 
 from xfuser.logger import init_logger
 from xfuser.model_executor.layers.vae_sharded import kernels as K
@@ -108,25 +111,31 @@ def _finish_edges(ctx, a, hist):
         a[:hist].copy_(a[hist : hist + 1].expand(hist, *a.shape[1:]))
 
 
-def _norm_exchange(ctx, x5, gamma, scale, a, H, d=1, hist=2):
-    """a[hist:, d:d+H] = silu(rmsnorm(x5)) and its `d` halo rows above/below from the neighbours. Over SDMA the edge
-    rows are written first and their exchange runs while the interior rows are written (with NCCL P2P that split
-    costs more launches than the overlap gains: measured 0.219 -> 0.239 s)."""
+def _norm_exchange(ctx, x5, write, a, H, d=1, hist=2):
+    """write(x5 rows, a's rows): a[hist:, d:d+H] = the normalized (+ SiLU) x5, and its `d` halo rows above/below from
+    the neighbours. Over SDMA the edge rows are written first and their exchange runs while the interior rows are
+    written (with NCCL P2P that split costs more launches than the overlap gains: measured 0.219 -> 0.239 s)."""
     c = ctx.cols
     if H <= 2 * d or not ctx.halo_kind.startswith("sdma"):
-        K.norm_silu_into(x5, gamma, scale, a[hist:, d : d + H, c])
+        write(x5, a[hist:, d : d + H, c])
         exchange(ctx.halo, a, hist, d)
         _finish_edges(ctx, a, hist)
         return
     if d == 1:
-        K.norm_silu_into(x5[:, :, :, :: H - 1], gamma, scale, a[hist:, 1 : H + 1 : H - 1, c])  # rows 0 and H-1
+        write(x5[:, :, :, :: H - 1], a[hist:, 1 : H + 1 : H - 1, c])  # rows 0 and H-1
     else:
-        K.norm_silu_into(x5[:, :, :, :d], gamma, scale, a[hist:, d : 2 * d, c])
-        K.norm_silu_into(x5[:, :, :, H - d :], gamma, scale, a[hist:, H : H + d, c])
+        write(x5[:, :, :, :d], a[hist:, d : 2 * d, c])
+        write(x5[:, :, :, H - d :], a[hist:, H : H + d, c])
     token = ctx.halo.begin(a, hist, d)
-    K.norm_silu_into(x5[:, :, :, d : H - d], gamma, scale, a[hist:, 2 * d : H, c])  # interior
+    write(x5[:, :, :, d : H - d], a[hist:, 2 * d : H, c])  # interior
     ctx.halo.finish(token)
     _finish_edges(ctx, a, hist)
+
+
+def _rms(norm):
+    """Norm factory of an RMS norm (+ SiLU): factory(x5) -> write(rows, out). Per pixel, so x5 is not looked at."""
+    gamma, scale = norm.gamma.view(-1), norm.scale
+    return lambda x5: lambda rows, out: K.norm_silu_into(rows, gamma, scale, out)
 
 
 def _copy_exchange(ctx, dst, src, f0, H):
@@ -152,9 +161,10 @@ def _depth2(ctx, H):
 
 
 def _residual(ctx, key, x, norm1, conv1, norm2, conv2, shortcut, hist, prev=(None, None)):
-    """Residual block on the band: norm + SiLU + conv twice, plus the shortcut. conv*: (weight, bias); shortcut:
-    (weight [cout, cin], bias), or None for the identity; hist: history frames of the convs; prev: the causal cache's
-    buffers from the previous call (zero padding only). Returns the output [T, H, W, cout] and the two conv buffers."""
+    """Residual block on the band: norm + SiLU + conv twice, plus the shortcut. norm*: factories (see _rms); conv*:
+    (weight, bias); shortcut: (weight [cout, cin], bias), or None for the identity; hist: history frames of the convs;
+    prev: the causal cache's buffers from the previous call (zero padding only). Returns the output [T, H, W, cout] and
+    the two conv buffers."""
     _, cin, T, H, W = x.shape
     cout = conv1[0].shape[0]
     pad_w = not ctx.replicate
@@ -165,12 +175,12 @@ def _residual(ctx, key, x, norm1, conv1, norm2, conv2, shortcut, hist, prev=(Non
         a1 = ctx.buffer((key, 1), T, H + 4, W, cin, x.device, hist)
         if keep:
             _fill_history(a1, prev[0])
-        _norm_exchange(ctx, x, norm1.gamma.view(-1), norm1.scale, a1, H, 2, hist)
-        y1 = K.conv_halo(a1, *conv1, pad_w=pad_w)  # [T, H + 2, W, cout]
+        _norm_exchange(ctx, x, norm1(x), a1, H, 2, hist)
+        y1 = K.conv_halo(a1, *conv1, pad_w=pad_w).permute(3, 0, 1, 2).unsqueeze(0)  # rows -1 .. H
         a2 = ctx.buffer((key, 2), T, H + 2, W, cout, x.device, hist)
         if keep:
             _fill_history(a2, prev[1])
-        K.norm_silu_into(y1.permute(3, 0, 1, 2).unsqueeze(0), norm2.gamma.view(-1), norm2.scale, a2[hist:, :, ctx.cols])
+        norm2(y1[:, :, :, 1 : H + 1])(y1, a2[hist:, :, ctx.cols])
         for edge, row, src in ((0, 0, 1), (ctx.world - 1, H + 1, H)):
             if ctx.rank == edge:
                 if ctx.replicate:
@@ -182,12 +192,12 @@ def _residual(ctx, key, x, norm1, conv1, norm2, conv2, shortcut, hist, prev=(Non
         a1 = ctx.buffer((key, 1), T, H + 2, W, cin, x.device, hist)
         if keep:
             _fill_history(a1, prev[0])
-        _norm_exchange(ctx, x, norm1.gamma.view(-1), norm1.scale, a1, H, 1, hist)
-        y1 = K.conv_halo(a1, *conv1, pad_w=pad_w)
+        _norm_exchange(ctx, x, norm1(x), a1, H, 1, hist)
+        y1 = K.conv_halo(a1, *conv1, pad_w=pad_w).permute(3, 0, 1, 2).unsqueeze(0)
         a2 = ctx.buffer((key, 2), T, H + 2, W, cout, x.device, hist)
         if keep:
             _fill_history(a2, prev[1])
-        _norm_exchange(ctx, y1.permute(3, 0, 1, 2).unsqueeze(0), norm2.gamma.view(-1), norm2.scale, a2, H, 1, hist)
+        _norm_exchange(ctx, y1, norm2(y1), a2, H, 1, hist)
     out = K.conv_halo(a2, *conv2, pad_w=pad_w)
     xs = x[0].permute(1, 2, 3, 0)
     if shortcut is None:
@@ -212,9 +222,9 @@ def _resblock_forward(self, x, feat_cache=None, feat_idx=[0]):  # noqa: B006 - d
         ctx,
         id(self),
         x,
-        self.norm1,
+        _rms(self.norm1),
         (self.conv1.weight, self.conv1.bias),
-        self.norm2,
+        _rms(self.norm2),
         (self.conv2.weight, self.conv2.bias),
         shortcut,
         hist,
@@ -270,25 +280,29 @@ def _attention_forward(self, x):
         return self._xfuser_orig_forward(x)
     identity = x
     _, C, t, Hb, W = x.shape
-    heights = ctx.band_heights
-    assert heights[ctx.rank] == Hb, (heights, Hb)
-    mh = max(heights)
     xs = torch.empty(t, Hb, W, C, device=x.device, dtype=x.dtype)
     K.norm_silu_into(x, self.norm.gamma.view(-1), self.norm.scale, xs, silu=False)
-    qkv = _gemm(xs.view(-1, C), self.to_qkv.weight, self.to_qkv.bias).view(t, 1, Hb * W, 3 * C)
-    q, kv = qkv[..., :C], qkv[..., C:]
-    padded = torch.zeros(t, 1, mh * W, 2 * C, device=x.device, dtype=x.dtype)
-    padded[:, :, : Hb * W] = kv
-    if ctx.world == 1:
-        KV = kv
-    else:
-        parts = [torch.empty_like(padded) for _ in range(ctx.world)]
-        dist.all_gather(parts, padded, group=ctx.group)
-        KV = torch.cat([p[:, :, : h * W] for p, h in zip(parts, heights)], dim=2)
-    y = K.attention(q.contiguous(), KV[..., :C].contiguous(), KV[..., C:].contiguous())
+    qkv = _gemm(xs.view(-1, C), self.to_qkv.weight, self.to_qkv.bias).view(t, Hb, W, 3 * C)
+    kv = _gather_rows(ctx, qkv[..., C:], 1).view(t, 1, -1, 2 * C)
+    y = K.attention(qkv[..., :C].reshape(t, 1, Hb * W, C), kv[..., :C].contiguous(), kv[..., C:].contiguous())
     y = _gemm(y.view(-1, C), self.proj.weight, self.proj.bias).view(t, Hb, W, C)
     y += identity[0].permute(1, 2, 3, 0)
     return y.permute(3, 0, 1, 2).unsqueeze(0)
+
+
+def _gather_rows(ctx, t, dim):
+    """The whole image's rows of `t`, which holds this rank's band along `dim` (rows scaled with the resolution); the
+    bands are padded to the tallest and all-gathered."""
+    if ctx.world == 1:
+        return t.contiguous()
+    scale = t.shape[dim] // ctx.band_heights[ctx.rank]
+    shape = list(t.shape)
+    shape[dim] = max(ctx.band_heights) * scale
+    padded = t.new_zeros(shape)
+    padded.narrow(dim, 0, t.shape[dim]).copy_(t)
+    parts = [torch.empty_like(padded) for _ in range(ctx.world)]
+    dist.all_gather(parts, padded, group=ctx.group)
+    return torch.cat([p.narrow(dim, 0, h * scale) for p, h in zip(parts, ctx.band_heights)], dim=dim)
 
 
 def _gemm(x2, weight, bias):
@@ -329,11 +343,15 @@ class _UpConv(torch.nn.Module):
     def forward(self, x):  # [b * t, c, h, w] band rows
         if not self.ctx.active:
             return self.seq(x)
-        N, C, H, W = x.shape
-        a = torch.empty(N, H + 2, W, C, device=x.device, dtype=x.dtype)
-        _copy_exchange(self.ctx, a, x.permute(0, 2, 3, 1), 0, H)
-        conv = self.seq[1]
-        return K.up_conv2d_halo(a, conv.weight, conv.bias).permute(0, 3, 1, 2)
+        return _up_conv(self.ctx, x, self.seq[1])
+
+
+def _up_conv(ctx, x, conv):
+    """2x nearest upsample + 3x3 conv of the band rows x [N, C, H, W] (any strides), returned channels-last."""
+    N, C, H, W = x.shape
+    a = torch.empty(N, H + 2, W, C, device=x.device, dtype=x.dtype)
+    _copy_exchange(ctx, a, x.permute(0, 2, 3, 1), 0, H)
+    return K.up_conv2d_halo(a, conv.weight, conv.bias).permute(0, 3, 1, 2)
 
 
 def _dup_up_forward(self, x, first_chunk=False):
@@ -385,7 +403,7 @@ def _hv_resblock_forward(self, x):
     shortcut = None if sc is None else (sc.weight.view(sc.out_channels, -1), sc.bias)
     c1, c2 = self.conv1.conv, self.conv2.conv
     out, _, _ = _residual(
-        ctx, id(self), x, self.norm1, (c1.weight, c1.bias), self.norm2, (c2.weight, c2.bias), shortcut, 2
+        ctx, id(self), x, _rms(self.norm1), (c1.weight, c1.bias), _rms(self.norm2), (c2.weight, c2.bias), shortcut, 2
     )
     return out.permute(3, 0, 1, 2).unsqueeze(0)
 
@@ -426,18 +444,10 @@ def _hv_attention_forward(self, x):
     if not ctx.active:
         return self._xfuser_orig_forward(x)
     _, C, T, Hb, W = x.shape
-    heights = ctx.band_heights
-    assert heights[ctx.rank] == Hb, (heights, Hb)
-    mh = max(heights)
     xs = self.norm(x)[0].permute(1, 2, 3, 0).reshape(-1, C)  # [T * Hb * W, C]
     q = _gemm(xs, self.to_q.weight, self.to_q.bias).view(T, Hb * W, C)
-    kv = torch.zeros(T, mh * W, 2 * C, device=x.device, dtype=x.dtype)
-    kv[:, : Hb * W, :C] = _gemm(xs, self.to_k.weight, self.to_k.bias).view(T, Hb * W, C)
-    kv[:, : Hb * W, C:] = _gemm(xs, self.to_v.weight, self.to_v.bias).view(T, Hb * W, C)
-    if ctx.world > 1:
-        parts = [torch.empty_like(kv) for _ in range(ctx.world)]
-        dist.all_gather(parts, kv, group=ctx.group)
-        kv = torch.cat([p[:, : h * W] for p, h in zip(parts, heights)], dim=1)  # [T, H * W, 2C], frame-major
+    kv = torch.cat([_gemm(xs, self.to_k.weight, self.to_k.bias), _gemm(xs, self.to_v.weight, self.to_v.bias)], -1)
+    kv = _gather_rows(ctx, kv.view(T, Hb, W, 2 * C), 1).view(T, -1, 2 * C)  # frame-major keys
     out = torch.empty_like(q)
     for t in range(T):
         keys = kv[: t + 1].reshape(-1, 2 * C)
@@ -449,6 +459,111 @@ def _hv_attention_forward(self, x):
     return y.permute(3, 0, 1, 2).unsqueeze(0)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# GroupNorm decoders (AutoencoderKL, AutoencoderKLFlux2): 2D, statistics over the whole image
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def _gn(ctx, gn, silu=True):
+    """Norm factory of a GroupNorm (+ SiLU) over the whole image. factory(x5 band rows) sums this band per group (one
+    pass), all-gathers the partial sums (one small exchange) and folds the whole image's statistics into a per-channel
+    scale and shift, summed in the same order on every rank; the write applies them. Four launches a norm: the
+    sharded decode is launch-bound at 1024^2."""
+
+    def factory(x5):
+        _, C, T, H, W = x5.shape
+        part = K.gn_stats(x5, gn.num_groups)
+        if ctx.world > 1:
+            parts = part.new_empty(ctx.world, *part.shape)
+            dist.all_gather_into_tensor(parts, part, group=ctx.group)
+            part = parts
+        scale = H // ctx.band_heights[ctx.rank]
+        a, b = K.gn_affine(part, sum(ctx.band_heights) * scale * W * T * (C // gn.num_groups), gn)
+        return lambda rows, out: K.affine_silu_into(rows, a, b, out, silu)
+
+    return factory
+
+
+def _gn_resnet_forward(self, input_tensor, temb=None, *args, **kwargs):
+    """ResnetBlock2D without a time embedding or resampling (a VAE decoder's)."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(input_tensor, temb, *args, **kwargs)
+    assert temb is None and self.upsample is None and self.downsample is None and input_tensor.shape[0] == 1
+    sc = self.conv_shortcut
+    assert sc is None or sc.kernel_size == (1, 1)
+    shortcut = None if sc is None else (sc.weight.view(sc.out_channels, -1), sc.bias)
+    c1, c2 = self.conv1, self.conv2
+    n1, n2 = _gn(ctx, self.norm1), _gn(ctx, self.norm2)
+    x5 = input_tensor.unsqueeze(2)
+    out, _, _ = _residual(ctx, id(self), x5, n1, (c1.weight, c1.bias), n2, (c2.weight, c2.bias), shortcut, 0)
+    if self.output_scale_factor != 1:
+        out.div_(self.output_scale_factor)
+    return out.permute(0, 3, 1, 2)
+
+
+def _gn_conv_forward(self, x):
+    """nn.Conv2d of the decoder: 3x3 (padding 1) over a haloed buffer, 1x1 as a GEMM (see _gemm)."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    N, C, H, W = x.shape
+    if self.kernel_size == (1, 1):
+        return _gemm(x.permute(0, 2, 3, 1).reshape(-1, C), self.weight, self.bias).view(N, H, W, -1).permute(0, 3, 1, 2)
+    assert self.kernel_size == (3, 3) and self.padding == (1, 1) and self.stride == (1, 1) and N == 1
+    a = torch.empty(1, H + 2, W, C, device=x.device, dtype=x.dtype)
+    _copy_exchange(ctx, a, x.permute(0, 2, 3, 1), 0, H)
+    return K.conv_halo(a, self.weight, self.bias).permute(0, 3, 1, 2)
+
+
+def _gn_norm_forward(self, x):
+    """The decoder's nn.GroupNorm (conv_norm_out) over the whole image, channels-last out."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(x)
+    x5 = x.unsqueeze(2)
+    y = torch.empty(1, x.shape[2], x.shape[3], x.shape[1], device=x.device, dtype=x.dtype)
+    _gn(ctx, self, silu=False)(x5)(x5, y)
+    return y.permute(0, 3, 1, 2)
+
+
+def _gn_upsample_forward(self, hidden_states, output_size=None, *args, **kwargs):
+    """Upsample2D: 2x nearest + 3x3 conv (one kernel over the haloed source rows)."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(hidden_states, output_size, *args, **kwargs)
+    assert self.norm is None and self.interpolate and self.use_conv and not self.use_conv_transpose
+    assert output_size is None
+    return _up_conv(ctx, hidden_states, self.conv if self.name == "conv" else self.Conv2d_0)
+
+
+def _gn_attention_forward(self, hidden_states, encoder_hidden_states=None, attention_mask=None, **kwargs):
+    """The mid block's self-attention (diffusers' Attention with a GroupNorm): queries are the band's pixels, keys and
+    values all-gathered, through SDPA as the stock processor."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    if not ctx.active:
+        return self._xfuser_orig_forward(hidden_states, encoder_hidden_states, attention_mask, **kwargs)
+    assert encoder_hidden_states is None and attention_mask is None and self.spatial_norm is None
+    assert self.norm_q is None and self.norm_k is None
+    x5 = hidden_states.unsqueeze(2)
+    _, C, _, Hb, W = x5.shape
+    xs = torch.empty(1, Hb, W, C, device=x5.device, dtype=x5.dtype)
+    _gn(ctx, self.group_norm, silu=False)(x5)(x5, xs)
+    xs = xs.view(-1, C)
+    q = _gemm(xs, self.to_q.weight, self.to_q.bias)
+    kv = torch.cat([_gemm(xs, self.to_k.weight, self.to_k.bias), _gemm(xs, self.to_v.weight, self.to_v.bias)], -1)
+    kv = _gather_rows(ctx, kv.view(Hb, W, -1), 0).view(-1, kv.shape[-1])
+    h, d = self.heads, q.shape[-1] // self.heads
+    k, v = kv.split(q.shape[-1], dim=-1)
+    y = F.scaled_dot_product_attention(*(t.view(1, -1, h, d).transpose(1, 2) for t in (q, k, v)))
+    y = _gemm(y.transpose(1, 2).reshape(-1, h * d), self.to_out[0].weight, self.to_out[0].bias).view(1, Hb, W, C)
+    if self.residual_connection:
+        y += hidden_states.permute(0, 2, 3, 1)
+    if self.rescale_output_factor != 1:
+        y.div_(self.rescale_output_factor)
+    return y.permute(0, 3, 1, 2)
+
+
 def _bind(module, fn, ctx):
     if not hasattr(module, "_xfuser_orig_forward"):
         module._xfuser_orig_forward = module.forward
@@ -457,28 +572,17 @@ def _bind(module, fn, ctx):
 
 
 def _decode_band(self, ctx, z):
-    """One sample: this rank's band through the re-bound decoder, then the bands all-gathered."""
-    n, r = ctx.world, ctx.rank
-    bs = bands(z.shape[3], n)
+    """One sample: this rank's band of latent rows (dim -2) through the re-bound decoder, then the bands all-gathered."""
+    bs = bands(z.shape[-2], ctx.world)
     ctx.band_heights = [h for _, h in bs]
-    r0, hb = bs[r]
+    r0, hb = bs[ctx.rank]
     ctx.active = True
     try:
-        out = self._xfuser_orig_decode(z[:, :, :, r0 : r0 + hb].contiguous(), **ctx.decode_kwargs)
+        out = self._xfuser_orig_decode(z.narrow(-2, r0, hb).contiguous(), **ctx.decode_kwargs)
     finally:
         ctx.active = False
         ctx.bufs.clear()
-    if not torch.is_tensor(out):
-        out = out[0]
-    if n == 1:
-        return out
-    scale = out.shape[3] // hb
-    mh = max(ctx.band_heights) * scale
-    padded = torch.zeros(*out.shape[:3], mh, out.shape[4], device=out.device, dtype=out.dtype)
-    padded[:, :, :, : out.shape[3]] = out
-    parts = [torch.empty_like(padded) for _ in range(n)]
-    dist.all_gather(parts, padded, group=ctx.group)
-    return torch.cat([p[:, :, :, : h * scale] for p, (_, h) in zip(parts, bs)], dim=3)
+    return _gather_rows(ctx, out if torch.is_tensor(out) else out[0], -2)
 
 
 def _sharded_decode(self, z: torch.Tensor, return_dict: Optional[bool] = None):
@@ -488,7 +592,7 @@ def _sharded_decode(self, z: torch.Tensor, return_dict: Optional[bool] = None):
 
     ctx: _Ctx = self._xfuser_sharded_ctx
     kw = {} if not ctx.decode_kwargs else {"return_dict": True if return_dict is None else return_dict}
-    if z.dtype != torch.bfloat16 or z.shape[3] < ctx.world:
+    if z.dtype != torch.bfloat16 or z.shape[-2] < ctx.world:
         return self._xfuser_orig_decode(z, **kw)  # every rank decodes the whole output
     video = torch.cat([_decode_band(self, ctx, z[i : i + 1]) for i in range(z.shape[0])], dim=0)
     if not kw:
@@ -511,19 +615,39 @@ _HV_FORWARDS = {
     "AttnBlock": _hv_attention_forward,
     "Upsample": _hv_upsample_forward,
 }
-# VAE class name -> (class-name prefix of its decoder's modules, their forwards, replicate padding)
+# diffusers' generic modules, under no prefix: only the decoder's (and the post-quant conv) are bound
+_GN_FORWARDS = {
+    "ResnetBlock2D": _gn_resnet_forward,
+    "Conv2d": _gn_conv_forward,
+    "GroupNorm": _gn_norm_forward,
+    "Upsample2D": _gn_upsample_forward,
+    "Attention": _gn_attention_forward,
+}
+
+
+@dataclass(frozen=True)
+class _Family:
+    prefix: str  # class-name prefix of the decoder's modules
+    forwards: Dict[str, Callable]  # class name without the prefix -> its sharded forward
+    replicate: bool = False  # replicate padding instead of zeros
+    patched: bool = True  # allows a config patch_size (not Wan's: its patched VAE, TI2V-5B, is another decoder)
+
+
 _FAMILIES = {
-    "AutoencoderKLWan": ("Wan", _WAN_FORWARDS, False),
-    "AutoencoderKLQwenImage21": ("QwenImage21", _WAN_FORWARDS, False),
-    "AutoencoderKLHunyuanVideo15": ("HunyuanVideo15", _HV_FORWARDS, True),
+    "AutoencoderKLWan": _Family("Wan", _WAN_FORWARDS, patched=False),
+    "AutoencoderKLQwenImage21": _Family("QwenImage21", _WAN_FORWARDS),
+    "AutoencoderKLHunyuanVideo15": _Family("HunyuanVideo15", _HV_FORWARDS, replicate=True),
+    "AutoencoderKL": _Family("", _GN_FORWARDS),
+    "AutoencoderKLFlux2": _Family("", _GN_FORWARDS),
 }
 
 
 def supports(vae) -> bool:
+    family = _FAMILIES.get(type(vae).__name__)
     return (
-        type(vae).__name__ in _FAMILIES
+        family is not None
         and vae.dtype == torch.bfloat16
-        and not getattr(vae.config, "patch_size", None)
+        and (family.patched or not getattr(vae.config, "patch_size", None))
         and not getattr(vae, "use_tiling", False)
     )
 
@@ -541,19 +665,19 @@ def install(vae, process_group: Optional[dist.ProcessGroup] = None, halo: str = 
             f"the sharded VAE decode supports {', '.join(_FAMILIES)} in bf16 without patching or tiling, not "
             f"{type(vae).__name__}"
         )
-    prefix, forwards, replicate = _FAMILIES[type(vae).__name__]
+    family = _FAMILIES[type(vae).__name__]
     group = process_group if process_group is not None else dist.group.WORLD
-    ctx = _Ctx(group, halo, replicate)
+    ctx = _Ctx(group, halo, family.replicate)
     ctx.decode_kwargs = {"return_dict": False} if "return_dict" in inspect.signature(vae._decode).parameters else {}
     # the post-quant conv runs inside the VAE's _decode on the band, so it is bound too (a GEMM, see _gemm)
     post_quant = [vae.post_quant_conv] if getattr(vae, "post_quant_conv", None) is not None else []
     for m in [*vae.decoder.modules(), *post_quant]:
         name = type(m).__name__
-        if not name.startswith(prefix):
+        if not name.startswith(family.prefix):
             continue
-        name = name[len(prefix) :]
-        if name in forwards:
-            _bind(m, forwards[name], ctx)
+        name = name[len(family.prefix) :]
+        if name in family.forwards:
+            _bind(m, family.forwards[name], ctx)
         elif name == "Resample" and m.mode in ("upsample2d", "upsample3d"):
             up, conv = m.resample[0], m.resample[1]
             assert getattr(up, "mode", None) == "nearest-exact" and conv.kernel_size == (3, 3)

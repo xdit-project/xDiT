@@ -371,3 +371,47 @@ def test_fp6_conversion_fuses_wan_self_attention_qkv_for_the_monokernel(monkeypa
     assert not block.attn1.to_out[0].host_layout
     assert not block.attn2.to_q.host_layout
     assert not hasattr(block.attn2, "to_qkv")
+
+
+class _StubMXFP4Linear(torch.nn.Module):
+    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None, host_layout=False):
+        super().__init__()
+        self.host_layout = host_layout
+
+    def load_and_quantize_weights(self, weight, bias=None):
+        self.quantized = weight
+
+
+@pytest.mark.parametrize("hybrid", [False, True])
+def test_fp4_conversion_fuses_wan_self_attention_qkv_for_the_monokernel(monkeypatch, hybrid):
+    """Each linear of the fused projection is packed for its host, the MXFP6 override's and
+    the hybrid schedule's included; cross-attention keeps its projections."""
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.layers import mxfp4_linear, mxfp6_linear
+
+    monkeypatch.setattr(mxfp4_linear, "xFuserMXFP4Linear", _StubMXFP4Linear)
+    monkeypatch.setattr(mxfp6_linear, "xFuserMXFP6Linear", _StubMXFP6Linear)
+    model = torch.nn.Module()
+    model.blocks = torch.nn.ModuleList([torch.nn.Module(), torch.nn.Module()])
+    for block in model.blocks:
+        block.attn1 = WanAttention(dim=128, heads=1, dim_head=128)
+        block.attn2 = WanAttention(dim=128, heads=1, dim_head=128, cross_attention_dim_head=128)
+
+    runner_utils.quantize_linear_layers_to_fp4(
+        model, fp8_layers=("blocks.0.",), use_hybrid_schedule=hybrid, use_fp6_for_overrides=True, fuse_qkv=True
+    )
+
+    def linears(projection):
+        if isinstance(projection, mxfp4_linear.xFuserHybridMXFP4Linear):
+            return projection.high_precision_linear, projection.low_precision_linear
+        return (projection,)
+
+    override, fp4 = (block.attn1.to_qkv for block in model.blocks)
+    assert isinstance(override, _StubMXFP6Linear) and override.host_layout
+    assert isinstance(fp4, mxfp4_linear.xFuserHybridMXFP4Linear if hybrid else _StubMXFP4Linear)
+    assert all(linear.host_layout for linear in linears(fp4))
+    for block in model.blocks:
+        assert not hasattr(block.attn1, "to_q") and not hasattr(block.attn2, "to_qkv")
+        assert not any(linear.host_layout for linear in linears(block.attn1.to_out[0]) + linears(block.attn2.to_q))

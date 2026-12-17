@@ -409,3 +409,36 @@ def test_a_torch_without_custom_partition_ops_is_left_alone(monkeypatch):
     base_model._keep_host_copies_out_of_cuda_graphs()
 
     assert vars(config) == {}
+
+
+@pytest.mark.parametrize(
+    ("capture", "warmup_forced"),
+    [(True, [True, False]), (False, [False])],
+    ids=["capture phase profiled", "no capture phase"],
+)
+def test_the_capture_phase_records_every_cuda_graph_under_the_profiler(monkeypatch, tmp_path, capture, warmup_forced):
+    """The unprofiled first call only warms up: a function it runs twice would otherwise record there."""
+    model = object.__new__(_StubModel)
+    model.config = SimpleNamespace(profile_capture_phase=capture, output_directory=str(tmp_path))
+    model.pipe = SimpleNamespace(scheduler=SimpleNamespace(config=SimpleNamespace(shift_terminal=None)))
+    model._get_compile_mode = lambda: "reduce-overhead"
+    forced, profiled = [], []
+    model._run_timed_pipe = lambda args: forced.append(torch._inductor.config.triton.force_cudagraphs_warmup)
+
+    class _Profile:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            profiled.append(len(forced))
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(base_model, "profile", _Profile)
+    monkeypatch.setattr(base_model, "get_world_group", lambda: SimpleNamespace(rank=0))
+
+    model._run_compile_warmup({"num_inference_steps": 4})
+
+    assert forced == warmup_forced
+    assert profiled == ([1] if capture else [])

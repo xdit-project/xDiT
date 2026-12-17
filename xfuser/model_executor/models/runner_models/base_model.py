@@ -1828,9 +1828,12 @@ class xFuserModel(abc.ABC):
             self._run_timed_pipe(compile_args)
             return
 
-        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step).
+        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step). A compiled function that runs more
+        # than once in a call, such as a text encoder or a block-wise compiled transformer, would record its graph
+        # here, outside the profiler. Keeping every function in warmup leaves each recording to phase 2.
         compile_args["num_inference_steps"] = 1
-        self._run_timed_pipe(compile_args)
+        with torch._inductor.config.patch({"triton.force_cudagraphs_warmup": True}):
+            self._run_timed_pipe(compile_args)
 
         # Phase 2: CUDA graph recording under profiler (1 step).
         log("Profiling CUDA graph recording phase for shape trace...")

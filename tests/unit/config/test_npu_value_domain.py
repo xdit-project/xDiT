@@ -2,10 +2,13 @@
 
 Each test pins ``xfuser.envs._is_npu`` at its module boundary and asserts the
 externally observable behavior, so these run on the CPU CI host with no Ascend
-hardware. On an effective NPU the explicitly requested sparse options,
-``--use_fast_attn`` and a non-``sdpa`` ``--vdn_window_backend`` are refused,
-while the default-on sparse tuning options stay accepted; off an NPU the
-upstream value domain is unchanged.
+hardware. On an effective NPU the explicitly requested sparse options and
+``--use_fast_attn`` are refused, while the default-on sparse tuning options stay
+accepted; off an NPU the upstream value domain is unchanged.
+
+The VDN window backend is resolved (and refused) while the model loads, not at
+``xFuserArgs`` construction; that is covered in
+tests/unit/model_executor/runner_models/test_vdn_window_backend_npu.py.
 """
 
 import pytest
@@ -55,22 +58,6 @@ def test_default_sparse_tuning_options_stay_accepted_on_effective_npu(npu_effect
 def test_sparse_attention_flags_accepted_off_npu(npu_absent):
     assert xFuserArgs(model="m", use_sparseattn_head_balance=True).use_sparseattn_head_balance
     assert xFuserArgs(model="m", use_ssta_sparse_text_to_image=True).use_ssta_sparse_text_to_image
-
-
-def test_vdn_window_backend_non_sdpa_rejected_on_effective_npu(npu_effective):
-    """The aiter / aiter_ck / aiter_fp8 varlen kernels are AITER (CUDA/ROCm-only)."""
-    for backend in ("aiter", "aiter_ck", "aiter_fp8"):
-        with pytest.raises(ValueError, match="--vdn_window_backend must be 'sdpa'"):
-            xFuserArgs(model="m", vdn_window_backend=backend)
-
-
-def test_vdn_window_backend_sdpa_and_none_accepted_on_effective_npu(npu_effective):
-    assert xFuserArgs(model="m", vdn_window_backend="sdpa").vdn_window_backend == "sdpa"
-    assert xFuserArgs(model="m", vdn_window_backend=None).vdn_window_backend is None
-
-
-def test_vdn_window_backend_aiter_accepted_off_npu(npu_absent):
-    assert xFuserArgs(model="m", vdn_window_backend="aiter").vdn_window_backend == "aiter"
 
 
 def test_use_fast_attn_rejected_on_effective_npu(npu_effective):

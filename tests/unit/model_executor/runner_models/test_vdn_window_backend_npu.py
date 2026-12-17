@@ -2,11 +2,12 @@
 
 ``_resolve_window_backend`` runs while the model loads -- before backend
 selection refuses an unsupported ``--attention_backend`` -- so every entry
-point must be constrained at the resolution boundary: an explicit
+point is constrained at the resolution boundary: an explicit
 ``--vdn_window_backend`` override, the backend derived from
 ``--attention_backend`` (SDPA -> sdpa, AITER -> aiter_ck, AITER_FP8 ->
 aiter_fp8), and the default (sdpa). On an effective NPU a non-sdpa result is
-refused; off an NPU the resolution is unchanged.
+refused here, which is the sole validation of the window backend -- ``xFuserArgs``
+no longer restates it. Off an NPU the resolution is unchanged.
 """
 
 import types
@@ -45,9 +46,11 @@ def test_vdn_window_backend_derived_aiter_refused_on_npu(monkeypatch, attention_
         _resolve({"vdn_window_backend": None, "attention_backend": attention_backend}, monkeypatch, npu=True)
 
 
-def test_vdn_window_backend_explicit_aiter_refused_on_npu(monkeypatch):
+@pytest.mark.parametrize("window_backend", ["aiter", "aiter_ck", "aiter_fp8"])
+def test_vdn_window_backend_explicit_aiter_refused_on_npu(monkeypatch, window_backend):
+    """Each explicit aiter choice is refused: the varlen kernels are AITER."""
     with pytest.raises(ValueError, match="not available on NPU"):
-        _resolve({"vdn_window_backend": "aiter_ck", "attention_backend": None}, monkeypatch, npu=True)
+        _resolve({"vdn_window_backend": window_backend, "attention_backend": None}, monkeypatch, npu=True)
 
 
 @pytest.mark.parametrize(

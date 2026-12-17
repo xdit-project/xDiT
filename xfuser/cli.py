@@ -25,6 +25,10 @@ TORCHRUN_ARGS = {
 }
 
 
+# Subcommands for models with a typed interface (v2 config); see xfuser.engine.cli.
+V2_COMMANDS = ("run", "describe", "models", "example")
+
+
 # Runner flags whose product is the number of processes the run needs.
 DEGREE_ARGS = (
     "--ulysses_degree",
@@ -178,6 +182,12 @@ def main(args: Optional[List[str]] = None) -> None:
     if args is None:
         args = sys.argv[1:]
 
+    if args and args[0] in V2_COMMANDS:
+        from xfuser.engine.cli import main as v2_main
+
+        v2_main(args)
+        return
+
     # Show --help and report argument errors here, before torchrun starts:
     # one message, and no torch import in torchrun and in each runner process.
     parser = _launcher_parser()
@@ -198,9 +208,11 @@ def main(args: Optional[List[str]] = None) -> None:
             sys.exit(f"xdit: {error}")
         torchrun_values["--nproc_per_node"] = str(nproc_per_node)
 
-    runner_module = "xfuser.runner"
+    launch_torchrun(torchrun_values, "xfuser.runner", runner_args)
 
-    # Build the torchrun command
+
+def launch_torchrun(torchrun_values: dict, module: str, module_args: List[str]) -> None:
+    """Run ``python -m module module_args`` under torchrun and exit with its return code."""
     cmd = [
         sys.executable,
         "-m",
@@ -211,8 +223,8 @@ def main(args: Optional[List[str]] = None) -> None:
         f"--master_addr={torchrun_values['--master_addr']}",
         f"--master_port={torchrun_values['--master_port']}",
         "-m",
-        runner_module,
-    ] + runner_args
+        module,
+    ] + module_args
 
     # Start the subprocess with a new process group so we can kill all children
     process = subprocess.Popen(

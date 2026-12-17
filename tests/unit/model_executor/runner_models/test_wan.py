@@ -144,3 +144,59 @@ def test_monokernel_is_rejected_for_unvalidated_wan_runners(model_name):
             gemm_quantization="fp6",
             pre_attention_monokernel=True,
         )
+
+
+def _wan22_pipe(boundary_ratio, flow_shift):
+    from types import SimpleNamespace
+
+    from diffusers import UniPCMultistepScheduler
+
+    # scheduler_config.json of the A14B checkpoints; the runner then sets flow_shift as an attribute.
+    scheduler = UniPCMultistepScheduler(prediction_type="flow_prediction", use_flow_sigmas=True, flow_shift=3.0)
+    scheduler.config.flow_shift = flow_shift
+    return SimpleNamespace(
+        config=SimpleNamespace(boundary_ratio=boundary_ratio), transformer_2=object(), scheduler=scheduler
+    )
+
+
+@pytest.mark.parametrize(
+    ("model_name", "boundary_ratio", "flow_shift"),
+    [("Wan2.2-I2V", 0.9, 5.0), ("Wan2.2-T2V", 0.875, 12.0), ("Wan2.2-I2V", 0.9, 1.0)],
+)
+def test_wan22_compile_warmup_reaches_the_low_noise_expert(model_name, boundary_ratio, flow_shift):
+    """Each expert is its own compiled graph; a warmup that never switches experts
+    leaves the second graph to compile inside the first timed run."""
+    import copy
+
+    model = _build(model_name)
+    model.pipe = _wan22_pipe(boundary_ratio, flow_shift)
+
+    steps = model._get_compile_warmup_steps({"num_inference_steps": 40})
+
+    assert steps < 40
+    scheduler = copy.deepcopy(model.pipe.scheduler)
+    scheduler.set_timesteps(steps)
+    assert (scheduler.timesteps < boundary_ratio * 1000).any()
+    scheduler.set_timesteps(steps - 1)
+    assert steps == 2 or not (scheduler.timesteps < boundary_ratio * 1000).any()
+
+
+def test_wan22_compile_warmup_runs_the_full_schedule_without_a_second_expert():
+    model = _build("Wan2.2-I2V")
+    model.pipe = _wan22_pipe(None, 5.0)
+
+    assert model._get_compile_warmup_steps({"num_inference_steps": 40}) is None
+
+
+@pytest.mark.parametrize("model_name", ["Wan2.2-I2V", "Wan2.2-T2V"])
+@pytest.mark.parametrize(
+    ("backends", "full_cycle"),
+    [({"attention_backend": "aiter_vsa", "cross_attention_backend": "aiter"}, True), ({}, False)],
+)
+def test_wan22_compile_warmup_runs_the_full_schedule_under_vsa(model_name, backends, full_cycle):
+    """Jenga's drop-rate schedule stays dense through a short warmup; only the full
+    cycle reaches AITER VSA's sparse path before the timed calls."""
+    model = _build(model_name, **backends)
+    model.pipe = _wan22_pipe(0.9, 5.0)
+
+    assert (model._compile_warmup_steps({"num_inference_steps": 40}) is None) == full_cycle

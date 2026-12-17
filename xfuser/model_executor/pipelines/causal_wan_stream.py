@@ -3,12 +3,13 @@
 ``CausalWanStream`` runs the same block loop as ``xFuserCausalWanPipeline.__call__``:
 denoise a block with the DMD steps, then write it into the key/value caches as clean
 context. It returns each block as soon as it is done, decoded with a causal VAE decode
-that keeps its cache between blocks, so the joined blocks are the same video.
+that keeps its cache between blocks, so the joined blocks form one continuous video.
 
 With a fixed length the noise is drawn as in ``__call__`` (one tensor for the whole video),
-so the same seed gives the same frames. Without a length the stream draws each block's
-noise when it starts and evicts the oldest frames from the key/value caches (keeping the
-sink frames), so it can continue until it is closed.
+so the same seed gives the video of ``__call__`` up to small numerical differences.
+Without a length the stream draws each block's noise when it starts and evicts the
+oldest frames from the key/value caches (keeping the sink frames), so it can continue
+until it is closed.
 """
 
 from typing import List, Optional

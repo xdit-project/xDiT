@@ -116,7 +116,8 @@ model: CausalWan
 ]
 ```
 
-A stream with a fixed `num_frames` gives the same video as a request with the same seed.
+A stream with a fixed `num_frames` uses the same noise as a request with the same seed,
+so it gives the same video up to small numerical differences.
 With `num_frames: null`, the stream continues until the session closes: the key/value
 caches then evict the oldest frames and keep the first frame. The released checkpoint
 was trained on 81-frame clips, and quality drops after about that length.

@@ -15,8 +15,6 @@ The CPU-side contract -- what the backends refuse, and what reaches sol_attn_bhs
 tests/unit/core/test_aiter_sol_contracts.py.
 """
 
-import functools
-
 import pytest
 import torch
 import torch.nn.functional as F
@@ -565,11 +563,18 @@ def test_prequantized_operands_reproduce_the_raw_path(recipe, valid):
     assert torch.equal(out.permute(0, 2, 1, 3), expected)
 
 
-@pytest.mark.parametrize("recipe", ALL_RECIPES)
 @pytest.mark.parametrize(
-    ("seqlen", "head_cost"),
-    [(1024, False), (1008, False), (1008, True)],
-    ids=["whole-raw", "ragged-raw", "ragged-head-cost"],
+    ("recipe", "seqlen", "head_cost"),
+    [
+        pytest.param(recipe, seqlen, head_cost, id=f"{case}-{recipe}")
+        for case, seqlen, head_cost in [
+            ("whole-raw", 1024, False),
+            ("ragged-raw", 1008, False),
+            ("ragged-head-cost", 1008, True),
+        ]
+        for recipe in ALL_RECIPES
+        if not (recipe == "mxfp8" and head_cost)
+    ],
 )
 def test_sol_attn_holds_one_graph(recipe, seqlen, head_cost):
     """fullgraph=True, because a break here lands in the middle of every attention layer.
@@ -580,9 +585,9 @@ def test_sol_attn_holds_one_graph(recipe, seqlen, head_cost):
     tail, the head cost swaps the raw entry point for the packed one, and the MX rows carry their
     own quantizers, packed views and pooled scales through it.
 
-    Three cases per row reach each branch. A ragged call gets a K/V tail pad, or ragged K/V on a
-    row whose kernel masks a short last block itself. Ragged K/V reaches the raw and the packed
-    entry points with shapes that a whole call does not give, so each entry point gets a ragged call.
+    A ragged call gets a K/V tail pad, or ragged K/V on a row whose kernel masks a short last block.
+    Each entry point gets a ragged call. MXFP8 always uses the packed entry point, so its single
+    ragged call covers that path. The separate head-cost test checks the flag on every recipe.
     """
     _require_sol_recipe(recipe)
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
@@ -988,15 +993,17 @@ def test_the_compiled_tilt_is_not_the_capped_term_alone(recipe):
 
     query, key, value = _correlated_operands()
 
-    def run(q, k, v, **options):
-        return sol_attn_bhsd(q, k, v, beta=0.5, recipe=recipe, **options)[0]
+    def run(q, k, v):
+        capped = sol_attn_bhsd(q, k, v, beta=0.5, recipe=recipe, _jensen_only=True)[0]
+        tilted = sol_attn_bhsd(q, k, v, beta=0.5, recipe=recipe, tilt_rank=2)[0]
+        return capped, tilted
 
+    # Compile the two modes together so Inductor can reuse their common work.
+    torch._dynamo.reset()
     with torch.no_grad():
-        torch._dynamo.reset()
-        capped = torch.compile(functools.partial(run, _jensen_only=True))(query, key, value).float()
-        torch._dynamo.reset()
-        tilted = torch.compile(functools.partial(run, tilt_rank=2))(query, key, value).float()
+        capped, tilted = torch.compile(run)(query, key, value)
 
+    capped, tilted = capped.float(), tilted.float()
     assert ((tilted - capped).norm() / capped.norm()).item() > 1e-2
 
 

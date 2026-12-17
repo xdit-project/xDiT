@@ -4,9 +4,7 @@ import math
 
 from typing import Optional
 from xfuser.config.attention_a2a_codecs import MXFP4
-from xfuser.core.distributed.runtime_state import get_runtime_state
 from xfuser.core.utils.aiter_imports import require_aiter
-from xfuser.model_executor.layers.quantized_attention_output import prequantized_consumer
 
 # base_model.py reports a missing AITER before the mxfp4 GEMMs are used.
 
@@ -285,47 +283,3 @@ class xFuserMXFP4Linear(nn.Module):
     def extra_repr(self):
         """String representation (for print(model))"""
         return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}"
-
-
-class xFuserHybridMXFP4Linear(nn.Module):
-    """
-    Hybrid linear layer that switches per diffusion step between
-    a configured high-precision path and the MXFP4 low-precision path.
-    """
-
-    def __init__(
-        self,
-        high_precision_linear: nn.Module,
-        low_precision_linear: xFuserMXFP4Linear,
-    ) -> None:
-        super().__init__()
-        self.high_precision_linear = high_precision_linear
-        self.low_precision_linear = low_precision_linear
-
-    def active_linear(self) -> nn.Module:
-        """The linear the current diffusion step runs."""
-        runtime_state = get_runtime_state()
-        use_high_precision = getattr(runtime_state, "use_high_precision_gemm", True)
-        if use_high_precision:
-            return self.high_precision_linear
-        return self.low_precision_linear
-
-    def forward(self, input: torch.Tensor) -> torch.Tensor:
-        return self.active_linear()(input)
-
-    @property
-    def prequantized_input_codec(self) -> str | None:
-        """Codec of the linear the current step runs, or None if it consumes BF16."""
-        consumer = prequantized_consumer(self.active_linear())
-        return None if consumer is None else consumer.prequantized_input_codec
-
-    def forward_prequantized(
-        self,
-        payload: torch.Tensor,
-        scale: torch.Tensor,
-        logical_shape: tuple[int, ...],
-    ) -> torch.Tensor:
-        return prequantized_consumer(self.active_linear()).forward_prequantized(payload, scale, logical_shape)
-
-    def extra_repr(self):
-        return "hybrid_gemm_schedule=True"

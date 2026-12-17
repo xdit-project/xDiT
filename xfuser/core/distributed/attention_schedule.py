@@ -212,8 +212,8 @@ class GemmPrecisionSchedule:
         cls,
         value: str,
         *,
-        low_format: str = "fp4",
-        high_format: str = "fp8",
+        low_format: str,
+        high_format: str,
     ) -> "GemmPrecisionSchedule":
         schedule = []
         for token in value.split(","):

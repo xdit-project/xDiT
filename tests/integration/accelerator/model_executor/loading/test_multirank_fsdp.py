@@ -142,11 +142,11 @@ def test_mxfp4_packed_weight_is_sharded_by_fsdp2(tmp_path):
         pytest.skip("this PyTorch build does not provide composable FSDP2")
     if "mesh" not in inspect.signature(fully_shard).parameters or not hasattr(DeviceMesh, "from_group"):
         pytest.skip("this PyTorch build lacks the FSDP2 device-mesh API used by xDiT")
-    from xfuser.model_executor.models.runner_models.loading.format_backends import (
-        _probe_fsdp_non_float_parameters,
+    from xfuser.model_executor.models.runner_models.loading.backend_capabilities import (
+        probe_fsdp_non_float_parameters,
     )
 
-    non_float_ok, non_float_reason = _probe_fsdp_non_float_parameters()
+    non_float_ok, non_float_reason = probe_fsdp_non_float_parameters()
     if not non_float_ok:
         # The same probe gates the load contract, so a run on this PyTorch is
         # rejected in preflight rather than reaching the sharding path below.

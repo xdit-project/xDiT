@@ -74,12 +74,7 @@ def test_undeclared_fsdp_strategy_text_encoders_are_not_auto_enrolled():
         type(
             "Capabilities",
             (),
-            {
-                "use_fp8_gemms": False,
-                "use_fp4_gemms": False,
-                "use_int8_gemms": False,
-                "fully_shard_degree": True,
-            },
+            {"fully_shard_degree": True},
         )(),
         load_support=LoadSupport(
             meta_transformers=("transformer",),

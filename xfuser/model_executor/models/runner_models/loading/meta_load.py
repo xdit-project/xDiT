@@ -53,20 +53,19 @@ from xfuser.core.utils.checkpoint_io import (
     component_shard_paths,
 )
 from xfuser.core.utils.dtype_policy import cast_preserving_fp32_modules
-from xfuser.core.utils.runner_utils import log, rgetattr, _use_aiter_fp8_rdna4
-from xfuser.envs import _is_cuda, get_device, get_device_name, get_timing_module
+from xfuser.core.utils.runner_utils import log, rgetattr
+from xfuser.envs import get_device, get_device_name, get_timing_module
+from xfuser.model_executor.quant.targets import relative_to
 from .checkpoint import CheckpointManifest, CheckpointRequest
 from .contracts import (
     LoadDeclaration,
     LoadRoute,
     MaterializationMode,
     UnsupportedLoadContract,
-    assert_offload_is_compatible_with_format,
     assert_offload_is_compatible_with_sharding,
     assert_requested_materialization_is_honoured,
     select_effective_materialization_mode,
     select_load_contract,
-    select_runtime_quantization,
     validate_materialization_contract,
 )
 from .backend_selection import QuantizationBackends
@@ -354,7 +353,7 @@ class ModelLoader:
         )
         self.load_contract = None
         self.quantization_ledger = QuantizationLedger()
-        self.quantization_plan = QuantizationPlan(model)
+        self.quantization_plan = QuantizationPlan(model, self)
         self.backends = QuantizationBackends(self)
         # Meta components that can fill themselves per block, mapped to where their weights come
         # from: a CheckpointRequest for transformers this loader built, a CheckpointManifest for text
@@ -385,19 +384,7 @@ class ModelLoader:
         assert_requested_materialization_is_honoured(config, world_size=world_size)
         assert_offload_is_compatible_with_sharding(config)
         mode = select_effective_materialization_mode(config, world_size=world_size)
-        requested_format, backend = select_runtime_quantization(
-            config,
-            aiter_fp8_active=bool(config.use_fp8_gemms and _use_aiter_fp8_rdna4()),
-            cuda_active=_is_cuda(),
-        )
-        assert_offload_is_compatible_with_format(
-            config,
-            requested_format=requested_format,
-            selected_backend=backend,
-        )
         self.load_contract = select_load_contract(
-            requested_format=requested_format,
-            selected_backend=backend,
             materialization_mode=mode,
             declaration=self.load_declaration,
             fsdp_strategy=self.model.settings.fsdp_strategy,
@@ -494,7 +481,7 @@ class ModelLoader:
     def plan_eager_blockwise_fallback(self, prepared, targets, wrap_attrs):
         """Return the component-level local fallback decision."""
 
-        from .format_backends import plan_eager_blockwise_fallback
+        from .quant_adapter import plan_eager_blockwise_fallback
 
         config = self.model.config
         offload_requested = any(
@@ -507,7 +494,10 @@ class ModelLoader:
         )
         component_name = prepared.descriptor.component_name
         declaration = self.load_declaration
+        formats = self.quantization_plan.gemm_plan.formats_under(component_name)
+        eager_only_reasons = (self.backends.adapter_for(name).eager_only_reason for name in formats)
         return plan_eager_blockwise_fallback(
+            eager_only_reason=next(filter(None, eager_only_reasons), None),
             prepared=prepared,
             targets=targets,
             wrap_attrs=wrap_attrs,
@@ -671,21 +661,22 @@ class ModelLoader:
         self._blockwise_sources[model] = weight_source or request
         return model
 
-    def build_meta_component(self, component_name: str, fp8: bool = True):
+    def build_meta_component(self, component_name: str, storage_layout: bool = True):
         """Instantiate a transformers pipeline component on meta from its config (no weights).
 
         Resolves the component's class from the pipeline's model_index.json and builds it under
-        init_empty_weights so every param lands on meta. When fp8-targeted (RDNA4 AITER) and ``fp8``
-        is True, its targeted Linears are swapped to meta fp8 layers so the model is sharded and
-        filled as fp8. ``fp8=False`` keeps the component bf16 on meta (replicated broadcast path:
-        rank0 broadcasts bf16 and the per-rank fp8 walk quantizes locally afterwards).
+        init_empty_weights so every param lands on meta. With ``storage_layout``, the targets that
+        rank 0 quantizes during its load get the meta layout of that backend, so the component is
+        sharded and filled in the quantized layout. ``storage_layout=False`` keeps the component
+        bf16 on meta (replicated broadcast path: rank0 broadcasts bf16 and each rank quantizes
+        locally afterwards).
         Returns None (caller falls back to a normal from_pretrained load) unless the component is a
         transformers model we can rebuild from config; real weights arrive later via broadcast_load.
 
         Only "this component is not rebuildable here" is caught, and only around the class/config
         resolution that can report it: a missing/unreadable config (OSError), a library the
         environment lacks (ImportError), or a class exposing no config_class (AttributeError).
-        Building the module and swapping it to fp8 happen outside that guard, so a typo'd config key
+        Building the module and swapping its layout happen outside that guard, so a typo'd config key
         or a bug in the swap propagates rather than hiding behind a load that merely looks slower.
         Note the fallback is rank-local, so a rank that takes it while its peers build meta
         diverges; ``agreed_is_meta`` catches that downstream and fails every rank.
@@ -702,7 +693,7 @@ class ModelLoader:
         from .text_encoder_adapter import resolve_transformers_component
 
         # Only resolving the component's class and config is guarded: that is where "this component
-        # is not rebuildable here" shows up. Construction and the fp8 swap run outside, so a bug in
+        # is not rebuildable here" shows up. Construction and the layout swap run outside, so a bug in
         # either surfaces instead of degrading every rank to a normal load behind one log line
         # (symmetrically, so agreed_is_meta would not catch it either).
         try:
@@ -725,31 +716,28 @@ class ModelLoader:
         # .to is legal on meta) so their DTensor dtype matches the broadcast source, and match
         # from_pretrained's eval().
         component = cast_preserving_fp32_modules(component, torch.bfloat16).eval()
-        if fp8:
-            self.apply_meta_te_fp8(component, component_name)
+        if storage_layout:
+            self.apply_meta_storage_layout(component, component_name)
         return component
 
-    def _meta_te_fp8_targets(self, component_name: str) -> tuple:
-        """This component's fp8-streamed target paths, component-relative."""
-        streamed_targets = self.quantization_ledger.fp8_streaming_targets
-        prefix = f"{component_name}."
-        return tuple(
-            "" if target == component_name else target[len(prefix) :]
-            for target in streamed_targets
-            if target == component_name or target.startswith(prefix)
-        )
+    def _streamed_te_targets(self, component_name: str) -> tuple:
+        """The targets of this component that the load quantizes during the load, relative to the component."""
+        encoder_format = self.quantization_plan.component_format(component_name)
+        streamed_targets = self.quantization_ledger.streamed_at(encoder_format) if encoder_format else set()
+        return relative_to(component_name, streamed_targets)
 
-    def apply_meta_te_fp8(self, component, component_name: str) -> bool:
-        """Swap this component's targeted meta Linears to fp8, reporting whether anything changed.
+    def apply_meta_storage_layout(self, component, component_name: str) -> bool:
+        """Give this meta component the layout that rank 0 streams, reporting whether anything changed.
 
         Separate from build_meta_component so the swap can be deferred: the blockwise fill needs a
-        bf16 layout to match the checkpoint, and only falls back to this fp8 layout if the checkpoint
-        mapping is refused (see meta_te_kwargs).
+        bf16 layout to match the checkpoint, and only falls back to the quantized layout if the
+        checkpoint mapping is refused (see meta_te_kwargs).
         """
-        targets = self._meta_te_fp8_targets(component_name)
+        targets = self._streamed_te_targets(component_name)
         if not targets:
             return False
-        self._swap_meta_te_to_fp8(component, targets)
+        encoder_format = self.quantization_plan.component_format(component_name)
+        self.backends.adapter_for(encoder_format).apply_meta_layout(component, targets)
         return True
 
     def _te_component_names(self) -> list[str]:
@@ -792,9 +780,9 @@ class ModelLoader:
                 self._blockwise_sources[component] = manifest
                 log(f"Text encoder '{name}' will be filled blockwise from disk.")
                 continue
-            # Only now, after the fp8 plan has run and recorded its streaming targets, can the
-            # fallback layout be built: the swap needs to know what rank 0 will send.
-            self.apply_meta_te_fp8(component, name)
+            # Only now, after the text-encoder plan has run and recorded its streaming targets, can
+            # the fallback layout be built: the swap needs to know what rank 0 will send.
+            self.apply_meta_storage_layout(component, name)
             log(
                 f"Text encoder '{name}' cannot be filled blockwise from disk ({refusal}); "
                 f"rank 0 will load it whole and broadcast."
@@ -823,7 +811,7 @@ class ModelLoader:
         for name in self._te_component_names():
             component = _collective_build_call(
                 get_world_group(),
-                lambda name=name: self.build_meta_component(name, fp8=False),
+                lambda name=name: self.build_meta_component(name, storage_layout=False),
                 context=f"text-encoder meta construction '{name}'",
             )
             if component is None:
@@ -894,7 +882,7 @@ class ModelLoader:
                 return {}, te_quant_config
             kwargs = {}
             for name in self._te_component_names():
-                meta = self.build_meta_component(name, fp8=True)
+                meta = self.build_meta_component(name, storage_layout=True)
                 if meta is None:
                     raise RuntimeError(
                         "replicated broadcast-load: peer failed to meta-build text encoder "
@@ -1253,31 +1241,6 @@ class ModelLoader:
             for buf in component.buffers():
                 if buf.device.type == "cpu":
                     buf.data = buf.data.to(dev)
-
-    def _swap_meta_te_to_fp8(self, module, targets: list) -> None:
-        """In-place swap targeted meta nn.Linear leaves to meta xFuserFP8BlockScaleLinear in the
-        TE plain layout (fp8 `weight` + fp32 `weight_scale`), so FSDP shards fp8 and the rank0
-        broadcast fills fp8 shards. The placeholder weight is flipped bf16->fp8 so its DTensor
-        dtype matches the fp8 source state dict."""
-        import torch.nn as nn
-        from xfuser.model_executor.quant.aiter_fp8_quantizer import _swap_linears_to_fp8
-        from xfuser.model_executor.layers.fp8_linear import (
-            xFuserFP8BlockScaleLinear,
-            _fp8_dtype,
-        )
-
-        for t in targets:
-            _swap_linears_to_fp8(module.get_submodule(t), preshuffle=False, add_scale_buffer=True)
-        fp8 = _fp8_dtype()
-        for m in module.modules():
-            if isinstance(m, xFuserFP8BlockScaleLinear) and m.weight is not None and m.weight.is_meta:
-                m.weight = nn.Parameter(m.weight.to(fp8), requires_grad=False)
-                # Normalize to rank0's post-load layout: fp8 in `weight_fp8` (param) + `weight_scale`
-                # (buffer) + a plain-attr `weight` sentinel. rank0 builds the real component via the
-                # HfQuantizer whose _process_model_after_weight_loading absorbs the same way, so peers
-                # and rank0 expose identical named_parameters/named_buffers (name, order, shape) — a
-                # prerequisite for both the positional replicated broadcast and set_model_state_dict.
-                m.absorb_fp8_weight_from_weight_attr()
 
     def _load_rank0_source(self, component, component_name: str):
         """rank0's full host copy of a component, fp8-quantized when the component wants fp8.

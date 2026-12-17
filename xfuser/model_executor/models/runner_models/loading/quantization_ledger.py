@@ -1,80 +1,55 @@
-"""What the load already quantized, recorded so the post-load walks do not do it again.
+"""The record of what the load quantized, so that the conversion after the load does not repeat it.
 
-Every route that can quantize a component on the way in writes here, and every post-load
-conversion walk reads here. Getting it wrong is quiet in both directions: an unrecorded path is
-quantized a second time, and an over-recorded one is never quantized at all. Routes take the
-ledger as an argument rather than reaching for it on the model, so a route that records nothing
-is a visible omission.
+Each load route that quantizes a component during the load writes here, and the conversion after
+the load reads here. A path that is not recorded gets quantized a second time, and a path that is
+recorded but not quantized stays in full precision. The routes get the ledger as an argument.
 
-Two things are tracked, and they answer different questions. The described components say whose
-plan has already been logged, so a walk that finds an undescribed component knows it is looking
-at a fallback nobody announced. The streamed paths say which module paths already hold quantized
-weights, so a walk skips them.
+The ledger keeps two things. The described pairs say which quantization plans the log already
+has. The streamed paths say which module paths hold quantized weights after the load.
 """
 
 from dataclasses import dataclass, field
 
 
 def component_target_paths(component_name, targets):
-    """Targets are component-relative; the walks match against full pipeline paths."""
+    """Change component-relative targets into pipeline paths."""
 
-    return {
-        component_name if not target else f"{component_name}.{target}"
-        for target in targets
-    }
+    return {component_name if not target else f"{component_name}.{target}" for target in targets}
 
 
 @dataclass
 class QuantizationLedger:
-    """The load's record of what it quantized, per component and per module path.
+    """What the load quantized, for each component and each module path."""
 
-    Each pair is kept twice, once for FP8 and once for any format, because the FP8 walk and the
-    FP4/INT8 walks ask separately and a component can be described to one and not the other.
-    """
+    # The (component, format) pairs whose plan the log already has.
+    described: set = field(default_factory=set)
+    # The pipeline paths that the load quantized, for each format.
+    streamed: dict = field(default_factory=dict)
 
-    descriptor_components: set = field(default_factory=set)
-    fp8_descriptor_components: set = field(default_factory=set)
-    streaming_targets: set = field(default_factory=set)
-    fp8_streaming_targets: set = field(default_factory=set)
+    def describe(self, component_name, *, format_name):
+        """Record that the log has the plan of this component for one format."""
 
-    def describe(self, component_name, *, fp8, any_format=True):
-        """Record that this component's quantization plan has been logged.
+        self.described.add((component_name, format_name))
 
-        ``any_format=False`` records only the FP8 half, for the text-encoder route: a text encoder
-        never appears in the FP4 or INT8 module lists the format-agnostic walks iterate.
-        """
-        if any_format:
-            self.descriptor_components.add(component_name)
-        if fp8:
-            self.fp8_descriptor_components.add(component_name)
+    def claim_description(self, component_name, *, format_name):
+        """Return True one time for each component and format: when the log does not have the plan yet."""
 
-    def claim_description(self, component_name, *, fp8=False):
-        """True when nothing has described this component yet, so the caller should.
-
-        A post-load walk uses this to announce the fallback it is about to perform, exactly once.
-        """
-        described = (
-            self.fp8_descriptor_components if fp8 else self.descriptor_components
-        )
-        if component_name in described:
+        if (component_name, format_name) in self.described:
             return False
-        described.add(component_name)
+        self.described.add((component_name, format_name))
         return True
 
-    def record_streamed(self, component_name, targets, *, fp8, any_format=True):
-        """Record the module paths that will hold quantized weights once this route finishes."""
+    def record_streamed(self, component_name, targets, *, format_name):
+        """Record the module paths that hold quantized weights when this load route finishes."""
 
-        paths = component_target_paths(component_name, targets)
-        if any_format:
-            self.streaming_targets.update(paths)
-        if fp8:
-            self.fp8_streaming_targets.update(paths)
+        self.streamed.setdefault(format_name, set()).update(component_target_paths(component_name, targets))
 
-    def already_quantized(self, *, fp8=False):
-        """The paths a walk should skip, as one set."""
+    def already_quantized(self):
+        """The paths that a conversion after the load must not touch, for all formats."""
 
-        return (
-            self.streaming_targets | self.fp8_streaming_targets
-            if fp8
-            else set(self.streaming_targets)
-        )
+        return set().union(*self.streamed.values())
+
+    def streamed_at(self, format_name):
+        """The paths that the load quantized to one format."""
+
+        return set(self.streamed.get(format_name, ()))

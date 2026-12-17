@@ -61,7 +61,7 @@ def test_sd35_pipefusion_accepts_replicated_load():
             "FSDP",
         ),
         (
-            {"pipefusion_parallel_degree": 4, "memory_efficient_replicated_load": True, "use_fp8_gemms": True},
+            {"pipefusion_parallel_degree": 4, "memory_efficient_replicated_load": True, "gemm_quantization": "fp8"},
             "quantized GEMMs",
         ),
     ],
@@ -77,9 +77,7 @@ def test_sd35_pipeline_loading_preserves_eager_and_marks_meta_stage(monkeypatch,
     from diffusers import SD3Transformer2DModel
 
     runner = object.__new__(xFuserStableDiffusionModel)
-    runner.config = SimpleNamespace(
-        pipefusion_parallel_degree=pp_degree, memory_efficient_replicated_load=flag, use_fp8_gemms=False
-    )
+    runner.config = SimpleNamespace(pipefusion_parallel_degree=pp_degree, memory_efficient_replicated_load=flag)
     runner.settings = copy.deepcopy(xFuserStableDiffusionModel.settings)
     runner.engine_config = object()
     source = object()
@@ -122,6 +120,9 @@ def test_sd35_pipeline_loading_preserves_eager_and_marks_meta_stage(monkeypatch,
 def test_sd35_single_rank_flag_keeps_quantized_eager_load(tmp_path):
     xFuserStableDiffusionModel(
         xFuserArgs(
-            model="SD3.5", memory_efficient_replicated_load=True, use_fp8_gemms=True, output_directory=str(tmp_path)
+            model="SD3.5",
+            memory_efficient_replicated_load=True,
+            gemm_quantization="fp8",
+            output_directory=str(tmp_path),
         )
     )

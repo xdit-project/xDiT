@@ -14,14 +14,10 @@ from typing import Any, Mapping
 import yaml
 
 
-_PURE_FORMATS = frozenset({"none", "fp8", "fp4", "fp6", "a6w4", "int8"})
-_TIERED_FORMATS = frozenset(
-    {
-        ("fp4", "fp8"),
-        ("fp4", "fp6"),
-        ("fp4", "a6w4"),
-    }
-)
+# The format names that --gemm_quantization accepts. The backend registry in
+# xfuser.model_executor.models.runner_models.loading.quant_adapter has at least one implementation for each name.
+GEMM_FORMATS = ("fp8", "fp4", "fp6", "a6w4", "int8")
+
 _CONFIG_SETTING_KEYS = frozenset(
     {
         "gemm_high_precision_targets",
@@ -35,7 +31,7 @@ _CONFIG_SETTING_KEYS = frozenset(
 
 @dataclass(frozen=True)
 class GemmQuantizationSpec:
-    """Canonical transformer GEMM quantization selection."""
+    """The GEMM quantization that a run selects: one format, or a low format and a high format."""
 
     low: str = "none"
     high: str | None = None
@@ -46,18 +42,16 @@ class GemmQuantizationSpec:
         object.__setattr__(self, "low", low)
         object.__setattr__(self, "high", high)
 
+        known = ("none", *GEMM_FORMATS)
+        unknown = [name for name in (low, high) if name is not None and name not in known]
+        if unknown:
+            raise ValueError(f"unknown GEMM quantization format(s) {unknown}; expected one of {', '.join(known)}")
         if high is None:
-            if low not in _PURE_FORMATS:
-                raise ValueError(
-                    f"unknown GEMM quantization format {low!r}; expected one of {', '.join(sorted(_PURE_FORMATS))}"
-                )
             return
-
         if low == high:
             raise ValueError("GEMM low and high quantization formats must differ")
-        if (low, high) not in _TIERED_FORMATS:
-            supported = ", ".join(f"low={pair[0]},high={pair[1]}" for pair in sorted(_TIERED_FORMATS))
-            raise ValueError(f"unsupported GEMM quantization pair low={low},high={high}; supported pairs: {supported}")
+        if "none" in (low, high):
+            raise ValueError("a GEMM tier must name a format; use --gemm_quantization none to quantize nothing")
 
     @classmethod
     def parse(cls, value: GemmQuantizationSpec | str | None) -> GemmQuantizationSpec:
@@ -100,15 +94,17 @@ class GemmQuantizationSpec:
         return cls(low=values["low"], high=values["high"])
 
     @property
+    def enabled(self) -> bool:
+        """Whether the run quantizes GEMMs."""
+        return self.low != "none"
+
+    @property
     def is_tiered(self) -> bool:
         return self.high is not None
 
     @property
     def formats(self) -> frozenset[str]:
         return frozenset({self.low} if self.high is None else {self.low, self.high})
-
-    def is_pure(self, format_name: str) -> bool:
-        return self.high is None and self.low == format_name
 
     def __str__(self) -> str:
         if self.high is None:
@@ -149,8 +145,10 @@ def _normalize_config_setting(key: str, value):
             raise TypeError(f"{key} must be a string, list of strings, or null")
         if value is not None:
             tokens = tuple(token.strip().lower() for token in value.split(","))
-            if not tokens or any(token not in {"fp8", "fp6", "fp4", "a6w4"} for token in tokens):
-                raise ValueError(f"{key} entries must be fp8, fp6, fp4, or a6w4, got {value!r}")
+            if not tokens or any(token not in GEMM_FORMATS for token in tokens):
+                raise ValueError(
+                    f"{key} entries must name a quantization format ({', '.join(GEMM_FORMATS)}), got {value!r}"
+                )
             return ",".join(tokens)
         return value
     raise ValueError(f"unsupported GEMM config key {key!r}")

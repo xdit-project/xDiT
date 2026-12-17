@@ -25,6 +25,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
 )
+from xfuser.model_executor.quant.targets import GemmTargets, Select
 from xfuser.core.distributed.runtime_state import get_runtime_state
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.utils.video_utils import video_frames_to_numpy
@@ -182,12 +183,9 @@ class xFuserWan21I2VModel(xFuserWanModel):
         ulysses_degree=True,
         ring_degree=True,
         fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
+        gemm_formats=frozenset({"fp8", "fp4", "fp6", "a6w4"}),
+        quantize_text_encoder=True,
         use_cfg_parallel=True,
-        use_fp4_gemms=True,
-        use_fp6_gemms=True,
-        use_a6w4_gemms=True,
         use_hybrid_attn_schedule=True,
         use_parallel_vae=True,
         use_parallel_vae_encoder=True,
@@ -217,30 +215,16 @@ class xFuserWan21I2VModel(xFuserWanModel):
         model_output_type="video",
         mod_value=16,  # vae_scale_factor_spatial * patch_size[1] = 8
         fps=16,
-        fp8_gemm_module_list=["transformer.blocks"],
-        fp8_text_encoder_module_list=["text_encoder.encoder.block"],
-        fp4_gemm_module_list=["transformer.blocks"],
-        fp8_precision_overrides=(
-            "0.",
-            "1.",
-            "2.",
-            "3.",
-            "4.",
-            "5.",
-            "6.",
-            "7.",
-            "8.",
-            "9.",
-            "30.",
-            "31.",
-            "32.",
-            "33.",
-            "34.",
-            "35.",
-            "36.",
-            "37.",
-            "38.",
-            "39.",
+        gemm_targets=GemmTargets(
+            transformer=Select(roots=("transformer.blocks",)),
+            text_encoder=Select(roots=("text_encoder.encoder.block",)),
+            # The first and last ten blocks have the largest effect on the output quality, and the
+            # text encoder is quantized to save host memory during the load. A tiered run holds
+            # them at the high format.
+            keep_high=Select(
+                roots=("text_encoder.encoder.block",)
+                + tuple(f"transformer.blocks.{index}" for index in (*range(10), *range(30, 40))),
+            ),
         ),
         fsdp_strategy=COMMON_FSDP_STRATEGY,
         step_cache_config={
@@ -379,9 +363,17 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
             "wrap_attrs": ["blocks"],
             "dtype": torch.bfloat16,
         }
-        self.settings.fp8_gemm_module_list = ["transformer.blocks", "transformer_2.blocks"]
-        self.settings.fp8_text_encoder_module_list = ["text_encoder.encoder.block"]
-        self.settings.fp8_precision_overrides = None
+        # The low-noise transformer generates the fine detail, so a tiered run holds it at the high format.
+        self.settings.gemm_targets = GemmTargets(
+            transformer=Select(roots=("transformer.blocks", "transformer_2.blocks")),
+            text_encoder=Select(roots=("text_encoder.encoder.block",)),
+            keep_high=Select(
+                roots=(
+                    "transformer_2.blocks",
+                    "text_encoder.encoder.block",
+                )
+            ),
+        )
         self.settings.transformer_attr_names = ["transformer", "transformer_2"]
         # Dual-transformer: t1=high-noise denoiser, t2=low-noise refiner (shorter warmup).
         self.settings.step_cache_config = {
@@ -492,11 +484,9 @@ class xFuserWan22DistilledI2VModel(xFuserWan22I2VModel):
         ulysses_degree=True,
         ring_degree=True,
         fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
+        gemm_formats=frozenset({"fp8", "fp4", "fp6"}),
+        quantize_text_encoder=True,
         use_cfg_parallel=False,
-        use_fp4_gemms=True,
-        use_fp6_gemms=True,
         use_hybrid_attn_schedule=True,
         use_parallel_vae=True,
         use_parallel_vae_encoder=True,
@@ -651,21 +641,6 @@ class xFuserWan21T2VModel(xFuserWanModel):
         replicated_meta=True,
         routes=STANDARD_LOAD_ROUTES,
     )
-    capabilities = ModelCapabilities(
-        ulysses_degree=True,
-        ring_degree=True,
-        fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
-        use_fp4_gemms=True,
-        use_hybrid_attn_schedule=True,
-        use_parallel_vae=True,
-        cross_attention_backend=True,
-        supports_sparge_attention_backends=True,
-        supports_sol_attention_backends=True,
-        enable_tiling=True,
-        enable_slicing=True,
-    )
     default_input_values = DefaultInputValues(
         height=720,
         width=1280,
@@ -683,10 +658,7 @@ class xFuserWan21T2VModel(xFuserWanModel):
         attn2d_row_degree=True,
         attn2d_col_degree=True,
         fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp4_gemms=True,
-        use_fp6_gemms=True,
-        use_a6w4_gemms=True,
+        gemm_formats=frozenset({"fp8", "fp4", "fp6", "a6w4"}),
         use_hybrid_attn_schedule=True,
         use_parallel_vae=True,
         cross_attention_backend=True,
@@ -702,30 +674,13 @@ class xFuserWan21T2VModel(xFuserWanModel):
         model_output_type="video",
         model_name="Wan-AI/Wan2.1-T2V-14B-Diffusers",
         output_name="wan2.1_t2v",
-        fp8_gemm_module_list=["transformer.blocks"],
-        fp8_text_encoder_module_list=["text_encoder.encoder.block"],
-        fp4_gemm_module_list=["transformer.blocks"],
-        fp8_precision_overrides=(
-            "0.",
-            "1.",
-            "2.",
-            "3.",
-            "4.",
-            "5.",
-            "6.",
-            "7.",
-            "8.",
-            "9.",
-            "30.",
-            "31.",
-            "32.",
-            "33.",
-            "34.",
-            "35.",
-            "36.",
-            "37.",
-            "38.",
-            "39.",
+        gemm_targets=GemmTargets(
+            transformer=Select(roots=("transformer.blocks",)),
+            # The first and last ten blocks have the largest effect on the output quality, so a
+            # tiered run holds them at the high format.
+            keep_high=Select(
+                roots=tuple(f"transformer.blocks.{index}" for index in (*range(10), *range(30, 40))),
+            ),
         ),
         fsdp_strategy=COMMON_FSDP_STRATEGY,
         step_cache_config={
@@ -804,10 +759,12 @@ class xFuserWan21T2V1_3BModel(xFuserWan21T2VModel):
         super()._customize_settings(config)
         self.settings.model_name = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
         self.settings.output_name = "wan2.1_t2v_1.3b"
-        # The 14B list keeps its first and last ten blocks in FP8 under --use_fp4_gemms
-        # and names blocks 30-39, which do not exist here. Apply the same rule to the
-        # 30 blocks of this checkpoint.
-        self.settings.fp8_precision_overrides = tuple(f"{i}." for i in (*range(10), *range(20, 30)))
+        # The 14B model holds its first and last ten blocks at the high format. This checkpoint
+        # has 30 blocks, so the last ten are blocks 20 to 29.
+        self.settings.gemm_targets = replace(
+            self.settings.gemm_targets,
+            keep_high=Select(roots=tuple(f"transformer.blocks.{index}" for index in (*range(10), *range(20, 30)))),
+        )
 
 
 @register_model("Wan-AI/Wan2.2-T2V-A14B-Diffusers")
@@ -823,7 +780,8 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
     # See xFuserWan22I2VModel: "fbcache" == DBCache first-block (Fn_compute_blocks=1).
     capabilities = replace(
         xFuserWan21T2VModel.capabilities,
-        use_aiter_int8_gemms=True,
+        gemm_formats=xFuserWan21T2VModel.capabilities.gemm_formats | {"int8"},
+        gemm_implementations={"int8": ("aiter",)},
         use_fp8_comms=True,
         use_hybrid_gemm_schedule=True,
         supports_attention_a2a=True,
@@ -838,10 +796,11 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
             "wrap_attrs": ["blocks"],
             "dtype": torch.bfloat16,
         }
-        self.settings.fp8_gemm_module_list = ["transformer.blocks", "transformer_2.blocks"]
-        self.settings.int8_gemm_module_list = ["transformer.blocks", "transformer_2.blocks"]
-        self.settings.fp8_text_encoder_module_list = ["text_encoder.encoder.block"]
-        self.settings.fp8_precision_overrides = None
+        # The low-noise transformer generates the fine detail, so a tiered run holds it at the high format.
+        self.settings.gemm_targets = GemmTargets(
+            transformer=Select(roots=("transformer.blocks", "transformer_2.blocks")),
+            keep_high=Select(roots=("transformer_2.blocks",)),
+        )
         self.settings.transformer_attr_names = ["transformer", "transformer_2"]
         self.settings.step_cache_config = {
             "dbcache": DBCacheSettings(
@@ -940,12 +899,9 @@ class xFuserWan22TI2VModel(xFuserWan21T2VModel):
         attn2d_col_degree=True,
         fully_shard_degree=True,
         use_cfg_parallel=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
-        use_fp4_gemms=True,
+        gemm_formats=frozenset({"fp8", "fp4", "fp6", "a6w4"}),
+        quantize_text_encoder=True,
         use_fp8_comms=True,
-        use_fp6_gemms=True,
-        use_a6w4_gemms=True,
         use_hybrid_attn_schedule=True,
         use_hybrid_gemm_schedule=True,
         use_parallel_vae=True,
@@ -981,11 +937,17 @@ class xFuserWan22TI2VModel(xFuserWan21T2VModel):
         model_output_type="video",
         model_name="Wan-AI/Wan2.2-TI2V-5B-Diffusers",
         output_name="wan2.2_ti2v",
-        fp8_gemm_module_list=["transformer.blocks"],
-        fp8_text_encoder_module_list=["text_encoder.encoder.block"],
-        fp4_gemm_module_list=["transformer.blocks"],
-        fp8_precision_overrides=("0.", "1.", "28.", "29."),
-        fp8_precision_override_suffixes=(".net.0.proj", ".net.2"),
+        gemm_targets=GemmTargets(
+            transformer=Select(roots=("transformer.blocks",)),
+            text_encoder=Select(roots=("text_encoder.encoder.block",)),
+            # A tiered run holds the first and last two blocks, the text encoder, and the two
+            # feed-forward projections of each block at the high format.
+            keep_high=Select(
+                roots=("text_encoder.encoder.block",)
+                + tuple(f"transformer.blocks.{index}" for index in (0, 1, 28, 29)),
+                suffixes=("net.0.proj", "net.2"),
+            ),
+        ),
         fsdp_strategy=COMMON_FSDP_STRATEGY,
         valid_tasks=["i2v", "t2v"],
         step_cache_config={
@@ -1102,8 +1064,8 @@ class xFuserWan21VACEModel(xFuserWanModel):
     capabilities = ModelCapabilities(
         ulysses_degree=True,
         ring_degree=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
+        gemm_formats=frozenset({"fp8"}),
+        quantize_text_encoder=True,
         cross_attention_backend=True,
         enable_tiling=True,
         enable_slicing=True,
@@ -1125,8 +1087,15 @@ class xFuserWan21VACEModel(xFuserWanModel):
     settings = ModelSettings(
         fps=16,
         model_output_type="video",
-        fp8_gemm_module_list=["transformer.blocks", "transformer.vace_blocks"],
-        fp8_text_encoder_module_list=["text_encoder.encoder.block"],
+        gemm_targets=GemmTargets(
+            transformer=Select(
+                roots=(
+                    "transformer.blocks",
+                    "transformer.vace_blocks",
+                )
+            ),
+            text_encoder=Select(roots=("text_encoder.encoder.block",)),
+        ),
         fsdp_strategy={
             "transformer": {
                 "wrap_attrs": ["blocks", "vace_blocks"],

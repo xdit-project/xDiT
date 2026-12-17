@@ -1,6 +1,6 @@
 """Exercise model reference collection and rendering without importing xDiT."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
@@ -56,6 +56,9 @@ def test_render_models_preserves_support_and_escapes_names():
             "use_parallel_vae_encoder": True,
             "supports_bsa_attention_backends": True,
             "use_fp8_comms": True,
+            "gemm_formats": frozenset({"fp8", "int8"}),
+            "gemm_implementations": {"int8": ("aiter",)},
+            "quantize_text_encoder": True,
         },
         cache_methods=("dbcache",),
         inputs="Text + image",
@@ -65,11 +68,42 @@ def test_render_models_preserves_support_and_escapes_names():
 
     assert "[Image \\[base\\]](#model-image-base) | ✓ | — | —" in reference
     assert "| D+E |" in reference
+    assert "| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text encoder | Tiling | Slicing |" in reference
+    assert "(#model-image-base) | ✓ | — | — | — | ROCm gfx950 | ✓ | — | — |" in reference
     assert "| ✓ | — | ✓ | `dbcache` | — |" in reference
     assert "`org/image\\|base`" in reference
     assert '<a id="model-image-base"></a>' in reference
     assert "| image | Not declared |" in reference
     assert "| Text + image | image | Not declared |" in reference
+
+
+@pytest.mark.parametrize(
+    ("implementations", "expected"),
+    [({}, "CUDA, ROCm gfx950"), ({"int8": ("torchao",)}, "CUDA"), ({"int8": ("aiter",)}, "ROCm gfx950")],
+)
+def test_render_models_names_the_platform_of_a_format_with_different_backends(implementations, expected):
+    capabilities = {"gemm_formats": frozenset({"int8"}), "gemm_implementations": implementations}
+    entry = ModelEntry("Base", ("Base",), "models/base.py", "image", None, capabilities, ())
+
+    assert f"(#model-base) | — | — | — | — | {expected} | — | — | — |" in render_models([entry])
+
+
+def test_collect_models_keeps_the_declared_gemm_formats():
+    @dataclass
+    class Capabilities:
+        gemm_formats: frozenset = frozenset()
+        gemm_implementations: dict = field(default_factory=dict)
+
+    class Adapter:
+        capabilities = Capabilities(gemm_formats=frozenset({"fp4"}), gemm_implementations={"fp4": ("aiter",)})
+        settings = SimpleNamespace(model_output_type="image", step_cache_config=None)
+        min_diffusers_version = None
+
+    (entry,) = collect_models({"Base": Adapter})
+
+    assert entry.capabilities["gemm_formats"] == {"fp4"}
+    assert entry.capabilities["gemm_implementations"] == {"fp4": ("aiter",)}
+    assert "(#model-base) | — | ✓ | — | — | — | — | — | — |" in render_models([entry])
 
 
 @pytest.mark.parametrize("model_io", [{}, {"Adapter": {"input": "Text"}, "RetiredAdapter": {"input": "Text"}}])

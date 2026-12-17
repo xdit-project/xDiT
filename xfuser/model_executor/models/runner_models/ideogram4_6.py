@@ -35,6 +35,7 @@ from xfuser.model_executor.pipelines.pipeline_ideogram4 import (
     _broadcast_object_in_group,
     _clone_generator,
 )
+from xfuser.model_executor.quant.targets import GemmTargets, Select
 
 # The modular blocks that write the JSON caption, with the Qwen3-VL LM head they graft
 # onto the text encoder. The LoRA they run is in each model repo's magic_prompt_lora/.
@@ -87,8 +88,7 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         # The model runs without guidance; guidance_scale > 1 (for LoRAs) runs its second
         # pass after the first, with another conditioning length.
         use_cfg_parallel=False,
-        use_fp8_gemms=True,
-        use_fp4_gemms=True,
+        gemm_formats=frozenset({"fp8", "fp4"}),
         use_fp8_comms=True,
         use_hybrid_attn_schedule=True,
         use_hybrid_gemm_schedule=True,
@@ -113,8 +113,7 @@ class xFuserIdeogram46Model(IdeogramFP8LoadingMixin, xFuserModel):
         output_name="ideogram4_6",
         model_output_type="image",
         mod_value=16,
-        fp8_gemm_module_list=["transformer.layers"],
-        fp4_gemm_module_list=["transformer.layers"],
+        gemm_targets=GemmTargets(transformer=Select(roots=("transformer.layers",))),
         fsdp_strategy={"transformer": {"wrap_attrs": ["layers"]}},
     )
     # Output size of text-to-image runs, the pipeline's own default.

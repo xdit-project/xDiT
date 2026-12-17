@@ -34,6 +34,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
 )
 from xfuser.model_executor.models.runner_models.text_encoder_utils import trim_text_encoder
 from xfuser.model_executor.models.runner_models.loading.contracts import LoadRoute, LoadSupport
+from xfuser.model_executor.quant.targets import GemmTargets, Select
 from xfuser.model_executor.models.runner_models.minimax_h3 import (
     _SUPPORTED_ATTN_BACKENDS,
     _SUPPORTED_ULYSSES_DEGREES,
@@ -134,8 +135,12 @@ class xFuserMiniMaxH3ImageModel(MiniMaxH3TextEncoderMixin, xFuserModel):
         output_name="minimax_h3_image",
         model_output_type="image",
         resolution_divisor=32,
-        fp8_gemm_module_list=["transformer.transformer_blocks"],
-        fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
+        gemm_targets=GemmTargets(
+            transformer=Select(
+                roots=("transformer.transformer_blocks",),
+                only=("attn.to_qkv", "ff.net.0.proj"),
+            ),
+        ),
         fsdp_strategy={
             "transformer": {
                 "wrap_attrs": ["transformer_blocks"],
@@ -159,7 +164,7 @@ class xFuserMiniMaxH3ImageModel(MiniMaxH3TextEncoderMixin, xFuserModel):
         use_cfg_parallel=False,
         use_parallel_vae=True,
         fully_shard_degree=True,
-        use_fp8_gemms=True,
+        gemm_formats=frozenset({"fp8"}),
         use_hybrid_attn_schedule=True,
         enable_slicing=False,
         enable_tiling=False,

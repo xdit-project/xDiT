@@ -28,7 +28,7 @@ class ModelEntry:
     source: str
     output: str
     diffusers: str | None
-    capabilities: Mapping[str, bool]
+    capabilities: Mapping[str, object]
     cache_methods: tuple[str, ...]
     inputs: str = "Not declared"
 
@@ -93,13 +93,20 @@ def _flag(entry: ModelEntry, name: str) -> str:
     return "✓" if entry.capabilities.get(name, False) else "—"
 
 
-def _int8(entry: ModelEntry) -> str:
-    platforms = [
-        platform
-        for flag, platform in (("use_int8_gemms", "CUDA"), ("use_aiter_int8_gemms", "ROCm gfx950"))
-        if entry.capabilities.get(flag, False)
-    ]
-    return ", ".join(platforms) or "—"
+# The GEMM formats that the precision table shows, in column order.
+GEMM_FORMAT_COLUMNS = ("fp8", "fp4", "fp6", "a6w4", "int8")
+# The formats whose implementations run on different platforms. The table names the platform for them.
+GEMM_FORMAT_PLATFORMS = {"int8": {"torchao": "CUDA", "aiter": "ROCm gfx950"}}
+
+
+def _gemm_format(entry: ModelEntry, format_name: str) -> str:
+    if format_name not in entry.capabilities.get("gemm_formats", ()):
+        return "—"
+    platforms = GEMM_FORMAT_PLATFORMS.get(format_name)
+    if platforms is None:
+        return "✓"
+    implementations = entry.capabilities.get("gemm_implementations", {}).get(format_name) or tuple(platforms)
+    return ", ".join(platforms[implementation] for implementation in implementations)
 
 
 def _model_link(entry: ModelEntry, index: int) -> str:
@@ -167,31 +174,23 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
             or "—"
         )
         lines.append("| " + " | ".join([_model_link(entry, index), *values, vae]) + " |")
+    memory_flags = ("quantize_text_encoder", "enable_tiling", "enable_slicing")
     lines.extend(
         [
             "",
             "## Memory and precision",
             "",
             "[GEMM formats](quantization.md) apply to declared linear-layer targets,",
-            "not the entire model. Text FP8 is a separate opt-in for supported encoders.",
+            "not the entire model. Text encoder means `--quantize_text_encoder`, a separate opt-in for supported encoders.",
             "[VAE tiling and slicing](../methods/parallel_vae.md) are independent memory controls.",
             "",
-            "| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text FP8 | Tiling | Slicing |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            f"| Model | {' | '.join(name.upper() for name in GEMM_FORMAT_COLUMNS)} | Text encoder | Tiling | Slicing |",
+            "| --- |" + " --- |" * (len(GEMM_FORMAT_COLUMNS) + len(memory_flags)),
         ]
     )
-    precision_flags = (
-        "use_fp8_gemms",
-        "use_fp4_gemms",
-        "use_fp6_gemms",
-        "use_a6w4_gemms",
-        "use_int8_gemms",
-        "use_fp8_text_encoder",
-        "enable_tiling",
-        "enable_slicing",
-    )
     for index, entry in enumerate(entries):
-        values = [_int8(entry) if flag == "use_int8_gemms" else _flag(entry, flag) for flag in precision_flags]
+        values = [_gemm_format(entry, name) for name in GEMM_FORMAT_COLUMNS]
+        values.extend(_flag(entry, flag) for flag in memory_flags)
         lines.append("| " + " | ".join([_model_link(entry, index), *values]) + " |")
     lines.extend(
         [

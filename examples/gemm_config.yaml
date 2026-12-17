@@ -2,21 +2,27 @@
 #   --gemm_quantization low=fp4,high=fp6
 #   --gemm_quantization a6w4
 #
+# The keys below select the modules that a low/high profile keeps at the high
+# format. Changing them from these defaults requires a low/high profile.
+#
 # "model" starts with the runner's built-in high-precision targets.
 # Use "none" to start with an empty high-precision target set.
 gemm_high_precision_targets: model
 
 # Module entries must exactly match model-declared target roots, such as
-# transformer_2.blocks. Prefixes are relative to each selected low-precision
-# root, matching existing MXFP4 overrides; suffixes match layer-path endings.
+# transformer_2.blocks. A prefix names a path inside a declared target, such as
+# transformer.blocks.3, or a path relative to each low-precision transformer
+# target, such as 3 for its block 3. Suffixes match layer-path endings, such as
+# attn.to_out.0. Every pattern matches whole path segments: 3 selects block 3
+# and not block 30.
 gemm_high_precision_module_patterns: []
 gemm_high_precision_prefix_patterns: []
 gemm_high_precision_suffix_patterns: []
 
 # For an explicit schedule, uncomment this key and provide exactly one entry
-# per denoising step using the selected profile's format names. Use fp6 or
-# a6w4 instead of fp8 below when selected as the high format. Do not combine
-# this with the simple hybrid schedule CLI flags.
+# per denoising step. Each entry names the low or the high format of the
+# selected profile. Do not combine this with the simple hybrid schedule CLI
+# flags.
 #
 # hybrid_gemm_schedule:
 #   - fp8

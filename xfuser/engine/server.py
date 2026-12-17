@@ -49,8 +49,6 @@ from xfuser.engine.plan import build_plan
 
 # The dispatcher checks this often for a stop request while idle.
 POLL_S = 0.5
-# Kept in step with xfuser.engine.cli, which sets it for the processes it starts.
-SERVE_PIDFILE_ENV = "XDIT_SERVE_PIDFILE"
 
 
 class ServerUnavailable(RuntimeError):
@@ -347,7 +345,7 @@ def _bind(host: str, port: int) -> socket.socket:
     return sock
 
 
-def serve_main(config: DeploymentConfig) -> None:
+def serve_main(config: DeploymentConfig, pidfile: Optional[str] = None) -> None:
     import uvicorn
 
     engine = InferenceEngine(config)
@@ -375,7 +373,6 @@ def serve_main(config: DeploymentConfig) -> None:
         dispatcher.stop()
 
     signal.signal(signal.SIGTERM, stop)
-    pidfile = os.environ.get(SERVE_PIDFILE_ENV)
     if pidfile:
         Path(pidfile).write_text(str(os.getpid()))
 

@@ -24,6 +24,7 @@ def main() -> None:
     parser.add_argument("--config", required=True)
     parser.add_argument("--set", dest="overrides", action="append", default=[])
     parser.add_argument("--request")
+    parser.add_argument("--pidfile")
     args = parser.parse_args()
     config = load_config(args.config, dict(parse_override(text) for text in args.overrides))
 
@@ -37,7 +38,7 @@ def main() -> None:
     else:
         from xfuser.engine.server import serve_main
 
-        serve_main(config)
+        serve_main(config, pidfile=args.pidfile)
 
 
 if __name__ == "__main__":

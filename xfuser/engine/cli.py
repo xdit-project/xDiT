@@ -99,9 +99,6 @@ def _processes_per_node(total: int, nnodes: str) -> int:
     return total // count
 
 
-# Rank 0 of `xdit serve` writes its process id to this file, so the launcher can ask it
-# to stop the deployment cleanly.
-SERVE_PIDFILE_ENV = "XDIT_SERVE_PIDFILE"
 # Seconds to wait for a clean stop before the process group gets SIGTERM.
 STOP_TIMEOUT_S = 60
 
@@ -156,8 +153,12 @@ def _launch(command: str, args: argparse.Namespace, config: DeploymentConfig, ex
     # launch_torchrun exits with the code of the job; the directory goes when it does.
     with tempfile.TemporaryDirectory(prefix="xdit-serve-") as directory:
         pidfile = Path(directory) / "rank0.pid"
-        os.environ[SERVE_PIDFILE_ENV] = str(pidfile)
-        launch_torchrun(torchrun_values, "xfuser.engine.main", module_args + extra, stop=_stop_server(pidfile))
+        launch_torchrun(
+            torchrun_values,
+            "xfuser.engine.main",
+            module_args + extra + ["--pidfile", str(pidfile)],
+            stop=_stop_server(pidfile),
+        )
 
 
 def _registry() -> dict:

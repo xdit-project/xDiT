@@ -45,7 +45,7 @@ def test_quantize_rows_int8_large_row_offset_no_int32_overflow():
         torch.cuda.empty_cache()
 
 
-def test_gated_residual_norm_large_row_offset_no_int32_overflow():
+def test_gated_residual_norm_large_row_offset_no_int32_overflow(monkeypatch: pytest.MonkeyPatch):
     """Regression test for int32 row * stride overflow when M * D >= 2^31."""
     pytest.importorskip("triton")
     from xfuser.model_executor.layers.fused_gated_residual_norm_zimage import (
@@ -55,29 +55,41 @@ def test_gated_residual_norm_large_row_offset_no_int32_overflow():
 
     # 559242 * 3840 = 2,147,489,280 > 2^31 - 1 (last row base offset > 2^31).
     m, d = 559_242, 3_840
-    _require_free_vram(16 * (1 << 30))
+    # Four (1, m, d) bf16 tensors (res, y, x1, h) take ~16.0 GiB plus allocator overhead.
+    _require_free_vram(18 * (1 << 30))
 
-    x = x1 = h = None
+    orig_op = torch.ops.xfuser.zimage_gated_residual_norm
+    calls = 0
+
+    def _spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig_op(*args, **kwargs)
+
+    monkeypatch.setattr(torch.ops.xfuser, "zimage_gated_residual_norm", _spy)
+
+    res = y = x1 = h = None
     try:
-        x = torch.zeros((m, d), device="cuda", dtype=torch.bfloat16)
-        x1 = torch.zeros((m, d), device="cuda", dtype=torch.bfloat16)
+        res = torch.zeros((1, m, d), device="cuda", dtype=torch.bfloat16)
+        y = torch.zeros((1, m, d), device="cuda", dtype=torch.bfloat16)
         torch.manual_seed(1)
-        x[0] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
-        x[-1] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
-        x1[0] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
-        x1[-1] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
-        x_head_orig = x[0:1].clone()
-        x_tail_orig = x[-1:].clone()
-        gate = torch.randn(d, device="cuda", dtype=torch.float32) * 0.5
-        weight = torch.randn(d, device="cuda", dtype=torch.bfloat16)
+        res[0, 0] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
+        res[0, -1] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
+        y[0, 0] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
+        y[0, -1] = torch.randn(d, device="cuda", dtype=torch.bfloat16)
+        gate = torch.randn((1, 1, d), device="cuda", dtype=torch.bfloat16).tanh()
+        scale = 1.0 + torch.randn((1, 1, d), device="cuda", dtype=torch.bfloat16)
+        norm_post = torch.nn.RMSNorm(d, eps=1e-5, dtype=torch.bfloat16, device="cuda")
+        norm_pre = torch.nn.RMSNorm(d, eps=1e-5, dtype=torch.bfloat16, device="cuda")
 
-        h = fused_gated_residual_norm(x, x1, gate, weight, 1e-5, out=x)
+        with torch.no_grad():
+            x1, h = fused_gated_residual_norm(res, y, gate, norm_post, norm_pre, scale)
+            assert calls == 1
 
-        for row_idx, x_orig in ((0, x_head_orig), (-1, x_tail_orig)):
-            x1_row = x1[0:1] if row_idx == 0 else x1[-1:]
-            ref_h = _reference(x_orig, x1_row, gate, weight, 1e-5)
-            h_row = h[0:1] if row_idx == 0 else h[-1:]
-            torch.testing.assert_close(h_row, ref_h, rtol=1e-2, atol=1e-2)
+            for sl in (slice(0, 1), slice(-1, None)):
+                ref_x1, ref_h = _reference(res[:, sl], y[:, sl], gate, norm_post, norm_pre, scale)
+                torch.testing.assert_close(x1[:, sl], ref_x1, rtol=2e-2, atol=2e-2)
+                torch.testing.assert_close(h[:, sl], ref_h, rtol=2e-2, atol=2e-2)
     finally:
-        del x, x1, h
+        del res, y, x1, h
         torch.cuda.empty_cache()

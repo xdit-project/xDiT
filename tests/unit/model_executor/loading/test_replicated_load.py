@@ -1143,6 +1143,70 @@ def test_build_transformer_streams_native_fp4_and_int8_configs(
     assert runner.quantization_ledger.streaming_targets == {"transformer.blocks"}
 
 
+def test_native_nvfp4_load_can_move_the_loaded_model_under_inference_mode(monkeypatch):
+    """Diffusers places the loaded model with ``Module.to``, which inference mode breaks for NVFP4."""
+    nvfp4_tensor = pytest.importorskip(
+        "torchao.prototype.mx_formats.nvfp4_tensor", reason="torchao provides NVFP4Tensor"
+    )
+    from xfuser.model_executor.models.runner_models.loading import format_backends
+    from xfuser.model_executor.models.runner_models.loading.contracts import (
+        QuantizationBackend,
+        QuantizationFormat,
+    )
+
+    adapter = format_backends.TorchaoNvfp4BackendAdapter(
+        backend=QuantizationBackend.TORCHAO,
+        format_=QuantizationFormat.FP4,
+        native_transformer_streaming=True,
+    )
+    monkeypatch.setattr(adapter, "_stream_config_factory", lambda exclusions: object())
+
+    class Wrapper:
+        @classmethod
+        def from_pretrained(cls, model_name, **kwargs):
+            module = torch.nn.Linear(32, 16, bias=False, dtype=torch.bfloat16)
+            module.weight = torch.nn.Parameter(
+                nvfp4_tensor.NVFP4Tensor.to_nvfp4(torch.randn(16, 32, dtype=torch.bfloat16)),
+                requires_grad=False,
+            )
+            return module.to("cpu")
+
+    monkeypatch.setattr(
+        transformer_load,
+        "build_transformer_structure",
+        lambda *args, **kwargs: SimpleNamespace(
+            named_modules=lambda: [
+                ("", object()),
+                ("blocks", object()),
+                ("blocks.0.proj", torch.nn.Linear(1024, 1024)),
+            ],
+            get_submodule=lambda name: object(),
+        ),
+    )
+    monkeypatch.setattr(transformer_load, "native_quantization_device_map", lambda *args: {"": 0})
+    runner = SimpleNamespace(
+        _memory_efficient_fsdp_load=lambda: False,
+        _replicated_broadcast_load=lambda: False,
+        _transformer_quantization_adapter=lambda component: (
+            adapter,
+            ("blocks",),
+        ),
+        settings=SimpleNamespace(
+            fsdp_strategy={},
+            fp8_precision_overrides=None,
+            fp8_precision_override_suffixes=None,
+        ),
+        config=SimpleNamespace(use_hybrid_gemm_schedule=False),
+        _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
+    )
+
+    with torch.inference_mode():
+        loaded = transformer_load.load_transformer(loader_for(runner), Wrapper)
+
+    assert isinstance(loaded.weight, nvfp4_tensor.NVFP4Tensor)
+    assert loaded.weight.device.type == "cpu"
+
+
 def test_build_transformer_records_only_streamed_nvfp4_leaves(monkeypatch):
     from xfuser.model_executor.models.runner_models.loading import format_backends
     from xfuser.model_executor.models.runner_models.loading.contracts import (

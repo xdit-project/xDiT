@@ -11,6 +11,7 @@ from xfuser.core.utils.runner_utils import (
     module_has_nvfp4_weights,
     move_module_to_device,
     quantize_linear_layers_to_nvfp4,
+    route_module_to_through_tensor_moves,
 )
 
 
@@ -178,3 +179,39 @@ def test_quantization_moves_one_bf16_layer_at_a_time_then_the_rest(quantized_lay
         ("layers.2", "Float8DynamicActivationFloat8WeightConfig", ["layers.2.weight"]),
     ]
     assert {param.device.type for param in stack.parameters()} == {"meta"}
+
+
+def test_nvfp4_module_moves_under_inference_mode():
+    """Under inference mode Tensor.to leaves an NVFP4 wrapper reporting its old device, and detaching
+    a weight made outside inference mode raises."""
+    block = _nvfp4_block()
+
+    with torch.inference_mode():
+        move_module_to_device(block, "meta")
+
+    assert block.first.weight.device.type == "meta"
+    assert block.first.weight.qdata.device.type == "meta"
+    assert block.second.weight.device.type == "meta"
+
+
+def test_routed_module_to_moves_nvfp4_weights_tensor_by_tensor(module_to_calls):
+    block = _nvfp4_block()
+    route_module_to_through_tensor_moves(block)
+
+    with torch.inference_mode():
+        assert block.to("meta") is block
+
+    assert module_to_calls == []
+    assert block.first.weight.device.type == "meta"
+    assert block.first.weight.qdata.device.type == "meta"
+    assert block.scale.device.type == "meta"
+
+
+def test_routed_module_to_leaves_dtype_changes_to_module_to(module_to_calls):
+    block = _Block()
+    route_module_to_through_tensor_moves(block)
+
+    block.to(torch.float32)
+
+    assert module_to_calls == [block]
+    assert block.first.weight.dtype == torch.float32

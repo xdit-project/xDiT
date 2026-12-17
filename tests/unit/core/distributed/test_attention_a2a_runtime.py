@@ -350,7 +350,13 @@ class _FakeInputOpWithoutPackedV:
 @pytest.fixture
 def fake_preflight(monkeypatch):
     """Run the preflight against fake MoRI and AITER modules on a given architecture."""
-    shmem = SimpleNamespace(shmem_torch_process_group_init=None, mori_shmem_create_tensor=None, shmem_finalize=None)
+    shmem = SimpleNamespace(
+        shmem_get_unique_id=None,
+        shmem_init_attr=None,
+        MORI_SHMEM_INIT_WITH_UNIQUEID=None,
+        mori_shmem_create_tensor=None,
+        shmem_finalize=None,
+    )
     monkeypatch.setitem(sys.modules, "mori", SimpleNamespace(shmem=shmem))
     monkeypatch.setitem(sys.modules, "mori.shmem", shmem)
     monkeypatch.setattr(fused_a2a_integration, "_prepare_attention_a2a_packed_launcher", lambda: None)

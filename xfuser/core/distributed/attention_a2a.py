@@ -402,7 +402,9 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
                 raise RuntimeError("the Attention A2A output hop requires gfx950")
             _check_attention_output_a2a_contract()
         required_mori = (
-            "shmem_torch_process_group_init",
+            "shmem_get_unique_id",
+            "shmem_init_attr",
+            "MORI_SHMEM_INIT_WITH_UNIQUEID",
             "mori_shmem_create_tensor",
             "shmem_finalize",
         )

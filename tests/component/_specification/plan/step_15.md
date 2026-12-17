@@ -94,7 +94,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `writer` `None`, a closed writer, a writer whose write fails inside `end_with_exception()`, and a broken
       stderr still give exit code 1; the answer to Q15.3.
    5. Imports, in a fresh interpreter: after `import harness.rank_log`, `sys.modules` has no `torch`, no `xfuser`
-      and no `pytest` module.
+      and no `pytest` module. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_rank_log.py`, started as Step 01 defines.
    2. Checklist:

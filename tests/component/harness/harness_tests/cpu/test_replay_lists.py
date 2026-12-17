@@ -1,8 +1,5 @@
 from dataclasses import FrozenInstanceError
-import json
 import os
-import subprocess
-import sys
 
 import pytest
 
@@ -14,6 +11,7 @@ from harness.replay_lists import (
     calls_of_a,
     compare_replay_lists,
 )
+from harness.testing.import_probe import probe_imports
 
 
 REPLAY_LISTS_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../..", "replay_lists.py"))
@@ -334,37 +332,10 @@ def test_result_fields_cannot_be_reassigned(value, field):
         setattr(value, field, None)
 
 
-def test_import_replay_lists_is_isolated_in_fresh_interpreter(tmp_path):
-    code = """
-import json
-import sys
-import harness.replay_lists
+def test_import_replay_lists_is_isolated_in_fresh_interpreter():
+    probe = probe_imports("harness.replay_lists")
 
-print(json.dumps({
-    "file": harness.replay_lists.__file__,
-    "torch": any(name == "torch" or name.startswith("torch.") for name in sys.modules),
-    "xfuser": any(name == "xfuser" or name.startswith("xfuser.") for name in sys.modules),
-    "pytest": any(name == "pytest" or name.startswith("pytest.") for name in sys.modules),
-    "harness_submodules": sorted(name for name in sys.modules if name.startswith("harness.")),
-}))
-"""
-
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=tmp_path,
-        env=os.environ.copy(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-    state = json.loads(completed.stdout)
-    assert os.path.abspath(state["file"]) == REPLAY_LISTS_PATH
+    assert probe.files["harness.replay_lists"] == REPLAY_LISTS_PATH
+    assert probe.loaded("torch", "xfuser", "pytest") == []
     # No other harness module: this also excludes the rank log code (instance_a.md, section 2.3).
-    assert state == {
-        "file": state["file"],
-        "torch": False,
-        "xfuser": False,
-        "pytest": False,
-        "harness_submodules": ["harness.replay_lists"],
-    }
+    assert probe.submodules("harness") == ["harness.replay_lists"]

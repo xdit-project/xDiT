@@ -27,7 +27,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
 5. **Helpers.** The helpers of the tests are in the subpackage `harness/testing/`.
    1. `harness/testing/__init__.py` is empty. Reason: the import of one helper module does not import the other
       helper modules, so a light helper does not load torch through another helper.
-   2. A module name is a noun that names the test double, for example `fake_runner.py` or `path_fakes.py`. No module
+   2. A module name is a noun that names what the module gives the tests, for example `fake_runner.py`, `path_fakes.py` or `import_probe.py`. No module
       name matches `test_*.py` or `*_test.py` ([test_definition.md](test_definition.md), section 1.3.5.2).
    3. The tests import the helpers with absolute names, for example `from harness.testing import path_fakes`. Such a
       name resolves in the same way in the pytest process, in the ranks and in the other child processes.

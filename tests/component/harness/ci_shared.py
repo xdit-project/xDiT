@@ -10,9 +10,7 @@ import yaml
 
 # Shared with CI and subject to the CI refactoring: Experiment fields in
 # /app/.ci/run.py:84-93; ci_refactoring.md section 2.1.
-EXPERIMENT_FIELDS = frozenset(
-    ("name", "tags", "runner", "model", "args", "entrypoint", "num_gpus", "revision")
-)
+EXPERIMENT_FIELDS = frozenset(("name", "tags", "runner", "model", "args", "entrypoint", "num_gpus", "revision"))
 
 
 def read_entries(path: str | PathLike[str]) -> list[Any]:
@@ -35,11 +33,7 @@ def select_entries_by_name(entries: list[Any], entry: str) -> list[Mapping[Any, 
     Shared with CI and subject to the CI refactoring: /app/.ci/run.py:201-208
     and ci_refactoring.md section 2.3.
     """
-    return [
-        item
-        for item in entries
-        if isinstance(item, Mapping) and item.get("name") == entry
-    ]
+    return [item for item in entries if isinstance(item, Mapping) and item.get("name") == entry]
 
 
 def build_flags(model: str, args: Mapping[str, Any]) -> list[str]:

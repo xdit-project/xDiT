@@ -128,11 +128,7 @@ def check_config_name(name: str) -> str:
     the first part of a test case ID are the configuration name itself; this function checks the
     preconditions of that identity.
     """
-    if (
-        not isinstance(name, str)
-        or len(name) > CONFIG_NAME_MAX
-        or not _CONFIG_NAME_RE.fullmatch(name)
-    ):
+    if not isinstance(name, str) or len(name) > CONFIG_NAME_MAX or not _CONFIG_NAME_RE.fullmatch(name):
         raise ValueError(f"{name!r} is not a valid configuration name (TD80)")
     return name
 

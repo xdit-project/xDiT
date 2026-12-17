@@ -98,7 +98,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    6. Rule for N: the log of rank 0 with `started=true`, with `started=false`, absent, and without `world_size`;
       the log of rank 1 absent; a directory with a file of a rank above N-1, which the code ignores.
    7. In a separate interpreter, an import of each module puts no `torch`, no `xfuser` and no `pytest` module
-      into `sys.modules`.
+      into `sys.modules`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_rank_log_reader.py <harness tests>/test_rank_log_model.py`,
       with the packaging of Step 01.

@@ -100,7 +100,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `torch.distributed.elastic.utils.api` gives a text that `RankInput.from_json()` reads as the same rank input.
       The test with a real torchrun start is in Step 60.
    3. The printed command has the form of the location of E23.6.
-   4. In a fresh interpreter, the import of the builder module leaves `sys.modules` without `torch`.
+   4. In a fresh interpreter, the import of the builder module leaves `sys.modules` without `torch`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    5. The code of E23.6.2.3, without a start of torchrun: the rank input that it builds for the configuration of the
       answer to Q29.2 has the instance `"A"`, the cases, the flags with the forced settings of TD90, `expected_flags`
       and `expected_fields`.

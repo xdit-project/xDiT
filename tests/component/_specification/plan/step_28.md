@@ -111,7 +111,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    location of E01.2 (E01.2.1.6 in Step 01).
    1. In a fresh interpreter, `import harness.instance_rank` leaves `sys.modules` without `torch`, without `xfuser` and
       without their submodules, and does not run `main()` ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 17).
+      `harness_tests.md (new file)`: 17). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    2. Errors before the rank log: a wrong number of arguments; a rank input that `RankInput.from_json()` rejects;
       `LOCAL_RANK` and `LOCAL_WORLD_SIZE` that are absent, not canonical (`01`, `+1`, `1.0`) or out of range. Each
       gives exit code 1, a reason on stderr, and no rank log.

@@ -59,10 +59,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       returns the same two objects. The two context managers enter and exit, and `pause_audit()` works when it is
       entered inside itself.
    2. In a fresh interpreter, `import harness.extension_points` leaves `sys.modules` without `torch`, without `xfuser`
-      and without their submodules (instance_a.md section 2.3.3).
+      and without their submodules (instance_a.md section 2.3.3). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    3. If this step creates `support.py` (item 3.2): in a fresh interpreter, `import harness.support` leaves
       `sys.modules` without `torch`, `xfuser` and `pytest` ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 17; instance_a.md sections 2.3 and 2.3.4).
+      `harness_tests.md (new file)`: 17; instance_a.md sections 2.3 and 2.3.4). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    4. If this step creates `support.py` (item 3.2): `SupportFacts` is frozen, and it has the fields of the location of
       E23.2. Otherwise, the test of the class is in the step that the location of E23.2 names for the class.
 9. **Verification command and reviewer checklist.**

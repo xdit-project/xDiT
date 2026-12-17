@@ -85,7 +85,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `import harness.weights_only_env` and the import of the helper module, `sys.modules` has no `torch` and no
       `xfuser` module, none of their submodules, and no `pytest` module
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 17; [instance_a.md](../instance_a.md)
-      sections 2.3.3 and 2.3.4).
+      sections 2.3.3 and 2.3.4). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_rank_input.py`, started as Step 01 defines.
    2. Checklist:

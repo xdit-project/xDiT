@@ -77,7 +77,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    7. `reference`: the content that the location of E32.3 defines, and `json.dumps(reference, allow_nan=False)`
       passes.
    8. In a separate interpreter, an import of the settings module puts no `torch` and no `xfuser` module into
-      `sys.modules`.
+      `sys.modules`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_settings_b.py`, with the packaging of Step 01.
    2. Checklist:

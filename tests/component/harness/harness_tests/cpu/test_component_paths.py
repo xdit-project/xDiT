@@ -1,18 +1,15 @@
 from dataclasses import FrozenInstanceError
-import json
 import os
 import re
-import subprocess
 import sys
 
 import pytest
 
 from harness.component_paths import ComponentPath, PathElement, parse_component_path
+from harness.testing.import_probe import probe_imports
 
 
-COMPONENT_PATHS_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "../..", "component_paths.py")
-)
+COMPONENT_PATHS_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../..", "component_paths.py"))
 
 
 @pytest.mark.parametrize(
@@ -167,34 +164,8 @@ def test_parse_errors_report_requirement_path_and_position(text, requirements, p
         assert repr(extra) in message
 
 
-def test_import_component_paths_is_isolated_in_fresh_interpreter(tmp_path):
-    code = """
-import json
-import sys
-import harness.component_paths
+def test_import_component_paths_is_isolated_in_fresh_interpreter():
+    probe = probe_imports("harness.component_paths")
 
-print(json.dumps({
-    "file": harness.component_paths.__file__,
-    "torch": any(name == "torch" or name.startswith("torch.") for name in sys.modules),
-    "xfuser": any(name == "xfuser" or name.startswith("xfuser.") for name in sys.modules),
-    "pytest": any(name == "pytest" or name.startswith("pytest.") for name in sys.modules),
-}))
-"""
-
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=tmp_path,
-        env=os.environ.copy(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-    state = json.loads(completed.stdout)
-    assert os.path.abspath(state["file"]) == COMPONENT_PATHS_PATH
-    assert state == {
-        "file": state["file"],
-        "torch": False,
-        "xfuser": False,
-        "pytest": False,
-    }
+    assert probe.files["harness.component_paths"] == COMPONENT_PATHS_PATH
+    assert probe.loaded("torch", "xfuser", "pytest") == []

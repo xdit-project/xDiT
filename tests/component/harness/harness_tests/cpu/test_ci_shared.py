@@ -1,8 +1,5 @@
 import copy
-import json
 import os
-import subprocess
-import sys
 
 import pytest
 import yaml
@@ -14,6 +11,7 @@ from harness.ci_shared import (
     read_entries,
     select_entries_by_name,
 )
+from harness.testing.import_probe import probe_imports
 
 CI_SHARED_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../..", "ci_shared.py"))
 
@@ -188,28 +186,8 @@ def test_build_xdit_args_without_num_gpus_only_builds_flags():
     assert list(args["config"].items()) == list(original["config"].items())
 
 
-def test_import_ci_shared_does_not_load_torch_or_xfuser(tmp_path):
-    code = """
-import json
-import sys
-import harness.ci_shared
+def test_import_ci_shared_does_not_load_torch_or_xfuser():
+    probe = probe_imports("harness.ci_shared")
 
-print(json.dumps({
-    "file": harness.ci_shared.__file__,
-    "torch": any(name == "torch" or name.startswith("torch.") for name in sys.modules),
-    "xfuser": any(name == "xfuser" or name.startswith("xfuser.") for name in sys.modules),
-}))
-"""
-
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=tmp_path,
-        env=os.environ.copy(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-    state = json.loads(completed.stdout)
-    assert os.path.abspath(state["file"]) == CI_SHARED_PATH
-    assert state == {"file": state["file"], "torch": False, "xfuser": False}
+    assert probe.files["harness.ci_shared"] == CI_SHARED_PATH
+    assert probe.loaded("torch", "xfuser") == []

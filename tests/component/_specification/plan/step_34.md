@@ -56,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 8. **Required tests.**
    1. In a separate interpreter: after `import harness.instance_b`, `sys.modules` has no `torch` and no `xfuser`
       module and none of their submodules ([instance_a.md](../instance_a.md) section 2.3.3). The same check for
-      `import harness.instance_rank` still passes.
+      `import harness.instance_rank` still passes. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    2. `InstanceB.__init__()`: a valid `reference` for each reference dtype of
       [test_definition.md](../test_definition.md) section 4.1, and each invalid `reference` that the rules of the
       location of E32.3 name.

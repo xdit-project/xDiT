@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from harness.pythonpath import inject_self_to_pythonpath
+from harness.testing.import_probe import probe_imports
 
 
 COMPONENT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
@@ -107,41 +108,12 @@ print(json.dumps({"root": root, "pythonpath": os.environ["PYTHONPATH"], "file": 
     }
 
 
-def test_package_import_is_isolated_in_another_working_directory(tmp_path, monkeypatch):
+def test_package_import_is_isolated_in_another_working_directory(monkeypatch):
     monkeypatch.setenv("PYTHONPATH", "/not-the-package")
     inject_self_to_pythonpath()
-    code = """
-import json
-import sys
-import harness
 
-print(json.dumps({
-    "file": harness.__file__,
-    "torch": "torch" in sys.modules,
-    "xfuser": "xfuser" in sys.modules,
-    "pytest": "pytest" in sys.modules,
-    "harness_submodules": sorted(
-        name for name in sys.modules
-        if name.startswith("harness.")
-    ),
-}))
-"""
+    probe = probe_imports("harness")
 
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=tmp_path,
-        env=os.environ.copy(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-    state = json.loads(completed.stdout)
-    assert os.path.abspath(state["file"]) == os.path.join(COMPONENT_ROOT, "harness", "__init__.py")
-    assert state == {
-        "file": state["file"],
-        "torch": False,
-        "xfuser": False,
-        "pytest": False,
-        "harness_submodules": [],
-    }
+    assert probe.files["harness"] == os.path.join(COMPONENT_ROOT, "harness", "__init__.py")
+    assert probe.loaded("torch", "xfuser", "pytest") == []
+    assert probe.submodules("harness") == []

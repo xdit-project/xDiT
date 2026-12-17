@@ -108,7 +108,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Layer 2: it replaces existing values of the three settings; it adds `args` when the settings have none; the
       key order of Q08.1; `expected_flags` (it starts with `--model` and the model, and `use_torch_compile` gives
       no flag) and `expected_fields`; the merged xDiT settings stay unchanged.
-   4. In a fresh interpreter: the import of the module loads no `torch` and no `xfuser` module.
+   4. In a fresh interpreter: the import of the module loads no `torch` and no `xfuser` module. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    5. The entry helper: `yaml_path=None` with `entry=None` gives an empty mapping; only one of `yaml_path` and
       `entry` set is a `ValueError`; a file without a mapping with the name is a `ValueError`; several items with
       the name give one of them ([test_definition.md](../test_definition.md), sections 3.1.1.1-3.1.1.3). Step

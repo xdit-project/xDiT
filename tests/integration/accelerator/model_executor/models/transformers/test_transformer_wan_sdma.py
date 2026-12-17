@@ -1,4 +1,4 @@
-"""Wan attention with --ulysses_a2a sdma --ulysses_sdma_overlap_qkv: Q/K sent before V is projected."""
+"""Wan SDMA sends whole head groups on gfx942 and Q/K first elsewhere."""
 
 import pytest
 
@@ -50,16 +50,17 @@ def _processor_worker(rank, world_size, init_method, backend):
 
     graph = None
     original_send = ulysses.send
-    calls = 0
+    sends = []
 
-    def counted_send(process_group, gi, packed, tensors=None):
-        # Q/K sent on their own: the Q/K-first path ran.
-        nonlocal calls
-        calls += tensors is not None and tuple(tensors) == (0, 1)
+    def record_send(process_group, gi, packed, tensors=None):
+        sends.append((gi, tuple(tensors) if tensors is not None else None))
         return original_send(process_group, gi, packed, tensors)
 
     try:
         device = _setup(rank, world_size, init_method)
+        # gfx942 keeps the base path for head-group overlap. None sends the whole group.
+        grouped = torch.cuda.get_device_properties(device).gcnArchName.split(":")[0] == "gfx942"
+        qk_first = [(0, (0, 1)), (0, (2,))]
         get_runtime_state().set_attention_backend(backend)
         torch.manual_seed(0)
         attn = WanAttention(256, heads=40, dim_head=128, processor=xFuserWanAttnProcessor()).to(device, torch.bfloat16)
@@ -72,16 +73,16 @@ def _processor_worker(rank, world_size, init_method, backend):
         hidden = torch.randn(1, 257, 256, generator=generator, device=device, dtype=torch.bfloat16)
         angle = torch.randn(1, 257, 1, 128, generator=generator, device=device)
         rotary = angle.cos(), angle.sin()
-        ulysses.send = counted_send
+        ulysses.send = record_send
         compiled = torch.compile(attn, fullgraph=True)
         with torch.no_grad():
             for run in (attn, compiled):
                 _configure("packed", 1)
                 expected = run(hidden, rotary_emb=rotary)
                 _configure("sdma", 1, overlap_qkv=True)
-                before = calls
+                sends.clear()
                 actual = run(hidden, rotary_emb=rotary)
-                assert calls == before + 1, "the Q/K-first path did not run"
+                assert sends == ([(0, None)] if grouped else qk_first)
                 torch.testing.assert_close(actual, expected, rtol=0, atol=0)
             _configure("sdma", 1, overlap_qkv=True)
             graph = torch.cuda.CUDAGraph()
@@ -93,20 +94,21 @@ def _processor_worker(rank, world_size, init_method, backend):
                 _configure("packed", 1)
                 expected = attn(hidden, rotary_emb=rotary)
                 torch.testing.assert_close(captured, expected, rtol=0, atol=0)
-            # The head-group count does not apply: Wan self-attention sends Q/K first in one group.
+            # Only the base path splits heads across the two groups.
             _configure("sdma", 2, overlap_qkv=True)
-            before = calls
+            sends.clear()
             actual = attn(hidden, rotary_emb=rotary)
-            assert calls == before + 1, "the Q/K-first path must run with --ulysses_sdma_head_groups 2"
-            _configure("packed", 1)
+            assert sends == ([(0, None), (1, None)] if grouped else qk_first)
+            # FP8 attention quantizes each group separately. Match the effective group count.
+            _configure("packed", 2 if grouped else 1)
             torch.testing.assert_close(actual, attn(hidden, rotary_emb=rotary), rtol=0, atol=0)
             # Unsupported: FP32 QK norms keep the usual path.
             attn.norm_q.to(torch.float32)
             attn.norm_k.to(torch.float32)
             _configure("sdma", 1, overlap_qkv=True)
-            before = calls
+            sends.clear()
             actual = attn(hidden, rotary_emb=rotary)
-            assert calls == before, "unsupported settings must not send Q/K first"
+            assert sends == [(0, None)]
             _configure("sdma", 1)
             torch.testing.assert_close(actual, attn(hidden, rotary_emb=rotary), rtol=0, atol=0)
     finally:
@@ -120,13 +122,6 @@ def _processor_worker(rank, world_size, init_method, backend):
 
 
 @pytest.mark.parametrize("backend", ["AITER_BF16", "AITER_FP8"])
-def test_sdma_processor_sends_qk_first_and_matches_packed(accelerator_ranks, backend):
-    """Wan self-attention through its SDMA processor: Q/K sent before V, eager, compiled and
-    captured, with any head-group setting; unsupported calls keep the usual path."""
-    import torch
-
-    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
-    if arch == "gfx942":
-        # xFuserWanSdmaAttnProcessor.sdma_qk_first keeps gfx942 on the base path.
-        pytest.skip("the Q/K-first path is off on gfx942")
+def test_sdma_processor_send_order_and_packed_parity(accelerator_ranks, backend):
+    """Check Wan SDMA sends and compare eager, compiled, and captured outputs with packed attention."""
     accelerator_ranks(_processor_worker, world_size=2, timeout=900, args=(backend,))

@@ -47,7 +47,7 @@ Backlinks:
 The encoded call identifier is not shortened. A data file name over `NAME_MAX` (255 bytes) makes the call UNSUPPORTED, so it is neither dumped nor replayed. A metrics file name over 255 bytes raises `ValueError` during collection, so that case cannot be collected. Each non-ASCII character takes 6 to 12 bytes in an encoded name, so long or non-ASCII paths hit the limit sooner. The 255-byte limit is documented only for ext4, XFS, Btrfs and tmpfs.
 
 Backlinks:
-1. [component_paths.md:614-617](component_paths.md#L614-L617)
+1. [component_paths.md:627-630](component_paths.md#L627-L630)
 2. [requirements.md:644](requirements.md#L644)
 3. [requirements_appendix_a.md:28-29](requirements_appendix_a.md#L28-L29)
 4. [requirements_appendix_a.md:121-125](requirements_appendix_a.md#L121-L125)
@@ -106,8 +106,8 @@ Backlinks:
 An `nn.ModuleList` or `nn.ModuleDict` is callable but has no `forward`, so a path that ends at it usually gets NOT_REACHED without a diagnostic. A path can index only an `nn.ModuleDict` with `[key]`; other mappings (for example a `dict` with string keys) are path errors, so components behind them cannot be listed. Elements that end with an index and cannot be intercepted (for example `funcs[0]` holding a plain function) are path errors.
 
 Backlinks:
-1. [component_paths.md:115-117](component_paths.md#L115-L117)
-2. [component_paths.md:247-249](component_paths.md#L247-L249)
+1. [component_paths.md:118-120](component_paths.md#L118-L120)
+2. [component_paths.md:250-252](component_paths.md#L250-L252)
 3. [requirements.md:296-300](requirements.md#L296-L300)
 
 ## 12 Path validity depends on the selected cases and can differ between A and B
@@ -115,8 +115,8 @@ Backlinks:
 Stages 2 and 3 of the path checks see only the selected cases, so a path that is valid alone can get a path error when an earlier selected path also matches. A stage 1 path error in an earlier path can change which later paths are valid, and A and B check their paths separately, so the result can differ between them. The affected cases then fail. The specification calls this a limitation of version 1 and gives no fix.
 
 Backlinks:
-1. [component_paths.md:224-226](component_paths.md#L224-L226)
-2. [component_paths.md:310-311](component_paths.md#L310-L311)
+1. [component_paths.md:227-229](component_paths.md#L227-L229)
+2. [component_paths.md:313-314](component_paths.md#L313-L314)
 3. [requirements.md:337](requirements.md#L337)
 
 ## 13 Path errors that need a model are found only after A is initialized
@@ -132,9 +132,9 @@ Backlinks:
 A direct `m.forward(...)`, a call through a reference saved before the interception (for example xDiT's `original_decode`) and a call through the class are real calls, but the harness does not capture them. The call counts and call identifiers therefore do not cover every call that the component receives. The attribute rule captures only calls that read the element from its attribute on the owner object.
 
 Backlinks:
-1. [component_paths.md:127-131](component_paths.md#L127-L131)
-2. [component_paths.md:432-435](component_paths.md#L432-L435)
-3. [component_paths.md:591-592](component_paths.md#L591-L592)
+1. [component_paths.md:130-134](component_paths.md#L130-L134)
+2. [component_paths.md:445-448](component_paths.md#L445-L448)
+3. [component_paths.md:604-605](component_paths.md#L604-L605)
 4. [requirements.md:296-300](requirements.md#L296-L300)
 
 ## 15 Interception of non-module objects uses monkey patches
@@ -149,30 +149,30 @@ Backlinks:
 The counters have no lock, and the forward-hook stack pairing relies on properly nested calls in one thread. The assumption that xDiT calls components from one thread is not verified. If it fails, counts and hook pairing can break without a detected error.
 
 Backlinks:
-1. [component_paths.md:365-369](component_paths.md#L365-L369)
-2. [component_paths.md:385-386](component_paths.md#L385-L386)
+1. [component_paths.md:368-372](component_paths.md#L368-L372)
+2. [component_paths.md:388-389](component_paths.md#L388-L389)
 
 ## 17 Wrong output records after re-raised exceptions and failing pre-hooks
 
 If a module re-raises the exception that its caller is handling, the forward hook sees the same exception before and after the call and records the output as None. An earlier failing pre-hook in a recursive call, or an unpopped stack entry left by a caught non-`Exception` `BaseException`, can make the forward hook pop the wrong entry. No check detects these wrong records.
 
 Backlinks:
-1. [component_paths.md:395-399](component_paths.md#L395-L399)
+1. [component_paths.md:398-402](component_paths.md#L398-L402)
 
 ## 18 A caught `BaseException` leaves a call open
 
 A `BaseException` that is not an `Exception` (for example `KeyboardInterrupt`) skips `call_ended()`. This usually ends the rank, but if code catches it, the call stays open and the case cannot pass.
 
 Backlinks:
-1. [component_paths.md:462-464](component_paths.md#L462-L464)
+1. [component_paths.md:475-477](component_paths.md#L475-L477)
 
 ## 19 Hook registration of module components is not tested
 
 A torch error during hook registration ends the rank as a crash (IA80) with no per-case diagnostic, because CP15 has no hook test.
 
 Backlinks:
-1. [component_paths.md:253](component_paths.md#L253)
-2. [component_paths.md:363-364](component_paths.md#L363-L364)
+1. [component_paths.md:256](component_paths.md#L256)
+2. [component_paths.md:366-367](component_paths.md#L366-L367)
 
 ## 20 Reuse runs check stored data, not the current code or settings
 
@@ -451,3 +451,12 @@ Backlinks:
 1. [prototype_changes.md:86-91](prototype_changes.md#L86-L91)
 2. [pytest_integration.md:89-94](pytest_integration.md#L89-L94)
 3. [plan/step_73.md:22-26](plan/step_73.md#L22-L26)
+
+## 47 Intercepted objects cannot be pickled
+
+While the interceptions are installed, which is until the rank ends ([component_paths.md](component_paths.md), section 5.1.4), `pickle.dumps()` and `torch.save()` fail for an object whose class the tracker swapped ([component_paths.md](component_paths.md), section 5.3) and for the owner object of an attribute wrapper ([component_paths.md](component_paths.md), section 5.4), also when the object is inside other data. The subclass and the wrapper have the names of the original class and of the original value, so pickle finds the originals under these names and rejects the objects. The data files of the harness hold only tensors and the containers of FD30.3, so only code under test that pickles such an object fails, and its error message does not name the harness.
+
+Backlinks:
+1. [component_paths.md](component_paths.md), sections 5.3.2.2 and 5.4.2
+2. [_facts/class-swap-breaks-pickle.md](_facts/class-swap-breaks-pickle.md)
+3. [_facts/attr-wrapper-breaks-pickle.md](_facts/attr-wrapper-breaks-pickle.md)

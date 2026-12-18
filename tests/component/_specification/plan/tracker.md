@@ -19,7 +19,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [06](step_06.md) | code | Component path syntax parser | 01, 02 | 01 | done |
 | [07](step_07.md) | code | Pure RL80 replay-list functions | 01, 02 | 01 | done |
 | [08](step_08.md) | code | Merged xDiT settings and layer-2 forced settings | 01, 02, 05 | 01 | done |
-| [09](step_09.md) | code | Call interception mechanisms | 01, 02 | 01 | pending |
+| [09](step_09.md) | code | Call interception mechanisms | 01, 02 | 01 | done |
 | [10](step_10.md) | code | `resolve_paths` stage 1 | 01, 02, 06, 09 | 01 | pending |
 | [11](step_11.md) | code | `resolve_paths` stages 2 and 3 | 01, 10 | 01 | pending |
 | [12](step_12.md) | code | `CallObserver`, `CallTracker`, counters, and `<call_id>` | 01, 09, 10, 11 | 01 | pending |

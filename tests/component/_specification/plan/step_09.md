@@ -112,8 +112,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       of the harness pushes (the guard for the empty stack); a start that raises, alone and inside a nested call
       of the same module (the outer call still gets its own entry); the handler gets the arguments of the caller
       when a pre-hook that is registered earlier replaces the arguments (CP85.1.1); counting off (no call of
-      start or end, no entry on the stack); a call that no case selects (no end); the two limitations of
-      [component_paths.md](../component_paths.md), section 5.2.6, with the behavior that the section describes.
+      start or end, no entry on the stack); a call that no case selects (no end); the two situations of
+      [component_paths.md](../component_paths.md), section 5.2.6, with assertions only of the behavior that stays
+      true after any valid fix: the caller gets its result or its exception, no warning occurs, each selected start
+      gets exactly one end, and the stack is empty afterwards.
    2. Subclass factory and class swap: a plain callable object; an object of a class with `__slots__`; an object
       of a class with the metaclass `ABCMeta`; `inspect.signature` gives the signature of the original
       `__call__`; the subclass has the `__name__`, `__qualname__` and `__module__` of the original class; two

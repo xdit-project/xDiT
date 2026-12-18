@@ -63,7 +63,7 @@ the cast of RL100.2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
     fixture applies the settings of B as the third layer of test_definition.md section 3.2. The check after the parse
     (test_definition.md section 3.2.4.3) covers all settings of this layer: list each setting of B (IB10), and
     whether layer 3 sets it or removes it. The configuration fixture gives these settings to the rank in the fields
-    `expected_flags` and `expected_fields` of the rank input (instance_a.md sections 2.2 and 3.4, item 3). Layer 3 also
+    `expected_flags` and `expected_fields` of the rank input (instance_a.md sections 2.2 and 3.4.3). Layer 3 also
     resets backend-specific attention options (`solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`,
     `sparseattn_block_size`, `mha_v4_kv_splits`, `use_sparseattn_head_balance`, `use_spargeattn_head_balance`),
     `attention_a2a`/`attention_a2a_hadamard`/`attention_a2a_output`, and `ulysses_a2a`/`ulysses_sdma_*` so B does not
@@ -110,7 +110,7 @@ the cast of RL100.2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
        `(shared_value, local_state)` (instance_a.md section 6.4.1);
     7. `lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases)`: the list of A's
        calls, the calls for CALL_A_NOT_APPROPRIATE, and the calls for CALL_A_NOT_FOUND (instance_a.md section 6.4.2);
-    8. `cast_inputs_of_a(args, kwargs)`: the cast of RL100.2 (IB18, item 19). instance_a.md section 2.4 gives the
+    8. `cast_inputs_of_a(args, kwargs)`: the cast of RL100.2 (IB18; `instance_b.md`: 19). instance_a.md section 2.4 gives the
        contract: the method does not mutate the arguments or the objects in them, the result has the structure of the
        arguments with one object for each object that they contain several times (FD30.1), and each tensor that the
        method does not cast stays the same object, so the alignment check skips exactly the tensors of the cast
@@ -141,12 +141,12 @@ the cast of RL100.2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
     FlexAttention path when its kernel cannot run
     ([kernel.py:36-45](../../../xDiT/xfuser/core/attention/backends/vsa_h3/kernel.py#L36-L45)), and its `Spec` has no
     `fallback` ([spec.py:29-36](../../../xDiT/xfuser/core/attention/backends/vsa_h3/spec.py#L29-L36)), though
-    `Sparsity.H3` is already UNSUPPORTED in version 1 (the unsupported.md section, item 9).
+    `Sparsity.H3` is already UNSUPPORTED in version 1 (`unsupported.md`: 9).
 17. The audit of IB30 uses `model_execution_context()` around `runner.run(input_args)` and RL100.4's
     `target(*args, **kwargs)`, and `pause_audit()` (re-entrant counter inside the `TorchDispatchMode`) inside `Capture`
     (instance_a.md sections 2.4, 5.1.4, 5.2, and 7.2.4; User's decision). Thus harness saves, clones, reads, casts,
     comparisons, `all_gather_object()`, and barriers never trigger false-positive IB30 warnings.
-18. The links at instance_b.md:100 (instance_a.md section 2, item 1) change to instance_a.md sections 3 and 4. The link
+18. The links at instance_b.md:100 (instance_a.md section 2.1) change to instance_a.md sections 3 and 4. The link
     at instance_b.md:117 (instance_a.md section 4.3, the algorithm of the fidelity check) changes to instance_a.md
     section 7.2. RL100 has one fidelity check replay (item 3).
 19. The cast of RL100.2 (IB18) keeps the sizes, the strides, the storage offsets and the storage sharing of the
@@ -185,7 +185,7 @@ function writes).
    fidelity check override flags (IA50, IA60, PM40.4, PM80). For a call that A dumped and B did not make, the
    requirements have CALL_A_NOT_FOUND (HLS17 row 26). For a call of B's final replay list that some rank of A did not
    dump or marked CASE_CALLS_MISMATCH, they have CALL_A_NOT_APPROPRIATE (HLS17 row 27). For a call whose replay of the
-   inputs of A is missing after a crash or a hang, they have HLS17 row 6 (the instance_b.md section, item 12).
+   inputs of A is missing after a crash or a hang, they have HLS17 row 6 (`instance_b.md`: 12).
 3. Section 1: the case state. The test function gets the results of the configuration fixture and the rank logs
    (TD40, PM20).
 4. Section 2.6 and section 6.2: TM60 writes one record for each run of the test function that computed at
@@ -300,7 +300,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
       of an option ([cli.py:114-141](../../../xDiT/xfuser/cli.py#L114-L141)), so an `args` key `nproc_per_node`
       overrides `num_gpus`.
    4. Mark these lines of the launcher as a copy of the order of the steps of `main()`. The refactor of `cli.py`
-      removes the copy (the future_work/index.md section, item 12).
+      removes the copy (`future_work/index.md`: 12).
    5. The checks of the harness (HL120): N is `int()` of the last value of `--nproc_per_node` and is at least 1,
       `int()` of the value of `--nnodes` is 1, and `int()` of the value of `--node_rank` is 0.
       The strings that torchrun maps to a device count, for example `auto`, `cpu`, `gpu` and `xpu`
@@ -387,7 +387,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     torchrun fails. This is the responsibility of the user, as for other parallel sessions (FD10; user decision,
     2026-12-07). Document it.
 22. The launcher prints the reason of a nonzero exit to stderr (TD140). The configuration fixture puts it into the
-    message of the error of PM10 rule 1 (the pytest_integration.md section, item 10).
+    message of the error of PM10.1 (`pytest_integration.md`: 10).
 23. `duration_excluded` (RL70; [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section
     5.7) counts only the saves of the capture. The counter grows only when a save ends, so the deadline `run` still
     applies to a rank that hangs in a save. The launcher sees the duration of a save of the inputs only in the next
@@ -444,12 +444,12 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
    that applies layers 2 and 3 of test_definition.md section 3.2: `expected_flags` with the shared flag builder, from
    `--model <model>` and the keys that layers 2 and 3 set; `expected_fields` with the argparse `dest` names of the
    settings that layers 2 and 3 set or remove. It gives the launcher the xDiT settings of the instance, `expected_flags`,
-   `expected_fields`, and in B the field `reference` (the processes.md section, item 12).
+   `expected_fields`, and in B the field `reference` (`processes.md`: 12).
 9. The case fixture issues the warnings of PM85 together with those of PM80: one warning for each instance of the
    configuration whose rank logs have the instance-level CRASHED or HANGED, whatever the pytest outcome is, also in a
    rerun.
 10. If the launcher exits with a nonzero code, the configuration fixture puts the reason that the launcher prints to
-    stderr into the message of the error of PM10 rule 1 (TD140).
+    stderr into the message of the error of PM10.1 (TD140).
 11. `harness/__init__.py` exports its public names lazily and imports no harness module, no torch, no xfuser and no
     pytest at module level (test_definition.md section 1.3). The modules of the fixtures and of `test_c` can import
     pytest and torch at module level, because `harness/__init__.py` imports them only at the first access to a public
@@ -495,8 +495,7 @@ format), UC6.
       type, for example `numpy.float64`; the containers, for example a named tuple, are not kept.
 
    Recommendation: item 9.2, because the checks use only the names and the leaves (TM10, TM20). Per user decision
-   (2026-12-09), neither the fidelity check (instance_a.md section 7.7.3) nor the test function (the checks.md section,
-   item 12) compares the types of the containers, and `read_outputs()` always returns the flat mapping of item 9.2
+   (2026-12-09), neither the fidelity check (instance_a.md section 7.7.3) nor the test function (`checks.md`: 12) compares the types of the containers, and `read_outputs()` always returns the flat mapping of item 9.2
    (item 18).
 10. Component paths can contain characters other than ASCII: a name is any Python identifier in NFKC form (CP30), so
     the `case=` and `call=` fields and the `element=` and `cases=` fields of the CP85.6 records can contain them. Say
@@ -524,7 +523,7 @@ format), UC6.
        REPLAY_WRITE_FAILED in phase=replay. instance_a.md section 7.2.1 relies on this rule and does not check the
        basename in phase=replay.
 13. FD30.3: list the types that the inputs can contain. `torch.save()` must be able to save each type, and the cast of
-    B must be able to find each tensor in it (the instance_b.md section, item 19).
+    B must be able to find each tensor in it (`instance_b.md`: 19).
     1. Both inputs and outputs use `is_supported_tensor(value)` of `harness/data_files.py` (instance_a.md section
        5.4.1): `type(value) in (torch.Tensor, torch.nn.Parameter)`, `value.layout == torch.strided`,
        `not value.is_nested`, `value.device.type in ("cpu", "cuda")`, `not value.is_quantized`, and `value.dtype` not
@@ -557,8 +556,7 @@ format), UC6.
     the serializer of FD30.
 15. The link at files.md:104 (instance_a.md section 3, for an object that the serializer cannot save) changes to
     instance_a.md section 5, where the capture is.
-16. After a kill, the last line of a rank log can have no `\n`, and the launcher starts its records on a new line (the
-    processes.md section, item 15). The line of the rank then ends with `\n` but is not a valid record. Define how the
+16. After a kill, the last line of a rank log can have no `\n`, and the launcher starts its records on a new line (`processes.md`: 15). The line of the rank then ends with `\n` but is not a valid record. Define how the
     shared rank-log reader treats it so the launcher, the pytest part, and `InstanceB.after_run_shared()` (which reads
     rank r of A in phase=after_run after a killed A under TD115; instance_a.md section 6.4.1.2) all skip that
     launcher-terminated truncated line while still raising on missing files, I/O errors, or unexpected corrupt records.
@@ -621,17 +619,16 @@ Coverage: TD200, IB80 (the backends of B), RL40, RL60 (UNSUPPORTED calls), FD30.
 3. Section 2: UNSUPPORTED applies to one call, not to one case (RL60).
    [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 5.5.1 lists all conditions: a
    data file name longer than 255 bytes (FD40), an unsupported input type / cyclic container / uninitialized dataclass
-   field (FD30.3, item 4), an input dtype outside section 5.3.3 (`torch.complex32` excluded), any input with
+   field (FD30.3; `unsupported.md`: 4), an input dtype outside section 5.3.3 (`torch.complex32` excluded), any input with
    `t.is_neg()`, any input with `nbytes % element_size != 0`, a failed clone or failed write, a TM40 output rejection
    (non-`str` mapping key, unsupported value, cyclic container, or uninitialized dataclass field), an output tensor
    failing `is_supported_tensor()` (not exact `torch.Tensor`/`torch.nn.Parameter`, nested, non-strided, not `cpu`/`cuda`,
    quantized, or `int1`-`int7`/`uint1`-`uint7`), or an output tensor with dtype `torch.float4_e2m1fn_x2` or `bits*`
    (User's decision). Refer to instance_a.md section 5.5.1 instead of a second copy.
-4. Section 2, item 2: a call is UNSUPPORTED when its inputs contain a value that FD30.3 does not permit (the files.md
-   section, item 13), for example an `nn.Module` (a diffusers attention processor gets one, component_paths.md section
+4. Section 2.2: a call is UNSUPPORTED when its inputs contain a value that FD30.3 does not permit (`files.md`: 13), for example an `nn.Module` (a diffusers attention processor gets one, component_paths.md section
    1.1), a tensor subclass other than `nn.Parameter`, a sparse or a nested tensor, or a tensor on a device other than
    `cpu` and `cuda`. The item has no future-work entry yet
-   ([bugs.md:51](../../../xDiT/tests/component/bugs.md#L51-L51)); the future_work/index.md section, item 7, adds it.
+   ([bugs.md:51](../../../xDiT/tests/component/bugs.md#L51-L51)); a later item adds it (`future_work/index.md`: 7).
 5. Verify every code link again at xDiT commit `cfaab4d`.
 6. Section 1: an instance is also UNSUPPORTED when a forced setting of TD90, or in B a setting of B (IB10, IB80), does
    not take effect after the parse, for example because of an `args` key with `-` in place of `_` (test_definition.md
@@ -683,7 +680,7 @@ Coverage: HL90, the xDiT interfaces that the harness uses.
 6. Section 2: the launcher of the harness uses the private functions `_launcher_parser()` and
    `_shortened_launcher_flag()` of `xfuser/cli.py` (HL120; test_definition.md section 3.1.5.5 and 3.1.6.4). In
    version 1, the steps of `main()` ([cli.py:181-197](../../../xDiT/xfuser/cli.py#L181-L197)) stay in `main()` (HL90),
-   and the launcher copies their order (the future_work/index.md section, item 12).
+   and the launcher copies their order (`future_work/index.md`: 12).
 7. Section 2: the interfaces of xDiT that the rank program uses (instance_a.md sections 2.2, 3 and 4):
    `setup_logging()` of `xfuser/runner.py`, `FlexibleArgumentParser`, `xFuserArgs.add_runner_args()`,
    `xFuserModelRunner` with `config`, `model`, `print_args()`, `preprocess_args()`, `initialize()`, `run()` and
@@ -806,9 +803,9 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
       in NFKC form, digits other than ASCII, and the call number 0 on the last element.
    2. The path checks (section 4): each path error of section 4.5; the order of the paths and the rule that a path
       with a parent error fixes no parent (section 4.3); the parent none, and one element two times in one path
-      (section 4.3, item 3); disjoint and overlapping paths (section 4.4); the text in brackets on an `nn.ModuleDict`
+      (section 4.3.3); disjoint and overlapping paths (section 4.4); the text in brackets on an `nn.ModuleDict`
       with keys that have only digits; the attribute test with an owner that has `__slots__`, with a property that has
-      a setter, and with an owner whose `__setattr__` raises (section 4.2, item 4.3).
+      a setter, and with an owner whose `__setattr__` raises (section 4.2.4.3).
    3. The interception (section 5): hooks with nested calls and exceptions, also a call during the handling of another
       exception, an unmatched forward hook after an earlier pre-hook fails (empty-stack guard, section 5.2.3), and the
       limitations of section 5.2.6; the class swap, also of an object of a class with `__slots__` and of a class with a
@@ -848,7 +845,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     numbers other than `LOCAL_RANK` or world size other than W (instance_a.md section 4.3: `exception=` with
     `RuntimeError`, exit code 1); and verifying `model_execution_context()` / `pause_audit()` exclude harness ops from
     IB30.
-13. Tests of the launcher steps of HL120 (the processes.md section, item 9): `nproc_per_node` in `args` together with
+13. Tests of the launcher steps of HL120 (`processes.md`: 9): `nproc_per_node` in `args` together with
     `num_gpus` (the value in `args` wins); `nproc_per_node: auto`; `nnodes: 2`; `node_rank: 1`; a shortened option, for
     example `nnode`; a flag error; and `help: true`. Each error is a launcher failure (TD140).
 14. CALL_A_NOT_APPROPRIATE (HLS17 row 27) in the tests of item 10 and in the tests of the launcher (both missing DUMPED
@@ -867,17 +864,16 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     another new interpreter, `import harness.support` and `import harness.rank_input`, then check that `sys.modules`
     has no `pytest` module (instance_a.md section 2.3.4; test_definition.md section 1.3).
 18. `PYTHONOPTIMIZE`: an empty value and integer `0` are allowed, while non-zero or non-integer values are launcher
-    failures (TD140; the processes.md section, item 11.1). `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS`: the value
-    `1` and a value that `int()` rejects are launcher failures, and `0` is not (the processes.md section, item 17).
+    failures (TD140; `processes.md`: 11.1). `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS`: the value
+    `1` and a value that `int()` rejects are launcher failures, and `0` is not (`processes.md`: 17).
     `TORCH_FORCE_WEIGHTS_ONLY_LOAD`: the values `1`, `Y`, `yes` and `TRUE` are launcher failures, and `0` and an empty
-    value are not (the processes.md section, item 24).
+    value are not (`processes.md`: 24).
 19. The check of the expected settings (instance_a.md section 3.4.3): an `args` key with `-` in place of `_`,
     and an abbreviation of the flag of a forced setting, give UNSUPPORTED. In B, `gemm_quantization` `none` and a
     removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives UNSUPPORTED.
 20. The warnings of PM85: one warning for each instance with an instance-level CRASHED or HANGED, also when the cases
     fail, and also in a rerun.
-21. Tests of FD30 (the module of the data files; instance_a.md sections 5.3 and 7.5; the instance_b.md section, item
-    19):
+21. Tests of FD30 (the module of the data files; instance_a.md sections 5.3 and 7.5; `instance_b.md`: 19):
     1. Round trips of inputs with a slice at a storage offset, a transpose, an expanded tensor (stride 0), a flat view
        of the same storage and a conj view: the same dtype, device, sizes, strides, storage offset, storage size and
        storage bytes, one shared storage after the read, and one object for an object that the inputs contain two

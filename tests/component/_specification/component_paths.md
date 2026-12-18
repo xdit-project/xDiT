@@ -400,13 +400,23 @@ Each reason starts with the requirement ID and names the element as the path wri
    and the capture records a wrong output. Similarly, if an earlier pre-hook fails during a recursive call of the same
    module (or after a caught non-`Exception` `BaseException` leaked an unpopped entry on the stack), the forward hook
    can pop the wrong call's entry. These are limitations of version 1 (HL70).
+7. **Copies of the module.** `copy.copy()` and `copy.deepcopy()` of a module keep its hooks, so a call of a copy runs
+   the hooks of the tracker, with the copy as their `module` argument
+   ([module-copy-keeps-hooks.md](_facts/module-copy-keeps-hooks.md)). A copy is not the object of the element (CP15),
+   and it shares the stack of section 5.2.3 with the module. Thus both hooks return at once, before they use the
+   stack, if their `module` argument is not the module on which the tracker registered them. This also covers a copy
+   that code made before the registration: it shares the hook dictionaries, so its hooks also run for the module.
 
 ### 5.3 Other objects of the object rule: class swap (CP85.2)
 
 1. The tracker sets the class of the object to a subclass of its class: `obj.__class__ = <subclass>`.
 2. The subclass:
-   1. is made with the metaclass of the original class, `type(cls)(cls.__name__, (cls,), namespace)`, so that a
-      class with a metaclass, for example `ABCMeta`, also works;
+   1. is made by a call of the metaclass of the original class, `type(cls)(cls.__name__, (cls,), namespace)`, as a
+      `class` statement with the base `cls` makes a class: the subclass gets the metaclass of the original class, for
+      example `ABCMeta`, and a `__call__` that the metaclass of that metaclass overrides also runs. Plain
+      `type(cls.__name__, (cls,), namespace)` also gives the metaclass of the original class, but it does not run such
+      a `__call__`. Unlike a `class` statement, the call does not run `__prepare__` of the metaclass
+      ([type-call-uses-base-metaclass.md](_facts/type-call-uses-base-metaclass.md));
    2. has the `__name__`, `__qualname__` and `__module__` of the original class, because code can look up a class by
       its name (CP85.2.2);
    3. defines `__slots__ = ()`, so that its instances keep the memory layout of the original class (CP85.2.2).

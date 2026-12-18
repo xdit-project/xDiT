@@ -35,6 +35,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       handler. An exception of torch during the registration of a hook passes to the caller (section 5.1.5).
    3. **Counting** (section 5.1.3). The interceptions update the counters and report calls only inside `with
       tracker.counting():`. Outside this context, the counters do not change, and the observer gets no call.
+      Counting changes only when a context starts or ends, and each call of a tracked element ends with the
+      counting state with which it started. Use `counting()` only around the run of the runner: then each call that
+      starts inside the context also ends inside it, also when it raises, because torch calls the `always_call`
+      forward hook inside its `except` block, before the exception leaves the `with` block. The mechanisms of Step 09
+      depend on this invariant: the hooks check counting at the start and at the end of a call, and the class swap
+      and the attribute wrapper check it only at the start. A call that ends with another counting state than it
+      started with therefore gives undefined results, for example a started call without its `call_ended()`, or the
+      end of another open call of the same module with a wrong result (hooks), or an end reported with counting off
+      (class swap and attribute wrapper). A future context that excludes nested calls from counting
+      must turn counting on again before the open outer call ends. A change of this design needs the user's
+      decision.
    4. **Counters** (section 6.1; CP80). Each tracked element of the paths without a path error has one counter
       for all paths. The counter is 0 before the run. At a call of an element, the tracker adds 1 to the counter
       of the element, then sets the counters of its children, of their children, and so on, to 0 (section 3.4.3),

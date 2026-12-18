@@ -298,3 +298,60 @@ YAML anchors and aliases can give self-containing lists and mappings, which surv
 
 1. A path parameter needs a type check that rejects `bool` and `int` before `open()`.
 2. Otherwise `True` or `1` reads and closes the standard output of the process.
+
+## module-copy-keeps-hooks.md
+
+`copy.copy()` and `copy.deepcopy()` of an `nn.Module` keep its forward hooks, so calls of the copy run the hooks of the original.
+
+1. Hooks that intercept one module also see calls of its copies, unless they check `module is` the original.
+2. Such calls would change the counters of the original element and could be captured as its calls.
+
+## class-swap-breaks-pickle.md
+
+An object whose class the class swap replaced fails `pickle.dumps()` and `torch.save()` until the swap is undone; its copies keep the subclass.
+
+1. Code that pickles a tracked object of the class swap fails while the interception is installed.
+2. The class swap test of the path checks leaves pickling intact, because it undoes the swap.
+
+## attr-wrapper-owner-copies.md
+
+Copies of an owner object keep the attribute wrapper, so their method calls run on the original owner and count as calls of the element.
+
+1. A tracked `pipe.scheduler.step` changes the Cosmos3 omni and LTX-2.x runs, which deep-copy the scheduler and step the copies.
+2. Calls of owner copies are captured as element calls, although CP15 excludes them.
+3. A wrapper in `vars(owner)` cannot detect shallow copies; a fix needs another mechanism or a documented limitation.
+
+## wrapper-object-deepcopy.md
+
+An attribute wrapper object whose `__deepcopy__` deep-copies the original value leaves deep copies of the owner unwrapped; shallow copies still share it.
+
+1. Solution 4.1 of attribute_wrapper_copies.md works for deep copies and keeps `inspect.signature()`.
+2. `inspect.isfunction()` of the attribute becomes false, which can change branches.
+
+## ltx2-scheduler-deepcopy.md
+
+The diffusers LTX-2 pipelines of the xDiT LTX-2.x runners deep-copy the scheduler in each call and step the copy.
+
+1. A tracked `pipe.scheduler.step` changes every LTX-2.x run and counts the audio steps.
+2. Affected-code lists for owner copies include the LTX-2.x runners, not only Cosmos3.
+
+## type-call-uses-base-metaclass.md
+
+A three-argument `type(name, (cls,), ns)` creates the class with the metaclass of `cls`, as `type(cls)(...)` does, unless a meta-metaclass overrides `__call__`.
+
+1. For `ABCMeta` and similar metaclasses, `type(...)` and `type(cls)(...)` of component_paths.md section 5.3.2.1 agree.
+2. Tests cannot tell `type(...)` from `type(cls)(...)` without a meta-metaclass `__call__`; such mutants are equivalent.
+
+## attr-wrapper-breaks-pickle.md
+
+While an attribute wrapper is installed, its owner object fails `pickle.dumps()` and `torch.save()`; a `partial` original gives `AttributeError`.
+
+1. Code that pickles an owner of a tracked attribute element fails while the interception is installed.
+2. For `pipe.scheduler.step`, the harness makes a picklable scheduler unpicklable; the xDiT VAE likely is already.
+
+## shallow-copy-shares-hooks.md
+
+A module and its shallow copy made before the installation share the harness hooks; if both are tracked, one call starts its element twice.
+
+1. Hooks that skip copies only by `handler.element_of(mod)` double-count such a module pair.
+2. A hook check `mod is module` of the installed module removes the double start and still skips copies.

@@ -309,7 +309,7 @@ These files contain binding statements and other up-to-date information.
 7. [plan.md](plan.md) and all files in `./plan/` directory: the harness implementation plan
 8. [_facts/index.md](_facts/index.md): reports about various experiments clarifying platform and implementation behavior.
 9. [known_limitations.md](known_limitations.md): known limitations that aren't a future work
-10. [future_work/index_new.md](future_work/index_new.md) and [future_work/ci_refactoring.md](future_work/ci_refactoring.md): future work items.
+10. [future_work/index_new.md](future_work/index_new.md) and files in `future_work/` directory linked from it are future work items.
 
 ### 3. Outdated files
 

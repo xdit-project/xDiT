@@ -1015,10 +1015,10 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, quan
                         expected = plain(attn, x, rotary)
                         _configure("sdma", groups, overlap_qkv=True)
                         # Each group's GEMM (MXFP6 too) computes its rows of the whole projection
-                        # exactly; a wider FP8 group's may take another hipBLASLt kernel, a bf16 step
-                        # apart. Compiled, the norm stays in fp32 where the eager reference rounds
-                        # to bf16 in between; the FlyDSL pack rounds once, after its fp32 rotation,
-                        # with a fast rsqrt: differences of a bf16 step.
+                        # exactly; a wider FP8 group's may take another hipBLASLt kernel, with bf16
+                        # rounding differences. Compiled, the norm stays in fp32 where the eager
+                        # reference rounds to bf16 in between; the FlyDSL pack rounds once, after its
+                        # fp32 rotation, with a fast rsqrt. rtol 1.6e-2 allows two to four bf16 steps.
                         torch.testing.assert_close(
                             actual,
                             expected,

@@ -108,5 +108,6 @@ def test_grouped_q_k_v_projection_is_the_separate_projections_columns(per_token_
     for g in range(len(grouped._xfuser_sdma_qkv_layout[1])):
         taken = getattr(index, f"_xfuser_sdma_qkv_w{g}")[:, 0].long()
         actual = usp_sdma._group_projection(grouped, x, g)
-        # The grouped GEMM is wider, so hipBLASLt may pick another kernel: a bf16 step at most.
+        # The grouped GEMM is wider, so hipBLASLt may pick another kernel: bf16 rounding differences.
+        # rtol 1.6e-2 allows two to four bf16 steps.
         torch.testing.assert_close(actual, separate[..., taken], rtol=1.6e-2, atol=1e-5)

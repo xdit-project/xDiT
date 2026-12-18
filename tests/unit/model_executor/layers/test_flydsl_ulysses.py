@@ -151,10 +151,12 @@ def _gathered_preflight(monkeypatch, ranks):
         torch.cuda, "get_device_properties", lambda device: SimpleNamespace(gcnArchName="gfx950:sramecc+:xnack-")
     )
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(flydsl_ulysses, "_link", lambda: "pcie")
     dist = flydsl_ulysses.dist
     monkeypatch.setattr(dist, "is_initialized", lambda: True)
     monkeypatch.setattr(dist, "get_world_size", lambda: len(ranks))
     monkeypatch.setattr(dist, "get_process_group_ranks", lambda group: list(ranks[0][2]))
+
     def gather(out, local):
         assert local[0] is None, local
         out[:] = ranks
@@ -180,13 +182,121 @@ def test_preflight_fails_on_every_rank_when_any_rank_cannot_run(monkeypatch, ran
         _gathered_preflight(monkeypatch, ranks)
 
 
-def test_shapes_past_the_op_cap_use_the_default_all_to_all(monkeypatch):
-    warnings = []
-    monkeypatch.setattr(flydsl_ulysses, "_OPS", {i: object() for i in range(flydsl_ulysses._MAX_OPS)})
-    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", warnings.append)
+def _fake_aiter(monkeypatch, error=None):
+    """Stub AITER's op and the group plumbing around it; returns the shapes each build was asked for."""
+    built = []
+
+    class Op:
+        def __init__(self, *, shape, **kwargs):
+            built.append(shape)
+            if error is not None:
+                raise error
+
+    module = SimpleNamespace(AttentionA2AIntraNodeOp=Op)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.attention_a2a_intranode", module)
+    monkeypatch.setattr(flydsl_ulysses, "_OPS", {})
+    monkeypatch.setattr(flydsl_ulysses, "_FAILED", set())
+    monkeypatch.setattr(flydsl_ulysses, "_cpu_group", lambda ranks: None)
     monkeypatch.setattr(flydsl_ulysses.dist, "get_process_group_ranks", lambda group: [0, 1])
-    assert flydsl_ulysses._op(object(), (1, 8, 4, 128), torch.device("cpu")) is None
-    assert len(warnings) == 1
+    monkeypatch.setattr(flydsl_ulysses.dist, "get_rank", lambda group: 0)
+    return built
+
+
+def _shape(seq):
+    return (1, seq, 8, 128)
+
+
+def test_the_op_cap_counts_attention_shapes_not_ops(monkeypatch):
+    _fake_aiter(monkeypatch)
+    warnings = []
+    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", warnings.append)
+    cpu = torch.device("cpu")
+    for seq in range(4):
+        assert flydsl_ulysses._op("qkv", None, _shape(seq), cpu) is not None
+        assert flydsl_ulysses._op("out", None, _shape(seq), cpu) is not None
+    assert flydsl_ulysses._op("qkv", None, _shape(4), cpu) is None
+    assert flydsl_ulysses._op("out", None, _shape(4), cpu) is None
+    assert len(warnings) == 2 and "XDIT_FLYDSL_ULYSSES_MAX_SHAPES" in warnings[0]
+
+
+def test_the_op_cap_is_configurable(monkeypatch):
+    _fake_aiter(monkeypatch)
+    monkeypatch.setenv("XDIT_FLYDSL_ULYSSES_MAX_SHAPES", "1")
+    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", lambda reason: None)
+    cpu = torch.device("cpu")
+    assert flydsl_ulysses._op("qkv", None, _shape(0), cpu) is not None
+    assert flydsl_ulysses._op("qkv", None, _shape(1), cpu) is None
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_a_bad_op_cap_is_rejected(monkeypatch, value):
+    monkeypatch.setenv("XDIT_FLYDSL_ULYSSES_MAX_SHAPES", value)
+    with pytest.raises(ValueError, match="positive integer"):
+        flydsl_ulysses.max_shapes()
+
+
+def test_a_shape_aiter_cannot_build_falls_back_once_and_is_not_retried(monkeypatch):
+    built = _fake_aiter(monkeypatch, error=ValueError("V4 V output requires seq_local divisible by 32"))
+    warnings = []
+    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", warnings.append)
+    for _ in range(3):
+        assert flydsl_ulysses._op("qkv", None, _shape(7), torch.device("cpu")) is None
+    assert built == [_shape(7)]
+    assert len(warnings) == 1 and "divisible by 32" in warnings[0]
+    assert not flydsl_ulysses._OPS
+
+
+@pytest.mark.parametrize("kind", ["qkv", "out"])
+def test_an_exchange_under_graph_capture_warns_and_uses_rccl(monkeypatch, kind):
+    warnings = []
+    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", warnings.append)
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+    monkeypatch.setattr(flydsl_ulysses, "_group", lambda name: None)
+    monkeypatch.setattr(flydsl_ulysses, "_op", lambda *args: pytest.fail("built an op under capture"))
+    marker = torch.full((2,), 7.0)
+    monkeypatch.setattr(flydsl_ulysses, "_qkv_rccl", lambda q, k, v, group: [marker.clone() for _ in range(3)])
+    monkeypatch.setattr(flydsl_ulysses, "_out_rccl", lambda o, group: marker.clone())
+    x = torch.zeros(1, 4, 8, 128, dtype=torch.bfloat16)
+    if kind == "qkv":
+        results = flydsl_ulysses._flydsl_ulysses_qkv(x, x, x, "g")
+    else:
+        results = [flydsl_ulysses._flydsl_ulysses_out(x, "g")]
+    assert all(torch.equal(r, marker) for r in results)
+    assert warnings == [flydsl_ulysses._CAPTURED]
+
+
+def _single_rank_preflight(monkeypatch, link):
+    monkeypatch.setattr(torch.version, "hip", "7.0")
+    module = SimpleNamespace(AttentionA2AIntraNodeOp=object)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.attention_a2a_intranode", module)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda device: SimpleNamespace(gcnArchName="gfx942:sramecc+:xnack-")
+    )
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(flydsl_ulysses, "_link", link)
+    monkeypatch.setattr(flydsl_ulysses.dist, "is_initialized", lambda: False)
+    flydsl_ulysses.preflight(None)
+
+
+def test_preflight_rejects_xgmi_unless_allowed(monkeypatch):
+    with pytest.raises(RuntimeError, match="XDIT_FLYDSL_ULYSSES_ALLOW_XGMI=1"):
+        _single_rank_preflight(monkeypatch, lambda: "xgmi")
+    monkeypatch.setenv("XDIT_FLYDSL_ULYSSES_ALLOW_XGMI", "1")
+    _single_rank_preflight(monkeypatch, lambda: "xgmi")
+
+
+def test_preflight_reports_an_unknown_link(monkeypatch):
+    def unreadable():
+        raise ValueError("cannot tell if this host has xGMI or PCIe links. Set AITER_FLY_AR_LINK")
+
+    with pytest.raises(RuntimeError, match="AITER_FLY_AR_LINK"):
+        _single_rank_preflight(monkeypatch, unreadable)
+
+
+def test_preflight_rejects_a_bad_op_cap(monkeypatch):
+    monkeypatch.setenv("XDIT_FLYDSL_ULYSSES_MAX_SHAPES", "0")
+    with pytest.raises(RuntimeError, match="XDIT_FLYDSL_ULYSSES_MAX_SHAPES"):
+        _single_rank_preflight(monkeypatch, lambda: "pcie")
 
 
 @pytest.mark.parametrize(("mode", "plain"), [("default", True), ("flydsl", False)])

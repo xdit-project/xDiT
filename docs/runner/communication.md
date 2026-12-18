@@ -132,10 +132,17 @@ dtype bf16 and heads divisible by the Ulysses degree. Ring attention, joint tens
 grouped-query K/V, extra Ulysses inputs and head balancing stay on regular collectives
 with a warning. `--attention_a2a` and `--use_fp8_comms` are mutually exclusive with it.
 At startup every rank checks for ROCm on `gfx942` or `gfx950`, AITER's FlyDSL attention
-all-to-all, and Ulysses groups within one host; the run stops if any check fails.
-The transport keeps receive buffers for up to four exchange shapes; further shapes use
-regular collectives with a warning. The exchanges are issued from the host, so a compiled
-transformer runs them between its CUDA graph partitions.
+all-to-all, PCIe links between the GPUs, and Ulysses groups within one host; the run
+stops if any check fails. The transport is untested on xGMI, where AITER would pick
+other receive memory; `XDIT_FLYDSL_ULYSSES_ALLOW_XGMI=1` runs it there anyway. If AITER
+cannot read the link type, set `AITER_FLY_AR_LINK` to `pcie` or `xgmi`.
+
+The transport keeps receive buffers for up to four attention shapes, each with one input
+and one output exchange; `XDIT_FLYDSL_ULYSSES_MAX_SHAPES` changes that limit. Further
+shapes, and shapes AITER cannot build an exchange for, use regular collectives with a
+warning. The exchanges are issued from the host, so a compiled transformer runs them
+between its CUDA graph partitions; one that runs during CUDA graph capture uses regular
+collectives and warns.
 
 ## FP8 communication
 

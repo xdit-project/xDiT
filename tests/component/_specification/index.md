@@ -23,7 +23,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    a documented limitation.
 4. Use this principle for every decision that neither the requirements nor this specification make.
 5. Rejected alternatives that are worth an implementation, and the work that removes the limitations of version 1,
-   are in [future_work/index.md](future_work/index.md).
+   are in [future_work/index_new.md](future_work/index_new.md). Items of [future_work/index.md](future_work/index.md) from outdated specification version might also apply.
 6. Future versions of the harness will run dozens of configurations across dozens of models, so all the relevant
    code should be properly modularized to prevent duplication in future.
 7. Known limitations that aren't a future work are documented in [known_limitations.md](known_limitations.md)
@@ -76,8 +76,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
 11. Markers of the component tests, and CI integration.
 12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5,
-    IB15, IB30, RL70, RL80, RL100, FD30.3, FD30.5 and FD30.7. [future_work/index.md](future_work/index.md) lists the future work for the
-    limitations of version 1.
+    IB15, IB30, RL70, RL80, RL100, FD30.3, FD30.5 and FD30.7.
 
 ## 3. Terms
 

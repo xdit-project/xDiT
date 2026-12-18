@@ -57,9 +57,21 @@ def _fp8_per_token_gemm(x: torch.Tensor, weight: torch.Tensor, weight_scale: tor
     """x [M, K] bf16, weight [N, K] FP8, weight_scale [1, N] float32 -> [M, N] bf16."""
     if x.shape[0] == 0:
         return x.new_empty((0, weight.shape[0]))
-    aiter = _hipblaslt()
     x_fp8, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
-    return aiter.hipb_mm(
+    return row_scaled_gemm(x_fp8, x_scale, weight, weight_scale)
+
+
+@_fp8_per_token_gemm.register_fake
+def _(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
+    return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.bfloat16)
+
+
+def row_scaled_gemm(
+    x_fp8: torch.Tensor, x_scale: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor
+) -> torch.Tensor:
+    """hipBLASLt's row-scaled FP8 GEMM of an input already quantized per row: x_fp8 [M, K] with its
+    float32 [M, 1] scales, weight [N, K] FP8 with its [1, N] scales -> [M, N] bf16."""
+    return _hipblaslt().hipb_mm(
         x_fp8,
         weight.t(),
         solution_index=-1,
@@ -67,11 +79,6 @@ def _fp8_per_token_gemm(x: torch.Tensor, weight: torch.Tensor, weight_scale: tor
         scaleA=x_scale,
         scaleB=weight_scale,
     )
-
-
-@_fp8_per_token_gemm.register_fake
-def _(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
-    return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.bfloat16)
 
 
 def fp8_per_token_linear(
@@ -83,9 +90,16 @@ def fp8_per_token_linear(
     if x.dtype != torch.bfloat16:
         x = x.to(torch.bfloat16)
     output = torch.ops.xfuser.fp8_per_token_gemm(x.contiguous(), weight, weight_scale)
+    return linear_output(output, bias, input.dtype, original_shape[:-1])
+
+
+def linear_output(
+    output: torch.Tensor, bias: Optional[torch.Tensor], dtype: torch.dtype, leading_shape
+) -> torch.Tensor:
+    """The per-token linear's output from its GEMM's [M, N]: with ``bias``, in ``dtype``, as [*leading_shape, N]."""
     if bias is not None:
         output = output + bias
-    return output.to(input.dtype).view(*original_shape[:-1], weight.shape[0])
+    return output.to(dtype).view(*leading_shape, output.shape[-1])
 
 
 def gather_rows(linears, rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

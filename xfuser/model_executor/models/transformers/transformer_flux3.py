@@ -129,11 +129,16 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
     The QK norm and RoPE act per head, so Q/K/V are projected one head group at a time and
     each group's exchange overlaps the next group's projection
     (usp_sdma.grouped_qkv_attention). With FlyDSL, one kernel per group norms and rotates Q/K
-    and writes them, with V, straight into the group's send buffer. Calls that path does not
+    and writes them, with V, straight into the group's send buffer. A per-token FP8 output
+    projection quantizes its input where the exchange leaves it. Calls that path does not
     cover take the base path.
     """
 
     sdma_grouped_qkv = True
+
+    @staticmethod
+    def sdma_out_proj(attn: Flux3Attention) -> torch.nn.Module:
+        return attn.to_out[0]
 
     def __call__(
         self,
@@ -167,11 +172,10 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
                 )
                 if serves_fp8(hidden_states)
                 else None,
+                out_proj=self.sdma_out_proj(attn),
             )
             if grouped is not None:
-                hidden_states = grouped.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype)
-                hidden_states = attn.to_out[0](hidden_states)
-                return attn.to_out[1](hidden_states)
+                return attn.to_out[1](grouped)
         return super().__call__(attn, hidden_states, attention_mask, image_rotary_emb)
 
 

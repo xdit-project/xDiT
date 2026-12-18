@@ -156,6 +156,10 @@ class RuntimeState(metaclass=ABCMeta):
             self.runtime_config.attention_a2a,
             self.attention_backend,
         )
+        # Who issues the SDMA sends, before compilation or a call asks.
+        from xfuser.model_executor.layers.usp_sdma import resolve_kernel_issue
+
+        resolve_kernel_issue(self.runtime_config.ulysses_a2a, self.parallel_config.ulysses_degree)
         if self.runtime_config.pre_attention_monokernel:
             from xfuser.model_executor.layers.monokernel import require_pre_attention_monokernel
 

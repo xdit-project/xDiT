@@ -30,12 +30,15 @@ validated upstream on `gfx942` and `gfx950`; measure latency on your workload.
 
 SDMA pays where each rank's share of the sequence is large. With a small share, its
 cost per exchange outweighs the overlap, and every head group adds exchanges.
-`--ulysses_sdma_kernel_issue` lowers that cost: a GPU kernel issues the copies instead
-of the host, so CUDA graphs replay the exchange and the transformer keeps its graphs.
+Kernel-issued sends lower that cost: a GPU kernel issues the copies instead of the host,
+so CUDA graphs replay the exchange and the transformer keeps its graphs.
+`--ulysses_sdma_kernel_issue` selects who issues the sends. Its default, `auto`, selects
+the kernel where the kernel can issue them (see the options below).
 FLUX.3-klein-base on eight MI355X (`gfx950`), CFG parallel with `--ulysses_degree 4`,
-latency against the default all-to-all:
+latency against the default all-to-all, with host-issued sends
+(`--ulysses_sdma_kernel_issue off`) and kernel-issued sends (`on`):
 
-| Size | `--ulysses_a2a sdma` | with `--ulysses_sdma_overlap_qkv` | with `--ulysses_sdma_kernel_issue` | with both |
+| Size | Host-issued | Host-issued, with `--ulysses_sdma_overlap_qkv` | Kernel-issued | Kernel-issued, with `--ulysses_sdma_overlap_qkv` |
 | --- | --- | --- | --- | --- |
 | 1024x1024 | +34% (+7% with `--ulysses_sdma_head_groups 1`) | +34% | -10% | -14% |
 | 1536x1536 | -5% | -10% | -12% | -16% |
@@ -45,16 +48,17 @@ latency against the default all-to-all:
 The other models ran on the same machine with `--ulysses_degree 8` and no CFG parallel.
 MiniMax-H3 at 768x1344 was 7% faster, and 10% with `--ulysses_sdma_overlap_qkv`.
 Z-Image at 1088x1920, FLUX.2-dev at 1024x1024, and Qwen-Image and Qwen-Image-Edit at
-2048x2048 were 4% to 12% slower with `--ulysses_a2a sdma`. With
-`--ulysses_sdma_kernel_issue` as well, FLUX.2-dev was 5% faster than the default
-all-to-all, Z-Image and Qwen-Image 1% to 2% faster, and MiniMax-H3 as fast as without it.
+2048x2048 were 4% to 12% slower with host-issued sends. With kernel-issued sends,
+FLUX.2-dev was 5% faster than the default all-to-all, Z-Image and Qwen-Image 1% to 2%
+faster, and MiniMax-H3 as fast as with host-issued sends.
 On `gfx950` the FLUX.3-klein-base image is not bit-identical to the default
 all-to-all's (42 to 43 dB PSNR at 2048x2048) but repeats from run to run, with either
 option.
 On eight MI325X (`gfx942`), where FLUX.3-klein-base stores its linear weights
 transposed, `--ulysses_sdma_overlap_qkv` took 2048x2048 another 4% below
-`--ulysses_a2a sdma` alone (46 dB PSNR from its image, which repeats from run to run).
-There, with `--ulysses_degree 8` and `--ulysses_sdma_kernel_issue`, FLUX.2-dev at
+`--ulysses_a2a sdma` alone, both with host-issued sends (46 dB PSNR from its image,
+which repeats from run to run).
+There, with `--ulysses_degree 8` and kernel-issued sends, FLUX.2-dev at
 1024x1024 was 5% faster than the default all-to-all and Z-Image at 1088x1920 9% slower
 (1% slower with `--ulysses_sdma_head_groups 1`); FLUX.3-klein-base and MiniMax-H3 were
 as fast as with host-issued copies. The images repeat from run to run, and with one
@@ -72,7 +76,9 @@ xdit --model flux-3-image-klein-base --prompt "A lighthouse on a rocky coast" \
 ```
 
 Use one node with peer-accessible GPUs. The transport builds with `hipcc` on first
-use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
+use, or loads a prebuilt library from `XDIT_SDMA_LIB`. With `--ulysses_sdma_kernel_issue
+auto` and more than one Ulysses rank, first use is at startup, where the runtime checks
+the library. See the
 [build script](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/sdma/build.py).
 `--attention_a2a` and SDMA are mutually exclusive.
 
@@ -80,9 +86,24 @@ use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
 | --- | --- |
 | `--ulysses_sdma_head_groups` | Splits each rank's heads into groups; default 2, or 1 with 3 K/V heads per rank. Exchanges overlap other groups' attention. |
 | `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy. Wan sends Q/K before projecting V, without that copy, in one head group; on `gfx942` it keeps the base path, whose head groups overlap more. With CPU offload, only Wan's approach applies. |
-| `--ulysses_sdma_kernel_issue` | Issues the copies from a GPU kernel on the compute stream instead of from the host: CUDA graphs replay the exchange, and a send costs no host work. Validated on `gfx942` and `gfx950`. Needs a ROCm installation that ships the KFD thunk as a static library (`libhsakmt.a` with its headers), which the transport links to open copy-engine queues of its own. |
+| `--ulysses_sdma_kernel_issue` | Selects who issues the copies: a GPU kernel (`on`), the host (`off`), or the kernel where it can, else the host (`auto`, the default). The flag without a value means `on`. |
 
-These options require `--ulysses_a2a sdma`. Unsupported calls fall back to regular
+A kernel on the compute stream that issues the copies lets CUDA graphs replay the
+exchange, and a send costs no host work. It needs a transport library built with the
+KFD thunk. The library gets the thunk where the ROCm installation ships it as a static
+library (`libhsakmt.a` with its headers), which the transport links to open copy-engine
+queues of its own. Kernel-issued sends are validated on `gfx942` and `gfx950`; on other
+architectures, `on` needs `XDIT_SDMA_ALLOW_UNTESTED=1`. `on` fails where the library
+has no thunk or the architecture is not validated. `auto` selects kernel-issued sends
+where every rank has a library with the thunk and a validated GPU. Elsewhere it selects
+host-issued sends, and each rank logs a warning that gives the reason.
+The transport issues the sends of one set of ranks in one way only. Thus `auto` also
+selects host-issued sends at `--ulysses_degree 2` with `--parallel_vae_impl sharded` and
+`--parallel_vae_halo sdma`: the halo's host-issued pairs of ranks can match the Ulysses
+groups.
+
+These options require `--ulysses_a2a sdma`, except `--ulysses_sdma_kernel_issue auto`
+and `off`. Unsupported calls fall back to regular
 collectives with a warning: Ring, FP8 communication with extra per-head inputs,
 PipeFusion KV caching, head balancing, sparse kernels, attention masks, and certain
 padded joint-text layouts.
@@ -92,9 +113,12 @@ time, that needs a kernel that quantizes each group as it packs it (FLUX.3 on
 `gfx950` or `gfx942` with FlyDSL); without one, Q/K/V are projected whole and
 quantized before the exchange. Wan's Q/K-first path quantizes Q/K in its packing
 kernel (`gfx950` with FlyDSL); elsewhere it takes the base path.
-While SDMA is selected without `--ulysses_sdma_kernel_issue`, the runner disables
-transformer CUDA graphs because host-issued copies cannot replay; other components
-can retain their graphs.
+While the host issues the SDMA sends (`--ulysses_sdma_kernel_issue off`, or `auto`
+where a kernel cannot issue them), the copies run outside CUDA graphs, because
+host-issued copies cannot replay. A runner that would compile the transformer with
+CUDA graphs compiles it without them, except LTX-2, LTX-2.3 and LTX-2.5: these
+compile the transformer's blocks with CUDA graphs and keep them, and the copies run
+outside the graphs. Other components can retain their graphs.
 Where `--ulysses_sdma_overlap_qkv` projects Q/K/V one head group at a time, it also
 compiles the transformer in Inductor's deterministic mode and without persistent
 reductions: per-group projections leave a reduction whose block size Inductor would

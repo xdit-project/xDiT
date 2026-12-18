@@ -106,6 +106,13 @@ class xFuserWanModel(xFuserModel):
             return None
         return super()._compile_warmup_steps(input_args)
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the Wan VAE decoder alongside the transformers."""
+        return True
+
+    def _compile_vae_decoder(self, mode: str = "default") -> None:
+        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, nhwc_convs=True)
+
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:
     """Remap a LightX2V-format state dict key to the diffusers WanTransformer3DModel naming."""

@@ -87,6 +87,21 @@ def _(
     )
 
 
+@torch.library.custom_op("xfuser::mxfp6_quantize", mutates_args=())
+def mxfp6_quantize(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """``input_2d`` packed as the A6W6 GEMMs take their A: codes and E8M0 scales."""
+    return require_aiter(_A6W6).quant_mxfp6_gemm(input_2d)
+
+
+@mxfp6_quantize.register_fake
+def _(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    packed, scale = require_aiter(_A6W6).mxfp6_gemm_pack_size(*input_2d.shape)
+    return (
+        input_2d.new_empty(packed, dtype=torch.uint8),
+        input_2d.new_empty(scale, dtype=torch.uint8),
+    )
+
+
 # AITER's A6W6 operand layout (gemm_op_a6w6.pack_big_torch and pack_scale_torch): tiles of 256
 # rows by 128 columns, each holding its 32-column blocks' 24 bytes split 16 + 8 into two
 # regions, then the tile's 1024 E8M0 scales in a layout of their own.

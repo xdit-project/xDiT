@@ -142,6 +142,43 @@ def test_forward_matches_diffusers_on_one_rank(single_rank):
     torch.testing.assert_close(actual, expected)
 
 
+@pytest.mark.parametrize("text_kv_cache", [False, True])
+def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, text_kv_cache):
+    from xfuser.model_executor.layers import cross_kv_cache, fused_ffn
+
+    monkeypatch.setattr(cross_kv_cache, "_MODULES", {})
+    _, wrapper = _models()
+
+    wrapper.use_post_attention_monokernel(text_kv_cache=text_kv_cache)
+
+    for block in wrapper.blocks:
+        assert block.forward.__func__ is transformer_wan.fused_block_forward
+        assert block.ffn.forward.__func__ is fused_ffn.fused_ffn_forward
+        assert (id(block.attn2) in cross_kv_cache._MODULES) == block.attn2.processor.text_kv_cache == text_kv_cache
+        assert not block.attn1.processor.text_kv_cache
+    assert wrapper._text_kv_cache == text_kv_cache
+    # The ops the fused block calls are registered.
+    assert hasattr(torch.ops.xfuser, "adaln_modulation") and hasattr(torch.ops.xfuser, "norm_quant")
+
+
+def test_sdma_processor_passes_the_fused_blocks_inputs_on():
+    """The fused block's packed input and residual reach the base path under the SDMA processor."""
+    from xfuser.model_executor.layers import usp_sdma
+
+    processor = transformer_wan.xFuserWanAttnProcessor(is_cross_attention=True)
+    processor.__class__ = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
+    seen = []
+
+    def base(self, attn, hidden_states, encoder_hidden_states, rotary_emb, prequantized=None, residual_gate=None):
+        seen.append((prequantized, residual_gate))
+        return "out"
+
+    with mock.patch.object(transformer_wan.xFuserWanAttnProcessor, "_call_standard", base):
+        assert processor._call_standard("attn", "x", "text", None, "packed", "residual") == "out"
+
+    assert seen == [("packed", "residual")]
+
+
 class _QuantizedLinear(torch.nn.Module):
     """Stands in for a quantized GEMM module that replaces nn.Linear: packed weights, no `weight`."""
 

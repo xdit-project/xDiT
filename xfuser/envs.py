@@ -117,10 +117,8 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     # the sharded decode's kernels on one rank.
     "XDIT_VAE_SHARDED_SINGLE_RANK": lambda: os.environ.get("XDIT_VAE_SHARDED_SINGLE_RANK", "1"),
     # FlyDSL Ulysses all-to-all (--ulysses_a2a flydsl): how many attention shapes may hold an op
-    # pair, each with its own fine-grained IPC receive buffers; and whether to run on hosts with xGMI
-    # links, where the transport is untested.
+    # pair, each with its own fine-grained IPC receive buffers.
     "XDIT_FLYDSL_ULYSSES_MAX_SHAPES": lambda: os.environ.get("XDIT_FLYDSL_ULYSSES_MAX_SHAPES", "4"),
-    "XDIT_FLYDSL_ULYSSES_ALLOW_XGMI": lambda: os.environ.get("XDIT_FLYDSL_ULYSSES_ALLOW_XGMI", "0"),
 }
 
 

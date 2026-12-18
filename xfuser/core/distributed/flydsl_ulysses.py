@@ -21,7 +21,7 @@ _warned = set()
 WORLD_SIZES = (2, 4)
 _HEAD_DIM = 128
 _ARCHS = ("gfx942", "gfx950")
-# Interconnects the transport is benchmarked on; others need XDIT_FLYDSL_ULYSSES_ALLOW_XGMI=1.
+# Interconnects the transport is benchmarked on; it runs on others with a warning.
 _LINKS = ("pcie",)
 
 # Keyed by (kind, ranks, device, shape), kind being "qkv" or "out". Each attention shape takes one
@@ -76,12 +76,6 @@ def preflight(group: dist.ProcessGroup) -> None:
         arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
         if arch not in _ARCHS:
             raise RuntimeError(f"needs {' or '.join(_ARCHS)}, found {arch}")
-        link = _link()
-        if link not in _LINKS and _env("XDIT_FLYDSL_ULYSSES_ALLOW_XGMI") != "1":
-            raise RuntimeError(
-                f"benchmarked on {' and '.join(_LINKS)} links only, and this host has {link}; "
-                "set XDIT_FLYDSL_ULYSSES_ALLOW_XGMI=1 to run it anyway"
-            )
         max_shapes()
     except Exception as exc:  # noqa: BLE001 - reported collectively below
         error = f"{type(exc).__name__}: {exc}"
@@ -96,6 +90,22 @@ def preflight(group: dist.ProcessGroup) -> None:
             failures.append(f"Ulysses ranks {list(members)} span several hosts")
     if failures:
         raise RuntimeError("--ulysses_a2a flydsl cannot run: " + "; ".join(failures))
+    if not dist.is_initialized() or dist.get_rank(group) == 0:
+        _warn_if_untested_link()
+
+
+def _warn_if_untested_link() -> None:
+    """The link only affects speed: the output matches RCCL bit for bit on any link."""
+    try:
+        link = _link()
+    except Exception as exc:  # noqa: BLE001 - only decides whether to warn
+        logger.warning(f"--ulysses_a2a flydsl: cannot tell the GPU link type ({exc}); it is benchmarked on PCIe only")
+        return
+    if link not in _LINKS:
+        logger.warning(
+            f"--ulysses_a2a flydsl on {link} links: untested there (benchmarked on {' and '.join(_LINKS)} only) "
+            "and may be slower than --ulysses_a2a default"
+        )
 
 
 def unsupported_reason(

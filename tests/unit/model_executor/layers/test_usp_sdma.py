@@ -223,36 +223,37 @@ def test_kernel_issue_setting_reaches_the_runtime_config(monkeypatch, given, set
 
 
 @pytest.mark.parametrize(
-    ("ulysses_degree", "halo", "setting", "expected"),
+    ("changed", "expected"),
     [
-        (2, "sdma", "auto", "off"),
-        # No 2-rank Ulysses group, or a halo whose sends a kernel may issue too: nothing shared.
-        (4, "sdma", "auto", "auto"),
-        (2, "auto", "auto", "auto"),
-        (2, "nccl", "auto", "auto"),
+        ({}, "off"),
+        # Each row changes one condition, and nothing is shared: no SDMA Ulysses, no 2-rank Ulysses
+        # group, no sharded VAE, or a halo whose sends a kernel may issue too or that uses no SDMA.
+        ({"ulysses_a2a": "default"}, "auto"),
+        ({"ulysses_degree": 4}, "auto"),
+        ({"use_parallel_vae": False}, "auto"),
+        ({"parallel_vae_impl": "distvae"}, "auto"),
+        ({"parallel_vae_halo": "auto"}, "auto"),
+        ({"parallel_vae_halo": "nccl"}, "auto"),
         # Asked for: the transport raises when the second user of those ranks asks the other way.
-        (2, "sdma", "on", "on"),
+        ({"ulysses_sdma_kernel_issue": "on"}, "on"),
     ],
 )
-def test_auto_takes_the_host_beside_a_host_issued_vae_halo_on_the_same_ranks(
-    monkeypatch, ulysses_degree, halo, setting, expected
-):
+def test_auto_takes_the_host_beside_a_host_issued_vae_halo_on_the_same_ranks(monkeypatch, changed, expected):
     """The transport keeps one peer group, which issues its sends one way, per set of ranks. The sharded
     VAE's halo has one per pair of neighbouring ranks, which a 2-rank Ulysses group can match."""
     import xfuser.envs as envs
     from xfuser.config.args import xFuserArgs
 
     monkeypatch.setattr(envs, "_is_npu", lambda: False)
-    args = xFuserArgs(
-        model="test",
-        ulysses_degree=ulysses_degree,
+    shared = dict(
+        ulysses_degree=2,
         ulysses_a2a="sdma",
         use_parallel_vae=True,
         parallel_vae_impl="sharded",
-        parallel_vae_halo=halo,
-        ulysses_sdma_kernel_issue=setting,
+        parallel_vae_halo="sdma",
+        ulysses_sdma_kernel_issue="auto",
     )
-    assert args.ulysses_sdma_kernel_issue == expected
+    assert xFuserArgs(model="test", **{**shared, **changed}).ulysses_sdma_kernel_issue == expected
 
 
 def test_kernel_issue_setting_refuses_other_values(monkeypatch):

@@ -23,10 +23,15 @@
 
 ## Consequences
 
-1. With an attribute wrapper on `pipe.scheduler.step` of an LTX-2 runner, each pipeline call runs the audio steps on
-   the video scheduler and counts them as calls of the element ([attr-wrapper-owner-copies.md](attr-wrapper-owner-copies.md)).
-2. The current xDiT runners that the owner copies of the attribute wrapper affect include the LTX-2 runners, not only
-   Cosmos3.
+1. With an attribute wrapper on `scheduler.step` of a pipeline of an LTX-2 runner, each call of that pipeline runs
+   its audio steps on the wrapped scheduler and counts them as calls of the element
+   ([attr-wrapper-owner-copies.md](attr-wrapper-owner-copies.md)). In `LTX-2.3` and `LTX-2`, `second_pipe` gets its
+   own scheduler ([ltx.py:142-144](../../../../xfuser/model_executor/models/runner_models/ltx.py#L142-L144),
+   [ltx.py:354-356](../../../../xfuser/model_executor/models/runner_models/ltx.py#L354-L356)), so a wrapper on
+   `pipe.scheduler.step` changes only the calls of `pipe`. The distilled `LTX-2.5` runner calls the same `pipe` twice,
+   `LTX-2.5-full` once ([ltx.py:636-693](../../../../xfuser/model_executor/models/runner_models/ltx.py#L636-L693)).
+2. The current xDiT runners that the owner copies of the attribute wrapper affect include the LTX-2 runners. The
+   current Cosmos3 runner makes no copy ([attr-wrapper-owner-copies.md](attr-wrapper-owner-copies.md), fact 4).
 
 ## How the facts were established
 

@@ -8,7 +8,9 @@ use pytest (component_paths.md, section 1.4).
 """
 
 import functools
+import inspect
 import sys
+import types
 from typing import Any, Callable, Protocol
 
 
@@ -35,7 +37,7 @@ class _CallHandler(Protocol):
         ``obj``, for example for a copy of an intercepted object (section 5.3.3)."""
 
     def start_call(self, element: object, args: tuple, kwargs: dict) -> object:
-        """Start a call of ``element`` with the arguments as the caller passed them (section 5.5.2).
+        """Start a call of ``element`` with the arguments of the call (section 5.5.2).
 
         Returns the token of the observer for a selected call, or ``_NOT_SELECTED``. An exception passes to the
         caller of the element, and the mechanism then ends no call.
@@ -75,9 +77,11 @@ def _install_hooks(module: Any, element: object, handler: _CallHandler) -> None:
     """
     # Entries [exception that sys.exc_info() returned in the pre-hook, token]. Calls of one module are properly
     # nested in one thread, so the stack pairs each forward hook with its pre-hook (section 5.2.3). A copy of the
-    # module, also one that code made before this registration, shares the hook dictionaries, so these hooks also run
-    # for the calls of the copy, and the hooks of the copy for the calls of module. Thus both hooks handle only calls
-    # of module itself, and skip the others before they push or pop (section 5.2.7).
+    # module that code makes after this registration keeps these hooks (a shallow copy shares the hook dictionaries, a
+    # deep copy has its own dictionaries with the same hooks), so they also run for the calls of the copy. A shallow
+    # copy made before this registration shares the hook dictionaries, so the hooks of its own installation also run
+    # for the calls of module. Thus both hooks handle only calls of module itself, and skip the others before they
+    # push or pop (section 5.2.7).
     stack: list[list] = []
 
     def pre_hook(mod, args, kwargs):
@@ -147,18 +151,62 @@ class _SubclassTable:
         return entry[1]
 
 
+def _run_swapped_call(table: _SubclassTable, obj: object, call: Callable, args: tuple, kwargs: dict) -> Any:
+    """Call ``call``, the original ``__call__`` bound to the class swap object ``obj``, and count the call if the call
+    handler of ``table`` counts now and intercepted ``obj`` (component_paths.md, sections 5.3.3 and 5.3.4)."""
+    handler = table.handler
+    element = handler.element_of(obj) if handler is not None and handler.counting_on() else None
+    if element is None:
+        return call(*args, **kwargs)
+    return _run_call(handler, element, call, args, kwargs)
+
+
+class _CallOverride:
+    """The override of a class swap subclass whose original ``__call__`` is not a plain function, for example a static
+    method, a class method or a callable object without ``__get__`` (component_paths.md, section 5.3.2.4).
+
+    A read on a class gives what a read of ``__call__`` on the original class gives. A read on an object gives a
+    function that calls the original ``__call__`` bound to the object, with the signature of that bound value.
+    """
+
+    def __init__(self, cls: type, declaration: object, table: _SubclassTable) -> None:
+        self._cls = cls
+        self._declaration = declaration
+        self._bind = getattr(type(declaration), "__get__", None)
+        self._table = table
+
+    def __get__(self, obj: object, owner: type | None = None) -> Any:
+        # This is how Python calls the first __call__ of the MRO without the swap: bound by the __get__ of its type,
+        # with the type of the object, cls, as the owner, or, if that type has no __get__, as it is, without the
+        # object (_facts/class-swap-call-descriptors.md).
+        bound = self._declaration if self._bind is None else self._bind(self._declaration, obj, self._cls)
+        if obj is None:
+            return bound
+        table = self._table
+
+        # The bound value, and thus the signature for inspect.signature (CP85.2.1), exists only for one object, so
+        # each read makes a new function.
+        @functools.wraps(bound)
+        def call(*args, **kwargs):
+            return _run_swapped_call(table, obj, bound, args, kwargs)
+
+        return call
+
+
 def _make_subclass(cls: type, table: _SubclassTable) -> type:
     """Make the class swap subclass of ``cls`` whose override finds the call handler in ``table``."""
+    declaration = inspect.getattr_static(cls, "__call__")
+    if isinstance(declaration, types.FunctionType):
+        # A plain function gets a function override, because the descriptor makes a new function at each call.
+        # functools.wraps keeps the signature of the original __call__ for inspect.signature (CP85.2.1).
+        @functools.wraps(cls.__call__)
+        # self is positional-only, so that a keyword argument named self still reaches the original __call__.
+        def __call__(self, /, *args, **kwargs):
+            return _run_swapped_call(table, self, functools.partial(cls.__call__, self), args, kwargs)
 
-    # functools.wraps keeps the signature of the original __call__ for inspect.signature (CP85.2.1).
-    @functools.wraps(cls.__call__)
-    # self is positional-only, so that a keyword argument named self still reaches the original __call__.
-    def __call__(self, /, *args, **kwargs):
-        handler = table.handler
-        element = handler.element_of(self) if handler is not None and handler.counting_on() else None
-        if element is None:
-            return cls.__call__(self, *args, **kwargs)
-        return _run_call(handler, element, functools.partial(cls.__call__, self), args, kwargs)
+        override = __call__
+    else:
+        override = _CallOverride(cls, declaration, table)
 
     # The call of the metaclass of cls makes the subclass as a class statement with the base cls does, except that it
     # does not run __prepare__ (section 5.3.2.1). The names of cls keep the lookups of the class by name, and the
@@ -167,7 +215,7 @@ def _make_subclass(cls: type, table: _SubclassTable) -> type:
         "__module__": cls.__module__,
         "__qualname__": cls.__qualname__,
         "__slots__": (),
-        "__call__": __call__,
+        "__call__": override,
     }
     return type(cls)(cls.__name__, (cls,), namespace)
 

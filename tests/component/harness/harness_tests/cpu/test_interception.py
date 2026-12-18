@@ -10,6 +10,7 @@ import weakref
 
 import pytest
 import torch
+from torch.nn.modules import module as torch_module
 
 from harness import call_tracking as ct
 
@@ -95,8 +96,31 @@ def hooked(module=None):
 
 
 def stack_of(module):
+    """The stack of the hooks that ``_install_hooks()`` registered on ``module`` (component_paths.md, section 5.2.3).
+
+    It reads a private closure variable, because step_09.md, item 8.1, requires checks of the stack, and the hooks give
+    no other view of it. Only the tests of counting off and of section 5.2.6 use it; the other tests check a call after
+    their scenario with ``assert_next_call_counts()``.
+    """
     (hook,) = [h for h in module._forward_hooks.values() if "stack" in inspect.getclosurevars(h).nonlocals]
     return inspect.getclosurevars(hook).nonlocals["stack"]
+
+
+def assert_next_call_counts(module, handler):
+    """Check that a plain call of the ``Recursive`` module ``module`` after the scenario of a test gets one start, and
+    one end with the token of that start and the result of the call.
+
+    The check does not see an entry that the scenario left at the bottom of the stack, because a plain call pushes and
+    pops only its own entry; ``stack_of()`` checks the stack where step_09.md, item 8.1, requires it.
+    """
+    vars(module).pop("forward", None)
+    module.inner = None
+    module.error = None
+    handler.counting, handler.select, handler.start_error = True, True, None
+    starts, ends = len(handler.starts()), len(handler.ends())
+    assert module(0) == 10
+    assert handler.starts()[starts:] == [("m", (0,), {})]
+    assert handler.ends()[ends:] == [(f"m#{len(handler.starts())}", 10, None)]
 
 
 def test_hooks_registration_flags():
@@ -113,7 +137,7 @@ def test_hooks_nested_calls_pair_with_their_entries():
     assert module(2, scale=3) == 32
     assert handler.starts() == [("m", (2,), {"scale": 3}), ("m", (1,), {"scale": 3}), ("m", (0,), {"scale": 3})]
     assert handler.ends() == [("m#3", 30, None), ("m#2", 31, None), ("m#1", 32, None)]
-    assert stack_of(module) == []
+    assert_next_call_counts(module, handler)
 
 
 def test_hooks_module_raises():
@@ -124,7 +148,7 @@ def test_hooks_module_raises():
         module(0)
     assert caught.value is error
     assert handler.ends() == [("m#1", None, error)]
-    assert stack_of(module) == []
+    assert_next_call_counts(module, handler)
 
 
 def test_hooks_call_while_caller_handles_another_exception():
@@ -156,10 +180,9 @@ def test_hooks_later_prepend_pre_hook_raises_before_push():
     with pytest.raises(ValueError) as caught:
         module(0)
     assert caught.value is error
-    assert handler.events == [] and stack_of(module) == []
+    assert handler.events == []
     removable.remove()
-    assert module(0) == 10
-    assert handler.ends() == [("m#1", 10, None)]
+    assert_next_call_counts(module, handler)
 
 
 def test_hooks_start_raises():
@@ -168,7 +191,8 @@ def test_hooks_start_raises():
     with pytest.raises(RuntimeError) as caught:
         module(0)
     assert caught.value is handler.start_error
-    assert handler.ends() == [] and stack_of(module) == []
+    assert handler.ends() == []
+    assert_next_call_counts(module, handler)
 
 
 def test_hooks_start_raises_inside_nested_call():
@@ -188,7 +212,7 @@ def test_hooks_start_raises_inside_nested_call():
     # the entry of the outer call to the outer forward hook.
     assert module(1) == 7
     assert handler.ends() == [("m#1", 7, None)]
-    assert stack_of(module) == []
+    assert_next_call_counts(module, handler)
 
 
 def test_hooks_get_caller_arguments_when_earlier_pre_hook_replaces_them():
@@ -221,7 +245,7 @@ def test_hooks_inner_call_with_counting_off():
     assert module(1) == 11
     assert handler.starts() == [("m", (1,), {})]
     assert handler.ends() == [("m#1", 11, None)]
-    assert stack_of(module) == []
+    assert_next_call_counts(module, handler)
 
 
 def test_hooks_call_not_selected():
@@ -229,7 +253,7 @@ def test_hooks_call_not_selected():
     handler.select = False
     assert module(1) == 11
     assert len(handler.starts()) == 2 and handler.ends() == []
-    assert stack_of(module) == []
+    assert_next_call_counts(module, handler)
 
 
 def test_hooks_module_raises_the_handled_exception_again():
@@ -307,6 +331,101 @@ def test_hooks_token_none_gets_its_end():
     handler.token_none = True
     module(0)
     assert handler.ends() == [(None, 10, None)]
+
+
+# Other hooks of the module (section 5.2.2). Each function registers hooks on the module, or global hooks of torch,
+# and returns their handles; error is the exception that a raising hook or the module raises.
+
+
+def _no_change(*args):
+    return None
+
+
+def _raising(error):
+    def hook(*args):
+        raise error
+
+    return hook
+
+
+def _module_raises_while_later_forward_hook_observes(module, error):
+    module.error = error
+    return [module.register_forward_hook(_no_change)]
+
+
+# These hooks run inside the hooks of the harness or change no value, so the handler gets what the caller passes and
+# gets.
+HOOKS_THAT_KEEP_THE_VALUES = {
+    "global pre-hook observes": lambda module, error: [torch_module.register_module_forward_pre_hook(_no_change)],
+    "later prepend pre-hook observes": lambda module, error: [
+        module.register_forward_pre_hook(_no_change, prepend=True)
+    ],
+    "later forward hook observes": lambda module, error: [module.register_forward_hook(_no_change)],
+    "global forward hook replaces the result": lambda module, error: [
+        torch_module.register_module_forward_hook(lambda mod, args, output: output + 1)
+    ],
+    "global forward hook raises": lambda module, error: [torch_module.register_module_forward_hook(_raising(error))],
+    "module raises, later forward hook observes": _module_raises_while_later_forward_hook_observes,
+}
+
+# These hooks run outside the hooks of the harness and change a value (known_limitations.md, section 48).
+HOOKS_THAT_CHANGE_THE_VALUES = {
+    "global pre-hook replaces the arguments": lambda module, error: [
+        torch_module.register_module_forward_pre_hook(lambda mod, args: (args[0], args[1] + 1))
+    ],
+    "later prepend pre-hook replaces the arguments": lambda module, error: [
+        module.register_forward_pre_hook(lambda mod, args: (args[0], args[1] * 10), prepend=True)
+    ],
+    "later forward hook replaces the result": lambda module, error: [
+        module.register_forward_hook(lambda mod, args, output: output + 1)
+    ],
+    "later forward hook raises": lambda module, error: [module.register_forward_hook(_raising(error))],
+}
+
+
+def call_with_hooks(module, add_hooks, error):
+    """Call ``module(0, 2)`` with the hooks of ``add_hooks``, remove them, and return the result or the exception."""
+    handles = add_hooks(module, error)
+    try:
+        return module(0, 2)
+    except Exception as exception:
+        return exception
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
+@pytest.mark.parametrize("add_hooks", HOOKS_THAT_KEEP_THE_VALUES.values(), ids=list(HOOKS_THAT_KEEP_THE_VALUES))
+def test_hooks_with_other_hooks_that_keep_the_values(add_hooks):
+    error = ValueError("other hook")
+    expected = call_with_hooks(Recursive(), add_hooks, error)
+    module, handler = hooked()
+    outcome = call_with_hooks(module, add_hooks, error)
+    assert handler.starts() == [("m", (0, 2), {})]
+    if isinstance(expected, Exception):
+        assert outcome is expected
+        assert handler.ends() == [("m#1", None, expected)]
+    else:
+        assert outcome == expected
+        assert handler.ends() == [("m#1", expected, None)]
+    assert_next_call_counts(module, handler)
+
+
+@pytest.mark.parametrize("add_hooks", HOOKS_THAT_CHANGE_THE_VALUES.values(), ids=list(HOOKS_THAT_CHANGE_THE_VALUES))
+def test_hooks_with_other_hooks_that_change_the_values(add_hooks):
+    # The handler can get other values than the caller here. The test does not check them, so that it holds for the
+    # current capture boundary and for any boundary that gives the values of the caller (step_09.md, item 8.1).
+    error = ValueError("other hook")
+    expected = call_with_hooks(Recursive(), add_hooks, error)
+    module, handler = hooked()
+    outcome = call_with_hooks(module, add_hooks, error)
+    if isinstance(expected, Exception):
+        assert outcome is expected
+    else:
+        assert outcome == expected
+    assert len(handler.starts()) == 1
+    assert [end[0] for end in handler.ends()] == ["m#1"]
+    assert_next_call_counts(module, handler)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -405,8 +524,10 @@ def test_class_swap_keeps_signature_and_names():
     assert subclass.__name__ == original.__name__
     assert subclass.__qualname__ == original.__qualname__
     assert subclass.__module__ == original.__module__
-    # type() takes __qualname__ out of the namespace, and adds __doc__.
-    assert set(vars(subclass)) - {"__doc__"} == {"__module__", "__slots__", "__call__"}
+    # The subclass overrides only __call__ (section 5.3.2.4): no other entry of its namespace is callable or a
+    # descriptor.
+    overrides = [name for name, value in vars(subclass).items() if callable(value) or hasattr(type(value), "__get__")]
+    assert overrides == ["__call__"]
 
 
 def test_class_swap_one_subclass_per_class_in_one_table():
@@ -608,6 +729,122 @@ def test_class_swap_token_none_gets_its_end():
     handler.token_none = True
     obj(1)
     assert handler.ends() == [(None, (1, False, 1), None)]
+
+
+# A __call__ that is not a plain function (section 5.3.2.4). Each one takes a keyword-only argument, and raises an
+# exception that it gets as x.
+
+
+class StaticCall:
+    @staticmethod
+    def __call__(x, *, flag=False):
+        if isinstance(x, BaseException):
+            raise x
+        return (x, flag)
+
+
+class ClassCall:
+    @classmethod
+    def __call__(cls, x, *, flag=False):
+        if isinstance(x, BaseException):
+            raise x
+        return (cls.__name__, x, flag)
+
+
+class InheritedClassCall(ClassCall):
+    pass
+
+
+class CallableValue:
+    """A callable object without __get__."""
+
+    def __call__(self, x, *, flag=False):
+        if isinstance(x, BaseException):
+            raise x
+        return (x, flag)
+
+
+class ValueCall:
+    __call__ = CallableValue()
+
+
+SPECIAL_CALLS = [StaticCall, ClassCall, InheritedClassCall, ValueCall]
+
+
+def call_signatures(obj):
+    return [inspect.signature(obj), inspect.signature(obj.__call__), inspect.signature(type(obj).__call__)]
+
+
+@pytest.mark.parametrize("make", SPECIAL_CALLS)
+def test_class_swap_special_call_counts_as_without_swap(make):
+    expected = make()(3, flag=True)
+    signatures = call_signatures(make())
+    obj, handler, _, original = swapped(make())
+    assert obj(3, flag=True) == expected
+    assert handler.starts() == [("o", (3,), {"flag": True})]
+    assert handler.ends() == [("o#1", expected, None)]
+    assert call_signatures(obj) == signatures
+    assert type(obj).__call__ == original.__call__
+
+
+@pytest.mark.parametrize("make", SPECIAL_CALLS)
+def test_class_swap_special_call_exception_reaches_end_and_caller(make):
+    obj, handler, _, _ = swapped(make())
+    error = ValueError("call")
+    with pytest.raises(ValueError) as caught:
+        obj(error)
+    assert caught.value is error
+    assert handler.ends() == [("o#1", None, error)]
+
+
+@pytest.mark.parametrize("make", SPECIAL_CALLS)
+def test_class_swap_special_call_only_calls_original(make):
+    # Counting off, a copy of an intercepted object, and a subclass without a handler (section 5.3.3).
+    expected = make()(3)
+    obj, handler, _, _ = swapped(make())
+    handler.counting = False
+    assert obj(3) == expected
+    handler.counting = True
+    assert copy.copy(obj)(3) == expected
+    assert handler.events == []
+    without_handler = make()
+    without_handler.__class__ = ct._SubclassTable().subclass_of(make)
+    assert without_handler(3) == expected
+
+
+@pytest.mark.parametrize("make", SPECIAL_CALLS)
+def test_class_swap_special_call_objects_share_subclass(make):
+    table = ct._SubclassTable()
+    first, handler, _, _ = swapped(make(), table)
+    second = make()
+    handler.intercept(second, "p")
+    ct._install_class_swap(second, table, handler)
+    assert type(first) is type(second)
+    first(1)
+    second(2)
+    assert handler.starts() == [("o", (1,), {}), ("p", (2,), {})]
+
+
+class NoParameterCall:
+    @staticmethod
+    def __call__():
+        return "none"
+
+
+class SelfKeywordCall:
+    @classmethod
+    def __call__(cls, **kwargs):
+        return kwargs
+
+
+def test_class_swap_special_call_without_parameters_and_keyword_named_self():
+    obj, handler, _, _ = swapped(NoParameterCall())
+    assert obj() == "none"
+    assert str(inspect.signature(obj)) == "()"
+    assert handler.starts() == [("o", (), {})]
+    obj, handler, _, _ = swapped(SelfKeywordCall())
+    assert obj(self=1) == {"self": 1}
+    assert handler.starts() == [("o", (), {"self": 1})]
 
 
 # ---------------------------------------------------------------------------------------------------------------

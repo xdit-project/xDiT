@@ -44,7 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       Step 12 makes `CallTracker` provide the call handler and does not change this interface
       ([plan.md](../plan.md), section 3.4.1).
    3. **Start and end of a call.** The start of a call gets what identifies the element, and `args` and `kwargs`
-      as the caller passed them: for a module, the values that the pre-hook gets; for the class swap, the
+      of the call: for a module, the values that the pre-hook gets; for the class swap, the
       arguments of `obj(...)` without `self`; for the attribute wrapper, the arguments of the wrapper (section
       5.5.2). It tells the mechanism if a case selects the call. For a selected call, the mechanism ends the call
       exactly once: when the call returns, with the return value and `None`; when the call raises, with `None`
@@ -66,11 +66,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       5. When the call raised, the forward hook does not raise. When the call returned, the forward hook raises
          again the exception of the end of the call, if there is one (section 5.2.5; CP85.1.3).
       6. The limitations of section 5.2.6 are accepted (HL70). The code does not work around them.
+      7. Both hooks return at once, before they use the stack, if their `module` argument is not the module on which
+         the code registered them, for example for a copy of the module (section 5.2.7).
    6. **Subclass factory and table** (section 5.3.2; CP85.2). The subclass:
       1. is made with the metaclass of the original class: `type(cls)(cls.__name__, (cls,), namespace)`;
       2. has the `__name__`, `__qualname__` and `__module__` of the original class;
       3. defines `__slots__ = ()`;
-      4. overrides only `__call__`, made with `functools.wraps(cls.__call__)`;
+      4. overrides only `__call__`: with a function made with `functools.wraps(cls.__call__)` if the first
+         `__call__` in `cls.__mro__` is a plain function, and otherwise with a descriptor that binds the original
+         `__call__` as Python does (section 5.3.2.4);
       5. is made once for each original class. A table maps the original class to the subclass, and it notes each
          class for which the subclass cannot be made. The table is the object of Q09.1; the factory keeps no table
          of its own.
@@ -80,10 +84,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `CallTracker` (section 5.1.1). Implementation need, which the sources do not state: by Q09.1, a subclass
       exists before a `CallTracker` exists, so the override finds the call handler of an object when the object is
       called, not when the subclass is made. Rationale: no call handler exists when the subclass is made.
-   7. **Class swap** (section 5.3). The code sets `obj.__class__` to the subclass. The override calls only
-      `cls.__call__(self, *args, **kwargs)` of the original class if counting is off, or if the tracker did not
-      intercept `self`, for example after `copy.copy()` of an intercepted object (section 5.3.3). Otherwise it
-      starts the call, calls the original `__call__` inside `try: ... except Exception:`, ends the call, and then
+   7. **Class swap** (section 5.3). The code sets `obj.__class__` to the subclass. The override only calls the
+      original `__call__` as section 5.3.3 says if counting is off, or if the tracker did not intercept `self`, for
+      example after `copy.copy()` of an intercepted object (section 5.3.3). Otherwise it starts the call, calls the original `__call__` inside `try: ... except Exception:`, ends the call, and then
       raises the exception of the call again or returns the result (section 5.3.4). Modules get no class swap
       (section 5.3.5).
    8. **Attribute wrapper** (section 5.4; CP85.3). The wrapper is a function made with
@@ -111,14 +114,31 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       return reaches the caller; a `prepend=True` pre-hook that is registered later and raises before the pre-hook
       of the harness pushes (the guard for the empty stack); a start that raises, alone and inside a nested call
       of the same module (the outer call still gets its own entry); the handler gets the arguments of the caller
-      when a pre-hook that is registered earlier replaces the arguments (CP85.1.1); counting off (no call of
-      start or end, no entry on the stack); a call that no case selects (no end); the two situations of
+      when a pre-hook that is registered earlier replaces the arguments (CP85.1.1); other hooks of the module
+      (section 5.2.2): with a global forward pre-hook, a `prepend=True` pre-hook registered later and a forward
+      hook registered later that only observe, with a global forward hook that replaces the result or raises, and
+      with a module that raises while a later forward hook observes, the handler gets the arguments of the caller
+      and the result or the same exception object that the caller gets; with a global forward pre-hook or a later
+      `prepend=True` pre-hook that replaces the arguments, and with a later forward hook that replaces the result
+      or raises, the test checks only that the caller gets the result or the exception that it gets without the
+      harness, that each selected start gets exactly one end and that the next call works, and not which values
+      the handler gets ([known_limitations.md](../known_limitations.md), section 48); copies of the module
+      (section 5.2.7): a call of a `copy.copy()` or a `copy.deepcopy()` made after the installation does not reach
+      the handler, and a module and its `copy.copy()` made before the installation, each with its own
+      installation, give one start and one end for each call; counting off (no call of start or end, no entry on
+      the stack); a call that no case selects (no end); the two situations of
       [component_paths.md](../component_paths.md), section 5.2.6, with assertions only of the behavior that stays
       true after any valid fix: the caller gets its result or its exception, no warning occurs, each selected start
       gets exactly one end, and the stack is empty afterwards.
    2. Subclass factory and class swap: a plain callable object; an object of a class with `__slots__`; an object
       of a class with the metaclass `ABCMeta`; `inspect.signature` gives the signature of the original
-      `__call__`; the subclass has the `__name__`, `__qualname__` and `__module__` of the original class; two
+      `__call__`; a static method, a class method, a class method of a base class and a callable object without
+      `__get__` as the `__call__` of the class, also a `__call__` without parameters, with a keyword-only
+      parameter, with a keyword argument named `self`, and one that raises: the result or the exception, the
+      signatures of the object, of `obj.__call__` and of `__call__` on the subclass, and the arguments of the start
+      are those without the class swap, also with counting off, without a handler and for `copy.copy()`; two
+      objects of one class share the subclass, and each reaches the handler as its own element (section 5.3.2.4);
+      the subclass has the `__name__`, `__qualname__` and `__module__` of the original class; two
       objects of one class get the same subclass; a class for which the subclass cannot be made is noted, for
       example `function`; `copy.copy()` of an intercepted object only calls the original; counting off only
       calls the original; an exception of the call reaches the end of the call and then the caller; a

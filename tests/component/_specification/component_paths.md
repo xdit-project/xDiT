@@ -376,9 +376,13 @@ Each reason starts with the requirement ID and names the element as the path wri
 1. The tracker registers on the module:
    1. a forward pre-hook with `prepend=True, with_kwargs=True`;
    2. a forward hook with `with_kwargs=True, always_call=True`.
-2. The pre-hook starts the call (section 5.5). It runs before the pre-hooks that code registered earlier, so it gets
-   the arguments as the caller passed them. Reason: a pre-hook can replace the arguments, and a replay `m(...)` runs
-   the pre-hooks again (CP85.1.1).
+2. The pre-hook starts the call (section 5.5). It runs before the pre-hooks that code registered earlier on the
+   module, so these pre-hooks cannot change the arguments that it gets. Reason: a pre-hook can replace the arguments,
+   and a replay `m(...)` runs the pre-hooks again (CP85.1.1). The tracker thus gets the arguments, the result and the
+   exception of a call at its own hooks: the global forward pre-hooks of torch and a pre-hook that code registers later
+   with `prepend=True` run before its pre-hook, and the forward hooks that code registers later on the module run after
+   its forward hook. These values can therefore differ from the arguments that the caller passed and from the result
+   or the exception that the caller gets.
 3. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds the
    exception that `sys.exc_info()` returns at that time (usually `None`), and the token of the observer, or a marker of
    the tracker if no case selects the call. The marker is a private object, not `None`, because an observer can return
@@ -404,8 +408,9 @@ Each reason starts with the requirement ID and names the element as the path wri
    the hooks of the tracker, with the copy as their `module` argument
    ([module-copy-keeps-hooks.md](_facts/module-copy-keeps-hooks.md)). A copy is not the object of the element (CP15),
    and it shares the stack of section 5.2.3 with the module. Thus both hooks return at once, before they use the
-   stack, if their `module` argument is not the module on which the tracker registered them. This also covers a copy
-   that code made before the registration: it shares the hook dictionaries, so its hooks also run for the module.
+   stack, if their `module` argument is not the module on which the tracker registered them. This also covers a
+   shallow copy that code made before the registration: it shares the hook dictionaries, so its hooks also run for the
+   module.
 
 ### 5.3 Other objects of the object rule: class swap (CP85.2)
 
@@ -422,13 +427,21 @@ Each reason starts with the requirement ID and names the element as the path wri
    3. defines `__slots__ = ()`, so that its instances keep the memory layout of the original class (CP85.2.2).
       Without this, Python adds a `__dict__` to a subclass of a class with `__slots__`, and the assignment fails with
       "object layout differs";
-   4. overrides only `__call__`, made with `functools.wraps(cls.__call__)`, so that `inspect.signature` gives the
-      signature of the original `__call__` (CP85.2.1). Reason: diffusers passes some keyword arguments only if the
-      signature names them, for example to an attention processor or to `scheduler.step`;
+   4. overrides only `__call__`, so that `inspect.signature` gives the signature of the original `__call__`
+      (CP85.2.1). Reason: diffusers passes some keyword arguments only if the signature names them, for example to an
+      attention processor or to `scheduler.step`. If the first `__call__` in `cls.__mro__` is a plain function, the
+      override is a function made with `functools.wraps(cls.__call__)`. Otherwise, for example for a static method, a
+      class method or a callable object without `__get__`, the override is a descriptor, because Python then does not
+      call the original `__call__` with the object as its first argument
+      ([class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)). A read of the descriptor on a class
+      gives what a read of `__call__` on `cls` gives. A read on an object binds the original `__call__` as Python does,
+      with `type(<original>).__get__(<original>, obj, cls)` if that exists, and gives a function made with
+      `functools.wraps(<bound original>)`;
    5. is made once for each original class (CP85.2.2). The table of the `PathResolution` (section 4.1.3.3) maps the
       original class to the subclass. It also notes each class for which the subclass cannot be made.
-3. The override calls `cls.__call__(self, *args, **kwargs)` of the original class. It does only this if counting is
-   off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
+3. The override calls the original `__call__` as Python calls it without the class swap:
+   `cls.__call__(self, *args, **kwargs)` for a plain function, and otherwise the bound original `__call__` of section
+   5.3.2.4. It does only this if counting is off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
    gives a new object with the subclass.
 4. Otherwise, the override starts the call (section 5.5), calls the original `__call__` inside
    `try: ... except Exception:`, ends the call, and then raises the exception of the call again or returns the result.
@@ -461,12 +474,13 @@ class CallObserver(Protocol):
 1. At each call of a tracked element with counting on, the interception first updates the counters (section 6.1).
    Then it checks the selection (section 6.2). Only for a selected call, it calls `call_started()` with the case
    identifier, the call identifier and the arguments of the call, and keeps the token that it returns.
-2. `args` and `kwargs` are the arguments as the caller passed them: for a module, the values that the pre-hook gets;
+2. `args` and `kwargs` are the arguments of the call: for a module, the values that the pre-hook gets (section 5.2.2);
    for the class swap, the arguments of `obj(...)` without `self`; for the attribute wrapper, the arguments of the
    wrapper.
 3. The interception calls `call_ended()` exactly once for each `call_started()`: when the call returns, with the
    return value as `result` and `None` as `exception`; when the call raises, with `None` as `result` and the
-   exception.
+   exception. For a module, `result` and `exception` are the values at the forward hook of the tracker (section
+   5.2.2).
 4. `call_started()` must not raise. The capture records its own problems as statuses (RL60). `call_started()` can end
    the rank (RL65.3).
 5. `call_ended()` must not raise when the call raised. When the call returned, an exception of `call_ended()`, for

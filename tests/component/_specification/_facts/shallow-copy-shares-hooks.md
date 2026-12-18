@@ -19,8 +19,9 @@
 
 ## Consequences
 
-1. With the copy check of component_paths.md, section 5.2.7, by `handler.element_of(mod)` alone, a tracked module whose
-   shallow copy from before the installation is also tracked counts each call twice and can report it twice (CP80).
+1. Hooks that find their element by `handler.element_of(mod)` alone, instead of the identity check of
+   component_paths.md, section 5.2.7, count each call of a tracked module twice and can report it twice (CP80), if a
+   shallow copy of the module made before the installation is also tracked.
 2. A hook that compares its `module` argument with the module of its installation is free of this effect and also
    skips the copies of section 5.2.7.
 3. Not checked: whether xDiT or diffusers makes such a shallow copy of a module; a search of `xfuser/` for `copy.copy(`

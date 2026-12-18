@@ -317,7 +317,7 @@ An object whose class the class swap replaced fails `pickle.dumps()` and `torch.
 
 Copies of an owner object keep the attribute wrapper, so their method calls run on the original owner and count as calls of the element.
 
-1. A tracked `pipe.scheduler.step` changes the Cosmos3 omni and LTX-2.x runs, which deep-copy the scheduler and step the copies.
+1. Wrapping `scheduler.step` changes LTX-2 pipeline calls and Cosmos3 omni calls that have sound or action latents.
 2. Calls of owner copies are captured as element calls, although CP15 excludes them.
 3. A wrapper in `vars(owner)` cannot detect shallow copies; a fix needs another mechanism or a documented limitation.
 
@@ -332,8 +332,8 @@ An attribute wrapper object whose `__deepcopy__` deep-copies the original value 
 
 The diffusers LTX-2 pipelines of the xDiT LTX-2.x runners deep-copy the scheduler in each call and step the copy.
 
-1. A tracked `pipe.scheduler.step` changes every LTX-2.x run and counts the audio steps.
-2. Affected-code lists for owner copies include the LTX-2.x runners, not only Cosmos3.
+1. Wrapping `scheduler.step` changes each call of that LTX-2 pipeline and counts its audio steps.
+2. Affected-code lists for owner copies include the LTX-2.x runners but not the current Cosmos3 runner.
 
 ## type-call-uses-base-metaclass.md
 
@@ -351,7 +351,30 @@ While an attribute wrapper is installed, its owner object fails `pickle.dumps()`
 
 ## shallow-copy-shares-hooks.md
 
-A module and its shallow copy made before the installation share the harness hooks; if both are tracked, one call starts its element twice.
+A module and its shallow copy made before the installation share the harness hooks; if both are tracked, hooks that look up the element by `element_of` start it twice.
 
 1. Hooks that skip copies only by `handler.element_of(mod)` double-count such a module pair.
 2. A hook check `mod is module` of the installed module removes the double start and still skips copies.
+
+## torch-hook-order-capture.md
+
+Global forward pre-hooks and module hooks registered after the harness run outside the harness hooks; they can change inputs, results or raise without the capture seeing it.
+
+1. The saved inputs can differ from the arguments that the caller passed.
+2. A replay applies a global forward pre-hook a second time.
+3. A later forward hook's result change or exception escapes the capture of the call.
+
+## class-swap-call-descriptors.md
+
+The class swap override breaks objects whose `__call__` is a staticmethod, a classmethod or a callable without `__get__`: calls raise or get the instance as an extra argument.
+
+1. Such tracked objects fail or misbehave after the installation, also with counting off.
+2. An override must bind the first `__call__` of the MRO as Python does.
+
+## hooked-module-breaks-pickle.md
+
+While the harness hooks are installed, pickling an `nn.Module` with them fails with `AttributeError` naming the local hook function of the harness.
+
+1. Code that pickles a whole tracked module, for example with `torch.save(module)`, fails until the rank ends.
+2. A class-swapped object with its own `__reduce__` stays picklable.
+3. A dataclass input that owns an attribute wrapper makes the capture's `torch.save()` fail.

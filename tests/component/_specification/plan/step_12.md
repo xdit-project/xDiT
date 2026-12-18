@@ -37,8 +37,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       tracker.counting():`. Outside this context, the counters do not change, and the observer gets no call.
       Counting changes only when a context starts or ends, and each call of a tracked element ends with the
       counting state with which it started. Use `counting()` only around the run of the runner: then each call that
-      starts inside the context also ends inside it, also when it raises, because torch calls the `always_call`
-      forward hook inside its `except` block, before the exception leaves the `with` block. The mechanisms of Step 09
+      starts inside the context also ends inside it, also when it raises an `Exception`, because torch calls the
+      `always_call` forward hook inside its `except` block, before the exception leaves the `with` block. Another
+      exception, for example `KeyboardInterrupt`, passes without the end of the call
+      ([component_paths.md](../component_paths.md), section 5.5.6). The mechanisms of Step 09
       depend on this invariant: the hooks check counting at the start and at the end of a call, and the class swap
       and the attribute wrapper check it only at the start. A call that ends with another counting state than it
       started with therefore gives undefined results, for example a started call without its `call_ended()`, or the
@@ -62,7 +64,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       them.
    7. **Reports to the observer** (section 5.5). Only for a selected call, the tracker calls `call_started()`
       with the case identifier, the call identifier and the arguments of the call, and keeps the token. It calls
-      `call_ended()` exactly once for each `call_started()`.
+      `call_ended()` exactly once for each `call_started()` that returns, when the call returns or raises an
+      `Exception` ([component_paths.md](../component_paths.md), section 5.5.6).
    8. **`interception_records()`** (section 5.6; CP85.6) returns one record for each intercepted element, in the
       order in which the elements first appear in the paths without a path error. A record has the fields
       `call_rule` (`object` or `attribute`), `mechanism` (`hooks`, `class_swap` or `attribute_wrapper`),
@@ -91,9 +94,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       used as a path selects exactly its call (section 6.3.4).
    3. `counting()`: before the context and after it, a call changes no counter and gives no call of the observer;
       a call of `replay_target(case_id)` outside the context does not count (CP80.1;
-      [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.3).
+      [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.3); after an `Exception` leaves
+      `with tracker.counting():` through an open selected call, the call has its `call_ended()` with the exception,
+      and a later call changes no counter and gives no call of the observer.
    4. The observer contract with the real tracker: `args` and `kwargs` as the caller passed them for each
-      mechanism; one `call_ended()` for each `call_started()`; an exception that passes through open calls of two
+      mechanism; one `call_ended()` for each `call_started()` of a call that returns or raises an `Exception`
+      (section 5.5.6); an exception that passes through open calls of two
       selected cases gives each call its own `call_ended()` (section 5.5.7); the exception of `call_ended()`
       after a normal return reaches the caller (section 5.5.5).
    5. `interception_records()`: the order and the fields for a fake model with the paths of the example of

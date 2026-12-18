@@ -34,8 +34,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       test code of the named steps. Items 1 and 7 are document items (item 6.4); item 6 needs no action. The check
       looks at these parts with special care, because a test of the item as a whole can leave them out:
       1. 9.3: the limitations of [component_paths.md](../component_paths.md) section 5.2.6; the attribute wrapper
-         for a method that a wrapper with `__getattr__` forwards, for a classmethod, and for a bound method stored
-         under another name (the interception, not only the path check);
+         for a method that a wrapper with `__getattr__` forwards (the interception, not only the path check); the
+         path errors for a classmethod and for a bound method stored under another name
+         ([component_paths.md](../component_paths.md), section 4.2; Step 10.8.5);
       2. 10: CALL_A_NOT_FOUND for a call that A dumped and that has CASE_CALLS_MISMATCH in A;
       3. 12: no record `exception=` for the end after `finished=true`;
       4. 15: the call-level status for an open call from a caught `BaseException` that is not an `Exception`, after

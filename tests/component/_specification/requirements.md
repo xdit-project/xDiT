@@ -339,7 +339,7 @@ are callable and what their path descendants are.
 
 **CP85.** **Interception of calls.** After the path checks at the start of phase=run (RL60), the rank intercepts the calls (CP15) of each tracked element of the paths without a path error. It ignores the calls of the replays (CP80.1).
 1. An `nn.Module` object (object rule): a forward pre-hook registered with `prepend=True, with_kwargs=True`, and a forward hook registered with `with_kwargs=True, always_call=True`.
-   1. The pre-hook thus runs before the pre-hooks that were registered earlier, and saves the inputs as the caller passed them.
+   1. The pre-hook thus runs before the pre-hooks of the module that were registered earlier, and saves the inputs before these pre-hooks change them.
    2. The pre-hook stores the exception that `sys.exc_info()` returns at that time, usually none. When the call raises, torch calls the forward hook without the exception object, inside an `except` block. The forward hook thus decides that the call raised only if `sys.exc_info()` returns another exception than the stored one, because code can also call a module while it handles another exception.
    3. When the call raised, the forward hook must not raise, because torch turns an exception of the hook into a warning. When the call returned, the forward hook raises the exception of the device synchronization again, if there is one (RL60, RL65.1).
 2. Another object to which the object rule applies, for example a pipeline or an attention processor: the rank sets the class of this one object to a subclass of its class (`obj.__class__ = <subclass>`).

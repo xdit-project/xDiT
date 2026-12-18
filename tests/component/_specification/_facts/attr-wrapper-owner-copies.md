@@ -12,7 +12,12 @@
 3. The wrapper starts a call of the element for each such call, because it cannot tell on which object code read the
    attribute.
 4. `xfuser/model_executor/pipelines/pipeline_cosmos3_omni.py` deep-copies `self.scheduler` during the pipeline call
-   (lines 258-259) and calls `step` of the copies (lines 335 and 346). The diffusers SkyReels-V2 diffusion-forcing
+   when sound or action latents exist (lines 258-259) and calls `step` of the copies (lines 335 and 346). The xDiT
+   Cosmos3 runner passes `enable_sound=False` and no action input
+   ([cosmos3.py:139-156](../../../../xfuser/model_executor/models/runner_models/cosmos3.py#L139-L156)), so
+   `prepare_latents` of diffusers leaves both latents `None`
+   (`/app/external/diffusers/src/diffusers/pipelines/cosmos/pipeline_cosmos3_omni.py`, lines 953-987), and the current
+   runner makes no copy. The diffusers SkyReels-V2 diffusion-forcing
    pipelines also call `deepcopy(self.scheduler)` during the call, for example
    `external/diffusers/src/diffusers/pipelines/skyreels_v2/pipeline_skyreels_v2_diffusion_forcing.py:845`. The diffusers LTX-2 pipelines that the LTX-2.x runners of xDiT load do the same in each call ([ltx2-scheduler-deepcopy.md](ltx2-scheduler-deepcopy.md)).
 
@@ -22,8 +27,9 @@ the copy.
 
 ## Consequences
 
-1. With an attribute wrapper on `pipe.scheduler.step`, the Cosmos3 omni pipeline of xDiT advances the original
-   scheduler for the calls of its copies, so the run under test differs from production, in A and in B alike.
+1. With an attribute wrapper on `pipe.scheduler.step`, a call of the Cosmos3 omni pipeline of xDiT with sound or
+   action latents advances the original scheduler for the calls of its copies, so the run under test differs from
+   production, in A and in B alike. The current xDiT Cosmos3 runner does not enable these latents (fact 4).
 2. The calls of the copies count as calls of the element and can be captured as its calls (CP15 says that they are not
    calls of the element).
 3. A wrapper stored in `vars(owner)` cannot fix this alone: a shallow copy of the owner gives it no chance to run code.

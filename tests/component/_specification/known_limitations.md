@@ -47,7 +47,7 @@ Backlinks:
 The encoded call identifier is not shortened. A data file name over `NAME_MAX` (255 bytes) makes the call UNSUPPORTED, so it is neither dumped nor replayed. A metrics file name over 255 bytes raises `ValueError` during collection, so that case cannot be collected. Each non-ASCII character takes 6 to 12 bytes in an encoded name, so long or non-ASCII paths hit the limit sooner. The 255-byte limit is documented only for ext4, XFS, Btrfs and tmpfs.
 
 Backlinks:
-1. [component_paths.md:627-630](component_paths.md#L627-L630)
+1. [component_paths.md:641-644](component_paths.md#L641-L644)
 2. [requirements.md:644](requirements.md#L644)
 3. [requirements_appendix_a.md:28-29](requirements_appendix_a.md#L28-L29)
 4. [requirements_appendix_a.md:121-125](requirements_appendix_a.md#L121-L125)
@@ -133,8 +133,8 @@ A direct `m.forward(...)`, a call through a reference saved before the intercept
 
 Backlinks:
 1. [component_paths.md:130-134](component_paths.md#L130-L134)
-2. [component_paths.md:445-448](component_paths.md#L445-L448)
-3. [component_paths.md:604-605](component_paths.md#L604-L605)
+2. [component_paths.md:458-461](component_paths.md#L458-L461)
+3. [component_paths.md:618-619](component_paths.md#L618-L619)
 4. [requirements.md:296-300](requirements.md#L296-L300)
 
 ## 15 Interception of non-module objects uses monkey patches
@@ -150,21 +150,21 @@ The counters have no lock, and the forward-hook stack pairing relies on properly
 
 Backlinks:
 1. [component_paths.md:368-372](component_paths.md#L368-L372)
-2. [component_paths.md:388-389](component_paths.md#L388-L389)
+2. [component_paths.md:392-393](component_paths.md#L392-L393)
 
 ## 17 Wrong output records after re-raised exceptions and failing pre-hooks
 
 If a module re-raises the exception that its caller is handling, the forward hook sees the same exception before and after the call and records the output as None. An earlier failing pre-hook in a recursive call, or an unpopped stack entry left by a caught non-`Exception` `BaseException`, can make the forward hook pop the wrong entry. No check detects these wrong records.
 
 Backlinks:
-1. [component_paths.md:398-402](component_paths.md#L398-L402)
+1. [component_paths.md:402-406](component_paths.md#L402-L406)
 
 ## 18 A caught `BaseException` leaves a call open
 
 A `BaseException` that is not an `Exception` (for example `KeyboardInterrupt`) skips `call_ended()`. This usually ends the rank, but if code catches it, the call stays open and the case cannot pass.
 
 Backlinks:
-1. [component_paths.md:475-477](component_paths.md#L475-L477)
+1. [component_paths.md:489-491](component_paths.md#L489-L491)
 
 ## 19 Hook registration of module components is not tested
 
@@ -305,7 +305,7 @@ Backlinks:
 
 ## 35 Replays lose storage sharing and can change alignment
 
-A replay stores copies of inputs, so sharing with parameters, buffers, caches or caller tensors is lost, and a replay that depends on it can give FIDELITY_FAILED. Tensors that share storage with different dtypes, or with overlapping distinct storages, also lose the sharing (a warning only). A replayed input can have another data-pointer alignment (FD30.4). The alignment check is skipped for tensors created by the cast in RL100 step 2.
+A replay stores copies of inputs, so sharing with parameters, buffers, caches or caller tensors is lost, and a replay that depends on it can give FIDELITY_FAILED. Tensors that share storage with different dtypes, or with overlapping distinct storages, also lose the sharing (a warning only). A replayed input can have another data-pointer alignment (FD30.4). The alignment check is skipped for tensors created by the cast in RL100.2.
 
 Backlinks:
 1. [index.md:161-162](index.md#L161-L162)
@@ -452,11 +452,23 @@ Backlinks:
 2. [pytest_integration.md:89-94](pytest_integration.md#L89-L94)
 3. [plan/step_73.md:22-26](plan/step_73.md#L22-L26)
 
-## 47 Intercepted objects cannot be pickled
+## 47 Pickling of intercepted objects can fail
 
-While the interceptions are installed, which is until the rank ends ([component_paths.md](component_paths.md), section 5.1.4), `pickle.dumps()` and `torch.save()` fail for an object whose class the tracker swapped ([component_paths.md](component_paths.md), section 5.3) and for the owner object of an attribute wrapper ([component_paths.md](component_paths.md), section 5.4), also when the object is inside other data. The subclass and the wrapper have the names of the original class and of the original value, so pickle finds the originals under these names and rejects the objects. The data files of the harness hold only tensors and the containers of FD30.3, so only code under test that pickles such an object fails, and its error message does not name the harness.
+While the interceptions are installed, which is until the rank ends ([component_paths.md](component_paths.md), section 5.1.4), the default pickling of `pickle.dumps()` and `torch.save()` fails for an intercepted object, also inside other data: for a module with the hooks of the tracker ([component_paths.md](component_paths.md), section 5.2), because the hooks are local functions; for an object whose class the tracker swapped (section 5.3), because pickle finds the original class under the name of the subclass; for the owner object of an attribute wrapper (section 5.4), because pickle cannot save the wrapper by its name. A class that defines its own pickling, for example with `__reduce__`, `__reduce_ex__` or `__getstate__`, can avoid these errors. Code under test that pickles such an object fails. The saves of the harness can also fail: an input or an output of a call can be a non-mapping dataclass (FD30.3, TM40) whose instance dictionary holds an attribute wrapper, and the call is then UNSUPPORTED ([instance_a.md](instance_a.md), sections 5.3.8.2 and 5.4.3).
 
 Backlinks:
-1. [component_paths.md](component_paths.md), sections 5.3.2.2 and 5.4.2
-2. [_facts/class-swap-breaks-pickle.md](_facts/class-swap-breaks-pickle.md)
-3. [_facts/attr-wrapper-breaks-pickle.md](_facts/attr-wrapper-breaks-pickle.md)
+1. [component_paths.md](component_paths.md), sections 5.2.1, 5.3.2.2 and 5.4.2
+2. [instance_a.md](instance_a.md), sections 5.3.8.2 and 5.4.3
+3. [_facts/class-swap-breaks-pickle.md](_facts/class-swap-breaks-pickle.md)
+4. [_facts/attr-wrapper-breaks-pickle.md](_facts/attr-wrapper-breaks-pickle.md)
+5. [_facts/hooked-module-breaks-pickle.md](_facts/hooked-module-breaks-pickle.md)
+
+## 48 Other hooks of a module run outside the capture
+
+The tracker gets the arguments, the result and the exception of a module call at its own hooks ([component_paths.md](component_paths.md), section 5.2.2). The global forward pre-hooks of torch and a pre-hook that code registers later with `prepend=True` run before its pre-hook, and the forward hooks that code registers later on the module run after its forward hook. Such a pre-hook that changes the arguments changes the saved inputs, and the replay `m(...)` (RL100) runs it again on inputs that already hold its change. Such a forward hook that replaces the result makes the saved output differ from the value that the caller gets, so the comparison does not see the value that the pipeline uses. Such a forward hook that raises after the forward hook of the tracker ended the call gives DUMPED instead of CALL_EXCEPTION (RL60), while the caller gets the exception. Example: with classifier-free guidance on two ranks and a guidance scale above 1, the xDiT Chroma pipeline registers a temporary forward hook on the transformer that gathers the predictions of both ranks and combines them ([pipeline_chroma.py:79-90](../../../xfuser/model_executor/pipelines/pipeline_chroma.py#L79-L90)), so a capture of the transformer holds the prediction of one rank.
+
+Backlinks:
+1. [requirements.md:342](requirements.md#L342)
+2. [component_paths.md:379-385](component_paths.md#L379-L385)
+3. [component_paths.md:477-483](component_paths.md#L477-L483)
+4. [_facts/torch-hook-order-capture.md](_facts/torch-hook-order-capture.md)

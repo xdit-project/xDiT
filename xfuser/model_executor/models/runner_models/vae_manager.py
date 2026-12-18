@@ -140,6 +140,27 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
     return padded
 
 
+_MIOPEN_SUGGEST_NHWC = "PYTORCH_MIOPEN_SUGGEST_NHWC"
+
+
+def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
+    """Set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` for the duration of each call of `module`.
+
+    PyTorch reads the variable at each convolution. Set for the whole process, it
+    would also move convolutions with a channels-last input to NHWC elsewhere, such
+    as a VAE encoder fed by diffusers' image processor.
+    """
+
+    def set_variable(_module, _args):
+        os.environ[_MIOPEN_SUGGEST_NHWC] = "1"
+
+    def clear_variable(_module, _args, _output):
+        os.environ.pop(_MIOPEN_SUGGEST_NHWC, None)
+
+    module.register_forward_pre_hook(set_variable)
+    module.register_forward_hook(clear_variable, always_call=True)
+
+
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
     """Replace every torch GroupNorm in `model` by `group_norm_cls` (torch's constructor) holding the same parameters.
 
@@ -407,18 +428,18 @@ class VAEManager:
         replays many times between one decode and the next.
 
         ``nhwc_convs`` (ROCm): store the decoder's convolution weights
-        channels-last and set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1``, unless the user
-        set it, so MIOpen runs those convolutions in NHWC. Its CK kernels are NHWC,
-        and on NCDHW tensors MIOpen transposes every input and output around them.
-        PyTorch reads the variable at each convolution, and takes NHWC only for
-        those with a channels-last input or weight, so other models' convolutions
-        keep their layout.
+        channels-last, and set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` while the decoder
+        runs unless the user set it, so MIOpen runs its convolutions in NHWC. Its CK
+        kernels are NHWC, and on NCDHW tensors MIOpen transposes every input and
+        output around them.
         """
         for vae, decoder in self._compilable_decoders(vaes):
-            if nhwc_convs and torch.version.hip:
+            nhwc = nhwc_convs and torch.version.hip
+            if nhwc:
                 convert_model_convs_to_channels_last(decoder)
-                os.environ.setdefault("PYTORCH_MIOPEN_SUGGEST_NHWC", "1")
             vae.decoder = torch.compile(decoder, mode=mode)
+            if nhwc and _MIOPEN_SUGGEST_NHWC not in os.environ:
+                _suggest_nhwc_while_running(vae.decoder)
 
     def _requested_vae_tile_shape(self) -> Optional[Tuple[int, int]]:
         height = getattr(self.config, "vae_tile_size_height", None)

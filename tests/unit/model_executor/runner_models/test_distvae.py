@@ -736,10 +736,15 @@ class _Decoder3d(nn.Module):
     def __init__(self):
         super().__init__()
         self.conv = nn.Conv3d(8, 8, 3)
+        self.seen_env = []
+
+    def forward(self, x):
+        self.seen_env.append(os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC"))
+        return self.conv(x)
 
 
 @pytest.mark.parametrize(
-    "hip, preset, expected_env, channels_last",
+    "hip, preset, env_in_call, channels_last",
     [
         ("7.1.0", None, "1", True),
         # The user's own setting stands.
@@ -748,7 +753,7 @@ class _Decoder3d(nn.Module):
         (None, None, None, False),
     ],
 )
-def test_nhwc_decoder_compilation(monkeypatch, hip, preset, expected_env, channels_last):
+def test_nhwc_decoder_compilation(monkeypatch, hip, preset, env_in_call, channels_last):
     runner = _runner()
     decoder = _Decoder3d()
     runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
@@ -758,12 +763,32 @@ def test_nhwc_decoder_compilation(monkeypatch, hip, preset, expected_env, channe
         monkeypatch.setenv("PYTORCH_MIOPEN_SUGGEST_NHWC", preset)
     monkeypatch.setattr(torch.version, "hip", hip)
 
-    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: ("compiled", m, mode)):
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m) as compile_:
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True)
+    compile_.assert_called_once_with(decoder, mode="default")
+    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == preset
+
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 3, 3, 3))
+
+    assert decoder.seen_env == [env_in_call]
+    # Only for the call: convolutions outside the decoder keep their layout.
+    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == preset
+    assert decoder.conv.weight.is_contiguous(memory_format=torch.channels_last_3d) is channels_last
+
+
+def test_nhwc_decoder_clears_the_variable_when_the_call_fails(monkeypatch):
+    runner = _runner()
+    decoder = _Decoder3d()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    monkeypatch.setattr(torch.version, "hip", "7.1.0")
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
         runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True)
 
-    assert runner.pipe.vae.decoder == ("compiled", decoder, "default")
-    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == expected_env
-    assert decoder.conv.weight.is_contiguous(memory_format=torch.channels_last_3d) is channels_last
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 3, 3, 3))
+
+    assert "PYTORCH_MIOPEN_SUGGEST_NHWC" not in os.environ
 
 
 class _AlreadyCompiled(nn.Module):

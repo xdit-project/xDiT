@@ -130,7 +130,8 @@ xdit --model MiniMax-H3 --prompt "A lighthouse on a rocky coast" \
 A call takes this path when Q, K and V share one shape with batch size 1, head dim 128,
 dtype bf16 and heads divisible by the Ulysses degree. Ring attention, joint tensors,
 grouped-query K/V, extra Ulysses inputs and head balancing stay on regular collectives
-with a warning. `--attention_a2a` and `--use_fp8_comms` are mutually exclusive with it.
+with a warning. `--attention_a2a`, `--use_fp8_comms` and Attention2D are mutually exclusive
+with it.
 At startup every rank checks for ROCm on `gfx942` or `gfx950`, AITER's FlyDSL attention
 all-to-all, PCIe links between the GPUs, and Ulysses groups within one host; the run
 stops if any check fails. The transport is untested on xGMI, where AITER would pick

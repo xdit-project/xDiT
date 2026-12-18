@@ -19,10 +19,10 @@ import torch
 def _shown(value) -> str:
     """``value`` for a reason message, or a placeholder while torch.compile traces.
 
-    Models pass their varlen packing's ``max_seqlen_k`` into compiled blocks, where it is a
-    symbolic int that changes with the prompt. Formatting it would make it concrete, which
-    guards the graph on that exact value (or breaks the graph), so every new prompt length
-    would compile again. Eager calls show the value.
+    Lengths and shapes can be symbolic in a compiled block: a varlen packing's ``max_seqlen_k``
+    changes with the prompt, a sequence length with the resolution. Formatting one would make it
+    concrete, which guards the graph on that exact value (or breaks the graph), so every new
+    length would compile again. Eager calls show the value.
     """
     if torch.compiler.is_compiling():
         return "(not shown under torch.compile)"
@@ -222,7 +222,7 @@ class _SameQKV(CallConstraint):
             return None
         return (
             "supports equal query, key, and value shapes only, "
-            f"got {tuple(query.shape)}, {tuple(key.shape)}, {tuple(value.shape)}"
+            f"got {_shown(tuple(query.shape))}, {_shown(tuple(key.shape))}, {_shown(tuple(value.shape))}"
         )
 
 

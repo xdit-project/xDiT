@@ -114,8 +114,11 @@ time, that needs a kernel that quantizes each group as it packs it (FLUX.3 on
 quantized before the exchange. Wan's Q/K-first path quantizes Q/K in its packing
 kernel (`gfx950` with FlyDSL); elsewhere it takes the base path.
 While the host issues the SDMA sends (`--ulysses_sdma_kernel_issue off`, or `auto`
-where a kernel cannot issue them), the runner disables transformer CUDA graphs because
-host-issued copies cannot replay; other components can retain their graphs.
+where a kernel cannot issue them), the copies run outside CUDA graphs, because
+host-issued copies cannot replay. A runner that would compile the transformer with
+CUDA graphs compiles it without them, except LTX-2, LTX-2.3 and LTX-2.5: these
+compile the transformer's blocks with CUDA graphs and keep them, and the copies run
+outside the graphs. Other components can retain their graphs.
 Where `--ulysses_sdma_overlap_qkv` projects Q/K/V one head group at a time, it also
 compiles the transformer in Inductor's deterministic mode and without persistent
 reductions: per-group projections leave a reduction whose block size Inductor would

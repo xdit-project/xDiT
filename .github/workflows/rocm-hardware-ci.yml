@@ -381,6 +381,33 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           }
 
+          # The hardware run ends with a small report of its tuning, benchmark and test results and
+          # of the errors of its failed jobs. Returns non-zero when there is none to show.
+          report_results() {
+            local run_id=$1 artifact dir line
+            artifact=$(gh api "repos/${PARTNER_REPO}/actions/runs/${run_id}/artifacts?name=xdit-hardware-report" 2>/dev/null </dev/null \
+              | jq -r '[.artifacts[]? | select(.expired == false and .size_in_bytes <= 1048576)] | first | .id // empty' 2>/dev/null) \
+              || artifact=""
+            if [[ ! "$artifact" =~ ^[0-9]+$ ]]; then
+              say "The hardware run published no result report."
+              return 1
+            fi
+            dir=$(mktemp -d)
+            if ! gh api "repos/${PARTNER_REPO}/actions/artifacts/${artifact}/zip" > "$dir/report.zip" 2>/dev/null </dev/null; then
+              rm -rf "$dir"
+              say "The result report could not be downloaded."
+              return 1
+            fi
+            say "Results:"
+            # Every line starts with "|", so nothing in the report can act as a workflow command.
+            while IFS= read -r line; do
+              line=${line//[[:cntrl:]]/ }
+              echo "  | ${line:0:500}"
+            done < <(unzip -p "$dir/report.zip" log.txt 2>/dev/null | head -n 400)
+            { echo ""; unzip -p "$dir/report.zip" summary.md 2>/dev/null | head -c 524288; } >> "$GITHUB_STEP_SUMMARY" || true
+            rm -rf "$dir"
+          }
+
           if [ "$CONTINUATION_COUNT" -gt 0 ]; then
             say "Still following request ${ORIGINAL_RUN_ID} (automatic retry ${CONTINUATION_COUNT}/3)."
           else
@@ -405,13 +432,14 @@ jobs:
             if [ -n "$run" ]; then
               status=$(echo "$run" | jq -r '.status')
               url=$(echo "$run" | jq -r '.html_url')
+              run_id=$(echo "$run" | jq -r '.id')
               if [ "$url" != "$hardware_url" ]; then
                 hardware_url=$url
                 echo "hardware_url=${url}" >> "$GITHUB_OUTPUT"
                 say "Hardware run found: ${url}"
               fi
               # Progress is informational, so a failed request only skips this update.
-              jobs_json=$(gh api "repos/${PARTNER_REPO}/actions/runs/$(echo "$run" | jq -r '.id')/jobs?per_page=100" 2>/dev/null) || jobs_json=""
+              jobs_json=$(gh api "repos/${PARTNER_REPO}/actions/runs/${run_id}/jobs?per_page=100" 2>/dev/null) || jobs_json=""
               report_jobs "$jobs_json"
               if [ "$status" = "completed" ]; then
                 conclusion=$(echo "$run" | jq -r '.conclusion')
@@ -422,10 +450,13 @@ jobs:
                 } >> "$GITHUB_STEP_SUMMARY"
                 write_job_table "$jobs_json"
                 say "Hardware run concluded: ${conclusion} (${url})"
+                # Without the report, the failed steps and their annotations are all there is.
+                if ! report_results "$run_id" && [ "$conclusion" != "success" ]; then
+                  report_failures "$jobs_json"
+                fi
                 if [ "$conclusion" = "success" ]; then
                   exit 0
                 fi
-                report_failures "$jobs_json"
                 exit 1
               fi
             fi

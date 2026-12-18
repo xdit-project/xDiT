@@ -419,7 +419,9 @@ class VAEManager:
                 continue
             yield vae, decoder
 
-    def compile_decoders(self, vaes, mode: str = "default", nhwc_convs: bool = False) -> None:
+    def compile_decoders(
+        self, vaes, mode: str = "default", nhwc_convs: bool = False, static_shapes: bool = False
+    ) -> None:
         """Compile each VAE's decoder.
 
         ``mode`` defaults to "default" rather than the caller's compile mode on
@@ -432,12 +434,17 @@ class VAEManager:
         runs unless the user set it, so MIOpen runs its convolutions in NHWC. Its CK
         kernels are NHWC, and on NCDHW tensors MIOpen transposes every input and
         output around them.
+
+        ``static_shapes`` gives each input shape a static graph of its own. A
+        tiled decode has smaller tiles at the edges, and from the second shape
+        on Dynamo would otherwise trace one dynamic-shape graph for all of them.
         """
+        kwargs = {"dynamic": False} if static_shapes else {}
         for vae, decoder in self._compilable_decoders(vaes):
             nhwc = nhwc_convs and torch.version.hip
             if nhwc:
                 convert_model_convs_to_channels_last(decoder)
-            vae.decoder = torch.compile(decoder, mode=mode)
+            vae.decoder = torch.compile(decoder, mode=mode, **kwargs)
             if nhwc and _MIOPEN_SUGGEST_NHWC not in os.environ:
                 _suggest_nhwc_while_running(vae.decoder)
 

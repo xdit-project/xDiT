@@ -68,6 +68,7 @@ import ctypes
 import fcntl
 import hashlib
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -212,6 +213,30 @@ def load():
         getattr(lib, name).restype = i
     _lib = lib
     return lib
+
+
+def kernel_issue_unavailable() -> Optional[str]:
+    """Why a kernel cannot issue this process's sends, with what would let it, or None when it
+    can: a GPU of an architecture in KERNEL_ISSUE_ARCHS and a library built with the KFD thunk.
+    Loads the library, building it first where none is built yet."""
+    if not available():
+        return "the SDMA transport needs ROCm and a GPU"
+    arch = _arch()
+    if arch not in KERNEL_ISSUE_ARCHS:
+        return (
+            f"sends issued by a kernel are validated on {', '.join(KERNEL_ISSUE_ARCHS)}, not {arch} "
+            "(--ulysses_sdma_kernel_issue on with XDIT_SDMA_ALLOW_UNTESTED=1 runs them anyway)"
+        )
+    try:
+        lib = load()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        return f"the SDMA transport library could not be loaded: {e}"
+    if not lib.sx_kernel_issue():
+        return (
+            f"{_lib_path} was built without the KFD thunk; a library built where ROCm ships libhsakmt.a "
+            "with its headers has it (xfuser/core/distributed/sdma/build.py)"
+        )
+    return None
 
 
 class _CudaArray:

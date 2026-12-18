@@ -26,10 +26,12 @@ compiles the transformer in Inductor's deterministic mode without persistent red
 compiled first. The ops are also tagged cudagraph_unsafe, so a model compiled with
 graphs some other way runs them between graph partitions.
 
-With --ulysses_sdma_kernel_issue a kernel on the compute stream issues the copies instead
-(sdma/transport.py). A CUDA graph then captures a call like any other kernels and replays it,
-so the transformer keeps its graphs, and the call goes through a second registration of the
-ops without the tag.
+Where a kernel on the compute stream issues the copies instead (sdma/transport.py), a CUDA
+graph captures a call like any other kernels and replays it, so the transformer keeps its
+graphs, and the call goes through a second registration of the ops without the tag.
+--ulysses_sdma_kernel_issue says who issues them: on, a kernel; off, the host; auto, the
+default, a kernel where every rank can (`resolve_kernel_issue`, when the runtime state is
+created), else the host.
 
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, the PipeFusion KV cache, head
@@ -62,7 +64,7 @@ from xfuser.core.distributed import (
     runtime_state_is_initialized,
 )
 import xfuser.core.distributed.fp8_comms as fp8
-from xfuser.core.distributed.sdma import ulysses
+from xfuser.core.distributed.sdma import transport, ulysses
 from xfuser.core.utils.runner_utils import log
 from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.transposed_linear import TransposedLinear
@@ -78,6 +80,9 @@ _UNFORWARDED_KWARGS = ("attn_mask", "pre_quantized", "q_descale", "k_descale", "
 
 _DEFAULT = UlyssesA2AConfig()
 _warned = set()
+# Whether a kernel can issue every rank's sends, for --ulysses_sdma_kernel_issue auto: None until
+# `resolve_kernel_issue` has asked, once per process.
+_kernel_issue_available: Optional[bool] = None
 # The same compilation without CUDA graphs.
 _WITHOUT_CUDAGRAPHS = {"reduce-overhead": "default", "max-autotune": "max-autotune-no-cudagraphs"}
 
@@ -112,9 +117,47 @@ def overlap_qkv() -> bool:
 
 
 def kernel_issued() -> bool:
-    """Whether a kernel on the compute stream issues the SDMA copies (--ulysses_sdma_kernel_issue),
-    so that a CUDA graph replays them, rather than the host."""
-    return uses_sdma() and _config().kernel_issue
+    """Whether a kernel on the compute stream issues the SDMA copies, so that a CUDA graph replays
+    them, rather than the host: --ulysses_sdma_kernel_issue on, or auto once `resolve_kernel_issue`
+    found that a kernel can (until it has asked, the host)."""
+    if not uses_sdma():
+        return False
+    setting = _config().kernel_issue
+    return setting == "on" or (setting == "auto" and bool(_kernel_issue_available))
+
+
+def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
+    """Decide --ulysses_sdma_kernel_issue auto for this process, once. The runtime state calls this
+    when it is created, before compilation or a call reads `kernel_issued`. A kernel issues the sends
+    where it can on every rank (transport.kernel_issue_unavailable); else the host does, and each
+    rank warns once why. Only SDMA over more than one Ulysses rank sends anything, so only then does
+    it ask.
+
+    Asking is collective over all ranks; every rank asks, as the condition reads only the config.
+    The ranks agree on one way: a mix of ways across ranks is untested. transport.group_for refuses
+    a change of way only within one process, so it would not catch a mix."""
+    global _kernel_issue_available
+    if config.mode != "sdma" or config.kernel_issue != "auto" or ulysses_degree <= 1:
+        return
+    if _kernel_issue_available is not None:
+        return
+    reasons = [transport.kernel_issue_unavailable()]
+    if dist.is_initialized():
+        mine, reasons = reasons[0], [None] * dist.get_world_size()
+        dist.all_gather_object(reasons, mine)
+    _kernel_issue_available = all(why is None for why in reasons)
+    if _kernel_issue_available:
+        log("--ulysses_sdma_kernel_issue auto: a kernel issues the SDMA sends.")
+        return
+    by_reason: Dict[str, List[int]] = {}
+    for rank, why in enumerate(reasons):
+        if why is not None:
+            by_reason.setdefault(why, []).append(rank)
+    whys = [
+        why if len(ranks) == len(reasons) else f"rank{'s' * (len(ranks) > 1)} {', '.join(map(str, ranks))}: {why}"
+        for why, ranks in by_reason.items()
+    ]
+    logger.warning(f"--ulysses_sdma_kernel_issue auto: the SDMA sends are issued from the host: {'; '.join(whys)}")
 
 
 def compile_mode(mode: str) -> str:

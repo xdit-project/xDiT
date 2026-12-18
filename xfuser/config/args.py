@@ -17,7 +17,7 @@ from xfuser.config.attention_a2a import (
     sol_input_recipe,
 )
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
-from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+from xfuser.config.ulysses_a2a import KERNEL_ISSUE_SETTINGS, UlyssesA2AConfig, kernel_issue_setting
 from xfuser.config.gemm import (
     GemmQuantizationSpec,
     load_gemm_config,
@@ -380,10 +380,11 @@ class xFuserArgs:
     pre_attention_monokernel: bool = False
     # Ulysses all-to-all transport (xfuser/model_executor/layers/usp_sdma.py). The head-group
     # count is None when not given (2 with --ulysses_a2a sdma), so an explicit one is checked.
+    # kernel_issue is auto, on or off; a bool, its type before auto, is on or off.
     ulysses_a2a: str = "default"
     ulysses_sdma_head_groups: Optional[int] = None
     ulysses_sdma_overlap_qkv: bool = False
-    ulysses_sdma_kernel_issue: bool = False
+    ulysses_sdma_kernel_issue: str = "auto"
     gemm_high_precision_targets: str = "model"
     gemm_high_precision_module_patterns: Optional[str] = None
     gemm_high_precision_prefix_patterns: Optional[str] = None
@@ -627,8 +628,12 @@ class xFuserArgs:
                 "--ulysses_a2a sdma (SDMA copy engines) is ROCm-only and not supported on NPU; "
                 "use --ulysses_a2a default (hccl A2A)."
             )
+        self.ulysses_sdma_kernel_issue = kernel_issue_setting(self.ulysses_sdma_kernel_issue)
+        # auto, the default, asks for nothing: it applies only where SDMA runs.
         tuning = (
-            self.ulysses_sdma_head_groups is not None or self.ulysses_sdma_overlap_qkv or self.ulysses_sdma_kernel_issue
+            self.ulysses_sdma_head_groups is not None
+            or self.ulysses_sdma_overlap_qkv
+            or self.ulysses_sdma_kernel_issue == "on"
         )
         if tuning and self.ulysses_a2a != "sdma":
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
@@ -1217,10 +1222,16 @@ class xFuserArgs:
         )
         runtime_group.add_argument(
             "--ulysses_sdma_kernel_issue",
-            action="store_true",
-            help="With --ulysses_a2a sdma: issue the copies from a kernel on the compute stream instead of from "
-            "the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm "
-            "installation that ships the KFD thunk as a static library.",
+            nargs="?",
+            const="on",
+            default="auto",
+            choices=KERNEL_ISSUE_SETTINGS,
+            help="With --ulysses_a2a sdma: who issues the copies. on: a kernel on the compute stream, so that "
+            "CUDA graphs replay them and the transformer keeps its graphs. It needs a transport library built "
+            "with the KFD thunk (a ROCm installation that ships libhsakmt.a) and, without "
+            "XDIT_SDMA_ALLOW_UNTESTED=1, a gfx942 or gfx950 GPU; it fails without them. off: the host. auto: a "
+            "kernel where every rank has such a library and GPU, else the host, with a warning that says why. "
+            "The flag alone means on.",
         )
         runtime_group.add_argument(
             "--use_fp8_comms",
@@ -1679,10 +1690,16 @@ class xFuserArgs:
         )
         parser.add_argument(
             "--ulysses_sdma_kernel_issue",
-            action="store_true",
-            help="With --ulysses_a2a sdma: issue the copies from a kernel on the compute stream instead of from "
-            "the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm "
-            "installation that ships the KFD thunk as a static library.",
+            nargs="?",
+            const="on",
+            default="auto",
+            choices=KERNEL_ISSUE_SETTINGS,
+            help="With --ulysses_a2a sdma: who issues the copies. on: a kernel on the compute stream, so that "
+            "CUDA graphs replay them and the transformer keeps its graphs. It needs a transport library built "
+            "with the KFD thunk (a ROCm installation that ships libhsakmt.a) and, without "
+            "XDIT_SDMA_ALLOW_UNTESTED=1, a gfx942 or gfx950 GPU; it fails without them. off: the host. auto: a "
+            "kernel where every rank has such a library and GPU, else the host, with a warning that says why. "
+            "The flag alone means on.",
         )
         parser.add_argument(
             "--use_fp8_comms",

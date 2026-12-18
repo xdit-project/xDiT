@@ -169,7 +169,7 @@ def test_cuda_graphs_named_in_the_options_still_copy_a_whole_components_outputs(
     from xfuser.core.distributed import runtime_state
     from xfuser.model_executor.layers import usp_sdma
 
-    config = UlyssesA2AConfig("sdma", 2, overlap_qkv=True, kernel_issue=True)
+    config = UlyssesA2AConfig("sdma", 2, overlap_qkv=True, kernel_issue="on")
     state = SimpleNamespace(
         runtime_config=SimpleNamespace(ulysses_a2a=config),
         has_attention_schedule=lambda: False,

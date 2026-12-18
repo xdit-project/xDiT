@@ -583,17 +583,19 @@ def test_auto_is_resolved_where_sdma_sends_run_and_host_issued_until_then(
 
 
 @pytest.mark.parametrize(
-    ("others", "kernel", "named"),
+    ("library", "others", "kernel", "named"),
     [
-        ([None, None, None], True, None),
-        ([None, "an old library", None], False, "rank 2: an old library"),
-        (["an old library"] * 3, False, "ranks 1, 2, 3: an old library"),
+        (True, [None, None, None], True, None),
+        (True, [None, "an old library", None], False, "rank 2: an old library"),
+        (True, ["an old library"] * 3, False, "ranks 1, 2, 3: an old library"),
+        # This rank's own reason goes into the gather too.
+        (False, [None, None, None], False, "rank 0: /sdma/libxdit_sdma.so was built without the KFD thunk"),
     ],
 )
-def test_every_rank_issues_its_sends_the_same_way(monkeypatch, issue_probe, others, kernel, named):
+def test_every_rank_issues_its_sends_the_same_way(monkeypatch, issue_probe, library, others, kernel, named):
     """Under auto, one rank whose sends a kernel cannot issue sends every rank's from the host."""
     _ulysses_a2a(monkeypatch, "sdma", 2, kernel_issue="auto")
-    seen = issue_probe("gfx950", True)
+    seen = issue_probe("gfx950", library)
     monkeypatch.setattr(usp_sdma.dist, "is_initialized", lambda: True)
     world = SimpleNamespace(world_size=1 + len(others), cpu_group=object())
     monkeypatch.setattr(usp_sdma, "get_world_group", lambda: world)

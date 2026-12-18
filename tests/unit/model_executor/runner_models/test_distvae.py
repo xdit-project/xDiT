@@ -5,6 +5,7 @@ cover only the xDiT policy that discovers VAEs, selects its runtime group, forwa
 and presents decode failures.
 """
 
+import os
 from types import SimpleNamespace
 from unittest import mock
 
@@ -672,7 +673,8 @@ class _DecoderTree(nn.Module):
         self.block = nn.Sequential(nn.Conv2d(8, 8, 1), nn.GroupNorm(4, 8))
 
 
-def test_decoder_compilation_covers_every_decoding_vae():
+def test_decoder_compilation_covers_every_decoding_vae(monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", None)
     runner = _runner()
     first, second = _DecoderTree(), _DecoderTree()
     runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=first))
@@ -695,8 +697,78 @@ def test_decoder_compilation_defers_to_parallel_vae():
         runner._compile_vae_decoder()
 
     compiled.assert_not_called()
-    # DistVAE owns this decoder's execution, so the compile policy stays out of it.
+    # Without the runner's DistVAE opt-in, the parallel decode stays eager.
     assert runner.pipe.vae.decoder is tree
+
+
+@pytest.mark.parametrize("distvae_decoder, compiles", [(True, True), (False, False)])
+def test_decoder_compilation_under_parallel_vae_takes_only_distvae(distvae_decoder, compiles):
+    runner = _runner(use_parallel_vae=True)
+    tree = _DecoderTree()
+    # Not marked: the sharded decode, a tile-parallel or a model-specific one.
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
+    if distvae_decoder:
+        runner.pipe.vae._xfuser_distvae_decoder = True
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m) as compiled:
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), distvae=True)
+
+    assert compiled.call_count == int(compiles)
+
+
+class _ConfigProbe(nn.Module):
+    """Records the compile config each call runs under."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv3d(8, 8, 1)
+        self.seen = []
+
+    def forward(self, x):
+        import torch._inductor.config as inductor_config
+
+        self.seen.append(
+            (
+                torch._dynamo.config.enable_p2p_compilation,
+                torch._dynamo.config.recompile_limit,
+                inductor_config.inplace_buffers,
+                os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC"),
+            )
+        )
+        return self.conv(x)
+
+
+@pytest.mark.parametrize("hip", ["7.1.0", None])
+def test_distvae_decoder_compiles_under_p2p_compilation_for_its_calls_alone(monkeypatch, hip):
+    import torch._inductor.config as inductor_config
+
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    runner = _runner(use_parallel_vae=True)
+    decoder = _ConfigProbe()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder, _xfuser_distvae_decoder=True))
+    before = (
+        torch._dynamo.config.enable_p2p_compilation,
+        torch._dynamo.config.recompile_limit,
+        inductor_config.inplace_buffers,
+    )
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True, distvae=True)
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 2, 2, 2))
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 2, 2, 2))
+
+    # ROCm only: the in-place reduction race of pytorch/pytorch#210212. No NHWC for row bands.
+    inplace = before[2] if hip is None else False
+    assert decoder.seen == [(True, vae_manager._DISTVAE_RECOMPILE_LIMIT, inplace, None)] * 2
+    assert decoder.conv.weight.is_contiguous()
+    # Restored after each call, a failed one too, so nothing else compiles under it.
+    assert (
+        torch._dynamo.config.enable_p2p_compilation,
+        torch._dynamo.config.recompile_limit,
+        inductor_config.inplace_buffers,
+    ) == before
 
 
 @pytest.mark.parametrize(
@@ -722,11 +794,72 @@ def test_which_group_norm_the_run_builds_its_model_with(
 
 def test_only_the_runners_that_measured_it_compile_their_decoder():
     from xfuser.model_executor.models.runner_models.flux import xFuserFlux2Klein9BModel
+    from xfuser.model_executor.models.runner_models.wan import xFuserWan22TI2VModel
     from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel
 
     assert base_model.xFuserModel._compiles_vae_decoder(object()) is False
     assert xFuserZImageModel._compiles_vae_decoder(object()) is True
     assert xFuserFlux2Klein9BModel._compiles_vae_decoder(object()) is True
+    assert xFuserWan22TI2VModel._compiles_vae_decoder(object()) is True
+
+
+class _Decoder3d(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv3d(8, 8, 3)
+        self.seen_env = []
+
+    def forward(self, x):
+        self.seen_env.append(os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC"))
+        return self.conv(x)
+
+
+@pytest.mark.parametrize(
+    "hip, preset, env_in_call, channels_last",
+    [
+        ("7.1.0", None, "1", True),
+        # The user's own setting stands.
+        ("7.1.0", "0", "0", True),
+        # MIOpen only: elsewhere the decoder compiles as before.
+        (None, None, None, False),
+    ],
+)
+def test_nhwc_decoder_compilation(monkeypatch, hip, preset, env_in_call, channels_last):
+    runner = _runner()
+    decoder = _Decoder3d()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    if preset is None:
+        monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    else:
+        monkeypatch.setenv("PYTORCH_MIOPEN_SUGGEST_NHWC", preset)
+    monkeypatch.setattr(torch.version, "hip", hip)
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m) as compile_:
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True)
+    compile_.assert_called_once_with(decoder, mode="default")
+    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == preset
+
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 3, 3, 3))
+
+    assert decoder.seen_env == [env_in_call]
+    # Only for the call: convolutions outside the decoder keep their layout.
+    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == preset
+    assert decoder.conv.weight.is_contiguous(memory_format=torch.channels_last_3d) is channels_last
+
+
+def test_nhwc_decoder_clears_the_variable_when_the_call_fails(monkeypatch):
+    runner = _runner()
+    decoder = _Decoder3d()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    monkeypatch.setattr(torch.version, "hip", "7.1.0")
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True)
+
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 3, 3, 3))
+
+    assert "PYTORCH_MIOPEN_SUGGEST_NHWC" not in os.environ
 
 
 class _AlreadyCompiled(nn.Module):

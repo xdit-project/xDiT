@@ -1,6 +1,8 @@
 """VAE discovery, configuration, and runtime orchestration for runner models."""
 
+import contextlib
 import functools
+import os
 from typing import List, Optional, Tuple
 
 import torch
@@ -137,6 +139,55 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
         module.forward = functools.partial(_padded_head_forward, module)
         padded += 1
     return padded
+
+
+_MIOPEN_SUGGEST_NHWC = "PYTORCH_MIOPEN_SUGGEST_NHWC"
+
+
+def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
+    """Set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` for the duration of each call of `module`.
+
+    PyTorch reads the variable at each convolution. Set for the whole process, it
+    would also move convolutions with a channels-last input to NHWC elsewhere, such
+    as a VAE encoder fed by diffusers' image processor.
+    """
+
+    def set_variable(_module, _args):
+        os.environ[_MIOPEN_SUGGEST_NHWC] = "1"
+
+    def clear_variable(_module, _args, _output):
+        os.environ.pop(_MIOPEN_SUGGEST_NHWC, None)
+
+    module.register_forward_pre_hook(set_variable)
+    module.register_forward_hook(clear_variable, always_call=True)
+
+
+# The Wan decoder's causal cache and DistVAE's halo buffers change what its
+# frames guard on over the first decodes, past Dynamo's default of 8.
+_DISTVAE_RECOMPILE_LIMIT = 64
+
+
+def _patch_compile_config_while_running(module: torch.nn.Module, dynamo: dict, inductor: dict) -> None:
+    """Patch Dynamo's and Inductor's config by `dynamo` and `inductor` for the duration of each call of `module`.
+
+    `module` is a compiled wrapper, whose hooks run outside the graph, so the
+    patch covers its traces, compiles and guard checks and nothing else compiled.
+    """
+    import torch._inductor.config as inductor_config
+
+    patches = []
+
+    def enter(_module, _args):
+        stack = contextlib.ExitStack()
+        stack.enter_context(torch._dynamo.config.patch(**dynamo))
+        stack.enter_context(inductor_config.patch(**inductor))
+        patches.append(stack)
+
+    def leave(_module, _args, _output):
+        patches.pop().close()
+
+    module.register_forward_pre_hook(enter)
+    module.register_forward_hook(leave, always_call=True)
 
 
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
@@ -337,6 +388,7 @@ class VAEManager:
                 )
             else:
                 adapter = vae_parallel.parallelize_decoder(vae, vae_group)
+                vae._xfuser_distvae_decoder = True
                 log(f"Parallel VAE decoder enabled on {type(vae).__name__} via {adapter}.")
             if self.capabilities.use_parallel_vae_encoder:
                 adapter = vae_parallel.parallelize_encoder(vae, vae_group)
@@ -378,35 +430,64 @@ class VAEManager:
         vae.decode = decode_wrapper
         vae._xfuser_decode_channels_last = True
 
-    def _compilable_decoders(self, vaes):
+    def _compilable_decoders(self, vaes, distvae: bool = False):
         """Yield ``(vae, decoder)`` for each decoder the compile policy covers.
 
         ``torch.compile(vae)`` would be a no-op: pipelines call ``vae.decode``,
         not ``vae.forward``, so the compiled wrapper is never entered.  The
         decoder submodule is the thing whose ``forward`` actually runs.
 
-        Yields nothing under ``--use_parallel_vae``, which shards the decoder
-        across ranks and owns its execution, and passes over a decoder that is
-        compiled already.
+        Under ``--use_parallel_vae`` it yields only a decoder DistVAE sharded, and
+        only with `distvae`. The sharded decode (``--parallel_vae_impl sharded``)
+        runs fused kernels and SDMA halos Dynamo cannot trace, and tile-parallel
+        and model-specific decodes own their execution. It passes over a decoder
+        that is compiled already.
         """
-        if self.config.use_parallel_vae:
+        if self.config.use_parallel_vae and not distvae:
             return
         for vae in vaes:
             decoder = getattr(vae, "decoder", None)
             if decoder is None or isinstance(decoder, torch._dynamo.OptimizedModule):
                 continue
+            if self.config.use_parallel_vae and not getattr(vae, "_xfuser_distvae_decoder", False):
+                continue
             yield vae, decoder
 
-    def compile_decoders(self, vaes, mode: str = "default") -> None:
+    def compile_decoders(self, vaes, mode: str = "default", nhwc_convs: bool = False, distvae: bool = False) -> None:
         """Compile each VAE's decoder.
 
         ``mode`` defaults to "default" rather than the caller's compile mode on
         purpose: under CUDA Graphs the decoded image would live in the graph's
         buffer pool and be valid only until the next replay, and the transformer
         replays many times between one decode and the next.
+
+        ``nhwc_convs`` (ROCm): store the decoder's convolution weights
+        channels-last, and set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` while the decoder
+        runs unless the user set it, so MIOpen runs its convolutions in NHWC. Its CK
+        kernels are NHWC, and on NCDHW tensors MIOpen transposes every input and
+        output around them. Not for a DistVAE decoder, whose convolutions on row
+        bands run slower in NHWC.
+
+        ``distvae``: also compile a decoder DistVAE sharded under
+        ``--use_parallel_vae``. Dynamo traces its halo exchange
+        (``batch_isend_irecv``) only with P2P compilation, enabled for the
+        decoder's calls alone, and recompiles it past the default limit as the
+        causal cache fills.
         """
-        for vae, decoder in self._compilable_decoders(vaes):
+        for vae, decoder in self._compilable_decoders(vaes, distvae=distvae):
+            sharded = self.config.use_parallel_vae
+            nhwc = nhwc_convs and torch.version.hip and not sharded
+            if nhwc:
+                convert_model_convs_to_channels_last(decoder)
             vae.decoder = torch.compile(decoder, mode=mode)
+            if nhwc and _MIOPEN_SUGGEST_NHWC not in os.environ:
+                _suggest_nhwc_while_running(vae.decoder)
+            dynamo = {"enable_p2p_compilation": True, "recompile_limit": _DISTVAE_RECOMPILE_LIMIT} if sharded else {}
+            # https://github.com/pytorch/pytorch/issues/210212: an in-place buffer
+            # that also feeds a reduction can sum a value already overwritten.
+            inductor = {"inplace_buffers": False} if torch.version.hip else {}
+            if dynamo or inductor:
+                _patch_compile_config_while_running(vae.decoder, dynamo, inductor)
 
     def _requested_vae_tile_shape(self) -> Optional[Tuple[int, int]]:
         height = getattr(self.config, "vae_tile_size_height", None)

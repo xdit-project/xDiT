@@ -407,15 +407,16 @@ class VAEManager:
         not ``vae.forward``, so the compiled wrapper is never entered.  The
         decoder submodule is the thing whose ``forward`` actually runs.
 
-        Yields nothing under ``--use_parallel_vae``, which shards the decoder
-        across ranks and owns its execution, and passes over a decoder that is
-        compiled already.
+        Under ``--use_parallel_vae`` it yields only a decoder whose VAE hands
+        whole tiles to ranks: each rank runs the unchanged decoder on its tiles,
+        and the tiles are exchanged outside it. A decoder sharded across ranks
+        owns its execution. It passes over a decoder that is compiled already.
         """
-        if self.config.use_parallel_vae:
-            return
         for vae in vaes:
             decoder = getattr(vae, "decoder", None)
             if decoder is None or isinstance(decoder, torch._dynamo.OptimizedModule):
+                continue
+            if self.config.use_parallel_vae and vae_tile_parallel.context_of(vae) is None:
                 continue
             yield vae, decoder
 

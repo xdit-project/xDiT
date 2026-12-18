@@ -751,17 +751,26 @@ def test_hunyuanvideo_15_causal_frame_mask_matches_diffusers(n_frame, n_hw, batc
     assert torch.equal(mask, expected)
 
 
-def test_decoder_compilation_defers_to_parallel_vae():
+@pytest.mark.parametrize("whole_tiles", [False, True])
+def test_decoder_compilation_under_parallel_vae_takes_only_whole_tile_decoders(whole_tiles):
     runner = _runner(use_parallel_vae=True)
     tree = _DecoderTree()
     runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
+    if whole_tiles:
+        vae_manager.vae_tile_parallel.mark(
+            runner.pipe.vae, ParallelContext(group=None, rank=0, world_size=2, patch_dim=-2)
+        )
 
-    with mock.patch.object(torch, "compile") as compiled:
+    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: ("compiled", m)) as compiled:
         runner._compile_vae_decoder()
 
-    compiled.assert_not_called()
-    # DistVAE owns this decoder's execution, so the compile policy stays out of it.
-    assert runner.pipe.vae.decoder is tree
+    if whole_tiles:
+        # Each rank runs the unchanged decoder on its own tiles; they are exchanged outside it.
+        assert runner.pipe.vae.decoder == ("compiled", tree)
+    else:
+        # A decoder sharded across ranks owns its execution, so the compile policy stays out of it.
+        compiled.assert_not_called()
+        assert runner.pipe.vae.decoder is tree
 
 
 @pytest.mark.parametrize(

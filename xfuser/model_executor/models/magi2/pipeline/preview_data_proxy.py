@@ -14,6 +14,8 @@ from __future__ import annotations
 # limitations under the License.
 
 import torch
+
+from xfuser.model_executor.models.magi2.rocm.hostcache import host_list as _host_list
 from dataclasses import dataclass
 @dataclass
 class ModelInput:
@@ -478,6 +480,15 @@ class Magi2DataProxy:
     def _reduce_max_token_num_for_ep_cp(self, total_token_num: int) -> int:
         if not (dist.is_available() and dist.is_initialized()):
             return total_token_num
+        # Every rank packs the same request, so the result depends only on total_token_num: reduce once
+        # per value (two all_reduces and three blocking reads per forward otherwise).
+        cache = self.__dict__.setdefault("_max_tokens_cache", {})
+        if total_token_num in cache:
+            return cache[total_token_num]
+        cache[total_token_num] = self._reduce_max_token_num_uncached(total_token_num)
+        return cache[total_token_num]
+
+    def _reduce_max_token_num_uncached(self, total_token_num: int) -> int:
 
         device = (
             torch.device("cuda", torch.cuda.current_device())
@@ -558,19 +569,10 @@ class Magi2DataProxy:
             time_token_sequence = F.pad(
                 time_token_sequence, (0, 0, 0, pad_size), value=0
             )
+        padded_cu = self._device_cu(_host_list(varlen_handler.cu_seqlens_q) + [padded_size], x.device)
         varlen_handler = VarlenHandler(
-            cu_seqlens_q=torch.cat(
-                [
-                    varlen_handler.cu_seqlens_q,
-                    torch.tensor([padded_size], device=x.device, dtype=torch.int32),
-                ]
-            ),
-            cu_seqlens_k=torch.cat(
-                [
-                    varlen_handler.cu_seqlens_k,
-                    torch.tensor([padded_size], device=x.device, dtype=torch.int32),
-                ]
-            ),
+            cu_seqlens_q=padded_cu,
+            cu_seqlens_k=padded_cu,
             max_seqlen_q=max(varlen_handler.max_seqlen_q, pad_size),
             max_seqlen_k=max(varlen_handler.max_seqlen_k, pad_size),
         )
@@ -582,6 +584,18 @@ class Magi2DataProxy:
             varlen_handler,
             pad_size,
         )
+
+    def _device_cu(self, values: list, device) -> torch.Tensor:
+        """int32 device tensor of `values`, made once per value list: the same cu_seqlens every step, and
+        each fresh upload is a blocking copy."""
+        cache = self.__dict__.setdefault("_cu_cache", {})
+        key = (tuple(values), str(device))
+        t = cache.get(key)
+        if t is None:
+            if len(cache) > 16:
+                cache.clear()
+            t = cache[key] = torch.tensor(values, device=device, dtype=torch.int32)
+        return t
 
     def img2tokens(self, x_t: torch.Tensor) -> torch.Tensor:
         kernel_size = (self.t_patch_size, self.patch_size, self.patch_size)
@@ -670,9 +684,10 @@ class Magi2DataProxy:
             )
 
         packed = SimplePackedData(items)
+        cu = self._device_cu([int(v) for v in packed.cu_seqlen.tolist()], data.x_t.device)
         varlen_handler = VarlenHandler(
-            cu_seqlens_q=packed.cu_seqlen.to(device=data.x_t.device, dtype=torch.int32),
-            cu_seqlens_k=packed.cu_seqlen.to(device=data.x_t.device, dtype=torch.int32),
+            cu_seqlens_q=cu,
+            cu_seqlens_k=cu,
             max_seqlen_q=packed.max_seqlen,
             max_seqlen_k=packed.max_seqlen,
         )

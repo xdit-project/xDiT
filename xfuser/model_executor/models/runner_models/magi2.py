@@ -10,10 +10,10 @@ Parallelism: Ulysses context parallelism over all ranks (``--ulysses_degree`` = 
 parallelism for the multi-head MoE, its size the largest divisor of the world size that divides the 12 MoE
 heads (4 on 8 GPUs: two replicas of 3 heads per rank, no padding heads).
 
-Options come from xDiT's flags, mapped in magi2/rocm/options.py: ``--attention_backend`` (AITER_BF16 or
-AITER), and ``--height`` / ``--width`` above the 512x896 preview for the 1080p-class refiner. On ROCm the
-CUDA-only pieces of the reference (FA3, MagiAttention, MagiCompiler) are replaced by AITER attention and
-eager execution (magi2/rocm/); everything else runs the vendored reference code.
+Options come from xDiT's flags, mapped in magi2/rocm/options.py: ``--ulysses_a2a sdma`` (+
+``--ulysses_sdma_overlap_qkv``), ``--use_fp8_comms``, ``--attention_backend``, ``--gemm_quantization``,
+``--use_parallel_vae``, and ``--height`` / ``--width`` above the 512x896 preview for the
+1080p-class refiner. The fused ROCm kernels are used whenever available.
 
 Weights: the ``sand-ai/MAGI-2-preview`` snapshot (``preview/``, ``text_encoder/``, ``vae/``,
 ``turbo_vae/``, ``stable-audio-open-1.0/``, ``refiner/``): ``MAGI2_CKPT_ROOT`` when it is set (a local checkpoint
@@ -30,6 +30,7 @@ import torch.distributed as dist
 from xfuser.config import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_world_group
+from xfuser.model_executor.models.magi2.rocm import options as _opts
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -81,12 +82,26 @@ def _magi2_options(config, size: tuple, world: int, moe_heads: int):
     # the flags were checked before loading (_validate_config, supported_attn_backends)
     backend = config.attention_backend or "AITER_BF16"
     backend = getattr(backend, "name", str(backend)).upper()
+    attn_backend, attn_format = opts.ATTENTION_FORMATS[backend]
+    if config.gemm_quantization_spec.is_pure("fp6"):
+        # xDiT's high-precision target overrides (--gemm_config) need a tiered low=fp4 profile, which MAGI-2
+        # does not run; fp6 takes the model's own split.
+        quantized = frozenset(opts.QUANT_TARGETS) - opts.DEFAULT_HIGH_PRECISION
+    else:
+        quantized = frozenset()
     width, height = size
     refiner = (width, height) if width * height > _PREVIEW_PIXELS else None
     return opts.Magi2Options(
-        attn_backend=opts.ATTENTION_BACKENDS[backend],
+        sdma=config.ulysses_a2a == "sdma",
+        early_kv=bool(config.ulysses_sdma_overlap_qkv),
+        fp8_return=bool(config.use_fp8_comms),
+        attn_backend=attn_backend,
+        attn_format=attn_format,
+        quantized=quantized,
+        parallel_vae=bool(config.use_parallel_vae),
         refiner_size=refiner,
         ep_size=_ep_size(world, moe_heads),
+        fused_kernels=opts.rocm(),
     )
 
 
@@ -107,9 +122,9 @@ class _Magi2Pipe:
 class xFuserMagi2PreviewModel(xFuserModel):
     attention_heads = 24
     attention_head_dims = frozenset({128})
-    # MAGI-2 runs its own attention (rocm/attention.py): --attention_backend names its kernel
-    # (rocm/options.py ATTENTION_BACKENDS).
-    supported_attn_backends = frozenset({AttentionBackendType.AITER, AttentionBackendType.AITER_BF16})
+    # MAGI-2 runs its own attention (rocm/attention.py): --attention_backend names its kernel and format
+    # (rocm/options.py ATTENTION_FORMATS).
+    supported_attn_backends = frozenset(AttentionBackendType[name] for name in _opts.ATTENTION_FORMATS)
     unsupported_attn_backend_reason = "MAGI-2 runs its own AITER attention (magi2/rocm/attention.py)."
 
     capabilities = ModelCapabilities(
@@ -117,6 +132,12 @@ class xFuserMagi2PreviewModel(xFuserModel):
         ring_degree=False,
         data_parallel_degree=False,
         use_vae_channels_last_format=False,
+        use_parallel_vae=True,
+        use_fp6_gemms=True,
+        use_fp8_comms=True,
+        # --use_fp8_comms is MAGI-2's FP8 return of the attention output on its SDMA transport
+        # (rocm/attn_return.py), not xDiT's FP8 Q/K/V all-to-all.
+        fp8_comms_runner_managed=True,
     )
     default_input_values = DefaultInputValues(
         height=512,
@@ -128,33 +149,13 @@ class xFuserMagi2PreviewModel(xFuserModel):
         output_name="magi2_preview",
         model_output_type="video",
         fps=12,
-        default_attention_backend="AITER_BF16",
+        default_attention_backend="AITER_BF16",  # quantized formats are opt-in
     )
 
     def __init__(self, config: xFuserArgs) -> None:
         super().__init__(config)
         self._audio = None
         self._video_fps = None
-
-    def _validate_config(self, config: xFuserArgs) -> None:
-        # Before any weights are downloaded or loaded.
-        super()._validate_config(config)
-        if not config.gemm_quantization_spec.is_pure("none"):
-            raise ValueError(f"MAGI-2 supports --gemm_quantization none; got {config.gemm_quantization_spec}")
-        if config.ulysses_a2a != "default":
-            raise ValueError(
-                f"MAGI-2 runs its all-to-alls over RCCL; --ulysses_a2a {config.ulysses_a2a} is not supported"
-            )
-        for flag in (
-            "use_torch_compile",
-            "enable_model_cpu_offload",
-            "enable_sequential_cpu_offload",
-            "enable_group_cpu_offload",
-        ):
-            if getattr(config, flag, False):
-                raise ValueError(
-                    f"MAGI-2 does not support --{flag} (the reference engine places and runs its own components)"
-                )
 
     def initialize(self, input_args: dict) -> None:
         # The output size (input_args carries the model defaults) decides at load whether the refiner runs:
@@ -168,6 +169,43 @@ class xFuserMagi2PreviewModel(xFuserModel):
                 f"--ulysses_degree must divide {_REFINER_KV_HEADS}, got {degree}"
             )
         super().initialize(input_args)
+
+    def _validate_config(self, config: xFuserArgs) -> None:
+        # Before any weights are downloaded or loaded.
+        super()._validate_config(config)
+        spec = config.gemm_quantization_spec
+        if spec.is_pure("fp6"):
+            from xfuser.model_executor.models.magi2.rocm import a6w6_linear
+            from xfuser.model_executor.models.magi2.rocm import moe as rocm_moe
+
+            if _opts.rocm() and not (a6w6_linear.available() and rocm_moe.available()):
+                raise ValueError(
+                    "MAGI-2 --gemm_quantization fp6 needs an AITER with the A6W6 host GEMM, the MXFP6 A store "
+                    "and the one-stage fused MoE (aiter.ops.flydsl.kernels.gemm_a6w6_4wave_host, "
+                    "mxfp6_a_store, aiter.ops.flydsl.fused_moe_onestage)"
+                )
+        elif not spec.is_pure("none"):
+            raise ValueError(f"MAGI-2 supports --gemm_quantization none or fp6; got {spec}")
+        if config.use_fp8_comms and not (config.ulysses_a2a == "sdma" and config.ulysses_sdma_overlap_qkv):
+            # the FP8 return rides on the K/V-first SDMA exchange
+            raise ValueError(
+                "MAGI-2 --use_fp8_comms (FP8 attention-output return) needs --ulysses_a2a sdma "
+                "--ulysses_sdma_overlap_qkv"
+            )
+        if getattr(config, "ulysses_sdma_kernel_issue", False):
+            raise ValueError(
+                "MAGI-2's SDMA exchanges are issued from the host; --ulysses_sdma_kernel_issue is not supported"
+            )
+        for flag in (
+            "use_torch_compile",
+            "enable_model_cpu_offload",
+            "enable_sequential_cpu_offload",
+            "enable_group_cpu_offload",
+        ):
+            if getattr(config, flag, False):
+                raise ValueError(
+                    f"MAGI-2 does not support --{flag} (the reference engine places and runs its own components)"
+                )
 
     # ------------------------------------------------------------------ loading
 
@@ -264,6 +302,25 @@ class xFuserMagi2PreviewModel(xFuserModel):
             wrap(engine, name)
         wrap(engine.sampler, "sample")
 
+    def _enable_parallel_vae(self) -> None:
+        """Decode the turbo VAE's windows on every context-parallel rank (it is loaded on the first only)."""
+        from xfuser.model_executor.models.magi2.infra.distributed import psm
+        from xfuser.model_executor.models.magi2.model.turbo_vaed import get_turbo_vaed
+        from xfuser.model_executor.models.magi2.rocm import vae as rocm_vae
+
+        engine = self.pipe.engine
+        cfg = self._magi2_cfg.evaluation_config
+        if not cfg.use_turbo_vae:
+            log("--use_parallel_vae needs the turbo VAE (use_turbo_vae); decoding on one rank")
+            return
+        if not hasattr(engine, "turbo_vae"):
+            engine.turbo_vae = get_turbo_vaed(
+                cfg.student_config, cfg.student_ckpt, engine.device, weight_dtype=engine.dtype
+            )
+        group = psm.get_parallel_group("cp")
+        engine.decode_video = lambda latent: rocm_vae.decode_video(engine, latent, group)
+        log(f"MAGI-2: turbo VAE decode over {dist.get_world_size(group)} ranks")
+
     def _get_runtime_state_pipeline(self):
         return None  # not a diffusers pipeline; xDiT keeps an external runtime state
 
@@ -284,7 +341,28 @@ class xFuserMagi2PreviewModel(xFuserModel):
         log(f"MAGI-2: text encoder and its broadcast warmed up in {time.perf_counter() - t:.1f} s")
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
+        from xfuser.model_executor.models.magi2.rocm import moe as rocm_moe
+        from xfuser.model_executor.models.magi2.rocm.options import rocm as opts_rocm
+        from xfuser.model_executor.models.magi2.rocm import vae as rocm_vae
+
         self._warm_text_encoder()
+
+        if rocm_vae.enabled():
+            self._enable_parallel_vae()
+
+        if rocm_moe.backend() != "fused" and opts_rocm():
+            log(
+                "MAGI-2: the installed AITER has no one-stage fused MoE (aiter.ops.flydsl.fused_moe_onestage); "
+                "the MoE runs the Triton reference kernel"
+            )
+        if rocm_moe.backend() == "fused":
+            from xfuser.model_executor.models.magi2.model.magi2_preview import CoreMultiHeadMoE
+
+            # Convert the expert weights to the fused kernel's layout (and release the bf16 originals) now,
+            # before any activations, rather than inside the first step.
+            for module in self.pipe.model.modules():
+                if isinstance(module, CoreMultiHeadMoE) and module.has_real_moe_heads:
+                    rocm_moe.prepare(module)
 
     def _set_eval_mode(self) -> None:
         self.pipe.model.eval()

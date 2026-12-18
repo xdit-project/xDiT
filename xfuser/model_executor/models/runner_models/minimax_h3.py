@@ -38,6 +38,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     register_model,
     xFuserModel,
 )
+from xfuser.model_executor.models.runner_models.minimax_h3_interface import MiniMaxH3TypedModel
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     LoadRoute,
@@ -674,7 +675,7 @@ class MiniMaxH3TextEncoderMixin:
 
 @register_model("MiniMaxAI/MiniMax-H3")
 @register_model("MiniMax-H3")
-class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
+class xFuserMiniMaxH3Model(MiniMaxH3TypedModel, MiniMaxH3TextEncoderMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 56
     # Measured on the base checkpoint only; the variants keep the runner's compile mode.
@@ -1453,6 +1454,8 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
 
 @register_model("MiniMax-H3-Ref2VA")
 class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
+    # The reference workflow is not part of the typed interface; it runs with the flags only.
+    config_versions = frozenset({1})
     transformer_cudagraphs = False
     # The reference workflow shares the modular loading and QKV-fusion limitation.
     load_support = LoadSupport(

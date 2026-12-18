@@ -76,7 +76,9 @@ xdit --model flux-3-image-klein-base --prompt "A lighthouse on a rocky coast" \
 ```
 
 Use one node with peer-accessible GPUs. The transport builds with `hipcc` on first
-use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
+use, or loads a prebuilt library from `XDIT_SDMA_LIB`. With `--ulysses_sdma_kernel_issue
+auto` and more than one Ulysses rank, first use is at startup, where the runtime checks
+the library. See the
 [build script](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/sdma/build.py).
 `--attention_a2a` and SDMA are mutually exclusive.
 
@@ -95,6 +97,10 @@ architectures, `on` needs `XDIT_SDMA_ALLOW_UNTESTED=1`. `on` fails where the lib
 has no thunk or the architecture is not validated. `auto` selects kernel-issued sends
 where every rank has a library with the thunk and a validated GPU. Elsewhere it selects
 host-issued sends, and each rank logs a warning that gives the reason.
+The transport issues the sends of one set of ranks in one way only. Thus `auto` also
+selects host-issued sends at `--ulysses_degree 2` with `--parallel_vae_impl sharded` and
+`--parallel_vae_halo sdma`: the halo's host-issued pairs of ranks can match the Ulysses
+groups.
 
 These options require `--ulysses_a2a sdma`, except `--ulysses_sdma_kernel_issue auto`
 and `off`. Unsupported calls fall back to regular

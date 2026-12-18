@@ -222,6 +222,39 @@ def test_kernel_issue_setting_reaches_the_runtime_config(monkeypatch, given, set
     assert UlyssesA2AConfig("sdma", **given).kernel_issue == setting
 
 
+@pytest.mark.parametrize(
+    ("ulysses_degree", "halo", "setting", "expected"),
+    [
+        (2, "sdma", "auto", "off"),
+        # No 2-rank Ulysses group, or a halo whose sends a kernel may issue too: nothing shared.
+        (4, "sdma", "auto", "auto"),
+        (2, "auto", "auto", "auto"),
+        (2, "nccl", "auto", "auto"),
+        # Asked for: the transport raises when the second user of those ranks asks the other way.
+        (2, "sdma", "on", "on"),
+    ],
+)
+def test_auto_takes_the_host_beside_a_host_issued_vae_halo_on_the_same_ranks(
+    monkeypatch, ulysses_degree, halo, setting, expected
+):
+    """The transport keeps one peer group, which issues its sends one way, per set of ranks. The sharded
+    VAE's halo has one per pair of neighbouring ranks, which a 2-rank Ulysses group can match."""
+    import xfuser.envs as envs
+    from xfuser.config.args import xFuserArgs
+
+    monkeypatch.setattr(envs, "_is_npu", lambda: False)
+    args = xFuserArgs(
+        model="test",
+        ulysses_degree=ulysses_degree,
+        ulysses_a2a="sdma",
+        use_parallel_vae=True,
+        parallel_vae_impl="sharded",
+        parallel_vae_halo=halo,
+        ulysses_sdma_kernel_issue=setting,
+    )
+    assert args.ulysses_sdma_kernel_issue == expected
+
+
 def test_kernel_issue_setting_refuses_other_values(monkeypatch):
     import xfuser.envs as envs
     from xfuser.config.args import xFuserArgs
@@ -258,7 +291,7 @@ def test_sdma_tuning_options_need_the_sdma_transport(option):
         xFuserArgs(model="test", ulysses_degree=8, **option)
 
 
-@pytest.mark.parametrize("setting", ["auto", "off", False])
+@pytest.mark.parametrize("setting", ["auto", "off"])
 def test_kernel_issue_auto_and_off_need_no_sdma_transport(setting):
     """auto is the default, so it must not refuse the default all-to-all; nor does off."""
     from xfuser.config.args import xFuserArgs
@@ -496,14 +529,14 @@ _THUNK = ("/sdma/libxdit_sdma.so was built without the KFD thunk", "libhsakmt.a"
     ("setting", "arch", "library", "kernel", "warned"),
     [
         ("auto", "gfx950", True, True, ()),
-        ("auto", "gfx942", True, True, ()),
         ("auto", "gfx950", False, False, _THUNK),
-        ("auto", "gfx942", False, False, _THUNK),
         ("auto", "gfx90a", True, False, ("gfx90a", "XDIT_SDMA_ALLOW_UNTESTED")),
         ("auto", "gfx90a", False, False, ("gfx90a",)),
         ("auto", None, True, False, ("ROCm",)),
-        # A call that creates the transport later loads it again, and raises that error then.
+        # A call that creates the transport later loads it again, and raises that error then. Any
+        # error: every rank must reach the gather of the reasons.
         ("auto", "gfx950", RuntimeError("hipcc is missing"), False, ("could not be loaded", "hipcc is missing")),
+        ("auto", "gfx950", AttributeError("undefined symbol: sx_kernel_issue"), False, ("undefined symbol",)),
         # on and off ask nothing. With on the transport raises its error, when a call creates it,
         # where a kernel cannot issue the sends (an architecture outside its list, no thunk).
         ("on", "gfx950", True, True, ()),

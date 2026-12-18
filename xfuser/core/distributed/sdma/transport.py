@@ -68,7 +68,6 @@ import ctypes
 import fcntl
 import hashlib
 import os
-import subprocess
 import sys
 import threading
 import time
@@ -229,8 +228,8 @@ def kernel_issue_unavailable() -> Optional[str]:
         )
     try:
         lib = load()
-    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
-        return f"the SDMA transport library could not be loaded: {e}"
+    except Exception as e:  # noqa: BLE001 - each rank must reach the gather in usp_sdma.resolve_kernel_issue
+        return f"the SDMA transport library could not be loaded: {e!r}"
     if not lib.sx_kernel_issue():
         return (
             f"{_lib_path} was built without the KFD thunk; a library built where ROCm ships libhsakmt.a "

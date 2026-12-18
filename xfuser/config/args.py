@@ -629,6 +629,22 @@ class xFuserArgs:
                 "use --ulysses_a2a default (hccl A2A)."
             )
         self.ulysses_sdma_kernel_issue = kernel_issue_setting(self.ulysses_sdma_kernel_issue)
+        if (
+            self.ulysses_sdma_kernel_issue == "auto"
+            and self.ulysses_a2a == "sdma"
+            and self.ulysses_degree == 2
+            and self.use_parallel_vae
+            and self.parallel_vae_impl == "sharded"
+            and self.parallel_vae_halo == "sdma"
+        ):
+            # The transport keeps one peer group, which issues its sends one way, per set of ranks
+            # (transport.group_for). The halo's host-issued groups, one per pair of neighbouring ranks,
+            # can hold the ranks of a 2-rank Ulysses group.
+            logger.warning(
+                "--ulysses_sdma_kernel_issue auto: the host issues the Ulysses SDMA sends, as the sharded VAE's "
+                "halo does over the same pairs of ranks (--parallel_vae_halo sdma)"
+            )
+            self.ulysses_sdma_kernel_issue = "off"
         # auto, the default, asks for nothing: it applies only where SDMA runs.
         tuning = (
             self.ulysses_sdma_head_groups is not None

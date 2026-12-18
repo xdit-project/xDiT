@@ -149,15 +149,12 @@ def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
     if _kernel_issue_available:
         log("--ulysses_sdma_kernel_issue auto: a kernel issues the SDMA sends.")
         return
-    by_reason: Dict[str, List[int]] = {}
+    ranks: Dict[str, List[str]] = {}
     for rank, why in enumerate(reasons):
         if why is not None:
-            by_reason.setdefault(why, []).append(rank)
-    whys = [
-        why if len(ranks) == len(reasons) else f"rank{'s' * (len(ranks) > 1)} {', '.join(map(str, ranks))}: {why}"
-        for why, ranks in by_reason.items()
-    ]
-    logger.warning(f"--ulysses_sdma_kernel_issue auto: the SDMA sends are issued from the host: {'; '.join(whys)}")
+            ranks.setdefault(why, []).append(str(rank))
+    whys = "; ".join(f"rank{'s' * (len(which) > 1)} {', '.join(which)}: {why}" for why, which in ranks.items())
+    logger.warning(f"--ulysses_sdma_kernel_issue auto: the SDMA sends are issued from the host: {whys}")
 
 
 def compile_mode(mode: str) -> str:

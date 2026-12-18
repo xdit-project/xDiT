@@ -136,7 +136,7 @@ def test_sdma_ulysses_drops_cuda_graphs_for_the_transformer_only(monkeypatch):
     from xfuser.core.distributed import runtime_state
     from xfuser.model_executor.layers import usp_sdma
 
-    config = UlyssesA2AConfig("sdma", 2)
+    config = UlyssesA2AConfig("sdma", 2, kernel_issue="off")
     state = SimpleNamespace(
         runtime_config=SimpleNamespace(ulysses_a2a=config),
         has_attention_schedule=lambda: False,

@@ -113,6 +113,9 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     # implicit-GEMM conv when available, "triton" forces the built-in Triton kernel, "module:function" names
     # another conv with flydsl_conv_implicit's signature.
     "XDIT_VAE_SHARDED_CONV": lambda: os.environ.get("XDIT_VAE_SHARDED_CONV", ""),
+    # FlyDSL Ulysses all-to-all (--ulysses_a2a flydsl): how many attention shapes may hold an op
+    # pair, each with its own fine-grained IPC receive buffers.
+    "XDIT_FLYDSL_ULYSSES_MAX_SHAPES": lambda: os.environ.get("XDIT_FLYDSL_ULYSSES_MAX_SHAPES", "4"),
 }
 
 

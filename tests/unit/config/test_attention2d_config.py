@@ -57,6 +57,7 @@ def test_attention2d_and_ring_are_mutually_exclusive():
             {"ulysses_a2a": "sdma", "ulysses_sdma_overlap_qkv": True},
             "--ulysses_a2a sdma does not support Attention2D",
         ),
+        ({"ulysses_a2a": "flydsl"}, "--ulysses_a2a flydsl does not support Attention2D"),
         ({"attention_a2a": "auto", "attention_backend": "aiter_fp8"}, "--attention_a2a does not support Attention2D"),
         ({"use_fp8_comms": True}, "--use_fp8_comms does not support Attention2D"),
     ],

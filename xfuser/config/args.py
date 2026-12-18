@@ -640,8 +640,8 @@ class xFuserArgs:
         if self.ulysses_sdma_head_groups is not None and self.ulysses_sdma_head_groups < 1:
             raise ValueError("--ulysses_sdma_head_groups must be at least 1")
         if self.attn2d_row_degree * self.attn2d_col_degree > 1:
-            if self.ulysses_a2a == "sdma":
-                raise ValueError("--ulysses_a2a sdma does not support Attention2D")
+            if self.ulysses_a2a != "default":
+                raise ValueError(f"--ulysses_a2a {self.ulysses_a2a} does not support Attention2D")
             if self.use_fp8_comms:
                 raise ValueError("--use_fp8_comms does not support Attention2D")
 

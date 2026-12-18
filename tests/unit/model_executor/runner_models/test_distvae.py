@@ -5,6 +5,7 @@ cover only the xDiT policy that discovers VAEs, selects its runtime group, forwa
 and presents decode failures.
 """
 
+import os
 from types import SimpleNamespace
 from unittest import mock
 
@@ -722,11 +723,47 @@ def test_which_group_norm_the_run_builds_its_model_with(
 
 def test_only_the_runners_that_measured_it_compile_their_decoder():
     from xfuser.model_executor.models.runner_models.flux import xFuserFlux2Klein9BModel
+    from xfuser.model_executor.models.runner_models.wan import xFuserWan22TI2VModel
     from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel
 
     assert base_model.xFuserModel._compiles_vae_decoder(object()) is False
     assert xFuserZImageModel._compiles_vae_decoder(object()) is True
     assert xFuserFlux2Klein9BModel._compiles_vae_decoder(object()) is True
+    assert xFuserWan22TI2VModel._compiles_vae_decoder(object()) is True
+
+
+class _Decoder3d(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv3d(8, 8, 3)
+
+
+@pytest.mark.parametrize(
+    "hip, preset, expected_env, channels_last",
+    [
+        ("7.1.0", None, "1", True),
+        # The user's own setting stands.
+        ("7.1.0", "0", "0", True),
+        # MIOpen only: elsewhere the decoder compiles as before.
+        (None, None, None, False),
+    ],
+)
+def test_nhwc_decoder_compilation(monkeypatch, hip, preset, expected_env, channels_last):
+    runner = _runner()
+    decoder = _Decoder3d()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    if preset is None:
+        monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    else:
+        monkeypatch.setenv("PYTORCH_MIOPEN_SUGGEST_NHWC", preset)
+    monkeypatch.setattr(torch.version, "hip", hip)
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: ("compiled", m, mode)):
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True)
+
+    assert runner.pipe.vae.decoder == ("compiled", decoder, "default")
+    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == expected_env
+    assert decoder.conv.weight.is_contiguous(memory_format=torch.channels_last_3d) is channels_last
 
 
 class _AlreadyCompiled(nn.Module):

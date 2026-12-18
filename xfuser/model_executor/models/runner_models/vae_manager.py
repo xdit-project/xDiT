@@ -1,6 +1,7 @@
 """VAE discovery, configuration, and runtime orchestration for runner models."""
 
 import functools
+import os
 from typing import List, Optional, Tuple
 
 import torch
@@ -397,15 +398,26 @@ class VAEManager:
                 continue
             yield vae, decoder
 
-    def compile_decoders(self, vaes, mode: str = "default") -> None:
+    def compile_decoders(self, vaes, mode: str = "default", nhwc_convs: bool = False) -> None:
         """Compile each VAE's decoder.
 
         ``mode`` defaults to "default" rather than the caller's compile mode on
         purpose: under CUDA Graphs the decoded image would live in the graph's
         buffer pool and be valid only until the next replay, and the transformer
         replays many times between one decode and the next.
+
+        ``nhwc_convs`` (ROCm): store the decoder's convolution weights
+        channels-last and set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1``, unless the user
+        set it, so MIOpen runs those convolutions in NHWC. Its CK kernels are NHWC,
+        and on NCDHW tensors MIOpen transposes every input and output around them.
+        PyTorch reads the variable at each convolution, and takes NHWC only for
+        those with a channels-last input or weight, so other models' convolutions
+        keep their layout.
         """
         for vae, decoder in self._compilable_decoders(vaes):
+            if nhwc_convs and torch.version.hip:
+                convert_model_convs_to_channels_last(decoder)
+                os.environ.setdefault("PYTORCH_MIOPEN_SUGGEST_NHWC", "1")
             vae.decoder = torch.compile(decoder, mode=mode)
 
     def _requested_vae_tile_shape(self) -> Optional[Tuple[int, int]]:

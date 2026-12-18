@@ -142,7 +142,7 @@ def test_preflight_rejects_a_build_without_rocm(monkeypatch):
         flydsl_ulysses.preflight(None)
 
 
-def _gathered_preflight(monkeypatch, ranks):
+def _gathered_preflight(monkeypatch, ranks, group_rank=0, link="pcie"):
     """Run preflight as rank 0 of a world whose ranks report ``(error, host, ulysses_ranks)``."""
     monkeypatch.setattr(torch.version, "hip", "7.0")
     module = SimpleNamespace(AttentionA2AIntraNodeOp=object)
@@ -151,11 +151,12 @@ def _gathered_preflight(monkeypatch, ranks):
         torch.cuda, "get_device_properties", lambda device: SimpleNamespace(gcnArchName="gfx950:sramecc+:xnack-")
     )
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
-    monkeypatch.setattr(flydsl_ulysses, "_link", lambda: "pcie")
+    monkeypatch.setattr(flydsl_ulysses, "_link", lambda: link)
     dist = flydsl_ulysses.dist
     monkeypatch.setattr(dist, "is_initialized", lambda: True)
     monkeypatch.setattr(dist, "get_world_size", lambda: len(ranks))
     monkeypatch.setattr(dist, "get_process_group_ranks", lambda group: list(ranks[0][2]))
+    monkeypatch.setattr(dist, "get_rank", lambda group: group_rank)
 
     def gather(out, local):
         assert local[0] is None, local
@@ -168,6 +169,14 @@ def _gathered_preflight(monkeypatch, ranks):
 def test_preflight_passes_ulysses_groups_on_one_host_each(monkeypatch):
     ranks = [(None, "a", (0, 1)), (None, "a", (0, 1)), (None, "b", (2, 3)), (None, "b", (2, 3))]
     _gathered_preflight(monkeypatch, ranks)
+
+
+@pytest.mark.parametrize(("group_rank", "warned"), [(0, True), (1, False)])
+def test_only_the_first_rank_of_a_group_warns_about_the_link(monkeypatch, group_rank, warned):
+    warnings = []
+    monkeypatch.setattr(flydsl_ulysses.logger, "warning", warnings.append)
+    _gathered_preflight(monkeypatch, [(None, "a", (0, 1)), (None, "a", (0, 1))], group_rank, link="xgmi")
+    assert bool(warnings) == warned
 
 
 @pytest.mark.parametrize(
@@ -266,6 +275,9 @@ def test_an_exchange_under_graph_capture_warns_and_uses_rccl(monkeypatch, kind):
 
 
 def _single_rank_preflight(monkeypatch, link):
+    """Run preflight alone with *link* as the link probe; returns the warnings it logged."""
+    warnings = []
+    monkeypatch.setattr(flydsl_ulysses.logger, "warning", warnings.append)
     monkeypatch.setattr(torch.version, "hip", "7.0")
     module = SimpleNamespace(AttentionA2AIntraNodeOp=object)
     monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.attention_a2a_intranode", module)
@@ -276,21 +288,24 @@ def _single_rank_preflight(monkeypatch, link):
     monkeypatch.setattr(flydsl_ulysses, "_link", link)
     monkeypatch.setattr(flydsl_ulysses.dist, "is_initialized", lambda: False)
     flydsl_ulysses.preflight(None)
+    return warnings
 
 
-def test_preflight_rejects_xgmi_unless_allowed(monkeypatch):
-    with pytest.raises(RuntimeError, match="XDIT_FLYDSL_ULYSSES_ALLOW_XGMI=1"):
-        _single_rank_preflight(monkeypatch, lambda: "xgmi")
-    monkeypatch.setenv("XDIT_FLYDSL_ULYSSES_ALLOW_XGMI", "1")
-    _single_rank_preflight(monkeypatch, lambda: "xgmi")
+def test_preflight_runs_on_pcie_without_a_warning(monkeypatch):
+    assert _single_rank_preflight(monkeypatch, lambda: "pcie") == []
 
 
-def test_preflight_reports_an_unknown_link(monkeypatch):
+def test_preflight_runs_on_xgmi_with_a_warning(monkeypatch):
+    warnings = _single_rank_preflight(monkeypatch, lambda: "xgmi")
+    assert len(warnings) == 1 and "xgmi" in warnings[0] and "may be slower" in warnings[0]
+
+
+def test_preflight_runs_with_a_warning_when_the_link_is_unknown(monkeypatch):
     def unreadable():
         raise ValueError("cannot tell if this host has xGMI or PCIe links. Set AITER_FLY_AR_LINK")
 
-    with pytest.raises(RuntimeError, match="AITER_FLY_AR_LINK"):
-        _single_rank_preflight(monkeypatch, unreadable)
+    warnings = _single_rank_preflight(monkeypatch, unreadable)
+    assert len(warnings) == 1 and "cannot tell the GPU link type" in warnings[0]
 
 
 def test_preflight_rejects_a_bad_op_cap(monkeypatch):

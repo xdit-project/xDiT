@@ -5,7 +5,9 @@
 // rows, [P][b][s][h_g][d] (unpack.py), and the output projection then quantizes each row with
 // AITER's per-token FP8 quantization. This kernel reads each row's elements where the head
 // groups hold them and writes the FP8 codes and fp32 scales AITER writes for the assembled row,
-// so the assembled rows are never written.
+// so the assembled rows are never written. This rank's own rows can be read from the head
+// groups' attention outputs, so that finish does not copy them into its slot r of the groups'
+// rows either.
 //
 // The arithmetic is that of AITER's dynamic_per_token_scaled_quant_kernel on gfx950 (amd-aiter
 // 0.1.31: csrc/kernels/quant_kernels.cu data_to_per_row_scale and scaled_quant_vgpr_impl,
@@ -38,20 +40,24 @@ constexpr float kInverseFp8Max = 1. / static_cast<float>(kFp8Max);
 typedef float float2_t __attribute__((ext_vector_type(2)));
 
 // The head groups' rows: group g holds heads first_head[g] .. first_head[g + 1] - 1 of every
-// rank, as [P][b][s][h_g][d] bf16 at group[g].
+// rank, as [P][b][s][h_g][d] bf16 at group[g], except slot own_rank (-1: none), whose rows are
+// those of the group's attention output, [b][P * s][h_g][d] bf16 at own[g].
 struct Rows {
   const uint16_t* group[kMaxGroups];
+  const uint16_t* own[kMaxGroups];
   int first_head[kMaxGroups + 1];
   int groups;
   int world;
   int batch;
   int rows;
   int head_dim;
+  int own_rank;
 };
 
 // Where vector `index` of output row `token` (= bi * s + si) starts: its columns are peer p's head
 // j, elements e .. e + kVec - 1 (a vector never spans two heads), which head j's group holds in
-// its row (p * b + bi) * s + si.
+// its row (p * b + bi) * s + si, or for p = own_rank in its attention output's row (bi * P + p) * s
+// + si.
 template <int kVec>
 __device__ const uint16_t* vector_at(const Rows& r, int token, int index) {
   const int k = index * kVec;
@@ -62,17 +68,23 @@ __device__ const uint16_t* vector_at(const Rows& r, int token, int index) {
   // Each group's fields read at a constant index and selected per lane: an index that varies
   // across the wave would copy the parameter block to scratch.
   const uint16_t* base = r.group[0];
+  const uint16_t* own = r.own[0];
   int first = 0, end = r.first_head[1];
 #pragma unroll
   for (int g = 1; g < kMaxGroups; ++g) {
     if (g < r.groups && head >= r.first_head[g]) {
       base = r.group[g];
+      own = r.own[g];
       first = r.first_head[g];
       end = r.first_head[g + 1];
     }
   }
-  const int64_t row = static_cast<int64_t>(peer) * r.batch * r.rows + token;
-  return base + (row * (end - first) + head - first) * r.head_dim + e;
+  // Both addresses, then one selected: the wave's load stays one instruction.
+  const int bi = token / r.rows;
+  const bool mine = peer == r.own_rank;
+  const int64_t row = mine ? (static_cast<int64_t>(bi) * r.world + peer) * r.rows + token - bi * r.rows
+                           : static_cast<int64_t>(peer) * r.batch * r.rows + token;
+  return (mine ? own : base) + (row * (end - first) + head - first) * r.head_dim + e;
 }
 
 // The block's maximum of `v`, in every thread. Every `v` is a non-negative fmaxf result, never
@@ -147,15 +159,17 @@ __global__ void __launch_bounds__(kBlock) unpack_fp8(uint8_t* __restrict__ out, 
 
 extern "C" {
 
-// Quantize the rows of `groups` head groups (group g at groups[g], first_head as in Rows, with
-// first_head[groups] the heads per rank) into out [b * s][P * H * d] FP8 and scale [b * s] fp32,
-// on `stream`, with vectors of `vec` elements (8, 16 or 32: unpack_fp8.vector_width).
-int xdit_unpack_fp8(void* out, void* scale, const uint64_t* groups, const int* first_head, int n_groups, int world,
-                    int batch, int rows, int head_dim, int vec, void* stream) {
-  if (n_groups < 1 || n_groups > kMaxGroups || head_dim % vec != 0) return -1;
+// Quantize the rows of `groups` head groups (group g at groups[g], its attention output at own[g],
+// first_head as in Rows, with first_head[groups] the heads per rank) into out [b * s][P * H * d]
+// FP8 and scale [b * s] fp32, on `stream`, with vectors of `vec` elements (8, 16 or 32:
+// unpack_fp8.vector_width), slot own_rank (-1: none) read from the attention outputs.
+int xdit_unpack_fp8(void* out, void* scale, const uint64_t* groups, const uint64_t* own, const int* first_head,
+                    int n_groups, int world, int batch, int rows, int head_dim, int vec, int own_rank, void* stream) {
+  if (n_groups < 1 || n_groups > kMaxGroups || head_dim % vec != 0 || own_rank >= world) return -1;
   Rows r{};
   for (int g = 0; g < n_groups; ++g) {
     r.group[g] = reinterpret_cast<const uint16_t*>(groups[g]);
+    r.own[g] = reinterpret_cast<const uint16_t*>(own[g]);
     r.first_head[g] = first_head[g];
   }
   r.first_head[n_groups] = first_head[n_groups];
@@ -164,6 +178,7 @@ int xdit_unpack_fp8(void* out, void* scale, const uint64_t* groups, const int* f
   r.batch = batch;
   r.rows = rows;
   r.head_dim = head_dim;
+  r.own_rank = own_rank;
   const int cols = world * first_head[n_groups] * head_dim;
   if (cols / vec > kBlock) return -1;
   const dim3 grid(batch * rows), block(kBlock);

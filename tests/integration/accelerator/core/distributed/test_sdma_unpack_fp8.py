@@ -1,5 +1,6 @@
 """The SDMA Ulysses output unpack quantized for a per-token FP8 linear, on the device: AITER's codes and
-scales for the rows the unpack assembles, bit for bit."""
+scales for the rows the unpack assembles, bit for bit, with this rank's own rows read from the attention
+outputs or from its slot."""
 
 import importlib.util
 
@@ -33,19 +34,21 @@ def _rows(P, b, s, heads, d, generator):
 
 
 # (ranks, batch, rows, heads per group, head dim): FLUX.3's shape at 4 Ulysses ranks with 2 head groups
-# (a vector of 16 elements); rows of 8- and 32-element vectors; one group, and three of unequal size.
+# (a vector of 16 elements); rows of 8-element vectors in a batch of 2 on 4 ranks, and of 32-element
+# vectors; one group, and three of unequal size.
 @pytest.mark.parametrize(
     "shape",
     [
         (4, 1, 4116, (3, 3), 128),
-        (2, 2, 77, (3, 2), 64),
+        (4, 2, 77, (3, 2), 64),
         (8, 1, 33, (3, 3), 128),
         (4, 1, 100, (6,), 128),
         (2, 1, 50, (2, 2, 1), 128),
     ],
 )
 @pytest.mark.parametrize("one_buffer", [True, False], ids=["out-inboxes", "rccl"])
-def test_quantize_writes_aiters_codes_and_scales_of_the_unpacked_rows(shape, one_buffer):
+@pytest.mark.parametrize("own_rank", [None, 0, -1], ids=["own-in-slot", "own-first", "own-last"])
+def test_quantize_writes_aiters_codes_and_scales_of_the_unpacked_rows(shape, one_buffer, own_rank):
     P, b, s, sizes, d = shape
     heads = sum(sizes)
     generator = torch.Generator(device="cuda").manual_seed(0)
@@ -67,7 +70,18 @@ def test_quantize_writes_aiters_codes_and_scales_of_the_unpacked_rows(shape, one
         unpack.place_heads(assembled, g, first)
         first += h
     want_codes, want_scales = _quantize_rows()(assembled.view(b * s, -1), quant_dtype=torch.float8_e4m3fn)
-    codes, scales = unpack_fp8.quantize(groups, torch.float8_e4m3fn)
+    own = None
+    if own_rank is not None:
+        # Each group's attention output [b][P * s][h][d] holds this rank's rows; its slot holds others.
+        own_rank %= P
+        attention = []
+        for g in groups:
+            out = torch.randn(b, P, s, *g.shape[3:], generator=generator, device="cuda").to(torch.bfloat16)
+            out[:, own_rank] = g[own_rank]
+            g[own_rank] = torch.randn(g[own_rank].shape, generator=generator, device="cuda")
+            attention.append(out.view(b, P * s, *g.shape[3:]))
+        own = (own_rank, attention)
+    codes, scales = unpack_fp8.quantize(groups, torch.float8_e4m3fn, own)
     assert codes.dtype == want_codes.dtype and codes.shape == want_codes.shape
     assert scales.shape == want_scales.shape
     assert torch.equal(codes.view(torch.uint8), want_codes.view(torch.uint8))

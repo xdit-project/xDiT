@@ -4,7 +4,8 @@
 `ulysses.finish` assembles this rank's output rows from each head group's rows, and a per-token FP8
 output projection (`fp8_per_token_linear`) quantizes every row with AITER's `per_token_quant_hip`.
 `quantize` returns the codes and scales that quantization gives for the assembled rows, bit for bit,
-reading each row where the head groups hold it: the assembled rows are never written.
+reading each row where the head groups hold it: the assembled rows are never written. This rank's own
+rows can come from the attention outputs, which spares the copy into its slot of the out inboxes.
 
 The library is loaded with ctypes, built as the transport's is (build.py): into this package's
 directory by an image build, else with hipcc on first use and cached.
@@ -79,16 +80,22 @@ def _load() -> ctypes.CDLL:
     )
     lib = ctypes.CDLL(str(path))
     i, vp = ctypes.c_int, ctypes.c_void_p
-    # Codes, scales, the groups' rows and first heads; the groups, P, b, s, d and vector width; the stream.
-    lib.xdit_unpack_fp8.argtypes = [vp, vp, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(i), *[i] * 6, vp]
+    u64p = ctypes.POINTER(ctypes.c_uint64)
+    # Codes, scales, the groups' rows, attention outputs and first heads; the groups, P, b, s, d, vector
+    # width and own slot; the stream.
+    lib.xdit_unpack_fp8.argtypes = [vp, vp, u64p, u64p, ctypes.POINTER(i), *[i] * 7, vp]
     lib.xdit_unpack_fp8.restype = i
     return lib
 
 
-def quantize(groups: Sequence[torch.Tensor], dtype: torch.dtype) -> Tuple[torch.Tensor, torch.Tensor]:
+def quantize(
+    groups: Sequence[torch.Tensor], dtype: torch.dtype, own: Optional[Tuple[int, Sequence[torch.Tensor]]] = None
+) -> Tuple[torch.Tensor, torch.Tensor]:
     """The FP8 codes [b * s, P * H * d] (`dtype`, gfx950's float8_e4m3fn) and fp32 scales [b * s, 1]
     that AITER's per_token_quant_hip gives for the rows `ulysses.finish` assembles from `groups`, each
-    head group's contiguous bf16 [P][b][s][h_g][d] in head order; written on the current stream."""
+    head group's contiguous bf16 [P][b][s][h_g][d] in head order; written on the current stream.
+    With `own`, (r, each group's contiguous bf16 attention output [b][P * s][h_g][d]), slot r of each
+    group is not read: its rows are those of the attention output, `.view(b, P, s, h_g, d)[:, r]`."""
     world, batch, rows, _, head_dim = groups[0].shape
     first_head = [0]
     for x in groups:
@@ -97,10 +104,12 @@ def quantize(groups: Sequence[torch.Tensor], dtype: torch.dtype) -> Tuple[torch.
     device = groups[0].device
     codes = torch.empty(batch * rows, cols, dtype=dtype, device=device)
     scales = torch.empty(batch * rows, 1, dtype=torch.float32, device=device)
+    attention = [0] * len(groups) if own is None else [x.data_ptr() for x in own[1]]
     rc = load().xdit_unpack_fp8(
         codes.data_ptr(),
         scales.data_ptr(),
         (ctypes.c_uint64 * len(groups))(*(x.data_ptr() for x in groups)),
+        (ctypes.c_uint64 * len(groups))(*attention),
         (ctypes.c_int * len(first_head))(*first_head),
         len(groups),
         world,
@@ -108,6 +117,7 @@ def quantize(groups: Sequence[torch.Tensor], dtype: torch.dtype) -> Tuple[torch.
         rows,
         head_dim,
         vector_width(cols),
+        -1 if own is None else own[0],
         torch.cuda.current_stream(device).cuda_stream,
     )
     if rc != 0:

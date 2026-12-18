@@ -130,7 +130,7 @@ def test_grouped_query_head_groups(fake):
         assert [entry[2:] for entry in transport.log if entry[0] == kind] == [()] * 3 + [("last",)]
 
 
-def test_finish_hands_the_out_inboxes_to_its_consumer_instead_of_unpacking_them(fake, monkeypatch):
+def test_finish_hands_the_out_inboxes_and_its_own_rows_to_its_consumer(fake, monkeypatch):
     # Rank 0 of 2, bf16, head dim 2, 2 rows each; 2 head groups of 2 query heads and 1 K/V head.
     transport, group = fake(0)
     exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [4, 2, 2], [(0, 0)] * 3, 2)
@@ -143,13 +143,13 @@ def test_finish_hands_the_out_inboxes_to_its_consumer_instead_of_unpacking_them(
         ulysses.send(group, gi, packed[-1])
     handed = []
 
-    def consume(outputs):
-        handed.append((list(transport.log), outputs))
+    def consume(outputs, own):
+        handed.append((list(transport.log), outputs, own))
         return "consumed"
 
     # The attention output is Q itself.
     assert ulysses.finish(group, lambda q, *rest: q, consume=consume) == "consumed"
-    [(log, outputs)] = handed
+    [(log, outputs, (rank, attention))] = handed
     # Once both groups' outputs have landed, before the call ends.
     assert log[-1] == ("wait", ulysses.MAX_HEAD_GROUPS + 1, "last")
     assert transport.log[len(log) :] == [("end",)]
@@ -157,9 +157,11 @@ def test_finish_hands_the_out_inboxes_to_its_consumer_instead_of_unpacking_them(
     for gi, out in enumerate(outputs):
         assert out.shape == (2, 1, 2, 2, 2)  # [P][b][s][h][d]
         assert out.data_ptr() == outbox.data_ptr() + exchange.out_offsets[gi] * 2
-        # This rank's own rows are in its slot: its Q piece of the group.
+        # This rank's own rows, its Q piece of the group, are not copied into its slot: the
+        # consumer reads them from the attention output.
         own = packed[gi].view(2, -1)[0, : exchange.piece_elems(gi, 0)].view(1, 2, 2, 2)
-        assert torch.equal(out[0], own)
+        assert rank == 0 and torch.equal(attention[gi].view(1, 2, 2, 2, 2)[:, 0], own)
+        assert not out[0].any()
 
 
 def test_a_send_out_of_order_leaves_the_call_open(fake):

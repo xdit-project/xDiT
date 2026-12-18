@@ -1068,12 +1068,12 @@ def _out_proj_worker(rank, world_size, init_method, kernel_issue):
     import torch
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
-    from xfuser.core.distributed.sdma import unpack, unpack_fp8
+    from xfuser.core.distributed.sdma import transport, ulysses, unpack, unpack_fp8
 
     from xfuser.model_executor.layers import usp_sdma
     from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
 
-    head_dim = 128
+    head_dim, rows = 128, 192
     Attention, make = _grouped_model(head_dim=head_dim)
     norm_rope, _ = make(None, None)
 
@@ -1103,6 +1103,14 @@ def _out_proj_worker(rank, world_size, init_method, kernel_issue):
 
         return call
 
+    def own_slots(groups):
+        """This rank's slot of each head group's out inbox, in a call of `rows` rows."""
+        spec = ulysses.encode(world_size, 1, head_dim, [rows] * 3, [6] * 3, [(0, 0)] * 3, groups)
+        exchange = ulysses.Exchange.decode(spec, torch.bfloat16)
+        peers = transport.group_for(get_ulysses_parallel_group())
+        _, outbox, elt = ulysses._buffers(peers, exchange)
+        return [ulysses._outbox(outbox, exchange, g, elt)[peers.rank] for g in range(groups)]
+
     # As the runner compiles such a model: the norm's reduction does not change between compilations.
     exact = hasattr(torch._inductor.config, "deterministic")
     options = {"deterministic": True, "triton.persistent_reductions": False} if exact else {}
@@ -1124,11 +1132,17 @@ def _out_proj_worker(rank, world_size, init_method, kernel_issue):
         out_proj = attn.to_out[0]
         generator = torch.Generator(device=device).manual_seed(rank)
 
-        def check(fn, reference, what, quantized=True, sdma=True):
-            x = torch.randn(1, 192, 256, generator=generator, device=device, dtype=torch.bfloat16)
+        def check(fn, reference, what, quantized=True, sdma=True, slots=None):
+            x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
             expected = reference(attn, x)
             before = dict(counts)
+            # Over SDMA this rank's own rows are read from the attention outputs, and its slot of
+            # the out inboxes is left as it was.
+            slots = [] if slots is None else own_slots(slots)
+            for slot in slots:
+                slot.fill_(float("nan"))
             actual = fn(attn, x, out_proj).clone()
+            assert all(slot.isnan().all() for slot in slots), f"{what}: this rank's slot was written"
             assert torch.equal(actual, expected), f"{what}: not the unpacked path's output"
             quantizations = counts["quantize"] - before["quantize"]
             assert quantizations == quantized, f"{what}: {quantizations} quantizations"
@@ -1140,12 +1154,21 @@ def _out_proj_worker(rank, world_size, init_method, kernel_issue):
             with _configured(mode, groups, overlap_qkv=True):
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert getattr(out_proj, usp_sdma._FROM_EXCHANGE), "prepare did not set the projection up"
+                slots = groups if mode == "sdma" else None
                 for call in range(2):
-                    check(layer, unpacked, f"{mode}, {groups} groups, eager call {call}", sdma=mode == "sdma")
+                    check(
+                        layer, unpacked, f"{mode}, {groups} groups, eager call {call}", sdma=mode == "sdma", slots=slots
+                    )
                 compiled = torch.compile(layer, options=options, dynamic=False)
                 reference = torch.compile(unpacked, options=options, dynamic=False)
                 for call in range(2):
-                    check(compiled, reference, f"{mode}, {groups} groups, compiled call {call}", sdma=mode == "sdma")
+                    check(
+                        compiled,
+                        reference,
+                        f"{mode}, {groups} groups, compiled call {call}",
+                        sdma=mode == "sdma",
+                        slots=slots,
+                    )
                 torch.compiler.reset()
         # Without the setup, the call projects the unpacked output itself.
         setattr(out_proj, usp_sdma._FROM_EXCHANGE, False)
@@ -1158,7 +1181,7 @@ def _out_proj_worker(rank, world_size, init_method, kernel_issue):
                 reference = torch.compile(unpacked, options=options, dynamic=False)
                 # A warm-up run and the capture quantize in the op; a replay runs no host code.
                 for step in range(4):
-                    check(graphed, reference, f"CUDA graph step {step}", quantized=step < 2)
+                    check(graphed, reference, f"CUDA graph step {step}", quantized=step < 2, slots=2)
         dist.barrier()
 
 
@@ -1166,8 +1189,8 @@ def _out_proj_worker(rank, world_size, init_method, kernel_issue):
 def test_output_projection_quantizes_where_the_exchange_leaves_it(accelerator_ranks, kernel_issue, world_size):
     """A per-token FP8 output projection's output is the unpacked path's bit for bit, with its input
     quantized where the exchange leaves it, eager and compiled: from the out inboxes, which are not
-    unpacked, or over RCCL from the all-to-all's outputs. With kernel-issued sends, CUDA graphs
-    capture and replay it."""
+    unpacked, or over RCCL from the all-to-all's outputs. Over SDMA this rank's own rows come from the
+    attention outputs, not its slot. With kernel-issued sends, CUDA graphs capture and replay it."""
     import importlib.util
 
     import torch

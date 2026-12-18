@@ -621,10 +621,10 @@ def _sdma_ulysses_finish(
     return ulysses.finish(_group(group_name), attend, local, consume)
 
 
-def _project_output(weight, weight_scale, outputs):
+def _project_output(weight, weight_scale, outputs, own):
     """`ulysses.finish`'s consumer for a per-token FP8 output projection: its GEMM output, from the
     codes and scales AITER's quantization gives for the rows the unpack would assemble."""
-    return row_scaled_gemm(*unpack_fp8.quantize(outputs, weight.dtype), weight, weight_scale)
+    return row_scaled_gemm(*unpack_fp8.quantize(outputs, weight.dtype, own), weight, weight_scale)
 
 
 # --- SDMA attention processors -----------------------------------------------------------------

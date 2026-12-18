@@ -1,11 +1,12 @@
 """Once a compiled block has seen a short and a long prompt, new prompt lengths compile nothing.
 
-LTX-2, Krea2 and Kandinsky 6 build an ``AttentionMaskWithMeta`` for the text key-padding mask
-once per prompt, outside their compiled blocks, and pass its varlen packing into every attention
-call inside them. Its ``max_seqlen_k`` is a Python int. Anything in the compiled path that
+Models build an ``AttentionMaskWithMeta`` for a text key-padding mask once per prompt, outside
+their compiled blocks (``make_attn_mask_with_meta`` and ``MaskMetaCache``, as the LTX-2 wrapper
+does), and pass its varlen packing into every attention call inside them. Its ``max_seqlen_k`` is a Python int. Anything in the compiled path that
 converts it to a concrete int (formatting it into a message, ``int()``) pins the exact value,
 so every new prompt length compiles another graph until Dynamo's recompile limit sends the block
-back to eager.
+back to eager. AITER_BF16 exercises that (it refuses calls of 64 keys or fewer); SDPA, which reads
+no key length, guards that the path stays recompile-free.
 """
 
 import pytest
@@ -15,8 +16,6 @@ from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.model_executor.layers.attention_mask import make_attn_mask_with_meta
 from xfuser.model_executor.layers.usp import attention
-
-pytestmark = pytest.mark.rocm
 
 HEADS, HEAD_DIM, QUERY_LEN, KEY_LEN = 4, 128, 96, 256
 # The first length compiles static graphs, the second makes the lengths dynamic, and the third
@@ -67,9 +66,12 @@ def _reference(query, key, value, meta):
 
 @pytest.mark.parametrize(
     "backend",
-    [AttentionBackendType.AITER_BF16, AttentionBackendType.SDPA],
+    [
+        # AITER exists only on ROCm; SDPA runs on any accelerator.
+        pytest.param(AttentionBackendType.AITER_BF16, marks=pytest.mark.rocm, id="aiter_bf16"),
+        pytest.param(AttentionBackendType.SDPA, id="sdpa"),
+    ],
     indirect=True,
-    ids=["aiter_bf16", "sdpa"],
 )
 @pytest.mark.parametrize("batch", [1, 2])
 def test_new_prompt_lengths_compile_nothing(backend, batch):
@@ -87,8 +89,10 @@ def test_new_prompt_lengths_compile_nothing(backend, batch):
     lengths = WARMUP_LENGTHS + NEW_LENGTHS
 
     def run(index):
-        # A batch of two holds prompts of different lengths, as a batched run does.
-        valid = (lengths[index],) if batch == 1 else (lengths[index], lengths[index - 1])
+        # A batch of two holds prompts of different lengths, as a batched run does. The second is
+        # shorter, so the longest row (the length a backend is judged by) is the first: the batch
+        # crosses the threshold with it.
+        valid = (lengths[index],) if batch == 1 else (lengths[index], max(1, lengths[index] // 2))
         meta = _mask(batch, valid)
         with torch.no_grad():
             output = compiled(query, key, value, meta)

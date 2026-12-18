@@ -1,8 +1,12 @@
 """What each CFG rank of the Kandinsky 6 pipeline hands the stock pipeline, and how the branches mix.
 
 CPU only: the stock ``__call__`` is replaced by a recorder that calls the transformer once,
-as one denoising step of a guidance-free run does.
+as one denoising step of a guidance-free run does. The recorder keeps the stock signature, and
+the stock ``check_inputs`` runs as it is.
 """
+
+import functools
+import inspect
 
 import pytest
 
@@ -41,26 +45,24 @@ class _CfgGroup:
         return gathered
 
 
-def _stock_call(
-    self,
-    prompt=None,
-    image=None,
-    negative_prompt=None,
-    guidance_scale=5.0,
-    prompt_embeds=None,
-    pooled_prompt_embeds=None,
-    negative_prompt_embeds=None,
-    negative_pooled_prompt_embeds=None,
-    expand_prompts=False,
-):
-    self.recorded = dict(
-        prompt=prompt,
-        negative_prompt=negative_prompt,
-        guidance_scale=guidance_scale,
-        prompt_embeds=prompt_embeds,
-        pooled_prompt_embeds=pooled_prompt_embeds,
-        negative_prompt_embeds=negative_prompt_embeds,
-    )
+_STOCK_CALL = Kandinsky6TI2VAPipeline.__call__
+
+
+@functools.wraps(_STOCK_CALL)
+def _stock_call(self, *args, **kwargs):
+    given = inspect.signature(_STOCK_CALL).bind(self, *args, **kwargs)
+    given.apply_defaults()
+    self.recorded = {
+        name: given.arguments[name]
+        for name in (
+            "prompt",
+            "negative_prompt",
+            "guidance_scale",
+            "prompt_embeds",
+            "pooled_prompt_embeds",
+            "negative_prompt_embeds",
+        )
+    }
     return self.transformer()
 
 
@@ -71,6 +73,14 @@ def _pipeline(monkeypatch, rank, world_size=2):
     monkeypatch.setattr(pipeline_kandinsky6, "get_cfg_group", _CfgGroup)
     pipe = object.__new__(xFuserKandinsky6TI2VAPipeline)
     object.__setattr__(pipe, "transformer", _Transformer((UNCOND, COND)[rank]))
+    # What the stock check_inputs reads.
+    for name, value in (
+        ("vae_scale_factor_spatial", 8),
+        ("transformer_patch_size", (1, 2, 2)),
+        ("audio_vae", object()),
+        ("vocoder", object()),
+    ):
+        object.__setattr__(pipe, name, value)
     return pipe
 
 
@@ -147,3 +157,29 @@ def test_prompt_expansion_is_refused(monkeypatch):
 
     with pytest.raises(ValueError, match="expand_prompts"):
         pipe(prompt="a fox", guidance_scale=4.0, expand_prompts=True)
+
+
+_EMBEDS = torch.zeros(1, 7, 4)
+_POOLED = torch.zeros(1, 4)
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+@pytest.mark.parametrize(
+    "inputs, message",
+    [
+        ({"prompt": "a fox", "prompt_embeds": _EMBEDS, "pooled_prompt_embeds": _POOLED}, "Cannot forward both"),
+        ({}, "Provide either"),
+        (
+            {"prompt_embeds": _EMBEDS, "pooled_prompt_embeds": _POOLED, "negative_prompt_embeds": _EMBEDS},
+            "must be provided together",
+        ),
+        ({"prompt": "a fox", "negative_prompt": "blurry", "negative_prompt_embeds": _EMBEDS}, "Cannot forward both"),
+    ],
+    ids=["prompt-and-embeds", "neither", "negative-embeds-without-pooled", "negative-prompt-and-embeds"],
+)
+def test_invalid_inputs_raise_on_both_ranks(monkeypatch, rank, inputs, message):
+    """Both ranks check the caller's arguments before rewriting them, so neither is left waiting in the gather."""
+    pipe = _pipeline(monkeypatch, rank)
+
+    with pytest.raises(ValueError, match=message):
+        pipe(guidance_scale=4.0, **inputs)

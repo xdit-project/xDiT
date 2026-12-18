@@ -22,6 +22,10 @@ class xFuserKandinsky6TI2VAPipeline(Kandinsky6TI2VAPipeline):
     runs the parent with the negative prompt and rank 1 with the prompt, both with guidance
     off, so each rank calls the transformer once per step. A forward hook gathers the two
     predictions and mixes them the same way, so both ranks take the same scheduler step.
+
+    Each rank runs the parent with guidance off, so during and after such a call the pipeline's
+    ``guidance_scale`` reads 1.0 and ``do_classifier_free_guidance`` reads False, also in
+    ``callback_on_step_end``.
     """
 
     @torch.no_grad()
@@ -40,6 +44,26 @@ class xFuserKandinsky6TI2VAPipeline(Kandinsky6TI2VAPipeline):
             # Expansion rewrites the prompt with the text encoder; the unconditional rank would
             # expand its negative prompt instead.
             raise ValueError("CFG parallel does not support expand_prompts.")
+        # Check what the caller passed, on every rank, before the ranks rewrite it differently.
+        # Otherwise the stock check sees different arguments on each rank: one rank could raise
+        # while the other enters the denoising loop and waits in the gather below.
+        given = {name: param.default for name, param in signature.parameters.items()}
+        given.update(arguments)
+        self.check_inputs(
+            prompt=given["prompt"],
+            negative_prompt=given["negative_prompt"],
+            height=given["height"],
+            width=given["width"],
+            num_frames=given["num_frames"],
+            image=given["image"],
+            sample_audio=given["sample_audio"],
+            expand_prompts=given["expand_prompts"],
+            prompt_embeds=given["prompt_embeds"],
+            pooled_prompt_embeds=given["pooled_prompt_embeds"],
+            negative_prompt_embeds=given["negative_prompt_embeds"],
+            negative_pooled_prompt_embeds=given["negative_pooled_prompt_embeds"],
+            callback_on_step_end_tensor_inputs=given["callback_on_step_end_tensor_inputs"],
+        )
         if get_classifier_free_guidance_rank() == 0:
             # This rank runs the unconditional branch: its conditioning becomes what the parent
             # would have used as the negative one. The parent encodes a negative prompt with the

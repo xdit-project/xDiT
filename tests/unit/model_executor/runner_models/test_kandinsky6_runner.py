@@ -155,15 +155,6 @@ def test_pro_cfg_parallel_needs_guidance(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "cfg_parallel, guidance_scale, forwards_per_step", [(False, 5.0, 2), (True, 5.0, 1), (False, 1.0, 1)]
-)
-def test_pro_hybrid_schedules_count_forwards_per_step(tmp_path, cfg_parallel, guidance_scale, forwards_per_step):
-    model = _pro(tmp_path, use_cfg_parallel=cfg_parallel)
-
-    assert model._calculate_hybrid_attention_step_multiplier({"guidance_scale": guidance_scale}) == forwards_per_step
-
-
-@pytest.mark.parametrize(
     "negative_prompt, expected", [("blurry, static", {"negative_prompt": "blurry, static"}), ("", {})]
 )
 def test_pro_passes_the_negative_prompt(tmp_path, negative_prompt, expected):

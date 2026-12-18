@@ -19,6 +19,9 @@ POOLED_DIM = 12
 # 48x80 pixels -> a 6x10 latent -> 3x5 patches; 9 frames -> 3 latent frames: 45 video tokens,
 # which Ulysses 2 and ring 2 both pad.
 HEIGHT, WIDTH, NUM_FRAMES = 48, 80, 9
+# With a reference image the pipeline appends it as one more latent frame: 13 frames -> 4 latent
+# frames + 1 -> 75 tokens, padded too.
+IMAGE_NUM_FRAMES = 13
 
 
 def _tiny_transformer(device):
@@ -78,13 +81,36 @@ def _setup(rank, world_size, init_method, ulysses_degree, ring_degree):
     return torch.device(f"cuda:{rank}")
 
 
-def _pipeline(pipeline_class, transformer):
+def _video_vae():
+    from diffusers import AutoencoderKLHunyuanVideo
+
+    # Diffusers' own tiny test VAE, with the 8x spatial and 4x temporal compression the pipeline reads.
+    return AutoencoderKLHunyuanVideo(
+        act_fn="silu",
+        block_out_channels=[8, 8, 8],
+        down_block_types=["HunyuanVideoDownBlock3D"] * 3,
+        in_channels=3,
+        latent_channels=4,
+        layers_per_block=1,
+        mid_block_add_attention=False,
+        norm_num_groups=2,
+        out_channels=3,
+        scaling_factor=0.476986,
+        spatial_compression_ratio=8,
+        temporal_compression_ratio=4,
+        up_block_types=["HunyuanVideoUpBlock3D"] * 3,
+    )
+
+
+def _pipeline(pipeline_class, transformer, with_video_vae=False):
     import torch
     from diffusers import FlowMatchEulerDiscreteScheduler, MMAudioVAE, MMAudioVocoder
 
-    # Precomputed embeddings need no text encoders, and latent output no video VAE. The pipeline
-    # sizes the audio latents from the audio VAE: these are diffusers' own tiny test components.
+    # Precomputed embeddings need no text encoders, and latent output no video VAE unless a
+    # reference image is encoded. The pipeline sizes the audio latents from the audio VAE: these
+    # are diffusers' own tiny test components.
     torch.manual_seed(0)
+    video_vae = _video_vae().to(transformer.device) if with_video_vae else None
     audio_vae = MMAudioVAE(
         mel_bins=8,
         latent_channels=4,
@@ -105,7 +131,7 @@ def _pipeline(pipeline_class, transformer):
     )
     return pipeline_class(
         transformer=transformer,
-        vae=None,
+        vae=video_vae,
         text_encoder=None,
         tokenizer=None,
         text_encoder_2=None,
@@ -116,7 +142,9 @@ def _pipeline(pipeline_class, transformer):
     )
 
 
-def _cfg_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
+def _cfg_worker(rank, world_size, init_method, ulysses_degree, ring_degree, with_image):
+    import numpy as np
+    import PIL.Image
     import torch
     from diffusers import Kandinsky6TI2VAPipeline
 
@@ -143,13 +171,18 @@ def _cfg_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
             "negative_pooled_prompt_embeds": torch.randn(1, POOLED_DIM, generator=generator),
         }
         embeds = {name: value.to(device) for name, value in embeds.items()}
+        image = None
+        if with_image:
+            pixels = torch.randint(0, 256, (HEIGHT, WIDTH, 3), generator=generator, dtype=torch.uint8)
+            image = PIL.Image.fromarray(np.asarray(pixels))
 
         def denoise(pipeline):
             return pipeline(
                 **embeds,
                 height=HEIGHT,
                 width=WIDTH,
-                num_frames=NUM_FRAMES,
+                num_frames=IMAGE_NUM_FRAMES if with_image else NUM_FRAMES,
+                image=image,
                 num_inference_steps=2,
                 guidance_scale=4.0,
                 generator=torch.Generator(device).manual_seed(0),
@@ -158,8 +191,8 @@ def _cfg_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
             )
 
         with torch.no_grad():
-            expected = denoise(_pipeline(Kandinsky6TI2VAPipeline, stock))
-            actual = denoise(_pipeline(xFuserKandinsky6TI2VAPipeline, wrapper))
+            expected = denoise(_pipeline(Kandinsky6TI2VAPipeline, stock, with_image))
+            actual = denoise(_pipeline(xFuserKandinsky6TI2VAPipeline, wrapper, with_image))
         names = ("video", "audio")
         assert len(actual) == len(expected) == 2
         for name, a, e in zip(names, actual, expected):
@@ -168,18 +201,24 @@ def _cfg_worker(rank, world_size, init_method, ulysses_degree, ring_degree):
                 e,
                 rtol=1e-4,
                 atol=1e-4,
-                msg=lambda m, name=name: f"CFG 2 x Ulysses {ulysses_degree} x ring {ring_degree}, {name}: {m}",
+                msg=lambda m, name=name: (
+                    f"CFG 2 x Ulysses {ulysses_degree} x ring {ring_degree}, image={with_image}, {name}: {m}"
+                ),
             )
     finally:
         destroy_model_parallel()
         destroy_distributed_environment()
 
 
-@pytest.mark.parametrize(("ulysses_degree", "ring_degree"), [(1, 1), (2, 1), (1, 2)])
-def test_cfg_parallel_matches_the_stock_pipeline(accelerator_ranks, ulysses_degree, ring_degree):
+@pytest.mark.parametrize(
+    ("ulysses_degree", "ring_degree", "with_image"),
+    [(1, 1, False), (2, 1, False), (1, 2, False), (2, 1, True)],
+    ids=["cfg2", "cfg2-ulysses2", "cfg2-ring2", "cfg2-ulysses2-image"],
+)
+def test_cfg_parallel_matches_the_stock_pipeline(accelerator_ranks, ulysses_degree, ring_degree, with_image):
     accelerator_ranks(
         _cfg_worker,
         world_size=2 * ulysses_degree * ring_degree,
         timeout=300,
-        args=(ulysses_degree, ring_degree),
+        args=(ulysses_degree, ring_degree, with_image),
     )

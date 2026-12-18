@@ -200,14 +200,6 @@ class xFuserKandinsky6ProModel(_Kandinsky6Model):
         if self.config.use_cfg_parallel and guidance_scale is not None and guidance_scale <= 1.0:
             raise ValueError("--use_cfg_parallel needs classifier-free guidance; --guidance_scale 1 disables it.")
 
-    def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
-        # Without CFG parallel each step runs the conditional and the unconditional forward on one
-        # rank; per-step schedules count forwards, so a step's two branches share an entry.
-        guidance_scale = input_args.get("guidance_scale")
-        if guidance_scale is not None and guidance_scale > 1.0 and not self.config.use_cfg_parallel:
-            return 2
-        return 1
-
     def _extra_pipe_kwargs(self, input_args: dict) -> dict:
         negative_prompt = input_args.get("negative_prompt")
         return {"negative_prompt": negative_prompt} if negative_prompt else {}

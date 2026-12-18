@@ -355,6 +355,7 @@ class xFuserMagi2PreviewModel(xFuserModel):
         engine = self.pipe.engine
         if not hasattr(self, "_phase_events"):
             self._install_phase_timers(engine)
+        self._phase_events.clear()  # a request that raised part way leaves no phases behind
         from xfuser.model_executor.models.magi2.rocm import options as opts
 
         size = opts.get().refiner_size

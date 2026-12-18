@@ -76,9 +76,10 @@ def test_names_select_the_runner_of_the_platform(monkeypatch, hip):
     monkeypatch.setattr(base_model, "_is_hip", lambda: hip)
     preview = magi2.xFuserMagi2PreviewModel if hip else magi2_usp.xFuserMagi2PreviewUSPModel
     refined = magi2.xFuserMagi2Preview1080pModel if hip else magi2_usp.xFuserMagi2RefinedModel
-    assert base_model.resolve_model_class("MAGI-2-preview") is preview
-    assert base_model.resolve_model_class("sand-ai/MAGI-2-preview") is preview
-    assert base_model.resolve_model_class("MAGI-2-preview-1080p") is refined
+    registry = base_model.platform_model_registry()
+    assert registry["MAGI-2-preview"] is preview
+    assert registry["sand-ai/MAGI-2-preview"] is preview
+    assert registry["MAGI-2-preview-1080p"] is refined
 
 
 def test_registry_is_the_same_on_every_platform():

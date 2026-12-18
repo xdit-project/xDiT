@@ -38,9 +38,9 @@ def _model_registry() -> dict:
     The import loads the runtime: xfuser.envs (aiter, diffusers) and the
     import-time patches in xfuser.core.utils.runner_utils.
     """
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import platform_model_registry
 
-    return MODEL_REGISTRY
+    return platform_model_registry()
 
 
 def _log(message: str) -> None:
@@ -125,10 +125,7 @@ class xFuserModelRunner:
 
     def _select_model(self, model_name: str, config: xFuserArgs) -> xFuserModel:
         """Select and instantiate model from registry"""
-        from xfuser.model_executor.models.runner_models.base_model import resolve_model_class
-
-        _model_registry()  # loads the runner modules
-        model = resolve_model_class(model_name)
+        model = _model_registry().get(model_name, None)
         if not model:
             raise ValueError(f"Model {model_name} not found in registry.")
         if 1 not in model.config_versions:

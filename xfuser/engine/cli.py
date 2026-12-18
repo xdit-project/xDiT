@@ -162,9 +162,9 @@ def _launch(command: str, args: argparse.Namespace, config: DeploymentConfig, ex
 
 
 def _registry() -> dict:
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import platform_model_registry
 
-    return MODEL_REGISTRY
+    return platform_model_registry()
 
 
 def _v2_models() -> dict:

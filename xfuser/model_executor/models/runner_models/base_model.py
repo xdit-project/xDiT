@@ -117,7 +117,7 @@ DIFFUSERS_FROM_SOURCE = "source"
 
 
 # Per-platform overrides of registered names: (platform, name) -> runner class. The registry above stays the same on
-# every host; resolve_model_class picks an override for the platform the run is on.
+# every host (docs, registry-wide tests); platform_model_registry applies the overrides of the platform the run is on.
 PLATFORM_MODEL_REGISTRY: Dict[Tuple[str, str], type] = {}
 
 
@@ -135,13 +135,15 @@ def register_model(name: str, *, platform: Optional[str] = None) -> Callable:
     return decorator
 
 
-def resolve_model_class(name: str) -> Optional[type]:
-    """The runner class for `name` on the platform the run is on (checked here, not at import)."""
-    if _is_hip():
-        cls = PLATFORM_MODEL_REGISTRY.get(("rocm", name))
-        if cls is not None:
-            return cls
-    return MODEL_REGISTRY.get(name)
+def platform_model_registry() -> dict:
+    """MODEL_REGISTRY with the overrides of the platform the run is on (checked on each call, not at import): what the
+    runner, the engine and the CLI select models from."""
+    if not _is_hip():
+        return MODEL_REGISTRY
+    return {
+        **MODEL_REGISTRY,
+        **{name: cls for (platform, name), cls in PLATFORM_MODEL_REGISTRY.items() if platform == "rocm"},
+    }
 
 
 # Derived from the backend specs rather than listed here: each backend declares

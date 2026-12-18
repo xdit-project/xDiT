@@ -78,9 +78,9 @@ class Session:
 
 
 def _model_registry() -> dict:
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import platform_model_registry
 
-    return MODEL_REGISTRY
+    return platform_model_registry()
 
 
 def resolve_model_class(name: str):

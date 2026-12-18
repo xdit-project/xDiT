@@ -1,4 +1,15 @@
 line-length = 120
+# SandAI's MAGI-2 inference code, vendored as-is (Apache-2.0): kept in its upstream style so it stays diffable
+# against SandAI's tree. xDiT's own MAGI-2 code (magi2/rocm/, the runner) is linted as usual.
+extend-exclude = [
+  "xfuser/model_executor/models/magi2/common",
+  "xfuser/model_executor/models/magi2/flash_mh_moe",
+  "xfuser/model_executor/models/magi2/infra",
+  "xfuser/model_executor/models/magi2/model",
+  "xfuser/model_executor/models/magi2/pipeline",
+  "xfuser/model_executor/models/magi2/utils",
+  "xfuser/model_executor/models/magi2/__init__.py",
+]
 
 [lint]
 select = ["E", "F", "W"]

@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Generator, Union
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -116,14 +116,34 @@ MODEL_REGISTRY = {}
 DIFFUSERS_FROM_SOURCE = "source"
 
 
-def register_model(name: str) -> Callable:
-    """Decorator to register a model in the registry."""
+# Per-platform overrides of registered names: (platform, name) -> runner class. The registry above stays the same on
+# every host (docs, registry-wide tests); platform_model_registry applies the overrides of the platform the run is on.
+PLATFORM_MODEL_REGISTRY: Dict[Tuple[str, str], type] = {}
+
+
+def register_model(name: str, *, platform: Optional[str] = None) -> Callable:
+    """Decorator to register a model in the registry; with `platform` ("rocm"), as that platform's runner for a name
+    another runner registers."""
 
     def decorator(cls):
-        MODEL_REGISTRY[name] = cls
+        if platform is None:
+            MODEL_REGISTRY[name] = cls
+        else:
+            PLATFORM_MODEL_REGISTRY[(platform, name)] = cls
         return cls
 
     return decorator
+
+
+def platform_model_registry() -> dict:
+    """MODEL_REGISTRY with the overrides of the platform the run is on (checked on each call, not at import): what the
+    runner, the engine and the CLI select models from."""
+    if not _is_hip():
+        return MODEL_REGISTRY
+    return {
+        **MODEL_REGISTRY,
+        **{name: cls for (platform, name), cls in PLATFORM_MODEL_REGISTRY.items() if platform == "rocm"},
+    }
 
 
 # Derived from the backend specs rather than listed here: each backend declares
@@ -268,6 +288,9 @@ class ModelCapabilities:
     # The runner fuses the LoRA into bf16 weights before quantized GEMMs are materialized.
     supports_lora_with_quantized_gemms: bool = False
     use_fp8_comms: bool = False
+    # The runner implements --use_fp8_comms itself, so xDiT's FP8 Q/K/V all-to-all is neither validated nor
+    # set up for it.
+    fp8_comms_runner_managed: bool = False
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
     pre_attention_monokernel: bool = False
@@ -647,7 +670,11 @@ class xFuserModel(abc.ABC):
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.
         self._set_eval_mode()
-        fp8_comms = get_runtime_state().fp8_comms if runtime_state_is_initialized() else None
+        fp8_comms = (
+            get_runtime_state().fp8_comms
+            if runtime_state_is_initialized() and not self.capabilities.fp8_comms_runner_managed
+            else None
+        )
         if fp8_comms is not None:
             setup_fp8_comms(
                 fp8_comms,
@@ -1109,7 +1136,8 @@ class xFuserModel(abc.ABC):
                 "Dataset path specified without batch size. Please specify batch size for dataset inference."
             )
 
-        validate_fp8_comms_config(config, self.capabilities, self.settings)
+        if not self.capabilities.fp8_comms_runner_managed:
+            validate_fp8_comms_config(config, self.capabilities, self.settings)
 
         if self.settings.model_output_type == "video" and not self.settings.fps:
             raise ValueError(f"Model {self.settings.model_name} produces video output but fps is not set.")

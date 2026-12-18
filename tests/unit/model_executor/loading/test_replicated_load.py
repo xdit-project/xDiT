@@ -485,6 +485,40 @@ def test_base_runner_selects_the_production_contract_before_loading(monkeypatch)
     assert selected.materialization_mode.name == "FSDP_META"
 
 
+@pytest.mark.parametrize(("per_token", "backend"), [(True, "AITER"), (False, "TORCHAO")])
+def test_base_runner_selects_aiter_fp8_where_its_per_token_gemm_is_selected(monkeypatch, per_token, backend):
+    from xfuser.model_executor.models.runner_models import base_model
+
+    monkeypatch.setattr(meta_load, "_use_aiter_fp8_rdna4", lambda: False)
+    monkeypatch.setattr(meta_load, "_is_cuda", lambda: False)
+    model_capabilities = base_model.ModelCapabilities(use_fp8_gemms=True)
+    runner = SimpleNamespace(
+        config=SimpleNamespace(
+            fully_shard_degree=1,
+            pipefusion_parallel_degree=1,
+            tensor_parallel_degree=1,
+            memory_efficient_sharding=False,
+            memory_efficient_replicated_load=False,
+            use_fp8_gemms=True,
+            use_fp4_gemms=False,
+            use_int8_gemms=False,
+        ),
+        settings=SimpleNamespace(fsdp_strategy={}),
+        load_declaration=LoadDeclaration.for_runner(
+            model_capabilities,
+            load_support=LoadSupport(routes=STANDARD_LOAD_ROUTES),
+            fsdp_strategy={},
+        ),
+    )
+
+    loader = preflight_loader(runner)
+    loader.backends.aiter_fp8_per_token = lambda: per_token
+    loader.preflight(world_size=1)
+
+    assert loader.load_contract.requested_format.name == "FP8"
+    assert loader.load_contract.selected_backend.name == backend
+
+
 def test_base_runner_rejects_unsupported_meta_mode_before_loading(monkeypatch):
     from xfuser.model_executor.models.runner_models import base_model
 

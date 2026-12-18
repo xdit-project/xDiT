@@ -23,3 +23,8 @@ gemm_high_precision_suffix_patterns: []
 #   - fp4
 #   - fp4
 #   - fp8
+
+# With --gemm_quantization fp8, "torchao" keeps TorchAO FP8 linears where AITER
+# FP8 is the default (RDNA 4, gfx950). The default, "auto", selects by device.
+#
+# fp8_gemm_backend: torchao

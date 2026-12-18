@@ -722,6 +722,30 @@ def test_fp8_row_scales_where_preferred_and_not_under_fsdp2(monkeypatch, prefers
 
 
 @pytest.mark.parametrize(
+    ("reason", "fully_shard_degree", "attention_a2a_output", "expected"),
+    [
+        (None, 1, "none", True),
+        (None, 2, "none", False),
+        (None, 1, "mori", False),
+        ("AITER is not available", 1, "none", False),
+    ],
+)
+def test_aiter_fp8_per_token_where_available_outside_fsdp2_and_the_output_hop(
+    monkeypatch, reason, fully_shard_degree, attention_a2a_output, expected
+):
+    from xfuser.core.utils import runner_utils
+
+    monkeypatch.setattr(runner_utils, "aiter_fp8_per_token_reason", lambda: reason)
+    model = _fsdp_patch_model(
+        strategy={"transformer_2": {"wrap_attrs": ["blocks"]}},
+        fully_shard_degree=fully_shard_degree,
+    )
+    model.config.attention_a2a_output = attention_a2a_output
+
+    assert backends(model).aiter_fp8_per_token() is expected
+
+
+@pytest.mark.parametrize(
     ("target", "expected"),
     [
         ("transformer", True),

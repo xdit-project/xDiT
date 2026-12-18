@@ -66,3 +66,47 @@ def test_per_token_conversion_replaces_the_linears_its_gemm_takes(per_token_fp8,
     assert type(model[0]) is xFuserFP8PerTokenLinear and type(model[1]) is torch.nn.Linear
     assert model[0].weight_fp8.device.type == ("cpu" if offload_to_cpu else "cuda")
     assert model[0].weight.dtype == torch.bfloat16 and model[0].weight.numel() == 0
+
+
+@torch.no_grad()
+def test_grouped_q_k_v_projection_is_the_separate_projections_columns(per_token_fp8, monkeypatch):
+    """Under --ulysses_sdma_overlap_qkv a head group's one FP8 GEMM gives, column for column, what the
+    separate Q, K and V GEMMs give. The BF16 grouping of linears that output their own column index
+    tells which columns a group holds."""
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+    from xfuser.model_executor.layers import usp_sdma
+
+    monkeypatch.setattr(usp_sdma, "_config", lambda: UlyssesA2AConfig("sdma", 2, overlap_qkv=True))
+    generator = torch.Generator(device="cuda").manual_seed(5)
+    heads, k, n, world = 24, 256, 1536, 4
+
+    def attention(linears):
+        attn = torch.nn.Module()
+        attn.heads = heads
+        attn.to_q, attn.to_k, attn.to_v = linears
+        assert usp_sdma._prepare_grouped_qkv(attn, world)
+        return attn
+
+    linears = []
+    for _ in range(3):
+        weight = torch.randn(n, k, device="cuda", dtype=torch.bfloat16, generator=generator)
+        weight *= torch.logspace(-2, 1, n, device="cuda", dtype=torch.bfloat16)[:, None]
+        linear = xFuserFP8PerTokenLinear(k, n, bias=False, device="meta", dtype=torch.bfloat16)
+        linear.load_and_quantize_weights(weight, device="cuda")
+        linears.append(linear)
+    grouped = attention(linears)
+    columns = []
+    for i in range(3):
+        index = torch.nn.Linear(1, n, bias=False, device="cuda")
+        index.weight.copy_(torch.arange(i * n, (i + 1) * n, device="cuda", dtype=torch.float32)[:, None])
+        columns.append(index)
+    index = attention(columns)
+    assert grouped._xfuser_sdma_qkv_format == "fp8"
+
+    x = torch.randn(1, 4116, k, device="cuda", dtype=torch.bfloat16, generator=generator)
+    separate = torch.cat([linear(x) for linear in linears], dim=-1)
+    for g in range(len(grouped._xfuser_sdma_qkv_layout[1])):
+        taken = getattr(index, f"_xfuser_sdma_qkv_w{g}")[:, 0].long()
+        actual = usp_sdma._group_projection(grouped, x, g)
+        # The grouped GEMM is wider, so hipBLASLt may pick another kernel: a bf16 step at most.
+        torch.testing.assert_close(actual, separate[..., taken], rtol=1.6e-2, atol=1e-5)

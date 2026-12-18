@@ -74,6 +74,28 @@ def _(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torc
     return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.bfloat16)
 
 
+def fp8_per_token_linear(
+    input: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, bias: Optional[torch.Tensor] = None
+) -> torch.Tensor:
+    """F.linear of ``input`` with an FP8 [N, K] weight and its [1, N] scales; the result in ``input``'s dtype."""
+    original_shape = input.shape
+    x = input.reshape(-1, original_shape[-1])
+    if x.dtype != torch.bfloat16:
+        x = x.to(torch.bfloat16)
+    output = torch.ops.xfuser.fp8_per_token_gemm(x.contiguous(), weight, weight_scale)
+    if bias is not None:
+        output = output + bias
+    return output.to(input.dtype).view(*original_shape[:-1], weight.shape[0])
+
+
+def gather_rows(linears, rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """FP8 weight and scales holding output rows ``rows`` of each of ``linears`` in turn: the FP8 bytes
+    and their scales as they are, not quantized again."""
+    weight = torch.cat([m.weight_fp8.view(torch.uint8).index_select(0, rows) for m in linears])
+    scale = torch.cat([m.weight_scale.index_select(1, rows) for m in linears], dim=1)
+    return weight.view(linears[0].weight_fp8.dtype), scale.contiguous()
+
+
 class xFuserFP8PerTokenLinear(nn.Module):
     """Drop-in BF16 nn.Linear: FP8 weight with a scale per output channel, FP8 input with a scale per
     row, hipBLASLt GEMM.
@@ -114,14 +136,7 @@ class xFuserFP8PerTokenLinear(nn.Module):
         self.__dict__["weight"] = torch.empty(0, dtype=self._compute_dtype, device=target)
 
     def forward(self, input: torch.Tensor) -> torch.Tensor:
-        original_shape = input.shape
-        x = input.reshape(-1, self.in_features)
-        if x.dtype != torch.bfloat16:
-            x = x.to(torch.bfloat16)
-        output = torch.ops.xfuser.fp8_per_token_gemm(x.contiguous(), self.weight_fp8, self.weight_scale)
-        if self.bias is not None:
-            output = output + self.bias
-        return output.to(input.dtype).view(*original_shape[:-1], self.out_features)
+        return fp8_per_token_linear(input, self.weight_fp8, self.weight_scale, self.bias)
 
     def _apply(self, fn, *args, **kwargs):
         """Carry the ``weight`` sentinel along with module moves (see xFuserFP8BlockScaleLinear._apply)."""

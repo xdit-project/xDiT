@@ -101,6 +101,13 @@ class _SingleFrameVAEMixin:
         self._vae_manager.fold_single_frame_convs(self._decoding_vaes(), (QwenImageCausalConv3d,))
         super()._enable_options()
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer."""
+        return True
+
+    def _compile_vae_decoder(self, mode: str = "default") -> None:
+        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, nhwc_convs=True)
+
 
 @register_model("Qwen/Qwen-Image-Edit-2511")
 @register_model("Qwen/Qwen-Image-Edit-2509")

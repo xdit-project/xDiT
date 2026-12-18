@@ -258,7 +258,8 @@ class WanModel(_TowerMixin, ModelMixin, ConfigMixin):
         self.freqs = precompute_freqs_cis_3d(dim // num_heads)
 
     def patchify(self, x):
-        x = self.patch_embedding(x.contiguous(memory_format=torch.channels_last_3d))
+        memory_format = torch.contiguous_format if x.device.type == "npu" else torch.channels_last_3d
+        x = self.patch_embedding(x.contiguous(memory_format=memory_format))
         f, h, w = x.shape[2:]
         return x.flatten(2).transpose(1, 2).contiguous(), (f, h, w)
 

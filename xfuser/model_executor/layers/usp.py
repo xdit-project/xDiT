@@ -1012,7 +1012,7 @@ def _attention2d_usp(
         raise NotImplementedError("Attention2D currently supports inference only")
     if dropout_p or is_causal:
         raise NotImplementedError("Attention2D requires noncausal attention with dropout_p=0")
-    if runtime.fp8_comms is not None or usp_sdma.selected():
+    if runtime.fp8_comms is not None or usp_sdma.selected() or flydsl_ulysses.selected():
         raise NotImplementedError("Attention2D requires standard unquantized NCCL communication")
     if attention_a2a_enabled or attention_a2a_pending is not None or _has_kv_cache(attn_layer):
         raise NotImplementedError("Attention2D requires direct attention without A2A transport or a pipeline KV cache")

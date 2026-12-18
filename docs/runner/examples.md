@@ -303,6 +303,61 @@ python -m xfuser.engine.client --model nvidia/Cosmos3-Super --url http://127.0.0
 python tests/e2e/cosmos3_action_assets.py compare ./cosmos3 --served
 ```
 
+## Robot video rollouts (Praxis-1)
+
+Praxis-1 (`runwayml/praxis-1-base`) rolls out the video of a robot arm from one first
+frame and a prompt, chunk by chunk, each chunk conditioned on the model's own past frames:
+21 frames, then 24 per chunk, at 15 fps. It runs with a
+[v2 config and a request file](typed_models.md) and needs the `praxis` package of
+[praxis-1-oss](https://github.com/runwayml/praxis-1-oss) on the Python path. The first
+frame is a canvas of the exterior and wrist cameras side by side, 224 x 832 for the base
+checkpoint. A request returns the whole rollout; a session returns one chunk per step,
+and a step can change the prompt from its chunk on.
+
+```yaml
+version: 2
+model: runwayml/praxis-1-base
+model_options:
+  checkpoint: runwayml/praxis-1-base  # or a fine-tuned checkpoint directory
+parallel:
+  use_cfg_parallel: true  # two GPUs: the unguided pass on rank 0, the guided pass on rank 1
+```
+
+`use_cfg_parallel` needs the praxis sampler to exchange the two velocities each Euler step
+(it reads the process group from the policy). The combine is unchanged, so the frames
+match a one-GPU rollout. One GPU leaves the line out.
+
+A request is those fields on their own. It returns the whole rollout:
+
+```json
+{"first_frame": "canvas.png", "prompt": "put the marker in the cup", "seed": 0, "chunks": 8}
+```
+
+A session returns one chunk per step, and a step can change the prompt:
+
+```json
+{"session": {"first_frame": "canvas.png", "prompt": "put the marker in the cup", "seed": 0, "chunks": 8},
+ "steps": [{}, {}, {}, {"prompt": "take the marker out of the cup"}, {}, {}, {}, {}]}
+```
+
+The attention of the towers runs on the `triton` backend by default, the one backend that
+runs on ROCm. With `repeatable` (the default), chunks are bitwise equal across runs once
+the Triton cache holds the autotune choices of the first run. `xdit describe
+runwayml/praxis-1-base` lists every option and field.
+
+`tests/e2e/praxis_rollout_assets.py` makes sessions from the eval set of praxis-1-oss and
+checks each chunk bitwise against the frames of its eval loop (`<id>.npy`, the frames of
+`roll.video()` in `scripts/run_autoregressive_eval.py`):
+
+```bash
+python tests/e2e/praxis_rollout_assets.py prepare ./praxis --set-dir <eval set> --ids <rollout id> ...
+xdit run --config ./praxis/config.yaml --request ./praxis/requests.json
+python tests/e2e/praxis_rollout_assets.py compare ./praxis --reference <frames dir>
+```
+
+With `"chunks": null`, a session streams until it closes, so `xdit serve` can play it live
+and steer it with new prompts ([Watch and steer a stream](typed_models.md#watch-and-steer-a-stream)).
+
 <a id="amd-hardware-examples"></a>
 
 ## Hardware recipes

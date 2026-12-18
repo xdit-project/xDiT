@@ -539,7 +539,9 @@ def select_runtime_quantization(
         return QuantizationFormat.NONE, QuantizationBackend.NONE
 
     if format_ is QuantizationFormat.FP8:
-        backend = QuantizationBackend.AITER if aiter_fp8_active else QuantizationBackend.TORCHAO
+        # --gemm_config's fp8_gemm_backend: torchao keeps TorchAO where AITER FP8 would be selected.
+        prefers_aiter = getattr(config, "fp8_gemm_backend", "auto") != "torchao"
+        backend = QuantizationBackend.AITER if aiter_fp8_active and prefers_aiter else QuantizationBackend.TORCHAO
     elif format_ in (
         QuantizationFormat.FP4,
         QuantizationFormat.FP8_FP4,

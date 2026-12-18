@@ -947,7 +947,7 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
         assert packed is None, "the FlyDSL pack took a call on an architecture it does not serve"
 
 
-def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp6=False):
+def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, quantized=None):
     import torch.distributed as dist
     from types import SimpleNamespace
 
@@ -982,16 +982,18 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
             attn.keep_norms_in_fp32()
-        if mxfp6:
+        if quantized is not None:
+            from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
             from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
+            linear_type = {"mxfp6": xFuserMXFP6Linear, "fp8": xFuserFP8PerTokenLinear}[quantized]
             for name in ("to_q", "to_k", "to_v"):
                 linear = getattr(attn, name)
-                quantized = xFuserMXFP6Linear(linear.in_features, linear.out_features, device=device)
-                quantized.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
-                setattr(attn, name, quantized)
+                layer = linear_type(linear.in_features, linear.out_features, device=device)
+                layer.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
+                setattr(attn, name, layer)
         generator = torch.Generator(device=device).manual_seed(rank)
-        for groups, transposed in ((2, False), (3, False)) + (() if mxfp6 else ((2, True),)):
+        for groups, transposed in ((2, False), (3, False)) + (() if quantized else ((2, True),)):
             if transposed:
                 # As the runner stores them on gfx942.
                 transpose_plain_linears(attn)
@@ -999,7 +1001,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_layout[0] == world_size
                 assert attn._xfuser_sdma_qkv_transposed == transposed
-                assert attn._xfuser_sdma_qkv_mxfp6 == mxfp6, "the Q/K/V linears were split as the wrong kind"
+                assert attn._xfuser_sdma_qkv_format == quantized, "the Q/K/V linears were split as the wrong kind"
                 if fused:
                     _assert_pack_engages(attn, make, generator, device, world_size, groups)
                 for compiled in (False, True):
@@ -1013,9 +1015,10 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
                         expected = plain(attn, x, rotary)
                         _configure("sdma", groups, overlap_qkv=True)
                         # Each group's GEMM (MXFP6 too) computes its rows of the whole projection
-                        # exactly. Compiled, the norm stays in fp32 where the eager reference rounds
-                        # to bf16 in between; the FlyDSL pack rounds once, after its fp32 rotation,
-                        # with a fast rsqrt: differences of a bf16 step.
+                        # exactly; a wider FP8 group's may take another hipBLASLt kernel, with bf16
+                        # rounding differences. Compiled, the norm stays in fp32 where the eager
+                        # reference rounds to bf16 in between; the FlyDSL pack rounds once, after its
+                        # fp32 rotation, with a fast rsqrt. rtol 1.6e-2 allows two to four bf16 steps.
                         torch.testing.assert_close(
                             actual,
                             expected,
@@ -1042,7 +1045,20 @@ def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_is
     arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
     if arch != "gfx950":
         pytest.skip(f"AITER's MXFP6 GEMM requires gfx950, found {arch}")
-    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, True))
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, "mxfp6"))
+
+
+def test_grouped_qkv_projection_takes_fp8_per_token_linears(accelerator_ranks, kernel_issue):
+    import importlib.util
+
+    import torch
+
+    if importlib.util.find_spec("aiter") is None or not torch.cuda.is_available():
+        pytest.skip("requires AITER on a ROCm device")
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch != "gfx950":
+        pytest.skip(f"AITER's per-token FP8 linear is selected on gfx950, found {arch}")
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, "fp8"))
 
 
 def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):

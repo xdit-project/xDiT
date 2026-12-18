@@ -11,6 +11,7 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
+from xfuser import envs
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
 from xfuser.logger import init_logger
 
@@ -20,9 +21,16 @@ _warned = set()
 WORLD_SIZES = (2, 4)
 _HEAD_DIM = 128
 _ARCHS = ("gfx942", "gfx950")
-_MAX_OPS = 4
+# Interconnects the transport is benchmarked on; others need XDIT_FLYDSL_ULYSSES_ALLOW_XGMI=1.
+_LINKS = ("pcie",)
 
+# Keyed by (kind, ranks, device, shape), kind being "qkv" or "out". Each attention shape takes one
+# op of each kind, and each op holds fine-grained IPC receive buffers until shutdown, so at most
+# XDIT_FLYDSL_ULYSSES_MAX_SHAPES ops of each kind are built.
 _OPS = {}
+# Keys whose op AITER failed to build. Not retried: a failed build leaks the buffers it had
+# allocated, and every attempt is a collective.
+_FAILED = set()
 _CPU_GROUPS = {}
 _SIDE_STREAMS = {}
 
@@ -32,6 +40,28 @@ def selected() -> bool:
         return False
     config = getattr(get_runtime_state().runtime_config, "ulysses_a2a", None)
     return getattr(config, "mode", None) == "flydsl"
+
+
+def _env(name: str) -> str:
+    return envs.environment_variables[name]().strip()
+
+
+def max_shapes() -> int:
+    raw = _env("XDIT_FLYDSL_ULYSSES_MAX_SHAPES")
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"XDIT_FLYDSL_ULYSSES_MAX_SHAPES must be a positive integer; got {raw!r}")
+    return value
+
+
+def _link() -> str:
+    """``"xgmi"`` or ``"pcie"``; raises when neither the KFD topology nor AITER_FLY_AR_LINK tells."""
+    from aiter.ops.flydsl.allreduce_policy import detect_link
+
+    return detect_link()
 
 
 def preflight(group: dist.ProcessGroup) -> None:
@@ -46,6 +76,13 @@ def preflight(group: dist.ProcessGroup) -> None:
         arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
         if arch not in _ARCHS:
             raise RuntimeError(f"needs {' or '.join(_ARCHS)}, found {arch}")
+        link = _link()
+        if link not in _LINKS and _env("XDIT_FLYDSL_ULYSSES_ALLOW_XGMI") != "1":
+            raise RuntimeError(
+                f"benchmarked on {' and '.join(_LINKS)} links only, and this host has {link}; "
+                "set XDIT_FLYDSL_ULYSSES_ALLOW_XGMI=1 to run it anyway"
+            )
+        max_shapes()
     except Exception as exc:  # noqa: BLE001 - reported collectively below
         error = f"{type(exc).__name__}: {exc}"
     if not dist.is_initialized():
@@ -132,27 +169,43 @@ def _cpu_group(ranks):
     return group
 
 
-def _op(group, shape, device):
-    ranks = tuple(dist.get_process_group_ranks(group))
-    key = (ranks, device.index, tuple(shape))
-    op = _OPS.get(key)
-    if op is None:
-        if len(_OPS) >= _MAX_OPS:
-            warn_fallback(f"more than {_MAX_OPS} shapes; shape {tuple(shape)} uses the default all-to-all")
-            return None
-        from aiter.ops.flydsl.attention_a2a_intranode import AttentionA2AIntraNodeOp
+def _op(kind, group, shape, device):
+    """The cached op of *kind* (``"qkv"`` or ``"out"``) for *shape*, or None to use RCCL.
 
+    Every rank of *group* reaches the same answer: they see the same shapes in the same order, and
+    AITER raises a failed build on all ranks, including an allocation that fails on one rank only.
+    """
+    ranks = tuple(dist.get_process_group_ranks(group))
+    shape = tuple(shape)
+    key = (kind, ranks, device.index, shape)
+    op = _OPS.get(key)
+    if op is not None or key in _FAILED:
+        return op
+    limit = max_shapes()
+    if sum(k[0] == kind for k in _OPS) >= limit:
+        warn_fallback(
+            f"more than {limit} attention shapes; {kind} shape {shape} uses the default all-to-all. "
+            "Raise XDIT_FLYDSL_ULYSSES_MAX_SHAPES to allow more"
+        )
+        return None
+    from aiter.ops.flydsl.attention_a2a_intranode import AttentionA2AIntraNodeOp
+
+    try:
         op = AttentionA2AIntraNodeOp(
             rank=dist.get_rank(group),
             world_size=len(ranks),
-            shape=tuple(shape),
+            shape=shape,
             group=_cpu_group(ranks),
             quant=None,
             return_packed=False,
             inbox_memory="finegrained",
         )
-        _OPS[key] = op
-        logger.info(f"FlyDSL Ulysses all-to-all: bf16 op for shape {tuple(shape)} on {len(ranks)} ranks")
+    except Exception as exc:  # noqa: BLE001 - AITER raises on every rank, so all fall back together
+        _FAILED.add(key)
+        warn_fallback(f"AITER could not build the {kind} op for shape {shape}: {type(exc).__name__}: {exc}")
+        return None
+    _OPS[key] = op
+    logger.info(f"FlyDSL Ulysses all-to-all: bf16 {kind} op for shape {shape} on {len(ranks)} ranks")
     return op
 
 
@@ -191,6 +244,8 @@ def _out_rccl(o, group):
 
 
 _HOST_ISSUED = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_unsafe") else ()
+# The ops are tagged cudagraph_unsafe, so reaching them under capture means the tag was not honored.
+_CAPTURED = "called during CUDA graph capture"
 
 
 @torch.library.custom_op("xfuser::flydsl_ulysses_qkv", mutates_args=(), tags=_HOST_ISSUED)
@@ -198,8 +253,9 @@ def _flydsl_ulysses_qkv(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, group
     """``[1, S/P, H, d]`` Q/K/V -> three contiguous ``[1, S, H/P, d]``."""
     group = _group(group_name)
     if torch.cuda.is_current_stream_capturing():
+        warn_fallback(_CAPTURED)
         return _qkv_rccl(q, k, v, group)
-    op = _op(group, q.shape, q.device)
+    op = _op("qkv", group, q.shape, q.device)
     if op is None:
         return _qkv_rccl(q, k, v, group)
     world = group.size()
@@ -225,6 +281,7 @@ def _flydsl_ulysses_out(o: torch.Tensor, group_name: str) -> torch.Tensor:
     """
     group = _group(group_name)
     if torch.cuda.is_current_stream_capturing():
+        warn_fallback(_CAPTURED)
         return _out_rccl(o, group)
     world = group.size()
     _, s, hl, d = o.shape
@@ -234,7 +291,7 @@ def _flydsl_ulysses_out(o: torch.Tensor, group_name: str) -> torch.Tensor:
     if 3 * c != block:
         src = F.pad(src, (0, 0, 0, 0, 0, 3 * c - block))
     roles = src.view(1, world, 3, c, hl, d).permute(2, 0, 4, 1, 3, 5).reshape(3, 1, hl, world * c, d)
-    op = _op(group, roles.shape[1:], o.device)
+    op = _op("out", group, roles.shape[1:], o.device)
     if op is None:
         return _out_rccl(o, group)
     received = _submit(op, roles.unbind(0), o.device)
@@ -273,6 +330,7 @@ def shutdown() -> None:
             op.close()
     finally:
         _OPS.clear()
+        _FAILED.clear()
         _SIDE_STREAMS.clear()
         if dist.is_initialized():
             for group in _CPU_GROUPS.values():

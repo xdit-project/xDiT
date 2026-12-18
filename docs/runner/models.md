@@ -28,6 +28,7 @@ Text-encoder TP is separate; see the **Text TP** column.
 
 | Model | Ulysses | Ring | CFG | PipeFusion | DP | TP | FSDP | Text TP | VAE |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Alpamayo2-Super](#model-alpamayo2-super) | — | — | — | — | — | — | — | — | — |
 | [CausalWan](#model-causalwan) | — | — | — | — | ✓ | — | ✓ | — | D+E |
 | [Chroma1-HD](#model-chroma1-hd) | ✓ | — | ✓ | — | ✓ | — | ✓ | — | — |
 | [Cosmos3-Nano](#model-cosmos3-nano) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | D+E |
@@ -93,6 +94,7 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 
 | Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text FP8 | Tiling | Slicing |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Alpamayo2-Super](#model-alpamayo2-super) | — | — | — | — | — | — | — | — |
 | [CausalWan](#model-causalwan) | — | — | — | — | — | — | ✓ | ✓ |
 | [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — | — | — |
 | [Cosmos3-Nano](#model-cosmos3-nano) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
@@ -163,6 +165,7 @@ scales, schedule, and DBCache settings.
 
 | Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA | SPD |
 | --- | --- | --- | --- | --- | --- | --- |
+| [Alpamayo2-Super](#model-alpamayo2-super) | — | — | — | — | — | — |
 | [CausalWan](#model-causalwan) | — | — | — | `dbcache` | — | — |
 | [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — |
 | [Cosmos3-Nano](#model-cosmos3-nano) | — | — | — | — | — | — |
@@ -233,6 +236,7 @@ Optional and task-specific inputs are labeled; check the source for image counts
 
 | Model / source | Accepted `--model` names | Input | Output | Diffusers minimum |
 | --- | --- | --- | --- | --- |
+| <a id="model-alpamayo2-super"></a>[Alpamayo2-Super](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/alpamayo2.py) | `Alpamayo2-Super`, `nvidia/Alpamayo2-Super` | v2 requests only: six cameras and 1.6 s of ego history; closed-loop sessions | trajectory; reasoning text | Not declared |
 | <a id="model-causalwan"></a>[CausalWan](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/causal_wan.py) | `CausalWan` | Text; i2v requires one image | video | `0.35.2` |
 | <a id="model-chroma1-hd"></a>[Chroma1-HD](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/chroma.py) | `Chroma1-HD`, `lodestones/Chroma1-HD` | Text | image | `0.35.0` |
 | <a id="model-cosmos3-nano"></a>[Cosmos3-Nano](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/cosmos3.py) | `Cosmos3-Nano`, `nvidia/Cosmos3-Nano` | Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics) | video; action chunk (v2 action tasks) | `0.39.0` |

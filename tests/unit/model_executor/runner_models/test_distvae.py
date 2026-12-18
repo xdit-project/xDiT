@@ -721,12 +721,21 @@ def test_which_group_norm_the_run_builds_its_model_with(
 
 
 def test_only_the_runners_that_measured_it_compile_their_decoder():
-    from xfuser.model_executor.models.runner_models.flux import xFuserFlux2Klein9BModel
+    from xfuser.model_executor.models.runner_models.flux import (
+        xFuserFlux2Klein9BModel,
+        xFuserFlux2Model,
+        xFuserFluxModel,
+    )
+    from xfuser.model_executor.models.runner_models.flux3 import xFuserFlux3KleinBaseModel, xFuserFlux3KleinModel
     from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel
 
     assert base_model.xFuserModel._compiles_vae_decoder(object()) is False
     assert xFuserZImageModel._compiles_vae_decoder(object()) is True
     assert xFuserFlux2Klein9BModel._compiles_vae_decoder(object()) is True
+    assert xFuserFluxModel._compiles_vae_decoder(object()) is True
+    assert xFuserFlux2Model._compiles_vae_decoder(object()) is True
+    assert xFuserFlux3KleinModel._compiles_vae_decoder(object()) is True
+    assert xFuserFlux3KleinBaseModel._compiles_vae_decoder(object()) is True
 
 
 class _AlreadyCompiled(nn.Module):

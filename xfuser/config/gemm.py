@@ -22,8 +22,10 @@ _TIERED_FORMATS = frozenset(
         ("fp4", "a6w4"),
     }
 )
+_FP8_GEMM_BACKENDS = frozenset({"auto", "torchao"})
 _CONFIG_SETTING_KEYS = frozenset(
     {
+        "fp8_gemm_backend",
         "gemm_high_precision_targets",
         "gemm_high_precision_module_patterns",
         "gemm_high_precision_prefix_patterns",
@@ -123,6 +125,13 @@ class GemmAdvancedConfig:
 
 
 def _normalize_config_setting(key: str, value):
+    if key == "fp8_gemm_backend":
+        if not isinstance(value, str):
+            raise TypeError("fp8_gemm_backend must be a string")
+        normalized = value.lower()
+        if normalized not in _FP8_GEMM_BACKENDS:
+            raise ValueError(f"fp8_gemm_backend must be one of {', '.join(sorted(_FP8_GEMM_BACKENDS))}")
+        return normalized
     if key == "gemm_high_precision_targets":
         if not isinstance(value, str):
             raise TypeError("gemm_high_precision_targets must be a string")

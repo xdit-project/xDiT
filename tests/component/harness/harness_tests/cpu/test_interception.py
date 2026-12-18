@@ -169,19 +169,39 @@ def test_hooks_end_error_after_return_reaches_caller():
     assert handler.ends() == [("m#1", 10, None)]
 
 
-def test_hooks_later_prepend_pre_hook_raises_before_push():
+def assert_each_end_has_its_start(handler):
+    """Check that each end has the token of a start of ``handler``, and that no token ends twice; the handler selects
+    each call and gives tokens that are not ``None``."""
+    tokens = [end[0] for end in handler.ends()]
+    issued = {f"{start[0]}#{number}" for number, start in enumerate(handler.starts(), 1)}
+    assert len(set(tokens)) == len(tokens) and set(tokens) <= issued
+
+
+@pytest.mark.parametrize(
+    "register",
+    [
+        lambda module, hook: torch_module.register_module_forward_pre_hook(hook),
+        lambda module, hook: module.register_forward_pre_hook(hook, prepend=True),
+    ],
+    ids=["global pre-hook", "later prepend pre-hook"],
+)
+def test_hooks_pre_hook_raises_before_push(register):
+    # The guard for the empty stack (component_paths.md, section 5.2.3). The test does not require that the failed call
+    # has no start: known_limitations.md, section 48, describes this loss of version 1 (step_09.md, item 8.1).
     module, handler = hooked()
     error = ValueError("pre")
 
     def failing(mod, args):
         raise error
 
-    removable = module.register_forward_pre_hook(failing, prepend=True)
-    with pytest.raises(ValueError) as caught:
-        module(0)
+    removable = register(module, failing)
+    try:
+        with pytest.raises(ValueError) as caught:
+            module(0)
+    finally:
+        removable.remove()
     assert caught.value is error
-    assert handler.events == []
-    removable.remove()
+    assert_each_end_has_its_start(handler)
     assert_next_call_counts(module, handler)
 
 
@@ -333,12 +353,19 @@ def test_hooks_token_none_gets_its_end():
     assert handler.ends() == [(None, 10, None)]
 
 
-# Other hooks of the module (section 5.2.2). Each function registers hooks on the module, or global hooks of torch,
-# and returns their handles; error is the exception that a raising hook or the module raises.
+# Other hooks of the module (section 5.2.2). Each function registers one hook on the module, or one global hook of
+# torch, and returns its handle; error is the exception that a raising hook or the module raises. Each hook appends to
+# the list ran when it runs, so that a test can check that it ran.
 
 
-def _no_change(*args):
-    return None
+def _recorded(ran, hook=None):
+    """A hook that appends to ``ran`` and then returns what ``hook`` returns, or ``None`` without ``hook``."""
+
+    def recording(*args):
+        ran.append(1)
+        return None if hook is None else hook(*args)
+
+    return recording
 
 
 def _raising(error):
@@ -348,48 +375,67 @@ def _raising(error):
     return hook
 
 
-def _module_raises_while_later_forward_hook_observes(module, error):
+def _add_one(mod, args, output):
+    return output + 1
+
+
+def _module_raises_while_later_forward_hook_observes(module, error, ran):
     module.error = error
-    return [module.register_forward_hook(_no_change)]
+    # always_call=True, because torch runs other forward hooks only when the module returns.
+    return [module.register_forward_hook(_recorded(ran), always_call=True)]
 
 
 # These hooks run inside the hooks of the harness or change no value, so the handler gets what the caller passes and
 # gets.
 HOOKS_THAT_KEEP_THE_VALUES = {
-    "global pre-hook observes": lambda module, error: [torch_module.register_module_forward_pre_hook(_no_change)],
-    "later prepend pre-hook observes": lambda module, error: [
-        module.register_forward_pre_hook(_no_change, prepend=True)
+    "global pre-hook observes": lambda module, error, ran: [
+        torch_module.register_module_forward_pre_hook(_recorded(ran))
     ],
-    "later forward hook observes": lambda module, error: [module.register_forward_hook(_no_change)],
-    "global forward hook replaces the result": lambda module, error: [
-        torch_module.register_module_forward_hook(lambda mod, args, output: output + 1)
+    "later prepend pre-hook observes": lambda module, error, ran: [
+        module.register_forward_pre_hook(_recorded(ran), prepend=True)
     ],
-    "global forward hook raises": lambda module, error: [torch_module.register_module_forward_hook(_raising(error))],
+    "later forward hook observes": lambda module, error, ran: [module.register_forward_hook(_recorded(ran))],
+    "later prepend forward hook replaces the result": lambda module, error, ran: [
+        module.register_forward_hook(_recorded(ran, _add_one), prepend=True)
+    ],
+    "later prepend forward hook raises": lambda module, error, ran: [
+        module.register_forward_hook(_recorded(ran, _raising(error)), prepend=True)
+    ],
+    "global forward hook replaces the result": lambda module, error, ran: [
+        torch_module.register_module_forward_hook(_recorded(ran, _add_one))
+    ],
+    "global forward hook raises": lambda module, error, ran: [
+        torch_module.register_module_forward_hook(_recorded(ran, _raising(error)))
+    ],
     "module raises, later forward hook observes": _module_raises_while_later_forward_hook_observes,
 }
 
 # These hooks run outside the hooks of the harness and change a value (known_limitations.md, section 48).
 HOOKS_THAT_CHANGE_THE_VALUES = {
-    "global pre-hook replaces the arguments": lambda module, error: [
-        torch_module.register_module_forward_pre_hook(lambda mod, args: (args[0], args[1] + 1))
+    "global pre-hook replaces the arguments": lambda module, error, ran: [
+        torch_module.register_module_forward_pre_hook(_recorded(ran, lambda mod, args: (args[0], args[1] + 1)))
     ],
-    "later prepend pre-hook replaces the arguments": lambda module, error: [
-        module.register_forward_pre_hook(lambda mod, args: (args[0], args[1] * 10), prepend=True)
+    "later prepend pre-hook replaces the arguments": lambda module, error, ran: [
+        module.register_forward_pre_hook(_recorded(ran, lambda mod, args: (args[0], args[1] * 10)), prepend=True)
     ],
-    "later forward hook replaces the result": lambda module, error: [
-        module.register_forward_hook(lambda mod, args, output: output + 1)
+    "later forward hook replaces the result": lambda module, error, ran: [
+        module.register_forward_hook(_recorded(ran, _add_one))
     ],
-    "later forward hook raises": lambda module, error: [module.register_forward_hook(_raising(error))],
+    "later forward hook raises": lambda module, error, ran: [
+        module.register_forward_hook(_recorded(ran, _raising(error)))
+    ],
 }
 
 
 def call_with_hooks(module, add_hooks, error):
-    """Call ``module(0, 2)`` with the hooks of ``add_hooks``, remove them, and return the result or the exception."""
-    handles = add_hooks(module, error)
+    """Call ``module(0, 2)`` with the hook of ``add_hooks``, remove it, and return the result or the exception, and the
+    number of runs of the hook."""
+    ran = []
+    handles = add_hooks(module, error, ran)
     try:
-        return module(0, 2)
+        return module(0, 2), len(ran)
     except Exception as exception:
-        return exception
+        return exception, len(ran)
     finally:
         for handle in handles:
             handle.remove()
@@ -398,9 +444,10 @@ def call_with_hooks(module, add_hooks, error):
 @pytest.mark.parametrize("add_hooks", HOOKS_THAT_KEEP_THE_VALUES.values(), ids=list(HOOKS_THAT_KEEP_THE_VALUES))
 def test_hooks_with_other_hooks_that_keep_the_values(add_hooks):
     error = ValueError("other hook")
-    expected = call_with_hooks(Recursive(), add_hooks, error)
+    expected, runs_without_harness = call_with_hooks(Recursive(), add_hooks, error)
     module, handler = hooked()
-    outcome = call_with_hooks(module, add_hooks, error)
+    outcome, runs = call_with_hooks(module, add_hooks, error)
+    assert runs == runs_without_harness == 1
     assert handler.starts() == [("m", (0, 2), {})]
     if isinstance(expected, Exception):
         assert outcome is expected
@@ -416,9 +463,10 @@ def test_hooks_with_other_hooks_that_change_the_values(add_hooks):
     # The handler can get other values than the caller here. The test does not check them, so that it holds for the
     # current capture boundary and for any boundary that gives the values of the caller (step_09.md, item 8.1).
     error = ValueError("other hook")
-    expected = call_with_hooks(Recursive(), add_hooks, error)
+    expected, runs_without_harness = call_with_hooks(Recursive(), add_hooks, error)
     module, handler = hooked()
-    outcome = call_with_hooks(module, add_hooks, error)
+    outcome, runs = call_with_hooks(module, add_hooks, error)
+    assert runs == runs_without_harness == 1
     if isinstance(expected, Exception):
         assert outcome is expected
     else:
@@ -768,48 +816,82 @@ class ValueCall:
     __call__ = CallableValue()
 
 
-SPECIAL_CALLS = [StaticCall, ClassCall, InheritedClassCall, ValueCall]
+class NamelessCallable(CallableValue):
+    """A callable object without __get__ whose __name__ a function does not accept."""
+
+    __name__ = None
+
+
+class NamelessValueCall:
+    __call__ = NamelessCallable()
+
+
+class SignedClassCall:
+    """A class method whose function has an explicit __signature__, which holds the receiver cls."""
+
+    @classmethod
+    def __call__(cls, x, *, flag=False):
+        if isinstance(x, BaseException):
+            raise x
+        return (cls.__name__, x, flag)
+
+    __call__.__func__.__signature__ = inspect.signature(__call__.__func__)
+
+
+SPECIAL_CALLS = [StaticCall, ClassCall, InheritedClassCall, ValueCall, NamelessValueCall, SignedClassCall]
+
+# The modes of a class swap object: its call counts, or it only calls the original __call__ (section 5.3.3).
+SWAP_MODES = ["counted", "counting off", "copy", "no handler"]
 
 
 def call_signatures(obj):
     return [inspect.signature(obj), inspect.signature(obj.__call__), inspect.signature(type(obj).__call__)]
 
 
-@pytest.mark.parametrize("make", SPECIAL_CALLS)
-def test_class_swap_special_call_counts_as_without_swap(make):
-    expected = make()(3, flag=True)
-    signatures = call_signatures(make())
-    obj, handler, _, original = swapped(make())
-    assert obj(3, flag=True) == expected
-    assert handler.starts() == [("o", (3,), {"flag": True})]
-    assert handler.ends() == [("o#1", expected, None)]
-    assert call_signatures(obj) == signatures
-    assert type(obj).__call__ == original.__call__
-
-
-@pytest.mark.parametrize("make", SPECIAL_CALLS)
-def test_class_swap_special_call_exception_reaches_end_and_caller(make):
+def swapped_in_mode(make, mode):
+    """An object of the class ``make`` with the class swap subclass in the mode ``mode``, and the handler of the
+    interception; in the modes other than "counted", a call of the object must not reach the handler."""
     obj, handler, _, _ = swapped(make())
+    if mode == "counting off":
+        handler.counting = False
+    elif mode == "copy":
+        obj = copy.copy(obj)
+    elif mode == "no handler":
+        obj = make()
+        obj.__class__ = ct._SubclassTable().subclass_of(make)
+    return obj, handler
+
+
+@pytest.mark.parametrize("mode", SWAP_MODES)
+@pytest.mark.parametrize("make", SPECIAL_CALLS)
+def test_class_swap_special_call_behaves_as_without_swap(make, mode):
+    # The result, the exception and the signatures do not depend on the mode (section 5.3.2.4; CP85.2.1).
+    plain = make()
+    obj, _ = swapped_in_mode(make, mode)
+    assert call_signatures(obj) == call_signatures(plain)
+    assert inspect.signature(obj).bind(3, flag=True).arguments == {"x": 3, "flag": True}
+    assert type(obj).__call__ == make.__call__
+    assert obj(3, flag=True) == plain(3, flag=True)
     error = ValueError("call")
     with pytest.raises(ValueError) as caught:
         obj(error)
     assert caught.value is error
-    assert handler.ends() == [("o#1", None, error)]
 
 
+@pytest.mark.parametrize("mode", SWAP_MODES)
 @pytest.mark.parametrize("make", SPECIAL_CALLS)
-def test_class_swap_special_call_only_calls_original(make):
-    # Counting off, a copy of an intercepted object, and a subclass without a handler (section 5.3.3).
-    expected = make()(3)
-    obj, handler, _, _ = swapped(make())
-    handler.counting = False
-    assert obj(3) == expected
-    handler.counting = True
-    assert copy.copy(obj)(3) == expected
-    assert handler.events == []
-    without_handler = make()
-    without_handler.__class__ = ct._SubclassTable().subclass_of(make)
-    assert without_handler(3) == expected
+def test_class_swap_special_call_reaches_handler_only_when_counted(make, mode):
+    expected = make()(3, flag=True)
+    obj, handler = swapped_in_mode(make, mode)
+    obj(3, flag=True)
+    error = ValueError("call")
+    with pytest.raises(ValueError):
+        obj(error)
+    if mode == "counted":
+        assert handler.starts() == [("o", (3,), {"flag": True}), ("o", (error,), {})]
+        assert handler.ends() == [("o#1", expected, None), ("o#2", None, error)]
+    else:
+        assert handler.events == []
 
 
 @pytest.mark.parametrize("make", SPECIAL_CALLS)
@@ -837,14 +919,19 @@ class SelfKeywordCall:
         return kwargs
 
 
-def test_class_swap_special_call_without_parameters_and_keyword_named_self():
-    obj, handler, _, _ = swapped(NoParameterCall())
+@pytest.mark.parametrize("mode", SWAP_MODES)
+def test_class_swap_special_call_without_parameters_and_keyword_named_self(mode):
+    obj, handler = swapped_in_mode(NoParameterCall, mode)
+    assert call_signatures(obj) == call_signatures(NoParameterCall())
     assert obj() == "none"
-    assert str(inspect.signature(obj)) == "()"
-    assert handler.starts() == [("o", (), {})]
-    obj, handler, _, _ = swapped(SelfKeywordCall())
-    assert obj(self=1) == {"self": 1}
-    assert handler.starts() == [("o", (), {"self": 1})]
+    keyword, keyword_handler = swapped_in_mode(SelfKeywordCall, mode)
+    assert call_signatures(keyword) == call_signatures(SelfKeywordCall())
+    assert keyword(self=1) == {"self": 1}
+    if mode == "counted":
+        assert handler.starts() == [("o", (), {})]
+        assert keyword_handler.starts() == [("o", (), {"self": 1})]
+    else:
+        assert handler.events == [] and keyword_handler.events == []
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -880,6 +967,26 @@ def test_attribute_wrapper_kinds(kind):
     assert owner.method(3, y=4) == expected
     assert handler.starts() == [("a", (3,), {"y": 4})]
     assert handler.ends() == [("a#1", expected, None)]
+
+
+def test_attribute_wrapper_of_method_with_explicit_signature():
+    # A bound method passes on the attributes of its function, also a __signature__ that holds self (section 5.4.2).
+    class Signed:
+        def method(self, x, *, k=2):
+            return x + k
+
+        method.__signature__ = inspect.signature(method)
+        method.custom = "kept"
+
+    owner = Signed()
+    original = owner.method
+    handler = StubHandler()
+    wrapper = ct._install_attribute_wrapper(owner, "method", original, "a", handler)
+    assert str(inspect.signature(wrapper)) == str(inspect.signature(original)) == "(x, *, k=2)"
+    assert inspect.signature(owner.method).bind(3, k=1).arguments == {"x": 3, "k": 1}
+    assert owner.method(3, k=1) == 4
+    assert wrapper.custom == "kept"
+    assert handler.starts() == [("a", (3,), {"k": 1})]
 
 
 def test_attribute_wrapper_saved_reference_does_not_count():

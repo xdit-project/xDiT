@@ -95,7 +95,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          | 8 | - | 64, 78 |
          | 9.1 | - | 06 |
          | 9.2 | - | 10, 11 |
-         | 9.3 | - | 09, 10 (the undo, and the path errors of a classmethod and of a bound method stored under another name), 12 (counting off) |
+         | 9.3 | - | 09, 10 (the undo, the path errors of a classmethod and of a bound method stored on another object than its `__self__`, and the alias of a bound method on its `__self__`), 12 (counting off, and the alias of a bound method on its `__self__`) |
          | 9.4 | - | 12 |
          | 9.5 | - | 02 (round trips, limit of 255 bytes), 78 (`-k`) |
          | 10 | - | 07 |

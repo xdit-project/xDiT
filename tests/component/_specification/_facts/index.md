@@ -308,9 +308,9 @@ YAML anchors and aliases can give self-containing lists and mappings, which surv
 
 ## class-swap-breaks-pickle.md
 
-An object whose class the class swap replaced fails `pickle.dumps()` and `torch.save()` until the swap is undone; its copies keep the subclass.
+An object whose class the class swap replaced fails the default `pickle.dumps()` and `torch.save()` until the swap is undone; its copies keep the subclass.
 
-1. Code that pickles a tracked object of the class swap fails while the interception is installed.
+1. Default pickling of a tracked object of the class swap fails while the interception is installed.
 2. The class swap test of the path checks leaves pickling intact, because it undoes the swap.
 
 ## attr-wrapper-owner-copies.md
@@ -325,7 +325,7 @@ Copies of an owner object keep the attribute wrapper, so their method calls run 
 
 An attribute wrapper object whose `__deepcopy__` deep-copies the original value leaves deep copies of the owner unwrapped; shallow copies still share it.
 
-1. Solution 4.1 of attribute_wrapper_copies.md works for deep copies and keeps `inspect.signature()`.
+1. Solution 4.1 of attribute_wrapper_copies.md works for deep copies and keeps `inspect.signature()` without a copied `__signature__`.
 2. `inspect.isfunction()` of the attribute becomes false, which can change branches.
 
 ## ltx2-scheduler-deepcopy.md
@@ -344,9 +344,9 @@ A three-argument `type(name, (cls,), ns)` creates the class with the metaclass o
 
 ## attr-wrapper-breaks-pickle.md
 
-While an attribute wrapper is installed, its owner object fails `pickle.dumps()` and `torch.save()`; a `partial` original gives `AttributeError`.
+While an attribute wrapper is installed, the default pickling of its owner object fails; a `partial` original gives `AttributeError`.
 
-1. Code that pickles an owner of a tracked attribute element fails while the interception is installed.
+1. Default pickling of an owner of a tracked attribute element fails while the interception is installed.
 2. For `pipe.scheduler.step`, the harness makes a picklable scheduler unpicklable; the xDiT VAE likely is already.
 
 ## shallow-copy-shares-hooks.md
@@ -358,23 +358,33 @@ A module and its shallow copy made before the installation share the harness hoo
 
 ## torch-hook-order-capture.md
 
-Global forward pre-hooks and module hooks registered after the harness run outside the harness hooks; they can change inputs, results or raise without the capture seeing it.
+Hooks that torch runs before the harness pre-hook or after the harness forward hook can change the captured values, hide a later exception, or leave a failed call uncounted.
 
 1. The saved inputs can differ from the arguments that the caller passed.
-2. A replay applies a global forward pre-hook a second time.
-3. A later forward hook's result change or exception escapes the capture of the call.
+2. A replay applies a global forward pre-hook again if it is still registered.
+3. A later default-order forward hook's result change or exception escapes the capture; a later prepend one does not.
+4. A pre-hook failure before the harness pre-hook shifts the later call numbers of the module.
 
 ## class-swap-call-descriptors.md
 
-The class swap override breaks objects whose `__call__` is a staticmethod, a classmethod or a callable without `__get__`: calls raise or get the instance as an extra argument.
+An override that always passes the object breaks a `__call__` that is not a plain function: calls raise or get an extra argument.
 
-1. Such tracked objects fail or misbehave after the installation, also with counting off.
-2. An override must bind the first `__call__` of the MRO as Python does.
+1. Such tracked objects fail after the installation, also with counting off, unless the override binds as Python does.
+2. The override needs one function per object for the tracking identity, also when the bound target is shared.
+3. With the descriptor override, a raising binding is not counted, and a later replaced `__call__` is not seen.
 
 ## hooked-module-breaks-pickle.md
 
 While the harness hooks are installed, pickling an `nn.Module` with them fails with `AttributeError` naming the local hook function of the harness.
 
 1. Code that pickles a whole tracked module, for example with `torch.save(module)`, fails until the rank ends.
-2. A class-swapped object with its own `__reduce__` stays picklable.
-3. A dataclass input that owns an attribute wrapper makes the capture's `torch.save()` fail.
+2. A class-swapped object pickles only if its own reduction names the original class, not `type(self)`.
+3. A save fails if it pickles the owner of an attribute wrapper itself, not only its field values.
+
+## wraps-metadata-pitfalls.md
+
+`functools.wraps` raises for a callable whose `__name__` is not a string, and on a bound method it copies a signature that includes the receiver.
+
+1. A class swap override that copies names at each call breaks such callables, also with counting off.
+2. Wrappers of bound methods must not keep a copied `__signature__`; `__wrapped__` alone gives the right signature.
+3. Such a `__name__` makes the creation of an attribute wrapper raise, also during the path checks.

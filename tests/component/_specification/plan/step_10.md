@@ -115,10 +115,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    4. The attribute test with an owner that has `__slots__`, with a property that has a setter, and with an owner
       whose `__setattr__` raises ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.2).
       After each test, the owner has the state that it had before.
-   5. The read through the path: a classmethod, and a bound method that code stored under another name
-      (`holder.cb = other.method`), have a path error ([component_paths.md](../component_paths.md), section 4.2,
-      "Reason for the read through the path"). After the test, the class and `other` have the state that they had
-      before.
+   5. The read through the path: a classmethod, and a bound method that code stored on another object than its
+      `__self__` (`holder.cb = other.method`), have a path error ([component_paths.md](../component_paths.md),
+      section 4.2, "Reason for the read through the path"). After the test, the class and `other` have the state
+      that they had before. A bound method that code stored under another name on its `__self__`
+      (`holder.cb = holder.method`) gets the attribute rule, and after the test `vars(holder)` holds the same bound
+      method object under the key `cb` as before.
    6. A method that a wrapper object with `__getattr__` forwards: the owner is the wrapped object, and the
       attribute rule applies ([component_paths.md](../component_paths.md), section 3.2, example 3).
    7. The undo of each test ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.3): after

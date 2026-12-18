@@ -98,7 +98,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `with tracker.counting():` through an open selected call, the call has its `call_ended()` with the exception,
       and a later call changes no counter and gives no call of the observer.
    4. The observer contract with the real tracker: `args` and `kwargs` as the caller passed them for each
-      mechanism; one `call_ended()` for each `call_started()` of a call that returns or raises an `Exception`
+      mechanism, in tests without other hooks that change these values outside the hooks of the tracker (for a
+      module with such hooks, [component_paths.md](../component_paths.md), sections 5.2.2, 5.2.6 and 5.5.6, apply); one `call_ended()` for each `call_started()` of a call that returns or raises an `Exception`
       (section 5.5.6); an exception that passes through open calls of two
       selected cases gives each call its own `call_ended()` (section 5.5.7); the exception of `call_ended()`
       after a normal return reaches the caller (section 5.5.5).
@@ -111,6 +112,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    8. A method that a wrapper object with `__getattr__` forwards, through `resolve_paths()` and `CallTracker`:
       the calls inside the wrapped object reach the observer ([component_paths.md](../component_paths.md),
       section 3.2, example 3).
+   9. A bound method that code stored under another name on its `__self__`, `holder.cb = holder.method`, with only
+      the path to `holder.cb` listed: the calls through `holder.cb` reach the observer, and the calls through
+      `holder.method` do not (CP15; [component_paths.md](../component_paths.md), section 4.2, "Reason for the read
+      through the path").
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
       `python -m pytest cpu/test_call_tracker.py cpu/test_interception.py cpu/test_path_resolution.py`

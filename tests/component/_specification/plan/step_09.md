@@ -90,8 +90,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       raises the exception of the call again or returns the result (section 5.3.4). Modules get no class swap
       (section 5.3.5).
    8. **Attribute wrapper** (section 5.4; CP85.3). The wrapper is a function made with
-      `functools.wraps(<original value>)`, and the code sets it with `setattr(owner, name, wrapper)` (section
-      5.4.2). If counting is off, the wrapper only calls the original value. Otherwise it works as the override
+      `functools.wraps(<original value>)`, without the `__signature__` that `functools.wraps` copies, and the code
+      sets it with `setattr(owner, name, wrapper)` (section 5.4.2). If counting is off, the wrapper only calls the original value. Otherwise it works as the override
       of item 7 (section 5.4.3). Step 10 uses the code that makes the wrapper for the attribute test.
    9. **Exceptions.** The mechanisms handle only `Exception`. Another exception, for example
       `KeyboardInterrupt`, passes without an end of the call (section 5.5.6). The exception of a call reaches the
@@ -111,18 +111,22 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. Hooks: nested calls of one module (each forward hook gets the entry of its pre-hook); a module that raises
       (the end gets the exception, the hook does not raise, the caller gets the exception of the module); a call
       of a module while the caller handles another exception (CP85.1.2); an exception of the end after a normal
-      return reaches the caller; a `prepend=True` pre-hook that is registered later and raises before the pre-hook
-      of the harness pushes (the guard for the empty stack); a start that raises, alone and inside a nested call
+      return reaches the caller; a global forward pre-hook and a `prepend=True` pre-hook registered later that raise
+      before the pre-hook of the harness pushes (the guard for the empty stack): the caller gets the same exception
+      object, no warning occurs, each end has the token of a start, and the next call works, and the test does not
+      require that the failed call has no start ([known_limitations.md](../known_limitations.md), section 48); a start that raises, alone and inside a nested call
       of the same module (the outer call still gets its own entry); the handler gets the arguments of the caller
       when a pre-hook that is registered earlier replaces the arguments (CP85.1.1); other hooks of the module
       (section 5.2.2): with a global forward pre-hook, a `prepend=True` pre-hook registered later and a forward
-      hook registered later that only observe, with a global forward hook that replaces the result or raises, and
-      with a module that raises while a later forward hook observes, the handler gets the arguments of the caller
-      and the result or the same exception object that the caller gets; with a global forward pre-hook or a later
-      `prepend=True` pre-hook that replaces the arguments, and with a later forward hook that replaces the result
-      or raises, the test checks only that the caller gets the result or the exception that it gets without the
+      hook registered later that only observe, with a global forward hook and a forward hook registered later with
+      `prepend=True` that replace the result or raise, and with a module that raises while a later forward hook
+      with `always_call=True` observes, the handler gets the arguments of the caller and the result or the same
+      exception object that the caller gets; with a global forward pre-hook or a later `prepend=True` pre-hook that
+      replaces the arguments, and with a forward hook registered later with the default order that replaces the
+      result or raises, the test checks only that the caller gets the result or the exception that it gets without the
       harness, that each selected start gets exactly one end and that the next call works, and not which values
-      the handler gets ([known_limitations.md](../known_limitations.md), section 48); copies of the module
+      the handler gets ([known_limitations.md](../known_limitations.md), section 48); in each of these tests, the
+      other hook records its runs and runs once, as without the harness; copies of the module
       (section 5.2.7): a call of a `copy.copy()` or a `copy.deepcopy()` made after the installation does not reach
       the handler, and a module and its `copy.copy()` made before the installation, each with its own
       installation, give one start and one end for each call; counting off (no call of start or end, no entry on
@@ -132,25 +136,31 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       gets exactly one end, and the stack is empty afterwards.
    2. Subclass factory and class swap: a plain callable object; an object of a class with `__slots__`; an object
       of a class with the metaclass `ABCMeta`; `inspect.signature` gives the signature of the original
-      `__call__`; a static method, a class method, a class method of a base class and a callable object without
-      `__get__` as the `__call__` of the class, also a `__call__` without parameters, with a keyword-only
-      parameter, with a keyword argument named `self`, and one that raises: the result or the exception, the
-      signatures of the object, of `obj.__call__` and of `__call__` on the subclass, and the arguments of the start
-      are those without the class swap, also with counting off, without a handler and for `copy.copy()`; two
-      objects of one class share the subclass, and each reaches the handler as its own element (section 5.3.2.4);
+      `__call__`; a static method, a class method, a class method of a base class, a callable object without
+      `__get__`, a callable object whose `__name__` is not a `str`, and a class method whose function has an
+      explicit `__signature__` as the `__call__` of the class, also a `__call__` without parameters, with a
+      keyword-only parameter, with a keyword argument named `self`, and one that raises (section 5.3.2.4), in each
+      mode (the call counts, counting off, `copy.copy()` of an intercepted object, no handler): first the result or
+      the same exception object, the signatures of the object, of `obj.__call__` and of `__call__` on the subclass,
+      and `bind()` of the arguments to the signature of the object, as without the class swap; then the events: a
+      start with the arguments without the class swap and its end for a call that counts, and no start in the other
+      modes; two objects of one class share the subclass, and each reaches the handler as its own element;
       the subclass has the `__name__`, `__qualname__` and `__module__` of the original class; two
       objects of one class get the same subclass; a class for which the subclass cannot be made is noted, for
       example `function`; `copy.copy()` of an intercepted object only calls the original; counting off only
       calls the original; an exception of the call reaches the end of the call and then the caller; a
       `BaseException` that is not an `Exception` passes without an end of the call.
    3. Attribute wrapper: a bound method, a plain function and a `functools.partial` object as the original
-      value; `inspect.signature` gives the signature of the original value; a reference that code saved before
+      value; `inspect.signature` gives the signature of the original value; a bound method whose function has an
+      explicit `__signature__`: the signature without `self`, `bind()` of the arguments, a call, and a custom
+      attribute of the function that stays readable on the wrapper (section 5.4.2); a reference that code saved before
       the installation does not reach the handler (CP15); a method that a wrapper object with `__getattr__`
       forwards, with the harness wrapper on the wrapped object: the calls through the wrapper object and the
       calls inside the wrapped object reach the handler ([component_paths.md](../component_paths.md), section
       3.2, example 3); counting off only calls the original value.
    4. The contract of [component_paths.md](../component_paths.md), section 5.5, for each mechanism: `args` and
-      `kwargs` as the caller passed them; exactly one end for each selected start; an exception that passes
+      `kwargs` as the caller passed them, in tests without other hooks that change these values outside the hooks
+      of the harness (for a module with such hooks, item 8.1 and section 5.2.2 apply); exactly one end for each selected start; an exception that passes
       through open selected calls of two elements gives each call its own end with the exception (section 5.5.7).
    5. The behavior of Q09.1 and Q09.2: one subclass for each class in one table, and no table at module level; an
       observer that returns `None` as its token gets its `call_ended()` call.

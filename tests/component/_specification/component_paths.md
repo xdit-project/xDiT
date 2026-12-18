@@ -281,8 +281,9 @@ on the owner object cannot show this. Probes in Python 3.12 showed two such case
 
 1. A bound method whose `__self__` is a class, for example a classmethod: the wrapper goes to the class, and the read
    through the path returns a new bound method.
-2. A bound method that code stored under another name or on another object than its `__self__`, for example
-   `holder.cb = other.method`: the wrapper goes to `other.cb`, which no call reads.
+2. A bound method that code stored on another object than its `__self__`, for example `holder.cb = other.method`:
+   the wrapper goes to `other.cb`, which no call reads. A bound method that code stored under another name on its
+   `__self__`, for example `holder.cb = holder.method`, passes the read: the wrapper goes to `holder.cb`.
 
 With the read through the path, both cases get a path error with a clear reason.
 
@@ -380,17 +381,20 @@ Each reason starts with the requirement ID and names the element as the path wri
    module, so these pre-hooks cannot change the arguments that it gets. Reason: a pre-hook can replace the arguments,
    and a replay `m(...)` runs the pre-hooks again (CP85.1.1). The tracker thus gets the arguments, the result and the
    exception of a call at its own hooks: the global forward pre-hooks of torch and a pre-hook that code registers later
-   with `prepend=True` run before its pre-hook, and the forward hooks that code registers later on the module run after
-   its forward hook. These values can therefore differ from the arguments that the caller passed and from the result
-   or the exception that the caller gets.
+   with `prepend=True` run before its pre-hook, and a forward hook that code registers later on the module with the
+   default order runs after its forward hook. These values can therefore differ from the arguments that the caller
+   passed and from the result or the exception that the caller gets. The global forward hooks of torch and a forward
+   hook that code registers later with `prepend=True` run before the forward hook of the tracker, so the tracker gets
+   their result or their exception.
 3. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds the
    exception that `sys.exc_info()` returns at that time (usually `None`), and the token of the observer, or a marker of
    the tracker if no case selects the call. The marker is a private object, not `None`, because an observer can return
    `None` as its token (section 5.5). The forward hook checks if the stack is empty and returns immediately if so
    (guarding against an unmatched invocation when a `_global_forward_pre_hook` or a later `prepend=True` pre-hook raises before
-   our pre-hook pushes), and otherwise pops the entry. It finds its entry also when the start of the
-   call raises, because torch then also calls the forward hook (item 4). Calls of one module are properly nested in one
-   thread, so the stack pairs each forward hook with its pre-hook.
+   our pre-hook pushes), and otherwise pops the entry. A call in which such a pre-hook raises has no start: no counter
+   counts it, and the counters of its descendants are not reset (CP80.2, HL70). The forward hook finds its entry also
+   when the start of the call raises, because torch then also calls the forward hook (item 4). Calls of one module
+   are properly nested in one thread, so the stack pairs each forward hook with its pre-hook.
 4. torch calls an `always_call` forward hook also when the call raises: inside its `except Exception:` block, with
    the output `None` ([module.py:1791](../../../../../venv/lib/python3.12/site-packages/torch/nn/modules/module.py#L1791-L1791),
    [module.py:1883-1914](../../../../../venv/lib/python3.12/site-packages/torch/nn/modules/module.py#L1883-L1914),
@@ -431,12 +435,17 @@ Each reason starts with the requirement ID and names the element as the path wri
       (CP85.2.1). Reason: diffusers passes some keyword arguments only if the signature names them, for example to an
       attention processor or to `scheduler.step`. If the first `__call__` in `cls.__mro__` is a plain function, the
       override is a function made with `functools.wraps(cls.__call__)`. Otherwise, for example for a static method, a
-      class method or a callable object without `__get__`, the override is a descriptor, because Python then does not
-      call the original `__call__` with the object as its first argument
+      class method or a callable object without `__get__`, the override is a descriptor. Reason: Python then binds the
+      original `__call__` with the `__get__` of its type, which can pass the object or not, or calls it without the
+      object if its type has no `__get__`, so an override that always passes the object breaks it
       ([class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)). A read of the descriptor on a class
       gives what a read of `__call__` on `cls` gives. A read on an object binds the original `__call__` as Python does,
-      with `type(<original>).__get__(<original>, obj, cls)` if that exists, and gives a function made with
-      `functools.wraps(<bound original>)`;
+      with `type(<original>).__get__(<original>, obj, cls)` if that exists, and gives a new function that holds the
+      object as the identity of the element (section 5.3.3), also where the bound original is the same for all
+      objects. The function has the bound original as its `__wrapped__`, which `inspect.signature` follows, and it
+      copies no other attribute of the bound original. Reason: `functools.wraps` would copy names that a function can
+      refuse, for example a `__name__` that is not a `str`, and the `__signature__` of the function of a bound method,
+      which holds the receiver ([wraps-metadata-pitfalls.md](_facts/wraps-metadata-pitfalls.md));
    5. is made once for each original class (CP85.2.2). The table of the `PathResolution` (section 4.1.3.3) maps the
       original class to the subclass. It also notes each class for which the subclass cannot be made.
 3. The override calls the original `__call__` as Python calls it without the class swap:
@@ -453,7 +462,10 @@ Each reason starts with the requirement ID and names the element as the path wri
 1. The original value is the object of the element that stage 1 got (section 4.2). For `pipe.vae.decode` in the
    configurations of [index.md](index.md), section 2.2.3, this is the xDiT function `decode_guard`.
 2. The wrapper is a function made with `functools.wraps(<original value>)`, so that `inspect.signature` gives the
-   signature of the original value (CP85.3). The tracker sets it with `setattr(owner, name, wrapper)`.
+   signature of the original value (CP85.3). It keeps no `__signature__` that `functools.wraps` copies. Reason: for a
+   bound method, this is the `__signature__` of its function, which holds `self`, and `inspect.signature` stops at it
+   before it follows `__wrapped__` ([wraps-metadata-pitfalls.md](_facts/wraps-metadata-pitfalls.md)). The tracker sets
+   the wrapper with `setattr(owner, name, wrapper)`.
 3. If counting is off, the wrapper only calls the original value. Otherwise, it works as the override of section 5.3.4.
 4. A call through a reference that code saved before the installation does not count (CP15). Example: the
    initialization of xDiT saves `original_decode = vae.decode`

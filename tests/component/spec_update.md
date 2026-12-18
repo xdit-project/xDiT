@@ -748,9 +748,7 @@ requirements accept.
    `harness/weights_only_env.py` ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) sections
    2.3.4 and 7.7.7).
 9. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
-10. Add an item for the CI refactoring that links
-    [ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md). The limitation:
-    in version 1, the harness duplicates code of `.ci/run.py`.
+10. (Empty.)
 11. Version 1 compares the replay lists of the ranks and replays only the final
     replay list (RL80). If the file describes this comparison or a synchronization of the replay lists as future work,
     change that item: only the limitations of item 7 stay.
@@ -810,7 +808,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
       exception, an unmatched forward hook after an earlier pre-hook fails (empty-stack guard, section 5.2.3), and the
       limitations of section 5.2.6; the class swap, also of an object of a class with `__slots__` and of a class with a
       metaclass; the attribute wrapper, also for a method that a wrapper with `__getattr__` forwards, a classmethod,
-      and a bound method stored under another name; the undo of each test; counting off during replays; the contract of
+      and a bound method stored on another object than its `__self__`; the undo of each test; counting off during replays; the contract of
       section 5.5.
    4. Counters, selection and call identifiers (section 6): the resets of the children, `:0` on an element that the
       run never calls, calls from outside the call of the parent, and unique identifiers.

@@ -13,11 +13,13 @@
 3. After `obj.__class__ = cls`, which the undo of the class swap test of section 4.2.4.2 does, `pickle.dumps(obj)`
    succeeds again.
 
-Limits: the probe used one plain class; the lookup by name is the same for each class whose subclass keeps its names.
+Limits: the probe used one plain class without its own pickling; the lookup by name is the same for each class whose
+subclass keeps its names. A class whose own reduction names the original class keeps pickling, and one whose reduction
+returns `type(self)` fails ([hooked-module-breaks-pickle.md](hooked-module-breaks-pickle.md), fact 2.1).
 
 ## Consequences
 
-1. Code that pickles an object of a tracked element of the class swap, for example `torch.save()`,
+1. Code that pickles an object of a tracked element of the class swap with the default pickling, for example `torch.save()`,
    `torch.distributed.broadcast_object_list()` or `multiprocessing`, fails with `PicklingError` while the interception
    is installed, also outside `counting()`, because the interceptions stay installed until the rank ends (section
    5.1.4).

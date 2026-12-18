@@ -30,10 +30,20 @@ d = D(1)
 ct._install_attribute_wrapper(d, "meth", d.meth, "E", H())
 attempt("dataclass pickle", lambda: pickle.dumps((d,)))
 attempt("dataclass torch.save", lambda: torch.save((d,), io.BytesIO()))
+attempt("field values torch.save", lambda: torch.save({".n": d.n}, io.BytesIO()))
+attempt("new dataclass torch.save", lambda: torch.save(D(d.n), io.BytesIO()))
 
 class R:
     def __call__(self): return 1
     def __reduce__(self): return (R, ())
 r = R(); ct._install_class_swap(r, ct._SubclassTable(), H())
 attempt("class swap with __reduce__", lambda: pickle.dumps(r))
+
+class R1:
+    def __call__(self): return 1
+    def __reduce__(self): return (type(self), ())
+r1 = R1()
+attempt("type(self) before the class swap", lambda: pickle.dumps(r1))
+ct._install_class_swap(r1, ct._SubclassTable(), H())
+attempt("type(self) after the class swap", lambda: pickle.dumps(r1))
 ```

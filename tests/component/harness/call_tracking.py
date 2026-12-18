@@ -184,12 +184,16 @@ class _CallOverride:
             return bound
         table = self._table
 
-        # The bound value, and thus the signature for inspect.signature (CP85.2.1), exists only for one object, so
-        # each read makes a new function.
-        @functools.wraps(bound)
+        # Each read makes a new function, because the function holds obj as the identity of the element (section
+        # 5.3.3). This holds also where the bound value is the same for all objects, as for a static method or a
+        # callable object without __get__.
         def call(*args, **kwargs):
             return _run_swapped_call(table, obj, bound, args, kwargs)
 
+        # inspect.signature follows __wrapped__ to the bound value (CP85.2.1). functools.wraps is not used: it copies
+        # names that a function can refuse, for example a __name__ that is not a str, and the __signature__ of the
+        # function of a bound method, which holds the receiver (_facts/wraps-metadata-pitfalls.md).
+        call.__wrapped__ = bound
         return call
 
 
@@ -240,13 +244,18 @@ def _make_attribute_wrapper(original: Callable, element: object, handler: _CallH
     original value.
     """
 
-    # functools.wraps keeps the signature of the original value for inspect.signature (section 5.4.2).
+    # functools.wraps keeps the signature of the original value for inspect.signature, and its names and attributes
+    # (section 5.4.2).
     @functools.wraps(original)
     def wrapper(*args, **kwargs):
         if handler is None or not handler.counting_on():
             return original(*args, **kwargs)
         return _run_call(handler, element, original, args, kwargs)
 
+    # A bound method passes on the attributes of its function, also a __signature__ that holds self, and
+    # inspect.signature stops at a __signature__ before it follows __wrapped__. Without the copy, inspect.signature
+    # finds the signature of the original value through __wrapped__ (_facts/wraps-metadata-pitfalls.md).
+    wrapper.__dict__.pop("__signature__", None)
     return wrapper
 
 

@@ -36,6 +36,23 @@ with warnings.catch_warnings(record=True) as w:
 m = torch.nn.Identity(); h = H(); ct._install_hooks(m, "M", h)
 m.register_forward_pre_hook(lambda mod, args: (args[0] * 10,), prepend=True)
 print(m(3), h.ev)
+# 5: a later prepend=True forward hook that adds 1
+m = torch.nn.Identity(); h = H(); ct._install_hooks(m, "M", h)
+m.register_forward_hook(lambda mod, a, out: out + 1, prepend=True)
+print(m(3), h.ev)
+# 6: a later prepend=True forward hook that raises
+m = torch.nn.Identity(); h = H(); ct._install_hooks(m, "M", h)
+m.register_forward_hook(bad, prepend=True)
+try: m(7)
+except ValueError as e: print(repr(e), h.ev)
+# 7: a global pre-hook, then a later prepend=True pre-hook, that raises at m(1)
+def failing(mod, args): raise ValueError("pre")
+for register in (tm.register_module_forward_pre_hook, None):
+    m = torch.nn.Identity(); h = H(); ct._install_hooks(m, "M", h)
+    g = register(failing) if register else m.register_forward_pre_hook(failing, prepend=True)
+    try: m(1)
+    except ValueError as e: print(repr(e), h.ev)
+    g.remove(); print(m(2), h.ev)
 ```
 
 Output:
@@ -45,4 +62,10 @@ Output:
 4 [('start', (3,)), ('end', 3, None)]
 ValueError('late') [('start', (7,)), ('end', 7, None)] []
 30 [('start', (30,)), ('end', 30, None)]
+4 [('start', (3,)), ('end', 4, None)]
+ValueError('late') [('start', (7,)), ('end', None, 'ValueError')]
+ValueError('pre') []
+2 [('start', (2,)), ('end', 2, None)]
+ValueError('pre') []
+2 [('start', (2,)), ('end', 2, None)]
 ```

@@ -14,12 +14,17 @@
    `functools.update_wrapper()` sets, and `inspect.isfunction(wrapper)` is false.
 
 Limits: the probe used a plain class with a step counter as the owner and a bound method as the original value; a
-plain function as the original value and diffusers schedulers were not run.
+plain function as the original value and diffusers schedulers were not run. If the function of the bound method has an
+explicit `__signature__`, `functools.update_wrapper()` copies it into the instance dictionary of the wrapper, and
+`inspect.signature(wrapper)` then gives the signature with `self`, for example `(self, x)` instead of `(x)`; without
+that copied `__signature__`, it gives `(x)` ([wraps-metadata-pitfalls.md](wraps-metadata-pitfalls.md), facts 2 and 3;
+probe of the same day).
 
 ## Consequences
 
 1. Solution 4.1 of [attribute_wrapper_copies.md](../future_work/attribute_wrapper_copies.md) removes the effect of deep
-   copies of the owner and keeps `inspect.signature()` of the attribute.
+   copies of the owner and keeps `inspect.signature()` of the attribute, if the wrapper leaves out a `__signature__`
+   that `functools.update_wrapper()` copies from the function of a bound method.
 2. Code that tests the attribute with `inspect.isfunction()` takes another branch with such a wrapper.
 3. Shallow copies of the owner still run the wrapper on the original owner.
 

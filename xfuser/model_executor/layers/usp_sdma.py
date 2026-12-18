@@ -60,6 +60,7 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_runtime_state,
     get_ulysses_parallel_world_size,
+    get_world_group,
     is_attention2d_enabled,
     runtime_state_is_initialized,
 )
@@ -143,8 +144,11 @@ def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
         return
     reasons = [transport.kernel_issue_unavailable()]
     if dist.is_initialized():
-        mine, reasons = reasons[0], [None] * dist.get_world_size()
-        dist.all_gather_object(reasons, mine)
+        # Over the world's gloo group: a first collective on the default group would set up a
+        # device communicator of its own, which holds device memory for the rest of the run.
+        world = get_world_group()
+        mine, reasons = reasons[0], [None] * world.world_size
+        dist.all_gather_object(reasons, mine, group=world.cpu_group)
     _kernel_issue_available = all(why is None for why in reasons)
     if _kernel_issue_available:
         log("--ulysses_sdma_kernel_issue auto: a kernel issues the SDMA sends.")

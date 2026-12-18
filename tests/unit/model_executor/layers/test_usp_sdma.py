@@ -594,13 +594,18 @@ def test_every_rank_issues_its_sends_the_same_way(monkeypatch, issue_probe, othe
     _ulysses_a2a(monkeypatch, "sdma", 2, kernel_issue="auto")
     seen = issue_probe("gfx950", True)
     monkeypatch.setattr(usp_sdma.dist, "is_initialized", lambda: True)
-    monkeypatch.setattr(usp_sdma.dist, "get_world_size", lambda group=None: 1 + len(others))
+    world = SimpleNamespace(world_size=1 + len(others), cpu_group=object())
+    monkeypatch.setattr(usp_sdma, "get_world_group", lambda: world)
+    groups = []
 
     def all_gather_object(out, mine, group=None):
+        groups.append(group)
         out[:] = [mine, *others]
 
     monkeypatch.setattr(usp_sdma.dist, "all_gather_object", all_gather_object)
     usp_sdma.resolve_kernel_issue(usp_sdma._config(), 8)
+    # On gloo: on the default group the gather would set up a device communicator and its memory.
+    assert groups == [world.cpu_group]
     assert usp_sdma.kernel_issued() is kernel
     messages = _kernel_issue_warnings(seen)
     if named is None:

@@ -38,9 +38,9 @@ def _model_registry() -> dict:
     The import loads the runtime: xfuser.envs (aiter, diffusers) and the
     import-time patches in xfuser.core.utils.runner_utils.
     """
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import platform_model_registry
 
-    return MODEL_REGISTRY
+    return platform_model_registry()
 
 
 def _log(message: str) -> None:

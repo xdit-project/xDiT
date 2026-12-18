@@ -387,7 +387,9 @@ class ModelLoader:
         mode = select_effective_materialization_mode(config, world_size=world_size)
         requested_format, backend = select_runtime_quantization(
             config,
-            aiter_fp8_active=bool(config.use_fp8_gemms and _use_aiter_fp8_rdna4()),
+            aiter_fp8_active=bool(
+                config.use_fp8_gemms and (_use_aiter_fp8_rdna4() or self.backends.aiter_fp8_per_token())
+            ),
             cuda_active=_is_cuda(),
         )
         assert_offload_is_compatible_with_format(

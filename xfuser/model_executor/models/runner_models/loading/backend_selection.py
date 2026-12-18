@@ -78,6 +78,16 @@ class QuantizationBackends:
             None, assume_torchao_fp8=True
         )
 
+    def aiter_fp8_per_token(self) -> bool:
+        """AITER's per-token FP8 GEMM where it is faster than TorchAO's FP8. TorchAO stays under
+        --attention_a2a_output mori, whose output hop sends an activation only TorchAO's per-tensor FP8
+        linear consumes, and for FP8 weights under FSDP2, where the per-token linear has not been run."""
+        from xfuser.core.utils.runner_utils import aiter_fp8_per_token_reason
+
+        if aiter_fp8_per_token_reason() is not None or self.model.config.attention_a2a_output != "none":
+            return False
+        return not self.places_torchao_tensor_subclass_under_fsdp2(None, assume_torchao_fp8=True)
+
     @functools.cached_property
     def format_capabilities(self):
         """Probe format capabilities once, and only include MXFP6 when requested."""

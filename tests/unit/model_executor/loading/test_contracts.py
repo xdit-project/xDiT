@@ -516,6 +516,12 @@ def test_offload_that_was_measured_working_is_allowed(contracts, flags, shard_de
             ("FP8", "TORCHAO"),
         ),
         (
+            {"use_fp8_gemms": True, "fp8_gemm_backend": "torchao"},
+            True,
+            False,
+            ("FP8", "TORCHAO"),
+        ),
+        (
             {"use_fp4_gemms": True},
             False,
             False,

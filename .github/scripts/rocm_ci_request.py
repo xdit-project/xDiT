@@ -6,15 +6,16 @@ import os
 from pathlib import Path
 import shlex
 
+# Benchmarks run only when benchmarks= selects them; without it, a request runs the tests only.
 DEFAULT_REQUEST = {
-    "benchmarks": "--tag nightly",
+    "benchmarks": "",
     "architectures": "gfx942,gfx950",
     "amd_ref": "main",
     "downstream_configs": "false",
-    "run_benchmarks": "true",
-    "run_tests": "false",
+    "run_tests": "true",
 }
-SCHEDULE_REQUEST = {**DEFAULT_REQUEST, "run_tests": "true"}
+# The nightly runs the tests only, as a bare /ci-rocm does.
+SCHEDULE_REQUEST = dict(DEFAULT_REQUEST)
 
 
 def parse_command(body: str) -> dict[str, str]:
@@ -31,7 +32,7 @@ def parse_command(body: str) -> dict[str, str]:
             raise ValueError(f"Unknown, duplicate, or malformed input: {token!r}")
         if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
             raise ValueError(f"Input {key!r} must be a non-empty single-line value.")
-        if key in {"downstream_configs", "run_benchmarks", "run_tests"} and value not in {"true", "false"}:
+        if key in {"downstream_configs", "run_tests"} and value not in {"true", "false"}:
             raise ValueError(f"{key} must be true or false.")
         request[key] = value
         seen.add(key)

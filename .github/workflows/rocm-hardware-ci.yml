@@ -1,4 +1,5 @@
-# Requests AMD benchmarks and accelerator tests manually, by PR comment, or nightly.
+# Requests AMD accelerator tests, and benchmarks when a selection is given, manually, by PR comment, or nightly.
+# The nightly and a bare /ci-rocm run the tests only.
 # Scheduled runs require their GitHub actor in the downstream XDIT_CI_ALLOWED_ACTORS.
 # Editing the cron schedule can change that actor; if they are not allowed, the nightly is skipped downstream.
 name: ROCm Hardware CI
@@ -12,8 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       benchmarks:
-        description: 'Benchmark names or --name/--tag filters to run'
-        required: true
+        description: 'Benchmark names or --name/--tag filters to run; leave empty to run the tests only'
+        required: false
+        default: ''
       architectures:
         description: 'Comma-separated GPU architectures to test'
         required: true
@@ -26,16 +28,11 @@ on:
         type: boolean
         required: false
         default: false
-      run_benchmarks:
-        description: 'Run benchmarks'
-        type: boolean
-        required: false
-        default: true
       run_tests:
         description: 'Run tests'
         type: boolean
         required: false
-        default: false
+        default: true
       original_run_id:
         description: 'Automatic retry only; leave empty'
         required: false
@@ -75,11 +72,11 @@ jobs:
       SELF_WORKFLOW: rocm-hardware-ci.yml
       ORIGINAL_RUN_ID: ${{ inputs.original_run_id || github.run_id }}
       CONTINUATION_COUNT: ${{ inputs.original_run_id && inputs.continuation_count || '0' }}
+      # Comment and scheduled requests replace these with the parser's values.
       BENCHMARKS: ${{ inputs.benchmarks }}
       ARCHITECTURES: ${{ inputs.architectures }}
       AMD_REF: ${{ inputs.amd_ref }}
       DOWNSTREAM_CONFIGS: ${{ inputs.downstream_configs && 'true' || 'false' }}
-      RUN_BENCHMARKS: ${{ inputs.run_benchmarks && 'true' || 'false' }}
       RUN_TESTS: ${{ inputs.run_tests && 'true' || 'false' }}
       PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
     steps:
@@ -95,7 +92,7 @@ jobs:
           python3 .github/scripts/rocm_ci_request.py --schedule
 
       - name: Select nightly configuration source
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && env.BENCHMARKS != ''
         run: |
           # The downstream image copies xDiT's .ci/configs/*.yaml into its upstream benchmark config directory.
           shopt -s nullglob
@@ -124,6 +121,7 @@ jobs:
         if: github.event_name == 'issue_comment'
         env:
           PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
         run: |
           set -euo pipefail
           pr=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")
@@ -131,10 +129,44 @@ jobs:
             echo "::error::ROCm CI requires an open pull request."
             exit 1
           fi
-          sha=$(printf '%s' "$pr" | jq -r '.head.sha')
-          if [[ ! "$sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "::error::PR head SHA is missing or invalid."
+          # The commit under test is the PR head at the time of the comment, not at the time this job
+          # runs: a push after the comment must not change what the commenter asked to run. GitHub
+          # records every push to the head branch with its own timestamp.
+          head_repo=$(printf '%s' "$pr" | jq -r '.head.repo.full_name // ""')
+          head_ref=$(printf '%s' "$pr" | jq -r '.head.ref // ""')
+          if [[ -z "$head_repo" || -z "$head_ref" ]]; then
+            echo "::error::The head repository or branch of the PR no longer exists."
             exit 1
+          fi
+          if [[ ! "$COMMENT_CREATED_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "::error::Invalid comment time: '${COMMENT_CREATED_AT}'"
+            exit 1
+          fi
+          if ! pushes=$(gh api --method GET --paginate "repos/${head_repo}/activity" \
+            -f ref="refs/heads/${head_ref}" -f direction=desc -f per_page=100 --jq '.[]' 2>/dev/null); then
+            # The workflow token belongs to this repository. The push log of a public fork can also
+            # be read without a token.
+            if ! pushes=$(curl -fsSG "${GITHUB_API_URL}/repos/${head_repo}/activity" \
+              --data-urlencode "ref=refs/heads/${head_ref}" -d direction=desc -d per_page=100 | jq -c '.[]'); then
+              echo "::error::Could not read the push log of ${head_repo}@${head_ref}."
+              exit 1
+            fi
+          fi
+          # Newest first: the first push at or before the comment set the head the commenter saw.
+          if ! sha=$(printf '%s' "$pushes" | jq -rs --arg at "$COMMENT_CREATED_AT" '
+            ($at | fromdateiso8601) as $commented
+            | [.[] | select((.timestamp | sub("\\.[0-9]+"; "") | fromdateiso8601) <= $commented)]
+            | first | .after // ""'); then
+            echo "::error::Could not parse the push log of ${head_repo}@${head_ref}."
+            exit 1
+          fi
+          if [[ ! "$sha" =~ ^[0-9a-fA-F]{40}$ || "$sha" =~ ^0+$ ]]; then
+            echo "::error::Could not find the PR head at the time of the comment (${COMMENT_CREATED_AT}) in the push log of ${head_repo}@${head_ref}."
+            exit 1
+          fi
+          current=$(printf '%s' "$pr" | jq -r '.head.sha // ""')
+          if [[ "${sha,,}" != "${current,,}" ]]; then
+            echo "::warning::The PR head changed after the comment and is now ${current}. Testing ${sha}, the head at the time of the comment."
           fi
           echo "XDIT_SHA=${sha}" >> "$GITHUB_ENV"
 
@@ -155,8 +187,8 @@ jobs:
             echo "::error::Invalid PR number: ${PR_NUMBER}"
             exit 1
           fi
-          if [[ -z "$BENCHMARKS" || "$BENCHMARKS" == *$'\n'* || "$BENCHMARKS" == *$'\r'* ]]; then
-            echo "::error::Benchmarks must be a non-empty single-line value."
+          if [[ "$BENCHMARKS" == *$'\n'* || "$BENCHMARKS" == *$'\r'* ]]; then
+            echo "::error::Benchmarks must be a single-line value."
             exit 1
           fi
           if [[ -z "$ARCHITECTURES" || "$ARCHITECTURES" == *$'\n'* || "$ARCHITECTURES" == *$'\r'* ]]; then
@@ -172,20 +204,21 @@ jobs:
             echo "::error::downstream_configs must be true or false."
             exit 1
           fi
-          if [[ "$RUN_BENCHMARKS" != true && "$RUN_BENCHMARKS" != false ]]; then
-            echo "::error::run_benchmarks must be true or false."
-            exit 1
-          fi
           if [[ "$RUN_TESTS" != true && "$RUN_TESTS" != false ]]; then
             echo "::error::run_tests must be true or false."
             exit 1
           fi
-          if [[ "$RUN_BENCHMARKS" == false && "$RUN_TESTS" == false ]]; then
-            echo "::error::Nothing to do: enable run_benchmarks, run_tests, or both."
+          # Benchmarks run when a selection is given, and only then.
+          selection=${BENCHMARKS#"${BENCHMARKS%%[![:space:]]*}"}
+          selection=${selection%"${selection##*[![:space:]]}"}
+          run_benchmarks=false
+          [[ -z "$selection" ]] || run_benchmarks=true
+          if [[ "$run_benchmarks" == false && "$RUN_TESTS" == false ]]; then
+            echo "::error::Nothing to do: select benchmarks, run the tests, or both."
             exit 1
           fi
           # Continuations wait on an already validated request; their GITHUB_SHA is the dispatch ref, not the tested commit.
-          if [[ "$CONTINUATION_COUNT" -eq 0 && "$RUN_BENCHMARKS" == true && "$DOWNSTREAM_CONFIGS" == false ]]; then
+          if [[ "$CONTINUATION_COUNT" -eq 0 && "$run_benchmarks" == true && "$DOWNSTREAM_CONFIGS" == false ]]; then
             xdit_sha="${XDIT_SHA:-$GITHUB_SHA}"
             if [[ ! "$xdit_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
               echo "::error::Cannot verify benchmark configs: invalid xDiT commit SHA '${xdit_sha}'."
@@ -208,6 +241,10 @@ jobs:
           fi
 
           echo "WAIT_DEADLINE=$(( $(date +%s) + 21000 ))" >> "$GITHUB_ENV"
+          {
+            echo "BENCHMARKS=${selection}"
+            echo "RUN_BENCHMARKS=${run_benchmarks}"
+          } >> "$GITHUB_ENV"
           echo "pr_number=${PR_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - name: Acknowledge command
@@ -223,8 +260,13 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'issue_comment' || inputs.original_run_id == ''
         run: |
           mkdir -p request
+          selection=$BENCHMARKS
+          if [[ "$RUN_BENCHMARKS" == false ]]; then
+            # The downstream request format requires a selection even when no benchmarks run.
+            selection="--tag nightly"
+          fi
           jq -n \
-            --arg benchmarks "$BENCHMARKS" \
+            --arg benchmarks "$selection" \
             --arg architectures "$ARCHITECTURES" \
             --arg amd_ref "$AMD_REF" \
             --arg xdit_sha "${XDIT_SHA:-$GITHUB_SHA}" \
@@ -255,6 +297,122 @@ jobs:
           set -euo pipefail
           marker="[xdit-run:${ORIGINAL_RUN_ID}]"
           api_failures=0
+          started=$(date +%s)
+          last_output=$started
+          hardware_url=""
+          declare -A job_state=()
+          active=()
+
+          stamp() {
+            local elapsed=$(( $(date +%s) - started ))
+            printf '[%d:%02d:%02d]' $(( elapsed / 3600 )) $(( elapsed % 3600 / 60 )) $(( elapsed % 60 ))
+          }
+          # Names and messages come from the other repository. The runner reads a line as a workflow
+          # command when it starts with "::" after any leading whitespace, so every line printed here
+          # starts with something else.
+          say() {
+            echo "$(stamp) $*"
+            last_output=$(date +%s)
+          }
+
+          # Names and messages come from the other repository: one line, no control characters.
+          # shellcheck disable=SC2016
+          jq_clean='def clean: gsub("[\\x00-\\x1f]"; " ") | .[:300];'
+
+          # Says so when a job starts, changes step or finishes; skipped jobs stay silent.
+          # Jobs that are not finished are left in $active.
+          report_jobs() {
+            local jobs_json=$1 name job_status conclusion step state
+            active=()
+            [ -n "$jobs_json" ] || return 0
+            while IFS=$'\t' read -r name job_status conclusion step; do
+              case "$job_status" in
+                completed) state=$conclusion ;;
+                in_progress) state="running"; [ "$step" = - ] || state="running: ${step}" ;;
+                *) state="waiting for a runner" ;;
+              esac
+              if [ "${job_state[$name]:-}" != "$state" ]; then
+                job_state[$name]=$state
+                say "${name}: ${state}"
+              fi
+              if [ "$job_status" != completed ]; then
+                active+=("${name}: ${state}")
+              fi
+            done < <(jq -r "${jq_clean}"'
+              .jobs[] | select(.conclusion != "skipped")
+              | [(.name | clean), .status, (.conclusion // "-"),
+                 (([.steps[]? | select(.status == "in_progress") | .name] | first // "-") | clean)]
+              | join("\t")' <<< "$jobs_json" 2>/dev/null)
+          }
+
+          # What went wrong in the jobs that failed, with the errors their steps reported.
+          report_failures() {
+            local jobs_json=$1 id name step annotations message
+            [ -n "$jobs_json" ] || return 0
+            while IFS=$'\t' read -r id name step; do
+              echo "- ${name}: failed at step '${step}'"
+              annotations=$(gh api "repos/${PARTNER_REPO}/check-runs/${id}/annotations?per_page=20" 2>/dev/null </dev/null) || annotations="[]"
+              while IFS= read -r message; do
+                echo "  > ${message}"
+              done < <(jq -r "${jq_clean}"'
+                [.[] | select(.annotation_level == "failure") | .message | clean] | .[:5][]' <<< "$annotations" 2>/dev/null)
+            done < <(jq -r "${jq_clean}"'
+              .jobs[] | select(.conclusion | IN("failure", "timed_out", "cancelled"))
+              | [.id, (.name | clean),
+                 (([.steps[]? | select(.conclusion == "failure") | .name] | first // "-") | clean)]
+              | join("\t")' <<< "$jobs_json" 2>/dev/null)
+          }
+
+          write_job_table() {
+            local jobs_json=$1
+            [ -n "$jobs_json" ] || return 0
+            {
+              echo ""
+              echo "| Job | Result | Duration |"
+              echo "|---|---|---|"
+              jq -r "${jq_clean}"'
+                .jobs[] | select(.conclusion != "skipped")
+                | (if .started_at and .completed_at
+                   then ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) as $s
+                        | "\($s / 60 | floor)m \($s % 60)s"
+                   else "-" end) as $duration
+                | "| \(.name | clean | gsub("\\|"; "/")) | \(.conclusion // .status) | \($duration) |"' \
+                <<< "$jobs_json" 2>/dev/null || true
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          # The hardware run ends with a small report of its tuning, benchmark and test results and
+          # of the errors of its failed jobs. Returns non-zero when there is none to show.
+          report_results() {
+            local run_id=$1 artifact dir line
+            artifact=$(gh api "repos/${PARTNER_REPO}/actions/runs/${run_id}/artifacts?name=xdit-hardware-report" 2>/dev/null </dev/null \
+              | jq -r '[.artifacts[]? | select(.expired == false and .size_in_bytes <= 1048576)] | first | .id // empty' 2>/dev/null) \
+              || artifact=""
+            if [[ ! "$artifact" =~ ^[0-9]+$ ]]; then
+              say "The hardware run published no result report."
+              return 1
+            fi
+            dir=$(mktemp -d)
+            if ! gh api "repos/${PARTNER_REPO}/actions/artifacts/${artifact}/zip" > "$dir/report.zip" 2>/dev/null </dev/null; then
+              rm -rf "$dir"
+              say "The result report could not be downloaded."
+              return 1
+            fi
+            say "Results:"
+            # Every line starts with "|", so nothing in the report can act as a workflow command.
+            while IFS= read -r line; do
+              line=${line//[[:cntrl:]]/ }
+              echo "  | ${line:0:500}"
+            done < <(unzip -p "$dir/report.zip" log.txt 2>/dev/null | head -n 400)
+            { echo ""; unzip -p "$dir/report.zip" summary.md 2>/dev/null | head -c 524288; } >> "$GITHUB_STEP_SUMMARY" || true
+            rm -rf "$dir"
+          }
+
+          if [ "$CONTINUATION_COUNT" -gt 0 ]; then
+            say "Still following request ${ORIGINAL_RUN_ID} (automatic retry ${CONTINUATION_COUNT}/3)."
+          else
+            say "Waiting for the hardware CI to pick up request ${ORIGINAL_RUN_ID}."
+          fi
 
           while [ "$(date +%s)" -lt "$WAIT_DEADLINE" ]; do
             if ! runs=$(gh api "repos/${PARTNER_REPO}/actions/workflows/${PARTNER_WORKFLOW}/runs?per_page=100"); then
@@ -274,7 +432,15 @@ jobs:
             if [ -n "$run" ]; then
               status=$(echo "$run" | jq -r '.status')
               url=$(echo "$run" | jq -r '.html_url')
-              echo "hardware_url=${url}" >> "$GITHUB_OUTPUT"
+              run_id=$(echo "$run" | jq -r '.id')
+              if [ "$url" != "$hardware_url" ]; then
+                hardware_url=$url
+                echo "hardware_url=${url}" >> "$GITHUB_OUTPUT"
+                say "Hardware run found: ${url}"
+              fi
+              # Progress is informational, so a failed request only skips this update.
+              jobs_json=$(gh api "repos/${PARTNER_REPO}/actions/runs/${run_id}/jobs?per_page=100" 2>/dev/null) || jobs_json=""
+              report_jobs "$jobs_json"
               if [ "$status" = "completed" ]; then
                 conclusion=$(echo "$run" | jq -r '.conclusion')
                 {
@@ -282,10 +448,29 @@ jobs:
                   echo ""
                   echo "[Full run details](${url})"
                 } >> "$GITHUB_STEP_SUMMARY"
-                echo "concluded: ${conclusion} (${url})"
-                [ "$conclusion" = "success" ] && exit 0 || exit 1
+                write_job_table "$jobs_json"
+                say "Hardware run concluded: ${conclusion} (${url})"
+                # Without the report, the failed steps and their annotations are all there is.
+                if ! report_results "$run_id" && [ "$conclusion" != "success" ]; then
+                  report_failures "$jobs_json"
+                fi
+                if [ "$conclusion" = "success" ]; then
+                  exit 0
+                fi
+                exit 1
               fi
-              echo "hardware run ${status}: ${url}"
+            fi
+
+            if [ $(( $(date +%s) - last_output )) -ge 600 ]; then
+              if [ -z "$hardware_url" ]; then
+                say "Still waiting for the hardware CI to pick up the request."
+              elif [ "${#active[@]}" -eq 0 ]; then
+                say "Still running; no job is active at the moment."
+              else
+                for entry in "${active[@]}"; do
+                  say "Still running, ${entry}"
+                done
+              fi
             fi
             sleep 60
           done
@@ -302,7 +487,6 @@ jobs:
             -f 'inputs[architectures]='"$ARCHITECTURES" \
             -f 'inputs[amd_ref]='"$AMD_REF" \
             -F 'inputs[downstream_configs]='"$DOWNSTREAM_CONFIGS" \
-            -F 'inputs[run_benchmarks]='"$RUN_BENCHMARKS" \
             -F 'inputs[run_tests]='"$RUN_TESTS" \
             -f 'inputs[original_run_id]='"$ORIGINAL_RUN_ID" \
             -f 'inputs[continuation_count]='"$next_continuation" \

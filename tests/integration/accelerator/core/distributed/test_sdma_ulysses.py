@@ -947,7 +947,7 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
         assert packed is None, "the FlyDSL pack took a call on an architecture it does not serve"
 
 
-def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp6=False):
+def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, quantized=None):
     import torch.distributed as dist
     from types import SimpleNamespace
 
@@ -982,16 +982,18 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
             attn.keep_norms_in_fp32()
-        if mxfp6:
+        if quantized is not None:
+            from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
             from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
+            linear_type = {"mxfp6": xFuserMXFP6Linear, "fp8": xFuserFP8PerTokenLinear}[quantized]
             for name in ("to_q", "to_k", "to_v"):
                 linear = getattr(attn, name)
-                quantized = xFuserMXFP6Linear(linear.in_features, linear.out_features, device=device)
-                quantized.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
-                setattr(attn, name, quantized)
+                layer = linear_type(linear.in_features, linear.out_features, device=device)
+                layer.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
+                setattr(attn, name, layer)
         generator = torch.Generator(device=device).manual_seed(rank)
-        for groups, transposed in ((2, False), (3, False)) + (() if mxfp6 else ((2, True),)):
+        for groups, transposed in ((2, False), (3, False)) + (() if quantized else ((2, True),)):
             if transposed:
                 # As the runner stores them on gfx942.
                 transpose_plain_linears(attn)
@@ -999,7 +1001,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_layout[0] == world_size
                 assert attn._xfuser_sdma_qkv_transposed == transposed
-                assert attn._xfuser_sdma_qkv_mxfp6 == mxfp6, "the Q/K/V linears were split as the wrong kind"
+                assert attn._xfuser_sdma_qkv_format == quantized, "the Q/K/V linears were split as the wrong kind"
                 if fused:
                     _assert_pack_engages(attn, make, generator, device, world_size, groups)
                 for compiled in (False, True):
@@ -1013,9 +1015,10 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
                         expected = plain(attn, x, rotary)
                         _configure("sdma", groups, overlap_qkv=True)
                         # Each group's GEMM (MXFP6 too) computes its rows of the whole projection
-                        # exactly. Compiled, the norm stays in fp32 where the eager reference rounds
-                        # to bf16 in between; the FlyDSL pack rounds once, after its fp32 rotation,
-                        # with a fast rsqrt: differences of a bf16 step.
+                        # exactly; a wider FP8 group's may take another hipBLASLt kernel, with bf16
+                        # rounding differences. Compiled, the norm stays in fp32 where the eager
+                        # reference rounds to bf16 in between; the FlyDSL pack rounds once, after its
+                        # fp32 rotation, with a fast rsqrt. rtol 1.6e-2 allows two to four bf16 steps.
                         torch.testing.assert_close(
                             actual,
                             expected,
@@ -1042,7 +1045,162 @@ def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_is
     arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
     if arch != "gfx950":
         pytest.skip(f"AITER's MXFP6 GEMM requires gfx950, found {arch}")
-    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, True))
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, "mxfp6"))
+
+
+def test_grouped_qkv_projection_takes_fp8_per_token_linears(accelerator_ranks, kernel_issue):
+    import importlib.util
+
+    import torch
+
+    if importlib.util.find_spec("aiter") is None or not torch.cuda.is_available():
+        pytest.skip("requires AITER on a ROCm device")
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch != "gfx950":
+        pytest.skip(f"AITER's per-token FP8 linear is selected on gfx950, found {arch}")
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, "fp8"))
+
+
+def _out_proj_worker(rank, world_size, init_method, kernel_issue):
+    from types import SimpleNamespace
+    from unittest import mock
+
+    import torch
+    import torch.distributed as dist
+    from xfuser.core.distributed import get_ulysses_parallel_group
+    from xfuser.core.distributed.sdma import transport, ulysses, unpack, unpack_fp8
+
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
+
+    head_dim, rows = 128, 192
+    Attention, make = _grouped_model(head_dim=head_dim)
+    norm_rope, _ = make(None, None)
+
+    def layer(attn, x, out_proj):
+        return usp_sdma.grouped_qkv_attention(
+            attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group(), out_proj=out_proj
+        )
+
+    def unpacked(attn, x):
+        # The processor's lines before the output projection took the call.
+        out = layer(attn, x, None)
+        return attn.to_out[0](out.transpose(1, 2).flatten(2, 3).to(x.dtype))
+
+    def per_token_fp8(linear):
+        fp8 = xFuserFP8PerTokenLinear(linear.in_features, linear.out_features, device=linear.weight.device)
+        fp8.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
+        return fp8
+
+    # Calls counted without their arguments, which a mock would keep: a CUDA graph tree checks that
+    # the tensors its warm-up run allocated are freed.
+    counts = {"quantize": 0, "place_heads": 0}
+
+    def counted(name, fn):
+        def call(*args, **kwargs):
+            counts[name] += 1
+            return fn(*args, **kwargs)
+
+        return call
+
+    def own_slots(groups):
+        """This rank's slot of each head group's out inbox, in a call of `rows` rows."""
+        spec = ulysses.encode(world_size, 1, head_dim, [rows] * 3, [6] * 3, [(0, 0)] * 3, groups)
+        exchange = ulysses.Exchange.decode(spec, torch.bfloat16)
+        peers = transport.group_for(get_ulysses_parallel_group())
+        _, outbox, elt = ulysses._buffers(peers, exchange)
+        return [ulysses._outbox(outbox, exchange, g, elt)[peers.rank] for g in range(groups)]
+
+    # As the runner compiles such a model: the norm's reduction does not change between compilations.
+    exact = hasattr(torch._inductor.config, "deterministic")
+    options = {"deterministic": True, "triton.persistent_reductions": False} if exact else {}
+    with (
+        _ranks(rank, world_size, init_method, compiled=True) as device,
+        torch.no_grad(),
+        torch._dynamo.config.patch(recompile_limit=64),
+        mock.patch.object(unpack_fp8, "quantize", counted("quantize", unpack_fp8.quantize)),
+        mock.patch.object(unpack, "place_heads", counted("place_heads", unpack.place_heads)),
+    ):
+        _OPTIONS["kernel_issue"] = kernel_issue
+        torch.manual_seed(0)  # the same weights on every rank
+        attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
+        for name in ("to_q", "to_k", "to_v"):
+            setattr(attn, name, per_token_fp8(getattr(attn, name)))
+        out = torch.nn.Linear(6 * world_size * head_dim, 256, device=device, dtype=torch.bfloat16)
+        attn.to_out = torch.nn.ModuleList([per_token_fp8(out), torch.nn.Dropout(0.0)])
+        attn.processor.sdma_out_proj = lambda attn: attn.to_out[0]
+        out_proj = attn.to_out[0]
+        generator = torch.Generator(device=device).manual_seed(rank)
+
+        def check(fn, reference, what, quantized=True, sdma=True, slots=None):
+            x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+            expected = reference(attn, x)
+            before = dict(counts)
+            # Over SDMA this rank's own rows are read from the attention outputs, and its slot of
+            # the out inboxes is left as it was.
+            slots = [] if slots is None else own_slots(slots)
+            for slot in slots:
+                slot.fill_(float("nan"))
+            actual = fn(attn, x, out_proj).clone()
+            assert all(slot.isnan().all() for slot in slots), f"{what}: this rank's slot was written"
+            assert torch.equal(actual, expected), f"{what}: not the unpacked path's output"
+            quantizations = counts["quantize"] - before["quantize"]
+            assert quantizations == quantized, f"{what}: {quantizations} quantizations"
+            # Over SDMA place_heads unpacks the output; over RCCL a copy does (_finish_rccl).
+            if quantized and sdma:
+                assert counts["place_heads"] == before["place_heads"], f"{what}: the output was unpacked"
+
+        for mode, groups in (("sdma", 2), ("sdma", 3), ("packed", 2)):
+            with _configured(mode, groups, overlap_qkv=True):
+                usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+                assert getattr(out_proj, usp_sdma._FROM_EXCHANGE), "prepare did not set the projection up"
+                slots = groups if mode == "sdma" else None
+                for call in range(2):
+                    check(
+                        layer, unpacked, f"{mode}, {groups} groups, eager call {call}", sdma=mode == "sdma", slots=slots
+                    )
+                compiled = torch.compile(layer, options=options, dynamic=False)
+                reference = torch.compile(unpacked, options=options, dynamic=False)
+                for call in range(2):
+                    check(
+                        compiled,
+                        reference,
+                        f"{mode}, {groups} groups, compiled call {call}",
+                        sdma=mode == "sdma",
+                        slots=slots,
+                    )
+                torch.compiler.reset()
+        # Without the setup, the call projects the unpacked output itself.
+        setattr(out_proj, usp_sdma._FROM_EXCHANGE, False)
+        with _configured("sdma", 2, overlap_qkv=True):
+            check(layer, unpacked, "not set up", quantized=False)
+        if kernel_issue:
+            with _configured("sdma", 2, overlap_qkv=True):
+                usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+                graphed = torch.compile(layer, options={**options, "triton.cudagraphs": True}, dynamic=False)
+                reference = torch.compile(unpacked, options=options, dynamic=False)
+                # A warm-up run and the capture quantize in the op; a replay runs no host code.
+                for step in range(4):
+                    check(graphed, reference, f"CUDA graph step {step}", quantized=step < 2, slots=2)
+        dist.barrier()
+
+
+@pytest.mark.parametrize("world_size", [4, 8])
+def test_output_projection_quantizes_where_the_exchange_leaves_it(accelerator_ranks, kernel_issue, world_size):
+    """A per-token FP8 output projection's output is the unpacked path's bit for bit, with its input
+    quantized where the exchange leaves it, eager and compiled: from the out inboxes, which are not
+    unpacked, or over RCCL from the all-to-all's outputs. Over SDMA this rank's own rows come from the
+    attention outputs, not its slot. With kernel-issued sends, CUDA graphs capture and replay it."""
+    import importlib.util
+
+    import torch
+
+    if importlib.util.find_spec("aiter") is None or not torch.cuda.is_available():
+        pytest.skip("requires AITER on a ROCm device")
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch != "gfx950":
+        pytest.skip(f"AITER's per-token FP8 linear is selected on gfx950, found {arch}")
+    accelerator_ranks(_out_proj_worker, world_size=world_size, timeout=900, args=(kernel_issue,))
 
 
 def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):

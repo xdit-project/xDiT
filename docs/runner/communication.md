@@ -102,6 +102,15 @@ otherwise pick by timing, which changed the image between runs, and whose form i
 would pick from the resolution compiled first and then serve from its cache to every
 resolution. Models that send Q/K first (Wan) and runs under
 CPU offload project all heads at once and compile as before.
+
+FLUX.3's output projection can skip the unpack of the attention output. This applies
+where FLUX.3 projects Q/K/V one head group at a time and the output projection is a
+per-token FP8 linear (`--gemm_quantization fp8` on `gfx950`). The projection then
+quantizes the output where the exchange leaves it, and the image does not change.
+
+The kernel builds with `hipcc` on first use, as the transport does. Where it cannot,
+each rank warns and unpacks as before.
+
 `XDIT_SDMA_WAIT_S` sets the wait timeout in seconds (default 30). A rank that is still
 compiling when its peers reach an exchange counts against it: raise the timeout if a
 recompilation in the middle of a run (a new resolution, the end of the FP8 calibration)

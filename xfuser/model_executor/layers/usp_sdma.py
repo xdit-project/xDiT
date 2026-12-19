@@ -16,7 +16,9 @@ begin, one send per head group, and finish, which attends group by group with th
 selected backend and returns the output. The packing of each group runs in traced code
 between them, so Inductor writes it straight from the kernels producing Q/K/V; a model
 can even produce each group separately (`grouped_qkv_attention`) so a group's exchange
-overlaps the projection of the next.
+overlaps the projection of the next. Such a model can also hand over its output projection:
+a per-token FP8 one then quantizes the output where the exchange leaves it, without the
+unpack (xfuser/core/distributed/sdma/unpack_fp8.py).
 
 The transport queues its copies from the host, so a CUDA graph would not replay them. The
 runner compiles the transformer without CUDA graphs (`compile_mode`); its other components
@@ -45,7 +47,9 @@ that quantizes a group as it packs it (`grouped_qkv_attention`, `quant_pack`).
 """
 
 from typing import Dict, List, Optional, Sequence
+import functools
 import math
+import subprocess
 import weakref
 
 import torch
@@ -62,8 +66,15 @@ from xfuser.core.distributed import (
     runtime_state_is_initialized,
 )
 import xfuser.core.distributed.fp8_comms as fp8
-from xfuser.core.distributed.sdma import ulysses
+from xfuser.core.distributed.sdma import ulysses, unpack_fp8
 from xfuser.core.utils.runner_utils import log
+from xfuser.model_executor.layers.fp8_per_token_linear import (
+    fp8_per_token_linear,
+    gather_rows,
+    linear_output,
+    row_scaled_gemm,
+    xFuserFP8PerTokenLinear,
+)
 from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.transposed_linear import TransposedLinear
 from xfuser.logger import init_logger, warn_once
@@ -318,10 +329,12 @@ def finish(
     kv_head_repeat=1,
     scales=None,
     dtype=None,
+    out_proj=None,
 ):
     """Attend and exchange back; returns USP's [b, H, s, d] (a transposed view of [b, s, H, d]).
     `scales`: an FP8 call's Q, K, V and output scales (`packed` is then FP8); the output is
-    dequantized to `dtype`."""
+    dequantized to `dtype`. `out_proj`: a per-token FP8 linear that `prepare` set up to quantize its
+    input where the exchange leaves it; the call then returns its output [b, s, N] in `dtype`."""
     kwargs = attention_kwargs or {}
     out = _call_ops()[2](
         token,
@@ -340,7 +353,11 @@ def finish(
         int(kv_head_repeat),
         group.group_name,
         list(scales or ()),
+        None if out_proj is None else out_proj.weight_fp8,
+        None if out_proj is None else out_proj.weight_scale,
     )
+    if out_proj is not None:
+        return linear_output(out, out_proj.bias, dtype, (spec[1], spec[5]))
     if scales is not None:
         out = fp8.dequantize_output(out, scales.o_scale, dtype)
     return out.transpose(1, 2)
@@ -548,9 +565,13 @@ def _finish_fake(
     kv_head_repeat,
     group_name,
     wire_scales,
+    out_weight,
+    out_scale,
 ):
     world, batch, head_dim = spec[0], spec[1], spec[2]
     rows, heads = spec[5], spec[6]
+    if out_weight is not None:
+        return token.new_empty(batch * rows, out_weight.shape[0], dtype=torch.bfloat16)
     return token.new_empty(batch, rows, world * heads, head_dim)
 
 
@@ -572,7 +593,10 @@ def _sdma_ulysses_finish(
     kv_head_repeat: int,
     group_name: str,
     wire_scales: List[torch.Tensor],
+    out_weight: Optional[torch.Tensor],
+    out_scale: Optional[torch.Tensor],
 ) -> torch.Tensor:
+    # With `out_weight`, a per-token FP8 output projection's GEMM output [b * s, N] (`finish`).
     exchange = ulysses.Exchange.decode(spec, token.dtype)
     joint_front = exchange.reserved[1][0]
     attend = _attend_fn(
@@ -593,7 +617,14 @@ def _sdma_ulysses_finish(
         wire_scales,
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
-    return ulysses.finish(_group(group_name), attend, local)
+    consume = None if out_weight is None else functools.partial(_project_output, out_weight, out_scale)
+    return ulysses.finish(_group(group_name), attend, local, consume)
+
+
+def _project_output(weight, weight_scale, outputs, own):
+    """`ulysses.finish`'s consumer for a per-token FP8 output projection: its GEMM output, from the
+    codes and scales AITER's quantization gives for the rows the unpack would assemble."""
+    return row_scaled_gemm(*unpack_fp8.quantize(outputs, weight.dtype, own), weight, weight_scale)
 
 
 # --- SDMA attention processors -----------------------------------------------------------------
@@ -602,7 +633,10 @@ def _sdma_ulysses_finish(
 # Q/K/V projection with the exchange and otherwise runs the base class's path. Two kinds:
 # - `sdma_grouped_qkv` (an attribute or property, true for the processors that use it):
 #   Q/K/V are projected one head group at a time (`grouped_qkv_attention`), for models whose
-#   QK norm and RoPE act per head. `prepare` copies each module's weight rows per group.
+#   QK norm and RoPE act per head. `prepare` copies each module's weight rows per group. Such a
+#   processor may also name the module's output projection, `sdma_out_proj(attn)`, which it
+#   then passes to `grouped_qkv_attention` as `out_proj`: where it is a per-token FP8 linear,
+#   `prepare` sets it up to quantize its input where the exchange leaves it.
 # - `sdma_qk_first(attn)` (a static check of the module): Q/K are sent before V is projected,
 #   in one head group (`qk_first_attention`), for models whose QK norm spans every head.
 
@@ -668,7 +702,7 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
         component = getattr(pipe, name, None)
         if not isinstance(component, torch.nn.Module):
             continue
-        grouped = offloaded = qk_first = 0
+        grouped = offloaded = qk_first = from_exchange = 0
         for attn in component.modules():
             processor = getattr(attn, "processor", None)
             sdma = _PROCESSORS.get(type(processor))
@@ -677,8 +711,9 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
             if getattr(processor, "sdma_grouped_qkv", False):
                 if cpu_offload:
                     offloaded += 1
-                else:
-                    grouped += _prepare_grouped_qkv(attn, world)
+                elif _prepare_grouped_qkv(attn, world):
+                    grouped += 1
+                    from_exchange += _prepare_out_proj(attn, processor)
             check = getattr(processor, "sdma_qk_first", None)
             if check is not None and check(attn):
                 # A plain tensor of its own: a quantized weight may be a tensor subclass
@@ -691,6 +726,13 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                 qk_first += 1
         if grouped:
             log(f"{name}: {grouped} attention modules project Q/K/V one head group at a time.")
+        if from_exchange:
+            # Each process loads the kernel that does it on its own.
+            log(
+                f"{name}: {from_exchange} attention modules quantize their output projection's input "
+                "where the exchange leaves it.",
+                log_from_all_processes=True,
+            )
         if offloaded:
             log(f"{name}: {offloaded} attention modules project Q/K/V for all heads at once under CPU offload.")
         if qk_first:
@@ -740,22 +782,33 @@ def _qkv_parts(attn):
     return [(w, m.bias) for (w, _), m in zip(found, linears)], found[0][1]
 
 
-def _mxfp6_qkv(attn):
-    """Q, K and V as quantized MXFP6 linears of one shape, or None."""
-    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
-
+def _quantized_qkv(attn, linear_type, weight_name):
+    """Q, K and V as quantized `linear_type` linears of one shape, whose quantized weight
+    `weight_name` is whole on this rank, or None."""
     linears = [getattr(attn, name, None) for name in ("to_q", "to_k", "to_v")]
     if not all(
-        type(m) is xFuserMXFP6Linear
-        and hasattr(m, "weight_packed")
+        type(m) is linear_type
+        and hasattr(m, weight_name)
         # Sharded (FSDP) weights are DTensors with placements, as in plain_linear.
-        and not hasattr(m.weight_packed, "placements")
+        and not hasattr(getattr(m, weight_name), "placements")
         for m in linears
     ):
         return None
     if len({(m.in_features, m.out_features, m.bias is None) for m in linears}) != 1:
         return None
     return linears
+
+
+def _mxfp6_qkv(attn):
+    """Q, K and V as quantized MXFP6 linears of one shape, or None."""
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+
+    return _quantized_qkv(attn, xFuserMXFP6Linear, "weight_packed")
+
+
+def _fp8_qkv(attn):
+    """Q, K and V as AITER per-token FP8 linears of one shape, or None."""
+    return _quantized_qkv(attn, xFuserFP8PerTokenLinear, "weight_fp8")
 
 
 # --- Q/K sent before V is projected ------------------------------------------------------------
@@ -811,15 +864,21 @@ def qk_first_attention(
 
 
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
-    """Copy the attention module's Q/K/V weight rows (packed ones for MXFP6 linears) per head
-    group, for `world` Ulysses ranks and the configured head groups; False if its projections
-    cannot be split."""
+    """Copy the attention module's Q/K/V weight rows (packed ones for MXFP6 linears, FP8 ones with
+    their scales for per-token FP8 linears) per head group, for `world` Ulysses ranks and the
+    configured head groups; False if its projections cannot be split."""
     found = _qkv_parts(attn)
     mxfp6 = None if found is not None else _mxfp6_qkv(attn)
+    fp8 = None if found is not None or mxfp6 is not None else _fp8_qkv(attn)
     heads = getattr(attn, "heads", None)
-    if (found is None and mxfp6 is None) or not heads or heads % world:
+    if (found is None and mxfp6 is None and fp8 is None) or not heads or heads % world:
         return False
-    parts, transposed = found if found is not None else ([(m.weight_packed, m.bias) for m in mxfp6], False)
+    if found is not None:
+        parts, transposed = found
+    elif mxfp6 is not None:
+        parts, transposed = [(m.weight_packed, m.bias) for m in mxfp6], False
+    else:
+        parts, transposed = [(m.weight_fp8, m.bias) for m in fp8], False
     out_features = parts[0][0].shape[0] if mxfp6 is None else mxfp6[0].out_features
     head_dim = out_features // heads
     per_rank = heads // world
@@ -847,44 +906,100 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
                 device=device,
             )
             bias = None if parts[0][1] is None else torch.cat([b.index_select(0, rows) for _, b in parts])
-            if mxfp6 is None:
-                weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
-                if transposed:
-                    weight = weight.t().contiguous()
-            else:
+            if mxfp6 is not None:
                 weight, scale = gather_packed_rows(
                     [(m.weight_packed, m.weight_scale, out_features, rows) for m in mxfp6]
                 )
                 attn.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
+            elif fp8 is not None:
+                weight, scale = gather_rows(fp8, rows)
+                attn.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
+            else:
+                weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
+                if transposed:
+                    weight = weight.t().contiguous()
             attn.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
             attn.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
             offset += h
     attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
     attn._xfuser_sdma_qkv_transposed = transposed
-    attn._xfuser_sdma_qkv_mxfp6 = mxfp6 is not None
+    attn._xfuser_sdma_qkv_format = "mxfp6" if mxfp6 is not None else "fp8" if fp8 is not None else None
     for g in range(len(sizes)):
         _order(attn, f"{_GROUPED}_w{g}", lambda attn, x, g=g: _group_projection(attn, x, g))
+    return True
+
+
+# Set on a per-token FP8 output projection that quantizes its input where the exchange leaves it.
+_FROM_EXCHANGE = "_xfuser_sdma_from_exchange"
+
+
+def _prepare_out_proj(attn: torch.nn.Module, processor) -> bool:
+    """Set up the output projection `processor` names for `attn`, a module `_prepare_grouped_qkv`
+    copied the rows of, to quantize its input where the exchange leaves it (`unpack_fp8`): where it
+    is a per-token FP8 linear on gfx950's format, whole on this rank, over the exchange's heads in
+    a geometry the kernel takes, and the kernel loads. Returns whether it did."""
+    find = getattr(processor, "sdma_out_proj", None)
+    linear = None if find is None else find(attn)
+    if type(linear) is not xFuserFP8PerTokenLinear:
+        return False
+    world, sizes, head_dim = attn._xfuser_sdma_qkv_layout
+    heads = [h for (h,) in sizes]
+    usable = (
+        # Sharded (FSDP) weights are DTensors with placements, as in plain_linear.
+        not hasattr(linear.weight_fp8, "placements")
+        and linear.weight_fp8.dtype == torch.float8_e4m3fn
+        and linear.in_features == world * sum(heads) * head_dim
+        and unpack_fp8.unsupported(world, heads, head_dim) is None
+        and _unpack_fp8_loads()
+    )
+    setattr(linear, _FROM_EXCHANGE, usable)
+    return usable
+
+
+def _unpack_fp8_loads() -> bool:
+    """Whether `unpack_fp8`'s kernel loads (built with hipcc on first use); warns once where not.
+    A failure is not retried."""
+    try:
+        unpack_fp8.load()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        warn_once(logger, f"Output projections quantize their input after the SDMA unpack: {error}", primary_only=False)
+        return False
     return True
 
 
 def _group_projection(attn, x, g):
     """Head group `g`'s Q/K/V projection of `x`, from the rows `_prepare_grouped_qkv` copied."""
     weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
-    if not attn._xfuser_sdma_qkv_mxfp6:
+    if attn._xfuser_sdma_qkv_format is None:
         return torch.nn.functional.linear(x, weight.t() if attn._xfuser_sdma_qkv_transposed else weight, bias)
+    scale = getattr(attn, f"{_GROUPED}_s{g}")
+    if attn._xfuser_sdma_qkv_format == "fp8":
+        return fp8_per_token_linear(x, weight, scale, bias)
     world, sizes, head_dim = attn._xfuser_sdma_qkv_layout
     out_features = 3 * world * sizes[g][0] * head_dim
-    scale = getattr(attn, f"{_GROUPED}_s{g}")
     qkv = torch.ops.xfuser.mxfp6_gemm(x.reshape(-1, x.shape[-1]), weight, scale, out_features, x.shape[-1])
     qkv = qkv.reshape(*x.shape[:-1], out_features)
     return qkv if bias is None else qkv + bias
 
 
 def grouped_qkv_attention(
-    attn, hidden_states, norm_rope, *, backend, attention_kwargs, group: dist.ProcessGroup, pack=None, quant_pack=None
+    attn,
+    hidden_states,
+    norm_rope,
+    *,
+    backend,
+    attention_kwargs,
+    group: dist.ProcessGroup,
+    pack=None,
+    quant_pack=None,
+    out_proj=None,
 ):
     """Ulysses attention with Q/K/V projected one head group at a time; returns USP's [b, H, s, d],
     or None when the call cannot take this path (the processor then runs its usual one).
+    With `out_proj`, the module's output projection, it returns `out_proj` of the output as
+    [b, s, H * d] in `hidden_states`' dtype: [b, s, N]. Where `prepare` set the projection up and
+    the call carries no FP8 communication, the projection quantizes its input where the exchange
+    leaves it.
 
     `norm_rope(q, k, v)` takes one group's [b, s, h, d] projections, with every rank's heads of
     the group, and returns them normed and rotated, as the model does for all heads.
@@ -939,7 +1054,13 @@ def grouped_qkv_attention(
             q, k, v = fp8.quantize_inputs(q, k, v, scales, backend)
         return ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)])
 
-    return staged(
+    from_exchange = (
+        out_proj is not None
+        and getattr(out_proj, _FROM_EXCHANGE, False)
+        and scales is None
+        and hidden_states.dtype == torch.bfloat16
+    )
+    out = staged(
         [(g, (), lambda token, g=g: produce(token, g)) for g in range(len(sizes))],
         spec,
         backend=backend,
@@ -947,4 +1068,8 @@ def grouped_qkv_attention(
         group=group,
         scales=scales,
         dtype=hidden_states.dtype,
+        out_proj=out_proj if from_exchange else None,
     )
+    if out_proj is None or from_exchange:
+        return out
+    return out_proj(out.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype))

@@ -190,7 +190,7 @@ def _add_gemm_profile_args(parser) -> None:
         "--gemm_config",
         type=nullable_str,
         default=None,
-        help="Optional YAML file with advanced GEMM target or schedule settings.",
+        help="Optional YAML file with advanced GEMM target, schedule, or FP8 backend settings.",
     )
 
 
@@ -388,6 +388,8 @@ class xFuserArgs:
     gemm_high_precision_module_patterns: Optional[str] = None
     gemm_high_precision_prefix_patterns: Optional[str] = None
     gemm_high_precision_suffix_patterns: Optional[str] = None
+    # --gemm_config only: "torchao" keeps TorchAO FP8 where AITER FP8 is the default (RDNA 4, gfx950).
+    fp8_gemm_backend: str = "auto"
     # Model runner specific
     num_iterations: int = 1
     determinism_check: int = 0
@@ -2135,6 +2137,8 @@ class xFuserArgs:
         )
         if has_advanced_targets and not spec.is_tiered:
             raise ValueError("Advanced GEMM target settings require a low/high --gemm_quantization profile.")
+        if self.fp8_gemm_backend != "auto" and not spec.is_pure("fp8"):
+            raise ValueError("fp8_gemm_backend applies only to --gemm_quantization fp8.")
         if self.use_hybrid_gemm_schedule and not spec.is_tiered:
             raise ValueError("Hybrid GEMM scheduling requires a low/high --gemm_quantization profile.")
         if self.hybrid_gemm_schedule is not None and self.num_hybrid_gemm_high_precision_steps is not None:

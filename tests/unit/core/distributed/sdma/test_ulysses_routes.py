@@ -130,6 +130,40 @@ def test_grouped_query_head_groups(fake):
         assert [entry[2:] for entry in transport.log if entry[0] == kind] == [()] * 3 + [("last",)]
 
 
+def test_finish_hands_the_out_inboxes_and_its_own_rows_to_its_consumer(fake, monkeypatch):
+    # Rank 0 of 2, bf16, head dim 2, 2 rows each; 2 head groups of 2 query heads and 1 K/V head.
+    transport, group = fake(0)
+    exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [4, 2, 2], [(0, 0)] * 3, 2)
+    monkeypatch.setattr(ulysses.unpack, "place_heads", lambda *args: pytest.fail("the output was unpacked"))
+    ulysses.begin(group, exchange)
+    packed = []
+    for gi in range(2):
+        elems = exchange.peer_elems(gi) * exchange.world
+        packed.append(torch.arange(elems, dtype=torch.bfloat16) + 100 * gi)
+        ulysses.send(group, gi, packed[-1])
+    handed = []
+
+    def consume(outputs, own):
+        handed.append((list(transport.log), outputs, own))
+        return "consumed"
+
+    # The attention output is Q itself.
+    assert ulysses.finish(group, lambda q, *rest: q, consume=consume) == "consumed"
+    [(log, outputs, (rank, attention))] = handed
+    # Once both groups' outputs have landed, before the call ends.
+    assert log[-1] == ("wait", ulysses.MAX_HEAD_GROUPS + 1, "last")
+    assert transport.log[len(log) :] == [("end",)]
+    outbox = transport.buffers["ulysses_outbox"].local
+    for gi, out in enumerate(outputs):
+        assert out.shape == (2, 1, 2, 2, 2)  # [P][b][s][h][d]
+        assert out.data_ptr() == outbox.data_ptr() + exchange.out_offsets[gi] * 2
+        # This rank's own rows, its Q piece of the group, are not copied into its slot: the
+        # consumer reads them from the attention output.
+        own = packed[gi].view(2, -1)[0, : exchange.piece_elems(gi, 0)].view(1, 2, 2, 2)
+        assert rank == 0 and torch.equal(attention[gi].view(1, 2, 2, 2, 2)[:, 0], own)
+        assert not out[0].any()
+
+
 def test_a_send_out_of_order_leaves_the_call_open(fake):
     transport, group = fake(0)
     exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [2, 2, 2], [(0, 0)] * 3, 1)

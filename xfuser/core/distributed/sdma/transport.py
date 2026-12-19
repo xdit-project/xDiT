@@ -65,8 +65,6 @@ need XDIT_SDMA_ALLOW_UNTESTED=1. ROCm only, within one node.
 """
 
 import ctypes
-import fcntl
-import hashlib
 import os
 import sys
 import threading
@@ -78,7 +76,7 @@ import torch
 import torch.distributed as dist
 
 import xfuser.envs as envs
-from xfuser.core.distributed.sdma.build import LIB_NAME, SOURCE, build, source_hash
+from xfuser.core.distributed.sdma.build import LIB_NAME, OPTIONS, SOURCE, build, library
 from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
@@ -149,27 +147,13 @@ def available() -> bool:
 
 
 def _library_path() -> Path:
-    """XDIT_SDMA_LIB if set; else a library built for this GPU, cached by source, arch and HIP version."""
+    """XDIT_SDMA_LIB if set; else a library built for this GPU (`build.library`)."""
     prebuilt = _env("XDIT_SDMA_LIB")
     if prebuilt:
         if not Path(prebuilt).is_file():
             raise RuntimeError(f"XDIT_SDMA_LIB={prebuilt} is not a file")
         return Path(prebuilt)
-    packaged = SOURCE.with_name(LIB_NAME)
-    stamp = SOURCE.with_name(LIB_NAME + ".source-sha1")
-    if packaged.is_file() and stamp.is_file() and stamp.read_text().strip() == source_hash():
-        return packaged
-    arch = _arch()
-    key = hashlib.sha1(SOURCE.read_bytes() + f" {arch} {torch.version.hip}".encode()).hexdigest()[:12]
-    cache = Path(os.environ.get("XDIT_CACHE_DIR", Path.home() / ".cache" / "xfuser")) / f"sdma_{key}"
-    so = cache / LIB_NAME
-    if not so.exists():
-        cache.mkdir(parents=True, exist_ok=True)
-        with open(cache / "build.lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            if not so.exists():
-                build(cache, [arch])
-    return so
+    return library(SOURCE, LIB_NAME, OPTIONS, build, _arch(), torch.version.hip)
 
 
 def load():

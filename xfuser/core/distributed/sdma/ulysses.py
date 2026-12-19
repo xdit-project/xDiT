@@ -29,7 +29,9 @@ h_tg heads in group g:
 - attention output of group g: bshd [b][P * s_q][h_qg][d]: the rows rank p gets back
   are one contiguous [s_q, h_qg, d] block per batch item.
 - out inbox (shared): [g][P][b][s_q][h_qg][d], unpacked with one copy per group into
-  the [b, s_q, H, d] output, which the output projection reads as [b, s_q, H * d].
+  the [b, s_q, H, d] output, which the output projection reads as [b, s_q, H * d], or
+  read where it is by a consumer that `finish` hands it to, which reads this rank's own
+  rows from the attention output instead.
 
 Each send is a transport route: the copies to every peer, described as (inbox, offset)
 pairs. Group g's input signals on channel g, sent with its last part (the transport's
@@ -579,6 +581,7 @@ def finish(
     process_group: dist.ProcessGroup,
     attend: Attend,
     local: Optional[Sequence[Optional[torch.Tensor]]] = None,
+    consume: Optional[Callable[[List[torch.Tensor], Optional[Tuple[int, List[torch.Tensor]]]], torch.Tensor]] = None,
 ) -> torch.Tensor:
     """Attend group by group and exchange the output back; returns this rank's rows for every head
     as a contiguous [b, s_q, H, d].
@@ -586,6 +589,14 @@ def finish(
     `local[t]`, if given, is this rank's own
     rows for tensor t's reserved inbox rows, [b, heads[t], before + after, d], heads split by
     group like the exchanged ones.
+
+    `consume(outputs, own)`, if given, replaces the unpack, and what it returns is returned:
+    `outputs[g]` is head group g's rows for this rank, [P][b][s_q][h_qg][d] (peer p's at index p),
+    once every group's have landed. They are the out inboxes (over RCCL, the all-to-all's outputs),
+    which the next call writes: `consume` reads them on the stream before it returns. Over SDMA,
+    this rank's own rows are not copied into its slot r: `own` is (r, the attention outputs), each
+    group's [b][P * s_q][h_qg][d], whose rows `out.view(b, P, s_q, h_qg, d)[:, r]` they are. Over
+    RCCL, `own` is None and slot r holds them.
     """
     state = _state(process_group)
     c = state.open
@@ -593,7 +604,7 @@ def finish(
         raise RuntimeError("SDMA Ulysses finish before every group was sent")
     state.open = None
     if c.rccl:
-        return _finish_rccl(process_group, c.exchange, c.groups, attend, local)
+        return _finish_rccl(process_group, c.exchange, c.groups, attend, local, consume)
     g = transport.group_for(process_group)
     ex, P, r, b, d, G = c.exchange, g.world, g.rank, c.exchange.batch, c.exchange.head_dim, c.exchange.groups
     inbox, outbox, elt = _buffers(g, ex)
@@ -612,19 +623,24 @@ def finish(
         held.append(out)
         route = g.route((ex, "out", gi), lambda: _out_copies(g, ex, gi, outbox, elt), MAX_HEAD_GROUPS + gi)
         c.call.send(route, out, stream, last=gi == G - 1)
-        h, s = ex.sizes[gi][0], ex.rows[0]
-        _outbox(outbox, ex, gi, elt)[r].copy_(out.view(b, P, s, h, d)[:, r])
+        if consume is None:
+            h, s = ex.sizes[gi][0], ex.rows[0]
+            _outbox(outbox, ex, gi, elt)[r].copy_(out.view(b, P, s, h, d)[:, r])
 
     s = ex.rows[0]
-    result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=inbox.local.device)
+    outputs = [_outbox(outbox, ex, gi, elt) for gi in range(G)]
+    if consume is None:
+        result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=inbox.local.device)
     for gi in range(G):
         c.call.wait(MAX_HEAD_GROUPS + gi, stream, last=gi == G - 1)
-        unpack.place_heads(result, _outbox(outbox, ex, gi, elt), ex.head_offset(gi, 0))
+        if consume is None:
+            unpack.place_heads(result, outputs[gi], ex.head_offset(gi, 0))
+    result = result.view(b, s, P * ex.heads[0], d) if consume is None else consume(outputs, (r, held))
     # Unless the transport waits for the engines to have read them, the outputs are held for one
     # call. The previous call's have been read by every peer's engines: each peer sent this
     # call's data only after receiving them, and the waits above are behind that data.
     state.held = [] if c.call.end(stream) else held
-    return result.view(b, s, P * ex.heads[0], d)
+    return result
 
 
 def _outbox(outbox, ex, gi, elt):
@@ -653,11 +669,13 @@ def _dense_views(ex, gi, inbox, local):
     return views
 
 
-def _finish_rccl(process_group, ex, packed, attend, local):
+def _finish_rccl(process_group, ex, packed, attend, local, consume):
     """`finish` for a call that exchanges its packed tensors with RCCL all-to-alls."""
     P, b, d = ex.world, ex.batch, ex.head_dim
     s = ex.rows[0]
-    result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=packed[0].device)
+    if consume is None:
+        result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=packed[0].device)
+    outputs = []
     for gi in range(ex.groups):
         got = torch.empty_like(packed[gi])
         dist.all_to_all_single(got, packed[gi], group=process_group)
@@ -678,9 +696,12 @@ def _finish_rccl(process_group, ex, packed, attend, local):
         back = out.reshape(b, P, s, h, d).permute(1, 0, 2, 3, 4).contiguous()
         returned = torch.empty_like(back)
         dist.all_to_all_single(returned, back, group=process_group)
+        if consume is not None:
+            outputs.append(returned)
+            continue
         off = ex.head_offset(gi, 0)
         result[:, :, :, off : off + h].copy_(returned.permute(1, 2, 0, 3, 4))
-    return result.view(b, s, P * ex.heads[0], d)
+    return result.view(b, s, P * ex.heads[0], d) if consume is None else consume(outputs, None)
 
 
 def attention(

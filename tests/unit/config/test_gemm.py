@@ -297,6 +297,36 @@ def test_a6w4_yaml_schedule_is_accepted(runtime, tmp_path):
     assert config.use_hybrid_gemm_schedule
 
 
+def test_yaml_fp8_gemm_backend_keeps_torchao_for_pure_fp8(runtime, tmp_path):
+    path = tmp_path / "gemm.yaml"
+    path.write_text("fp8_gemm_backend: TorchAO\n")
+    config = _args(runtime, gemm_quantization="fp8", gemm_config=str(path))
+
+    config._validate_gemm_quantization_flags()
+    assert config.fp8_gemm_backend == "torchao"
+
+
+@pytest.mark.parametrize("profile", ["none", "fp4", "low=fp4,high=fp8", "int8"])
+def test_fp8_gemm_backend_applies_only_to_pure_fp8(runtime, tmp_path, profile):
+    path = tmp_path / "gemm.yaml"
+    path.write_text("fp8_gemm_backend: torchao\n")
+    config = _args(runtime, gemm_quantization=profile, gemm_config=str(path))
+
+    with pytest.raises(ValueError, match="applies only to --gemm_quantization fp8"):
+        config._validate_gemm_quantization_flags()
+
+
+@pytest.mark.parametrize(("value", "error"), [("aiter", ValueError), (1, TypeError)])
+def test_fp8_gemm_backend_accepts_only_auto_or_torchao(tmp_path, value, error):
+    from xfuser.config.gemm import load_gemm_config
+
+    path = tmp_path / "gemm.yaml"
+    path.write_text(f"fp8_gemm_backend: {value}\n")
+
+    with pytest.raises(error, match="fp8_gemm_backend must be"):
+        load_gemm_config(str(path))
+
+
 def test_tiered_fp8_profile_supports_text_encoder_fp8(runtime):
     config = _args(
         runtime,

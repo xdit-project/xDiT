@@ -350,6 +350,196 @@ def test_mxfp6_q_k_v_are_grouped_only_when_whole_on_this_rank(sharded):
     assert (usp_sdma._mxfp6_qkv(attn) is None) == sharded
 
 
+def _fp8_linear(in_features, out_features, weight, scale):
+    """An AITER per-token FP8 linear holding `weight` and `scale` as if quantized, without AITER."""
+    from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
+
+    linear = xFuserFP8PerTokenLinear(in_features, out_features, bias=False)
+    linear.weight_fp8 = torch.nn.Parameter(weight.to(torch.float8_e4m3fn), requires_grad=False)
+    linear.register_buffer("weight_scale", scale.reshape(1, -1).float())
+    return linear
+
+
+def test_fp8_q_k_v_groups_take_their_rows_and_scales_in_the_plain_layout(monkeypatch):
+    """A head group's FP8 rows and their per-channel scales are those the BF16 grouping takes
+    from the same weights, in its order."""
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    torch.manual_seed(0)
+    weights = [torch.randn(32, 32).to(torch.float8_e4m3fn).float() for _ in range(3)]
+    scales = [torch.arange(32.0) + 100 * i for i in range(3)]
+
+    def attention(linears):
+        attn = torch.nn.Module()
+        attn.heads = 16
+        attn.to_q, attn.to_k, attn.to_v = linears
+        assert usp_sdma._prepare_grouped_qkv(attn, 8)
+        return attn
+
+    def plain(columns):
+        linears = [torch.nn.Linear(c.shape[1], 32, bias=False) for c in columns]
+        for linear, c in zip(linears, columns):
+            linear.weight.data.copy_(c)
+        return attention(linears)
+
+    fp8 = attention([_fp8_linear(32, 32, w, s) for w, s in zip(weights, scales)])
+    rows, scale_rows = plain(weights), plain([s[:, None] for s in scales])
+    assert fp8._xfuser_sdma_qkv_format == "fp8"
+    for g in range(2):
+        weight = getattr(fp8, f"_xfuser_sdma_qkv_w{g}")
+        assert weight.dtype == torch.float8_e4m3fn
+        torch.testing.assert_close(weight.float(), getattr(rows, f"_xfuser_sdma_qkv_w{g}"), rtol=0, atol=0)
+        torch.testing.assert_close(
+            getattr(fp8, f"_xfuser_sdma_qkv_s{g}"), getattr(scale_rows, f"_xfuser_sdma_qkv_w{g}").t(), rtol=0, atol=0
+        )
+
+
+class _OutProjProcessor(_SdmaProcessor):
+    @staticmethod
+    def sdma_out_proj(attn):
+        return attn.to_out[0]
+
+
+# FLUX.3 klein base's attention on 4 Ulysses ranks in 2 head groups: 6 heads of 128 per rank.
+_LAYOUT = (4, ((3,), (3,)), 128)
+
+
+def _out_proj(linear, layout=_LAYOUT):
+    """A module `_prepare_grouped_qkv` set up with `layout`, with `linear` as its output projection."""
+    attn = torch.nn.Module()
+    attn.to_out = torch.nn.ModuleList([linear, torch.nn.Dropout(0.0)])
+    attn._xfuser_sdma_qkv_layout = layout
+    return attn
+
+
+def _fp8_out(in_features=3072):
+    return _fp8_linear(in_features, 64, torch.zeros(64, in_features), torch.ones(64))
+
+
+def _sharded(linear):
+    linear.weight_fp8.placements = ()
+    return linear
+
+
+def _fnuz(linear):
+    linear.weight_fp8 = torch.nn.Parameter(linear.weight_fp8.data.to(torch.float8_e4m3fnuz), requires_grad=False)
+    return linear
+
+
+@pytest.mark.parametrize(
+    ("linear", "layout", "set_up"),
+    [
+        (_fp8_out, _LAYOUT, True),
+        (lambda: torch.nn.Linear(3072, 64), _LAYOUT, False),
+        # FSDP's DTensor; gfx942's FP8 format; inputs that are not the exchange's heads.
+        (lambda: _sharded(_fp8_out()), _LAYOUT, False),
+        (lambda: _fnuz(_fp8_out()), _LAYOUT, False),
+        (_fp8_out, (2, ((3,), (3,)), 128), False),
+        # Rows of 64 elements: AITER quantizes them with its per-group kernel.
+        (lambda: _fp8_out(64), (1, ((1,),), 64), False),
+    ],
+)
+def test_output_projections_are_set_up_where_the_kernel_takes_them(monkeypatch, linear, layout, set_up):
+    monkeypatch.setattr(usp_sdma.unpack_fp8, "load", lambda: None)
+    attn = _out_proj(linear(), layout)
+    assert usp_sdma._prepare_out_proj(attn, _OutProjProcessor("a")) == set_up
+    assert getattr(attn.to_out[0], usp_sdma._FROM_EXCHANGE, False) == set_up
+
+
+def test_output_projections_are_not_set_up_without_the_processor_naming_them(monkeypatch):
+    monkeypatch.setattr(usp_sdma.unpack_fp8, "load", lambda: None)
+    attn = _out_proj(_fp8_out())
+    assert not usp_sdma._prepare_out_proj(attn, _SdmaProcessor("a"))
+    assert not getattr(attn.to_out[0], usp_sdma._FROM_EXCHANGE, False)
+
+
+def test_output_projections_keep_the_unpack_where_the_kernel_does_not_build(monkeypatch):
+    """Without hipcc, say: every process warns and keeps the unpack."""
+
+    def load():
+        raise RuntimeError("unpack_fp8.hip needs hipcc to build")
+
+    warned = []
+    monkeypatch.setattr(usp_sdma.unpack_fp8, "load", load)
+    monkeypatch.setattr(usp_sdma, "warn_once", lambda logger, message, **kwargs: warned.append((message, kwargs)))
+    attn = _out_proj(_fp8_out())
+    assert not usp_sdma._prepare_out_proj(attn, _OutProjProcessor("a"))
+    assert not getattr(attn.to_out[0], usp_sdma._FROM_EXCHANGE)
+    [(message, kwargs)] = warned
+    assert "needs hipcc" in message and kwargs == {"primary_only": False}
+
+
+def test_prepare_reports_the_output_projections_it_sets_up_from_every_process(monkeypatch):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True, world=4)
+    monkeypatch.setattr(usp_sdma, "_PROCESSORS", {})
+    usp_sdma.sdma_processor(_Processor)(_OutProjProcessor)
+    monkeypatch.setattr(usp_sdma.unpack_fp8, "load", lambda: None)
+
+    def grouped(attn, world):
+        attn._xfuser_sdma_qkv_layout = _LAYOUT
+        return True
+
+    monkeypatch.setattr(usp_sdma, "_prepare_grouped_qkv", grouped)
+    logged = []
+    monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: logged.append((message, kwargs)))
+    transformer = torch.nn.Module()
+    for index, linear in enumerate([_fp8_out(), torch.nn.Linear(3072, 64)]):
+        attn = _out_proj(linear)
+        attn.processor, attn.qk_first = _Processor("a"), False
+        transformer.add_module(f"attn{index}", attn)
+    usp_sdma.prepare(SimpleNamespace(transformer=transformer), ["transformer"], cpu_offload=False)
+    assert (
+        "transformer: 1 attention modules quantize their output projection's input where the exchange leaves it.",
+        {"log_from_all_processes": True},
+    ) in logged
+
+
+@pytest.mark.parametrize(
+    ("set_up", "fp8_comms", "dtype", "from_exchange"),
+    [
+        (True, False, torch.bfloat16, True),
+        (False, False, torch.bfloat16, False),
+        # The exchange returns FP8 rows, and the kernel reads bf16.
+        (True, True, torch.bfloat16, False),
+        (True, False, torch.float16, False),
+    ],
+)
+def test_a_call_hands_its_output_projection_to_the_exchange_only_where_it_reads_bf16_rows(
+    monkeypatch, set_up, fp8_comms, dtype, from_exchange
+):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True, world=4)
+    monkeypatch.setattr(usp_sdma.dist, "get_world_size", lambda group: 4)
+    scales = SimpleNamespace() if fp8_comms else None
+    monkeypatch.setattr(usp_sdma, "_overlap_backend", lambda backend, kwargs, attn: ("backend", scales))
+    monkeypatch.setattr(usp_sdma.fp8, "hadamard_wire_dtype", lambda backend: torch.float8_e4m3fn)
+    # 4 ranks x 6 heads of 2 in 2 head groups; USP's [b, H, s, d] output, or the projection's.
+    out = torch.randn(1, 24, 3, 2).to(dtype)
+    handed = []
+
+    def staged(groups, spec, *, out_proj, **kwargs):
+        handed.append(out_proj)
+        return "projected" if out_proj is not None else out
+
+    monkeypatch.setattr(usp_sdma, "staged", staged)
+    attn = SimpleNamespace(_xfuser_sdma_qkv_layout=(4, ((3,), (3,)), 2))
+    out_proj = torch.nn.Linear(48, 5, dtype=dtype)
+    setattr(out_proj, usp_sdma._FROM_EXCHANGE, set_up)
+    result = usp_sdma.grouped_qkv_attention(
+        attn,
+        torch.zeros(1, 3, 16, dtype=dtype),
+        None,
+        backend=None,
+        attention_kwargs={},
+        group=None,
+        quant_pack=lambda *args: None,
+        out_proj=out_proj,
+    )
+    assert handed == [out_proj if from_exchange else None]
+    if from_exchange:
+        assert result == "projected"
+    else:
+        assert torch.equal(result, out_proj(out.transpose(1, 2).flatten(2, 3)))
+
+
 @pytest.mark.parametrize(
     ("mode", "transport", "world", "expected"),
     [

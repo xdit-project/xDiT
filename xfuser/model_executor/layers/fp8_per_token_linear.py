@@ -3,6 +3,9 @@
 The weight is quantized once at load, one scale per output channel. Each call quantizes its input with
 one scale per row (token) and runs hipBLASLt's row-scaled FP8 GEMM through AITER's hipb_mm. The
 quantization and the GEMM are one custom op, so torch.compile keeps both in the compiled region.
+
+With XFUSER_FP8_FF_DOWN_SOLUTION=1, a GEMM that ``fp8_hipblaslt_solutions`` lists runs the listed hipBLASLt
+solution in place of hipBLASLt's heuristic choice, where a check shows it gives the same bytes on a probe.
 """
 
 import functools
@@ -12,6 +15,7 @@ import torch
 import torch.nn as nn
 
 from xfuser.core.utils.aiter_imports import require_aiter
+from xfuser.model_executor.layers import fp8_hipblaslt_solutions as solutions
 from xfuser.model_executor.layers.fp8_linear import _rehome_sentinel
 
 # hipb_mm's row-scaled FP8 GEMM refuses other shapes (AITER gradlib/csrc/hipbsolgemm.cu: N >= 16,
@@ -62,7 +66,7 @@ def _fp8_per_token_gemm(x: torch.Tensor, weight: torch.Tensor, weight_scale: tor
     return aiter.hipb_mm(
         x_fp8,
         weight.t(),
-        solution_index=-1,
+        solution_index=solutions.solution_index(aiter, x.shape[0], weight, weight_scale) if solutions.ENABLED else -1,
         out_dtype=torch.bfloat16,
         scaleA=x_scale,
         scaleB=weight_scale,
@@ -126,8 +130,10 @@ class xFuserFP8PerTokenLinear(nn.Module):
         target = torch.device(device) if device is not None else weight.device
         if target.type == "meta":
             raise RuntimeError("FP8 per-token weights cannot be quantized on meta")
-        _hipblaslt()
+        aiter = _hipblaslt()
         weight_fp8, weight_scale = quantize_weight(weight.detach().to(target))
+        if solutions.ENABLED and target.type == "cuda":
+            solutions.prepare(aiter, weight_fp8, weight_scale)
         self.weight_fp8 = nn.Parameter(weight_fp8, requires_grad=False)
         self.register_buffer("weight_scale", weight_scale, persistent=True)
         if bias is not None and self.bias is not None:

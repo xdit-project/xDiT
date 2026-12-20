@@ -27,6 +27,11 @@ into the full output on every rank, as the stock decode returns it.
 Calls the sharded path does not cover (non-bf16 latents, fewer latent rows than ranks) run diffusers' own decode
 (every rank decodes the whole output); a batch is decoded one sample at a time.
 
+Wan's encoder (AutoencoderKLWan, `install(..., encoder=True)`) is sharded the same way, by bands of whole latent rows
+(8 image rows each): its residual blocks, causal convs, norms and mid-block attention take the bound forwards above;
+its downsamples (a (0, 1, 0, 1) zero pad and a stride-2 3x3 conv) read one halo row from below, and the temporal
+stride-2 conv after them is a GEMM. The encoded bands are all-gathered into the full latent on every rank.
+
 `install(vae, process_group)` binds all of this to one VAE instance; nothing is patched class-wide. A family is
 the class-name prefix of its VAE's modules and a table of forwards by class-name suffix (`_FAMILIES`).
 """
@@ -313,21 +318,22 @@ def _gemm(x2, weight, bias):
 
 
 def _pointwise(conv, x, cache_x=None):
-    """A spatially 1x1 causal conv (kt x 1 x 1, kt >= 1) of x [1, C, T, H, W] (any strides), returned channels-last:
-    one GEMM over the kt frames each output frame sees (cached ones, else zeros, in front)."""
+    """A spatially 1x1 causal conv (kt x 1 x 1, kt >= 1, temporal stride st) of x [1, C, T, H, W] (any strides),
+    returned channels-last: one GEMM over the kt frames each output frame sees (cached ones, else zeros, in front)."""
     _, C, T, H, W = x.shape
     xs = x[0].permute(1, 2, 3, 0)
     kt = conv.kernel_size[0] if len(conv.kernel_size) == 3 else 1
     if kt == 1:
         y = _gemm(xs.reshape(-1, C), conv.weight, conv.bias)
     else:
-        pad = conv._padding[4]
+        pad, st = conv._padding[4], conv.stride[0]
         nc = 0 if cache_x is None else min(cache_x.shape[2], pad)
         front = [cache_x[0, :, cache_x.shape[2] - nc :].permute(1, 2, 3, 0)] if nc else []
         if nc < pad:
             front.insert(0, xs.new_zeros(pad - nc, H, W, C))
         a = torch.cat(front + [xs])
-        cols = torch.cat([a[k : k + T] for k in range(kt)], dim=-1).view(-1, kt * C)
+        T = (a.shape[0] - kt) // st + 1
+        cols = torch.cat([a[k : k + st * (T - 1) + 1 : st] for k in range(kt)], dim=-1).view(-1, kt * C)
         y = torch.addmm(conv.bias, cols, K._w2(conv.weight))  # K order (kt, cin)
     return y.view(T, H, W, -1).permute(3, 0, 1, 2).unsqueeze(0)
 
@@ -352,6 +358,25 @@ def _up_conv(ctx, x, conv):
     a = torch.empty(N, H + 2, W, C, device=x.device, dtype=x.dtype)
     _copy_exchange(ctx, a, x.permute(0, 2, 3, 1), 0, H)
     return K.up_conv2d_halo(a, conv.weight, conv.bias).permute(0, 3, 1, 2)
+
+
+class _DownConv(torch.nn.Module):
+    """Replaces Sequential(ZeroPad2d((0, 1, 0, 1)), Conv2d(3x3, stride 2)) inside an encoder's Resample."""
+
+    def __init__(self, seq, ctx):
+        super().__init__()
+        self.seq = seq
+        self.ctx = ctx
+
+    def forward(self, x):  # [b * t, c, h, w] band rows
+        if not self.ctx.active:
+            return self.seq(x)
+        N, C, H, W = x.shape
+        # output row i reads rows 2i .. 2i + 2: a band of even height needs the halo row below, not the one above
+        a = torch.empty(N, H + 2, W, C, device=x.device, dtype=x.dtype)
+        _copy_exchange(self.ctx, a, x.permute(0, 2, 3, 1), 0, H)
+        conv = self.seq[1]
+        return K.conv_halo(a, conv.weight, conv.bias, stride=2).permute(0, 3, 1, 2)
 
 
 def _dup_up_forward(self, x, first_chunk=False):
@@ -600,6 +625,31 @@ def _sharded_decode(self, z: torch.Tensor, return_dict: Optional[bool] = None):
     return DecoderOutput(sample=video) if kw["return_dict"] else (video,)
 
 
+def _encode_band(self, ctx, x):
+    """One sample: this rank's band of image rows (whole latent rows) through the re-bound encoder, then the latent
+    bands all-gathered."""
+    f = ctx.encode_factor
+    bs = bands(x.shape[-2] // f, ctx.world)
+    ctx.band_heights = [h for _, h in bs]
+    r0, hb = bs[ctx.rank]
+    ctx.active = True
+    try:
+        out = self._xfuser_orig_encode(x.narrow(-2, r0 * f, hb * f))
+    finally:
+        ctx.active = False
+        ctx.bufs.clear()
+    return _gather_rows(ctx, out, -2)
+
+
+def _sharded_encode(self, x: torch.Tensor):
+    """The VAE's own _encode on this rank's band of image rows; returns the whole latent on every rank."""
+    ctx: _Ctx = self._xfuser_sharded_ctx
+    f = ctx.encode_factor
+    if x.dtype != torch.bfloat16 or x.shape[-2] % f or x.shape[-1] % f or x.shape[-2] // f < ctx.world:
+        return self._xfuser_orig_encode(x)  # every rank encodes the whole input
+    return torch.cat([_encode_band(self, ctx, x[i : i + 1]) for i in range(x.shape[0])], dim=0)
+
+
 # module class name without the family prefix -> its sharded forward
 _WAN_FORWARDS = {
     "ResidualBlock": _resblock_forward,
@@ -631,10 +681,11 @@ class _Family:
     forwards: Dict[str, Callable]  # class name without the prefix -> its sharded forward
     replicate: bool = False  # replicate padding instead of zeros
     patched: bool = True  # allows a config patch_size (not Wan's: its patched VAE, TI2V-5B, is another decoder)
+    encoder: bool = False  # the encoder can be sharded too
 
 
 _FAMILIES = {
-    "AutoencoderKLWan": _Family("Wan", _WAN_FORWARDS, patched=False),
+    "AutoencoderKLWan": _Family("Wan", _WAN_FORWARDS, patched=False, encoder=True),
     "AutoencoderKLQwenImage21": _Family("QwenImage21", _WAN_FORWARDS),
     "AutoencoderKLHunyuanVideo15": _Family("HunyuanVideo15", _HV_FORWARDS, replicate=True),
     "AutoencoderKL": _Family("", _GN_FORWARDS),
@@ -656,22 +707,12 @@ def installed(vae) -> bool:
     return hasattr(vae, "_xfuser_sharded_ctx")
 
 
-def install(vae, process_group: Optional[dist.ProcessGroup] = None, halo: str = "auto") -> str:
-    """Make `vae.decode` a row-sharded decode over `process_group` (default: the world). Collective. Only the decoder
-    is touched (an encoder can be parallelized separately). Returns the halo transport used ("nccl", "sdma" or
-    "sdma_kernel")."""
-    if not supports(vae):
-        raise ValueError(
-            f"the sharded VAE decode supports {', '.join(_FAMILIES)} in bf16 without patching or tiling, not "
-            f"{type(vae).__name__}"
-        )
-    family = _FAMILIES[type(vae).__name__]
-    group = process_group if process_group is not None else dist.group.WORLD
-    ctx = _Ctx(group, halo, family.replicate)
-    ctx.decode_kwargs = {"return_dict": False} if "return_dict" in inspect.signature(vae._decode).parameters else {}
-    # the post-quant conv runs inside the VAE's _decode on the band, so it is bound too (a GEMM, see _gemm)
-    post_quant = [vae.post_quant_conv] if getattr(vae, "post_quant_conv", None) is not None else []
-    for m in [*vae.decoder.modules(), *post_quant]:
+def supports_encoder(vae) -> bool:
+    return supports(vae) and _FAMILIES[type(vae).__name__].encoder
+
+
+def _bind_modules(modules, family, ctx):
+    for m in modules:
         name = type(m).__name__
         if not name.startswith(family.prefix):
             continue
@@ -682,8 +723,40 @@ def install(vae, process_group: Optional[dist.ProcessGroup] = None, halo: str = 
             up, conv = m.resample[0], m.resample[1]
             assert getattr(up, "mode", None) == "nearest-exact" and conv.kernel_size == (3, 3)
             m.resample = _UpConv(m.resample, ctx)
+        elif name == "Resample" and m.mode in ("downsample2d", "downsample3d"):
+            pad, conv = m.resample[0], m.resample[1]
+            assert tuple(pad.padding) == (0, 1, 0, 1) and conv.kernel_size == (3, 3) and conv.stride == (2, 2)
+            assert conv.padding == (0, 0)
+            m.resample = _DownConv(m.resample, ctx)
+
+
+def install(vae, process_group: Optional[dist.ProcessGroup] = None, halo: str = "auto", encoder: bool = False) -> str:
+    """Make `vae.decode` a row-sharded decode over `process_group` (default: the world), and with `encoder` also
+    `vae.encode` a row-sharded encode (see `supports_encoder`). Collective. Returns the halo transport used ("nccl",
+    "sdma" or "sdma_kernel")."""
+    if not supports(vae):
+        raise ValueError(
+            f"the sharded VAE decode supports {', '.join(_FAMILIES)} in bf16 without patching or tiling, not "
+            f"{type(vae).__name__}"
+        )
+    if encoder and not supports_encoder(vae):
+        raise ValueError(f"the sharded VAE encode does not support {type(vae).__name__}")
+    family = _FAMILIES[type(vae).__name__]
+    group = process_group if process_group is not None else dist.group.WORLD
+    ctx = _Ctx(group, halo, family.replicate)
+    ctx.decode_kwargs = {"return_dict": False} if "return_dict" in inspect.signature(vae._decode).parameters else {}
+    # the post-quant conv runs inside the VAE's _decode on the band, so it is bound too (a GEMM, see _gemm)
+    post_quant = [vae.post_quant_conv] if getattr(vae, "post_quant_conv", None) is not None else []
+    _bind_modules([*vae.decoder.modules(), *post_quant], family, ctx)
     vae._xfuser_sharded_ctx = ctx
     vae._xfuser_orig_decode = vae._decode
     vae._decode = types.MethodType(_sharded_decode, vae)
-    logger.info(f"sharded {type(vae).__name__} decode on {ctx.world} ranks, halos over {ctx.halo_kind}")
+    if encoder:
+        resamples = [m for m in vae.encoder.modules() if type(m).__name__ == f"{family.prefix}Resample"]
+        ctx.encode_factor = 2 ** sum(m.mode.startswith("downsample") for m in resamples)
+        _bind_modules([*vae.encoder.modules(), vae.quant_conv], family, ctx)
+        vae._xfuser_orig_encode = vae._encode
+        vae._encode = types.MethodType(_sharded_encode, vae)
+    what = "decode and encode" if encoder else "decode"
+    logger.info(f"sharded {type(vae).__name__} {what} on {ctx.world} ranks, halos over {ctx.halo_kind}")
     return ctx.halo_kind

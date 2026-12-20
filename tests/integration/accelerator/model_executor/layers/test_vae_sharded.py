@@ -167,6 +167,79 @@ def test_sharded_decode_over_nccl_matches_stock(accelerator_ranks, world_size, f
     accelerator_ranks(_worker, world_size=world_size, timeout=600, args=(_family(family), ("nccl",)))
 
 
+def _encode_worker(rank, world_size, init_method, halos):
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.model_executor.layers.vae_sharded import decode as wsd
+
+    torch.cuda.set_device(rank)
+    dist.init_process_group("nccl", init_method=init_method, rank=rank, world_size=world_size)
+    try:
+        # an I2V condition: one image frame, then zeros; 9 frames = a 1-frame and two 4-frame encoder calls
+        g = torch.Generator(device="cuda").manual_seed(1)
+        x = torch.zeros(1, 3, 9, 128, 192, device="cuda", dtype=torch.bfloat16)
+        x[:, :, :1] = torch.rand(1, 3, 1, 128, 192, device="cuda", generator=g).mul(2).sub(1).to(x.dtype)
+        x[:, :, 5:] = 0.5 * x[:, :, :1]  # frames past the temporal downsamples' first call are not all zero
+        with torch.inference_mode():
+            ref = _small_vae("wan").float().encode(x.float()).latent_dist.mean
+        outs = {}
+        for halo in halos:
+            vae = _small_vae("wan")
+            assert wsd.install(vae, None, halo=halo, encoder=True) == halo
+            with torch.inference_mode():
+                for _ in range(2):  # a second encode reuses the history buffers
+                    out = vae.encode(x).latent_dist.mean.float()
+            assert out.shape == ref.shape
+            rel = float((out - ref).norm() / ref.norm())
+            assert rel < 2e-2, f"{halo}: sharded encode differs from the fp32 encode by {rel:.3e}"
+            outs[halo] = out
+        if len(outs) == 2:
+            a, b = outs.values()
+            assert torch.equal(a, b), "the halo transports must give bitwise equal latents"
+        with torch.inference_mode():
+            # bands of one or two latent rows
+            xs = x[..., : 8 * (2 * world_size - 1), :]
+            small_ref = _small_vae("wan").float().encode(xs.float()).latent_dist.mean
+            small = vae.encode(xs).latent_dist.mean.float()
+            rel = float((small - small_ref).norm() / small_ref.norm())
+            assert rel < 2e-2, f"two-row bands differ from the fp32 encode by {rel:.3e}"
+            # fewer latent rows than ranks: every rank runs diffusers' own encode
+            xt = x[..., : 8 * (world_size - 1), :]
+            sharded, real = [], wsd._encode_band
+            wsd._encode_band = lambda *a: sharded.append(1) or real(*a)
+            try:
+                own = vae.encode(xt).latent_dist.mean.float()
+            finally:
+                wsd._encode_band = real
+            assert not sharded, "fewer latent rows than ranks must not take the sharded path"
+            stock = _small_vae("wan").encode(xt).latent_dist.mean.float()
+            assert float((own - stock).norm() / stock.norm()) < 2e-2
+            # the decode installed with it still matches the decode installed alone
+            z = torch.randn(1, *_LATENTS["wan"], device="cuda", dtype=torch.bfloat16, generator=g)
+            alone = _small_vae("wan")
+            wsd.install(alone, None, halo=halos[-1])
+            assert torch.equal(vae.decode(z).sample, alone.decode(z).sample)
+        dist.barrier()
+    finally:
+        from xfuser.core.distributed.parallel_state import destroy_model_parallel
+
+        destroy_model_parallel()
+        dist.destroy_process_group()
+
+
+@pytest.mark.parametrize("world_size", [2, 4])
+def test_sharded_encode_over_nccl_matches_stock(accelerator_ranks, world_size):
+    accelerator_ranks(_encode_worker, world_size=world_size, timeout=600, args=(("nccl",),))
+
+
+@pytest.mark.rocm
+@pytest.mark.parametrize("world_size", [2, 4])
+@pytest.mark.parametrize("sdma", ["sdma", "sdma_kernel"])
+def test_sharded_encode_over_sdma_matches_nccl_bitwise(accelerator_ranks, world_size, sdma):
+    accelerator_ranks(_encode_worker, world_size=world_size, timeout=600, args=(("nccl", sdma),))
+
+
 @pytest.mark.rocm
 @pytest.mark.parametrize("family", _FAMILIES)
 @pytest.mark.parametrize("world_size", [2, 4])

@@ -80,7 +80,7 @@ jobs:
       RUN_TESTS: ${{ inputs.run_tests && 'true' || 'false' }}
       PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
     steps:
-      - name: Checkout nightly configuration
+      - name: Checkout request parser
         if: github.event_name == 'schedule'
         uses: actions/checkout@v4
         with:
@@ -90,20 +90,6 @@ jobs:
         if: github.event_name == 'schedule'
         run: |
           python3 .github/scripts/rocm_ci_request.py --schedule
-
-      - name: Select nightly configuration source
-        if: github.event_name == 'schedule' && env.BENCHMARKS != ''
-        run: |
-          # The downstream image copies xDiT's .ci/configs/*.yaml into its upstream benchmark config directory.
-          shopt -s nullglob
-          configs=(.ci/configs/*.yaml)
-          if [ "${#configs[@]}" -eq 0 ]; then
-            echo "DOWNSTREAM_CONFIGS=true" >> "$GITHUB_ENV"
-            echo "No xDiT benchmark configs found; using downstream nightly configs."
-          else
-            echo "DOWNSTREAM_CONFIGS=false" >> "$GITHUB_ENV"
-            echo "Using xDiT benchmark configs."
-          fi
 
       - name: Checkout trusted comment parser
         if: github.event_name == 'issue_comment'
@@ -142,7 +128,7 @@ jobs:
             echo "::error::Invalid comment time: '${COMMENT_CREATED_AT}'"
             exit 1
           fi
-          if ! pushes=$(gh api --method GET --paginate "repos/${head_repo}/activity" \
+          if ! pushes=$(gh api --method GET "repos/${head_repo}/activity" \
             -f ref="refs/heads/${head_ref}" -f direction=desc -f per_page=100 --jq '.[]' 2>/dev/null); then
             # The workflow token belongs to this repository. The push log of a public fork can also
             # be read without a token.
@@ -497,18 +483,21 @@ jobs:
       - name: Comment final result on PR
         if: >-
           always() && !cancelled() &&
-          steps.request.outputs.pr_number != '' &&
+          (github.event_name == 'issue_comment' || steps.request.outputs.pr_number != '') &&
           steps.wait.outputs.continued != 'true'
         env:
-          RESULT_PR_NUMBER: ${{ steps.request.outputs.pr_number }}
+          # A comment request that failed before validation still has the PR it was posted on.
+          RESULT_PR_NUMBER: ${{ steps.request.outputs.pr_number || github.event.issue.number }}
           WAIT_OUTCOME: ${{ steps.wait.outcome }}
           HARDWARE_URL: ${{ steps.wait.outputs.hardware_url }}
         run: |
-          result=failed
-          if [[ "$WAIT_OUTCOME" == success ]]; then
-            result=completed
-          fi
+          case "$WAIT_OUTCOME" in
+            success) result="CI run completed" ;;
+            # A step before the wait failed, e.g. the command could not be read or the request was invalid.
+            skipped) result="CI request could not be started" ;;
+            *) result="CI run failed" ;;
+          esac
           url=${HARDWARE_URL:-${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}}
           gh api --method POST \
             "repos/${GITHUB_REPOSITORY}/issues/${RESULT_PR_NUMBER}/comments" \
-            -f body="CI run ${result}, ${url}"
+            -f body="${result}, ${url}"

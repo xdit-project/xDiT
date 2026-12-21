@@ -10,6 +10,7 @@ import functools
 import torch
 
 from xfuser.core.attention.requirements import FIRST_OF
+from xfuser.envs import get_device, get_device_name, get_timing_module
 
 # The symbol moved modules between versions; both spellings are alive in the
 # wild. FIRST_OF gates on either resolving and hands back whichever does, so
@@ -45,9 +46,12 @@ def prepare(block_sizes=(128,), device=None) -> None:
     if _create is None:
         _create = CREATE_HADAMARD.resolve()
     if device is None:
-        if not torch.cuda.is_available():
+        # Gate on the effective device: MUSA/MPS/CPU keep the base early return
+        # (torch.cuda.is_available() was False there); the device index names the
+        # real accelerator.
+        if get_device_name() not in ("cuda", "npu"):
             return
-        device = f"cuda:{torch.cuda.current_device()}"
+        device = str(get_device(get_timing_module().current_device()))
     for block_r in block_sizes:
         matrix(block_r, device)
 

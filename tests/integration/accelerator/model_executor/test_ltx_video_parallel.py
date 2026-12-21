@@ -5,8 +5,7 @@ gathered output with diffusers' LTXVideoTransformer3DModel run unsplit on the
 same device. The token count is odd, so Ulysses has to pad the sequence and keep
 the padded keys out of attention; prompts of different lengths and an
 image-to-video per-token timestep exercise the CFG slicing of every batch-shaped
-input. Ulysses needs yunchang's long-context attention, which is only enabled
-with an accelerator, so these ranks run on GPUs. Nothing is downloaded.
+input. These ranks run on GPUs. Nothing is downloaded.
 """
 
 from types import SimpleNamespace

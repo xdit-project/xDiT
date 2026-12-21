@@ -1,13 +1,17 @@
 from abc import ABCMeta
 import random
-from typing import List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import numpy as np
 import torch
 from torch.cuda import manual_seed as device_manual_seed
 from torch.cuda import manual_seed_all as device_manual_seed_all
-from diffusers import DiffusionPipeline
 import torch.distributed
+
+if TYPE_CHECKING:
+    # The diffusers pipelines load torchao, which queries the device on ROCm
+    # at import (#1041).
+    from diffusers import DiffusionPipeline
 
 try:
     import torch_musa  # noqa: F401
@@ -49,9 +53,13 @@ from .parallel_state import (
     get_pipeline_parallel_world_size,
     get_pp_group,
     get_ring_parallel_world_size,
+    get_attention2d_row_group,
+    get_attention2d_col_group,
+    is_attention2d_enabled,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_tensor_model_parallel_world_size,
+    get_ulysses_parallel_world_size,
     init_distributed_environment,
     initialize_model_parallel,
     model_parallel_is_initialized,
@@ -148,6 +156,10 @@ class RuntimeState(metaclass=ABCMeta):
             self.runtime_config.attention_a2a,
             self.attention_backend,
         )
+        if self.runtime_config.pre_attention_monokernel:
+            from xfuser.model_executor.layers.monokernel import require_pre_attention_monokernel
+
+            require_pre_attention_monokernel()
         cross_attention_backend = self._select_cross_attention_backend(config)
         self.set_cross_attention_backend(cross_attention_backend)
         self.fp8_comms = Fp8CommsState.from_config(config)
@@ -169,15 +181,40 @@ class RuntimeState(metaclass=ABCMeta):
                 sequence_parallel_degree=parallel_config.sp_degree,
                 ulysses_degree=parallel_config.ulysses_degree,
                 ring_degree=parallel_config.ring_degree,
+                attn2d_row_degree=getattr(parallel_config, "attn2d_row_degree", 1),
+                attn2d_col_degree=getattr(parallel_config, "attn2d_col_degree", 1),
                 tensor_parallel_degree=parallel_config.tp_degree,
                 pipeline_parallel_degree=parallel_config.pp_degree,
                 fully_shard_degree=parallel_config.fs_degree,
                 vae_parallel_size=parallel_config.vae_parallel_size,
                 use_parallel_vae=parallel_config.use_parallel_vae,
             )
+        configured_mesh = (
+            getattr(parallel_config, "attn2d_row_degree", 1),
+            getattr(parallel_config, "attn2d_col_degree", 1),
+        )
+        attention2d = is_attention2d_enabled()
+        if configured_mesh != (1, 1) or attention2d:
+            actual_mesh = (
+                (
+                    torch.distributed.get_world_size(get_attention2d_col_group()),
+                    torch.distributed.get_world_size(get_attention2d_row_group()),
+                )
+                if attention2d
+                else (1, 1)
+            )
+            if configured_mesh != actual_mesh:
+                raise ValueError(
+                    f"Configured Attention2D mesh {configured_mesh} does not match initialized mesh {actual_mesh}"
+                )
 
     def destroy_distributed_env(self):
-        shutdown_attention_a2a()
+        from xfuser.model_executor.layers.monokernel import shutdown_monokernel
+
+        try:
+            shutdown_monokernel()
+        finally:
+            shutdown_attention_a2a()
         if model_parallel_is_initialized():
             destroy_model_parallel()
         destroy_distributed_environment()
@@ -303,7 +340,12 @@ class RuntimeState(metaclass=ABCMeta):
                 )
             link = link._fallback
 
-        if self.parallel_config.ring_degree > 1:
+        attention2d = (
+            getattr(self.parallel_config, "attn2d_row_degree", 1)
+            * getattr(self.parallel_config, "attn2d_col_degree", 1)
+            > 1
+        )
+        if self.parallel_config.ring_degree > 1 or attention2d:
             # Ring merges per-rank partials on a softmax log-sumexp. Whether a
             # backend has one can depend on the build and the device, so the
             # spec answers with a predicate and its reason is the message.
@@ -319,7 +361,8 @@ class RuntimeState(metaclass=ABCMeta):
                 if no_ring is not None:
                     through = "" if link is spec else f" serves other shapes through {link.type.value}, which"
                     raise RuntimeError(
-                        f"{attention_backend.value}{through} cannot be used with ring parallelism: {no_ring}"
+                        f"{attention_backend.value}{through} cannot be used with "
+                        f"{'Attention2D' if attention2d else 'ring'} parallelism: {no_ring}"
                     )
                 link = link._fallback
 
@@ -365,7 +408,7 @@ class RuntimeState(metaclass=ABCMeta):
 
 
 class UnetRuntimeState(RuntimeState):
-    def __init__(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def __init__(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         super().__init__(config)
         self.sanity_check()
 
@@ -400,7 +443,7 @@ class DiTRuntimeState(RuntimeState):
     # attention runs, because the advance happens at the top of the forward.
     forward_step: Optional[torch.Tensor] = None
 
-    def __init__(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def __init__(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         self.attention_schedule: Optional[AttentionSchedule] = None
         self.schedule_total_steps: Optional[int] = None
         self.gemm_schedule: Optional[GemmPrecisionSchedule] = None
@@ -421,7 +464,7 @@ class DiTRuntimeState(RuntimeState):
             # Keeps backward compatatability with existing pipeline classes.
             pass
 
-    def _check_pipeline_class_name(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def _check_pipeline_class_name(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         self.cogvideox = False
         self.consisid = False
         self.hunyuan_video = False
@@ -692,7 +735,7 @@ class DiTRuntimeState(RuntimeState):
 
     def _check_model_and_parallel_config(
         self,
-        pipeline: DiffusionPipeline,
+        pipeline: "DiffusionPipeline",
         parallel_config: ParallelConfig,
     ):
         num_heads = self._get_model_attention_heads(pipeline)
@@ -704,7 +747,7 @@ class DiTRuntimeState(RuntimeState):
                 f"{ulysses_degree}."
             )
 
-    def _get_model_attention_heads(self, pipeline: DiffusionPipeline) -> int:
+    def _get_model_attention_heads(self, pipeline: "DiffusionPipeline") -> int:
         # Allows models to override their number of attention heads, for Ulysses Anything
         if hasattr(pipeline.transformer.config, "num_attention_heads"):
             return pipeline.transformer.config.num_attention_heads
@@ -1068,10 +1111,11 @@ def _default_engine_config() -> EngineConfig:
     if model_parallel_is_initialized():
         args.data_parallel_degree = get_data_parallel_world_size()
         args.use_cfg_parallel = get_classifier_free_guidance_world_size() > 1
-        # The sequence-parallel group splits into Ulysses and ring subgroups
-        # only where yunchang can build them; its size is the product either way.
         args.ring_degree = get_ring_parallel_world_size()
-        args.ulysses_degree = get_sequence_parallel_world_size() // args.ring_degree
+        args.ulysses_degree = get_ulysses_parallel_world_size()
+        if is_attention2d_enabled():
+            args.attn2d_row_degree = torch.distributed.get_world_size(get_attention2d_col_group())
+            args.attn2d_col_degree = torch.distributed.get_world_size(get_attention2d_row_group())
         args.pipefusion_parallel_degree = get_pipeline_parallel_world_size()
         args.tensor_parallel_degree = get_tensor_model_parallel_world_size()
         args.fully_shard_degree = get_fully_shard_world_size()
@@ -1103,7 +1147,7 @@ def get_runtime_state():
 
 
 def initialize_runtime_state(
-    pipeline: Optional[DiffusionPipeline] = None, engine_config: Optional[EngineConfig] = None
+    pipeline: Optional["DiffusionPipeline"] = None, engine_config: Optional[EngineConfig] = None
 ):
     global _RUNTIME
     if _RUNTIME is not None:

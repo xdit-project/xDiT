@@ -13,13 +13,7 @@ logger = logging.getLogger(__name__)
 
 def _use_aiter_fp8_rdna4() -> bool:
     """True on ROCm gfx1200 (Navi 44) or gfx1201 (Navi 48) with AITER present."""
-    if not _is_hip():
-        return False
-    try:
-        import aiter  # noqa: F401
-    except ImportError:
-        return False
-    return PACKAGES_CHECKER._on_rdna4()
+    return _is_hip() and PACKAGES_CHECKER.packages_info.get("has_aiter", False) and PACKAGES_CHECKER._on_rdna4()
 
 
 def log(message: str, debug=False, log_from_all_processes: bool = False) -> None:
@@ -42,9 +36,14 @@ def is_last_process() -> bool:
     Checks based on env rank and world size if this is last process in
     Has to be the last process, as legacy xDiT models only produce the
     output on the last GPU.
+
+    A single process (no RANK/WORLD_SIZE set, e.g. a plain unit test or a
+    non-launched run) is its own last process. runner.main() sets these to
+    "0"/"1" up front; defaulting here keeps callers such as log() safe even
+    when that module was never imported.
     """
-    rank = int(os.environ.get("RANK"))
-    world_size = int(os.environ.get("WORLD_SIZE"))
+    rank = int(os.environ.get("RANK", "0"))
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
     return rank == world_size - 1
 
 
@@ -110,6 +109,19 @@ def _get_fp8_kernel_preference():
     return KernelPreference.AUTO
 
 
+# Measured on gfx942: hipBLASLt runs the row-scaled FP8 GEMM as fast as the tensor-scaled one, and the
+# compiled graph fuses each row's amax into its quantization, which a tensor scale needs a reduction
+# pass for first.
+_ARCHS_PREFERRING_FP8_ROW_SCALES = ("gfx942",)
+
+
+def prefers_fp8_row_scales() -> bool:
+    """Whether dynamic FP8 linears run faster on this device with per-row than with per-tensor scales."""
+    from xfuser.core.attention.requirements import device_arch
+
+    return device_arch().split(":")[0] in _ARCHS_PREFERRING_FP8_ROW_SCALES
+
+
 # Smallest value the dynamic activation scale may be derived from. Without it a tensor whose values
 # are all zero gets scale = max_abs / 448 = 0, and quantizing divides by that scale, so the layer
 # returns all NaN instead of the bias. Zeros arrive in normal use: a model that zero-pads its text
@@ -119,6 +131,19 @@ def _get_fp8_kernel_preference():
 # path, and only binds when the largest value in the tensor is below it, so nothing else moves:
 # measured bit-identical output on ordinary activations.
 FP8_ACTIVATION_SCALE_FLOOR = 1e-12
+
+
+def build_torchao_fp8_config(*, row_scales: bool = False):
+    """The TorchAO dynamic FP8 linear config, with per-row or per-tensor scales."""
+    from torchao.quantization.granularity import PerRow, PerTensor
+    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig
+
+    return Float8DynamicActivationFloat8WeightConfig(
+        granularity=PerRow() if row_scales else PerTensor(),
+        set_inductor_config=False,
+        kernel_preference=_get_fp8_kernel_preference(),
+        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
+    )
 
 
 def _float8_tensor_op_table(float8_cls: type) -> dict:
@@ -141,8 +166,9 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
     1. Init-time aten op bugs:
        FSDP2 calls torch.chunk which passes aten.split.Tensor with dim as a kwarg,
        but the existing Float8Tensor handler expects 3 positional args which raises
-       a ValueError. We fix split and add new_empty/new_zeros/copy_/view handlers for
-       the param-management ops FSDP2 calls during _init_sharded_param.
+       a ValueError. On inference tensors torch.chunk and narrow arrive undecomposed.
+       We fix split, add chunk/narrow, and add new_empty/new_zeros/copy_/view handlers
+       for the param-management ops FSDP2 calls during _init_sharded_param.
 
     2. Forward-time subclass loss:
        FSDP2 all-gather reconstructs sharded params as plain torch.Tensors,
@@ -199,6 +225,28 @@ def _patch_torchao_float8_fsdp2() -> list[str]:
 
     table[split_op] = _split
     patched.append("aten.split.Tensor")
+
+    # aten.chunk.default: chunk decomposes to split only when autograd is active. On inference
+    # tensors (the runner loads under torch.inference_mode) FSDP2's torch.chunk reaches here
+    # undecomposed, and the fallthrough below would shard the raw qdata without its scale.
+    def _chunk(func, types, args, kwargs):
+        tensor, chunks = args[0], args[1]
+        dim = args[2] if len(args) > 2 else kwargs.get("dim", 0)
+        split_size = max(-(-tensor.size(dim) // chunks), 1)
+        return _split(split_op, types, (tensor, split_size, dim), {})
+
+    table[aten.chunk.default] = _chunk
+    patched.append("aten.chunk.default")
+
+    # aten.narrow.default: likewise undecomposed on inference tensors. FSDP2 narrows the padded
+    # shard buffer and copy_s into it, so the result must be a view sharing the buffer's qdata.
+    def _narrow(func, types, args, kwargs):
+        tensor, dim, start, length = args
+        new_qdata = aten.narrow.default(tensor.qdata, dim, start, length)
+        return _make_float8(tensor, new_qdata, list(new_qdata.shape))
+
+    table[aten.narrow.default] = _narrow
+    patched.append("aten.narrow.default")
 
     # aten.new_empty: FSDP2 calls _chunk_with_empty which pads short chunk lists with size-0 tensors
     def _new_empty(_, _t, args, kwargs):
@@ -315,6 +363,8 @@ _TORCHAO_FLOAT8_FSDP2_PATCHES: list[str] = []
 _REQUIRED_TORCHAO_FLOAT8_FSDP2_PATCHES = frozenset(
     {
         "aten.split.Tensor",
+        "aten.chunk.default",
+        "aten.narrow.default",
         "aten.new_empty.default",
         "aten.new_zeros.default",
         "aten.copy_.default",
@@ -444,15 +494,36 @@ def _replace_linear_leaves(
     return replaced
 
 
+def fuse_wan_self_attention_qkv(model: torch.nn.Module) -> None:
+    """Give every Wan self-attention in ``model`` one Q/K/V projection, ``to_qkv``.
+
+    The separate projections are removed, so they are neither quantized nor kept.
+    """
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    for module in model.modules():
+        if isinstance(module, WanAttention) and not module.is_cross_attention and not module.fused_projections:
+            module.fuse_projections()
+            del module.to_q, module.to_k, module.to_v
+
+
 def quantize_linear_layers_to_aiter_int8(
     model: torch.nn.Module,
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     device: torch.device | str | None = None,
+    fuse_qkv: bool = False,
 ) -> int:
-    """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear."""
+    """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear.
+
+    ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, which the
+    pre-attention monokernel runs as one.
+    """
     from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
 
     from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
+
+    if fuse_qkv:
+        fuse_wan_self_attention_qkv(model)
 
     def select(module: torch.nn.Linear, name: str) -> bool:
         return (
@@ -480,10 +551,13 @@ def quantize_linear_layers_to_fp8(
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     include_suffixes: Optional[Tuple[str, ...]] = None,
     device: Optional[torch.device] = None,
+    row_scales: bool = False,
 ) -> None:
-    """Quantize all linear layers in the given module or module list to FP8."""
-    from torchao.quantization.granularity import PerTensor
-    from torchao.quantization.quant_api import Float8DynamicActivationFloat8WeightConfig, quantize_, _is_linear
+    """Quantize all linear layers in the given module or module list to FP8.
+
+    row_scales: one scale per activation row and weight output channel instead of one per tensor.
+    """
+    from torchao.quantization.quant_api import quantize_, _is_linear
 
     requested_filter = filter_fn
 
@@ -494,12 +568,7 @@ def quantize_linear_layers_to_fp8(
             return requested_filter(mod, fqn)
         return not include_suffixes or fqn.endswith(include_suffixes)
 
-    config = Float8DynamicActivationFloat8WeightConfig(
-        granularity=PerTensor(),
-        set_inductor_config=False,
-        kernel_preference=_get_fp8_kernel_preference(),
-        activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-    )
+    config = build_torchao_fp8_config(row_scales=row_scales)
     if isinstance(module_or_module_list_to_quantize, torch.nn.Module):
         module_or_module_list_to_quantize = [module_or_module_list_to_quantize]
     for module in module_or_module_list_to_quantize:
@@ -581,17 +650,22 @@ def quantize_linear_layers_to_fp6(
     filter_fn: Callable[[torch.nn.Module, str], bool] | None = None,
     device: torch.device | None = None,
     offload_to_cpu: bool = False,
+    fuse_qkv: bool = False,
 ) -> int:
     """Replace selected ``nn.Linear`` leaves with AITER MXFP6 linears.
 
     The source module remains fully intact until the packed replacement is
     installed. ``device`` is the transient packing/final device;
     ``offload_to_cpu`` evicts each converted leaf immediately after packing.
+    ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, and also
+    packs each fused projection for the pre-attention monokernel's A6W6 host.
     Returns the number of leaves replaced.
     """
 
     from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
+    if fuse_qkv:
+        fuse_wan_self_attention_qkv(model)
     replaced = 0
     for name, module in list(model.named_children()):
         full_name = f"{parent_name}.{name}" if parent_name else name
@@ -607,6 +681,7 @@ def quantize_linear_layers_to_fp6(
                 bias=module.bias is not None,
                 device="meta",
                 dtype=weight.dtype,
+                host_layout=fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0,
             )
             fp6_layer.train(module.training)
             fp6_layer.load_and_quantize_weights(weight, bias, device=device)
@@ -621,6 +696,7 @@ def quantize_linear_layers_to_fp6(
                 filter_fn=filter_fn,
                 device=device,
                 offload_to_cpu=offload_to_cpu,
+                fuse_qkv=fuse_qkv,
             )
     return replaced
 
@@ -812,6 +888,47 @@ def quantize_linear_layers_to_fp4(
             )
 
 
+def module_has_nvfp4_weights(module: torch.nn.Module) -> bool:
+    return any(
+        type(param).__name__ == "NVFP4Tensor" and type(param).__module__.startswith("torchao.")
+        for param in module.parameters()
+    )
+
+
+def move_module_to_device(module: torch.nn.Module, device) -> torch.nn.Module:
+    """``module.to(device)``, except for modules holding torchao NVFP4 weights.
+
+    ``Module.to`` cannot be used once NVFP4 weights are present: ``Module._apply`` asks every
+    parameter for ``aten._has_compatible_shallow_copy_type``, which ``NVFP4Tensor`` does not
+    implement. Such modules have each off-device parameter and buffer moved on its own instead;
+    tensors already on ``device`` are left untouched, and tied parameters stay tied.
+    """
+    if device is None:
+        return module
+    if not module_has_nvfp4_weights(module):
+        return module.to(device)
+    target = torch.device(device)
+
+    def on_target(tensor):
+        return tensor.device.type == target.type and (target.index is None or tensor.device.index == target.index)
+
+    moved = {}
+    for submodule in module.modules():
+        for name, param in list(submodule._parameters.items()):
+            if param is None or on_target(param):
+                continue
+            if id(param) not in moved:
+                moved[id(param)] = torch.nn.Parameter(param.detach().to(target), requires_grad=param.requires_grad)
+            submodule._parameters[name] = moved[id(param)]
+        for name, buffer in list(submodule._buffers.items()):
+            if buffer is None or on_target(buffer):
+                continue
+            if id(buffer) not in moved:
+                moved[id(buffer)] = buffer.to(target)
+            submodule._buffers[name] = moved[id(buffer)]
+    return module
+
+
 def quantize_linear_layers_to_nvfp4(
     module_or_module_list_to_quantize: torch.nn.Module | torch.nn.ModuleList,
     fp8_layers: tuple[str] = None,
@@ -880,9 +997,11 @@ def quantize_linear_layers_to_nvfp4(
                 layer_min = min(mod.out_features, mod.in_features)
                 if layer_min < min_layer_size:
                     return False
+            # One bf16 layer at a time, so an offloaded module never has all its bf16 weights on the device.
+            move_module_to_device(mod, device)
             return True
 
-        quantize_(module, config=nvfp4_config, filter_fn=nvfp4_filter_fn, device=device)
+        quantize_(module, config=nvfp4_config, filter_fn=nvfp4_filter_fn)
 
         if fp8_layers or fp8_suffix_layers:
             from torchao.quantization.granularity import PerTensor
@@ -900,9 +1019,15 @@ def quantize_linear_layers_to_nvfp4(
                     return False
                 if filter_fn is not None and not filter_fn(mod, fqn):
                     return False
-                return _layer_uses_fp8_override(fqn, fp8_layers, fp8_suffix_layers)
+                if not _layer_uses_fp8_override(fqn, fp8_layers, fp8_suffix_layers):
+                    return False
+                move_module_to_device(mod, device)
+                return True
 
-            quantize_(module, config=fp8_config, filter_fn=fp8_filter_fn, device=device)
+            quantize_(module, config=fp8_config, filter_fn=fp8_filter_fn)
+
+        # Not quantize_(device=...): it ends with Module.to on the parent, which NVFP4 weights reject.
+        move_module_to_device(module, device)
 
     log(
         f"  [NVFP4] Summary: {quantized_count} layers quantized to NVFP4, "

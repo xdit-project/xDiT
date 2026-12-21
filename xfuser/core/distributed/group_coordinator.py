@@ -33,9 +33,6 @@ logger = init_logger(__name__)
 
 TensorMetadata = namedtuple("TensorMetadata", ["device", "dtype", "size"])
 
-env_info = envs.PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
-
 
 def _split_tensor_dict(
     tensor_dict: Dict[str, Union[torch.Tensor, Any]], prefix: str = ""
@@ -996,24 +993,35 @@ class SequenceParallelGroupCoordinator(GroupCoordinator):
             local_rank=local_rank,
             torch_distributed_backend=torch_distributed_backend,
         )
-        if HAS_LONG_CTX_ATTN:
-            ulysses_group = kwargs.get("ulysses_group", None)
-            ring_group = kwargs.get("ring_group", None)
-            if ulysses_group is None:
-                raise RuntimeError(
-                    "Please pass argument 'ulysses_group' when calling init func of SequenceParallelGroupCoordinator"
-                )
-            if ring_group is None:
-                raise RuntimeError(
-                    "Please pass argument 'ring_group' when calling init func of SequenceParallelGroupCoordinator"
-                )
-            self.ulysses_group = ulysses_group
-            self.ring_group = ring_group
+        ulysses_group = kwargs.get("ulysses_group", None)
+        ring_group = kwargs.get("ring_group", None)
+        if ulysses_group is None:
+            raise RuntimeError(
+                "Please pass argument 'ulysses_group' when calling init func of SequenceParallelGroupCoordinator"
+            )
+        if ring_group is None:
+            raise RuntimeError(
+                "Please pass argument 'ring_group' when calling init func of SequenceParallelGroupCoordinator"
+            )
+        self.ulysses_group = ulysses_group
+        self.ring_group = ring_group
+        self.attention2d_row_group = kwargs.get("attention2d_row_group")
+        self.attention2d_col_group = kwargs.get("attention2d_col_group")
 
-            self.ulysses_world_size = torch.distributed.get_world_size(self.ulysses_group)
-            self.ulysses_rank = torch.distributed.get_rank(self.ulysses_group)
-            self.ring_world_size = torch.distributed.get_world_size(self.ring_group)
-            self.ring_rank = torch.distributed.get_rank(self.ring_group)
-        else:
-            self.ulysses_world_size = self.ring_world_size = 1
-            self.ulysses_rank = self.ring_rank = 0
+        self.ulysses_world_size = torch.distributed.get_world_size(self.ulysses_group)
+        self.ulysses_rank = torch.distributed.get_rank(self.ulysses_group)
+        self.ring_world_size = torch.distributed.get_world_size(self.ring_group)
+        self.ring_rank = torch.distributed.get_rank(self.ring_group)
+
+    def destroy(self):
+        for group in (
+            self.ulysses_group,
+            self.ring_group,
+            self.attention2d_row_group,
+            self.attention2d_col_group,
+        ):
+            if group is not None:
+                torch.distributed.destroy_process_group(group)
+        self.ulysses_group = self.ring_group = None
+        self.attention2d_row_group = self.attention2d_col_group = None
+        super().destroy()

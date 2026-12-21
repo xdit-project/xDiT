@@ -6,7 +6,7 @@ from xfuser.core.attention.constraints import (
     NO_DROPOUT,
     NO_VARLEN,
     NON_CAUSAL,
-    SAME_QKV,
+    SAME_QKV_OR_TRAILING_QUERY_PAD,
 )
 from xfuser.core.attention.requirements import CUDA_CAPABILITY, NEVER, PLATFORM, SYMBOL
 from xfuser.core.attention.spec import AttentionBackendType, Impl, Spec
@@ -21,7 +21,7 @@ SPECS = [
         AttentionBackendType.SOL_ATTN,
         impl=Impl("kernel:sol_attention"),
         ring=NEVER,
-        accepts=SAME_QKV & HEAD_DIM(128) & BF16 & NON_CAUSAL & NO_DROPOUT & NO_VARLEN,
+        accepts=SAME_QKV_OR_TRAILING_QUERY_PAD & HEAD_DIM(128) & BF16 & NON_CAUSAL & NO_DROPOUT & NO_VARLEN,
         fallback=AttentionBackendType.SDPA,
         requires=PLATFORM("cuda") & CUDA_CAPABILITY((8, 0)) & SYMBOL(_SOL_ATTN),
     ),

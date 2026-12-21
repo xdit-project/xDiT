@@ -1,3 +1,4 @@
+import copy
 import re
 import torch
 from dataclasses import replace
@@ -27,6 +28,8 @@ from xfuser.model_executor.models.runner_models.base_model import (
 )
 from xfuser.core.distributed.runtime_state import get_runtime_state
 from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.core.utils.video_utils import video_frames_to_numpy
+from xfuser.core.spectral_progressive_diffusion.hooks import channel_condition_hooks, check_full_size_noise
 from xfuser.core.utils.runner_utils import (
     log,
     resize_and_crop_image,
@@ -96,6 +99,13 @@ class xFuserWanModel(xFuserModel):
         super().prepare_run(input_args)
         get_runtime_state().reset_vsa_schedule_state(int(input_args["num_inference_steps"]))
 
+    def _compile_warmup_steps(self, input_args: dict) -> Optional[int]:
+        # Jenga's drop-rate schedule scales with the run length and stays dense through a
+        # short run, so only the full cycle reaches AITER VSA's sparse path.
+        if _build_attention_kwargs(self.config)["vsa_drop_rates"]:
+            return None
+        return super()._compile_warmup_steps(input_args)
+
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:
     """Remap a LightX2V-format state dict key to the diffusers WanTransformer3DModel naming."""
@@ -144,6 +154,24 @@ def _distilled_scheduler_sigmas() -> torch.Tensor:
     sigma_shifted = sample_shift * sigma_linear / (1.0 + (sample_shift - 1.0) * sigma_linear)
     indices = [0, 250, 500, 750]  # 1000 - [1000, 750, 500, 250]
     return torch.cat([sigma_shifted[indices], torch.zeros(1)])
+
+
+def _steps_reaching_low_noise_expert(pipe, num_inference_steps: int) -> Optional[int]:
+    """Fewest steps whose schedule reaches the low-noise expert, or None for the full schedule.
+
+    Each expert is its own compiled graph, so a warmup that stays on the high-noise one
+    leaves the other to compile in the middle of the first timed run.
+    """
+    ratio = pipe.config.boundary_ratio
+    if ratio is None or pipe.transformer_2 is None:
+        return None
+    boundary = ratio * pipe.scheduler.config.num_train_timesteps
+    scheduler = copy.deepcopy(pipe.scheduler)  # keeps the runner's flow_shift, set as an attribute
+    for steps in range(2, num_inference_steps):
+        scheduler.set_timesteps(steps)
+        if (scheduler.timesteps < boundary).any():
+            return steps
+    return None
 
 
 class _DistilledWanScheduler(FlowMatchEulerDiscreteScheduler):
@@ -196,6 +224,7 @@ class xFuserWan21I2VModel(xFuserWanModel):
         enable_slicing=True,
         supports_step_caching=True,
         supports_attention_a2a=True,
+        supports_attention_a2a_output=True,
     )
     default_input_values = DefaultInputValues(
         height=720,
@@ -275,7 +304,7 @@ class xFuserWan21I2VModel(xFuserWanModel):
         return pipe
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
-        output = self.pipe(
+        pipe_kwargs = dict(
             image=input_args["image"],
             height=input_args["height"],
             width=input_args["width"],
@@ -286,8 +315,14 @@ class xFuserWan21I2VModel(xFuserWanModel):
             guidance_scale=input_args["guidance_scale"],
             guidance_scale_2=input_args["guidance_scale_2"],
             generator=self._make_generator(input_args["seed"]),
+            output_type="pt",
         )
-        return DiffusionOutput(videos=output.frames, pipe_args=input_args)
+        if self.config.use_spd:
+            with self._install_spd_hooks(pipe_kwargs) as spd_kwargs:
+                output = self.pipe(**spd_kwargs)
+        else:
+            output = self.pipe(**pipe_kwargs)
+        return DiffusionOutput(videos=video_frames_to_numpy(output.frames), pipe_args=input_args)
 
     def _preprocess_args_images(self, input_args: dict) -> dict:
         input_args = super()._preprocess_args_images(input_args)
@@ -315,6 +350,20 @@ class xFuserWan21I2VModel(xFuserWanModel):
             raise ValueError("Exactly one input image is required for Wan I2V model.")
 
 
+def _wan_i2v_spd_grid(pipe, arguments):
+    if pipe.config.expand_timesteps:
+        raise ValueError("Wan2.2 I2V SPD requires the dual-expert pipeline without expanded timesteps")
+    patches = pipe.transformer.config.patch_size[1:]
+    sizes = arguments["height"], arguments["width"]
+    cells = tuple(size // (pipe.vae_scale_factor_spatial * patch) * patch for size, patch in zip(sizes, patches))
+    check_full_size_noise("Wan2.2 I2V", arguments["latents"], cells, 5)
+    return cells
+
+
+def _wan_i2v_spd_hooks(pipe, arguments, request, current_grid):
+    return channel_condition_hooks(pipe, request, current_grid, "hidden_states", pipe.vae_scale_factor_temporal)
+
+
 @register_model("Wan-AI/Wan2.2-I2V-A14B-Diffusers")
 @register_model("Wan2.2-I2V")
 class xFuserWan22I2VModel(xFuserWan21I2VModel):
@@ -328,7 +377,25 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
     # WAN has no in-tree FBCache adapter (that path is FLUX.2-specific). FBCache is a
     # special case of DBCache (first-block cache), so expose "fbcache" as DBCache with
     # Fn_compute_blocks=1; base_model routes it through the cache-dit (dbcache) engine.
-    capabilities = replace(xFuserWan21I2VModel.capabilities, use_fp8_comms=True)
+    capabilities = replace(xFuserWan21I2VModel.capabilities, use_fp8_comms=True, supports_spd=True)
+    spd_integration = dict(solver="flow_unipc", full_grid=_wan_i2v_spd_grid, hooks=_wan_i2v_spd_hooks)
+
+    @staticmethod
+    def spd_transition_step(pipe) -> int:
+        ratio = pipe.config.boundary_ratio
+        if ratio is None or pipe.transformer_2 is None:
+            raise ValueError("Wan2.2 I2V SPD requires both experts and a checkpoint boundary ratio")
+        boundary = ratio * pipe.scheduler.config.num_train_timesteps
+        timesteps = pipe.scheduler.timesteps.tolist()
+        first_low = next((i for i, value in enumerate(timesteps) if value < boundary), len(timesteps))
+        if not 2 <= first_low < len(timesteps):
+            raise ValueError("Wan2.2 I2V SPD needs at least two high-noise steps and one low-noise step")
+        return first_low - 1
+
+    def _validate_config(self, config: xFuserArgs) -> None:
+        super()._validate_config(config)
+        if config.use_spd and len(config.spd_scales) > 2:
+            raise ValueError("Wan2.2 I2V SPD supports one reduced stage followed by full size")
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
@@ -418,7 +485,7 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
         return ["transformer", "transformer_2"]
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
-        return None  # full warmup cycle
+        return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
 
 
 @register_model("Wan2.2-Distilled-I2V")
@@ -437,6 +504,8 @@ class xFuserWan22DistilledI2VModel(xFuserWan22I2VModel):
     # between shifted t[1]≈937 and t[2]≈833. 0.9 → threshold 900 correctly splits 2+2.
     _BOUNDARY_RATIO = 0.9
     _BASE_MODEL = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
+    # Refuse native calibration for the distilled schedule.
+    spd_integration = None
 
     # Mapped LightX2V checkpoints support local blockwise loading, not collectives.
     load_support = LoadSupport(
@@ -637,6 +706,8 @@ class xFuserWan21T2VModel(xFuserWanModel):
     capabilities = ModelCapabilities(
         ulysses_degree=True,
         ring_degree=True,
+        attn2d_row_degree=True,
+        attn2d_col_degree=True,
         fully_shard_degree=True,
         use_fp8_gemms=True,
         use_fp4_gemms=True,
@@ -780,7 +851,10 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         xFuserWan21T2VModel.capabilities,
         use_aiter_int8_gemms=True,
         use_fp8_comms=True,
+        use_hybrid_gemm_schedule=True,
         supports_attention_a2a=True,
+        supports_attention_a2a_output=True,
+        pre_attention_monokernel=True,
     )
 
     def _customize_settings(self, config: xFuserArgs) -> None:
@@ -868,11 +942,19 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         )
         return pipe
 
+    def _post_load_and_state_initialization(self, input_args: dict) -> None:
+        super()._post_load_and_state_initialization(input_args)
+        if self.config.pre_attention_monokernel:
+            from xfuser.model_executor.models.transformers.transformer_wan import require_monokernel_qkv
+
+            for name in self.settings.transformer_attr_names:
+                require_monokernel_qkv(getattr(self.pipe, name), name)
+
     def _get_compiled_pipe_components(self):
         return ["transformer", "transformer_2"]
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
-        return None  # full warmup cycle
+        return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
 
 
 @register_model("Wan-AI/Wan2.2-TI2V-5B-Diffusers")
@@ -889,6 +971,8 @@ class xFuserWan22TI2VModel(xFuserWan21T2VModel):
     capabilities = ModelCapabilities(
         ulysses_degree=True,
         ring_degree=True,
+        attn2d_row_degree=True,
+        attn2d_col_degree=True,
         fully_shard_degree=True,
         use_cfg_parallel=True,
         use_fp8_gemms=True,

@@ -45,17 +45,14 @@ def _latents(prompts):
 
 
 def _worker(rank, world_size, init_method, result_queue, *, degrees, use_parallel_vae):
-    dist = None
     try:
         import os
 
         # The runner's log() reads the rank from the launcher's environment.
         os.environ.update(RANK=str(rank), WORLD_SIZE=str(world_size))
         import torch
-        import torch.distributed as dist
 
         from xfuser import xFuserArgs
-        from xfuser.config import config as config_module
         from xfuser.core.distributed import parallel_state, runtime_state
         from xfuser.core.distributed.parallel_state import (
             get_pipeline_parallel_rank,
@@ -123,54 +120,54 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
                 return DiffusionOutput(images=images, pipe_args=input_args)
 
         cpu = torch.device("cpu")
-        with (
-            patch.object(parallel_state, "set_device"),
-            patch.object(base_pipeline, "get_device", lambda local_rank: cpu),
-            patch.object(torch.cuda, "Event", Mock()),
-            patch.object(torch.cuda, "synchronize", lambda: None),
-            # Only the optional yunchang package is missing; no attention runs here.
-            patch.object(config_module, "HAS_LONG_CTX_ATTN", True),
-            torch.no_grad(),
-        ):
-            parallel_state.init_distributed_environment(
-                backend="gloo",
-                distributed_init_method=init_method,
-                local_rank=rank,
-                rank=rank,
-                world_size=world_size,
-            )
-            parallel_state.initialize_model_parallel(
-                backend="gloo",
-                data_parallel_degree=degrees["dp"],
-                sequence_parallel_degree=degrees["ulysses"],
-                ulysses_degree=degrees["ulysses"],
-                pipeline_parallel_degree=degrees["pp"],
-                use_parallel_vae=use_parallel_vae,
-            )
-            args = xFuserArgs(
-                model="test/model",
-                data_parallel_degree=degrees["dp"],
-                ulysses_degree=degrees["ulysses"],
-                pipefusion_parallel_degree=degrees["pp"],
-                use_parallel_vae=use_parallel_vae,
-                output_directory=str(os.path.dirname(init_method.removeprefix("file://"))),
-            )
-            runner = _Runner(args)
-            runner.initialize({})
+        saved_partition_ops = getattr(torch._inductor.config, "custom_should_partition_ops", None)
+        try:
+            with (
+                patch.object(parallel_state, "set_device"),
+                patch.object(base_pipeline, "get_device", lambda local_rank: cpu),
+                patch.object(torch.cuda, "Event", Mock()),
+                patch.object(torch.cuda, "synchronize", lambda: None),
+                torch.no_grad(),
+            ):
+                parallel_state.init_distributed_environment(
+                    backend="gloo",
+                    distributed_init_method=init_method,
+                    local_rank=rank,
+                    rank=rank,
+                    world_size=world_size,
+                )
+                parallel_state.initialize_model_parallel(
+                    backend="gloo",
+                    data_parallel_degree=degrees["dp"],
+                    sequence_parallel_degree=degrees["ulysses"],
+                    ulysses_degree=degrees["ulysses"],
+                    pipeline_parallel_degree=degrees["pp"],
+                    use_parallel_vae=use_parallel_vae,
+                )
+                args = xFuserArgs(
+                    model="test/model",
+                    data_parallel_degree=degrees["dp"],
+                    ulysses_degree=degrees["ulysses"],
+                    pipefusion_parallel_degree=degrees["pp"],
+                    use_parallel_vae=use_parallel_vae,
+                    output_directory=str(os.path.dirname(init_method.removeprefix("file://"))),
+                )
+                runner = _Runner(args)
+                runner.initialize({})
 
-            # A finite elapsed time keeps run()'s timing log formattable.
-            torch.cuda.Event.return_value.elapsed_time.return_value = 1.0
-            input_args = {"prompt": list(_PROMPTS), "dataset_path": None, "height": 64, "width": 64}
-            output, _ = runner.run(input_args)
+                # A finite elapsed time keeps run()'s timing log formattable.
+                torch.cuda.Event.return_value.elapsed_time.return_value = 1.0
+                input_args = {"prompt": list(_PROMPTS), "dataset_path": None, "height": 64, "width": 64}
+                output, _ = runner.run(input_args)
+        finally:
+            if saved_partition_ops is not None:
+                torch._inductor.config.custom_should_partition_ops = list(saved_partition_ops)
 
         # Plain arrays: tensors would be shared through memory this process frees on exit.
         images = None if output is None else [image.numpy() for image in output.images]
         result_queue.put(("returned", rank, images))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist is not None and dist.is_initialized():
-            dist.destroy_process_group()
 
 
 @pytest.mark.parametrize(
@@ -189,18 +186,13 @@ def test_last_rank_receives_one_image_per_prompt(tmp_path, run_spawned, dp, ulys
 
     world_size = dp * ulysses * pp
     degrees = {"dp": dp, "ulysses": ulysses, "pp": pp}
-    processes, hung, _, results = run_spawned(
-        torch,
+    results = run_spawned(
         partial(_worker, degrees=degrees, use_parallel_vae=use_parallel_vae),
         f"file://{tmp_path / 'legacy-wrapper-init'}",
         world_size=world_size,
         timeout=180,
     )
 
-    assert not hung, f"ranks hung; results so far: {results}"
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, "\n".join(result[2] for result in errors)
-    assert [process.exitcode for process in processes] == [0] * world_size
     images = {rank: images for _, rank, images in results}
 
     # Each DP group runs the prompts the runner gave it; the last rank concatenates the groups.

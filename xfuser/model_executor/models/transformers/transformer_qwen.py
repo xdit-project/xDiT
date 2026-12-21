@@ -15,7 +15,14 @@ from diffusers.utils import (
     unscale_lora_layers,
 )
 from xfuser.model_executor.layers.attention_mask import MaskMetaCache
-from xfuser.model_executor.layers.usp import USP, masked_attention_backend, packed_key_padding_attention_kwargs
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
+from xfuser.model_executor.layers.usp import (
+    USP,
+    USP_bshd,
+    masked_attention_backend,
+    packed_key_padding_attention_kwargs,
+    plain_ulysses_exchange,
+)
 from xfuser.model_executor.layers.sharded_modulation import shard_modulation
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.core.distributed import (
@@ -24,10 +31,12 @@ from xfuser.core.distributed import (
     is_pipeline_last_stage,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
+    get_ulysses_parallel_world_size,
     runtime_state_is_initialized,
 )
 from xfuser.model_executor.models.transformers.transformers_utils import (
     chunk_and_pad_sequence,
+    fuse_plain_qkv_projections,
     gather_and_unpad,
     local_sp_pad_rows,
     sp_pad_spans_ranks,
@@ -35,7 +44,6 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
 )
 from xfuser.core.distributed.parallel_state import _SP
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
-from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.layers.attention_processor import (
     xFuserAttentionProcessorRegister,
 )
@@ -48,10 +56,8 @@ from xfuser.model_executor.models.transformers.register import (
 
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
-    _HAS_FLYDSL,
+    has_flydsl,
 )
-
-HAS_LONG_CTX_ATTN = PACKAGES_CHECKER.get_packages_info()["has_long_ctx_attn"]
 
 
 def _qwen_cos_sin(freqs: torch.Tensor):
@@ -126,7 +132,27 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
     def __init__(self, attention_kwargs=None):
         super().__init__()
         self.attention_kwargs = attention_kwargs if attention_kwargs is not None else {}
-        self.use_long_ctx_attn_kvcache = HAS_LONG_CTX_ATTN and _SP and get_sequence_parallel_world_size() > 1
+        self.use_long_ctx_attn_kvcache = _SP and get_sequence_parallel_world_size() > 1
+
+    def _joint_attention(self, attn, query, key, value) -> torch.Tensor:
+        """Ulysses attention of the joint ``[B, S/P, H, D]`` Q/K/V; returns ``[B, S/P, H, D]``."""
+        # Per-row key packing or masks describe a [B, S] key layout, which folding the batch into the heads would break.
+        per_row_keys = any(self.attention_kwargs.get(name) is not None for name in ("indices_k", "attn_mask"))
+        if not per_row_keys and plain_ulysses_exchange(attn):
+            world = get_ulysses_parallel_world_size()
+            send = (to_send_layout(x, world) for x in (query, key, value))
+            out = USP_bshd(*send, self.attention_kwargs, batch=query.shape[0], heads=attn.heads)
+            return out.unflatten(-1, (attn.heads, -1))
+        out = USP(
+            query.transpose(1, 2),
+            key.transpose(1, 2),
+            value.transpose(1, 2),
+            dropout_p=0.0,
+            is_causal=False,
+            attn_layer=attn,
+            attention_kwargs=self.attention_kwargs,
+        )
+        return out.transpose(1, 2)
 
     def __call__(
         self,
@@ -142,15 +168,17 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
         seq_txt = encoder_hidden_states.shape[1]
         seq_img = hidden_states.shape[1]
 
-        # Compute QKV for image stream (sample projections)
-        img_query = attn.to_q(hidden_states)
-        img_key = attn.to_k(hidden_states)
-        img_value = attn.to_v(hidden_states)
-
-        # Compute QKV for text stream (context projections)
-        txt_query = attn.add_q_proj(encoder_hidden_states)
-        txt_key = attn.add_k_proj(encoder_hidden_states)
-        txt_value = attn.add_v_proj(encoder_hidden_states)
+        if getattr(attn, "fused_projections", False):
+            # One GEMM per stream; Q, K and V are row-strided views of its output.
+            img_query, img_key, img_value = attn.to_qkv(hidden_states).chunk(3, dim=-1)
+            txt_query, txt_key, txt_value = attn.to_added_qkv(encoder_hidden_states).chunk(3, dim=-1)
+        else:
+            img_query = attn.to_q(hidden_states)
+            img_key = attn.to_k(hidden_states)
+            img_value = attn.to_v(hidden_states)
+            txt_query = attn.add_q_proj(encoder_hidden_states)
+            txt_key = attn.add_k_proj(encoder_hidden_states)
+            txt_value = attn.add_v_proj(encoder_hidden_states)
 
         # Reshape for multi-head attention
         img_query = img_query.unflatten(-1, (attn.heads, -1))
@@ -166,7 +194,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
         # joint concat is identical to the unfused norm-then-rope path below.
         # Qwen's rotary emb is a complex freqs pair, so convert it to the real
         # (cos, sin) tables the kernel expects.
-        if _HAS_FLYDSL and image_rotary_emb is not None:
+        if has_flydsl() and image_rotary_emb is not None:
             img_freqs, txt_freqs = image_rotary_emb
             img_query, img_key = flydsl_fused_qk_norm_rope(
                 img_query, img_key, attn.norm_q, attn.norm_k, _qwen_cos_sin(img_freqs)
@@ -272,15 +300,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
             joint_query = torch.cat([img_q_real, txt_q_real, img_q_pad, txt_q_pad], dim=1)
             joint_key = torch.cat([img_k_real, txt_k_real, img_k_pad, txt_k_pad], dim=1)
             joint_value = torch.cat([img_v_real, txt_v_real, img_v_pad, txt_v_pad], dim=1)
-            joint_hidden_states = USP(
-                joint_query.transpose(1, 2),
-                joint_key.transpose(1, 2),
-                joint_value.transpose(1, 2),
-                dropout_p=0.0,
-                is_causal=False,
-                attn_layer=attn,
-                attention_kwargs=self.attention_kwargs,
-            ).transpose(1, 2)
+            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value)
             joint_dtype = joint_query.dtype
             reordered_padding = True
         else:
@@ -292,15 +312,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
             joint_key = torch.cat([txt_key, img_key], dim=1)
             joint_value = torch.cat([txt_value, img_value], dim=1)
 
-            joint_hidden_states = USP(
-                joint_query.transpose(1, 2),
-                joint_key.transpose(1, 2),
-                joint_value.transpose(1, 2),
-                dropout_p=0.0,
-                is_causal=False,
-                attn_layer=attn,
-                attention_kwargs=self.attention_kwargs,
-            ).transpose(1, 2)
+            joint_hidden_states = self._joint_attention(attn, joint_query, joint_key, joint_value)
             joint_dtype = joint_query.dtype
 
         # Reshape back
@@ -430,6 +442,16 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
             )
         keys = image_seq_len + (-image_seq_len) % sp_world_size + text_seq_len + (-text_seq_len) % sp_world_size
         return packed_key_padding_attention_kwargs(packing, len(text_lens), keys)
+
+    def fuse_projections_for_inference(self) -> dict[str, int]:
+        """Compute Q, K and V of each stream of every attention layer with one GEMM, where they are plain linears.
+
+        The separate projections become views of the fused weights, so this costs no memory.
+        Returns the number of layers fused.
+        """
+        from diffusers.models.attention_processor import Attention
+
+        return {"qkv": fuse_plain_qkv_projections(self, attention_types=(Attention,))}
 
     def shard_modulation(self) -> int:
         """Share the blocks' timestep modulation out over the sequence-parallel ranks.

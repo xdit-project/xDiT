@@ -36,7 +36,8 @@ def one_rank(monkeypatch):
     monkeypatch.setattr(qwen, "get_sequence_parallel_rank", lambda: 0)
     monkeypatch.setattr(qwen, "gather_and_unpad", lambda x, pad_amount, dim: x)
     monkeypatch.setattr(qwen, "USP", _local_usp)
-    monkeypatch.setattr(qwen, "_HAS_FLYDSL", False)
+    monkeypatch.setattr(qwen, "plain_ulysses_exchange", lambda attn: False)
+    monkeypatch.setattr(qwen, "has_flydsl", lambda: False)
     monkeypatch.setattr(sharded_modulation, "get_sequence_parallel_world_size", lambda: 1)
     monkeypatch.setattr(sharded_modulation, "get_sequence_parallel_rank", lambda: 0)
     monkeypatch.setattr(sharded_modulation, "get_sp_group", lambda: group)
@@ -80,6 +81,7 @@ def _forward(model, seed, img_shapes):
         pytest.param({"zero_cond_t": True}, [(1, 2, 3), (1, 2, 2)], id="zero_cond_t"),
     ],
 )
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_sharding_keeps_the_transformer_output(config, img_shapes):
     model = _model(**config)
     expected = [_forward(model, seed, img_shapes) for seed in (1, 2)]
@@ -104,6 +106,7 @@ def _runner(model_cls, transformer):
         enable_sequential_cpu_offload=False,
         enable_model_cpu_offload=False,
         pipefusion_parallel_degree=1,
+        ulysses_a2a="default",
         cache_method=None,
         use_hybrid_attn_schedule=False,
         use_hybrid_gemm_schedule=False,

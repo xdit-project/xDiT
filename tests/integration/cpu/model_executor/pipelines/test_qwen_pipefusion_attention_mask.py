@@ -80,7 +80,7 @@ def test_denoising_omits_only_redundant_masks(monkeypatch, masks, true_cfg, cfg_
     monkeypatch.setattr(transformer_qwen, "get_runtime_state", lambda: state)
     monkeypatch.setattr(transformer_qwen, "get_cache_manager", lambda: manager)
     monkeypatch.setattr(pipeline_qwen_image, "get_cache_manager", lambda: manager)
-    monkeypatch.setattr(transformer_qwen, "_HAS_FLYDSL", False)
+    monkeypatch.setattr(transformer_qwen, "has_flydsl", lambda: False)
     monkeypatch.setattr(usp, "get_runtime_state", lambda: state)
     attention_calls = []
 

@@ -130,6 +130,9 @@ def test_device_arch_follows_the_current_device():
     requirements._arch_of.cache_clear()
     try:
         with (
+            # device_arch() guards on _is_npu() (NPU has no gcnArchName); the
+            # test only exercises the CUDA branch, so simulate a non-NPU host.
+            mock.patch("xfuser.core.attention.requirements._is_npu", return_value=False),
             mock.patch.object(torch.cuda, "is_available", return_value=True),
             mock.patch.object(torch.cuda, "get_device_properties", _Props),
             mock.patch.object(torch.cuda, "current_device") as current,
@@ -816,11 +819,20 @@ def test_platform_is_what_the_process_can_reach_not_what_it_was_built_for():
     """torch.version.hip is None on a CPU-only build exactly as it is on an
     NVIDIA one, so a build-only answer calls a GPU-less machine "cuda" and
     every PLATFORM("cuda")-gated backend reports itself available there."""
+    from contextlib import nullcontext
     from xfuser.core.attention import requirements
 
     requirements._platform.cache_clear()
+    # NPU-aware guard: on a host with torch_npu installed, _platform() returns
+    # "npu" before the CUDA mock is consulted, so the "no accelerator reachable"
+    # path never runs. Mock npu availability off to make the test deterministic
+    # on any host; the hasattr guard keeps it a no-op on hosts without torch.npu
+    # (upstream CUDA/ROCm/CPU behavior unchanged).
+    npu_unavailable = (
+        mock.patch.object(torch.npu, "is_available", return_value=False) if hasattr(torch, "npu") else nullcontext()
+    )
     try:
-        with mock.patch.object(torch.cuda, "is_available", return_value=False):
+        with npu_unavailable, mock.patch.object(torch.cuda, "is_available", return_value=False):
             assert requirements._platform() == "cpu"
             assert "found cpu" in PLATFORM("cuda").unmet()
     finally:

@@ -18,6 +18,7 @@ from xfuser.core.utils.runner_utils import (
     log,
     rgetattr,
 )
+from xfuser.envs import get_device
 from .format_backends import module_path_is_covered, module_paths_overlap
 
 
@@ -70,7 +71,7 @@ def shard_pipeline_components(loader) -> None:
             # rank0.
             # Agreed across the fs group: this picks a collective branch, so a rank-local
             # answer that diverged would hang instead of raising.
-            is_meta = loader.agreed_is_meta(component, component_name, get_fs_group(), f"cuda:{fs_local_rank}")
+            is_meta = loader.agreed_is_meta(component, component_name, get_fs_group(), get_device(fs_local_rank))
             is_selffill = is_meta and loader.self_fills_from_disk(component)
             load_block_fn = load_epilogue_fn = None
             if is_selffill:
@@ -82,7 +83,7 @@ def shard_pipeline_components(loader) -> None:
                     component=component,
                 )
                 load_block_fn, load_epilogue_fn = loader.build_blockwise_disk_loaders(
-                    component, wrap_attrs, component_name, f"cuda:{fs_local_rank}"
+                    component, wrap_attrs, component_name, get_device(fs_local_rank)
                 )
             else:
                 quantize_fn = (
@@ -128,7 +129,7 @@ def shard_pipeline_components(loader) -> None:
         else:
             log(f"Skipping FSDP wrapping for {component_name}...")
             if hasattr(component, "to"):
-                component.to(f"cuda:{local_rank}")
+                component.to(get_device(local_rank))
             else:
                 log(f"Component {component_name} has no .to() method, skipping device move.")
 
@@ -150,7 +151,7 @@ def _give_cpu_offloaded_components_an_exec_device_hook(model, local_rank: int, s
     }
     if not cpu_offloaded:
         return
-    cuda_device = f"cuda:{local_rank}"
+    cuda_device = str(get_device(local_rank))
 
     class _ExecDeviceHook:
         def __init__(self, execution_device):
@@ -225,7 +226,7 @@ def build_block_quantize_fn(
     if not (config.use_fp4_gemms or config.use_fp8_gemms or config.use_int8_gemms or use_fp6):
         return None
 
-    device = f"cuda:{local_rank}"
+    device = get_device(local_rank)
     fp4_list = set(loader.quantization_plan.module_list("fp4"))
     fp8_list = set(loader.quantization_plan.module_list())
     fp6_list = set(loader.quantization_plan.module_list("fp6")) if pure_fp6 else set()

@@ -16,6 +16,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
     ModelSettings,
+    prefer_mha_v4,
 )
 from xfuser import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
@@ -26,6 +27,7 @@ from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     STANDARD_LOAD_ROUTES,
 )
+
 
 _QWEN_IMAGE_NUM_LAYERS = 60
 
@@ -74,15 +76,42 @@ def _load_qwen_pipefusion_pipeline(model, pipeline_cls):
     return pipe
 
 
+def _fuses_qkv_under_sdma(config: xFuserArgs) -> bool:
+    """Whether Qwen-Image's attention layers compute Q, K and V of each stream with one GEMM.
+
+    Only under the SDMA all-to-all, where the fused GEMM measured faster; under the default
+    all-to-all it measured no gain for Qwen-Image and a loss for Qwen-Image-Edit. A PipeFusion
+    stage runs diffusers' own transformer, and RDNA4 is not measured.
+    """
+    return config.ulysses_a2a == "sdma" and config.pipefusion_parallel_degree <= 1 and not PACKAGES_CHECKER._on_rdna4()
+
+
+class _SingleFrameVAEMixin:
+    """The VAE both Qwen-Image runners share: a video VAE that only ever sees one frame here.
+
+    Its decoder's causal 3D convolutions then run as 2D ones (`fold_single_frame_causal_convs`):
+    decoding a 2048x2048 image on an MI350X goes from 265 ms to 163 ms. Most of the rest is the
+    mid-block attention, one head of 384 dimensions, which the VAE manager zero-pads to 512 where
+    that is the faster kernel (`pad_attention_heads`): 125 ms.
+    """
+
+    def _enable_options(self) -> None:
+        from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
+
+        self._vae_manager.fold_single_frame_convs(self._decoding_vaes(), (QwenImageCausalConv3d,))
+        super()._enable_options()
+
+
 @register_model("Qwen/Qwen-Image-Edit-2511")
 @register_model("Qwen/Qwen-Image-Edit-2509")
 @register_model("Qwen/Qwen-Image-Edit")
 @register_model("Qwen-Image-Edit-2511")
 @register_model("Qwen-Image-Edit-2509")
 @register_model("Qwen-Image-Edit")
-class xFuserQwenImageEditModel(xFuserModel):
+class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
+    SHORT_CUDAGRAPH_CAPTURE = True
 
     min_diffusers_version = "0.37.0"
 
@@ -139,6 +168,7 @@ class xFuserQwenImageEditModel(xFuserModel):
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto")
         # 2509 and 2511 are Edit Plus checkpoints: diffusers loads them with
         # QwenImageEditPlusPipeline, which conditions on a list of images.
         self._is_edit_plus = False
@@ -160,6 +190,9 @@ class xFuserQwenImageEditModel(xFuserModel):
         if self.config.cache_method or PACKAGES_CHECKER._on_rdna4():
             return "default"
         return "reduce-overhead"
+
+    def _fuses_projections(self) -> bool:
+        return _fuses_qkv_under_sdma(self.config)
 
     def _load_model(self) -> DiffusionPipeline:
         from xfuser.model_executor.pipelines.pipeline_qwen_image_edit import (
@@ -258,9 +291,10 @@ class xFuserQwenImageEditModel(xFuserModel):
 @register_model("Qwen/Qwen-Image")
 @register_model("Qwen-Image-2512")
 @register_model("Qwen-Image")
-class xFuserQwenImageModel(xFuserModel):
+class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
+    SHORT_CUDAGRAPH_CAPTURE = True
 
     min_diffusers_version = "0.37.0"
 
@@ -317,10 +351,14 @@ class xFuserQwenImageModel(xFuserModel):
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto", gfx942=True)
         if "2512" in config.model:
             self.settings.model_name = "Qwen/Qwen-Image-2512"
             self.settings.output_name = "qwen_image_2512"
         _configure_qwen_pipefusion_stages(config)
+
+    def _fuses_projections(self) -> bool:
+        return _fuses_qkv_under_sdma(self.config)
 
     def _get_compile_mode(self) -> str:
         # CUDA graphs are incompatible with cross-step caching and re-capture pathologically on RDNA4.
@@ -380,8 +418,12 @@ class xFuserQwenImage21Model(xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 32
 
+    features = ModelFeatures(transposes_linears=True)
+
     min_diffusers_version = "0.41.0"
     attention_head_dims = frozenset({128})
+    # Measured on the base checkpoint only; Turbo keeps the global default.
+    default_mha_v4 = True
 
     load_support = LoadSupport(
         meta_transformers=("transformer",),
@@ -396,6 +438,7 @@ class xFuserQwenImage21Model(xFuserModel):
         use_fp8_gemms=True,
         enable_tiling=True,
         enable_slicing=True,
+        use_parallel_vae=True,
     )
     # No height/width: _preprocess_args_images resolves them, from the condition image when given.
     default_input_values = DefaultInputValues(
@@ -419,6 +462,26 @@ class xFuserQwenImage21Model(xFuserModel):
             },
         },
     )
+
+    def _customize_settings(self, config: xFuserArgs) -> None:
+        super()._customize_settings(config)
+        if self.default_mha_v4:
+            prefer_mha_v4(self.settings, "auto")
+
+    def _validate_config(self, config: xFuserArgs) -> None:
+        super()._validate_config(config)
+        # group and sequential offload send the sharded impl back to DistVAE, which cannot shard this VAE
+        leaf_offload = config.enable_group_cpu_offload or config.enable_sequential_cpu_offload
+        sharded = getattr(config, "parallel_vae_impl", "distvae") == "sharded" and not leaf_offload
+        if config.use_parallel_vae and not config.enable_tiling and not sharded:
+            raise ValueError(
+                "Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling, or use "
+                "--parallel_vae_impl sharded (not with group or sequential CPU offload)."
+            )
+
+    def _fuses_projections(self) -> bool:
+        # RDNA4 is not measured.
+        return not PACKAGES_CHECKER._on_rdna4()
 
     def _load_model(self) -> DiffusionPipeline:
         from diffusers import QwenImage21Pipeline
@@ -489,20 +552,18 @@ class xFuserQwenImage21Model(xFuserModel):
 
     def _compile_model(self, input_args: dict) -> None:
         # flex_attention is only efficient compiled, so the one-call prefill is set up here, not at load.
-        from xfuser.model_executor.models.transformers.transformer_qwenimage21 import (
-            flex_attention_available,
-            xFuserQwenImage21FlexAttnProcessor,
-        )
+        from xfuser.model_executor.models.transformers.transformer_qwenimage21 import xFuserQwenImage21FlexAttnProcessor
 
-        if flex_attention_available():
-            blocks = self.pipe.transformer.transformer_blocks
-            for block in blocks:
-                block.attn.set_processor(xFuserQwenImage21FlexAttnProcessor())
-            log(f"Qwen-Image-2.1: block-causal prefill uses flex_attention on {len(blocks)} blocks.")
-        else:
-            log("Qwen-Image-2.1: flex_attention unavailable; block-causal prefill uses per-segment SDPA.")
-        self.pipe.vae.decoder.compile(mode=self._get_compile_mode(), dynamic=self._get_compile_dynamic())
-        log("Qwen-Image-2.1: torch.compile enabled for the VAE decoder.")
+        blocks = self.pipe.transformer.transformer_blocks
+        for block in blocks:
+            block.attn.set_processor(xFuserQwenImage21FlexAttnProcessor())
+        log(f"Qwen-Image-2.1: block-causal prefill uses flex_attention on {len(blocks)} blocks.")
+        from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
+
+        # the sharded decode runs its own kernels and collectives inside the decoder's modules
+        if not vae_sharded.installed(self.pipe.vae):
+            self.pipe.vae.decoder.compile(mode=self._get_compile_mode(), dynamic=self._get_compile_dynamic())
+            log("Qwen-Image-2.1: torch.compile enabled for the VAE decoder.")
         super()._compile_model(input_args)
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
@@ -537,6 +598,7 @@ class xFuserQwenImage21TurboModel(xFuserQwenImage21Model):
     """
 
     _TURBO_STEPS = 8
+    default_mha_v4 = False
 
     default_input_values = replace(xFuserQwenImage21Model.default_input_values, num_inference_steps=_TURBO_STEPS)
     settings = replace(

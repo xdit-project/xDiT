@@ -2,18 +2,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from xfuser.config.config import InputConfig
-from xfuser.core.distributed import runtime_state as runtime_state_module
-from xfuser.core.distributed.runtime_state import DiTRuntimeState
-
 
 @pytest.fixture
 def flux_runtime_state(monkeypatch):
     """Build a fresh DiT runtime state with FLUX.1 geometry (16 pixels per
     token row) on ``sp_degree`` sequence-parallel ranks, without a process
     group, as a runner sees it before its first request."""
+    # Import the runtime only for tests that use this fixture. Importing it
+    # loads xfuser.envs, and that module can initialize the GPU runtime.
+    from xfuser.config.config import InputConfig
+    from xfuser.core.distributed import runtime_state as runtime_state_module
+    from xfuser.core.distributed.runtime_state import DiTRuntimeState
 
-    def make(sp_degree: int) -> DiTRuntimeState:
+    def make(sp_degree: int):
         monkeypatch.setattr(runtime_state_module, "get_sequence_parallel_world_size", lambda: sp_degree)
         monkeypatch.setattr(runtime_state_module, "get_sequence_parallel_rank", lambda: 0)
         monkeypatch.setattr(

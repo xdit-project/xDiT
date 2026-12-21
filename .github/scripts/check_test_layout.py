@@ -4,6 +4,11 @@
 The collected trees are ``tests/unit``, ``tests/integration/cpu``, and
 ``tests/integration/accelerator``. ``tests/e2e`` is the only other place a
 test module may live, and it stays out of ``pytest.ini`` ``testpaths``.
+
+Also reject test files and directories that break imports. pytest imports
+test modules in its default ``prepend`` mode, which puts the directory of each
+test module and ``conftest.py`` on ``sys.path``. Each child of such a
+directory thus becomes a top-level import name.
 """
 
 from __future__ import annotations
@@ -11,7 +16,9 @@ from __future__ import annotations
 import ast
 import configparser
 import fnmatch
+import re
 import sys
+import tomllib
 from pathlib import Path
 
 COLLECTED = (
@@ -22,6 +29,9 @@ COLLECTED = (
 ALLOWED = COLLECTED + ("tests/e2e",)
 IGNORED_MARKS = {"parametrize", "skip", "skipif", "xfail", "usefixtures", "filterwarnings"}
 VENDOR_MARKS = {"nvidia", "rocm", "multi_gpu"}
+# Calls that import the module that their first argument names.
+IMPORTING_CALLS = {"importorskip", "import_module", "find_spec", "__import__"}
+NOT_IMPORT_NAMES = {"conftest.py", "__init__.py"}
 
 
 def find_problems(root: Path) -> list[str]:
@@ -32,6 +42,7 @@ def find_problems(root: Path) -> list[str]:
 
     for path in _python_files(tests_root):
         problems.extend(_file_problems(root, path))
+    problems.extend(_import_path_problems(root, tests_root))
     return problems
 
 
@@ -131,6 +142,133 @@ def _selected(bucket: str, marks: set[str]) -> bool:
     if not accelerator:
         return bucket in {"tests/unit", "tests/integration/cpu"}
     return True
+
+
+def _import_path_problems(root: Path, tests_root: Path) -> list[str]:
+    """Children of the sys.path directories of pytest that break imports.
+
+    A module with the name of a package hides that package, because pytest puts
+    its directory first on sys.path. A directory without ``__init__.py`` is a
+    namespace package, which Python uses only when no installed package has the
+    name. Thus such a directory hides only a package that can be missing, for
+    example an optional dependency (#1049, #1061), and not the standard library
+    or a required dependency. Two modules with the same name cannot both load:
+    pytest stops with "import file mismatch" for a test module, and a bare
+    import gets the first helper.
+    """
+    entries = sorted(
+        {
+            _sys_path_entry(path)
+            for path in _python_files(tests_root)
+            if path.name == "conftest.py" or _is_test_module(path.name)
+        }
+    )
+    children = [(entry, child) for entry in entries for child in _import_children(entry)]
+    helpers = {child.stem for _, child in children if child.is_file() and not _is_test_module(child.name)}
+    required = set(sys.stdlib_module_names) | _dependency_names(root, optional=False)
+    reserved, test_imports = _reserved_names(root, tests_root)
+    # A test can import a helper module of its directory by its bare name.
+    reserved_for_modules = reserved | (test_imports - helpers)
+    reserved_for_directories = (reserved | test_imports) - required
+
+    problems = []
+    modules: dict[str, list[str]] = {}
+    for entry, child in children:
+        relative = child.relative_to(root).as_posix()
+        name = child.name if child.is_dir() else child.stem
+        reserved_names = reserved_for_directories if child.is_dir() else reserved_for_modules
+        if name in reserved_names:
+            problems.append(
+                f"{relative} hides the {name} package, because pytest puts "
+                f"{entry.relative_to(root).as_posix()} on sys.path; rename it"
+            )
+        if child.is_file():
+            modules.setdefault(name, []).append(relative)
+    for name, paths in sorted(modules.items()):
+        if len(paths) > 1:
+            problems.append(
+                f"{', '.join(paths)} have the module name {name}, and pytest imports only one of them; "
+                "give each a unique file name"
+            )
+    return problems
+
+
+def _sys_path_entry(path: Path) -> Path:
+    """The directory that pytest's prepend import mode puts on sys.path for ``path``."""
+    directory = path.parent
+    while (directory / "__init__.py").is_file():
+        directory = directory.parent
+    return directory
+
+
+def _import_children(directory: Path) -> list[Path]:
+    """The children of a sys.path directory that ``import <name>`` can find."""
+    children = []
+    for child in sorted(directory.iterdir(), key=lambda path: path.name):
+        if child.name == "__pycache__" or child.name.startswith("."):
+            continue
+        if child.is_dir() or (child.suffix == ".py" and child.name not in NOT_IMPORT_NAMES):
+            children.append(child)
+    return children
+
+
+def _reserved_names(root: Path, tests_root: Path) -> tuple[set[str], set[str]]:
+    """Top-level names that a test file or directory must not take, and the names that tests import.
+
+    The names are the standard library, the dependencies in pyproject.toml,
+    xfuser and tests, and the modules that xfuser imports. A dependency that
+    pyproject.toml does not declare, such as AITER, is in the last group.
+    """
+    reserved = set(sys.stdlib_module_names) | {"xfuser", "tests"} | _dependency_names(root, optional=True)
+    xfuser_root = root / "xfuser"
+    if xfuser_root.is_dir():
+        for path in _python_files(xfuser_root):
+            reserved |= _imported_names(path)
+    test_imports: set[str] = set()
+    for path in _python_files(tests_root):
+        test_imports |= _imported_names(path)
+    return reserved, test_imports
+
+
+def _dependency_names(root: Path, *, optional: bool) -> set[str]:
+    """Import names of the pyproject.toml dependencies, from their normalized distribution names.
+
+    With ``optional``, also the dependencies of the extras, except xfuser itself.
+    """
+    try:
+        project = tomllib.loads((root / "pyproject.toml").read_text()).get("project", {})
+    except FileNotFoundError:
+        return set()
+    requirements = list(project.get("dependencies", []))
+    if optional:
+        for extra in project.get("optional-dependencies", {}).values():
+            requirements.extend(extra)
+    own_name = re.sub(r"[-.]+", "_", project.get("name", "")).lower()
+    names = set()
+    for requirement in requirements:
+        match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
+        if match:
+            names.add(re.sub(r"[-.]+", "_", match.group()).lower())
+    return names - {own_name}
+
+
+def _imported_names(path: Path) -> set[str]:
+    """Top-level names of the absolute imports in ``path``, including importorskip and import_module."""
+    try:
+        tree = ast.parse(path.read_text(), filename=str(path))
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Call) and _name(node.func) in IMPORTING_CALLS and node.args:
+            target = node.args[0]
+            if isinstance(target, ast.Constant) and isinstance(target.value, str) and target.value[:1].isalpha():
+                names.add(target.value.split(".")[0])
+    return names
 
 
 def _test_items(tree: ast.AST) -> list[tuple[str, set[str], bool, bool]]:

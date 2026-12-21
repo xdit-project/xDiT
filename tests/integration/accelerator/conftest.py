@@ -2,16 +2,16 @@ from pathlib import Path
 
 import pytest
 
-from _spawn import spawn_accelerator_ranks
+from _spawn import close_pool, pool_starts, spawn_accelerator_ranks
 
 _ACCELERATOR_ROOT = Path(__file__).resolve().parent
 
 
 @pytest.fixture
 def accelerator_ranks(tmp_path):
-    """Spawn NCCL/RCCL ranks for one multi-GPU test."""
+    """Run a test body on NCCL/RCCL ranks for one multi-GPU test. See ``spawn_accelerator_ranks``."""
 
-    def launch(worker, *, world_size, timeout=600, init_filename="dist-init", args=()):
+    def launch(worker, *, world_size, timeout=600, init_filename="dist-init", args=(), fresh_ranks=False):
         spawn_accelerator_ranks(
             worker,
             tmp_path,
@@ -19,6 +19,7 @@ def accelerator_ranks(tmp_path):
             timeout=timeout,
             init_filename=init_filename,
             args=args,
+            fresh_ranks=fresh_ranks,
         )
 
     return launch
@@ -36,3 +37,10 @@ def pytest_collection_modifyitems(items):
         path = Path(str(item.path)).resolve()
         if path == _ACCELERATOR_ROOT or _ACCELERATOR_ROOT in path.parents:
             item.add_marker(accelerator)
+
+
+def pytest_sessionfinish(session):
+    """Stop the rank pool. More than 1 start means that a test failed or did not complete."""
+    if pool_starts():
+        print(f"\nrank pool: started {pool_starts()} time(s)")
+    close_pool()

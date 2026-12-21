@@ -32,6 +32,7 @@ enable a setting and their `--no-...` spellings disable it.
 - [Attention backends and communication](#attention-backends-and-communication)
 - [Sparse attention](#sparse-attention)
 - [Step caching](#step-caching)
+- [Spectral Progressive Diffusion](#spectral-progressive-diffusion)
 - [Benchmarking, profiling, and output](#benchmarking-profiling-and-output)
 
 ## Model selection and adapters
@@ -65,6 +66,7 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-flow_shift"></a><a id="--flow_shift"></a>`--flow_shift` `FLOAT` | `None` | Flow shift for the scheduler. |
 | <a id="-input_images"></a><a id="--input_images"></a>`--input_images` `TEXT [TEXT ...]` | `[]` | Path(s)/URL(s) to input image(s). |
 | <a id="-resize_input_images"></a><a id="--resize_input_images"></a>`--resize_input_images` | `False` | Whether to resize and crop the input image(s) to the specified width and height. |
+| <a id="-prompt_upsampling"></a><a id="--prompt_upsampling"></a>`--prompt_upsampling` | `False` | Rewrite each prompt with the model's prompt upsampler before generation, on models that have one. The upsampler can run code from the Hub; see the model's documentation. |
 | <a id="-batch_size"></a><a id="--batch_size"></a>`--batch_size` `INT` | `None` | Split prompts into batches of this size. Required with --dataset\_path; if omitted, run prompts together. |
 | <a id="-dataset_path"></a><a id="--dataset_path"></a>`--dataset_path` `TEXT` | `None` | CSV file with a prompt column. Replaces --prompt and requires --batch\_size. |
 | <a id="-audio_prompt"></a><a id="--audio_prompt"></a>`--audio_prompt` `VALUE` | `None` | Prompt for the audio stream of a joint video-audio model (Prism). Defaults to --prompt. |
@@ -77,6 +79,8 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-data_parallel_degree"></a><a id="--data_parallel_degree"></a>`--data_parallel_degree` `INT` | `1` | Data parallel degree. |
 | <a id="-ulysses_degree"></a><a id="--ulysses_degree"></a>`--ulysses_degree` `INT` | `1` | Ulysses sequence parallel degree. Used in attention layer. |
 | <a id="-ring_degree"></a><a id="--ring_degree"></a>`--ring_degree` `INT` | `1` | Ring sequence parallel degree. Used in attention layer. |
+| <a id="-attn2d_row_degree"></a><a id="--attn2d_row_degree"></a>`--attn2d_row_degree` `INT` | `1` | Attention2D query-sequence partition count. Combines with Ulysses; requires ring\_degree=1. |
+| <a id="-attn2d_col_degree"></a><a id="--attn2d_col_degree"></a>`--attn2d_col_degree` `INT` | `1` | Attention2D key/value-sequence partition count. Combines with Ulysses; requires ring\_degree=1. |
 | <a id="-pipefusion_parallel_degree"></a><a id="--pipefusion_parallel_degree"></a>`--pipefusion_parallel_degree` `INT` | `1` | Pipefusion parallel degree. Indicates the number of pipeline stages. |
 | <a id="-num_pipeline_patch"></a><a id="--num_pipeline_patch"></a>`--num_pipeline_patch` `INT` | `None` | Number of patches used by the PipeFusion schedule. Defaults to the pipeline degree. |
 | <a id="-attn_layer_num_for_pp"></a><a id="--attn_layer_num_for_pp"></a>`--attn_layer_num_for_pp` `[INT ...]` | `None` | Number of transformer layers assigned to each PipeFusion stage. |
@@ -103,6 +107,8 @@ enable a setting and their `--no-...` spellings disable it.
 | Syntax | Parser default | Description |
 | --- | --- | --- |
 | <a id="-use_parallel_vae"></a><a id="--use_parallel_vae"></a>`--use_parallel_vae` | `False` | Distribute supported VAE work across existing ranks. DistVAE uses row sharding by default; tiling can select tile dispatch. |
+| <a id="-parallel_vae_impl"></a><a id="--parallel_vae_impl"></a>`--parallel_vae_impl` `{distvae,sharded}` | `'distvae'` | With --use\_parallel\_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only). |
+| <a id="-parallel_vae_halo"></a><a id="--parallel_vae_halo"></a>`--parallel_vae_halo` `{auto,nccl,sdma,sdma_kernel}` | `'auto'` | Halo-row transport of the sharded VAE decode: SDMA copy engines (ROCm; sdma\_kernel issues the copies from a GPU kernel), NCCL, or auto (sdma\_kernel where validated, else sdma, else NCCL). |
 | <a id="-enable_tiling"></a><a id="--enable_tiling"></a>`--enable_tiling` | `False` | Enable VAE tiling to save GPU memory. |
 | <a id="-enable_slicing"></a><a id="--enable_slicing"></a>`--enable_slicing` | `False` | Decode one batch item at a time to reduce GPU memory use. This has no effect when the batch size is 1. |
 | <a id="-vae_tile_size_height"></a><a id="--vae_tile_size_height"></a>`--vae_tile_size_height` `INT` | `None` | Exact output-pixel height of each VAE tile. Requires --enable\_tiling. Must be used with --vae\_tile\_size\_width. |
@@ -117,6 +123,7 @@ enable a setting and their `--no-...` spellings disable it.
 | Syntax | Parser default | Description |
 | --- | --- | --- |
 | <a id="-use_torch_compile"></a><a id="--use_torch_compile"></a>`--use_torch_compile` | `False` | Compile supported model components with torch.compile, including supported parallel configurations. |
+| <a id="-inductor_autotune_reductions"></a><a id="--inductor_autotune_reductions"></a>`--inductor_autotune_reductions` | `False` | Let Inductor benchmark the block sizes of each reduction at its first launch. By default it takes one heuristic configuration per reduction, so repeated runs produce identical outputs. |
 | <a id="-gemm_quantization"></a><a id="--gemm_quantization"></a>`--gemm_quantization` `VALUE` | `None` | Transformer GEMM precision: none, fp8, fp4, fp6, a6w4, int8, or a supported low=fp4,high=&lt;format&gt; pair. |
 | <a id="-gemm_config"></a><a id="--gemm_config"></a>`--gemm_config` `VALUE` | `None` | Optional YAML file with advanced GEMM target or schedule settings. |
 | <a id="-use_int8_gemms"></a><a id="--use_int8_gemms"></a>`--use_int8_gemms` | `False` | \[Deprecated\] Use --gemm\_quantization int8 for supported transformer targets. |
@@ -134,13 +141,15 @@ enable a setting and their `--no-...` spellings disable it.
 | --- | --- | --- |
 | <a id="-attention_backend"></a><a id="--attention_backend"></a>`--attention_backend` `TEXT` | `None` | Attention backend name. If omitted, use the model's preferred backend or automatic selection. |
 | <a id="-cross_attention_backend"></a><a id="--cross_attention_backend"></a>`--cross_attention_backend` `TEXT` | `None` | Attention backend to use for cross-attention. If not specified, falls back to --attention\_backend. |
-| <a id="-mha_v4_kv_splits"></a><a id="--mha_v4_kv_splits"></a>`--mha_v4_kv_splits` `TEXT` | `'1'` | Dense AITER MHA v4 KV split count: 1 disables splitting; 'auto' delegates to AITER. A larger count requires a compatible AITER kernel and shape. Tune with measured latency; splitting adds host overhead and does not apply to every attention format. |
+| <a id="-mha_v4_kv_splits"></a><a id="--mha_v4_kv_splits"></a>`--mha_v4_kv_splits` `TEXT` | `None` | Dense AITER MHA v4 KV split count: 1 disables splitting; 'auto' delegates to AITER. Unset means the model's default, else 1. A larger count requires a compatible AITER kernel and shape. Tune with measured latency; splitting adds host overhead and does not apply to every attention format. |
 | <a id="-attention_a2a"></a><a id="--attention_a2a"></a>`--attention_a2a` `CHOICE` | `'none'` | AITER Attention A2A input-hop profile. Explicit profiles require and validate a matching --attention\_backend; auto infers the profile from the active backend, including hybrid schedules. When Tier-2 async lowering is unavailable, xDiT uses the Tier-1 ordered path; if neither path is supported, initialization fails and this option must be disabled.<br>Choices: `none`, `auto`, `e4m3-e4m3`, `int8-e4m3`, `mxfp8-e4m3`, `e4m3-mxfp6`, `mxfp6-e4m3`, `mxfp6-mxfp6`, `mxfp4-mxfp4`, `mxfp6-mxfp4`. |
 | <a id="-attention_a2a_hadamard"></a><a id="--attention_a2a_hadamard"></a>`--attention_a2a_hadamard` `{auto,preprocess,transport,epilogue,none}` | `'auto'` | Q/K Hadamard placement for Attention A2A. 'auto' uses the recipe default (none for INT8, preprocess for the MX/FP8 profiles). |
+| <a id="-attention_a2a_output"></a><a id="--attention_a2a_output"></a>`--attention_a2a_output` `{none,mori}` | `'none'` | Attention A2A output-hop transport. 'mori' quantizes the attention output to the activation format of the following output-projection GEMM (TorchAO FP8, MXFP4, MXFP6, or A6W4) and performs the inverse Ulysses all-to-all through MoRI. Requires a --gemm\_quantization profile built from fp8, fp4, fp6, or a6w4. It serves any attention backend: with --attention\_a2a none, or under --attention\_a2a auto for a backend without an input recipe such as Sol-Attn's MX rows, the input takes the regular all-to-all and only the output hop runs. |
+| <a id="-pre_attention_monokernel"></a><a id="--pre_attention_monokernel"></a>`--pre_attention_monokernel` | `False` | Run Wan2.2 T2V's self-attention input through AITER's pre-attention monokernel: one kernel for the fused Q/K/V projection, the Q/K prep, the quantization into the Attention A2A profile and the Ulysses all-to-all. Implies --attention\_a2a auto unless a profile is given. It needs --gemm\_quantization int8 or fp6 and a dense MHA v4 backend with an Attention A2A input recipe; a configuration it cannot serve in every self-attention is refused. |
 | <a id="-ulysses_a2a"></a><a id="--ulysses_a2a"></a>`--ulysses_a2a` `{default,sdma}` | `'default'` | Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL) or sdma (the GPUs' SDMA copy engines; ROCm, one node). |
-| <a id="-ulysses_sdma_head_groups"></a><a id="--ulysses_sdma_head_groups"></a>`--ulysses_sdma_head_groups` `INT` | `None` | With --ulysses\_a2a sdma: split each rank's heads into this many groups (default 2); a group attends while later groups' data is still moving, and its output goes back while later groups attend. |
-| <a id="-ulysses_sdma_group_streams"></a><a id="--ulysses_sdma_group_streams"></a>`--ulysses_sdma_group_streams` | `False` | With --ulysses\_a2a sdma: attend each head group on a stream of its own. |
+| <a id="-ulysses_sdma_head_groups"></a><a id="--ulysses_sdma_head_groups"></a>`--ulysses_sdma_head_groups` `INT` | `None` | With --ulysses\_a2a sdma: split each rank's heads into this many groups (default 2, or 1 with 3 K/V heads per rank); a group attends while later groups' data is still moving, and its output goes back while later groups attend. |
 | <a id="-ulysses_sdma_overlap_qkv"></a><a id="--ulysses_sdma_overlap_qkv"></a>`--ulysses_sdma_overlap_qkv` | `False` | With --ulysses\_a2a sdma: overlap the Q/K/V projection with the exchange, in models that support it. Where the QK norm works per head (MiniMax-H3, FLUX.3), Q/K/V are projected one head group at a time, from a second copy of the Q/K/V weights; where it spans all heads (Wan), Q/K are sent before V is projected, in one head group. Under CPU offload only the latter applies. |
+| <a id="-ulysses_sdma_kernel_issue"></a><a id="--ulysses_sdma_kernel_issue"></a>`--ulysses_sdma_kernel_issue` | `False` | With --ulysses\_a2a sdma: issue the copies from a kernel on the compute stream instead of from the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm installation that ships the KFD thunk as a static library. |
 | <a id="-use_fp8_comms"></a><a id="--use_fp8_comms"></a>`--use_fp8_comms` | `False` | Quantize Ulysses all-to-all communication to FP8. |
 | <a id="-fp8_comms_scale"></a><a id="--fp8_comms_scale"></a>`--fp8_comms_scale` `FLOAT` | `None` | Override the model-specific FP8 communication scale. |
 | <a id="-fp8_comms_safety_factor"></a><a id="--fp8_comms_safety_factor"></a>`--fp8_comms_safety_factor` `FLOAT` | `0.85` | Safety factor for the calibrated FP8 comms scale: scale = amax / (FP8\_MAX \* safety\_factor). LOWER it (e.g. 0.4) to enlarge the scale and leave more headroom before fp8 saturation. Default 0.85. |
@@ -164,7 +173,7 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-sparseattn_block_size"></a><a id="--sparseattn_block_size"></a>`--sparseattn_block_size` `QxKV` | `None` | Block-sparse tile as QxKV, e.g. 64x64: the query rows and keys one mask entry covers. Omit to use each recipe's default tile. Honoured by the AITER MHA v4 Sparge and AITER Sol backends; the run is refused at startup if this GPU has no kernel at that tile for the selected recipe. |
 | <a id="-solattn_beta"></a><a id="--solattn_beta"></a>`--solattn_beta` `FLOAT` | `0.5` | Routing threshold for the AITER Sol backends. A KV block is computed exactly when its pooled proxy score exceeds mean + beta\*std over the blocks of that query tile, so larger beta keeps fewer blocks. |
 | <a id="-solattn_beta_schedule"></a><a id="--solattn_beta_schedule"></a>`--solattn_beta_schedule` `SCHEDULE` | `None` | Vary --solattn\_beta across denoising steps, since steps are not equally approximable. Either 'first:last' for a linear ramp over the run, e.g. '1.0:-0.25' to start aggressive and end exact, or one beta per step as '0.5,0.5,0.25,...' -- per DENOISING STEP, so a 40-step run takes 40 whether or not guidance is on: a guided step's conditional and unconditional forward share the step's beta. Overrides --solattn\_beta when set. A spec starting with a negative beta needs the --solattn\_beta\_schedule=-0.5:0.0 form, or argparse reads the leading minus as another option. |
-| <a id="-solattn_tilt_rank"></a><a id="--solattn_tilt_rank"></a>`--solattn_tilt_rank` `RANK` | `0` | Correct each pooled block of the AITER Sol backends with its leading RANK terms of Cov(v, k) q, on top of a second-order term on its logit, so a skipped block stands in for its keys more closely. 0 (default) keeps the block means. Not served by aiter\_mxfp6\_sol. |
+| <a id="-solattn_tilt_rank"></a><a id="--solattn_tilt_rank"></a>`--solattn_tilt_rank` `RANK` | `0` | Correct each pooled block of the AITER Sol backends with its leading RANK terms of Cov(v, k) q, on top of a second-order term on its logit, so a skipped block stands in for its keys more closely. 0 (default) keeps the block means. Not served by aiter\_mxfp6\_sol, or on gfx942. |
 | <a id="-sol_attn_tau"></a><a id="--sol_attn_tau"></a>`--sol_attn_tau` `FLOAT` | `0.2` | NVIDIA Sol-Attn (SOL\_ATTN backend) routing temperature. Higher values keep fewer KV blocks exact. |
 | <a id="-sol_attn_thresh_type"></a><a id="--sol_attn_thresh_type"></a>`--sol_attn_thresh_type` `{diag,exact}` | `'exact'` | NVIDIA Sol-Attn routing threshold. 'diag' uses the diagonal covariance; 'exact' uses the full covariance. |
 | <a id="-sol_attn_kv_splits"></a><a id="--sol_attn_kv_splits"></a>`--sol_attn_kv_splits` `{auto,1,2,4}` | `'auto'` | KV splits for the SM90 Sol-Attn kernel. 'auto' uses 4 on SM90 CuTe when the sequence is at least 65536 tokens. |
@@ -191,6 +200,17 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-cache_method"></a><a id="--cache_method"></a>`--cache_method` `{teacache,fbcache,dbcache,pipefusion}` | `None` | Step cache for supported models. pipefusion requires pipeline parallelism; other methods reject it. |
 | <a id="-cache_config"></a><a id="--cache_config"></a>`--cache_config` `TEXT` | `None` | JSON string of advanced config overrides merged on top of preset defaults. E.g. '{"residual\_diff\_threshold": 0.5, "max\_warmup\_steps": 6}'. Cache-DiT engines use DBCacheConfig fields; in-tree TeaCache/FBCache accept only residual\_diff\_threshold. |
 
+## Spectral Progressive Diffusion
+
+See [Spectral Progressive Diffusion](spectral_progressive_diffusion.md)
+for supported checkpoint settings and calibration.
+
+| Syntax | Parser default | Description |
+| --- | --- | --- |
+| <a id="-use_spd"></a><a id="--use_spd"></a>`--use_spd` | `False` | Enable Spectral Progressive Diffusion on a supported checkpoint. |
+| <a id="-spd_scales"></a><a id="--spd_scales"></a>`--spd_scales` `FLOAT [FLOAT ...]` | `(0.75, 1.0)` | Increasing spatial scales ending at 1. The model adapter selects supported stage grids. |
+| <a id="-spd_tolerance"></a><a id="--spd_tolerance"></a>`--spd_tolerance` `FLOAT` | `0.01` | Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01. |
+
 ## Benchmarking, profiling, and output
 
 | Syntax | Parser default | Description |
@@ -199,8 +219,8 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-determinism_check"></a><a id="--determinism_check"></a>`--determinism_check` `INT` | `0` | Set to a positive failure threshold to compare every timed iteration with the first using exact equality, not a tolerance. The failure handler is called for each rank enabled by --determinism\_check\_report\_ranks on each divergence until the threshold is reached. Disabled at 0 or below. Enabling retains and compares full output payloads, which adds memory, synchronization, and transfer overhead. |
 | <a id="-determinism_check_report_ranks"></a><a id="--determinism_check_report_ranks"></a>`--determinism_check_report_ranks` `TEXT` | `'last'` | Ranks on which determinism failures save serialized outputs. Accepts a comma-separated list of integers, an empty value, or one of: all, first, last, none. Empty and none select no ranks. Defaults to last. Many failures may produce many large output files; restrict output to selected ranks based on model specifics. The none value is useful with a positive --determinism\_check when only log messages, but no files, are needed. |
 | <a id="-profile"></a><a id="--profile"></a>`--profile` | `False` | Whether to run Pytorch profiler. See --profile\_wait, --profile\_warmup and --profile\_active for profiler specific warmup. |
-| <a id="-profile_wait"></a><a id="--profile_wait"></a>`--profile_wait` `INT` | `2` | wait argument for torch.profiler.schedule. Only used with --profile. |
-| <a id="-profile_warmup"></a><a id="--profile_warmup"></a>`--profile_warmup` `INT` | `2` | warmup argument for torch.profiler.schedule. Only used with --profile. |
+| <a id="-profile_wait"></a><a id="--profile_wait"></a>`--profile_wait` `INT` | `1` | wait argument for torch.profiler.schedule. Only used with --profile. |
+| <a id="-profile_warmup"></a><a id="--profile_warmup"></a>`--profile_warmup` `INT` | `1` | warmup argument for torch.profiler.schedule. Only used with --profile. |
 | <a id="-profile_active"></a><a id="--profile_active"></a>`--profile_active` `INT` | `1` | active argument for torch.profiler.schedule. Only used with --profile. |
 | <a id="-profile_capture_phase"></a><a id="--profile_capture_phase"></a>`--profile_capture_phase` | `False` | Profile the CUDA graph recording phase and save the capture trace. |
 | <a id="-profile_with_stack"></a><a id="--profile_with_stack"></a>`--profile_with_stack` | `False` | Record call stack info in the profiler. Only used with --profile. |

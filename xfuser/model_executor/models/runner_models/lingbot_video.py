@@ -6,7 +6,7 @@ from diffusers import AutoencoderKLWan
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from transformers import Qwen3VLForConditionalGeneration, Qwen3VLProcessor
 
-from xfuser.envs import get_device_name
+from xfuser.envs import get_device, get_device_name, get_timing_module
 from xfuser.model_executor.pipelines.pipeline_lingbot_video import (
     xFuserLingBotVideoPipeline,
     get_lingbot_video_pipeline_class,
@@ -160,17 +160,17 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
             from lingbot_video.fsdp_inference import apply_fsdp_inference, init_fsdp_inference_mesh
 
             local_rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
-            self.pipe.transformer.to(f"cuda:{local_rank}")
+            self.pipe.transformer.to(get_device(local_rank))
             mesh = init_fsdp_inference_mesh()
             info = apply_fsdp_inference(self.pipe.transformer, mesh)
             log(
                 f"FSDP: {info.wrapped_blocks} blocks sharded, "
                 f"{info.ignored_params} FP32 params excluded, "
-                f"VRAM: {torch.cuda.memory_allocated(local_rank) / 1e9:.1f}GB"
+                f"VRAM: {get_timing_module().memory_allocated(local_rank) / 1e9:.1f}GB"
             )
             # Move remaining components to GPU
-            self.pipe.vae.to(f"cuda:{local_rank}")
-            self.pipe.text_encoder.to(f"cuda:{local_rank}")
+            self.pipe.vae.to(get_device(local_rank))
+            self.pipe.text_encoder.to(get_device(local_rank))
             # Skip xDiT's own FSDP sharding
             saved_fsdp = self.config.fully_shard_degree
             self.config.fully_shard_degree = 1
@@ -208,7 +208,7 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
             **self.loader.checkpoint_request("refiner").from_pretrained_kwargs(),
         )
         local_rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
-        refiner_transformer = refiner_transformer.to(f"cuda:{local_rank}")
+        refiner_transformer = refiner_transformer.to(get_device(local_rank))
         refiner_scheduler = FlowUniPCMultistepScheduler.from_pretrained(
             model_name,
             subfolder="scheduler",
@@ -237,7 +237,7 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
                     w = getattr(block.attn.to_q, "weight", None)
                     if w is not None:
                         block._cached_bulk_dtype = w.dtype
-            device = f"cuda:{local_rank}"
+            device = get_device(local_rank)
             if self.config.use_fp4_gemms:
                 log("Quantizing refiner blocks to FP4...")
                 quantize_linear_layers_to_fp4(

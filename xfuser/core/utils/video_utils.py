@@ -104,7 +104,7 @@ def _write_audio(container, audio_stream, samples, audio_sample_rate: int, av_mo
 
 def encode_video(
     video: list[PIL.Image.Image] | list[np.ndarray] | np.ndarray | torch.Tensor | Iterator[torch.Tensor],
-    fps: int,
+    fps: float,
     output_path: str,
     *,
     audio: torch.Tensor | None = None,
@@ -148,7 +148,8 @@ def encode_video(
     _, height, width, _ = first_chunk.shape
 
     container = av.open(output_path, mode="w")
-    video_stream = container.add_stream(video_codec, rate=int(fps))
+    # A rational rate keeps fractional frame rates such as 12.5 or 0.5 exact.
+    video_stream = container.add_stream(video_codec, rate=Fraction(fps).limit_denominator(1001))
     video_stream.width = width
     video_stream.height = height
     video_stream.pix_fmt = pixel_format
@@ -187,3 +188,12 @@ def encode_video(
 
 # The LTX, MiniMax-H3 and Prism runners use this name.
 encode_video_with_audio = encode_video
+
+
+def video_frames_to_numpy(frames: torch.Tensor) -> np.ndarray:
+    """Turn diffusers' "pt" video output, (B, T, C, H, W) in [0, 1], into the (B, T, H, W, C) float32 array of its "np" output.
+
+    diffusers' "np" output copies the video to the host first and permutes and widens it there; doing that on the
+    frames' device first avoids CPU permutation and conversion.
+    """
+    return frames.permute(0, 1, 3, 4, 2).float().contiguous().cpu().numpy()

@@ -190,19 +190,21 @@ _FUSED_PROJECTIONS = (
 )
 
 
-def fuse_plain_qkv_projections(model: torch.nn.Module) -> int:
+def fuse_plain_qkv_projections(model: torch.nn.Module, attention_types: tuple[type, ...] | None = None) -> int:
     """Fuse Q, K and V in the attention layers of `model` whose projections are all plain linears.
 
     A layer with a quantized, wrapped or sharded projection keeps its separate projections. The
-    separate projections of a fused layer become views of the fused weights. Returns the number
-    of layers fused.
+    separate projections of a fused layer become views of the fused weights. Attention layers
+    are the modules of `attention_types`, by default diffusers' `AttentionModuleMixin`; models
+    built on diffusers' older `Attention` class pass that. Returns the number of layers fused.
     """
     from diffusers.models.attention import AttentionModuleMixin
     from xfuser.model_executor.layers.usp_sdma import plain_linear
 
+    attention_types = attention_types or (AttentionModuleMixin,)
     fused = 0
     for module in model.modules():
-        if not isinstance(module, AttentionModuleMixin):
+        if not isinstance(module, attention_types):
             continue
         projections = [getattr(module, name, None) for names in _FUSED_PROJECTIONS for name in names[1]]
         plain = all(projection is None or plain_linear(projection) for projection in projections)
@@ -215,6 +217,20 @@ def fuse_plain_qkv_projections(model: torch.nn.Module) -> int:
         for fused_name, names in _FUSED_PROJECTIONS:
             if hasattr(module, fused_name):
                 share_fused_weights(getattr(module, fused_name), [getattr(module, name) for name in names])
+    return fused
+
+
+def fuse_projections(model: torch.nn.Module, **extra_passes) -> dict[str, int]:
+    """Fuse Q, K and V of `model` (`fuse_plain_qkv_projections`), then run each model-specific pass.
+
+    Each pass fuses other projections of one input and returns how many it fused. Returns the count
+    of every pass by name, Q/K/V's as "qkv".
+    """
+    fused = {"qkv": fuse_plain_qkv_projections(model)}
+    # Before the passes allocate: the freed Q/K/V copies would otherwise sit cached under them.
+    torch.cuda.empty_cache()
+    for name, fuse in extra_passes.items():
+        fused[name] = fuse(model)
     return fused
 
 

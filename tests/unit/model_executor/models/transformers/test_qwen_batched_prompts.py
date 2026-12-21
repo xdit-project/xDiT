@@ -101,6 +101,7 @@ def test_the_wrapper_builds_the_packing_for_its_own_layout_and_keeps_the_last(mo
     assert model.padded_prompt_key_packing([8, 3], 5) is None
 
 
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_forward_hands_the_packing_to_attention_and_drops_the_uniform_pad(monkeypatch):
     from types import SimpleNamespace
 

@@ -87,6 +87,16 @@ for every halo transport. Other VAEs, tiling, patched Wan VAEs (TI2V-5B),
 VAEs not loaded in bf16, and group or sequential CPU offload keep the DistVAE
 path. Batches decode one sample at a time.
 
+Without `--use_parallel_vae`, on ROCm, each rank decodes Wan's `AutoencoderKLWan`
+and Qwen-Image-2.1's `AutoencoderKLQwenImage21` alone with the same kernels.
+On one rank, the decode exchanges no rows and gathers nothing. The conditions above
+apply, and `--use_torch_compile` does not compile these decoders. On one MI355X, a
+Wan2.1 decode at 1280x720 with 81 frames takes 0.91 s instead of 3.34 s, and peak
+decode memory increases from 10 GiB to 29 GiB.
+A Qwen-Image-2.1 decode at 2048x2048 takes the same time as the compiled decoder
+and uses 10 GiB instead of 23 GiB. Set `XDIT_VAE_SHARDED_SINGLE_RANK=0` to use the
+VAE's own decoder.
+
 ## Set an exact tile window
 
 | Options | Units and requirements |

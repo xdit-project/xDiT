@@ -643,6 +643,8 @@ class xFuserModel(abc.ABC):
         self._post_load_and_state_initialization(input_args)
         if self.config.use_parallel_vae and self.config.vae_parallel_size == 0:
             self._vae_manager.setup_parallel_vae(self._decoding_vaes())
+        elif not self.config.use_parallel_vae:
+            self._vae_manager.setup_single_rank_decode(self._decoding_vaes())
         self._enable_options()
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.

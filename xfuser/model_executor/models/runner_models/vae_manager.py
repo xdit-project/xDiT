@@ -4,6 +4,7 @@ import functools
 from typing import List, Optional, Tuple
 
 import torch
+import torch.distributed as dist
 import torch.nn.functional as F
 from distvae.vae import ParallelContext, VAERowSplitError, latent_rows, mark
 from distvae.vae import parallel as vae_parallel
@@ -15,6 +16,7 @@ from xfuser.core.distributed.parallel_state import (
     get_vae_parallel_group,
     get_vae_parallel_world_size,
 )
+from xfuser import envs
 from xfuser.envs import _TORCH_GROUPNORM, _is_npu, aiter_group_norm
 from xfuser.core.utils.runner_utils import (
     convert_model_convs_to_channels_last,
@@ -137,6 +139,13 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
         module.forward = functools.partial(_padded_head_forward, module)
         padded += 1
     return padded
+
+
+# VAEs that decode faster, or in less memory, with the sharded decode's kernels on one rank than with their own
+# decoder compiled (one MI355X, bf16): Wan2.1 at 720x1280x81 0.91 s against 1.95 s, Qwen-Image-2.1 at 2048x2048
+# 164 ms in both, with 10 GiB against 23 GiB. The GroupNorm image decoders are faster compiled (26 ms against
+# 17 ms), and HunyuanVideo-1.5 decodes its whole clip at once, in some 160 GiB.
+_SINGLE_RANK_SHARDED = ("AutoencoderKLWan", "AutoencoderKLQwenImage21")
 
 
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
@@ -342,6 +351,36 @@ class VAEManager:
                 adapter = vae_parallel.parallelize_encoder(vae, vae_group)
                 log(f"Parallel VAE encoder enabled on {type(vae).__name__} via {adapter}.")
 
+    def setup_single_rank_decode(self, vaes) -> None:
+        """Decode the `_SINGLE_RANK_SHARDED` VAEs with the sharded decode on each rank alone.
+
+        Where the parallel VAE is off, every rank that decodes does so alone. The sharded decode
+        over a group of one exchanges no halo rows and gathers nothing: what is left are its
+        fused kernels. Its conditions are those of ``--parallel_vae_impl sharded`` (bf16, no
+        tiling, no leaf offload), on ROCm, where it was measured. XDIT_VAE_SHARDED_SINGLE_RANK=0
+        turns this off. Collective: every rank must call it with the same VAEs.
+        """
+        if self.config.use_parallel_vae or envs.XDIT_VAE_SHARDED_SINGLE_RANK == "0":
+            return
+        if torch.version.hip is None or not dist.is_initialized():
+            return
+        if self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload:
+            return
+        from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
+
+        eligible = [
+            vae
+            for vae in vaes
+            if type(vae).__name__ in _SINGLE_RANK_SHARDED and vae_sharded.supports(vae) and not self._tiles(vae)
+        ]
+        if not eligible:
+            return
+        # new_subgroups is collective over the world; on one process the world is the group of one
+        group = dist.group.WORLD if dist.get_world_size() == 1 else dist.new_subgroups(group_size=1)[0]
+        for vae in eligible:
+            vae_sharded.install(vae, group, halo="nccl")
+            log(f"VAE decode on {type(vae).__name__}: the sharded decode's kernels on one rank.")
+
     def convert_to_channels_last(self, vaes) -> None:
         """Convert every supplied decoding VAE to channels-last exactly once."""
         for vae in vaes:
@@ -387,13 +426,16 @@ class VAEManager:
 
         Yields nothing under ``--use_parallel_vae``, which shards the decoder
         across ranks and owns its execution, and passes over a decoder that is
-        compiled already.
+        compiled already or that the sharded decode runs on one rank
+        (`setup_single_rank_decode`).
         """
         if self.config.use_parallel_vae:
             return
         for vae in vaes:
             decoder = getattr(vae, "decoder", None)
             if decoder is None or isinstance(decoder, torch._dynamo.OptimizedModule):
+                continue
+            if hasattr(vae, "_xfuser_sharded_ctx"):
                 continue
             yield vae, decoder
 

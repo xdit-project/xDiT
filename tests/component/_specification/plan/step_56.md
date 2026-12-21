@@ -3,15 +3,15 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4_launcher.md).
 
 1. **Type and goal.** `code`. Implement the decision that tells, from the records of the N rank logs and the
-   current time, if a rank missed a deadline of TD100, and which one.
+   current time, if a rank missed a deadline of TD100 ([requirements_TD.md](../requirements_TD.md)), and which one.
 2. **Prerequisites.** Steps 02 (`rank_log_name()`), 36 (E36.1, E36.2, E36.3, E36.5), 37 (tail and record model),
    52 (E52.2, E52.8, E52.9, Q56.1, Q56.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/deadline_monitor.py` (suggested).
    2. `<harness tests>/test_deadline_monitor.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (TD100, TD110, TD120.2.1, RL10, RL20, RL70, RL125, RL130,
-      HLS16, HL120).
+   1. Requirements: TD100, TD110, TD120.2.1, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, RL125, RL130,
+      HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HL120 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [test_definition.md](../test_definition.md) section 6;
       [instance_a.md](../instance_a.md) sections 2.1.2, 2.5.2, 2.5.4, 5.6.5, 5.7, 6, 7 (paragraph "Deadlines"), 8.1
       and 8.5.

@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       section 2.5.4). `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:<factory>` names its factory.
    2. `<harness tests>/test_fake_runner.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL20, HL140).
+   1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL140.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.5, 2.2.6, 2.8, 4.3, 5.1.4 and 8.2;
       [index.md](../index.md) section 3.1.1.
    3. [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 4, 5, 11 and 16).

@@ -3,14 +3,14 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `code`. Add the content identifiers, `save_inputs()` and `save_outputs()` to
-   `harness/data_files.py`, without the handling of FD30.5 (Step 44).
+   `harness/data_files.py`, without the handling of FD30.5 ([requirements_FD.md](../requirements_FD.md)) (Step 44).
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 17
    (gate: E17.1, E17.2 and Q19.1), Step 18.
 3. **Target files.**
    1. `xDiT/tests/component/harness/data_files.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_data_files_save.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (TD75.4, RL60.2, RL60.4, FD30.1-FD30.3, FD30.5).
+   1. Requirements: TD75.4 ([requirements_TD.md](../requirements_TD.md)), RL60.2 ([requirements_RL.md](../requirements_RL.md)), RL60.4, FD30.1-FD30.3, FD30.5.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 5.3, 5.4 and 5.5.2.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 9, 12 and 18).
    4. Facts: [save-nondivisible-storage.md](../_facts/save-nondivisible-storage.md),
@@ -62,7 +62,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          ([plan.md](../plan.md) section 3.4.1).
       5. Q19.1 asks the user to accept the state of items 6.5.2 and 6.5.3 for the milestones M1 and M2.
    6. The reasons of `UnsupportedData` follow the rule that Step 18 records (Q18.1).
-   7. No rank log, no pytest and no xfuser ([instance_a.md](../instance_a.md) section 2.3; HL100).
+   7. No rank log, no pytest and no xfuser ([instance_a.md](../instance_a.md) section 2.3; HL100 ([requirements_HL.md](../requirements_HL.md))).
    8. Not in this step: the reads (Step 20); the basenames and the check of their length, which the capture does
       (Step 25; [instance_a.md](../instance_a.md) section 5.3.2.1); the saves from CUDA tensors, which Step 50
       tests.

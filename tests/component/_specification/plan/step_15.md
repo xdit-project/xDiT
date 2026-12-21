@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_rank_log.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (RL10, RL20, RL70, HLS30, HL80, HL160);
+   1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, HLS30 ([requirements_HLS.md](../requirements_HLS.md)), HL80 ([requirements_HL.md](../requirements_HL.md)), HL160;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`rank_log_name()`).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.3, 2.5 and 2.7.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 10 and 14).

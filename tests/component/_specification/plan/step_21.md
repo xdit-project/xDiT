@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/xdit_runner.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_xdit_runner.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL20, HL100, HL140, TD50).
+   1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL100, HL140, TD50 ([requirements_TD.md](../requirements_TD.md)).
    2. Up-to-date specification: [test_definition.md](../test_definition.md) section 3.1.7;
       [instance_a.md](../instance_a.md) sections 2.2.6, 2.3, 3.1, 3.2, 3.3.1 and 4.2.
    3. [spec_update.md](../../spec_update.md) (`xdit_changes.md`: 7; `harness_tests.md (new file)`: 11).

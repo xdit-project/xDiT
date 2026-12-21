@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       section 1.4.2).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_interception.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (CP15, CP80.1, CP85.1-CP85.3, HL70, HL100).
+   1. Requirements: CP15 ([requirements_CP.md](../requirements_CP.md)), CP80.1, CP85.1-CP85.3, HL70 ([requirements_HL.md](../requirements_HL.md)), HL100.
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 1.4, 3.2 and 5.1-5.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.3).
    4. Design basis: none.

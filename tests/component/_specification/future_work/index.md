@@ -199,7 +199,7 @@ limitation of version 1 and how the future work removes it.
 
 ### 2.15 Shared elements and calls from outside the first element
 
-1. **Limitation.** The counter of an element counts every call (CP15 of [../requirements.md](../requirements.md))
+1. **Limitation.** The counter of an element counts every call (CP15 ([requirements_CP.md](../requirements_CP.md)))
    of the element during the run, whatever code makes the call (CP80 item 4). A call identifier thus does not always
    tell which pipeline call made a call. There are three causes:
    1. **Shared elements.** Several pipelines of the runner model object hold the same object, for example the
@@ -225,7 +225,7 @@ limitation of version 1 and how the future work removes it.
    ([ltx.py:169](../../../../xfuser/model_executor/models/runner_models/ltx.py#L169-L169)) and enables them for
    stage 2 ([ltx.py:196](../../../../xfuser/model_executor/models/runner_models/ltx.py#L196-L196)). The replays run
    with the state that the run left, so a replay of a stage-1 call of the transformer probably fails the fidelity check
-   (IA40). This is not verified by a run.
+   (IA40 ([requirements_IA.md](../requirements_IA.md))). This is not verified by a run.
 3. **Solution: counters for each first element.**
    1. An element gets one counter for each first element of the listed paths that reach it. A call counts for a path
       only while a call of the first element of that path runs. Version 1 already intercepts the calls of the first
@@ -306,7 +306,7 @@ shape only through a new whole-model shape ([multiple_input_sets.md](multiple_in
 
 ### 2.23 Detection of lost interceptions
 
-1. **Limitation.** Code can remove or replace an interception (CP85 of [../requirements.md](../requirements.md))
+1. **Limitation.** Code can remove or replace an interception (CP85)
    during the run, for example with an assignment to the attribute that holds a component, or to `__class__`. The
    later calls of the element are then missing without a message. The case gets NOT_REACHED, or misses some calls.
 2. **Solution.** A check at the end of phase=run, before the replays, in A and in B:

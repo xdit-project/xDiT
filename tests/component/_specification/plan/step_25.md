@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `code`. Implement `harness/capture.py` with `run_phase()` and `Capture`: the path checks, the
-   interception records, the pipeline run, the capture of RL60, the synchronizations of RL65.1-RL65.3, and the saves
+   interception records, the pipeline run, the capture of RL60 ([requirements_RL.md](../requirements_RL.md)), the synchronizations of RL65.1-RL65.3, and the saves
    inside `excluded()` (RL70). The step implements the complete procedure of [instance_a.md](../instance_a.md) section
    5 and stays in one piece.
 2. **Prerequisites.** Steps 02 (`data_file_name()`, `check_basename_length()`), 10 and 11 (`resolve_paths()`), 12
@@ -15,8 +15,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/capture.py` (mandated: instance_a.md section 2.3).
    2. `<harness tests>/test_capture.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (CP85.6, CP140, IA20, IA30, IA80, RL60, RL65, RL70,
-      FD30.6, FD40, HL80, HL140, HLS17 rows 1-4 and 18).
+   1. Requirements: CP85.6 ([requirements_CP.md](../requirements_CP.md)), CP140, IA20 ([requirements_IA.md](../requirements_IA.md)), IA30, IA80, RL60, RL65, RL70,
+      FD30.6 ([requirements_FD.md](../requirements_FD.md)), FD40, HL80 ([requirements_HL.md](../requirements_HL.md)), HL140, HLS17 rows 1-4 and 18 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: instance_a.md sections 2.3, 2.4, 2.5.4, 2.7.2, 2.8.3, 5 and 6.4.3.1;
       [component_paths.md](../component_paths.md) sections 4.1, 5.1, 5.5 and 5.6; the locations of E23.4 and E23.5 in
       the table of Step 23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
@@ -150,7 +150,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    9. UNSUPPORTED: a basename longer than 255 bytes (the reason is the message of the `ValueError`, no `traceback=`, the
       component still runs, no outputs file); an `UnsupportedData` of `save_inputs()` (no `traceback=`); an inputs file
       that exists already (`traceback=` present); outputs with a mapping key that is not a `str`, and with an object
-      that TM40 does not permit; an outputs file that exists already ([spec_update.md](../../spec_update.md)
+      that TM40 ([requirements_TM.md](../requirements_TM.md)) does not permit; an outputs file that exists already ([spec_update.md](../../spec_update.md)
       `harness_tests.md (new file)`: 22.4 and 22.8, and 21.4 for the record of one value that FD30.3 does not permit;
       the tests of each condition of the data are in Steps 18, 19 and 44).
    10. `duration_excluded` grows by the time of the saves and not by the time of the synchronizations

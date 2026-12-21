@@ -16,8 +16,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    1. `xDiT/tests/component/harness/config_types.py` (suggested).
    2. `<harness tests>/test_config_types.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) TD10, TD100, TM10, TM50, IA50, IB10.1, IB70, IB80, HL150,
-      UC4, UC10.
+   1. Requirements: TD10 ([requirements_TD.md](../requirements_TD.md)), TD100, TM10 ([requirements_TM.md](../requirements_TM.md)), TM50, IA50 ([requirements_IA.md](../requirements_IA.md)), IB10.1 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL150 ([requirements_HL.md](../requirements_HL.md)),
+      UC4 ([requirements_UC.md](../requirements_UC.md)), UC10.
    2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 1.3, 1.8, 1.9.1, 1.9.3, 2.2, 4,
       5.1, 6 and 8.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 11; `processes.md`: 8).

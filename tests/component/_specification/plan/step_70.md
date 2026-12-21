@@ -5,13 +5,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 1. **Type and goal.** `code`. The step adds the writer that appends one record to the metrics file of a case, and
    the functions that give the commit data and the GPU architecture of the record.
 2. **Prerequisites.** Step 02 (`metrics_file_path()` in `names.py`), Step 14 (strict JSON helper with
-   `encode_float()` and `decode_float()` of HL160). Gates: Step 13 (E13.3; E13.5 only if the answer of Q70.1 adds a
+   `encode_float()` and `decode_float()` of HL160 ([requirements_HL.md](../requirements_HL.md))). Gates: Step 13 (E13.3; E13.5 only if the answer of Q70.1 adds a
    reader) and Step 65 (E65.2-E65.5; Q70.1).
 3. **Target files.**
    1. `xDiT/tests/component/harness/metrics.py` (suggested).
    2. `<harness tests>/test_metrics.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (UC6, HL160, TM60, TM70, PI20.2.2, FD20, FD40);
+   1. Requirements: UC6 ([requirements_UC.md](../requirements_UC.md)), HL160, TM60 ([requirements_TM.md](../requirements_TM.md)), TM70, PI20.2.2 ([requirements_PI.md](../requirements_PI.md)), FD20 ([requirements_FD.md](../requirements_FD.md)), FD40;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`metrics_file_path()`).
    2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 5.1.4 and 7.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 4; `files.md`: 7, 10, 11).

@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4_launcher.md).
 
 1. **Type and goal.** `code`. Implement what the launcher does with the rank logs after the instance ends: the
-   check of the world sizes, the creation of missing rank logs, the `started=false` records, the records of TD120,
+   check of the world sizes, the creation of missing rank logs, the `started=false` records, the records of TD120 ([requirements_TD.md](../requirements_TD.md)),
    the check of TD125, and after B the deletion of TD150.
 2. **Prerequisites.** Steps 02 (`rank_log_name()`), 13 (E13.1, E13.2, E13.4: the keys, the value types and the
    field `warnings` of the records that this step makes), 15 (the tests make rank logs with the writer), 36
@@ -12,8 +12,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. `xDiT/tests/component/harness/post_run.py` (suggested).
    2. `<harness tests>/test_post_run.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, RL10, RL30, RL40, RL120, RL125, RL130, TD120,
-      TD125, TD140, TD150, HLS15, HLS16, HLS17 rows 16, 17, 21, 22, 24 and 25, HLS30).
+   1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), RL30, RL40, RL120, RL125, RL130, TD120,
+      TD125, TD140, TD150, HLS15 ([requirements_HLS.md](../requirements_HLS.md)), HLS16, HLS17 rows 16, 17, 21, 22, 24 and 25, HLS30.
    2. Up-to-date specification: [index.md](../index.md) section 4.4.3; [instance_a.md](../instance_a.md) sections
       2.7.4, 3.4.4, 5.8.3, 8.4, 8.5, 9.3 and 10.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 6, 10, 13, 14.1, 15; `statuses.md`: 9,

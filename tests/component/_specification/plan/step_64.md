@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](stage_5_test_definition.md).
 
 1. **Type and goal.** `code`. Implement the decorator `harness.configuration()` with all checks during collection,
-   the TD70 registry of the session, the hook `pytest_generate_tests()` of the configuration class, the members that
+   the TD70 ([requirements_TD.md](../requirements_TD.md)) registry of the session, the hook `pytest_generate_tests()` of the configuration class, the members that
    the decorator adds to the class, and the lazy exports of `harness/__init__.py`.
 2. **Prerequisites.** Step 02 (`harness/__init__.py`, the names of Appendix A), Step 06 (`parse_component_path()`),
    Step 08 (the entry, the merge and the checks of the merged xDiT settings), Step 63. Step 01 (gate, passed: E01.1,
@@ -16,8 +16,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       The file exists from Step 02 on and imports nothing; this step adds the lazy exports.
    3. `<harness tests>/test_configuration_decorator.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) TD10, TD20, TD30, TD40, TD60, TD70, TD80, TD85, CP20, CP60,
-      CP140, CP150, PI50, PI60.1, FD40, HL30, HL120, HL160; [requirements_appendix_a.md](../requirements_appendix_a.md)
+   1. Requirements: TD10, TD20, TD30, TD40, TD60, TD70, TD80, TD85, CP20 ([requirements_CP.md](../requirements_CP.md)), CP60,
+      CP140, CP150, PI50 ([requirements_PI.md](../requirements_PI.md)), PI60.1, FD40 ([requirements_FD.md](../requirements_FD.md)), HL30 ([requirements_HL.md](../requirements_HL.md)), HL120, HL160; [requirements_appendix_a.md](../requirements_appendix_a.md)
       (`check_config_name()`, `tstcase_id()`, `metrics_file_path()`).
    2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 1.3-1.9, 2.2 and 7;
       [component_paths.md](../component_paths.md) sections 1.4 and 2; [instance_a.md](../instance_a.md) sections

@@ -5,7 +5,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 1. **Type and goal.** `code`. Put the prototype module
    [terminal.py](../../_prototypes/pytest_integration/terminal.py) into the harness package without a change, with
    all its tests, so that the harness runs a program under a pseudo-terminal with live output and leaves no process
-   of the run behind (HL130).
+   of the run behind (HL130 ([requirements_HL.md](../requirements_HL.md))).
 2. **Prerequisites.** Steps 01 (E01.1, E01.2, E01.5), 02. The step uses no entity and no question of Step 52, so it
    does not wait for Step 52 ([plan.md](../plan.md) section 3.3.5).
 3. **Target files.**
@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_terminal.py` (suggested;
       [prototype_changes_new.md](../prototype_changes_new.md), item 3).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL130, TD110).
+   1. Requirements: HL130, TD110 ([requirements_TD.md](../requirements_TD.md)).
    2. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 5).
    3. Facts: [pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md).
    4. Design basis: [prototype_changes.md](../prototype_changes.md) sections 1.3, 2.13 and 3;

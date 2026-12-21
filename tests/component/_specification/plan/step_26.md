@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `code`. Implement `harness/after_run.py` with `after_run_phase()`: the NOT_REACHED records, the
-   one gather of RL80, the CASE_CALLS_MISMATCH records, the lists of A, and the CALL_A_NOT_FOUND records.
+   one gather of RL80 ([requirements_RL.md](../requirements_RL.md)), the CASE_CALLS_MISMATCH records, the lists of A, and the CALL_A_NOT_FOUND records.
 2. **Prerequisites.** Steps 07 (`compare_replay_lists()`, `ListsOfA`), 15 (the writer), 24 (`ExtensionPoints`), 25
    (`Capture`) and 23 (gate: E23.5). Gate entities of an earlier gate: E13.1 (the keys of the records) and E13.4
    (Step 13).
@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/after_run.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_after_run.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (RL80, RL120, IA30, HLS17 rows 19, 20 and 26).
+   1. Requirements: RL80, RL120, IA30 ([requirements_IA.md](../requirements_IA.md)), HLS17 rows 19, 20 and 26 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: instance_a.md sections 2.3, 2.4, 5.8, 6.1 and 6.3; the location of E23.5 in the table
       of Step 23; the location of E13.4 (`warnings=`).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 20; `harness_tests.md (new file)`: 23).

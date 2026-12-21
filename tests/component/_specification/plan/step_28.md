@@ -15,8 +15,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/instance_rank.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_instance_rank.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (RL10, RL20, RL30, RL40, RL50, RL80, RL90, RL125, RL130,
-      IA80, HL20, HL80, HL120, HL140).
+   1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30, RL40, RL50, RL80, RL90, RL125, RL130,
+      IA80 ([requirements_IA.md](../requirements_IA.md)), HL20 ([requirements_HL.md](../requirements_HL.md)), HL80, HL120, HL140.
    2. Up-to-date specification: instance_a.md sections 2.1-2.3, 2.6, 2.7, 3.1-3.3, 3.4.4, 4, 6 and 8; the locations
       of E23.1, E23.3 and E23.5 in the table of Step 23; the locations of E13.2 (the form of `started=true` and
       `finished=true`) and E13.6 (the exception types of `RankInput`) in the table of Step 13; the location of E17.8

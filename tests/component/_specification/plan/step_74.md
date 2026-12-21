@@ -2,8 +2,8 @@
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.md](stage_7_pytest_integration.md).
 
-1. **Type and goal.** `code`. Implement the harness plugin: the options of PI20, the reset of the TD70 registry in
-   `pytest_configure`, and the session fixture that resolves the two root directories (FD10), selects the run mode
+1. **Type and goal.** `code`. Implement the harness plugin: the options of PI20 ([requirements_PI.md](../requirements_PI.md)), the reset of the TD70 ([requirements_TD.md](../requirements_TD.md)) registry in
+   `pytest_configure`, and the session fixture that resolves the two root directories (FD10 ([requirements_FD.md](../requirements_FD.md))), selects the run mode
    (PI40, PI60.2) and, in a fresh run, deletes the directories of the configurations that have cases to run
    (PI60.2.3). Extend `tests/component/conftest.py` of Step 02 as E62.4 requires.
 2. **Prerequisites.** Step 02 (`conftest.py`, the names of Appendix A), Step 37 (the reader of the rank logs and the
@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       ([test_definition.md](../test_definition.md), section 1.3.1).
    3. `<harness tests>/test_session_mode.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) UC7, HL15, HL120, TD70, TM60, PI10, PI20, PI30, PI40,
+   1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), HL15 ([requirements_HL.md](../requirements_HL.md)), HL120, TD70, TM60 ([requirements_TM.md](../requirements_TM.md)), PI10, PI20, PI30, PI40,
       PI50, PI60.2, FD10, FD20; [requirements_appendix_a.md](../requirements_appendix_a.md) (`check_roots()`,
       `parse_tstcase_id()`, `config_dir()`).
    2. Up-to-date specification: [test_definition.md](../test_definition.md) section 7.4.1; [index.md](../index.md)

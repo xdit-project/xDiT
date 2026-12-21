@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `code`. Start `harness/data_files.py` with `UnsupportedData`, `is_supported_tensor()`, the
-   permitted dtypes of the inputs, the walk of TM40 over the outputs, and the walk of FD30.3 over the inputs with
+   permitted dtypes of the inputs, the walk of TM40 ([requirements_TM.md](../requirements_TM.md)) over the outputs, and the walk of FD30.3 ([requirements_FD.md](../requirements_FD.md)) over the inputs with
    the names of the inputs.
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 02
    (package skeleton), Step 17 (gate: E17.3, E17.4, E17.6 and Q18.1; also E17.5 if the location of E17.6 gives the
@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/data_files.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_data_files_walks.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (TM10, TM40, RL60, FD30.1, FD30.3, HL100).
+   1. Requirements: TM10, TM40, RL60 ([requirements_RL.md](../requirements_RL.md)), FD30.1, FD30.3, HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [test_definition.md](../test_definition.md) section 5.2;
       [instance_a.md](../instance_a.md) sections 2.3, 5.3.2, 5.3.3, 5.3.7, 5.4.1, 5.5.1 and 7.7.1.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 13.1, 13.3 and 13.4; `harness_tests.md (new file)`: 21.4).

@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `code`. Implement `harness/replay.py` with `replay_phase()`: the fidelity checks, the
-   CALL_A_NOT_APPROPRIATE records, the replays of the inputs of A, and the procedure of RL100 for one call with its
+   CALL_A_NOT_APPROPRIATE records, the replays of the inputs of A, and the procedure of RL100 ([requirements_RL.md](../requirements_RL.md)) for one call with its
    failure statuses and the lock step. The step implements the complete procedure of
    [instance_a.md](../instance_a.md) section 7 and stays in one piece.
 2. **Prerequisites.** Steps 02 (`data_file_name()`), 12 (`replay_target()`), 15 (the writer, `end_with_exception()`),
@@ -15,8 +15,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/replay.py` (mandated: instance_a.md section 2.3).
    2. `<harness tests>/test_replay.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (IA20, IA40, IA50, IA80, IB50, RL65, RL90, RL100, RL120,
-      FD30.4, FD30.6, HL140, HLS17 rows 5-15 and 27).
+   1. Requirements: IA20 ([requirements_IA.md](../requirements_IA.md)), IA40, IA50, IA80, IB50 ([requirements_IB.md](../requirements_IB.md)), RL65, RL90, RL100, RL120,
+      FD30.4 ([requirements_FD.md](../requirements_FD.md)), FD30.6, HL140 ([requirements_HL.md](../requirements_HL.md)), HLS17 rows 5-15 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: instance_a.md sections 2.3, 2.4, 2.7.2, 2.8.3, 5.8, 7.1-7.6 and 10;
       [component_paths.md](../component_paths.md) section 5.7; the locations of E23.4 and E23.5 in the table of Step
       23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
@@ -43,7 +43,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       3. `replay_phase()` has no check of the instance and does not read the fidelity check override flag. With the
          empty lists of A, it runs only the fidelity checks (sections 7.1.4 and 7.1.5).
    3. **Procedure for one call** (section 7.2). It gets the call identifier, the case identifier and the kind of the
-      replay. The procedure has the seven steps of RL100 ([requirements.md](../requirements.md); instance_a.md
+      replay. The procedure has the seven steps of RL100 (instance_a.md
       sections 7.2.1-7.2.7). In the text of this plan step, "step 1" to "step 7" in lower case are these steps of
       RL100, not steps of this plan.
       1. RL100.1. A fidelity check writes `status=PRE_FIDELITY case=<case_id> call=<call_id>`. A replay of the

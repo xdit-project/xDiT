@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_discovery.md](stage_0_foundation_and_discovery.md).
 
 1. **Type and goal.** `code`. Implement the merge of a YAML entry with `overrides`, the checks of the merged
-   xDiT settings (TD20, TD30, HL120, HL160), and the forced settings of layer 2 (TD90) with `expected_flags` and
+   xDiT settings (TD20 ([requirements_TD.md](../requirements_TD.md)), TD30, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160), and the forced settings of layer 2 (TD90) with `expected_flags` and
    `expected_fields` for A.
 2. **Prerequisites.** Step 01: E01.1, E01.2, E01.3, E01.6 and E01.7 are defined, and Q05.2, Q08.1 and Q08.2 are
    answered. Step 02 (the package `harness`). Step 05.
@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       section 1.4, names this module, so keep the name unless the user decides otherwise).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_settings.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (TD20, TD30, TD40, TD60, TD80, TD90, HL120, HL160).
+   1. Requirements: TD20, TD30, TD40, TD60, TD80, TD90, HL120, HL160.
    2. Up-to-date specification: [test_definition.md](../test_definition.md), sections 1.9.3, 2.2.1-2.2.3, 2.2.8,
       3.1, 3.2.1, 3.2.2 and 7.1; [instance_a.md](../instance_a.md), sections 2.2.3 and 3.4.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 8, 11;

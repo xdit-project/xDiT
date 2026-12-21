@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2.8.3).
    2. `<harness tests>/test_device.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL100, HL140, IA20, RL65, RL100, FD30.4).
+   1. Requirements: HL100 ([requirements_HL.md](../requirements_HL.md)), HL140, IA20 ([requirements_IA.md](../requirements_IA.md)), RL65 ([requirements_RL.md](../requirements_RL.md)), RL100, FD30.4 ([requirements_FD.md](../requirements_FD.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.3 and 2.8.
    3. Facts: [cuda-rng-set-state-host-only.md](../_facts/cuda-rng-set-state-host-only.md).
    4. Design basis: none.

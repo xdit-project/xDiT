@@ -4,7 +4,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 
 ## 1. Priorities
 
-1. The requirements in [requirements.md](requirements.md) and its appendix
+1. The requirements in the `requirements_<ID>.md` files, indexed by [requirements.md](requirements.md), and their appendix
    [requirements_appendix_a.md](requirements_appendix_a.md) have an absolute priority over any specification text.
    Where this specification conflicts with the requirements, the requirements apply.
 2. Up-to-date documents from section 6.1 have an absolute priority over the outdated documents from section 6.3.
@@ -19,7 +19,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 2. Thus version 1 is the simplest solution that meets the requirements. It must run end to end for the
    configurations of section 2.2.3. It handles the special cases that the requirements define, and no other
    special cases.
-3. Working tests come first (HL70). Test coverage has priority over correct reports. A wrong report is acceptable as
+3. Working tests come first (HL70 ([requirements_HL.md](requirements_HL.md))). Test coverage has priority over correct reports. A wrong report is acceptable as
    a documented limitation.
 4. Use this principle for every decision that neither the requirements nor this specification make.
 5. Rejected alternatives that are worth an implementation, and the work that removes the limitations of version 1,
@@ -56,7 +56,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    them.
 6. **One node.** An instance runs on one node with one or more GPUs (HL120).
 7. **Hardware.** Version 1 is built on an MI355X machine (gfx950). Later, the harness must also work on at least
-   MI300X (gfx942) (UC11).
+   MI300X (gfx942) (UC11 ([requirements_UC.md](requirements_UC.md))).
 8. **One input set.** The run arguments of the configuration are the only input set.
 9. **Tests of the harness.** The harness has its own test set (HL140). [harness_tests.md](harness_tests.md) describes
    it.
@@ -71,12 +71,12 @@ This specification describes version 1 of a test harness for components of xDiT 
    (HL100).
 6. Components that run on some ranks only (HL10).
 7. Runs on several nodes (HL120).
-8. Recovery from crashes and hangs. Version 1 detects and attributes them, but it does not recover (IA80, TD120).
+8. Recovery from crashes and hangs. Version 1 detects and attributes them, but it does not recover (IA80 ([requirements_IA.md](requirements_IA.md)), TD120).
 9. The configurations and features in [unsupported.md](unsupported.md) (TD200).
 10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
 11. Markers of the component tests, and CI integration.
-12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5,
-    IB15, IB30, RL70, RL80, RL100, FD30.3, FD30.5 and FD30.7.
+12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5 ([requirements_CP.md](requirements_CP.md)),
+    IB15 ([requirements_IB.md](requirements_IB.md)), IB30, RL70 ([requirements_RL.md](requirements_RL.md)), RL80, RL100, FD30.3 ([requirements_FD.md](requirements_FD.md)), FD30.5 and FD30.7.
 
 ## 3. Terms
 
@@ -85,7 +85,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 1. **Runner model object.** The `xFuserModel` object that `xFuserModelRunner` creates: `runner.model`, set in
    [runner.py:97](../../../xfuser/runner.py#L97-L97). Component paths start at this object (CP10, CP40).
 2. **Test module.** One pytest file with one or more configuration classes. By convention, it covers many or all
-   configurations of one xDiT model (UC4, PI60.1).
+   configurations of one xDiT model (UC4, PI60.1 ([requirements_PI.md](requirements_PI.md))).
 3. **Configuration call.** One call of the configuration decorator on a test class whose name starts with `Test`
    (TD10).
 4. **Configuration.** What one configuration call defines: the merged xDiT settings, the component list with the
@@ -139,7 +139,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 10. **Path error.** A component path that does not resolve or breaks a rule of the paths. A path error that needs no
     model is an error during collection. The rank gives the status UNRESOLVABLE_PATH for the other path errors
     (CP140, RL60).
-11. **Output name, tolerance.** The name of one output of a component, relative to its return value (TM40), and the
+11. **Output name, tolerance.** The name of one output of a component, relative to its return value (TM40 ([requirements_TM.md](requirements_TM.md))), and the
     absolute and relative tolerances of that output (TM10, TM50).
 
 ### 3.4 Capture, replays and checks
@@ -160,18 +160,18 @@ This specification describes version 1 of a test harness for components of xDiT 
    share a storage in that run share one storage, except in the cases of FD30.5 (FD30.1). The data pointer can have
    another alignment (FD30.4), and the sharing with objects that are not inputs is lost (FD30.7). In B, the cast of
    the inputs of A keeps the sizes, the strides, the storage offsets and the storage sharing, counted in elements
-   (RL100.2).
+   (RL100 step 2).
 4. **Fidelity check.** A bitwise comparison of the output of a replay with the captured output of the same call in
    the same instance (IA40, RL100.6).
 5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in
-   that instance gives a warning instead of a failure (IA50, PM80). If the flag of B is not set, B uses the flag of
+   that instance gives a warning instead of a failure (IA50, PM80 ([requirements_PM.md](requirements_PM.md))). If the flag of B is not set, B uses the flag of
    A.
 
 ### 3.5 Records and files
 
 1. **Rank log.** The log file of one rank, `<instance>_rank_<rank>.jsonl` in the configuration directory (RL10). It
    holds the records of progress, the statuses and the other events of the rank.
-2. **Status.** A `status=` record in a rank log. Its scope is a call, a case or an instance (HLS15, HLS30). HLS17
+2. **Status.** A `status=` record in a rank log. Its scope is a call, a case or an instance (HLS15 ([requirements_HLS.md](requirements_HLS.md)), HLS30). HLS17
    lists all statuses and their permitted transitions. The last status of a call puts the call into one class: open,
    settled or pending (HLS16).
 3. **Data file.** A file with the captured data or the replay outputs of one call on one rank (TD75, FD30).
@@ -274,7 +274,7 @@ PM10 gives the order of the rules that select the outcome of a case.
 ## 5. Conventions in this specification
 
 1. "Must" states a requirement.
-2. A requirement ID, for example TD120, refers to [requirements.md](requirements.md). "TD120.2.3" refers to
+2. A requirement ID refers to the file `requirements_<prefix>.md` of its letter prefix, for example TD120 refers to [requirements_TD.md](requirements_TD.md). "TD120.2.3" refers to
    item 2.3 of TD120.
 3. `name=value` names a field and its value in a rank log record (HLS30). [files.md](files.md) defines how the
    records are encoded.
@@ -290,7 +290,7 @@ PM10 gives the order of the rules that select the outcome of a case.
 
 These files contain binding statements and other up-to-date information.
 
-1. [requirements.md](requirements.md): the use cases and the requirements.
+1. [requirements.md](requirements.md): the index of the `requirements_<ID>.md` files, which hold the use cases and the requirements.
    [requirements_appendix_a.md](requirements_appendix_a.md): Appendix A, the reference implementation of the names of
    files, directories and test cases.
 2. [test_definition.md](test_definition.md): test modules and configuration classes, the configuration call and its

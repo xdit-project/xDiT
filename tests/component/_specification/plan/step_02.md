@@ -24,7 +24,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    8. `xDiT/tests/component/harness/harness_tests/cpu/test_package.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: [requirements_appendix_a.md](../requirements_appendix_a.md);
-      [requirements.md](../requirements.md) (TD75, TD80, RL10, PI20.2.2, PI50, FD10, FD20, FD40).
+      TD75 ([requirements_TD.md](../requirements_TD.md)), TD80, RL10 ([requirements_RL.md](../requirements_RL.md)), PI20.2.2 ([requirements_PI.md](../requirements_PI.md)), PI50, FD10 ([requirements_FD.md](../requirements_FD.md)), FD20, FD40.
    2. Up-to-date specification: [test_definition.md](../test_definition.md), sections 1.2, 1.3 and 7.3;
       [component_paths.md](../component_paths.md), section 8; [instance_a.md](../instance_a.md), sections 2.3.3
       and 2.3.4; [harness_tests.md](../harness_tests.md), sections 2 and 3;
@@ -75,7 +75,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 8. **Required tests.**
    1. Round trips and rejections of `path_id_to_file_part()` / `path_id_from_file_part()` and of `tstcase_id()` /
       `parse_tstcase_id()`: ASCII paths, paths with other characters (also CJK), a first `.` or `-`, wrong
-      escapes, and the empty string. An ASCII path that follows CP30 and CP50 does not change in a test case ID
+      escapes, and the empty string. An ASCII path that follows CP30 ([requirements_CP.md](../requirements_CP.md)) and CP50 does not change in a test case ID
       (PI50.1).
    2. `check_config_name()`: valid names, the limit of 200 characters, the empty name, `.`, `..`, a first `.` or
       `-`, a character that is not ASCII, and a value that is not a `str`.

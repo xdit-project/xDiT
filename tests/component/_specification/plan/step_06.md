@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       [component_paths.md](../component_paths.md), section 1.4.1).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_component_paths.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (CP20, CP30, CP50, CP60, CP140, HL100).
+   1. Requirements: CP20 ([requirements_CP.md](../requirements_CP.md)), CP30, CP50, CP60, CP140, HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 1.4 and 2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.1;
       `pytest_integration.md`: 11).

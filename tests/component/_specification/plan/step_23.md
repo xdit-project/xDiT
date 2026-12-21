@@ -9,9 +9,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    the milestone driver and of the data of the milestones (E01.4), which the questions of Steps 29 and 31 use. The
    facts of Steps 03 and 04 give evidence for E23.1 and for the questions of Step 31.
 3. **Shared entities.**
-   1. **E23.1: the load dtype of B and the extension point of IB20.**
+   1. **E23.1: the load dtype of B and the extension point of IB20 ([requirements_IB.md](../requirements_IB.md)).**
       1. Fixed by the sources:
-         1. IB20 ([requirements.md](../requirements.md)): B loads the model in bf16, or in the data type of A if A
+         1. IB20: B loads the model in bf16, or in the data type of A if A
             uses a more precise one; after the load, B casts to the reference dtype where the mantissa rule applies,
             and it converts all components at once; it does not load a checkpoint in the reference dtype, unless this
             dtype is the one that A uses.
@@ -141,7 +141,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             `type(e).__name__` alone if `str(e)` raises, and as `"".join(traceback.format_exception(e))` (instance_a.md
             section 2.7.2.1).
          2. CALL_EXCEPTION has `reason=<type>: <message> traceback=<text>` "as in the record `exception=`"
-            (instance_a.md section 5.5.3). The failure statuses of RL100 have the same two fields (instance_a.md
+            (instance_a.md section 5.5.3). The failure statuses of RL100 ([requirements_RL.md](../requirements_RL.md)) have the same two fields (instance_a.md
             section 7.3.2).
          3. `capture.py` and `replay.py` make these texts inside the `except` clause and keep no exception object
             (instance_a.md sections 5.2.3.3 and 7.2.4;
@@ -160,7 +160,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       1. Fixed by the sources:
          1. `run_phase()` returns the capture, the tracker and the `set[str]` of the case identifiers of the
             UNRESOLVABLE_PATH records (instance_a.md section 5.1.5). It uses `runner.model`, the field `cases` of the
-            rank input, `points` and `input_args` (instance_a.md sections 5.1.1-5.1.4), and rank 0 prints the CP85.6
+            rank input, `points` and `input_args` (instance_a.md sections 5.1.1-5.1.4), and rank 0 prints the CP85.6 ([requirements_CP.md](../requirements_CP.md))
             records (instance_a.md section 5.1.3).
          2. The capture needs `instance` and the rank number for the basenames, `config_dir` for `dumped_paths()`, and
             the writer (instance_a.md sections 5.2.3.2 and 5.8.1.4).
@@ -251,7 +251,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          the instance? Evidence: [test_definition.md](../test_definition.md) section 2.1 defines the configuration
          only as a configuration call of a test module, and the driver runs no pytest. The command line must let
          Step 40 add the instance B and the parameters of B without a change of the interface for A.
-      3. **Q29.3.** How the driver gets N, the torchrun options and the runner flags. Evidence: HL120 and
+      3. **Q29.3.** How the driver gets N, the torchrun options and the runner flags. Evidence: HL120 ([requirements_HL.md](../requirements_HL.md)) and
          [spec_update.md](../../spec_update.md) (`processes.md`: 9.2-9.5) give these steps to the launcher, and Step 55
          implements them after this step. The entry `wan2_2.default.gfx950` has no field `num_gpus`
          ([wan2_2.yaml:23-39](../../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39)), so the launcher computes N
@@ -264,7 +264,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          it, and what does the driver do when the directory holds files of an earlier run? Evidence: a rank log that
          exists makes the rank return 1 (instance_a.md section 2.5.1.1), and a data file that exists makes its call
          UNSUPPORTED (instance_a.md section 5.3.8.2).
-      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of TD100 are values of the launcher; no source gives a value or a stop procedure for a direct start. Steps 30.6.3, 40.6.6 and 48.6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
+      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of TD100 ([requirements_TD.md](../requirements_TD.md)) are values of the launcher; no source gives a value or a stop procedure for a direct start. Steps 30.6.3, 40.6.6 and 48.6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
       6. **Q29.6.** The environment of the ranks. Does the driver set `HSA_DISABLE_COREDUMP_ON_EXCEPTION` (TD130 gives
          this to the launcher)? Does it do the checks of `PYTHONOPTIMIZE`, `PET_VIRTUAL_LOCAL_RANK`, `PET_MAX_RESTARTS`
          and `TORCH_FORCE_WEIGHTS_ONLY_LOAD` ([spec_update.md](../../spec_update.md) `processes.md`: 11.1, 17 and 24;

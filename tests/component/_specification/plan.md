@@ -14,7 +14,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 ## 1. Source-of-truth rules
 
 1. **Authoritative documents**, in priority order:
-   1. Requirements: [requirements.md](requirements.md) and
+   1. Requirements: [requirements.md](requirements.md) index, `requirements_<ID>.md` files and
       [requirements_appendix_a.md](requirements_appendix_a.md).
    2. Up-to-date specification files: [index.md](index.md), [test_definition.md](test_definition.md),
       [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md), and [prototype_changes_new.md](prototype_changes_new.md).
@@ -28,8 +28,8 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    and how it starts and manages the instance processes. They apply, with adaptation, unless a document of section 1.1
    differs.
    1. Known conflicts, where section 1.1 applies:
-      1. `make_test` and module scope: TD10 and TD40 require the `@configuration` decorator and class scope.
-      2. The lock and the marker file: PI60 applies.
+      1. `make_test` and module scope: TD10 ([requirements_TD.md](requirements_TD.md)) and TD40 require the `@configuration` decorator and class scope.
+      2. The lock and the marker file: PI60 ([requirements_PI.md](requirements_PI.md)) applies.
       3. "Instance status CLEAN": TD115 applies.
       4. `record_property`: the documents of section 1.1 do not use it.
    2. Other conflicts with section 1.1:
@@ -67,9 +67,9 @@ failure paths, the statuses, the metrics and the pytest integration follow.
       `instance_b.py`, `rank_log.py`, `support.py`, `replay_lists.py`, `weights_only_env.py`, the strict JSON
       module and the rank-log reader module) import no `torch` and no `xfuser` at module level.
    4. Benchmark-reusable modules (`component_paths.py`, `call_tracking.py`, `xdit_runner.py`, `support.py`,
-      `data_files.py`, `device.py`, `weights_only_env.py`) use neither rank logs nor `pytest` (HL100).
+      `data_files.py`, `device.py`, `weights_only_env.py`) use neither rank logs nor `pytest` (HL100 ([requirements_HL.md](requirements_HL.md))).
 2. **Strict JSON (HL160).** All JSON that the harness owns is written with `allow_nan=False`. The string form of
-   non-finite floats (`"NaN"`, `"Infinity"`, `"-Infinity"`) applies only to float-typed metric value fields in TM70
+   non-finite floats (`"NaN"`, `"Infinity"`, `"-Infinity"`) applies only to float-typed metric value fields in TM70 ([requirements_TM.md](requirements_TM.md))
    metrics files. Code shared with CI keeps the behavior of its [run.py](../../../../.ci/run.py) counterpart.
 3. **CI-shared code.** Duplicates of [run.py](../../../../.ci/run.py) code stay isolated in one module
    (`harness/ci_shared.py`, the name that [future_work/ci_refactoring.md](future_work/ci_refactoring.md)
@@ -83,7 +83,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    on CPU unless a behavior needs a GPU. The unit tests of a module are written in the step of the module.
 5. **One rank-log model.** Only Step 15 writes rank-log records from a rank, and only Step 37 reads rank logs,
    folds statuses and appends records after a rank ended. No other harness module has its own line decoder,
-   HLS16 status table, fold or rule for N ([index.md](index.md) section 2.1.6). Test code of a step before
+   HLS16 ([requirements_HLS.md](requirements_HLS.md)) status table, fold or rule for N ([index.md](index.md) section 2.1.6). Test code of a step before
    Step 37 can decode rank-log lines for its assertions.
 6. **No unnecessary restrictions.** A step adds no restriction beyond the requirements, the up-to-date
    specification and real implementation needs. A restriction that the implementation needs has a written

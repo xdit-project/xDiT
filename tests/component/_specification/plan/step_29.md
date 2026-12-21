@@ -20,7 +20,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       section 4.2): the code that builds the rank input of A, and the code that runs torchrun with a time limit and
       stops it.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, TD50, TD90, RL10).
+   1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), TD50 ([requirements_TD.md](../requirements_TD.md)), TD90, RL10 ([requirements_RL.md](../requirements_RL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.1.1, 2.2 and 7.4.5;
       [test_definition.md](../test_definition.md) sections 2.1, 3.1.5.5, 3.1.6 and 3.2; [index.md](../index.md)
       section 2.2.3; the location of E23.6 in the table of Step 23; the locations of E01.1 and E01.4 in the table of

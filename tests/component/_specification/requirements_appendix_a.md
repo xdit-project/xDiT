@@ -2,11 +2,11 @@
 
 This document describes the use cases and the requirements for the xDiT component testing harness.
 
-The document consists of 2 parts: the [requirements.md](requirements.md) file is the main part. This file contains Appendix A.
+The document consists of 2 parts: the main part is in the `requirements_<ID>.md` files, which [requirements.md](requirements.md) indexes. This file contains Appendix A.
 
 ## Appendix A. Names of files, directories and test cases
 
-This is the reference implementation of the names that TD75, TD80, RL10, PI20.2.2, PI50, FD10, FD20 and FD40 define.
+This is the reference implementation of the names that TD75 ([requirements_TD.md](requirements_TD.md)), TD80, RL10 ([requirements_RL.md](requirements_RL.md)), PI20.2.2 ([requirements_PI.md](requirements_PI.md)), PI50, FD10 ([requirements_FD.md](requirements_FD.md)), FD20 and FD40 define.
 
 ```python
 """Names of the files, directories and pytest test cases of the component test harness.

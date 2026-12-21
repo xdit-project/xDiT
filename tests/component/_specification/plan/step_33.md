@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       the user decides otherwise).
    2. `<harness tests>/test_settings_b.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (IB10, IB70, IB80, HL120, HL160).
+   1. Requirements: IB10 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160.
    2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 1.8, 3.1.6, 3.2 and 4;
       [instance_a.md](../instance_a.md) sections 2.2.1, 2.2.3 and 3.4.3; [index.md](../index.md) section 2.2.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 1, 9, 11; `pytest_integration.md`:

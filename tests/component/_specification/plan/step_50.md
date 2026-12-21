@@ -6,14 +6,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    show: a device tensor in `expected` of `compare_outputs()`, the device of the tensors that `read_inputs()` gives,
    and `save_outputs()` of device tensors.
 2. **Prerequisites.** Step 19 (`save_inputs()`, `save_outputs()`). Step 20 (`read_inputs()`, `read_outputs()`,
-   `compare_outputs()`). Step 44, if the answer to Q50.1 adds the tests of FD30.5. Step 01 (gate: E01.2.1.4:
+   `compare_outputs()`). Step 44, if the answer to Q50.1 adds the tests of FD30.5 ([requirements_FD.md](../requirements_FD.md)). Step 01 (gate: E01.2.1.4:
    the place of the tests that need a GPU). Step 17 (gate: E17.2, the payload that the tests read back). Step 46
    (gate: E46.2, E46.5; Q50.1 answered).
 3. **Target files.**
    1. `xDiT/tests/component/harness/harness_tests/gpu/test_data_files.py` (suggested;
       [harness_tests.md](../harness_tests.md), section 2.1.2).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HL140, HL100, FD30.1, FD30.2, RL100.6.
+   1. Requirements: HL140 ([requirements_HL.md](../requirements_HL.md)), HL100, FD30.1, FD30.2, RL100.6 ([requirements_RL.md](../requirements_RL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 5.4.2, 7.4.1, 7.4.2 and 7.7.2.3; the
       definition that the location table of Step 46 names for E46.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 16, 24.5; `files.md`: 18).

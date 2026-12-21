@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage_2_instance_b.md).
 
 1. **Type and goal.** `code`. The step implements the one reader of the rank logs, its offset-based tail, the
-   append helper, and the record model: the status table of HLS16, the fold of one rank log, and the rule for N of
+   append helper, and the record model: the status table of HLS16 ([requirements_HLS.md](../requirements_HLS.md)), the fold of one rank log, and the rule for N of
    the pytest part. The location table of Step 36 gives the API. This step invents no name and no signature.
 2. **Prerequisites.** Steps 02, 14 and 15. Gates: Step 36 (E36.1-E36.5) and Step 13 (E13.1-E13.5). Step 01 for
    E01.1 and E01.2 (the packaging and the location of the tests).
@@ -16,8 +16,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    5. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a.md](../instance_a.md) section 2.3), only
       in the case of item 6.4.3.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, HL160, HLS15, HLS16, HLS30, RL10, RL20, RL30,
-      RL70, RL130, TD100.3, TD100.4, TD110, TD120, TD150, PI30, PI60.2.2, PM90).
+   1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HL160, HLS15, HLS16, HLS30, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30,
+      RL70, RL130, TD100.3 ([requirements_TD.md](../requirements_TD.md)), TD100.4, TD110, TD120, TD150, PI30 ([requirements_PI.md](../requirements_PI.md)), PI60.2.2, PM90 ([requirements_PM.md](../requirements_PM.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.3, 2.3.3, 2.5.1, 2.5.2 and 6.4.1;
       [index.md](../index.md) section 2.1.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 14, 16, 17; `processes.md`: 15).

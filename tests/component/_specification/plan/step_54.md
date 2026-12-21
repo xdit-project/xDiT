@@ -3,13 +3,13 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4_launcher.md).
 
 1. **Type and goal.** `code`. Change `harness/terminal.py` only where the definitions of E52.3, E52.4 and E52.7
-   need it, and keep every guarantee of the prototype (HL130).
+   need it, and keep every guarantee of the prototype (HL130 ([requirements_HL.md](../requirements_HL.md))).
 2. **Prerequisites.** Steps 52 (E52.3, E52.4, E52.7), 53.
 3. **Target files.**
    1. `xDiT/tests/component/harness/terminal.py` (suggested).
    2. `<harness tests>/test_terminal.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL130, TD110, TD140).
+   1. Requirements: HL130, TD110 ([requirements_TD.md](../requirements_TD.md)), TD140.
    2. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 4, 5; `processes.md`: 22).
    3. The locations of E52.3, E52.4 and E52.7 in the table of Step 52.
    4. Design basis: [prototype_changes.md](../prototype_changes.md) sections 2.3 and 2.9;

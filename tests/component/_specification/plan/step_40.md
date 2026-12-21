@@ -16,8 +16,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       the rank input of B to these modules, and only the command-line option for B to the driver.
    4. `xDiT/tests/component/harness/testing/instance_runs.py` (suggested), for the helper of item 6.7.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL20, HL140, IB10, IB18, IB20, IB40, IB50, RL80, RL90,
-      RL100, RL120, RL130, TD115, HLS17 rows 2, 5, 6, 10 and 15).
+   1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL140, IB10 ([requirements_IB.md](../requirements_IB.md)), IB18, IB20, IB40, IB50, RL80 ([requirements_RL.md](../requirements_RL.md)), RL90,
+      RL100, RL120, RL130, TD115 ([requirements_TD.md](../requirements_TD.md)), HLS17 rows 2, 5, 6, 10 and 15 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.6, 2.8.1, 6.4, 7.1, 7.2 and 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 11;
       `harness_tests.md (new file)`: 4, 5, 11, 16).
@@ -62,7 +62,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       test session.
    7. The code that runs A and then B in one configuration directory is a helper in `harness/testing/instance_runs.py` ([harness_tests.md](../harness_tests.md), section 2.5). Step 49 uses this helper.
    8. The test does not cover: failures of a rank (Steps 48 and 49), the launcher and TD150 (Steps 59 and 60), the
-      IB80 checks (Step 43), FD30.5 (Step 44), and the dtype audit of IB30 (Step 45).
+      IB80 checks (Step 43), FD30.5 ([requirements_FD.md](../requirements_FD.md)) (Step 44), and the dtype audit of IB30 (Step 45).
 7. **Estimated production code lines.** About 20 lines for the rank input of B in the permanent modules of E23.6.2.3,
    and a few lines for the command-line option for B in the driver ([plan.md](../plan.md), section 3.1.2). The additions
    to the fake runner are test infrastructure.

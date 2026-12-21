@@ -3,14 +3,14 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md](stage_8_wan22_and_closure.md).
 
 1. **Type and goal.** `doc`. The step writes the document of the limitations of version 1 and of the accepted
-   deviations (HL70), and it makes sure that the content identifiers of the data files are documented (TD75.4).
+   deviations (HL70 ([requirements_HL.md](../requirements_HL.md))), and it makes sure that the content identifiers of the data files are documented (TD75.4 ([requirements_TD.md](../requirements_TD.md))).
 2. **Prerequisites.** Step 83. Gates: Step 17 (E17.1), Step 32 (only E32.4.2.4), Step 42 (E42.6),
    Step 52 (only E52.8.1.2) and Step 80 (Q84.1-Q84.4). The step reads the answers of Q34.1, Q51.1, Q56.2
    and Q74.1 in the steps that hold them (Steps 34, 51, 56 and 74).
 3. **Target files.** The files of the answers of Q84.1, Q84.3 and Q84.4. Each modification of a document needs
    the explicit approval of the user ([AGENTS.md](../../AGENTS.md)).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL70, TD75.4).
+   1. Requirements: HL70, TD75.4.
    2. Up-to-date specification: [index.md](../index.md) sections 2.1.3 and 2.3; [instance_a.md](../instance_a.md)
       sections 2.3, 3.3.4, 6.5 and 7.8; [component_paths.md](../component_paths.md) section 5.2.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`index.md`: 2-3; `instance_b.md`: 6, 15;
@@ -29,10 +29,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       requirements that a working test needs is permitted with a due documentation" (HL70). The document has an entry
       for each of these:
       1. the limitations of version 1 that [index.md](../index.md) section 2.3 names: items 2.3.1-2.3.11, and the
-         requirements of item 2.3.12 (HL15, HL50, TD100.3, CP80.5, IB15, IB30, RL70, RL80, RL100, FD30.3, FD30.5 and
+         requirements of item 2.3.12 (HL15, HL50, TD100.3, CP80.5 ([requirements_CP.md](../requirements_CP.md)), IB15 ([requirements_IB.md](../requirements_IB.md)), IB30, RL70 ([requirements_RL.md](../requirements_RL.md)), RL80, RL100, FD30.3 ([requirements_FD.md](../requirements_FD.md)), FD30.5 and
          FD30.7);
       2. the limitations that the requirements state in other places: the paragraph "Limitation of version 1" of
-         RL65, and pytest 7.0 or later (PI50);
+         RL65, and pytest 7.0 or later (PI50 ([requirements_PI.md](../requirements_PI.md)));
       3. the limitations sections of the up-to-date specification: [instance_a.md](../instance_a.md) sections 6.5
          and 7.8, and [component_paths.md](../component_paths.md) section 5.2.6;
       4. the limitations that [spec_update.md](../../spec_update.md) asks to document: the 10-minute timeout of the

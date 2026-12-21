@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
 
 1. **Type and goal.** `code`. Complete `save_inputs()` of `harness/data_files.py` with the memory sharing that the
-   data files cannot keep (FD30.5): the detection of storages that overlap, and the clones for views of one storage
+   data files cannot keep (FD30.5 ([requirements_FD.md](../requirements_FD.md))): the detection of storages that overlap, and the clones for views of one storage
    with different dtypes, with the rebuild of the input structure for the save. Implement `alignment_warnings()`
    (FD30.4). After this step, such inputs give a DUMPED call with warnings in place of an UNSUPPORTED call.
 2. **Prerequisites.** Step 16 (`device.alignment()`). Step 18 (the walk over the inputs, with the names and the
@@ -25,7 +25,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    6. `<harness tests>/test_replay.py` (the test file of Step 27), only if Q20.1 has option 2: this step adds the
       tests of item 8.11.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) FD30.1, FD30.4, FD30.5, FD30.6, RL60, HL100, HL140.
+   1. Requirements: FD30.1, FD30.4, FD30.5, FD30.6, RL60 ([requirements_RL.md](../requirements_RL.md)), HL100 ([requirements_HL.md](../requirements_HL.md)), HL140.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.8.3.7, 5.3 (the text before item 1, and
       items 4-7), 5.5.1, 7.2.2.3 and 7.5; the definitions that the location table of Step 17 names for E17.2, E17.4,
       E17.5 and E17.6.

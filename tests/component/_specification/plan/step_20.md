@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `code`. Add the `torch.load()` helper, `ReadInputs`, `read_inputs()`, `read_outputs()` and
-   `compare_outputs()` to `harness/data_files.py`, without the alignment check of FD30.4 (Step 44).
+   `compare_outputs()` to `harness/data_files.py`, without the alignment check of FD30.4 ([requirements_FD.md](../requirements_FD.md)) (Step 44).
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 14
    (`forced_weights_only_value()`), Step 16 (`RngStates`), Step 17 (gate: E17.2, E17.7 and Q20.1-Q20.4), Step 18
    (the walks, which hold the rules of the leaf types and of the containers), Step 19.
@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/data_files.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_data_files_read_compare.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (FD30.1, FD30.2, FD30.4, RL100.6, HL100).
+   1. Requirements: FD30.1, FD30.2, FD30.4, RL100.6 ([requirements_RL.md](../requirements_RL.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 7.3.1, 7.4, 7.5 and 7.7;
       [test_definition.md](../test_definition.md) section 5.2.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 9 and 18; `harness_tests.md (new file)`: 21.1, 24.5 and
@@ -47,7 +47,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          mode or a 1-D CPU `uint8` tensor in GPU mode. Q20.2 covers `cpu_mode` `None`.
       5. Each failure raises (Q20.3), so that RL100.2 gives a read failure status (Step 27).
    4. `read_outputs(path) -> dict[str, object]` (section 7.4.2): it gives `map_location="cpu"` to `torch.load()`;
-      it returns the mapping from the output names of TM40 to the leaves, whatever the form on disk is (E17.2);
+      it returns the mapping from the output names of TM40 ([requirements_TM.md](../requirements_TM.md)) to the leaves, whatever the form on disk is (E17.2);
       it validates that each key is a `str`, that each tensor leaf satisfies `is_supported_tensor()`, and that
       each other leaf is a leaf type of TM40 (`float`, `int`, `bool`, `str` or `None`).
    5. `compare_outputs(expected, result) -> list[str]` ([instance_a.md](../instance_a.md) section 7.7):

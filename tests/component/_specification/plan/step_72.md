@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. `xDiT/tests/component/harness/checks.py` (suggested).
    2. `<harness tests>/test_pass_caching.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (UC7, HL120, RL10, TM60, PI20.1, PI30, PM30.2, PM40.3).
+   1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), HL120 ([requirements_HL.md](../requirements_HL.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), TM60 ([requirements_TM.md](../requirements_TM.md)), PI20.1 ([requirements_PI.md](../requirements_PI.md)), PI30, PM30.2 ([requirements_PM.md](../requirements_PM.md)), PM40.3.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.5.1 and 9; [index.md](../index.md)
       section 4.7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 5; `files.md`: 6;

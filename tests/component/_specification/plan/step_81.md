@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    1. `xDiT/tests/component/test_c_wan22_i2v.py`. The directory and the pattern `test_c_<model>.py` are mandated
       ([test_definition.md](../test_definition.md) section 1.2); the part `wan22_i2v` is suggested.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (UC3, UC4, TD10, TD20, TD30, TD60, TD90, PI50, PI60.1).
+   1. Requirements: UC3 ([requirements_UC.md](../requirements_UC.md)), UC4, TD10 ([requirements_TD.md](../requirements_TD.md)), TD20, TD30, TD60, TD90, PI50 ([requirements_PI.md](../requirements_PI.md)), PI60.1.
    2. Up-to-date specification: [index.md](../index.md) section 2.2.3; [test_definition.md](../test_definition.md)
       sections 1.2, 1.5, 1.8, 2.1, 2.2 and 3.3.
    3. Entities: E62.4 (Step 62). The module is collected with the plugin that Step 74 loads as E62.4 defines; the

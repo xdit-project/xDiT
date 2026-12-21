@@ -4,7 +4,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 
 1. **Type and goal.** `test`. Test, through the launcher process and the real torchrun on CPU, the launcher
    failures before torchrun starts, the transport of `$` characters to the ranks, and the UNSUPPORTED instance
-   (HL140).
+   (HL140 ([requirements_HL.md](../requirements_HL.md))).
 2. **Prerequisites.** Steps 01 (E01.2), 17 (E17.8), 22, 28, 33, 34, 43, 46 (E46.2, E46.5), 52 (E52.1, E52.5,
    E52.7), 55, 58.
    The scenarios of this step need no fault of the fake runner, so the step does not need Step 47 and E46.1. The
@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 3. **Target files.**
    1. `<harness tests>/test_launcher_guards.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, HL140, RL10, RL40, TD90, TD120.1, TD125, TD140,
-      TD200, IB80).
+   1. Requirements: HL120, HL140, RL10 ([requirements_RL.md](../requirements_RL.md)), RL40, TD90 ([requirements_TD.md](../requirements_TD.md)), TD120.1, TD125, TD140,
+      TD200, IB80 ([requirements_IB.md](../requirements_IB.md)).
    2. Up-to-date specification: [index.md](../index.md) section 4.4.1; [instance_a.md](../instance_a.md) sections
       2.2.2, 2.2.6, 2.5.1, 3.2.1, 3.3.3.1, 3.4 and 7.4.5; [test_definition.md](../test_definition.md) section
       3.2.4.
@@ -52,7 +52,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       how a run of the CPU tests of the harness selects them follows the location of E46.5. The list of
       the tests of this step follows the location of E46.2.
    9. Not in this step: the value tables of the checks (Step 55); the support checks of a rank without the launcher
-      (Steps 43, 48 and 49); the PM10 error of the pytest side (Steps 77-79).
+      (Steps 43, 48 and 49); the PM10 ([requirements_PM.md](../requirements_PM.md)) error of the pytest side (Steps 77-79).
 7. **Estimated production code lines.** 0 (test code; about 150 to 250 test lines).
 8. **Required tests.** The scenarios of items 6.1-6.7.
 9. **Verification command and reviewer checklist.**

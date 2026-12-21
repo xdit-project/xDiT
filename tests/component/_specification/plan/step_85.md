@@ -8,7 +8,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
 2. **Prerequisites.** Steps 01-84. Gates: Step 46 (E46.2, E46.5) and Step 80 (Q85.1, Q85.2).
 3. **Target files.** None, unless the answer of Q85.1 names a file.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL90, HL140).
+   1. Requirements: HL90 ([requirements_HL.md](../requirements_HL.md)), HL140.
    2. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 1-6 and 8-24).
    3. Plan: [plan.md](../plan.md) (section 3.3: gate rules), [tracker.md](tracker.md) and the step files.
    4. Entities: E46.2 (Step 46, the list of the tests of the harness with its table of items and steps) and E46.5
@@ -49,9 +49,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          and a removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives
          UNSUPPORTED;
       8. 21.2: two storages that start at the same address with different dtypes;
-      9. 21.4: each kind of value that FD30.3 does not permit gives UNSUPPORTED;
+      9. 21.4: each kind of value that FD30.3 ([requirements_FD.md](../requirements_FD.md)) does not permit gives UNSUPPORTED;
       10. 21.6: two warnings of one call in one record, no warning in the next record of the call, and the warnings
-          of PM90 (Steps 66 and 67 hold the parts of the pytest side);
+          of PM90 ([requirements_PM.md](../requirements_PM.md)) (Steps 66 and 67 hold the parts of the pytest side);
       11. 24.7: a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in a rank that the test starts directly, without the
           launcher.
    4. **Document items.** Each item that Q84.4 lists is done or has a recorded decision of the user.

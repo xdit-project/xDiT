@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md](stage_8_wan22_and_closure.md).
 
 1. **Type and goal.** `test`. The step adds the test of the alignment of 512 bytes of the device allocator
-   (FD30.4), which needs a GPU.
+   (FD30.4 ([requirements_FD.md](../requirements_FD.md))), which needs a GPU.
 2. **Prerequisites.** Step 16 (`device.alignment()`), Steps 19 and 20 (`save_inputs()`, `read_inputs()`), Step 44
    (`alignment_warnings()`). Gates: Step 01 (E01.2.1.4: the place of the tests that need a GPU), Step 46 (E46.2,
    E46.5) and Step 80 (Q82.1).
@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    1. `xDiT/tests/component/harness/harness_tests/gpu/test_gpu_alignment.py` (suggested;
       [harness_tests.md](../harness_tests.md), section 2.1.2).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL140, FD30.1, FD30.4).
+   1. Requirements: HL140 ([requirements_HL.md](../requirements_HL.md)), FD30.1, FD30.4.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.8.3.7 and 7.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 16, 21.3).
    4. Entities: E46.2 (its table gives the items 16 and 21.3 to this step) and E46.5 (Step 46).

@@ -3,9 +3,9 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
 
 1. **Type and goal.** `test`. Test the behavior that only B has in the rank program, with the fake runner, `gloo`
-   and 2 ranks that torchrun starts directly, after a run of A in the same configuration directory: the IB80
+   and 2 ranks that torchrun starts directly, after a run of A in the same configuration directory: the IB80 ([requirements_IB.md](../requirements_IB.md))
    checks, the expected settings of layer 3, the dtype audit, CALL_A_NOT_FOUND, CALL_A_NOT_APPROPRIATE, the replays
-   of the inputs of A with their failures, and the deletions of RL120 (HL140).
+   of the inputs of A with their failures, and the deletions of RL120 ([requirements_RL.md](../requirements_RL.md)) (HL140 ([requirements_HL.md](../requirements_HL.md))).
 2. **Prerequisites.** Step 40 (the best-case test of A then B, with its helper). Step 33 (the layer-3 settings of
    B). Step 43 (IB80). Step 45 (the audit). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6).
    Step 17 (gate: E17.8). Step 32 (gate: E32.1, E32.2, E32.3, E32.6, E32.7). Step 42 (gate: E42.1.1.7,
@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 3. **Target files.**
    1. `<harness tests>/test_rank_b.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HL140, IB10, IB30, IB50, IB80, RL80, RL90, RL100, RL120,
-      HLS17 rows 10-15, 26 and 27.
+   1. Requirements: HL140, IB10, IB30, IB50, IB80, RL80, RL90, RL100, RL120,
+      HLS17 rows 10-15, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.4, 3.4, 6.1, 6.3, 6.4, 7.1, 7.2, 7.3,
       9 and 10; [test_definition.md](../test_definition.md) sections 3.2 and 4; the definitions that the location
       tables of Steps 32, 42 and 46 name for the entities of item 2, and the locations of E01.1 and E01.2 (Step
@@ -36,7 +36,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    3. A test that needs a fault in one instance only uses the instance address of E46.1.
    4. Not in this step: the case statuses that the launcher appends after a crash of B, for example FAILED_TO_START for
       a call without CALL_A_NOT_APPROPRIATE ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 14;
-      Step 59); the deletion of the files that stay after B ends (TD150; Step 57); the pytest outcomes (Steps 68, 78,
+      Step 59); the deletion of the files that stay after B ends (TD150 ([requirements_TD.md](../requirements_TD.md)); Step 57); the pytest outcomes (Steps 68, 78,
       79).
 7. **Estimated production code lines.** 0 (test code only; about 350 lines).
 8. **Required tests.**

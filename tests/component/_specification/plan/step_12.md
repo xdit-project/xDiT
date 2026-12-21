@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       section 1.4.2).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_call_tracker.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (CP50, CP60, CP70, CP80, CP85, CP90, CP100, CP110,
-      CP130, IA80, HL100).
+   1. Requirements: CP50 ([requirements_CP.md](../requirements_CP.md)), CP60, CP70, CP80, CP85, CP90, CP100, CP110,
+      CP130, IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 3.4, 5.1, 5.5-5.7, 6 and
       7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.3, 9.4).

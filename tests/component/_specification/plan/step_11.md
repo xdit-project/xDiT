@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       section 1.4.2).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_path_resolution.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (CP80.5, CP85.4, CP120, CP140).
+   1. Requirements: CP80.5 ([requirements_CP.md](../requirements_CP.md)), CP85.4, CP120, CP140.
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 3.3, 3.4, 4.1, 4.3, 4.4
       and 4.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.2).

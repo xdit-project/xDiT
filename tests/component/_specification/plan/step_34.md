@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       only for the object of B of item 6.5.
    3. `<harness tests>/test_instance_b_setup.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (IB10.1, IB10.4, HL40).
+   1. Requirements: IB10.1 ([requirements_IB.md](../requirements_IB.md)), IB10.4, HL40 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.3, 2.3, 2.3.3, 2.4.1, 2.4.2, 2.6.1.4
       and 3.1.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 11, 13, 13.1, 15;

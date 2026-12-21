@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       section 1.3.6): the wiring of the members.
    3. `<harness tests>/test_case_fixture_wiring.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HLS40, TD10, TD40, TD140, IA50, PI30, PI50, PI60.3, PM10,
+   1. Requirements: HLS40 ([requirements_HLS.md](../requirements_HLS.md)), TD10 ([requirements_TD.md](../requirements_TD.md)), TD40, TD140, IA50 ([requirements_IA.md](../requirements_IA.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PI50, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)),
       PM20, PM30, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [index.md](../index.md) sections 3.6.3, 3.6.4, 4.6 and 4.7;
       [test_definition.md](../test_definition.md) sections 1.5, 1.8 and 8.5; [instance_a.md](../instance_a.md)

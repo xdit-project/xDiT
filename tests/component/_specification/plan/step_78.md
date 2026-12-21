@@ -15,8 +15,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    2. Support code that Steps 78 and 79 share, if there is any, at the place that E01.2 gives for the helpers of
       the tests (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) UC7, UC8, HL15, HL140, TD70, TD85, TD110, TM60, CP150,
-      PI10, PI20, PI30, PI40, PI50, PI60, PM30.
+   1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), UC8, HL15 ([requirements_HL.md](../requirements_HL.md)), HL140, TD70 ([requirements_TD.md](../requirements_TD.md)), TD85, TD110, TM60 ([requirements_TM.md](../requirements_TM.md)), CP150 ([requirements_CP.md](../requirements_CP.md)),
+      PI10 ([requirements_PI.md](../requirements_PI.md)), PI20, PI30, PI40, PI50, PI60, PM30 ([requirements_PM.md](../requirements_PM.md)).
    2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 1.9.4, 1.9.5, 5.1.4 and 7.4;
       [index.md](../index.md) section 4; [instance_a.md](../instance_a.md) section 2.2.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 5, 8, 9.5 and 16;

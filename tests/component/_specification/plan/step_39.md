@@ -2,8 +2,8 @@
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage_2_instance_b.md).
 
-1. **Type and goal.** `code`. The step implements the cast of the inputs of A of RL100.2: it casts the tensors
-   that the mantissa rule selects and keeps the layout of the inputs, counted in elements (FD30.1).
+1. **Type and goal.** `code`. The step implements the cast of the inputs of A of RL100 step 2 ([requirements_RL.md](../requirements_RL.md)): it casts the tensors
+   that the mantissa rule selects and keeps the layout of the inputs, counted in elements (FD30.1 ([requirements_FD.md](../requirements_FD.md))).
 2. **Prerequisites.** Steps 18, 34 and 35. Gate: Step 36 (Q39.1-Q39.3). Step 32 for E32.3 and E32.4. Step 17 for
    E17.3, E17.4, E17.5 and E17.6. If the location of E17.6 names another step before this step as the step that
    implements the rebuild of the containers, that step is also a prerequisite. Step 01 for E01.1 and E01.2 (the
@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       this module as its place.
    3. `<harness tests>/test_instance_b_cast_inputs.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (IB18, RL90, RL100.2, FD30.1, FD30.3, FD30.4).
+   1. Requirements: IB18 ([requirements_IB.md](../requirements_IB.md)), RL90, RL100 step 2, FD30.1, FD30.3, FD30.4.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.4.1, 2.4.2, 2.6.1.4, 5.3.2.4, 5.3.3,
       5.3.4.1, 5.3.5, 5.3.7, 7.2.2, 7.3.1 and 7.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 13.8, 19;
@@ -35,9 +35,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       3. each tensor that the method does not cast is the same object in the result. `alignment_warnings()`
          finds the tensors of the cast by this identity ([instance_a.md](../instance_a.md) section 7.5.2.2).
    2. The method casts a tensor if the helper of Step 35 says yes for its dtype and the reference dtype (IB18,
-      RL100.2). The reference dtype comes from `reference` (location of E32.3).
+      RL100 step 2). The reference dtype comes from `reference` (location of E32.3).
    3. The cast keeps the sizes, the strides, the storage offsets and the storage sharing of the inputs, counted in
-      elements (RL100.2, FD30.1). A `Tensor.to()` call for each tensor does not keep them
+      elements (RL100 step 2, FD30.1). A `Tensor.to()` call for each tensor does not keep them
       ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.1), so the method does not use it for each
       tensor.
    4. Algorithm, if the answer to Q39.2 confirms it

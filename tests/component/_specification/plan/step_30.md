@@ -10,8 +10,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `<harness tests>/test_rank_program_a.py` (suggested; location from Step 01).
    2. The code of item 6.3 is the code of E23.6.2.3 (Step 23) that Step 29 creates; this step adds no file for it.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL20, HL120, HL140, IA20-IA40, RL10-RL130, HLS16, HLS17
-      rows 1, 2, 5 and 6).
+   1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL120, HL140, IA20-IA40 ([requirements_IA.md](../requirements_IA.md)), RL10-RL130 ([requirements_RL.md](../requirements_RL.md)), HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HLS17
+      rows 1, 2, 5 and 6.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.1, 2.2.5, 2.2.6, 2.5.4, 2.6, 2.7.3, 2.8,
       5-8 and 10; [component_paths.md](../component_paths.md) section 5.6; the location of E23.6 in the table of Step
       23; the location of E17.8 in the table of Step 17; the locations of E13.1-E13.4 (the form of the records); the
@@ -48,7 +48,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. The `phase=` records are initialization, loading, run, after_run, replay and cleanup, in this order; `flags=`
       is in phase=initialization; the records of phase=run have `duration_excluded`, and the other records do not
       (instance_a.md sections 2.1.2, 2.5.4.2 and 3.2.1).
-   4. The CP85.6 records agree with the elements of the cases (component_paths.md section 5.6).
+   4. The CP85.6 ([requirements_CP.md](../requirements_CP.md)) records agree with the elements of the cases (component_paths.md section 5.6).
    5. Each call has ABOUT_TO_START and DUMPED with the same `files=`, then PRE_FIDELITY and FIDELITY_PASSED. Each
       sequence of the statuses of a call is permitted by HLS17.
    6. Both ranks have the same call identifiers in the same order in their fidelity checks (instance_a.md section

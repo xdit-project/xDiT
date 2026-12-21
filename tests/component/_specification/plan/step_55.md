@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4_launcher.md).
 
 1. **Type and goal.** `code`. Implement the work of the launcher before torchrun starts: the checks of the
-   environment, the check for rank logs that exist, the environment of TD130, the steps of HL120 that give the
+   environment, the check for rank logs that exist, the environment of TD130 ([requirements_TD.md](../requirements_TD.md)), the steps of HL120 ([requirements_HL.md](../requirements_HL.md)) that give the
    torchrun options, N and the runner flags, and the size check of the rank input.
 2. **Prerequisites.** Steps 05 (`ci_shared.py`), 13 (E13.6), 14 (`RankInput`, `weights_only_env.py`), 23 (E23.6),
    29 (command builder), 32 (E32.5), 52 (E52.1, E52.5, E52.7, Q55.1, Q55.2). Step 37 (reader), if the location of
@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. `xDiT/tests/component/harness/launcher_preflight.py` (suggested).
    2. `<harness tests>/test_launcher_preflight.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, HL160, TD50, TD130, TD140, RL10).
+   1. Requirements: HL120, HL160, TD50, TD130, TD140, RL10 ([requirements_RL.md](../requirements_RL.md)).
    2. Up-to-date specification: [index.md](../index.md) section 4.4.1;
       [test_definition.md](../test_definition.md) sections 1.9.6, 3.1.4.5, 3.1.5.5, 3.1.6 and 3.1.7;
       [instance_a.md](../instance_a.md) sections 2.2.1-2.2.3, 2.2.6, 2.5.1, 3.3.3.1 and 7.4.5.
@@ -91,7 +91,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    13. **Size check.** The launcher fails when the UTF-8 encoding of the `$`-escaped rank input has
        `os.sysconf("SC_PAGE_SIZE") * 32` bytes or more ([instance_a.md](../instance_a.md) section 2.2.2;
        [spec_update.md](../../spec_update.md) `processes.md`: 18).
-   14. **N of A and B.** IB10 and HL120 require the same N for A and B. The location of E32.5 says where the check
+   14. **N of A and B.** IB10 ([requirements_IB.md](../requirements_IB.md)) and HL120 require the same N for A and B. The location of E32.5 says where the check
        is. If it gives the check to the launcher of B, this step compares N with the `world_size` of rank 0 of A,
        read with the reader of Step 37, and a difference is a launcher failure
        ([spec_update.md](../../spec_update.md) `processes.md`: 19).

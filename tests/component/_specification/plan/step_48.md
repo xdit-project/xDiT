@@ -5,13 +5,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 1. **Type and goal.** `test`. Test the failure paths of the rank program of A with the fake runner, `gloo` and 2
    ranks that torchrun starts directly: the instance-level UNSUPPORTED, the ends of a rank with the record
    `exception=`, the records of phase=after_run when the replay lists differ, and the lock step of phase=replay
-   after a failure on one rank (HL140).
-2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, which starts torchrun with the code of E23.6.2.3). Step 29 (the answer to Q29.5). Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of FD30.5). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7, E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
+   after a failure on one rank (HL140 ([requirements_HL.md](../requirements_HL.md))).
+2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, which starts torchrun with the code of E23.6.2.3). Step 29 (the answer to Q29.5). Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of FD30.5 ([requirements_FD.md](../requirements_FD.md))). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7, E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
 3. **Target files.**
    1. `<harness tests>/test_rank_a_failures.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HL140, HL50, IA40, IA80, RL30-RL130, RL65, TD200, FD30.6,
-      HLS17.
+   1. Requirements: HL140, HL50, IA40 ([requirements_IA.md](../requirements_IA.md)), IA80, RL30-RL130 ([requirements_RL.md](../requirements_RL.md)), RL65, TD200 ([requirements_TD.md](../requirements_TD.md)), FD30.6,
+      HLS17 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.6, 2.7, 3.4, 4.3, 5.5.5,
       5.6, 6, 6.3, 7.1, 7.3, 7.4.4 and 10; the definitions that the location tables name for E01.1 and E01.2
       (Step 01), E17.8 (Step 17), E42.1, E42.2 and E42.4 (Step 42), and E46.1, E46.2, E46.4 and E46.5 (Step 46).

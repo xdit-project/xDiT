@@ -9,7 +9,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. `xDiT/tests/component/harness/replay_lists.py` (mandated: [instance_a.md](../instance_a.md), section 2.3).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_replay_lists.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (RL80, RL100, HLS17 rows 20, 26 and 27, HL50, HL120).
+   1. Requirements: RL80 ([requirements_RL.md](../requirements_RL.md)), RL100, HLS17 rows 20, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)), HL50 ([requirements_HL.md](../requirements_HL.md)), HL120.
    2. Up-to-date specification: [instance_a.md](../instance_a.md), sections 2.3, 6.2, 6.3, 6.4.2, 6.4.3, 6.4.6
       and 6.5.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 10, 14).

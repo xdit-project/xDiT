@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md).
 
 1. **Type and goal.** `code`. The step adds the function that does the work of the test function for one case that
-   reached it (PM10): it reports the failure reasons from the statuses, compares the outputs of each comparable
+   reached it (PM10 ([requirements_PM.md](../requirements_PM.md))): it reports the failure reasons from the statuses, compares the outputs of each comparable
    pair, runs all checks before the test fails (PM60), and writes the record of the metrics file.
 2. **Prerequisites.** Steps 19 and 20 (`save_outputs()` for the test data, `read_outputs()`), Steps 67, 69 and 70.
    Gate: Step 65 (E65.1-E65.7, E65.9, E65.10; Q71.1).
@@ -11,8 +11,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. `xDiT/tests/component/harness/checks.py` (suggested).
    2. `<harness tests>/test_checks_runner.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (TM10, TM20, TM30, TM35, TM60, TM70, PM40, PM50, PM60,
-      PM70).
+   1. Requirements: TM10 ([requirements_TM.md](../requirements_TM.md)), TM20, TM30, TM35, TM60, TM70, PM40, PM50, PM60,
+      PM70.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 7.4 and 9;
       [test_definition.md](../test_definition.md) section 5.1; [index.md](../index.md) section 4.7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 2-4, 6, 7, 12).
@@ -37,7 +37,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       least one metric value, it appends the record with Step 70 before the failure of the test is generated (PM60).
       If the run computed no metric value, it does not touch the metrics file (TM60).
    6. **Report of the values.** TM30 follows E65.10.
-   7. **Limits of the step.** The pass caching of PI30 is Step 72. The fixtures, `test_c` and the command-line
+   7. **Limits of the step.** The pass caching of PI30 ([requirements_PI.md](../requirements_PI.md)) is Step 72. The fixtures, `test_c` and the command-line
       options are Steps 74-77; this step gets the run mode and the option values as arguments. The step reads no
       rank log and appends nothing to one: the data of the rank logs come from the result of Step 67, so the step
       has no decoder of a line, no status table, no fold and no rule for N ([plan.md](../plan.md) section

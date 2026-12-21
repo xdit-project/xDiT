@@ -1,4 +1,4 @@
-This directory contains the requirements (requirements.md and requirements_appendix_a.md files) and the specification (all other files) for the xDiT component testing system. This split is for this directory internal use only. Unless explicitly told, when this directory is referenced from outside, it's called simply the "specification".
+This directory contains the requirements (requirements.md, which is the index of the requirements_<ID>.md files, the requirements_<ID>.md files, and requirements_appendix_a.md) and the specification (all other files) for the xDiT component testing system. This split is for this directory internal use only. Unless explicitly told, when this directory is referenced from outside, it's called simply the "specification".
 
 Always respect the hierarchy: use-cases are upstream to the requirements; the requirements are upstream to the specifications; the specifications are upstream to the implementation code. An upstream must never reference things that its downstream defines or describes.
 

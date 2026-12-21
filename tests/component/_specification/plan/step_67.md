@@ -3,15 +3,15 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md).
 
 1. **Type and goal.** `code`. The step adds the pure function that gives, for one case, the warning texts, the
-   decision of the case fixture (PM10.1-PM10.3) and, for the test function, the comparable pairs and the failure
+   decision of the case fixture (PM10.1-PM10.3 ([requirements_PM.md](../requirements_PM.md))) and, for the test function, the comparable pairs and the failure
    reasons that come from the statuses (PM40.1-PM40.4).
 2. **Prerequisites.** Step 66. Gates: Step 62 (E62.10) and Step 65 (E65.1, E65.5, E65.7; Q67.1, Q67.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/statuses.py` (suggested).
    2. `<harness tests>/test_statuses_outcomes.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL50, HL60, HLS17, HLS40, IA50, IA60, IB10.6, TD115,
-      TD140, RL125, PI30, PM10, PM20, PM30, PM40, PM50, PM70, PM80, PM85, PM90).
+   1. Requirements: HL50 ([requirements_HL.md](../requirements_HL.md)), HL60, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS40, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)), TD115 ([requirements_TD.md](../requirements_TD.md)),
+      TD140, RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10, PM20, PM30, PM40, PM50, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) section 9;
       [test_definition.md](../test_definition.md) section 8; [index.md](../index.md) sections 4.6 and 4.7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`statuses.md`: 2, 3, 6, 9-11; `checks.md`: 2;

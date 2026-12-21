@@ -18,8 +18,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       section 2.5): the factories of the fake objects. The tests import them as
       `from harness.testing import path_fakes`.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (CP10, CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
-      IA80, HL100).
+   1. Requirements: CP10 ([requirements_CP.md](../requirements_CP.md)), CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
+      IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 3.1-3.3, 4.1, 4.2 and 4.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.2, 9.3).
    4. Design basis: none.

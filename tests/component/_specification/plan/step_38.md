@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_instance_b_after_run.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (RL80, RL120, IB10.6, HLS17 rows 20, 26 and 27).
+   1. Requirements: RL80 ([requirements_RL.md](../requirements_RL.md)), RL120, IB10.6 ([requirements_IB.md](../requirements_IB.md)), HLS17 rows 20, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.3, 2.4.1, 2.4.2, 2.4.3, 5.8.1.4,
       6.1 and 6.4; [index.md](../index.md) section 3.4.2.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 8, 12, 13.5, 13.6, 13.7; `files.md`:
@@ -46,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       deletion.
    4. `instance_b.py` still imports no torch and no xfuser at module level.
    5. The step does not implement: the places that call these methods (Steps 26 and 27), and the deletion of
-      TD150 by the launcher (Step 57).
+      TD150 ([requirements_TD.md](../requirements_TD.md)) by the launcher (Step 57).
 7. **Estimated production code lines.** About 70.
 8. **Required tests.**
    1. `after_run_shared()` on rank logs of A that the test writes with the writer of Step 15 and the append helper

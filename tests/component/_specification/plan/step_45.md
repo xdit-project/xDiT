@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
 
 1. **Type and goal.** `code`. Implement `InstanceB.model_execution_context()` and `InstanceB.pause_audit()` in
-   `harness/instance_b.py`: the `TorchDispatchMode` audit of IB30, which prints warnings while B runs the model and
+   `harness/instance_b.py`: the `TorchDispatchMode` audit of IB30 ([requirements_IB.md](../requirements_IB.md)), which prints warnings while B runs the model and
    the replays, and which the capture pauses around its own work.
 2. **Prerequisites.** Step 24 (`ExtensionPoints`). Step 34 (`InstanceB`, with the reference dtype from
    `RankInput.reference`). Step 35 (the weight cast; the mantissa helper of E32.4 exists). Step 32 (gate: E32.4).
@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
    2. `<harness tests>/test_instance_b_audit.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) IB18, IB30, HL140.
+   1. Requirements: IB18, IB30, HL140 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.3.3, 2.4, 5.1.4, 5.2.3, 5.2.4, 6 (the
       text before section 6.1), 7 (the text before section 7.1), 7.2.4 and 8.1.3; the definitions that the location
       tables name for E42.6 (Step 42) and E32.4 (Step 32).
@@ -22,7 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. `model_execution_context()` returns a context manager that enables the audit. The rank enters it only around
-      `runner.run(input_args)` and around `target(*args, **kwargs)` of RL100.4, in the fidelity checks and in the
+      `runner.run(input_args)` and around `target(*args, **kwargs)` of RL100.4 ([requirements_RL.md](../requirements_RL.md)), in the fidelity checks and in the
       replays of the inputs of A ([instance_a.md](../instance_a.md) sections 2.4.1, 5.1.4 and 7.2.4). Thus the
       rank enters it many times, and each entry must work.
    2. `pause_audit()` returns a re-entrant context manager. `Capture.call_started()` and `Capture.call_ended()`

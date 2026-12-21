@@ -9,7 +9,7 @@ The harness computes `cosine` for each tensor output and writes it to the metric
 Backlinks:
 1. [checks.md:89-90](checks.md#L89-L90)
 2. [files.md:141](files.md#L141)
-3. [requirements.md:257](requirements.md#L257)
+3. [requirements_TM.md: TM10](requirements_TM.md)
 
 ## 2 The output comparison ignores several tensor and container properties
 
@@ -27,9 +27,9 @@ Backlinks:
 1. [unsupported.md:30-31](unsupported.md#L30-L31)
 2. [files.md:100-104](files.md#L100-L104)
 3. [test_definition.md:554-562](test_definition.md#L554-L562)
-4. [requirements.md:270](requirements.md#L270)
-5. [requirements.md:470](requirements.md#L470)
-6. [requirements.md:631](requirements.md#L631)
+4. TM40
+5. [requirements_RL.md: RL60](requirements_RL.md)
+6. [requirements_FD.md: FD30.3](requirements_FD.md)
 7. [instance_a.md:756-759](instance_a.md#L756-L759)
 8. [instance_a.md:846-848](instance_a.md#L846-L848)
 9. [instance_a.md:870-889](instance_a.md#L870-L889)
@@ -48,7 +48,7 @@ The encoded call identifier is not shortened. A data file name over `NAME_MAX` (
 
 Backlinks:
 1. [component_paths.md:653-656](component_paths.md#L653-L656)
-2. [requirements.md:644](requirements.md#L644)
+2. FD40
 3. [requirements_appendix_a.md:28-29](requirements_appendix_a.md#L28-L29)
 4. [requirements_appendix_a.md:121-125](requirements_appendix_a.md#L121-L125)
 5. [requirements_appendix_a.md:245-248](requirements_appendix_a.md#L245-L248)
@@ -57,7 +57,7 @@ Backlinks:
 
 ## 6 Restricted alphabets for configuration names and content identifiers
 
-Configuration names must match the TD80 form (ASCII letters, digits, `_`, `.`, `-`; not starting with `.` or `-`; at most 200 characters), and content identifiers must match `[A-Za-z0-9.-]+`. Other values raise `ValueError`. The appendix does not say how a configuration with such a name is reported, or which layer guarantees the content identifier alphabet for callers. The claim that the encoded case identifier is safe for pytest's `-k` grammar is shown only for pytest 7.0 and later.
+Configuration names must match the TD80 ([requirements_TD.md](requirements_TD.md)) form (ASCII letters, digits, `_`, `.`, `-`; not starting with `.` or `-`; at most 200 characters), and content identifiers must match `[A-Za-z0-9.-]+`. Other values raise `ValueError`. The appendix does not say how a configuration with such a name is reported, or which layer guarantees the content identifier alphabet for callers. The claim that the encoded case identifier is safe for pytest's `-k` grammar is shown only for pytest 7.0 and later.
 
 Backlinks:
 1. [requirements_appendix_a.md:31-32](requirements_appendix_a.md#L31-L32)
@@ -86,12 +86,11 @@ Components that run on only some ranks are not supported in version 1. The user 
 
 Backlinks:
 1. [component_paths.md:21-25](component_paths.md#L21-L25)
-2. [requirements.md:49](requirements.md#L49)
-3. [requirements.md:62](requirements.md#L62)
-4. [requirements.md:500](requirements.md#L500)
-5. [requirements.md:506](requirements.md#L506)
-6. [index.md:33](index.md#L33)
-7. [index.md:72](index.md#L72)
+2. [requirements_HL.md: HL10](requirements_HL.md)
+3. HL50
+4. RL80
+5. [index.md:33](index.md#L33)
+6. [index.md:72](index.md#L72)
 
 ## 10 Equal call lists across ranks do not prove that the same code ran
 
@@ -99,7 +98,7 @@ The harness compares only call identifiers across ranks. Equal lists do not show
 
 Backlinks:
 1. [instance_a.md:1263-1269](instance_a.md#L1263-L1269)
-2. [requirements.md:506](requirements.md#L506)
+2. RL80
 
 ## 11 Container modules and non-indexable mappings cannot be listed as components
 
@@ -108,7 +107,7 @@ An `nn.ModuleList` or `nn.ModuleDict` is callable but has no `forward`, so a pat
 Backlinks:
 1. [component_paths.md:118-120](component_paths.md#L118-L120)
 2. [component_paths.md:250-252](component_paths.md#L250-L252)
-3. [requirements.md:296-300](requirements.md#L296-L300)
+3. [requirements_CP.md: CP15](requirements_CP.md)
 
 ## 12 Path validity depends on the selected cases and can differ between A and B
 
@@ -117,14 +116,14 @@ Stages 2 and 3 of the path checks see only the selected cases, so a path that is
 Backlinks:
 1. [component_paths.md:227-229](component_paths.md#L227-L229)
 2. [component_paths.md:314-315](component_paths.md#L314-L315)
-3. [requirements.md:337](requirements.md#L337)
+3. CP80.5
 
 ## 13 Path errors that need a model are found only after A is initialized
 
 The model load cost is paid before such errors appear. The requirements accept this cost. Any collection error stops all tests of the pytest session unless `--continue-on-collection-errors` is given, so one wrong configuration blocks the others.
 
 Backlinks:
-1. [requirements.md:377](requirements.md#L377)
+1. CP140
 2. [test_definition.md:189-192](test_definition.md#L189-L192)
 
 ## 14 Calls that bypass the interception are not counted
@@ -135,14 +134,14 @@ Backlinks:
 1. [component_paths.md:130-134](component_paths.md#L130-L134)
 2. [component_paths.md:470-473](component_paths.md#L470-L473)
 3. [component_paths.md:630-631](component_paths.md#L630-L631)
-4. [requirements.md:296-300](requirements.md#L296-L300)
+4. CP15
 
 ## 15 Interception of non-module objects uses monkey patches
 
 Class swaps and attribute wrappers can make code that checks the exact class of an object take another branch than in production. The A-to-B comparison does not reveal this. The requirements accept it.
 
 Backlinks:
-1. [requirements.md:355](requirements.md#L355)
+1. CP85
 
 ## 16 Call counters and hook pairing assume one thread and nested calls
 
@@ -168,7 +167,7 @@ Backlinks:
 
 ## 19 Hook registration of module components is not tested
 
-A torch error during hook registration ends the rank as a crash (IA80) with no per-case diagnostic, because CP15 has no hook test.
+A torch error during hook registration ends the rank as a crash (IA80 ([requirements_IA.md](requirements_IA.md))) with no per-case diagnostic, because CP15 has no hook test.
 
 Backlinks:
 1. [component_paths.md:256](component_paths.md#L256)
@@ -180,17 +179,17 @@ When a configuration directory holds unfinished states, the fixture prints a war
 
 Backlinks:
 1. [files.md:66-71](files.md#L66-L71)
-2. [requirements.md:29](requirements.md#L29)
-3. [requirements.md:51](requirements.md#L51)
-4. [requirements.md:278](requirements.md#L278)
-5. [requirements.md:580](requirements.md#L580)
+2. [requirements_UC.md: UC7](requirements_UC.md)
+3. HL15
+4. TM70.2
+5. [requirements_PI.md: PI60.2.2](requirements_PI.md)
 
 ## 21 A fresh run deletes the data of unselected cases
 
 A fresh run deletes the data of all cases of each configuration that has cases to run, including cases that the pytest selection excludes. The user must make sure that no wanted data is lost.
 
 Backlinks:
-1. [requirements.md:581](requirements.md#L581)
+1. PI60.2.3
 
 ## 22 Parallel sessions are not prevented
 
@@ -198,8 +197,8 @@ The configuration lock is held only by the pytest process, not by the supervisor
 
 Backlinks:
 1. [files.md:89-94](files.md#L89-L94)
-2. [requirements.md:623](requirements.md#L623)
-3. [requirements.md:202](requirements.md#L202)
+2. FD10
+3. TD70
 4. [test_definition.md:646-649](test_definition.md#L646-L649)
 5. [instance_a.md:246-247](instance_a.md#L246-L247)
 
@@ -218,7 +217,7 @@ The synchronization and barrier at the end of each case attribute asynchronous G
 
 Backlinks:
 1. [processes.md:61-63](processes.md#L61-L63)
-2. [requirements.md:542](requirements.md#L542)
+2. RL100
 3. [instance_a.md:1607-1608](instance_a.md#L1607-L1608)
 
 ## 25 Deadlines include file operations and dumps
@@ -227,8 +226,8 @@ Call deadlines include the file operations of the call. `duration_excluded` of a
 
 Backlinks:
 1. [test_definition.md:602-603](test_definition.md#L602-L603)
-2. [requirements.md:224](requirements.md#L224)
-3. [requirements.md:488](requirements.md#L488)
+2. TD100.3
+3. RL70
 4. [instance_a.md:1006-1009](instance_a.md#L1006-L1009)
 
 ## 26 Device synchronization does not wait for out-of-stream peer copies
@@ -236,7 +235,7 @@ Backlinks:
 The synchronization waits for communication kernels but not for data that peers copy outside the device streams (for example SDMA transport). Point-to-point communication that starts in different orders across ranks can reach a deadline and be reported as HANGED. A save may read data before such a copy completes (not verified by a run).
 
 Backlinks:
-1. [requirements.md:484](requirements.md#L484)
+1. RL65
 2. [instance_a.md:970-972](instance_a.md#L970-L972)
 
 ## 27 A failure on some ranks in a collective call hangs the others
@@ -244,7 +243,7 @@ Backlinks:
 After a failed replay call in B, other ranks continue only if the failure occurs on all ranks or the call uses no collectives. Otherwise they wait in the collective until the `call` deadline ends the instance as HANGED, and cases with pending calls get FAILED_TO_START.
 
 Backlinks:
-1. [requirements.md:540](requirements.md#L540)
+1. RL100
 2. [instance_a.md:1602-1603](instance_a.md#L1602-L1603)
 
 ## 28 The default NCCL timeout can abort ranks before the `run` deadline
@@ -264,10 +263,10 @@ Backlinks:
 
 ## 30 A crash or hang in `phase=cleanup` gives no case outcome
 
-Only a warning (PM85) is issued.
+Only a warning (PM85 ([requirements_PM.md](requirements_PM.md))) is issued.
 
 Backlinks:
-1. [requirements.md:546](requirements.md#L546)
+1. RL125
 
 ## 31 Device synchronizations change the asynchronous timing of A
 
@@ -283,8 +282,8 @@ Configurations with `profile`, sparse-attention head balancing (a permutation), 
 Backlinks:
 1. [instance_a.md:65](instance_a.md#L65)
 2. [instance_a.md:512-530](instance_a.md#L512-L530)
-3. [requirements.md:85](requirements.md#L85)
-4. [requirements.md:249](requirements.md#L249)
+3. HL120
+4. TD200
 5. [index.md:57](index.md#L57)
 6. [index.md:73](index.md#L73)
 
@@ -310,7 +309,7 @@ A replay stores copies of inputs, so sharing with parameters, buffers, caches or
 Backlinks:
 1. [index.md:161-162](index.md#L161-L162)
 2. [index.md:182-183](index.md#L182-L183)
-3. [requirements.md:629-635](requirements.md#L629-L635)
+3. FD30
 4. [instance_a.md:1604-1606](instance_a.md#L1604-L1606)
 
 ## 36 The replay does not restore autograd or inference mode changes
@@ -337,7 +336,7 @@ Backlinks:
 
 ## 39 Rank log durability and writer checks are weak
 
-The rank log is not `fsync`'d, so a machine crash can lose records, and the harness does not handle a machine crash. The writer does not check the HLS30 rules; only harness tests check them. `os._exit()` does not flush C or C++ `stdio` buffers, so native output can be lost. Apple MPS (where xDiT uses `gloo`) is not supported and the specification does not say what happens there.
+The rank log is not `fsync`'d, so a machine crash can lose records, and the harness does not handle a machine crash. The writer does not check the HLS30 ([requirements_HLS.md](requirements_HLS.md)) rules; only harness tests check them. `os._exit()` does not flush C or C++ `stdio` buffers, so native output can be lost. Apple MPS (where xDiT uses `gloo`) is not supported and the specification does not say what happens there.
 
 Backlinks:
 1. [instance_a.md:261-263](instance_a.md#L261-L263)
@@ -351,7 +350,7 @@ The audit sees only the inputs and outputs of each `aten` operation, so a kernel
 
 Backlinks:
 1. [instance_b.md:56-58](instance_b.md#L56-L58)
-2. [requirements.md:431](requirements.md#L431)
+2. [requirements_IB.md: IB30](requirements_IB.md)
 3. [plan/step_04.md:32-38](plan/step_04.md#L32-L38)
 4. [_facts/dispatch-mode-composite-ops.md](_facts/dispatch-mode-composite-ops.md)
 5. [_facts/dispatch-mode-thread-local.md](_facts/dispatch-mode-thread-local.md)
@@ -361,7 +360,7 @@ Backlinks:
 B runs without quantization, FP8 communication, custom all-to-all transport and backend-specific attention options, so those paths are checked only against A. B is protected only from known lossy features (sparse attention, caching); a new lossy feature can make B inexact without detection.
 
 Backlinks:
-1. [requirements.md:419-425](requirements.md#L419-L425)
+1. IB10.2-IB10.6, IB15
 
 ## 42 Step and iteration overrides can make cases unreachable or hide behavior
 
@@ -392,8 +391,8 @@ Backlinks:
 7. [harness_tests.md:13-14](harness_tests.md#L13-L14)
 8. [harness_tests.md:23](harness_tests.md#L23)
 9. [harness_tests.md:79-89](harness_tests.md#L79-L89)
-10. [requirements.md:216](requirements.md#L216)
-11. [requirements.md:572-574](requirements.md#L572-L574)
+10. TD85
+11. PI50
 12. [index.md:76](index.md#L76)
 
 ## 44 Gaps in the harness's own tests and scripts
@@ -469,7 +468,7 @@ Backlinks:
 The tracker gets the arguments, the result and the exception of a module call at its own hooks ([component_paths.md](component_paths.md), section 5.2.2). The global forward pre-hooks of torch and a pre-hook that code registers later with `prepend=True` run before its pre-hook, and a forward hook that code registers later on the module with the default order runs after its forward hook. The deviations from the requirements below are accepted for version 1 (HL70). Such a pre-hook that changes the arguments changes the saved inputs, and the replay `m(...)` (RL100) runs it again on inputs that already hold its change, if the pre-hook is still registered then. Such a pre-hook that raises ends the call before the pre-hook of the tracker runs: the call has no start, so the counter of the module does not count it and the counters of its descendants are not reset (CP80.2, CP80.4), the next call of the module gets its call number, and the call gets no CALL_EXCEPTION record (RL60). A case can then capture another call than the one that its call number names, or get NOT_REACHED. Such a forward hook that replaces the result makes the saved output differ from the value that the caller gets, so the comparison does not see the value that the pipeline uses. Such a forward hook that raises after the forward hook of the tracker ended the call gives DUMPED, or UNSUPPORTED if the save of the outputs fails ([plan/step_25.md](plan/step_25.md), item 6.4.4), instead of CALL_EXCEPTION (RL60), while the caller gets the exception. The synchronization of the tracker after the call (RL65.1) also comes before such a forward hook, so an asynchronous device error of the hook shows only at a later synchronization. Example: with classifier-free guidance on two ranks and a guidance scale above 1, the xDiT Chroma pipeline registers a temporary forward hook on the transformer that gathers the predictions of both ranks and combines them ([pipeline_chroma.py:79-90](../../../xfuser/model_executor/pipelines/pipeline_chroma.py#L79-L90)), so a capture of the transformer holds the prediction of one rank.
 
 Backlinks:
-1. [requirements.md:342](requirements.md#L342)
+1. CP85.1.1
 2. [component_paths.md:380-388](component_paths.md#L380-L388)
 3. [component_paths.md:392-395](component_paths.md#L392-L395)
 4. [component_paths.md:489-495](component_paths.md#L489-L495)

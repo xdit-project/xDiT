@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2.3).
    4. `<harness tests>/test_rank_input.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL160).
+   1. Requirements: HL160 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2, 2.3, 2.5.6 and 7.4.5.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 10, 11 and 14; `processes.md`: 12;
       `harness_tests.md (new file)`: 17).
@@ -37,7 +37,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2. `ensure_ascii` follows E13.3. The decoding follows E13.5. The exception type follows Q14.1.
       3. Rank logs and rank inputs have no float-string coding (HL160; [instance_a.md](../instance_a.md) section
          2.2.2). The module also holds `encode_float()` and `decode_float()` with the code of HL160. They serve
-         only the metric value fields of TM70, in the metrics file code of Step 70. Their place in this module is
+         only the metric value fields of TM70 ([requirements_TM.md](../requirements_TM.md)), in the metrics file code of Step 70. Their place in this module is
          an implementation choice, and no source fixes it. Rationale: HL160 defines the float strings together
          with strict JSON, and this module imports no torch and no pytest, so the pytest part can use it.
       4. The module imports no torch, no xfuser and no pytest, because `rank_input.py` and `rank_log.py` import it

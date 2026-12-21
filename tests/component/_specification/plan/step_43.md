@@ -5,8 +5,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 1. **Type and goal.** `code`. Add the pre-build and the post-build support check to `harness/support.py`, which
    Step 24 created with the class `SupportFacts`. Add the two functions of `harness/xdit_runner.py` that build
    `SupportFacts`, the calls of both checks at the two places that Step 28 holds in `harness/instance_rank.py`,
-   and the two IB80 methods of `InstanceB`. After this step, a rank of A or B that cannot run its configuration
-   ends with the instance-level record `status=UNSUPPORTED` and the exit code 1 (RL40, TD200, IB80).
+   and the two IB80 ([requirements_IB.md](../requirements_IB.md)) methods of `InstanceB`. After this step, a rank of A or B that cannot run its configuration
+   ends with the instance-level record `status=UNSUPPORTED` and the exit code 1 (RL40 ([requirements_RL.md](../requirements_RL.md)), TD200 ([requirements_TD.md](../requirements_TD.md)), IB80).
 2. **Prerequisites.** Step 21 (`xdit_runner.py` with `parse_flags()` and `build_runner()`). Step 22 (the fake runner
    for the tests). Step 24 (`ExtensionPoints` with `pre_build_support_reasons()` and `support_reasons()`, and
    `support.py` with `SupportFacts`). Step 28 (`instance_rank.py` with the two places of the support check). Step 34
@@ -23,7 +23,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    6. `<harness tests>/test_support_facts.py` (suggested; location from Step 01).
    7. `<harness tests>/test_support_rank.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) RL40, TD90, TD200, IB80, IA80, HL100, HL140.
+   1. Requirements: RL40, TD90, TD200, IB80, IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)), HL140.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.3, 2.3, 2.4.1, 2.6.2, 2.7.1, 2.7.3,
       3.2.4, 3.3.4 and 3.4; [test_definition.md](../test_definition.md) sections 3.2.4 and 4; the definitions that
       the location tables name for E42.1-E42.5 (Step 42), E23.2 (Step 23) and E32.2 (Step 32).

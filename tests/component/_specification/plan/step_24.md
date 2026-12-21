@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       the class `SupportFacts` only, if the location of E23.2 confirms the candidate of E23.2.2.2.
    3. `<harness tests>/test_extension_points.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (IA10, IB10, RL80, RL100, RL120, HL100).
+   1. Requirements: IA10 ([requirements_IA.md](../requirements_IA.md)), IB10 ([requirements_IB.md](../requirements_IB.md)), RL80 ([requirements_RL.md](../requirements_RL.md)), RL100, RL120, HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: instance_a.md sections 2.3, 2.4 and 6.4.6; [index.md](../index.md) section 3.2.8; the
       locations of E23.1 and E23.2 in the table of Step 23.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 13 and 14;

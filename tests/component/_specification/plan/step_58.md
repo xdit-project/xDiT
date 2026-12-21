@@ -4,7 +4,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 
 1. **Type and goal.** `code`. Implement the launcher process of one instance: it uses Steps 54-57 to check the
    input, start torchrun, enforce the deadlines, stop the instance, process the rank logs, and report its own
-   failures (TD110, TD140).
+   failures (TD110 ([requirements_TD.md](../requirements_TD.md)), TD140).
 2. **Prerequisites.** Steps 01 (E01.1), 13 (E13.3, E13.5), 15 (the mock ranks of the tests write rank logs), 23
    (E23.6), 29, 52 (E52.1-E52.9), 53, 54, 55, 56, 57. The step does not need the rank program (Steps 21-28 and
    33-39): its tests replace torchrun.
@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       `python -m harness.launcher`).
    2. `<harness tests>/test_launcher.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, HL130, TD100, TD110, TD120, TD125, TD130, TD140,
-      TD150, RL10, RL130).
+   1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HL130, TD100, TD110, TD120, TD125, TD130, TD140,
+      TD150, RL10 ([requirements_RL.md](../requirements_RL.md)), RL130.
    2. Up-to-date specification: [index.md](../index.md) sections 3.2.4 and 4.4;
       [instance_a.md](../instance_a.md) sections 2.1.1, 2.2.1, 2.7.4 and 8.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 11-14, 22; `pytest_integration.md`:

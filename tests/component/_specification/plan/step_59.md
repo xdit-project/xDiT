@@ -4,14 +4,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 
 1. **Type and goal.** `test`. Test the launcher with the real torchrun, 2 `gloo` ranks on CPU and the fake runner:
    the rank logs after a crash, a hang and a missed deadline in each phase, and the effect of the barriers on the
-   deadlines (HL140).
+   deadlines (HL140 ([requirements_HL.md](../requirements_HL.md))).
 2. **Prerequisites.** Steps 01 (E01.2), 17 (E17.8), 28, 33, 39, 43, 46 (E46.1, E46.2, E46.4, E46.5), 47, 52
    (E52.1-E52.6, E52.8, E52.9), 58.
 3. **Target files.**
    1. `<harness tests>/test_launcher_crash_hang.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL50, HL140, HLS16, HLS17, IA80, RL10, RL65, RL80, RL90,
-      RL100, RL120, RL125, RL130, TD100-TD150).
+   1. Requirements: HL50, HL140, HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HLS17, IA80 ([requirements_IA.md](../requirements_IA.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), RL65, RL80, RL90,
+      RL100, RL120, RL125, RL130, TD100-TD150 ([requirements_TD.md](../requirements_TD.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.1.2, 2.7, 2.8, 5.6, 6, 7 (paragraph
       "Deadlines"), 7.3 and 8.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 10, 13-15, 20, 23, 25; `statuses.md`:

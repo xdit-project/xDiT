@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
 
 1. **Type and goal.** `code`. Make the changes of the xDiT source code that a spike, a milestone or a step showed
-   to be necessary for the configurations of [index.md](../index.md) section 2.2.3 (HL90). If no need exists, the
+   to be necessary for the configurations of [index.md](../index.md) section 2.2.3 (HL90 ([requirements_HL.md](../requirements_HL.md))). If no need exists, the
    step is closed with the result "not needed".
 2. **Prerequisites.** Step 46 (gate: only the answer to Q51.1). Step 32 (gate: the answer to Q34.1 in Step 34).
    The records of Steps 03, 04, 31 and 41 in the facts database. For each change, the approval of the user (item
@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       [xdit_changes.md](../xdit_changes.md), which [plan.md](../plan.md) section 1.3 lists as outdated. The agent
       asks the user where the change is documented, and each edit of a document needs the approval of the user.
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HL90, HL70, IB10.1.
+   1. Requirements: HL90, HL70, IB10.1 ([requirements_IB.md](../requirements_IB.md)).
    2. Up-to-date specification: [index.md](../index.md) sections 2.1, 2.2.3, 2.2.4 and 2.2.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 9, 15; `xdit_changes.md`: 6).
    4. Repository guidance: [AGENTS.md](../../../../AGENTS.md) of xDiT, with

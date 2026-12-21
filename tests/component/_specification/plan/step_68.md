@@ -2,15 +2,15 @@
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md).
 
-1. **Type and goal.** `test`. The step adds the tests of HL140 for the permutations of the logged statuses: for
+1. **Type and goal.** `test`. The step adds the tests of HL140 ([requirements_HL.md](../requirements_HL.md)) for the permutations of the logged statuses: for
    each permutation, the result of the outcome resolver is the expected one.
 2. **Prerequisites.** Steps 37, 66 and 67. Gates: Step 46 (E46.2, E46.3), Step 62 (E62.10, for item 6.3.8) and
    Step 65 (E65.1, E65.7; Q68.1).
 3. **Target files.**
    1. `<harness tests>/test_status_permutations.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, HL140, HLS15-HLS17, HLS30, IA50, IA60, IB10.6,
-      TD120, RL125, PI30, PM10-PM50, PM80-PM90).
+   1. Requirements: HL120, HL140, HLS15-HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS30, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)),
+      TD120 ([requirements_TD.md](../requirements_TD.md)), RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10-PM50 ([requirements_PM.md](../requirements_PM.md)), PM80-PM90.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) section 10.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 20).
    4. Testing skill: it does not apply ([index.md](../index.md), section 1.2).

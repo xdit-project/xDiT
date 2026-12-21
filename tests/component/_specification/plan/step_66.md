@@ -3,15 +3,15 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md).
 
 1. **Type and goal.** `code`. The step adds the aggregate of the rank logs of A and B of one configuration for the
-   pytest part, and the validator of the record sequences against HLS17.
+   pytest part, and the validator of the record sequences against HLS17 ([requirements_HLS.md](../requirements_HLS.md)).
 2. **Prerequisites.** Step 37 (reader of the rank logs and record model). Gates: Step 36 (E36.1-E36.3 and E36.5)
    and Step 65 (E65.7; Q66.1, Q66.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/statuses.py` (suggested).
    2. `<harness tests>/test_statuses_graph.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (HL120, HLS15, HLS16, HLS17, HLS20, HLS30, HLS40, RL10,
-      TD120, PI30, PM40.1, PM40.2, PM85, PM90, FD30.6).
+   1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HLS15, HLS16, HLS17, HLS20, HLS30, HLS40, RL10 ([requirements_RL.md](../requirements_RL.md)),
+      TD120 ([requirements_TD.md](../requirements_TD.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM40.1 ([requirements_PM.md](../requirements_PM.md)), PM40.2, PM85, PM90, FD30.6 ([requirements_FD.md](../requirements_FD.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.5.5, 9 and 10;
       [index.md](../index.md) section 3.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`statuses.md`: 1, 7-12; `files.md`: 16).

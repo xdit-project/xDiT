@@ -4,7 +4,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 
 1. **Type and goal.** `test`. Extend the fake runner of Step 22 with the control of the faults of E46.1 and with the
    content of E46.4 that Step 22 does not hold, so that the tests of Steps 48, 49, 59 and 79 can make each failure
-   path on a selected rank and call, on CPU, without a model (HL20, HL140).
+   path on a selected rank and call, on CPU, without a model (HL20 ([requirements_HL.md](../requirements_HL.md)), HL140).
 2. **Prerequisites.** Step 22 (the fake runner with the contract of the runner). Step 16 (`device.py`, whose
    synchronization the fake runner replaces). Step 30 (the best-case test of A on several ranks, which starts torchrun
    with the fake runner and the code of E23.6.2.3). Step 40 (the content of the fake runner for B). Step 01 (gate:
@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       section 2.5.4; the same module as in Step 22).
    2. `<harness tests>/test_fake_runner_faults.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HL20, HL140, HL160, RL65, IA80.
+   1. Requirements: HL20, HL140, HL160, RL65 ([requirements_RL.md](../requirements_RL.md)), IA80 ([requirements_IA.md](../requirements_IA.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.6, 2.8, 3.3.4.2, 4.3, 5.5.5, 5.6,
       7.3 and 8.4; [component_paths.md](../component_paths.md) section 5.5.6; the definitions that the location
       tables name for E46.1 and E46.4 (Step 46), E17.8 (Step 17) and E32.7 (Step 32).
@@ -50,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       without the fault.
    6. The fake runner makes no CUDA call (HL140; [spec_update.md](../../spec_update.md)
       `harness_tests.md (new file)`: 16). It imports no vendor package. Reason: the fake runner also runs in B,
-      and B blocks the vendor packages (IB10.4).
+      and B blocks the vendor packages (IB10.4 ([requirements_IB.md](../requirements_IB.md))).
    7. The fault "code of the pipeline catches an exception that is not an `Exception`" leaves a call open, with
       ABOUT_TO_START as its last status ([component_paths.md](../component_paths.md) section 5.5.6;
       [instance_a.md](../instance_a.md) section 8.4.2). The test that uses it is the cleanup scenario of Step 59

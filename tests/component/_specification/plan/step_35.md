@@ -2,7 +2,7 @@
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage_2_instance_b.md).
 
-1. **Type and goal.** `code`. The step implements the mantissa helper of IB18 and `InstanceB.after_load()`, the
+1. **Type and goal.** `code`. The step implements the mantissa helper of IB18 ([requirements_IB.md](../requirements_IB.md)) and `InstanceB.after_load()`, the
    cast of the weights of the model to the reference dtype (IB20).
 2. **Prerequisites.** Step 34. Gates: Step 32 (E32.3, E32.4, E32.7; Q35.1) and Step 23 (E23.1). Step 01 for E01.1
    and E01.2 (the packaging and the location of the tests).
@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. The module of the mantissa helper, if the location of E32.4 names another module (suggested).
    3. `<harness tests>/test_instance_b_weight_cast.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (IB18, IB20, HL40).
+   1. Requirements: IB18, IB20, HL40 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.4.1, 2.4.2, 2.6.1.4, 4.3 and 4.4;
       [test_definition.md](../test_definition.md) section 4.1.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 5, 13.3, 14).
@@ -52,7 +52,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    9. **Dtypes that cannot be cast.** The helper can select a tensor whose dtype `Tensor.to()` cannot convert to the
       reference dtype; `float4_e2m1fn_x2` is such a dtype in torch `2.13.0+git3369fa2` (`NotImplementedError`). Then
       `after_load()` raises an exception whose message names the tensor and its dtype, and B ends as a crash (item
-      6.6; IA80). A later support of such a cast removes this case.
+      6.6; IA80 ([requirements_IA.md](../requirements_IA.md))). A later support of such a cast removes this case.
 7. **Estimated production code lines.** About 65 (helper: about 20; discovery and cast: about 45). The answers to
    E32.7 and Q35.1 can change the second number. The method of a load extension point (item 6.5.1) is not in
    this number.

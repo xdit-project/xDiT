@@ -3,8 +3,8 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.md](stage_7_pytest_integration.md).
 
 1. **Type and goal.** `code`. Implement the runtime code of the class-scoped fixture `xdittest_configuration`: the
-   check of a second start (TD70), the selected cases (TD110), and for a fresh run the configuration directory
-   (PI60.3), the xDiT settings of A and of B, the launcher of A, the decision of TD115, the launcher of B, and the
+   check of a second start (TD70 ([requirements_TD.md](../requirements_TD.md))), the selected cases (TD110), and for a fresh run the configuration directory
+   (PI60.3 ([requirements_PI.md](../requirements_PI.md))), the xDiT settings of A and of B, the launcher of A, the decision of TD115, the launcher of B, and the
    reason of a failed launcher (TD140). The fixture returns its results to the case fixtures (TD40).
 2. **Prerequisites.** Step 08 (layer 2, `expected_flags`, `expected_fields`), Step 33 (layer 3 of B), Step 37 (the
    reader), Step 58 (the launcher), Step 63, Step 64 (the decorator and the member `xdittest_configuration`), Step 66
@@ -19,8 +19,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. `xDiT/tests/component/harness/fixtures.py` (suggested).
    2. `<harness tests>/test_config_fixture.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HL110, HL120, HL130, HL160, TD40, TD50, TD70, TD85, TD90,
-      TD110, TD115, TD140, IB10.6, PI10, PI60.3, PM10, FD20;
+   1. Requirements: HL110 ([requirements_HL.md](../requirements_HL.md)), HL120, HL130, HL160, TD40, TD50, TD70, TD85, TD90,
+      TD110, TD115, TD140, IB10.6 ([requirements_IB.md](../requirements_IB.md)), PI10, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)), FD20 ([requirements_FD.md](../requirements_FD.md));
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`config_dir()`).
    2. Up-to-date specification: [index.md](../index.md) section 4.3; [test_definition.md](../test_definition.md)
       sections 1.5.2, 3.2, 6.3 and 7.4.5; [instance_a.md](../instance_a.md) sections 2.2.1, 2.2.3 and 2.2.6.3.

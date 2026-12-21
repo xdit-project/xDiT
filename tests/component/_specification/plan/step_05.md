@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       section 1.4, names this module, so keep the name unless the user decides otherwise).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_ci_shared.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) (TD20, TD30, TD50, HL120, HL160).
+   1. Requirements: TD20 ([requirements_TD.md](../requirements_TD.md)), TD30, TD50, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160.
    2. Up-to-date specification: [test_definition.md](../test_definition.md), sections 3.1.1, 3.1.2, 3.1.5.5 and
       3.1.6.
    3. Notes: [ci_refactoring.md](../future_work/ci_refactoring.md), sections 1 and 2.

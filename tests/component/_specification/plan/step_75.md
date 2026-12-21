@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_console_output.py` (suggested;
       [prototype_changes_new.md](../prototype_changes_new.md), item 3).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) HL130, TD110, UC8.
+   1. Requirements: HL130 ([requirements_HL.md](../requirements_HL.md)), TD110 ([requirements_TD.md](../requirements_TD.md)), UC8 ([requirements_UC.md](../requirements_UC.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) section 2.2.3 (the field `cases`).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 5).
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 3.3, 6 and 7.1;

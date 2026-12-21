@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.md](stage_7_pytest_integration.md).
 
 1. **Type and goal.** `test`. Test, in full sessions, that a fault on one rank gives the correct pytest outcome to
-   every case of the configuration (HL140), with the warnings of PM80, PM85 and PM90 and the errors of TD140 and
+   every case of the configuration (HL140 ([requirements_HL.md](../requirements_HL.md))), with the warnings of PM80 ([requirements_PM.md](../requirements_PM.md)), PM85 and PM90 and the errors of TD140 ([requirements_TD.md](../requirements_TD.md)) and
    TD115.
 2. **Prerequisites.** Step 47 (the fault injection of the fake runner), Step 58, Step 77, Step 78 (the form of the
    tests and the shared support code). Step 01 (gate, passed: E01.1, E01.2), Step 17 (gate, passed: E17.8), Step 46
@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 3. **Target files.**
    1. `<harness tests>/test_pytest_faults.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements.md](../requirements.md) UC2, UC10, HL50, HL60, HL130, HL140, HLS17, IA50, IA60,
-      IA80, TD100, TD115, TD120, TD140, TD200, RL125, FD30.5, FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90.
+   1. Requirements: UC2 ([requirements_UC.md](../requirements_UC.md)), UC10, HL50, HL60, HL130, HL140, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), IA50 ([requirements_IA.md](../requirements_IA.md)), IA60,
+      IA80, TD100, TD115, TD120, TD140, TD200, RL125 ([requirements_RL.md](../requirements_RL.md)), FD30.5 ([requirements_FD.md](../requirements_FD.md)), FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 6 and 8;
       [instance_a.md](../instance_a.md) sections 2.2.6 and 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 15, 16, 20, 21.6

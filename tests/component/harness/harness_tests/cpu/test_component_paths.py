@@ -113,7 +113,7 @@ def test_call_number_has_no_decimal_conversion_limit():
     assert parsed.elements[0].call_number == (10 ** len(number_text) - 1) // 3
 
 
-# Where a path breaks two rules, component_paths.md: 2.3, does not say which rule the message names, so
+# Where a path breaks two rules, component_paths_2.md: 2.3, does not say which rule the message names, so
 # such a case accepts each of their requirement IDs.
 @pytest.mark.parametrize(
     ("text", "requirements", "position", "extra"),

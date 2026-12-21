@@ -36,7 +36,7 @@
 
 1. An override that always passes the object makes a tracked element of the class swap whose class has such a
    `__call__` raise `TypeError` or get wrong arguments in each call after the installation, also with counting off. The
-   class swap test of the path checks ([component_paths.md](../component_paths.md): 4.2.4.2) does not show
+   class swap test of the path checks ([component_paths_4.md](../component_paths_4.md): 4.2.4.2) does not show
    this, because it only assigns `__class__`.
 2. An override that calls the original as Python does must take the first `__call__` of `cls.__mro__` and bind it with
    `type(value).__get__(value, obj, cls)` if that exists. It still needs one function for each object, also when the

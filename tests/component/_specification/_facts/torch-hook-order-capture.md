@@ -37,7 +37,7 @@
 
 ## Consequences
 
-1. The pre-hook of [component_paths.md](../component_paths.md): 5.2.2, gets the arguments as the caller passed
+1. The pre-hook of [component_paths_5.md](../component_paths_5.md): 5.2.2, gets the arguments as the caller passed
    them only if no global forward pre-hook and no later `prepend=True` pre-hook replaces them. A replay `m(...)` runs a
    global pre-hook again on saved inputs that already hold its change.
 2. A forward hook that code registers after the installation with the default order, for example the temporary CFG

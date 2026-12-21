@@ -19,7 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       CP140, CP150, PI50 ([requirements_PI.md](../requirements_PI.md)), PI60.1, FD40 ([requirements_FD.md](../requirements_FD.md)), HL30 ([requirements_HL.md](../requirements_HL.md)), HL120, HL160; [requirements_appendix_a.md](../requirements_appendix_a.md)
       (`check_config_name()`, `tstcase_id()`, `metrics_file_path()`).
    2. Up-to-date specification: test_definition_1.md: 1.3-1.9, [test_definition_2_2.md](../test_definition_2_2.md): 2.2 and [test_definition_7.md](../test_definition_7.md): 7;
-      [component_paths.md](../component_paths.md): 1.4, 2; [instance_a.md](../instance_a.md): 2.3.3-2.3.4.
+      [component_paths_1.md](../component_paths_1.md): 1.4 and [component_paths_2.md](../component_paths_2.md): 2; [instance_a.md](../instance_a.md): 2.3.3-2.3.4.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 6 and 11;
       `harness_tests.md (new file)`: 8). Of item 8, this step holds the errors of the decorator, and Step 78 holds the
       tests in a pytest session.

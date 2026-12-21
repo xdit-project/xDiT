@@ -1,4 +1,4 @@
-"""Tests of the interception mechanisms of component_paths.md: 5.2-5.5, with a stub call handler."""
+"""Tests of the interception mechanisms of component_paths_5.md: 5.2-5.5, with a stub call handler."""
 
 import abc
 import copy
@@ -66,7 +66,7 @@ class StubHandler:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Hooks (component_paths.md: 5.2)
+# Hooks (component_paths_5.md: 5.2)
 
 
 class Recursive(torch.nn.Module):
@@ -96,10 +96,10 @@ def hooked(module=None):
 
 
 def stack_of(module):
-    """The stack of the hooks that ``_install_hooks()`` registered on ``module`` (component_paths.md: 5.2.3).
+    """The stack of the hooks that ``_install_hooks()`` registered on ``module`` (component_paths_5.md: 5.2.3).
 
     It reads a private closure variable, because plan/step_09.md: 8.1, requires checks of the stack, and the hooks give
-    no other view of it. Only the tests of counting off and of component_paths.md: 5.2.6 use it; the other tests check a call after
+    no other view of it. Only the tests of counting off and of component_paths_5.md: 5.2.6 use it; the other tests check a call after
     their scenario with ``assert_next_call_counts()``.
     """
     (hook,) = [h for h in module._forward_hooks.values() if "stack" in inspect.getclosurevars(h).nonlocals]
@@ -186,7 +186,7 @@ def assert_each_end_has_its_start(handler):
     ids=["global pre-hook", "later prepend pre-hook"],
 )
 def test_hooks_pre_hook_raises_before_push(register):
-    # The guard for the empty stack (component_paths.md: 5.2.3). The test does not require that the failed call
+    # The guard for the empty stack (component_paths_5.md: 5.2.3). The test does not require that the failed call
     # has no start: known_limitations.md: 48, describes this loss of version 1 (plan/step_09.md: 8.1).
     module, handler = hooked()
     error = ValueError("pre")
@@ -277,7 +277,7 @@ def test_hooks_call_not_selected():
 
 
 def test_hooks_module_raises_the_handled_exception_again():
-    # component_paths.md: 5.2.6, describes the wrong report of version 1 for this situation. The test asserts
+    # component_paths_5.md: 5.2.6, describes the wrong report of version 1 for this situation. The test asserts
     # only what stays true after any valid fix, not the report (plan/step_09.md: 8.1).
     module, handler = hooked()
     try:
@@ -292,7 +292,7 @@ def test_hooks_module_raises_the_handled_exception_again():
 
 
 def test_hooks_earlier_pre_hook_fails_in_recursive_call():
-    # component_paths.md: 5.2.6, describes the wrong report of version 1 for this situation: the forward hook
+    # component_paths_5.md: 5.2.6, describes the wrong report of version 1 for this situation: the forward hook
     # of the failed inner call pops the entry of the outer call. The test asserts only what stays true after any valid
     # fix, not the report (plan/step_09.md: 8.1).
     module, handler = hooked()
@@ -319,7 +319,7 @@ def test_hooks_earlier_pre_hook_fails_in_recursive_call():
 
 @pytest.mark.parametrize("make_copy", [copy.copy, copy.deepcopy])
 def test_hooks_ignore_copies_of_the_module(make_copy):
-    # component_paths.md: 5.2.7.
+    # component_paths_5.md: 5.2.7.
     module, handler = hooked()
     duplicate = make_copy(module)
     assert duplicate(1) == 11
@@ -331,7 +331,7 @@ def test_hooks_ignore_copies_of_the_module(make_copy):
 
 
 def test_hooks_of_module_and_its_earlier_copy_count_each_call_once():
-    # component_paths.md: 5.2.7: a shallow copy made before the registration shares the hook dictionaries.
+    # component_paths_5.md: 5.2.7: a shallow copy made before the registration shares the hook dictionaries.
     module = Recursive()
     duplicate = copy.copy(module)
     handler = StubHandler()
@@ -353,7 +353,7 @@ def test_hooks_token_none_gets_its_end():
     assert handler.ends() == [(None, 10, None)]
 
 
-# Other hooks of the module (component_paths.md: 5.2.2). Each function registers one hook on the module, or one global hook of
+# Other hooks of the module (component_paths_5.md: 5.2.2). Each function registers one hook on the module, or one global hook of
 # torch, and returns its handle; error is the exception that a raising hook or the module raises. Each hook appends to
 # the list ran when it runs, so that a test can check that it ran.
 
@@ -477,7 +477,7 @@ def test_hooks_with_other_hooks_that_change_the_values(add_hooks):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Subclass factory and class swap (component_paths.md: 5.3)
+# Subclass factory and class swap (component_paths_5.md: 5.3)
 
 
 class Plain:
@@ -572,7 +572,7 @@ def test_class_swap_keeps_signature_and_names():
     assert subclass.__name__ == original.__name__
     assert subclass.__qualname__ == original.__qualname__
     assert subclass.__module__ == original.__module__
-    # The subclass overrides only __call__ (component_paths.md: 5.3.2.4): no other entry of its namespace is callable or a
+    # The subclass overrides only __call__ (component_paths_5.md: 5.3.2.4): no other entry of its namespace is callable or a
     # descriptor.
     overrides = [name for name, value in vars(subclass).items() if callable(value) or hasattr(type(value), "__get__")]
     assert overrides == ["__call__"]
@@ -597,7 +597,7 @@ def test_no_subclass_table_at_module_level():
 
 
 def test_class_swap_subclass_made_by_call_of_metaclass():
-    # component_paths.md: 5.3.2.1: the metaclass is called as a class statement calls it, so a __call__ of the
+    # component_paths_5.md: 5.3.2.1: the metaclass is called as a class statement calls it, so a __call__ of the
     # metaclass of the metaclass runs.
     made = []
 
@@ -705,7 +705,7 @@ def test_class_swap_copy_only_calls_original():
 
 
 def test_class_swap_object_not_intercepted_only_calls_original():
-    # An object can get the subclass without an interception, for example through copy.copy() (component_paths.md: 5.3.3).
+    # An object can get the subclass without an interception, for example through copy.copy() (component_paths_5.md: 5.3.3).
     obj, handler, _, _ = swapped(Plain())
     other = Plain()
     other.__class__ = type(obj)
@@ -779,7 +779,7 @@ def test_class_swap_token_none_gets_its_end():
     assert handler.ends() == [(None, (1, False, 1), None)]
 
 
-# A __call__ that is not a plain function (component_paths.md: 5.3.2.4). Each one takes a keyword-only argument, and raises an
+# A __call__ that is not a plain function (component_paths_5.md: 5.3.2.4). Each one takes a keyword-only argument, and raises an
 # exception that it gets as x.
 
 
@@ -840,7 +840,7 @@ class SignedClassCall:
 
 SPECIAL_CALLS = [StaticCall, ClassCall, InheritedClassCall, ValueCall, NamelessValueCall, SignedClassCall]
 
-# The modes of a class swap object: its call counts, or it only calls the original __call__ (component_paths.md: 5.3.3).
+# The modes of a class swap object: its call counts, or it only calls the original __call__ (component_paths_5.md: 5.3.3).
 SWAP_MODES = ["counted", "counting off", "copy", "no handler"]
 
 
@@ -865,7 +865,7 @@ def swapped_in_mode(make, mode):
 @pytest.mark.parametrize("mode", SWAP_MODES)
 @pytest.mark.parametrize("make", SPECIAL_CALLS)
 def test_class_swap_special_call_behaves_as_without_swap(make, mode):
-    # The result, the exception and the signatures do not depend on the mode (component_paths.md: 5.3.2.4; CP85.2.1).
+    # The result, the exception and the signatures do not depend on the mode (component_paths_5.md: 5.3.2.4; CP85.2.1).
     plain = make()
     obj, _ = swapped_in_mode(make, mode)
     assert call_signatures(obj) == call_signatures(plain)
@@ -935,7 +935,7 @@ def test_class_swap_special_call_without_parameters_and_keyword_named_self(mode)
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Attribute wrapper (component_paths.md: 5.4)
+# Attribute wrapper (component_paths_5.md: 5.4)
 
 
 class Owner:
@@ -970,7 +970,7 @@ def test_attribute_wrapper_kinds(kind):
 
 
 def test_attribute_wrapper_of_method_with_explicit_signature():
-    # A bound method passes on the attributes of its function, also a __signature__ that holds self (component_paths.md: 5.4.2).
+    # A bound method passes on the attributes of its function, also a __signature__ that holds self (component_paths_5.md: 5.4.2).
     class Signed:
         def method(self, x, *, k=2):
             return x + k
@@ -999,7 +999,7 @@ def test_attribute_wrapper_saved_reference_does_not_count():
 
 
 def test_attribute_wrapper_method_forwarded_by_getattr_wrapper():
-    # component_paths.md: 3.2."Examples".3: the owner of the forwarded method is the wrapped object.
+    # component_paths_3.md: 3.2."Examples".3: the owner of the forwarded method is the wrapped object.
     class Inner:
         def step(self, x):
             return x + 1
@@ -1073,11 +1073,11 @@ def test_attribute_wrapper_token_none_and_not_selected():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Contract (component_paths.md: 5.5)
+# Contract (component_paths_5.md: 5.5)
 
 
 def test_exception_through_open_calls_of_several_elements():
-    # component_paths.md: 5.5.7: each open selected call gets its own end with the exception.
+    # component_paths_5.md: 5.5.7: each open selected call gets its own end with the exception.
     error = ValueError("deep")
 
     def raising():

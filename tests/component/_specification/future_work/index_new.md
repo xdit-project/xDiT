@@ -7,7 +7,7 @@ This document lists the work after version 1. Each item describes the limitation
 In version 1 a shallow or deep copy can keep the same attribute wrapper as the original owner. A call through the copy can advance the original scheduler and count against the wrong element (CP15.2). A and B can agree on incorrect data. A CPU probe with a two-step scheduler also reproduced an `IndexError`. In LTX-2 the affected calls depend on which pipeline's scheduler is wrapped. The current Cosmos3 runner leaves the sound and action paths that copy the scheduler inactive. [Copies of the owner of an attribute wrapper](attribute_wrapper_copies.md) describes the evidence and a proposed `__deepcopy__` implementation. Shallow copies need a separate solution.
 
 Backlinks:
-1. [component_paths.md](../component_paths.md): 5.4.2
+1. [component_paths_5.md](../component_paths_5.md): 5.4.2
 2. [attr-wrapper-owner-copies.md](../_facts/attr-wrapper-owner-copies.md)
 
 ## 2 Refactoring some CI code into xDiT

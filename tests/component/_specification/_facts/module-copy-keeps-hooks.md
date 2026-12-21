@@ -8,7 +8,7 @@
 
 ## Consequences
 
-1. Hooks that intercept the calls of one module object ([component_paths.md](../component_paths.md): 5.2) also see the calls of every copy of that module made after the registration, unless the hook checks the identity of its `module` argument.
+1. Hooks that intercept the calls of one module object ([component_paths_5.md](../component_paths_5.md): 5.2) also see the calls of every copy of that module made after the registration, unless the hook checks the identity of its `module` argument.
 2. Without such a check, the calls of a copy change the counters of the original element and can be captured as its calls.
 
 ## How the facts were established

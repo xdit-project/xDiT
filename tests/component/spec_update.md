@@ -417,7 +417,7 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
    (run mode, deletion of the configuration directory), TD115 and FD10 (no lock).
 3. Add the options of PI20, the run modes (PI10, PI40, PI60.2) and PI30.
 4. Section 2.2 and section 7: the test case IDs follow PI50 (separator `/`, escapes `+XX`, pytest 7.0 or later).
-   [component_paths.md](_specification/component_paths.md): 8 only refers to PI50 and to this file. Keep these facts: the `-k` identifier grammar
+   [component_paths_8.md](_specification/component_paths_8.md): 8 only refers to PI50 and to this file. Keep these facts: the `-k` identifier grammar
    `(\w|:|\+|-|\.|\[|\]|\\|/)+`
    ([expression.py:10](../../../../venv/lib/python3.12/site-packages/_pytest/mark/expression.py#L10-L10), pytest
    9.0.3); `-k` matches substrings (PI50); a case whose path has characters other than ASCII (CP30 permits any Python
@@ -571,7 +571,7 @@ format), UC6.
     inputs file and the outputs file (RL60.1); `reason=` of UNRESOLVABLE_PATH, UNSUPPORTED and CALL_EXCEPTION;
     `traceback=` of CALL_EXCEPTION and of an UNSUPPORTED record from an exception that is not a problem of the data
     (instance_a.md: 5.5.2-5.5.3); `warnings=` (item 17); and the fields `call_rule`,
-    `mechanism`, `element` and `cases` of the CP85.6 records (component_paths.md: 5.6). Add them to the fields
+    `mechanism`, `element` and `cases` of the CP85.6 records ([component_paths_5.md](_specification/component_paths_5.md): 5.6). Add them to the fields
     of the records (item 14).
 20. The records of instance_a.md: 6: `status=NOT_REACHED case=<case_id>`; `status=CASE_CALLS_MISMATCH
     case=<case_id> call=<call_id>`, with `reason=` only on the mark of the current call of the rank (instance_a.md: 6.3); and `status=CALL_A_NOT_FOUND case=<case_id> call=<call_id>`. For the field `warnings=`, the call
@@ -611,9 +611,9 @@ Coverage: TD200, IB80 (the backends of B), RL40, RL60 (UNSUPPORTED calls), FD30.
    failing `is_supported_tensor()` (not exact `torch.Tensor`/`torch.nn.Parameter`, nested, non-strided, not `cpu`/`cuda`,
    quantized, or `int1`-`int7`/`uint1`-`uint7`), or an output tensor with dtype `torch.float4_e2m1fn_x2` or `bits*`
    (User's decision). Refer to instance_a.md: 5.5.1 instead of a second copy.
-4. Section 2.2: a call is UNSUPPORTED when its inputs contain a value that FD30.3 does not permit (`files.md`: 13), for example an `nn.Module` (a diffusers attention processor gets one, component_paths.md: 1.1), a tensor subclass other than `nn.Parameter`, a sparse or a nested tensor, or a tensor on a device other than
+4. Section 2.2: a call is UNSUPPORTED when its inputs contain a value that FD30.3 does not permit (`files.md`: 13), for example an `nn.Module` (a diffusers attention processor gets one, [component_paths_1.md](_specification/component_paths_1.md): 1.1), a tensor subclass other than `nn.Parameter`, a sparse or a nested tensor, or a tensor on a device other than
    `cpu` and `cuda`. The item has no future-work entry yet
-   ([bugs.md:51](bugs.md#L51-L51)); a later item adds it (`future_work/index.md`: 7).
+   (bugs.md: 2); a later item adds it (`future_work/index.md`: 7).
 5. Verify every code link again at xDiT commit `cfaab4d`.
 6. Section 1: an instance is also UNSUPPORTED when a forced setting of TD90, or in B a setting of B (IB10, IB80), does
    not take effect after the parse, for example because of an `args` key with `-` in place of `_` (test_definition_3_2.md: 3.2.4; RL40). This runs in the pre-build check directly after `parse_flags()` (instance_a.md: 3.4.1).
@@ -681,7 +681,7 @@ Coverage: HL130.
 5. HL130: the harness must not have weaker guarantees for the child processes and for the visibility of their console
    output than the prototype.
 6. Verify every code link again at xDiT commit `cfaab4d`.
-7. Section 2.5.2 refers to component_paths.md section 6 for the case IDs. component_paths.md section 8 only refers to
+7. Section 2.5.2 refers to [component_paths_6.md](_specification/component_paths_6.md): 6 for the case IDs. component_paths_8.md: 8 only refers to
    PI50 and pytest_integration.md: the test case ID is `<configuration_name>/<case_part>` (PI50).
 
 ## future_work/index.md
@@ -711,7 +711,7 @@ requirements accept.
    NCCL process-group timeout ceiling on harness barriers (instance_a.md: 6.5.3; User's decision), autograd mode
    changes inside `run()` and inference-tensor mutation during replay (instance_a.md: 7.8.4), the RL65 device
    synchronization limitation (point-to-point communication deadlock and out-of-stream SDMA peer copies; instance_a.md: 5.6.1), and the module that raises again the exception that its caller
-   handles (component_paths.md: 5.2.6). A
+   handles (component_paths_5.md: 5.2.6). A
    possible solution for the last one: the pre-hook also stores the `__traceback__` of the exception. A probe with
    torch 2.13 and Python 3.12 showed that a raise inside the module replaces this object, and that a module that
    returns keeps it. This changes CP85.1.2. Check each against the existing items first. index.md: 2.3.12 says
@@ -723,7 +723,7 @@ requirements accept.
 8. Section 2.20: name the harness code that benchmarks will use (HL100), for example the model build (TD50, HL20),
    the path resolution and interception (CP10-CP140), and the serialization and comparison of data files (FD30). The
    path code is in the modules `harness/component_paths.py` and `harness/call_tracking.py`
-   (component_paths.md: 1.4). The model build
+   (component_paths_1.md: 1.4). The model build
    is in `harness/xdit_runner.py`, the support check in `harness/support.py`, and the data files, device helpers,
    weights-only helper, and `compare_outputs()` in `harness/data_files.py`, `harness/device.py`, and
    `harness/weights_only_env.py` (instance_a.md: 2.3.4, 7.7.7).
@@ -751,7 +751,7 @@ requirements accept.
 ## future_work/multiple_input_sets.md
 
 1. Section 3.5: the test case IDs follow PI50 (escapes `+XX`). Refer to PI50 and pytest_integration.md instead of
-   component_paths.md: 6. component_paths.md: 8 has no rules of its own about test case IDs.
+   component_paths_6.md: 6. component_paths_8.md: 8 has no rules of its own about test case IDs.
 2. Section 3.6: "reuse runs" are reruns (PI10, PI60).
 3. Verify every code link again at xDiT commit `cfaab4d`.
 
@@ -777,20 +777,20 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
 9. Tests of the path code of
    [component_paths.md](_specification/component_paths.md). They need no model: fake
    objects are enough.
-   1. The parser (component_paths.md: 2): every error during collection, also names that are not identifiers, names that are not
+   1. The parser ([component_paths_2.md](_specification/component_paths_2.md): 2): every error during collection, also names that are not identifiers, names that are not
       in NFKC form, digits other than ASCII, and the call number 0 on the last element.
-   2. The path checks (component_paths.md: 4): each path error of component_paths.md: 4.5; the order of the paths and the rule that a path
-      with a parent error fixes no parent (component_paths.md: 4.3); the parent none, and one element two times in one path
-      (component_paths.md: 4.3.3); disjoint and overlapping paths (component_paths.md: 4.4); the text in brackets on an `nn.ModuleDict`
+   2. The path checks ([component_paths_4.md](_specification/component_paths_4.md): 4): each path error of component_paths_4.md: 4.5; the order of the paths and the rule that a path
+      with a parent error fixes no parent (component_paths_4.md: 4.3); the parent none, and one element two times in one path
+      (component_paths_4.md: 4.3.3); disjoint and overlapping paths (component_paths_4.md: 4.4); the text in brackets on an `nn.ModuleDict`
       with keys that have only digits; the attribute test with an owner that has `__slots__`, with a property that has
-      a setter, and with an owner whose `__setattr__` raises (component_paths.md: 4.2.4.3).
-   3. The interception (component_paths.md: 5): hooks with nested calls and exceptions, also a call during the handling of another
-      exception, an unmatched forward hook after an earlier pre-hook fails (empty-stack guard, component_paths.md: 5.2.3), and the
-      limitations of component_paths.md: 5.2.6; the class swap, also of an object of a class with `__slots__` and of a class with a
+      a setter, and with an owner whose `__setattr__` raises (component_paths_4.md: 4.2.4.3).
+   3. The interception (component_paths_5.md: 5): hooks with nested calls and exceptions, also a call during the handling of another
+      exception, an unmatched forward hook after an earlier pre-hook fails (empty-stack guard, component_paths_5.md: 5.2.3), and the
+      limitations of component_paths_5.md: 5.2.6; the class swap, also of an object of a class with `__slots__` and of a class with a
       metaclass; the attribute wrapper, also for a method that a wrapper with `__getattr__` forwards, a classmethod,
       and a bound method stored on another object than its `__self__`; the undo of each test; counting off during replays; the contract of
-      component_paths.md: 5.5.
-   4. Counters, selection and call identifiers (component_paths.md: 6): the resets of the children, `:0` on an element that the
+      component_paths_5.md: 5.5.
+   4. Counters, selection and call identifiers (component_paths_6.md: 6): the resets of the children, `:0` on an element that the
       run never calls, calls from outside the call of the parent, and unique identifiers.
    5. Names that are not ASCII: the round trips of `tstcase_id()` and `path_id_to_file_part()`, selection with `-k` by
       the encoded form, and the limit of 255 bytes with CJK names.
@@ -806,7 +806,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     list and keep their place. In B: the list of A's calls when some rank of A did not dump a call or marked it
     CASE_CALLS_MISMATCH (User's decision); CALL_A_NOT_FOUND for a call that A dumped (including one with
     CASE_CALLS_MISMATCH in A) and B did not make, and no CALL_A_NOT_FOUND for a call that is open in B
-    (component_paths.md: 5.5.6) or for a call of a case with a case-level status in B. In B also: the calls of
+    (component_paths_5.md: 5.5.6) or for a call of a case with a case-level status in B. In B also: the calls of
     the final replay list that are not in the list of A's calls, with the ranks of A without DUMPED and/or with
     CASE_CALLS_MISMATCH (RL100, HLS17 row 27).
 11. The runner factory and its contract

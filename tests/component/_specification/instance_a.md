@@ -170,11 +170,11 @@ All modules are in the harness package (test_definition_1.md: 1.3).
 | `harness/device.py` | The steps that depend on the device, and CPU mode (item: 2.8). | torch. No rank log, no pytest and no xfuser. |
 | `harness/xdit_runner.py` | `parse_flags()`, `load_factory()`, `build_runner()`, `support_facts()`, `pre_build_support_facts()` and `load_model()`, and the calls of `setup_logging()` and `print_args()` of the xDiT runner (item: 2.2, 3-4). | `xfuser` and `support.py` (`SupportFacts`). It uses neither the rank log nor pytest. |
 | `harness/support.py` | `SupportFacts`, `pre_build_unsupported_reasons()` and `unsupported_reasons()`: the pre-build and post-build support checks of item: 3.4. Pure functions of parsed flags, `runner.config`, `SupportFacts`, and `expected_fields`. | None: no torch, no xfuser, no rank log and no pytest. |
-| `harness/capture.py` | `run_phase()` and `Capture`, the steps of phase=run (item: 5). | `call_tracking.py` ([component_paths.md](component_paths.md): 1.4), `data_files.py`, `device.py`, `extension_points.py`, `rank_log.py` (the writer and `end_with_exception()`), and `data_file_name()` and `check_basename_length()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). No pytest. |
+| `harness/capture.py` | `run_phase()` and `Capture`, the steps of phase=run (item: 5). | `call_tracking.py` ([component_paths_1.md](component_paths_1.md): 1.4), `data_files.py`, `device.py`, `extension_points.py`, `rank_log.py` (the writer and `end_with_exception()`), and `data_file_name()` and `check_basename_length()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). No pytest. |
 | `harness/data_files.py` | The data files of a call (FD30): `UnsupportedData`, `ReadInputs`, `save_inputs()` and `save_outputs()` (item: 5.3-5.4), `is_supported_tensor()` (item: 5.4.1), `read_inputs()` and `read_outputs()` (item: 7.4), `alignment_warnings()` (item: 7.5), `compare_outputs()` (item: 7.7), the walk over the inputs and the outputs, and the content identifiers (TD75.4). [files.md](files.md) gives the format of the files. | torch, `device.py` (the alignments of item: 2.8.3.7) and `weights_only_env.py`. No rank log, no pytest and no xfuser. |
 | `harness/after_run.py` | `after_run_phase()`, the steps of phase=after_run (item: 6.1). | `replay_lists.py`, `capture.py`, `extension_points.py`, `rank_log.py` (the writer) and `torch.distributed`. No pytest. |
 | `harness/replay_lists.py` | The pure functions of RL80: `compare_replay_lists()` with `Comparison` and `Mark` (item: 6.2), and `calls_of_a()` and `calls_not_found()` with `ListsOfA` (item: 6.4). | None: no torch, no xfuser, no rank log and no pytest (item: 6.2). |
-| `harness/replay.py` | `replay_phase()`, the steps of phase=replay (item: 7). | `data_files.py`, `device.py`, `rank_log.py` (the writer and `end_with_exception()`), `extension_points.py`, `capture.py` (the call-to-case map and `dumped_paths()`, item: 5.8), `call_tracking.py` (`replay_target()`, component_paths.md: 5.7), `torch.distributed`, and `data_file_name()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). No pytest. |
+| `harness/replay.py` | `replay_phase()`, the steps of phase=replay (item: 7). | `data_files.py`, `device.py`, `rank_log.py` (the writer and `end_with_exception()`), `extension_points.py`, `capture.py` (the call-to-case map and `dumped_paths()`, item: 5.8), `call_tracking.py` (`replay_target()`, [component_paths_5.md](component_paths_5.md): 5.7), `torch.distributed`, and `data_file_name()` of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). No pytest. |
 | `harness/weights_only_env.py` | `forced_weights_only_value()` (item: 7.4.5). | None: no torch, no xfuser, no rank log and no pytest. The launcher also uses it ([processes.md](processes.md)). |
 
 1. Only `instance_rank.py` knows the order of the phases. It calls the modules of the phases and gives them their
@@ -194,7 +194,7 @@ All modules are in the harness package (test_definition_1.md: 1.3).
       [__init__.py:3076-3077](../../../../../venv/lib/python3.12/site-packages/torch/__init__.py#L3076-L3077),
       torch 2.13). Thus torch can import other packages before `process_setup()` blocks them.
 4. **Benchmarks** (HL100). `xdit_runner.py`, `support.py`, `data_files.py`, `device.py`, and `weights_only_env.py`,
-   like `component_paths.py` and `call_tracking.py` (component_paths.md: 1.4), use
+   like `component_paths.py` and `call_tracking.py` (component_paths_1.md: 1.4), use
    neither the rank log nor pytest. Benchmark scripts can use them. `harness/__init__.py` imports no harness module and
    no pytest at module level (test_definition_1.md: 1.3), so an import of these modules
    imports no pytest.
@@ -267,7 +267,7 @@ All modules are in the harness package (test_definition_1.md: 1.3).
       outermost block adds its duration. Outside phase=run, `excluded()` adds nothing. item: 5.7 tells which code
       runs inside `excluded()`.
 5. The writer does not check the rules of HLS30. Reason: such a check could raise inside `call_started()`, which must
-   not raise (component_paths.md: 5.5). The tests of the harness check the records.
+   not raise (component_paths_5.md: 5.5). The tests of the harness check the records.
 6. **Errors.** The writer uses strict JSON (`allow_nan=False`, HL160, no float-string decoding) and
    accepts only exact built-in field value types (`type(v) in (str, int, float, bool, type(None), list, tuple, dict)`)
    with finite `float` values (`math.isfinite`) and exact `str` keys on all `dict` objects (top-level and nested). If
@@ -277,7 +277,7 @@ All modules are in the harness package (test_definition_1.md: 1.3).
    further record. The top level of item: 2.7 prints the traceback of an exception before it writes the record
    `exception=`, so this end does not lose the traceback. The instance ends as a crash (TD120.2). Reasons: a rank log
    that lost a record misleads the launcher and the pytest part, and the writer runs inside `call_started()`, which
-   must not raise (component_paths.md: 5.5).
+   must not raise (component_paths_5.md: 5.5).
 
 ### 2.6 Start, records and end
 
@@ -630,41 +630,41 @@ for each call (TD100.3). Then `run_phase()` of `harness/capture.py` does the ste
 ### 5.1 Steps of the phase
 
 1. **Path checks** (RL60). `run_phase()` calls `resolve_paths(runner.model, cases)` of `call_tracking.py`
-   (component_paths.md: 4.1). `cases` is the field `cases` of the rank input: the
+   ([component_paths_4.md](component_paths_4.md): 4.1). `cases` is the field `cases` of the rank input: the
    selected cases in the order of `components` (item: 2.2.3). For each case of `cases` that has an entry in
    `PathResolution.errors`, in the order of `cases`, the rank writes
    `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` (CP140, HLS17.18). Such a case gets no interception
    and no NOT_REACHED (RL60), because it is not in the unseen cases set (item: 5.2.1.1).
 2. **Capture and tracker.** The rank makes the capture (item: 5.2) with the cases without a path error and `points`
    (item: 2.4). Then it makes `CallTracker(resolution, capture)`, which installs the interceptions
-   (component_paths.md: 5.1.1).
+   (component_paths_5.md: 5.1.1).
 3. **Interception records** (CP85.6). For each record of `tracker.interception_records()`, in its order, the rank
    writes `call_rule=<rule> mechanism=<mechanism> element=<element> cases=<list of case identifiers>`, without `case=`
-   (component_paths.md: 5.6). The rank with `LOCAL_RANK` 0 also prints each record to stdout
-   (component_paths.md: 5.6.2).
+   (component_paths_5.md: 5.6). The rank with `LOCAL_RANK` 0 also prints each record to stdout
+   (component_paths_5.md: 5.6.2).
 4. **Pipeline run** (IA30). The rank calls `runner.run(input_args)` once, inside `with points.model_execution_context():`
    (item: 2.4) and `with tracker.counting():`, with the `input_args` of phase=loading (item: 4.2).
-   Both contexts wrap this call only (component_paths.md: 5.1.3), so path resolution, hook installation, and the
+   Both contexts wrap this call only (component_paths_5.md: 5.1.3), so path resolution, hook installation, and the
    post-run barrier run outside B's dtype audit (IB30). If every case is in `PathResolution.errors`, `run_phase()` still
    calls `runner.run(input_args)` in version 1 so ranks cannot diverge around collectives. The rank ignores the return
    value `(output, timings)` ([runner.py:122-133](../../../xfuser/runner.py#L122-L133)). `main()` of the xDiT runner
    gives this value only to `save()` ([runner.py:211-212](../../../xfuser/runner.py#L211-L212)), and the rank calls no
    saver (item: 2.1.3.6).
 5. **After the run.** The capture keeps its state for phase=after_run and phase=replay (item: 5.8). The tracker stays
-   until the rank ends: item: 7 uses `replay_target()`, and the interceptions stay installed (component_paths.md: 5.1.4). `run_phase()` returns the capture, the tracker, and the `set[str]` of case identifiers of the
+   until the rank ends: item: 7 uses `replay_target()`, and the interceptions stay installed (component_paths_5.md: 5.1.4). `run_phase()` returns the capture, the tracker, and the `set[str]` of case identifiers of the
    UNRESOLVABLE_PATH records of item: 5.1.1. `main()` gives the capture to item: 6-7, the `set[str]` of case
    identifiers to item: 6, and the tracker to item: 7.
-6. **Errors.** An exception of item: 5.1.1-5.1.3 ends the rank as item: 2.7 says. This is a crash (IA80; component_paths.md: 4.1.6, 5.1.5). item: 5.5.5 describes an exception that leaves `runner.run()`.
+6. **Errors.** An exception of item: 5.1.1-5.1.3 ends the rank as item: 2.7 says. This is a crash (IA80; component_paths_4.md: 4.1.6 and component_paths_5.md: 5.1.5). item: 5.5.5 describes an exception that leaves `runner.run()`.
 
 ### 5.2 Capture
 
-1. `Capture` of `capture.py` is the observer of the tracker (`CallObserver`, component_paths.md: 5.5). It keeps:
+1. `Capture` of `capture.py` is the observer of the tracker (`CallObserver`, component_paths_5.md: 5.5). It keeps:
    1. the unseen cases set (RL60): at the start, the cases without a path error, in the order of `cases`;
    2. the call-to-case map (RL60.1): the call identifier and the case identifier of each call for which
       `call_started()` wrote ABOUT_TO_START;
    3. the replay list (RL60.5): the call identifiers of the calls with DUMPED, in the order of their DUMPED records;
    4. the basenames of the data files of each call of the call-to-case map (item: 5.2.3.2), for `dumped_paths()` (item: 5.8).
-2. Only the selected calls reach the capture (component_paths.md: 5.5.1, 6.2). The rank writes no record
+2. Only the selected calls reach the capture (component_paths_5.md: 5.5.1 and [component_paths_6.md](component_paths_6.md): 6.2). The rank writes no record
    for a call that no case selects. Reason: no requirement needs such records. RL60 writes records only for the
    selected calls, and PM40.4 uses only the calls that have records.
 3. **`call_started(case_id, call_id, args, kwargs)`** runs its body inside `with points.pause_audit():` (item: 2.4,
@@ -693,8 +693,8 @@ for each call (TD100.3). Then `run_phase()` of `harness/capture.py` does the ste
       exception of this synchronization becomes the exception of the call.
    2. If the call raised, or the synchronization of item: 5.2.4.1 raised, it writes CALL_EXCEPTION (item: 5.5.3) and
       then synchronizes the device (RL65.2, item: 5.6.4). It does not do RL60.4 and RL60.5. If the call
-      raised, `call_ended()` returns, and the exception of the call goes on to the caller (component_paths.md: 5.2.4, 5.3.4, 5.4.3). If the synchronization of item: 5.2.4.1 raised, `call_ended()`
-      raises that exception, and the interception raises it to the caller (component_paths.md: 5.5.5).
+      raised, `call_ended()` returns, and the exception of the call goes on to the caller (component_paths_5.md: 5.2.4, 5.3.4, 5.4.3). If the synchronization of item: 5.2.4.1 raised, `call_ended()`
+      raises that exception, and the interception raises it to the caller (component_paths_5.md: 5.5.5).
    3. Otherwise, if item: 5.2.3.3 found a problem, it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
       reason=<problem>`, with `traceback=` as item: 5.5.2 says, and does not save the outputs (RL60).
    4. Otherwise, RL60.4: inside `excluded()`, it saves the outputs (item: 5.4). If the save finds a problem,
@@ -707,7 +707,7 @@ for each call (TD100.3). Then `run_phase()` of `harness/capture.py` does the ste
    saves of the call. The record carries the warnings of the call, and then the list of the warnings is empty (FD30.6).
    [files.md](files.md) gives the form of the field `warnings=`, also for a call without warnings.
 5. **Exceptions inside the capture.** `call_started()` must not raise, and `call_ended()` raises only the exception of
-   the synchronization of item: 5.2.4.1 (component_paths.md: 5.5.4-5.5.5). The capture keeps this contract
+   the synchronization of item: 5.2.4.1 (component_paths_5.md: 5.5.4-5.5.5). The capture keeps this contract
    as follows:
    1. An error of a write of the rank log ends the rank (item: 2.5.6).
    2. An exception of `check_basename_length()` or `save_inputs()` in item: 5.2.3.3, or of `save_outputs()` in item: 5.2.4.4, is
@@ -934,7 +934,7 @@ to which they apply, and its record gives the problem (item: 5.5).
    that is not `UnsupportedData`, for example an `OSError` or an out-of-memory error. The reason then has the type and
    the message of the exception, and the record also has the field `traceback=` with the formatted traceback of the
    exception, as CALL_EXCEPTION has (item: 5.5.3). Reasons: HLS17.3 covers each call whose data the rank cannot dump,
-   and `call_started()` must not raise (component_paths.md: 5.5.4). An exception that is not a problem of the
+   and `call_started()` must not raise (component_paths_5.md: 5.5.4). An exception that is not a problem of the
    data can come from a defect of the harness or from the environment, and the traceback helps to find it (HL80).
 3. **CALL_EXCEPTION** (RL60, RL65.1). The record is `status=CALL_EXCEPTION case=<case_id> call=<call_id>
    reason=<type>: <message> traceback=<text>`, with the type and the message of the exception, as in the record
@@ -943,7 +943,7 @@ to which they apply, and its record gives the problem (item: 5.5).
    field: the traceback helps to debug the call (HL80), and the reason goes into the message of PM70, where a long
    traceback would make the message hard to read.
 4. **Nested calls.** If an exception passes through several open calls of selected cases, each of them gets its own
-   `call_ended()` (component_paths.md: 5.5.7), and thus its own CALL_EXCEPTION record and its own
+   `call_ended()` (component_paths_5.md: 5.5.7), and thus its own CALL_EXCEPTION record and its own
    synchronization of RL65.2 (RL60).
 5. **An exception that the pipeline does not handle.** After the record, the exception goes on to the caller, so the
    pipeline handles it as it does without the harness (RL60). If the pipeline does not handle it, the exception
@@ -1344,8 +1344,8 @@ the inputs of A. It does the steps of RL100 in this order. item: 7.3 gives the f
 3. **Step 3.** The rank synchronizes the device (item: 2.8.3.4) and calls `torch.distributed.barrier()` with the
    default process group.
 4. **Step 4: the call.** The rank gets `target = tracker.replay_target(case_id)`
-   (component_paths.md: 5.7). Counting is off, so the interceptions only call the
-   original and report nothing to the capture (component_paths.md: 5.1.3; CP80.1). Then
+   (component_paths_5.md: 5.7). Counting is off, so the interceptions only call the
+   original and report nothing to the capture (component_paths_5.md: 5.1.3; CP80.1). Then
    it does these steps:
 
    ```python
@@ -1607,7 +1607,7 @@ each difference, and an empty list when the outputs are bitwise equal.
    deletes the reference of the runner to the pipeline, releases the device caches, and destroys the distributed
    state ([runner.py:154-164](../../../xfuser/runner.py#L154-L164)). The modules of the pipeline stay in memory,
    because the tables of the rank keep strong references to the objects of the listed paths, and the interceptions
-   stay installed until the rank ends (component_paths.md: 3.3, 5.1). This is
+   stay installed until the rank ends ([component_paths_3.md](component_paths_3.md): 3.3 and component_paths_5.md: 5.1). This is
    harmless, because the process ends next.
 3. Then the rank writes `finished=true` (RL130), and `main()` returns 0. `end_rank(0, writer)` closes the rank log and
    ends the process (item: 2.7).
@@ -1619,7 +1619,7 @@ each difference, and an empty list when the outputs are bitwise equal.
       CALL_A_NOT_APPROPRIATE (RL100);
    2. a call can stay open only when an exception that is not an `Exception`, for example `KeyboardInterrupt`, passes
       the interception without `call_ended()`, and code of the pipeline catches it
-      (component_paths.md: 5.5.6). Its ABOUT_TO_START is then the last status, and
+      (component_paths_5.md: 5.5.6). Its ABOUT_TO_START is then the last status, and
       the case cannot pass anyway (HLS17.1).
 
    Thus after a crash or a hang in the cleanup, the launcher appends the instance-level CRASHED or HANGED (TD120.2),

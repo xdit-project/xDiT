@@ -2,7 +2,7 @@
 
 ## Facts
 
-1. The attribute wrapper of [component_paths.md](../component_paths.md): 5.4, is a plain function in the
+1. The attribute wrapper of [component_paths_5.md](../component_paths_5.md): 5.4, is a plain function in the
    instance dictionary of the owner object. `copy.copy(owner)` copies that dictionary shallowly, and
    `copy.deepcopy(owner)` returns the same function object for it, because `copy.deepcopy()` does not copy functions.
    Thus the copies hold the same wrapper under the same name.
@@ -21,8 +21,8 @@
    pipelines also call `deepcopy(self.scheduler)` during the call, for example
    `external/diffusers/src/diffusers/pipelines/skyreels_v2/pipeline_skyreels_v2_diffusion_forcing.py:845`. The diffusers LTX-2 pipelines that the LTX-2.x runners of xDiT load do the same in each call ([ltx2-scheduler-deepcopy.md](ltx2-scheduler-deepcopy.md)).
 
-Limits: the probe used a plain class with a counter as the owner, not a diffusers scheduler. The hooks of component_paths.md: 5.2
-(component_paths.md: 5.2.7) and the class swap of component_paths.md: 5.3 (component_paths.md: 5.3.3) do not have this effect, because they run the call on
+Limits: the probe used a plain class with a counter as the owner, not a diffusers scheduler. The hooks of component_paths_5.md: 5.2
+(component_paths_5.md: 5.2.7) and the class swap of component_paths_5.md: 5.3 (component_paths_5.md: 5.3.3) do not have this effect, because they run the call on
 the copy.
 
 ## Consequences

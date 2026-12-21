@@ -35,7 +35,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 5. **Questions to answer.** The spike is complete when it answers each question for each hooked call on each rank
    that Q03.1 names. A negative answer is also a result.
    1. Does the interception work on the real objects? For each hooked element: which rule and which mechanism of
-      [component_paths.md](../component_paths.md): 3.2, applies, and does it agree with component_paths.md: 5.6.3?
+      [component_paths_3.md](../component_paths_3.md): 3.2, applies, and does it agree with [component_paths_5.md](../component_paths_5.md): 5.6.3?
       Does the interception see each call? [test_definition_3_3.md](../test_definition_3_3.md): 3.3.4 expects 4
       calls of `pipe.transformer` and 6 calls of `pipe.transformer_2`.
    2. Which Python types do the inputs and the outputs have? For the arguments and for the return value of each

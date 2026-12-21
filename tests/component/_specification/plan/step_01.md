@@ -111,7 +111,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          3. No source names the module of the decorator. [spec_update.md](../../spec_update.md)
             (`pytest_integration.md`: 11) calls it "The module of the decorator".
          4. The module names that the sources fix do not match the patterns: `harness/component_paths.py` and
-            `harness/call_tracking.py` ([component_paths.md](../component_paths.md): 1.4), the modules of
+            `harness/call_tracking.py` ([component_paths_1.md](../component_paths_1.md): 1.4), the modules of
             the table of instance_a.md: 2.3, and `harness/ci_shared.py`
             ([future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 1.4).
       3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.3.
@@ -204,7 +204,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    2. **Step 03.**
       1. **Q03.1.** Which calls does the spike hook, and on which ranks? Evidence:
          test_definition_2_1.md: 2.1 lists four component paths for the
-         configuration, and component_paths.md: 5.6.3, gives the expected
+         configuration, and [component_paths_5.md](../component_paths_5.md): 5.6.3, gives the expected
          mechanism of each of their elements. No source says which of them a spike uses.
       2. **Q03.2.** Does the spike apply the forced settings of TD90
          ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.2)? Evidence: the entry sets
@@ -280,19 +280,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          question and asks only what is specific to `harness.Tolerance` ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.4).
    8. **Step 09.**
       1. **Q09.1.** Which code owns the table from an original class to its subclass, and how long does the table
-         live? Evidence: component_paths.md: 5.3.2.5, says "The tracker keeps a
-         table", but `resolve_paths()` needs the subclass for the class swap test (component_paths.md: 4.2.4.2) before the
-         rank creates `CallTracker` (component_paths.md: 5.1.1). CP85.2.2 says that the subclass "is made once for each
+         live? Evidence: component_paths_5.md: 5.3.2.5, says "The tracker keeps a
+         table", but `resolve_paths()` needs the subclass for the class swap test ([component_paths_4.md](../component_paths_4.md): 4.2.4.2) before the
+         rank creates `CallTracker` (component_paths_5.md: 5.1.1). CP85.2.2 says that the subclass "is made once for each
          original class".
       2. **Q09.2.** Can `call_started()` return `None` as its token? Evidence:
-         component_paths.md: 5.5, gives the token the type `object`. component_paths.md:
-         5.2.3 uses `None` in the stack entry for "no case selects the call". If an observer returns `None`, an
-         interception that tests the token for `None` does not call `call_ended()`, which breaks component_paths.md: 5.5.3.
+         component_paths_5.md: 5.5, gives the token the type `object`. component_paths_5.md: 5.2.3 uses `None` in the stack entry for "no case selects the call". If an observer returns `None`, an
+         interception that tests the token for `None` does not call `call_ended()`, which breaks component_paths_5.md: 5.5.3.
    9. **Step 10.**
       1. **Q10.1.** Which exception class do the path checks of stage 1 handle, and what does the attribute test
          do when a step raises for which the sources give no rule? Evidence:
-         component_paths.md: 4.2.1, 4.2.2.3, 4.2.4.2, say "an exception"
-         without a class; component_paths.md: 5.5.6 gives `Exception` only for the three mechanisms. component_paths.md: 4.2.4.3 gives a
+         component_paths_4.md: 4.2.1, 4.2.2.3, 4.2.4.2, say "an exception"
+         without a class; component_paths_5.md: 5.5.6 gives `Exception` only for the three mechanisms. component_paths_4.md: 4.2.4.3 gives a
          rule for a `TypeError` of `vars(owner)` and for an exception of `setattr`. It gives no rule for another
          exception of `vars(owner)` and for an exception of the read `getattr(previous, name)`.
    10. **Step 11.** None.

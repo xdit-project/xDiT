@@ -11,7 +11,7 @@
    with `handler.element_of(m)` get `M` in both, and the handler gets two `start_call()` calls of `M` and two
    `end_call()` calls for one call.
 3. If only one of the two modules is tracked, the calls of the other one run the hooks with a `module` argument that
-   the handler did not intercept, and both hooks skip them ([component_paths.md](../component_paths.md): 5.2.7).
+   the handler did not intercept, and both hooks skip them ([component_paths_5.md](../component_paths_5.md): 5.2.7).
 4. A check `mod is module` in both hooks, where `module` is the module of the installation, removes the double start:
    one call of `m` then gives one start and one end, and the 49 tests of `test_interception.py` still pass.
    `_install_hooks(module, element, handler)` of [call_tracking.py](../../harness/call_tracking.py) uses this check
@@ -20,10 +20,10 @@
 ## Consequences
 
 1. Hooks that find their element by `handler.element_of(mod)` alone, instead of the identity check of
-   component_paths.md: 5.2.7, count each call of a tracked module twice and can report it twice (CP80), if a
+   component_paths_5.md: 5.2.7, count each call of a tracked module twice and can report it twice (CP80), if a
    shallow copy of the module made before the installation is also tracked.
 2. A hook that compares its `module` argument with the module of its installation is free of this effect and also
-   skips the copies of component_paths.md: 5.2.7.
+   skips the copies of component_paths_5.md: 5.2.7.
 3. Not checked: whether xDiT or diffusers makes such a shallow copy of a module; a search of `xfuser/` for `copy.copy(`
    found only a copy of the input arguments
    ([base_model.py:1893](../../../../xfuser/model_executor/models/runner_models/base_model.py#L1893-L1893)).

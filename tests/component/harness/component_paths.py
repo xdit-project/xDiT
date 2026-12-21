@@ -1,7 +1,7 @@
-"""Component path syntax and its checks during collection (component_paths.md: 2).
+"""Component path syntax and its checks during collection (component_paths_2.md: 2).
 
 The configuration decorator uses this module during collection, and benchmark scripts can reuse it (HL100). It
-therefore imports no torch, no xfuser and no pytest, and it reads and writes no files (component_paths.md: 1.4).
+therefore imports no torch, no xfuser and no pytest, and it reads and writes no files (component_paths_1.md: 1.4).
 """
 
 from dataclasses import dataclass
@@ -38,7 +38,7 @@ class ComponentPath:
 
 
 def _path_error(requirement: str, path: str, position: int, reason: str) -> ValueError:
-    """Make the error of component_paths.md: 2.3.2. The caller raises it."""
+    """Make the error of component_paths_2.md: 2.3.2. The caller raises it."""
     return ValueError(f"{requirement}: invalid component path {path!r} at position {position}: {reason}")
 
 
@@ -54,7 +54,7 @@ def _continues_identifier(character: str) -> bool:
 
 def _validate_name(path: str, name: str, position: int) -> None:
     # The NFKC rule comes first: a name such as "x²" breaks both rules, and only this order puts the NFKC form
-    # into the message, as component_paths.md: 2.3.2, requires.
+    # into the message, as component_paths_2.md: 2.3.2, requires.
     if not unicodedata.is_normalized("NFKC", name):
         normalized = unicodedata.normalize("NFKC", name)
         raise _path_error("CP30", path, position, f"name {name!r} is not in NFKC form; NFKC form is {normalized!r}")
@@ -137,13 +137,13 @@ def _parse_element(path: str, position: int) -> tuple[PathElement, int]:
                 )
         # int() refuses decimal strings longer than sys.get_int_max_str_digits(), a limit that is 0 (no limit) or
         # at least 640. Chunks of 9 digits stay below every limit, so a call number of any length converts
-        # (component_paths.md: 2.1.3, sets no upper limit).
+        # (component_paths_2.md: 2.1.3, sets no upper limit).
         call_number = 0
         for chunk_start in range(0, len(number_text), 9):
             chunk = number_text[chunk_start : chunk_start + 9]
             call_number = call_number * 10 ** len(chunk) + int(chunk)
         # A call number runs to the next "." or to the end of the path, so only the call number of the last
-        # element reaches the end (component_paths.md: 2.3.1.3).
+        # element reaches the end (component_paths_2.md: 2.3.1.3).
         if call_number == 0 and call_end == len(path):
             raise _path_error("CP60", path, number_start, "call number 0 is not valid on the last element")
         position = call_end
@@ -152,14 +152,14 @@ def _parse_element(path: str, position: int) -> tuple[PathElement, int]:
 
 
 def parse_component_path(text: str) -> ComponentPath:
-    """Parse ``text`` and check it with the rules of component_paths.md: 2.1 (CP30, CP50, CP60).
+    """Parse ``text`` and check it with the rules of component_paths_2.md: 2.1 (CP30, CP50, CP60).
 
     The result keeps ``text`` unchanged as its ``text`` (CP20). The call number 0 is valid on each element except
     the last one (CP60).
 
     Raises ``ValueError`` at the first error that the checks find: whitespace anywhere in the path first, then the
     other rules from left to right. The message starts with the requirement ID of the broken rule and
-    gives the path and the position that component_paths.md: 2.3.2, defines: the first wrong character,
+    gives the path and the position that component_paths_2.md: 2.3.2, defines: the first wrong character,
     or the start of the part for a rule on a whole part. For a name that is not in NFKC form, the message also
     gives the NFKC form.
     """

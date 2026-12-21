@@ -47,7 +47,7 @@
 2. A wrapper of a bound method must not keep a `__signature__` that `functools.wraps()` copied from the function
    (CP85.2.1, CP85.3); `__wrapped__` alone gives the right signature.
 3. A callable whose `__name__` is not a `str` makes the creation of the attribute wrapper raise, also the creation of
-   the test wrapper of the path checks ([component_paths.md](../component_paths.md): 4.2.4.3). Such an object
+   the test wrapper of the path checks ([component_paths_4.md](../component_paths_4.md): 4.2.4.3). Such an object
    reaches the attribute rule only if the class swap does not apply to it.
 
 ## How the facts were established

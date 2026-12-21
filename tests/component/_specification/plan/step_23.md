@@ -156,7 +156,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             records (instance_a.md: 5.1.3).
          2. The capture needs `instance` and the rank number for the basenames, `config_dir` for `dumped_paths()`, and
             the writer (instance_a.md: 5.2.3.2, 5.8.1.4).
-         3. `Capture` is the `CallObserver` of [component_paths.md](../component_paths.md): 5.5. It keeps the
+         3. `Capture` is the `CallObserver` of [component_paths_5.md](../component_paths_5.md): 5.5. It keeps the
             unseen cases set, the call-to-case map, the replay list and the basenames of the data files, and gives
             them to phase=after_run and phase=replay; `dumped_paths(call_id) -> tuple[str, ...]` (instance_a.md: 5.2.1, 5.8.1).
          4. `after_run_phase()` gets the capture, the `set[str]` of item: 3.5.1.1, the extension-point object, the
@@ -205,7 +205,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Step 24: none.
    2. Step 25:
       1. **Q25.1.** The form in which rank 0 prints each CP85.6 record to stdout. Evidence:
-         component_paths.md: 5.6.2 says "Rank 0 also prints the records to the
+         component_paths_5.md: 5.6.2 says "Rank 0 also prints the records to the
          console" and refers to `files.md` for the format; `files.md` is an outdated hint.
          [spec_update.md](../../spec_update.md) (`files.md`: 19) gives only the fields of the record in the rank log.
          instance_a.md: 5.1.3 says only that the rank "also prints each record to stdout".

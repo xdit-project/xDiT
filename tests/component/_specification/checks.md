@@ -30,7 +30,7 @@ metric.
 ## 3. The determinism overrides
 
 1. By default, each case must be deterministic in A and in B. A case is all calls or the selected calls of one
-   component path ([component_paths.md](component_paths.md)).
+   component path ([component_paths_6.md](component_paths_6.md): 6.2.3).
 2. Each case can have two overrides:
    1. The general override sets the determinism policy of the case for A. It also sets the policy for B if the case
       has no B override.

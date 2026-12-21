@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: CP85.6 ([requirements_CP.md](../requirements_CP.md)), CP140, IA20 ([requirements_IA.md](../requirements_IA.md)), IA30, IA80, RL60, RL65, RL70,
       FD30.6 ([requirements_FD.md](../requirements_FD.md)), FD40, HL80 ([requirements_HL.md](../requirements_HL.md)), HL140, HLS17 rows 1-4 and 18 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: instance_a.md: 2.3-2.4, 2.5.4, 2.7.2, 2.8.3, 5, 6.4.3.1;
-      [component_paths.md](../component_paths.md): 4.1, 5.1, 5.5-5.6; the locations of E23.4 and E23.5 in
+      [component_paths_4.md](../component_paths_4.md): 4.1 and [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.6; the locations of E23.4 and E23.5 in
       the table of Step 23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 17 and 19;
       `harness_tests.md (new file)`: 21.6, 22.1-22.4 and 22.6-22.10).
@@ -38,7 +38,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       3. For each record of `tracker.interception_records()`, in its order, it writes `call_rule=<rule>
          mechanism=<mechanism> element=<element> cases=<list of case identifiers>`, without `case=`. The rank with
          `LOCAL_RANK` 0 also prints each record to stdout, in the form of the answer to Q25.1 (instance_a.md: 5.1.3;
-         component_paths.md: 5.6).
+         component_paths_5.md: 5.6).
       4. It calls `runner.run(input_args)` once, inside `with points.model_execution_context():` and `with
          tracker.counting():`. The two contexts wrap this call only. The call also runs when each case has a path
          error. `run_phase()` ignores the return value (instance_a.md: 5.1.4).

@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. `<harness tests>/test_fake_runner_faults.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL20, HL140, HL160, RL65 ([requirements_RL.md](../requirements_RL.md)), IA80 ([requirements_IA.md](../requirements_IA.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.2.6, 2.8, 3.3.4.2, 4.3, 5.5.5, 5.6, 7.3, 8.4; [component_paths.md](../component_paths.md): 5.5.6; the definitions that the location
+   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.2.6, 2.8, 3.3.4.2, 4.3, 5.5.5, 5.6, 7.3, 8.4; [component_paths_5.md](../component_paths_5.md): 5.5.6; the definitions that the location
       tables name for E46.1 and E46.4 (Step 46), E17.8 (Step 17) and E32.7 (Step 32).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 4, 5, 11, 15, 16, 22.6;
       `processes.md`: 16).
@@ -50,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       `harness_tests.md (new file)`: 16). It imports no vendor package. Reason: the fake runner also runs in B,
       and B blocks the vendor packages (IB10.4 ([requirements_IB.md](../requirements_IB.md))).
    7. The fault "code of the pipeline catches an exception that is not an `Exception`" leaves a call open, with
-      ABOUT_TO_START as its last status (component_paths.md: 5.5.6;
+      ABOUT_TO_START as its last status (component_paths_5.md: 5.5.6;
       instance_a.md: 8.4.2). The test that uses it is the cleanup scenario of Step 59
       ([step_59.md](step_59.md): 6.7: the open call gets the call-level CRASHED or HANGED). The unit test of the rule is in
       Step 57.

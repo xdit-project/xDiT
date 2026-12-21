@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    the explicit approval of the user ([AGENTS.md](../../AGENTS.md)).
 4. **Authoritative references.**
    1. Requirements: HL70, TD75.4.
-   2. Up-to-date specification: [index.md](../index.md): 2.1.3, 2.3; [instance_a.md](../instance_a.md): 2.3, 3.3.4, 6.5, 7.8; [component_paths.md](../component_paths.md): 5.2.6.
+   2. Up-to-date specification: [index.md](../index.md): 2.1.3, 2.3; [instance_a.md](../instance_a.md): 2.3, 3.3.4, 6.5, 7.8; [component_paths_5.md](../component_paths_5.md): 5.2.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`index.md`: 2-3; `instance_b.md`: 6, 15;
       `processes.md`: 20, 21; `files.md`: 12; `unsupported.md`: 11; `future_work/index.md`: 7;
       `harness_tests.md (new file)`: 1).
@@ -32,7 +32,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          FD30.7);
       2. the limitations that the requirements state in other places: the paragraph "Limitation of version 1" of
          RL65, and pytest 7.0 or later (PI50 ([requirements_PI.md](../requirements_PI.md)));
-      3. the limitations sections of the up-to-date specification: instance_a.md: 6.5, 7.8, and component_paths.md: 5.2.6;
+      3. the limitations sections of the up-to-date specification: instance_a.md: 6.5, 7.8, and component_paths_5.md: 5.2.6;
       4. the limitations that [spec_update.md](../../spec_update.md) asks to document: the 10-minute timeout of the
          NCCL process group (`processes.md`: 20), in the document that the location of E52.8 names, and the default
          port 29500 of torchrun, with which two instances on one node at the same time collide (`processes.md`: 21);

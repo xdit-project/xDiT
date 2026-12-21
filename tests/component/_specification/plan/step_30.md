@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL120, HL140, IA20-IA40 ([requirements_IA.md](../requirements_IA.md)), RL10-RL130 ([requirements_RL.md](../requirements_RL.md)), HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HLS17
       rows 1, 2, 5 and 6.
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.1, 2.2.5, 2.2.6, 2.5.4, 2.6, 2.7.3, 2.8, 5-8, 10; [component_paths.md](../component_paths.md): 5.6; the location of E23.6 in the table of Step
+   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.1, 2.2.5, 2.2.6, 2.5.4, 2.6, 2.7.3, 2.8, 5-8, 10; [component_paths_5.md](../component_paths_5.md): 5.6; the location of E23.6 in the table of Step
       23; the location of E17.8 in the table of Step 17; the locations of E13.1-E13.4 (the form of the records); the
       locations of E01.1 and E01.2 in the table of Step 01.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 11, 12, 16, 23 and
@@ -47,7 +47,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. The `phase=` records are initialization, loading, run, after_run, replay and cleanup, in this order; `flags=`
       is in phase=initialization; the records of phase=run have `duration_excluded`, and the other records do not
       (instance_a.md: 2.1.2, 2.5.4.2, 3.2.1).
-   4. The CP85.6 ([requirements_CP.md](../requirements_CP.md)) records agree with the elements of the cases (component_paths.md: 5.6).
+   4. The CP85.6 ([requirements_CP.md](../requirements_CP.md)) records agree with the elements of the cases (component_paths_5.md: 5.6).
    5. Each call has ABOUT_TO_START and DUMPED with the same `files=`, then PRE_FIDELITY and FIDELITY_PASSED. Each
       sequence of the statuses of a call is permitted by HLS17.
    6. Both ranks have the same call identifiers in the same order in their fidelity checks (instance_a.md: 6.2.5.1). No rank log has CASE_CALLS_MISMATCH, NOT_REACHED, UNRESOLVABLE_PATH or UNSUPPORTED.

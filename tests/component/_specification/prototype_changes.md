@@ -49,7 +49,7 @@ not a binding rule. The section numbers refer to its [README.md](../_prototypes/
    1. Today each test file has a list `CASES` of integers, and the case IDs are `case1`, `case2` and so on (README
       section 6.1, item 5).
    2. Change: the cases come from the configuration calls, and each case ID holds the configuration name and the
-      component path ([component_paths.md](component_paths.md): 8).
+      component path ([component_paths_8.md](component_paths_8.md): 8).
 6. **Shared fixtures, one instance for each configuration.**
    1. Today each test file holds its own module-scoped fixture, which runs the processes once for the whole module
       (README section 2.6, item 1).

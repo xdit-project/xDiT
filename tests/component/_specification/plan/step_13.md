@@ -43,7 +43,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             instance_a.md: 5.2.3.2; [spec_update.md](../../spec_update.md) `files.md`:
             19). `file`: one basename (instance_a.md: 7.2.1, 7.2.7).
          9. `call_rule`, `mechanism`, `element` and `cases` of the interception records
-            ([component_paths.md](../component_paths.md): 5.6.1; instance_a.md: 5.1.3).
+            ([component_paths_5.md](../component_paths_5.md): 5.6.1; instance_a.md: 5.1.3).
          10. `pass` in the record `case=<case_id> pass=true` (PI30). E13.4 covers `warnings`.
       3. Candidate owning file (candidate; the user decides): instance_a.md: 2.5.2.1 for the
          key `timestamp`; [files.md](../files.md) (the format of the rank-log records, index.md: 6.3.6) or instance_a.md: 2.6.2 for the general rule and the list.

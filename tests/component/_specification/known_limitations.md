@@ -7,8 +7,8 @@ This file lists known limitations that aren't listed as a future work item in `.
 The harness computes `cosine` for each tensor output and writes it to the metrics file, but the pass or fail result depends only on `max_abs` and `rel_l2`. The outcome field of `cosine` is `reported`, never `passed` or `failed`. A deviation that only a cosine check would show (for example a norm change with the same direction) cannot fail a case.
 
 Backlinks:
-1. [checks.md:89-90](checks.md#L89-L90)
-2. [files.md:141](files.md#L141)
+1. [checks.md](checks.md): 5.5
+2. [files.md](files.md): 9.3.2.8
 3. [requirements_TM.md: TM10](requirements_TM.md)
 
 ## 2 The output comparison ignores several tensor and container properties
@@ -24,8 +24,8 @@ Backlinks:
 Only exact `torch.Tensor` and `torch.nn.Parameter` objects (strided, not nested, on CPU or CUDA), numbers, booleans, `None`, strings and nested lists, tuples, mappings and plain dataclass instances can cross the file boundary. A call with any other input or output is UNSUPPORTED and is not compared. Examples: `nn.Module` inputs, sparse, nested, `meta`, `DTensor` and `FakeTensor` tensors, mappings with non-`str` keys, `set` or `frozenset` containing tensors, `BaseOutput`, cyclic containers, dataclass fields that raise `AttributeError`. Coverage can therefore shrink for components with such arguments, and the report shows only UNSUPPORTED.
 
 Backlinks:
-1. [unsupported.md:30-31](unsupported.md#L30-L31)
-2. [files.md:100-104](files.md#L100-L104)
+1. [unsupported.md](unsupported.md): 2.2
+2. files.md: 7.3-7.5
 3. [test_definition_5_2.md](test_definition_5_2.md): 5.2.2
 4. TM40
 5. [requirements_RL.md: RL60](requirements_RL.md)
@@ -47,11 +47,11 @@ Backlinks:
 The encoded call identifier is not shortened. A data file name over `NAME_MAX` (255 bytes) makes the call UNSUPPORTED, so it is neither dumped nor replayed. A metrics file name over 255 bytes raises `ValueError` during collection, so that case cannot be collected. Each non-ASCII character takes 6 to 12 bytes in an encoded name, so long or non-ASCII paths hit the limit sooner. The 255-byte limit is documented only for ext4, XFS, Btrfs and tmpfs.
 
 Backlinks:
-1. [component_paths.md](component_paths.md): 8.3
+1. [component_paths_8.md](component_paths_8.md): 8.3
 2. FD40
-3. [requirements_appendix_a.md:28-29](requirements_appendix_a.md#L28-L29)
-4. [requirements_appendix_a.md:121-125](requirements_appendix_a.md#L121-L125)
-5. [requirements_appendix_a.md:245-248](requirements_appendix_a.md#L245-L248)
+3. [requirements_appendix_a.md](requirements_appendix_a.md): `NAME_MAX`
+4. requirements_appendix_a.md: `check_basename_length()`
+5. requirements_appendix_a.md: `metrics_file_path()`
 6. instance_a.md: 5.3.2.1
 7. instance_a.md: 5.5.1
 
@@ -60,32 +60,32 @@ Backlinks:
 Configuration names must match the TD80 ([requirements_TD.md](requirements_TD.md)) form (ASCII letters, digits, `_`, `.`, `-`; not starting with `.` or `-`; at most 200 characters), and content identifiers must match `[A-Za-z0-9.-]+`. Other values raise `ValueError`. The appendix does not say how a configuration with such a name is reported, or which layer guarantees the content identifier alphabet for callers. The claim that the encoded case identifier is safe for pytest's `-k` grammar is shown only for pytest 7.0 and later.
 
 Backlinks:
-1. [requirements_appendix_a.md:31-32](requirements_appendix_a.md#L31-L32)
-2. [requirements_appendix_a.md:105-106](requirements_appendix_a.md#L105-L106)
-3. [requirements_appendix_a.md:131-148](requirements_appendix_a.md#L131-L148)
-4. [requirements_appendix_a.md:176-177](requirements_appendix_a.md#L176-L177)
-5. [requirements_appendix_a.md:225-232](requirements_appendix_a.md#L225-L232)
+1. requirements_appendix_a.md: `CONFIG_NAME_MAX`
+2. requirements_appendix_a.md: `_TEST_ID_CODEC`
+3. requirements_appendix_a.md: `check_config_name()`
+4. requirements_appendix_a.md: `_CONTENT_ID_RE`
+5. requirements_appendix_a.md: `data_file_name()`, `parse_data_file_name()`
 
 ## 7 The data root and the metrics root must be separate directories
 
 `check_roots` rejects equal roots and roots that contain each other, because a fresh run deletes configuration directories under the data root and the metrics files must never be deleted. A metrics directory cannot be placed inside the data root.
 
 Backlinks:
-1. [requirements_appendix_a.md:188-196](requirements_appendix_a.md#L188-L196)
+1. requirements_appendix_a.md: `check_roots()`
 
 ## 8 Diffusers attention processors cannot be tracked
 
 The attention module passes itself (an `nn.Module`) as the argument `attn` to the processor, and the input check FD30.3 does not permit it. Every processor call is UNSUPPORTED in version 1. The same holds for any component whose call inputs contain a non-permitted object.
 
 Backlinks:
-1. component_paths.md: 1.1
+1. [component_paths_1.md](component_paths_1.md): 1.1
 
 ## 9 The harness does not check that tracked components run on all ranks
 
 Components that run on only some ranks are not supported in version 1. The user must choose components that run on all ranks. A violation shows only after the run, as CASE_CALLS_MISMATCH when ranks dump different calls, or as NOT_REACHED when a rank has no call, so the report does not name the cause. A crash, a hang or a difference between the replay lists of ranks can also be attributed to the wrong case.
 
 Backlinks:
-1. component_paths.md: 1.2
+1. component_paths_1.md: 1.2
 2. [requirements_HL.md: HL10](requirements_HL.md)
 3. HL50
 4. RL80
@@ -105,8 +105,8 @@ Backlinks:
 An `nn.ModuleList` or `nn.ModuleDict` is callable but has no `forward`, so a path that ends at it usually gets NOT_REACHED without a diagnostic. A path can index only an `nn.ModuleDict` with `[key]`; other mappings (for example a `dict` with string keys) are path errors, so components behind them cannot be listed. Elements that end with an index and cannot be intercepted (for example `funcs[0]` holding a plain function) are path errors.
 
 Backlinks:
-1. component_paths.md: 3.1.3.2
-2. component_paths.md: 4.2.2.3
+1. [component_paths_3.md](component_paths_3.md): 3.1.3.2
+2. [component_paths_4.md](component_paths_4.md): 4.2.2.3
 3. [requirements_CP.md: CP15](requirements_CP.md)
 
 ## 12 Path validity depends on the selected cases and can differ between A and B
@@ -114,8 +114,8 @@ Backlinks:
 Stages 2 and 3 of the path checks see only the selected cases, so a path that is valid alone can get a path error when an earlier selected path also matches. A stage 1 path error in an earlier path can change which later paths are valid, and A and B check their paths separately, so the result can differ between them. The affected cases then fail. The specification calls this a limitation of version 1 and gives no fix.
 
 Backlinks:
-1. component_paths.md: 4.1.4-4.1.5
-2. component_paths.md: 4.3.8
+1. component_paths_4.md: 4.1.4-4.1.5
+2. component_paths_4.md: 4.3.8
 3. CP80.5
 
 ## 13 Path errors that need a model are found only after A is initialized
@@ -131,9 +131,9 @@ Backlinks:
 A direct `m.forward(...)`, a call through a reference saved before the interception (for example xDiT's `original_decode`) and a call through the class are real calls, but the harness does not capture them. The call counts and call identifiers therefore do not cover every call that the component receives. The attribute rule captures only calls that read the element from its attribute on the owner object.
 
 Backlinks:
-1. component_paths.md: 3.2.1-3.2.2
-2. component_paths.md: 5.4.4
-3. component_paths.md: 7.5
+1. component_paths_3.md: 3.2.1 "Object rule", 3.2.2 "Attribute rule"
+2. [component_paths_5.md](component_paths_5.md): 5.4.4
+3. [component_paths_7.md](component_paths_7.md): 7.5
 4. CP15
 
 ## 15 Interception of non-module objects uses monkey patches
@@ -148,37 +148,37 @@ Backlinks:
 The counters have no lock, and the forward-hook stack pairing relies on properly nested calls in one thread. The assumption that xDiT calls components from one thread is not verified. If it fails, counts and hook pairing can break without a detected error.
 
 Backlinks:
-1. component_paths.md: 5.1.6
-2. component_paths.md: 5.2.3
+1. component_paths_5.md: 5.1.6
+2. component_paths_5.md: 5.2.3
 
 ## 17 Wrong output records after re-raised exceptions and failing pre-hooks
 
 If a module re-raises the exception that its caller is handling, the forward hook sees the same exception before and after the call and records the output as None. An earlier failing pre-hook in a recursive call, or an unpopped stack entry left by a caught non-`Exception` `BaseException`, can make the forward hook pop the wrong entry. No check detects these wrong records.
 
 Backlinks:
-1. component_paths.md: 5.2.6
+1. component_paths_5.md: 5.2.6
 
 ## 18 A caught `BaseException` leaves a call open
 
 A `BaseException` that is not an `Exception` (for example `KeyboardInterrupt`) skips `call_ended()`. This usually ends the rank, but if code catches it, the call stays open and the case cannot pass.
 
 Backlinks:
-1. component_paths.md: 5.5.6
+1. component_paths_5.md: 5.5.6
 
 ## 19 Hook registration of module components is not tested
 
 A torch error during hook registration ends the rank as a crash (IA80 ([requirements_IA.md](requirements_IA.md))) with no per-case diagnostic, because CP15 has no hook test.
 
 Backlinks:
-1. component_paths.md: 4.2.4.1
-2. component_paths.md: 5.1.5
+1. component_paths_4.md: 4.2.4.1
+2. component_paths_5.md: 5.1.5
 
 ## 20 Reuse runs check stored data, not the current code or settings
 
 When a configuration directory holds unfinished states, the fixture prints a warning and runs neither A nor B. Changes to the xDiT code or settings since the stored run are not tested, and there is no fingerprint check, so the user must clean the directory by hand. The harness does not track run scope: the user must not request a rerun after changing the `-k` selection or node ID, or the code or configuration.
 
 Backlinks:
-1. [files.md:66-71](files.md#L66-L71)
+1. files.md: 5.3-5.5
 2. [requirements_UC.md: UC7](requirements_UC.md)
 3. HL15
 4. TM70.2
@@ -196,7 +196,7 @@ Backlinks:
 The configuration lock is held only by the pytest process, not by the supervisor, launchers or workers. If pytest dies, the lock is released at once while surviving processes can keep writing for up to the grace period (indefinitely after SIGKILL of the supervisor), and a new session can clean the directory meanwhile. The harness does not prevent two sessions on the same data or metrics directory; the exclusive `"x"` open catches only a name collision. Configuration name uniqueness is checked only among modules imported by one session.
 
 Backlinks:
-1. [files.md:89-94](files.md#L89-L94)
+1. files.md: 6.2.6
 2. FD10
 3. TD70
 4. [test_definition_7.md](test_definition_7.md): 7.4.4
@@ -216,7 +216,7 @@ Backlinks:
 The synchronization and barrier at the end of each case attribute asynchronous GPU faults to the right case, but a fault that silently damages memory shows only in a later call, which then gets the status. The specification gives no way to attribute the fault, and accepts this.
 
 Backlinks:
-1. [processes.md:61-63](processes.md#L61-L63)
+1. [processes.md](processes.md): 5.4
 2. RL100
 3. instance_a.md: 7.8.3
 
@@ -281,7 +281,7 @@ Configurations with `profile`, sparse-attention head balancing (a permutation), 
 
 Backlinks:
 1. instance_a.md: 2.1.3.5
-2. [instance_a.md:512-530](instance_a.md#L512-L530)
+2. instance_a.md: 3.4.1-3.4.2
 3. HL120
 4. TD200
 5. index.md: 2.2.6
@@ -349,7 +349,7 @@ Backlinks:
 The audit sees only the inputs and outputs of each `aten` operation, so a kernel that computes in lower precision inside one operation is not reported. Three cases widen this gap. Under `torch.inference_mode()`, in which B runs, a composite operation (for example `aten::linear`, `layer_norm` or `scaled_dot_product_attention`) reaches the audit as one operation, so the operations inside it are not seen. A kernel that bypasses the PyTorch dispatcher (for example a Triton kernel launched from Python, or an extension without a registered torch operator) is not seen at all. Operations that the code under test runs in its own threads are not seen, because the audit is thread-local. It only prints warnings (not recorded, only during B runs) and never fails a test.
 
 Backlinks:
-1. [instance_b.md:56-58](instance_b.md#L56-L58)
+1. [instance_b.md](instance_b.md): 2.4.4-2.4.5
 2. [requirements_IB.md: IB30](requirements_IB.md)
 3. [plan/step_04.md](plan/step_04.md): 5.5
 4. [_facts/dispatch-mode-composite-ops.md](_facts/dispatch-mode-composite-ops.md)
@@ -382,11 +382,11 @@ Backlinks:
 6. Selection by a node ID with nested brackets is not verified, `-k` matches substrings (so `-k gfx950` selects every matching configuration), does not distinguish case-only differences, and non-ASCII paths must be given in encoded form.
 
 Backlinks:
-1. [pytest_integration.md:14-21](pytest_integration.md#L14-L21)
-2. [pytest_integration.md:44-47](pytest_integration.md#L44-L47)
-3. [pytest_integration.md:54](pytest_integration.md#L54)
-4. [pytest_integration.md:100-107](pytest_integration.md#L100-L107)
-5. [prototype_changes.md:77-82](prototype_changes.md#L77-L82)
+1. [pytest_integration.md](pytest_integration.md): 1.4-1.5
+2. pytest_integration.md: 3.1.3
+3. pytest_integration.md: 3.2
+4. pytest_integration.md: 7.2-7.4
+5. [prototype_changes.md](prototype_changes.md): 2.12-2.13
 6. [prototype_changes_new.md](prototype_changes_new.md): 1-2
 7. [harness_tests.md](harness_tests.md): 1
 8. harness_tests.md: 2.3
@@ -408,12 +408,12 @@ Backlinks:
 Backlinks:
 1. harness_tests.md: 1
 2. harness_tests.md: 3.2
-3. [harness_tests.md:101-103](harness_tests.md#L101-L103)
+3. harness_tests.md: 4.3
 4. harness_tests.md: 4.5-4.6
-5. [plan.md:10](plan.md#L10)
-6. [plan.md:23](plan.md#L23)
+5. [plan.md](plan.md): Introduction
+6. plan.md: 1.1.4
 7. plan.md: 2.3-2.4
-8. [plan.md:193-194](plan.md#L193-L194)
+8. plan.md: 3.5.5.1-3.5.5.2
 9. [test_definition_3_1.md](test_definition_3_1.md): 3.1.2
 
 ## 45 Test definitions are validated only partly
@@ -447,16 +447,16 @@ Backlinks:
 `global_and_fixture_disabled()` (`CaptureManager`) is internal to pytest; the prototype was tested only with pytest 9.0.3, and an upgrade can break live output. The program always runs in a pseudo-terminal shared by all ranks, so progress bars can mix their `\r` updates. Only Linux is supported. If the supervisor gets SIGKILL, descendants that left the pytest process group survive and may keep GPU memory (not verified).
 
 Backlinks:
-1. [prototype_changes.md:86-91](prototype_changes.md#L86-L91)
-2. [pytest_integration.md:89-94](pytest_integration.md#L89-L94)
+1. prototype_changes.md: 3.1-3.4
+2. pytest_integration.md: 6.1-6.3
 3. [plan/step_73.md](plan/step_73.md): 4.1.1
 
 ## 47 Pickling of intercepted objects can fail
 
-While the interceptions are installed, which is until the rank ends (component_paths.md: 5.1.4), the default pickling of `pickle.dumps()` and `torch.save()` fails for an intercepted object, also inside other data: for a module with the hooks of the tracker (component_paths.md: 5.2), because the hooks are local functions; for an object whose class the tracker swapped (component_paths.md: 5.3), because pickle finds the original class under the name of the subclass; for the owner object of an attribute wrapper (component_paths.md: 5.4), because pickle cannot save the wrapper by its name. A class that defines its own pickling, for example with `__reduce__`, `__reduce_ex__` or `__getstate__`, avoids these errors only if the result leaves out the hooks, the wrapper and the subclass; a `__reduce__` that returns `type(self)` names the subclass and fails. Code under test that pickles such an object fails. A save of the harness fails in the same way if the data that it pickles still holds such an object, for example a non-mapping dataclass (FD30.3, TM40) whose instance dictionary holds an attribute wrapper. Whether the saves pickle such a dataclass itself or only its field values is open ([plan/step_17.md](plan/step_17.md), E17.2 and E17.5). The status of the call then follows instance_a.md: 5.5: UNSUPPORTED if the call returns, CALL_EXCEPTION if it raises, and REPLAY_WRITE_FAILED for the save of the outputs in the replay of B (instance_a.md: 5.4.4).
+While the interceptions are installed, which is until the rank ends (component_paths_5.md: 5.1.4), the default pickling of `pickle.dumps()` and `torch.save()` fails for an intercepted object, also inside other data: for a module with the hooks of the tracker (component_paths_5.md: 5.2), because the hooks are local functions; for an object whose class the tracker swapped (component_paths_5.md: 5.3), because pickle finds the original class under the name of the subclass; for the owner object of an attribute wrapper (component_paths_5.md: 5.4), because pickle cannot save the wrapper by its name. A class that defines its own pickling, for example with `__reduce__`, `__reduce_ex__` or `__getstate__`, avoids these errors only if the result leaves out the hooks, the wrapper and the subclass; a `__reduce__` that returns `type(self)` names the subclass and fails. Code under test that pickles such an object fails. A save of the harness fails in the same way if the data that it pickles still holds such an object, for example a non-mapping dataclass (FD30.3, TM40) whose instance dictionary holds an attribute wrapper. Whether the saves pickle such a dataclass itself or only its field values is open ([plan/step_17.md](plan/step_17.md), E17.2 and E17.5). The status of the call then follows instance_a.md: 5.5: UNSUPPORTED if the call returns, CALL_EXCEPTION if it raises, and REPLAY_WRITE_FAILED for the save of the outputs in the replay of B (instance_a.md: 5.4.4).
 
 Backlinks:
-1. component_paths.md: 5.2.1, 5.3.2.2, 5.4.2
+1. component_paths_5.md: 5.2.1, 5.3.2.2, 5.4.2
 2. instance_a.md: 5.3.8.2, 5.4.3-5.4.4, 5.5
 3. [_facts/class-swap-breaks-pickle.md](_facts/class-swap-breaks-pickle.md)
 4. [_facts/attr-wrapper-breaks-pickle.md](_facts/attr-wrapper-breaks-pickle.md)
@@ -465,19 +465,19 @@ Backlinks:
 
 ## 48 Other hooks of a module run outside the capture
 
-The tracker gets the arguments, the result and the exception of a module call at its own hooks (component_paths.md: 5.2.2). The global forward pre-hooks of torch and a pre-hook that code registers later with `prepend=True` run before its pre-hook, and a forward hook that code registers later on the module with the default order runs after its forward hook. The deviations from the requirements below are accepted for version 1 (HL70). Such a pre-hook that changes the arguments changes the saved inputs, and the replay `m(...)` (RL100) runs it again on inputs that already hold its change, if the pre-hook is still registered then. Such a pre-hook that raises ends the call before the pre-hook of the tracker runs: the call has no start, so the counter of the module does not count it and the counters of its descendants are not reset (CP80.2, CP80.4), the next call of the module gets its call number, and the call gets no CALL_EXCEPTION record (RL60). A case can then capture another call than the one that its call number names, or get NOT_REACHED. Such a forward hook that replaces the result makes the saved output differ from the value that the caller gets, so the comparison does not see the value that the pipeline uses. Such a forward hook that raises after the forward hook of the tracker ended the call gives DUMPED, or UNSUPPORTED if the save of the outputs fails ([plan/step_25.md](plan/step_25.md): 6.4.4), instead of CALL_EXCEPTION (RL60), while the caller gets the exception. The synchronization of the tracker after the call (RL65.1) also comes before such a forward hook, so an asynchronous device error of the hook shows only at a later synchronization. Example: with classifier-free guidance on two ranks and a guidance scale above 1, the xDiT Chroma pipeline registers a temporary forward hook on the transformer that gathers the predictions of both ranks and combines them ([pipeline_chroma.py:79-90](../../../xfuser/model_executor/pipelines/pipeline_chroma.py#L79-L90)), so a capture of the transformer holds the prediction of one rank.
+The tracker gets the arguments, the result and the exception of a module call at its own hooks (component_paths_5.md: 5.2.2). The global forward pre-hooks of torch and a pre-hook that code registers later with `prepend=True` run before its pre-hook, and a forward hook that code registers later on the module with the default order runs after its forward hook. The deviations from the requirements below are accepted for version 1 (HL70). Such a pre-hook that changes the arguments changes the saved inputs, and the replay `m(...)` (RL100) runs it again on inputs that already hold its change, if the pre-hook is still registered then. Such a pre-hook that raises ends the call before the pre-hook of the tracker runs: the call has no start, so the counter of the module does not count it and the counters of its descendants are not reset (CP80.2, CP80.4), the next call of the module gets its call number, and the call gets no CALL_EXCEPTION record (RL60). A case can then capture another call than the one that its call number names, or get NOT_REACHED. Such a forward hook that replaces the result makes the saved output differ from the value that the caller gets, so the comparison does not see the value that the pipeline uses. Such a forward hook that raises after the forward hook of the tracker ended the call gives DUMPED, or UNSUPPORTED if the save of the outputs fails ([plan/step_25.md](plan/step_25.md): 6.4.4), instead of CALL_EXCEPTION (RL60), while the caller gets the exception. The synchronization of the tracker after the call (RL65.1) also comes before such a forward hook, so an asynchronous device error of the hook shows only at a later synchronization. Example: with classifier-free guidance on two ranks and a guidance scale above 1, the xDiT Chroma pipeline registers a temporary forward hook on the transformer that gathers the predictions of both ranks and combines them ([pipeline_chroma.py:79-90](../../../xfuser/model_executor/pipelines/pipeline_chroma.py#L79-L90)), so a capture of the transformer holds the prediction of one rank.
 
 Backlinks:
 1. CP85.1.1
-2. component_paths.md: 5.2.2
-3. component_paths.md: 5.2.3
-4. component_paths.md: 5.5.2-5.5.3
+2. component_paths_5.md: 5.2.2
+3. component_paths_5.md: 5.2.3
+4. component_paths_5.md: 5.5.2-5.5.3
 5. [_facts/torch-hook-order-capture.md](_facts/torch-hook-order-capture.md)
 
 ## 49 Limits of the class swap: binding errors and a replaced `__call__`
 
-The override of the class swap for a `__call__` that is not a plain function (component_paths.md: 5.3.2.4) binds the original `__call__` when code reads `__call__` on the object, which a call `obj(...)` also does, before the call starts. If this binding raises, for example in the `__get__` of a descriptor, the caller gets the exception as without the class swap, but the call has no start: no counter counts it, with the consequences that item: 48 gives for a module call whose pre-hook raises. The class swap also keeps the declaration of `__call__` that the original class had when the tracker made the subclass. If code later replaces `__call__` on the original class, an object of the class swap whose old `__call__` is not a plain function still calls the old declaration, and an object whose old `__call__` is a plain function gets the object as an extra argument if the new `__call__` is not a plain function, so the call usually raises `TypeError`. Version 1 thus assumes that the classes of the tracked objects keep their `__call__` during the run (HL70). A search of xDiT and diffusers found no `__call__` that is not a plain function ([_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md): fact 6).
+The override of the class swap for a `__call__` that is not a plain function (component_paths_5.md: 5.3.2.4) binds the original `__call__` when code reads `__call__` on the object, which a call `obj(...)` also does, before the call starts. If this binding raises, for example in the `__get__` of a descriptor, the caller gets the exception as without the class swap, but the call has no start: no counter counts it, with the consequences that item: 48 gives for a module call whose pre-hook raises. The class swap also keeps the declaration of `__call__` that the original class had when the tracker made the subclass. If code later replaces `__call__` on the original class, an object of the class swap whose old `__call__` is not a plain function still calls the old declaration, and an object whose old `__call__` is a plain function gets the object as an extra argument if the new `__call__` is not a plain function, so the call usually raises `TypeError`. Version 1 thus assumes that the classes of the tracked objects keep their `__call__` during the run (HL70). A search of xDiT and diffusers found no `__call__` that is not a plain function ([_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md): fact 6).
 
 Backlinks:
-1. component_paths.md: 5.3.2.4
+1. component_paths_5.md: 5.3.2.4
 2. [_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)

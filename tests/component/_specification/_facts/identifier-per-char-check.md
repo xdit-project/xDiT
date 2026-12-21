@@ -30,4 +30,4 @@ drew 20000 random code points from all planes plus `_a1-. ²ﬁé`, U+0301, U+20
 U+2118, U+212E, U+309B, U+309C, U+00A0 and tab, built one million random strings of 1 to 6 of them, and compared
 both sides of item: fact 2: no mismatch. A differential fuzz of `parse_component_path()` of
 [component_paths.py](../../harness/component_paths.py) against an independent reference of
-[component_paths.md](../component_paths.md): 2, on 300000 random paths gave no mismatch.
+[component_paths_2.md](../component_paths_2.md): 2, on 300000 random paths gave no mismatch.

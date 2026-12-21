@@ -17,7 +17,7 @@ metaclass whose own metaclass overrides `__call__`; metaclasses whose `__new__` 
 
 ## Consequences
 
-1. [component_paths.md](../component_paths.md): 5.3.2.1, mandates `type(cls)(cls.__name__, (cls,), namespace)`
+1. [component_paths_5.md](../component_paths_5.md): 5.3.2.1, mandates `type(cls)(cls.__name__, (cls,), namespace)`
    as the call of the metaclass that a `class` statement makes. For a metaclass such as `ABCMeta`, plain `type(...)`
    gives the same result; the mandated form differs only for a meta-metaclass with `__call__`.
 2. A test that checks `type(type(obj)) is type(original)` for an `ABCMeta` class verifies the metaclass of the

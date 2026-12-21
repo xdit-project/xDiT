@@ -95,7 +95,7 @@ ELEMENTS = [
 # test_definition_3_3.md: 3.3.4: 4 calls of `transformer`, 6 of `transformer_2`; each block and attention module
 # runs once per transformer call. The pipeline decodes once.
 EXPECTED_CALLS = {e: {"transformer": 4, "transformer_2": 6, "vae": 1}[e.split(".")[1]] for e in ELEMENTS}
-# component_paths.md: 5.6.3. Elements that the section does not list get "not listed".
+# component_paths_5.md: 5.6.3. Elements that the section does not list get "not listed".
 EXPECTED_MECHANISM = {
     "pipe": "class_swap",
     "pipe.transformer": "hooks",
@@ -564,7 +564,7 @@ class Spike:
         self.hook_errors: list[dict] = []
         self.elements: list[dict] = []
         self.replay_targets: dict[str, object] = {}
-        # Pre-hook -> forward-hook pairing per module (component_paths.md: 5.2.3).
+        # Pre-hook -> forward-hook pairing per module (component_paths_5.md: 5.2.3).
         self.stacks: dict[str, list[tuple[dict, BaseException | None]]] = {e: [] for e in ELEMENTS}
 
     # -- resolution and installation ------------------------------------------------------------------------------
@@ -583,7 +583,7 @@ class Spike:
 
     @staticmethod
     def class_swap_test(obj: object) -> str:
-        """Try the class swap of component_paths.md: 5.3, and undo it at once (component_paths.md: 3.2."Which rule applies".2)."""
+        """Try the class swap of component_paths_5.md: 5.3, and undo it at once (component_paths_3.md: 3.2."Which rule applies".2)."""
         cls = type(obj)
         try:
             sub = type(cls)(cls.__name__, (cls,), {"__slots__": (), "__qualname__": cls.__qualname__,
@@ -602,7 +602,7 @@ class Spike:
             "is_module": isinstance(pipe, torch.nn.Module),
             "mechanism_5_6_3": EXPECTED_MECHANISM["pipe"],
             "class_swap_test": self.class_swap_test(pipe),
-            "note": "not hooked (Q03.1); recorded for the rule of component_paths.md: 3.2",
+            "note": "not hooked (Q03.1); recorded for the rule of component_paths_3.md: 3.2",
         })
         _, vae, _ = self.resolve(model, "pipe.vae")
         self.elements.append({
@@ -622,7 +622,7 @@ class Spike:
                 obj.register_forward_hook(self._post_hook(element), with_kwargs=True, always_call=True)
                 self.replay_targets[element] = obj
             else:
-                # Attribute rule (component_paths.md: 3.2): owner is `__self__` of a bound method,
+                # Attribute rule (component_paths_3.md: 3.2): owner is `__self__` of a bound method,
                 # otherwise the object before the element.
                 rec["class_swap_test"] = self.class_swap_test(obj)
                 if inspect.ismethod(obj):
@@ -638,7 +638,7 @@ class Spike:
                 setattr(owner, last, wrapper)
                 rec["wrapper_installed"] = getattr(owner, last) is wrapper
                 rec["wrapper_signature_same"] = str(inspect.signature(wrapper)) == rec["signature"]
-                # The replay calls the original value, not the attribute (component_paths.md: 5.7.3).
+                # The replay calls the original value, not the attribute (component_paths_5.md: 5.7.3).
                 self.replay_targets[element] = obj
             rec["agrees_with_5_6_3"] = (rec["mechanism_5_6_3"] == "not listed"
                                         or rec["mechanism_5_6_3"] == rec["mechanism"])
@@ -736,7 +736,7 @@ class Spike:
                 return None
             call, prior = self.stacks[element].pop()
             current = sys.exc_info()[1]
-            # torch calls an always_call hook inside its except block when the call raised (component_paths.md: 5.2.4).
+            # torch calls an always_call hook inside its except block when the call raised (component_paths_5.md: 5.2.4).
             raised = current if current is not None and current is not prior else None
             try:
                 if not call.get("broken"):

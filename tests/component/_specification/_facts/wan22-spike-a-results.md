@@ -6,8 +6,8 @@ The facts hold for the configuration `wan2_2.default.gfx950` with `num_inference
 of TD90 (Ulysses degree 8, parallel VAE, `attention_backend: aiter_bf16`), on 8 ranks, in one run.
 
 1. **Interception.**
-   1. Each hooked module element is an `nn.Module`, so the object rule with hooks applies ([component_paths.md](../component_paths.md): 3.2). The hooks were a forward pre-hook with `prepend=True, with_kwargs=True` and a forward hook with
-      `with_kwargs=True, always_call=True` (component_paths.md: 5.2.1). Classes: `pipe.transformer` and
+   1. Each hooked module element is an `nn.Module`, so the object rule with hooks applies ([component_paths_3.md](../component_paths_3.md): 3.2). The hooks were a forward pre-hook with `prepend=True, with_kwargs=True` and a forward hook with
+      `with_kwargs=True, always_call=True` ([component_paths_5.md](../component_paths_5.md): 5.2.1). Classes: `pipe.transformer` and
       `pipe.transformer_2` are `xFuserWanTransformer3DWrapper`, `blocks[0]` and `blocks[-1]` are diffusers
       `WanTransformerBlock`, and `attn1` and `attn2` are diffusers `WanAttention`.
    2. `pipe.vae.decode` is the plain function `decode_guard` of xDiT
@@ -15,9 +15,9 @@ of TD90 (Ulysses degree 8, parallel VAE, `attention_backend: aiter_bf16`), on 8 
       the instance dictionary of the `AutoencoderKLWan` object. A class swap of it fails with
       `TypeError: type 'function' is not an acceptable base type`, so the attribute rule applies. A
       `functools.wraps` wrapper set with `setattr(vae, "decode", wrapper)` replaces it and sees the call.
-   3. `pipe` is an `xFuserWanImageToVideoPipeline`, not an `nn.Module`. The class swap of component_paths.md: 5.3.2 (a subclass with the metaclass, the names and the module of the class, and `__slots__ = ()`),
+   3. `pipe` is an `xFuserWanImageToVideoPipeline`, not an `nn.Module`. The class swap of component_paths_5.md: 5.3.2 (a subclass with the metaclass, the names and the module of the class, and `__slots__ = ()`),
       works on it and can be undone.
-   4. These mechanisms agree with component_paths.md: 5.6.3, for every element that the section lists.
+   4. These mechanisms agree with component_paths_5.md: 5.6.3, for every element that the section lists.
    5. The signature of `decode_guard`, and thus of a `functools.wraps` wrapper of it, is `(*args, **kwargs)`.
       `functools.wraps` copies it from the bound method of the diffusers `apply_forward_hook` wrapper, which does not
       use `functools.wraps` itself
@@ -71,7 +71,7 @@ of TD90 (Ulysses degree 8, parallel VAE, `attention_backend: aiter_bf16`), on 8 
 
 ## Consequences
 
-1. The object rule with hooks, the attribute rule with `setattr`, and the replay targets of component_paths.md: 5, work on the real Wan2.2 objects, and the counts match the expected 4, 6 and 1 calls.
+1. The object rule with hooks, the attribute rule with `setattr`, and the replay targets of component_paths_5.md: 5, work on the real Wan2.2 objects, and the counts match the expected 4, 6 and 1 calls.
 2. For this configuration, a fidelity check of these elements in A can pass bitwise; that it passes in every run is
    not shown by one run.
 3. The data-file format must keep tuples, dicts, `None`, `bool` and plain strided CUDA tensors, including

@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    (`parse_component_path()`). Step 09 (the subclass factory with its table, and the code that makes the
    attribute wrapper).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md): 1.4.2).
+   1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths_1.md](../component_paths_1.md): 1.4.2).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_path_resolution.py` (suggested).
    3. `xDiT/tests/component/harness/testing/path_fakes.py` (suggested), with an empty
       `xDiT/tests/component/harness/testing/__init__.py` (mandated: [harness_tests.md](../harness_tests.md): 2.5): the factories of the fake objects. The tests import them as
@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: CP10 ([requirements_CP.md](../requirements_CP.md)), CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
       IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: component_paths.md: 3.1-3.3, 4.1-4.2, 4.5.
+   2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.1-3.3 and [component_paths_4.md](../component_paths_4.md): 4.1-4.2, 4.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.2, 9.3).
    4. Design basis: none.
 5. **Answers to single-step questions.**
@@ -26,14 +26,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       1. Any `Exception` of the first `vars(owner)` means that the owner refuses the wrapper.
       2. An `Exception` of `setattr` or of `getattr(previous, name)` means that the attribute rule does not apply.
          The reason names the step and gives `<type>: <message>` of the exception.
-      3. An exception while the attribute test makes its wrapper (component_paths.md: 5.4) means that the attribute rule does not apply, and the reason names the step.
+      3. An exception while the attribute test makes its wrapper ([component_paths_5.md](../component_paths_5.md): 5.4) means that the attribute rule does not apply, and the reason names the step.
       4. An exception of the check of `vars(owner)` after `setattr` means that the attribute rule does not apply,
          and the undo still runs.
       5. Once `setattr` was reached, the undo always runs (`try`/`finally`). An exception of the undo, also of a
-         read inside the undo, passes out of `resolve_paths()` (component_paths.md: 4.1.6).
+         read inside the undo, passes out of `resolve_paths()` (component_paths_4.md: 4.1.6).
       6. The class swap test follows the same rules.
 6. **Scope and key invariants.**
-   1. **Interface** (component_paths.md: 4.1). `resolve_paths(root, case_ids)`
+   1. **Interface** (component_paths_4.md: 4.1). `resolve_paths(root, case_ids)`
       gets the runner model object and the case identifiers in the order of `components`. It returns a
       `PathResolution` with `errors`, a mapping from the case identifier to the reason for each case with a path
       error, and with the resolved paths without a path error: the objects, the rules, the owner objects and the
@@ -41,30 +41,30 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       names and the form of the other members. In this step the function runs stage 1 only. `PathResolution` has
       its complete interface from this step on, so that Step 11 adds stages 2 and 3 without a change of the
       interface (plan.md: 3.4.1). A path with a path error does not go into the later
-      stages (component_paths.md: 4.1.2).
+      stages (component_paths_4.md: 4.1.2).
    2. **Elements.** The function gets the elements of each case identifier from `parse_component_path()` of
       Step 06.
-   3. **Walk** (component_paths.md: 4.2). For each path, the previous object at the start is `root`. For each element, from
+   3. **Walk** (component_paths_4.md: 4.2). For each path, the previous object at the start is `root`. For each element, from
       left to right:
       1. `obj = getattr(previous, name)`. An exception of `getattr` is a path error. If the first element holds
          `None`, the path has a path error (CP40).
       2. For each text in brackets: if `obj` is an `nn.ModuleDict`, `obj = obj[text]`, also when the text has
          only digits. Otherwise the text must match `-?[0-9]+`, and `obj = obj[int(text)]`. A text that is not an
-         integer on another object, or an exception of the indexing, is a path error (component_paths.md: 4.2.2).
+         integer on another object, or an exception of the indexing, is a path error (component_paths_4.md: 4.2.2).
       3. If the element is the last element, or if it has a call number, `callable(obj)` must be true (CP10,
          CP50). Otherwise the path has a path error.
       4. For a callable element, the function finds the rule (item: 6.4).
       5. The object of the element is the previous object for the next element.
-   4. **Rule of a callable element** (component_paths.md: 4.2.4; CP15, CP85), in this order:
+   4. **Rule of a callable element** (component_paths_4.md: 4.2.4; CP15, CP85), in this order:
       1. `isinstance(obj, torch.nn.Module)` is true: the object rule with hooks. The function does not test the
          hooks.
       2. Otherwise the class swap test: the function gets the subclass of `type(obj)` from the factory of
          Step 09, sets `obj.__class__` to it, and then sets `obj.__class__` back to the original class. If the
          subclass cannot be made, or if the assignment raises an exception, the object rule does not apply
          (CP85.2.3).
-      3. Otherwise, if the element ends with a name and not with an index, the attribute test (component_paths.md: 4.2.4.3):
+      3. Otherwise, if the element ends with a name and not with an index, the attribute test (component_paths_4.md: 4.2.4.3):
          1. The function finds the owner object: `obj.__self__` if `obj` is a bound method
-            (`isinstance(obj, types.MethodType)`), otherwise the previous object (component_paths.md: 3.2). The owner refuses
+            (`isinstance(obj, types.MethodType)`), otherwise the previous object (component_paths_3.md: 3.2). The owner refuses
             the wrapper, and the test ends, if `vars(owner)` raises `TypeError`, or if the first class in
             `type(owner).__mro__` whose `__dict__` has the key `name` holds there an object whose type has
             `__set__` or `__delete__`.
@@ -79,28 +79,28 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             returned the test wrapper itself (`is`).
       4. Otherwise no rule applies, and the path has a path error (CP15). The reason gives the result of each
          test.
-   5. **Identity** (component_paths.md: 3.3; CP85.4). The identity of an element is the object for the object rule, and the
+   5. **Identity** (component_paths_3.md: 3.3; CP85.4). The identity of an element is the object for the object rule, and the
       pair of the owner object and the attribute name for the attribute rule. The key of a table is `id()` of the
       object, or `id()` of the owner object together with the attribute name. Each table entry keeps a strong
       reference to the object or to the owner object. The code does not use an object as a key.
-   6. **Reasons** (component_paths.md: 4.5). Each reason starts with the requirement ID and names the element as the path
-      writes it. Stage 1 has the six path errors of the table of component_paths.md: 4.5.
+   6. **Reasons** (component_paths_4.md: 4.5). Each reason starts with the requirement ID and names the element as the path
+      writes it. Stage 1 has the six path errors of the table of component_paths_4.md: 4.5.
    7. **Other exceptions.** An exception in `resolve_paths()` that is not a path error, for example from an undo
-      of item: 6.4, passes to the caller (component_paths.md: 4.1.6). Q10.1 gives the exception class that stage 1 handles and
+      of item: 6.4, passes to the caller (component_paths_4.md: 4.1.6). Q10.1 gives the exception class that stage 1 handles and
       the rules of the steps of the attribute test that the sources do not cover.
    8. **Fake objects.** `harness/testing/path_fakes.py` gives the tests the factories of fake runner model objects
-      with elements of each kind of component_paths.md: 3.2: modules in an
+      with elements of each kind of component_paths_3.md: 3.2: modules in an
       `nn.ModuleList` and in an `nn.ModuleDict`, other callable objects, functions, bound methods, and owners that
       refuse a wrapper.
       The tests of Steps 11 and 12 use the same factories. The tests need no model
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9).
    9. The module does not read or write rank logs or data files, and it does not use pytest
-      (component_paths.md: 1.4; HL100).
+      (component_paths_1.md: 1.4; HL100).
    10. This step does not implement the parents (stage 2) and the overlap (stage 3) (Step 11), and it does not
        install an interception (Step 12).
 7. **Estimated production code lines.** About 110-125.
 8. **Required tests.**
-   1. Each path error of stage 1 in the table of component_paths.md: 4.5. Each
+   1. Each path error of stage 1 in the table of component_paths_4.md: 4.5. Each
       reason starts with the requirement ID and names the element as the path writes it; the reason for "no rule
       applies" gives the result of each test.
    2. Indexes: an `nn.ModuleDict` with keys that have only digits; a list and a tuple with a positive and a
@@ -113,16 +113,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       whose `__setattr__` raises ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.2).
       After each test, the owner has the state that it had before.
    5. The read through the path: a classmethod, and a bound method that code stored on another object than its
-      `__self__` (`holder.cb = other.method`), have a path error (component_paths.md: 4.2."Reason for the read through the path"). After the test, the class and `other` have the state
+      `__self__` (`holder.cb = other.method`), have a path error (component_paths_4.md: 4.2."Reason for the read through the path"). After the test, the class and `other` have the state
       that they had before. A bound method that code stored under another name on its `__self__`
       (`holder.cb = holder.method`) gets the attribute rule, and after the test `vars(holder)` holds the same bound
       method object under the key `cb` as before.
    6. A method that a wrapper object with `__getattr__` forwards: the owner is the wrapped object, and the
-      attribute rule applies (component_paths.md: 3.2."Examples".3).
+      attribute rule applies (component_paths_3.md: 3.2."Examples".3).
    7. The undo of each test ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.3): after
       the class swap test, the object has its original class; after the attribute test, `vars(owner)` has no key
       that it did not have, and it has the same value object under a key that it had.
-   8. An exception of an undo passes out of `resolve_paths()` (component_paths.md: 4.1.6).
+   8. An exception of an undo passes out of `resolve_paths()` (component_paths_4.md: 4.1.6).
    9. Identity: two paths that reach the same object, for example with the indexes `[0]` and `[-N]`, give the
       same identity; an object whose class overrides `__hash__` and `__eq__` gives no call of these methods.
    10. The rules of Q10.1: an `Exception` of each step of the attribute test and of the class swap test, with
@@ -131,7 +131,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
       `python -m pytest cpu/test_path_resolution.py` (harness_tests.md: 3.3).
    2. Checklist:
-      1. the order of the checks and of the rule tests agrees with component_paths.md: 4.2;
+      1. the order of the checks and of the rule tests agrees with component_paths_4.md: 4.2;
       2. the descriptor check reads only the first class of `type(owner).__mro__` whose `__dict__` has the key,
          and the type of the object there;
       3. each test undoes its change, and the restore uses `setattr` or `delattr`, not `vars(owner)`;

@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: IA20 ([requirements_IA.md](../requirements_IA.md)), IA40, IA50, IA80, IB50 ([requirements_IB.md](../requirements_IB.md)), RL65, RL90, RL100, RL120,
       FD30.4 ([requirements_FD.md](../requirements_FD.md)), FD30.6, HL140 ([requirements_HL.md](../requirements_HL.md)), HLS17 rows 5-15 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: instance_a.md: 2.3-2.4, 2.7.2, 2.8.3, 5.8, 7.1-7.6, 10;
-      [component_paths.md](../component_paths.md): 5.7; the locations of E23.4 and E23.5 in the table of Step
+      [component_paths_5.md](../component_paths_5.md): 5.7; the locations of E23.4 and E23.5 in the table of Step
       23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 21; `harness_tests.md (new file)`: 21.6,
       24.2-24.4, 24.6-24.9).

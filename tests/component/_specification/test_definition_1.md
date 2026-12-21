@@ -149,7 +149,7 @@ See [test_definition.md](test_definition.md)
          chains the error of this function (item: 1.9.3.2);
       6. the path errors that need no model: a path that breaks the syntax of [requirements_CP.md](requirements_CP.md): CP30 or of CP50, and a call number that
          is not a non-negative integer or the call number 0 on the last element (CP60, CP140).
-         [component_paths.md](component_paths.md): 2 gives the rules;
+         [component_paths_2.md](component_paths_2.md): 2 gives the rules;
       7. the length of the basename of each metrics file ([requirements_FD.md](requirements_FD.md): FD40). The decorator calls
          `metrics_file_path(".", <configuration name>, <case identifier>)` of
          [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). The basename

@@ -33,7 +33,7 @@ An attribute wrapper object whose `__deepcopy__` deep-copies the original value 
 
 A three-argument `type(name, (cls,), ns)` creates the class with the metaclass of `cls`, as `type(cls)(...)` does, unless a meta-metaclass overrides `__call__`.
 
-1. For `ABCMeta` and similar metaclasses, `type(...)` and `type(cls)(...)` of [component_paths.md](../../component_paths.md): 5.3.2.1 agree.
+1. For `ABCMeta` and similar metaclasses, `type(...)` and `type(cls)(...)` of [component_paths_5.md](../../component_paths_5.md): 5.3.2.1 agree.
 2. Tests cannot tell `type(...)` from `type(cls)(...)` without a meta-metaclass `__call__`; such mutants are equivalent.
 
 ## attr-wrapper-breaks-pickle.md

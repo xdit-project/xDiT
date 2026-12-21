@@ -23,7 +23,7 @@ whose pickled state leaves out `vars(owner)[name]` keeps pickling.
 
 1. Code that pickles the owner object of a tracked element of the attribute rule, or data that contains it, fails
    while the interception is installed, also outside `counting()` (the interceptions stay until the rank ends,
-   [component_paths.md](../component_paths.md): 5.1.4). This is the attribute-wrapper counterpart of
+   [component_paths_5.md](../component_paths_5.md): 5.1.4). This is the attribute-wrapper counterpart of
    [class-swap-breaks-pickle.md](class-swap-breaks-pickle.md).
 2. The message names the original method or function of the user, or a local function of the harness, not the
    attribute wrapper; a `partial` original gives `AttributeError`, not `PicklingError`.

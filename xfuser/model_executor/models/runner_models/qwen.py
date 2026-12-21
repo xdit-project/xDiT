@@ -105,8 +105,8 @@ class _SingleFrameVAEMixin:
         """Compile the VAE decoder alongside the transformer."""
         return True
 
-    def _compile_vae_decoder(self, mode: str = "default") -> None:
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, nhwc_convs=True)
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True}
 
 
 @register_model("Qwen/Qwen-Image-Edit-2511")

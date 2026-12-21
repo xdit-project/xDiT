@@ -9,11 +9,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    can import `harness`.
 2. **Prerequisites.** Step 01: E01.1, E01.2, E01.3 and E01.5 are defined.
 3. **Target files.**
-   1. `xDiT/tests/component/harness/__init__.py` (mandated: [test_definition.md](../test_definition.md), section
-      1.3).
-   2. `xDiT/tests/component/conftest.py` (mandated: [test_definition.md](../test_definition.md), section 1.3.1).
-   3. `xDiT/tests/component/harness/pythonpath.py` (mandated: [test_definition.md](../test_definition.md), section
-      1.3.2).
+   1. `xDiT/tests/component/harness/__init__.py` (mandated: [test_definition_1.md](../test_definition_1.md): 1.3).
+   2. `xDiT/tests/component/conftest.py` (mandated: test_definition_1.md: 1.3.1).
+   3. `xDiT/tests/component/harness/pythonpath.py` (mandated: test_definition_1.md: 1.3.2).
    4. `xDiT/tests/component/harness/conftest.py` and `xDiT/tests/component/harness/pytest.ini` (mandated:
       [harness_tests.md](../harness_tests.md), sections 3.1 and 3.2).
    5. `xDiT/tests/component/_prototypes/pytest_integration/pytest.ini`, and the line "No `pytest.ini`" of
@@ -25,7 +23,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: [requirements_appendix_a.md](../requirements_appendix_a.md);
       TD75 ([requirements_TD.md](../requirements_TD.md)), TD80, RL10 ([requirements_RL.md](../requirements_RL.md)), PI20.2.2 ([requirements_PI.md](../requirements_PI.md)), PI50, FD10 ([requirements_FD.md](../requirements_FD.md)), FD20, FD40.
-   2. Up-to-date specification: [test_definition.md](../test_definition.md), sections 1.2, 1.3 and 7.3;
+   2. Up-to-date specification: test_definition_1.md: 1.2-1.3 and [test_definition_7.md](../test_definition_7.md): 7.3;
       [component_paths.md](../component_paths.md), section 8; [instance_a.md](../instance_a.md), sections 2.3.3
       and 2.3.4; [harness_tests.md](../harness_tests.md), sections 2 and 3;
       [prototype_changes_new.md](../prototype_changes_new.md), items 1, 2 and 4.
@@ -42,13 +40,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. `harness/__init__.py` imports no harness module, no torch, no xfuser and no pytest at module level
-      ([test_definition.md](../test_definition.md), section 1.3; [instance_a.md](../instance_a.md), section
+      (test_definition_1.md: 1.3; [instance_a.md](../instance_a.md), section
       2.3.3). In this step it exports no public name. Step 64 adds the lazy exports (PEP 562).
    2. `xDiT/tests/component/conftest.py` first imports `harness.pythonpath` and calls
       `inject_self_to_pythonpath()` at module level. Then it sets `collect_ignore = ["harness", "_prototypes"]`
-      ([test_definition.md](../test_definition.md), section 1.3.1). It defines no fixture, no option and no hook:
+      (test_definition_1.md: 1.3.1). It defines no fixture, no option and no hook:
       Step 74 adds the plugin part.
-   3. `harness/pythonpath.py` follows [test_definition.md](../test_definition.md), section 1.3.2: it imports only
+   3. `harness/pythonpath.py` follows test_definition_1.md: 1.3.2: it imports only
       `os`, and `inject_self_to_pythonpath() -> str` changes only `os.environ`.
    4. `harness/conftest.py` and `harness/pytest.ini` hold the content of [harness_tests.md](../harness_tests.md),
       sections 3.1 and 3.2, and nothing else.
@@ -66,7 +64,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `str`, and `decode()` raises `ValueError` for every string that `encode()` cannot produce. The file codec
       follows FD40, and the test ID codec follows PI50.
    9. `harness/names.py` imports only `os`, `re` and `string`, as Appendix A does.
-   10. The module names follow [test_definition.md](../test_definition.md), sections 1.3.5.2 and 1.3.6.
+   10. The module names follow test_definition_1.md: 1.3.5.2, 1.3.6.
    11. This step does not implement the fixtures, the options and the hooks of pytest (Step 74), and it does not
       implement the lazy exports of `harness/__init__.py` (Step 64).
 7. **Estimated production code lines.** About 155: about 120 for the code of Appendix A, about 15 for
@@ -86,19 +84,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       that contains `_`, wrong ranks (`bool`, negative, leading zeros), and a wrong content identifier.
    6. In a child process that inherits `PYTHONPATH` from the test and has another working directory: after
       `import harness`, `sys.modules` has no `torch` module, no `xfuser` module, no `pytest` module and no
-      submodule of `harness` ([test_definition.md](../test_definition.md), sections 1.3 and 1.3.3).
+      submodule of `harness` (test_definition_1.md: 1.3, 1.3.3).
    7. `inject_self_to_pythonpath()`, with `PYTHONPATH` set by the test: unset and empty give the root alone, with no
       empty entry; the root as the first entry, also in a form that `os.path.normpath` makes equal, changes
       nothing; the root as a later entry, a relative entry and another first entry give the root first and the
       old value unchanged after it; a second call changes nothing; the return value is the root; `sys.path` does
-      not change ([test_definition.md](../test_definition.md), section 1.3.2).
+      not change (test_definition_1.md: 1.3.2).
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
       `python -m pytest cpu/test_names.py cpu/test_package.py` ([harness_tests.md](../harness_tests.md), section
       3.3).
    2. Command, started in `xDiT/tests/component/`: `python -m pytest --collect-only -q`. The output names no node
-      below `_prototypes/` and no node below `harness/` ([test_definition.md](../test_definition.md), section
-      1.3.5). No component test exists at this step, so pytest collects no test and exits with code 5; this exit
+      below `_prototypes/` and no node below `harness/` (test_definition_1.md: 1.3.5). No component test exists at this step, so pytest collects no test and exits with code 5; this exit
       code is expected.
    3. Command, started in `xDiT/tests/component/_prototypes/pytest_integration/`: `python -m pytest`. All 38 tests
       of the prototype pass ([prototype_changes_new.md](../prototype_changes_new.md), item 2).
@@ -109,4 +106,4 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       3. the two `conftest.py` files and the two `pytest.ini` files hold only the content of items 6.2, 6.4 and
          6.5;
       4. the file and module names agree with [harness_tests.md](../harness_tests.md), section 2, and
-         [test_definition.md](../test_definition.md), sections 1.3.5.2 and 1.3.6.
+         test_definition_1.md: 1.3.5.2, 1.3.6.

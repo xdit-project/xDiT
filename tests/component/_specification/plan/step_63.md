@@ -6,7 +6,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    `harness.Reference`, and the functions that check the parameters `yaml_path`, `entry`, `components`,
    `fidelity_check_override`, `deadlines` and `reference` of the configuration call and copy its mapping parameters
    other than `overrides`. Step 64 calls these functions in the order of
-   [test_definition.md](../test_definition.md) section 1.9.1.
+   [test_definition_1.md](../test_definition_1.md): 1.9.1.
 2. **Prerequisites.** Step 02 (the package `harness`). Step 62 (gate; this step needs the answers to Q63.1 and Q63.2
    and no shared entity of Step 62). Step 01 (gate; E01.1 and E01.2 for the tests, and the answer to Q08.2, which
    Step 08.5 holds). Step 32 (gate; only E32.3.2.4, the one place of the permitted dtype names) and Step
@@ -18,32 +18,31 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
 4. **Authoritative references.**
    1. Requirements: TD10 ([requirements_TD.md](../requirements_TD.md)), TD100, TM10 ([requirements_TM.md](../requirements_TM.md)), TM50, IA50 ([requirements_IA.md](../requirements_IA.md)), IB10.1 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL150 ([requirements_HL.md](../requirements_HL.md)),
       UC4 ([requirements_UC.md](../requirements_UC.md)), UC10.
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 1.3, 1.8, 1.9.1, 1.9.3, 2.2, 4,
-      5.1, 6 and 8.
+   2. Up-to-date specification: test_definition_1.md: 1.3, 1.8, 1.9.1, 1.9.3, [test_definition_2_2.md](../test_definition_2_2.md): 2.2, [test_definition_4.md](../test_definition_4.md): 4, [test_definition_5_1.md](../test_definition_5_1.md): 5.1, [test_definition_6.md](../test_definition_6.md): 6 and [test_definition_8.md](../test_definition_8.md): 8.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 11; `processes.md`: 8).
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q63.1: not answered (asked in Step 62).
-   2. Q63.2: yes. The general rule of [test_definition.md](../test_definition.md) section 1.9.3.4 applies to `abs`
+   2. Q63.2: yes. The general rule of test_definition_1.md: 1.9.3.4 applies to `abs`
       and `rel`: a `bool` is a `TypeError`, and a value of the right type outside its range is a `ValueError`
       (answered in Step 01 with Q08.2).
 6. **Scope and key invariants.**
    1. `harness.Tolerance` is a `typing.NamedTuple` with the fields `abs` and `rel`. The default of each field is
-      `1e-10` ([test_definition.md](../test_definition.md) section 5.1.3; TM10, TM50).
+      `1e-10` (test_definition_5_1.md: 5.1.3; TM10, TM50).
    2. A tolerance value is a finite `int` or `float` that is not negative and not a `bool`. The value 0 is valid: the
       harness does not reject it, and the user is responsible
-      ([test_definition.md](../test_definition.md) section 5.1.4).
+      (test_definition_5_1.md: 5.1.4).
    3. `harness.Deadlines` is a frozen dataclass with the keyword-only fields `loading`, `run`, `after_run`, `cleanup`,
       `call` and `since_last_record`. Each field is a positive `datetime.timedelta`, or `None` (the default) for the
       default deadline of the instance. The checks during collection are the types and the positive values
-      ([test_definition.md](../test_definition.md) sections 6.1, 6.2 and 6.4).
+      (test_definition_6.md: 6.1-6.2, 6.4).
    4. The default deadlines of A and of B are the values of the table of
-      [test_definition.md](../test_definition.md) section 6.1 (TD100). E52.2 says which part of the harness replaces
+      test_definition_6.md: 6.1 (TD100). E52.2 says which part of the harness replaces
       `None` by a default, and which step holds the table of the defaults. If the location of E52.2 gives the table
       to the pytest side, this step holds it. If it gives the table to the launcher, the step of Stage 4 that E52.2
       names holds it, and this step has no copy of the values.
    5. `harness.Reference` is a frozen dataclass with these keyword-only fields
-      ([test_definition.md](../test_definition.md) section 4; IB70):
+      (test_definition_4.md: 4; IB70):
       1. `dtype`: one of `"float32"` (the default), `"bfloat16"` and `"float16"`. The set of these names exists one
          time for this step and for `InstanceB.__init__()` (Step 34), at the place that E32.3.2.4 defines;
       2. `self_attention_backend`: the default is `"sdpa_efficient"` (IB80);
@@ -52,36 +51,36 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       5. `deadlines`: a `harness.Deadlines` or `None` (the default).
    6. The checks of `harness.Reference` are the types of the fields, the value of `dtype`, and that each backend name
       is a non-empty `str` (or `None` for `cross_attention_backend`). The harness does not check the backend names
-      against xDiT ([test_definition.md](../test_definition.md) section 4). The step does not change the layer-3
+      against xDiT (test_definition_4.md: 4). The step does not change the layer-3
       builder of Step 33: E32.1.2.8 gives the form in which the builder gets the parameters of B, and Step 76
       gives the fields of `harness.Reference` to the builder in that form.
    7. `components` is a non-empty mapping with `str` keys. Each value is a mapping with `str` keys and
       `harness.Tolerance` values, and a value can be an empty mapping. The step does not check the syntax of the
-      output names ([test_definition.md](../test_definition.md) section 5.1.7). The syntax check of the component
-      paths belongs to Step 64 (section 1.9.1.6).
+      output names (test_definition_5_1.md: 5.1.7). The syntax check of the component
+      paths belongs to Step 64 (test_definition_1.md: 1.9.1.6).
    8. `fidelity_check_override` and `reference.fidelity_check_override`: each key must be a key of `components`, and
       each value must be a `bool`. A path that is not a key has the flag `False` in A and the flag of A in B
-      ([test_definition.md](../test_definition.md) sections 8.2-8.4; IA50).
-   9. Copies ([test_definition.md](../test_definition.md) section 2.2.8): a mapping parameter is a
+      (test_definition_8.md: 8.2-8.4; IA50).
+   9. Copies (test_definition_2_2.md: 2.2.8): a mapping parameter is a
       `collections.abc.Mapping`. The step converts `components` and each of its values, `fidelity_check_override` and
       `reference.fidelity_check_override` to `dict` objects with `dict()`, so that a `types.MappingProxyType` works
       and no configuration keeps a reference to a mutable value of the caller. The copy of `overrides` is a part of
-      the merge ([test_definition.md](../test_definition.md) section 3.1.3) and belongs to Step 08. This step does not
+      the merge ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.3) and belongs to Step 08. This step does not
       copy `overrides` again.
    10. A value of a wrong type raises `TypeError`, and every other error raises `ValueError`. A check tests the type
-       of a value before it uses the value ([test_definition.md](../test_definition.md) sections 1.9.3 and 1.9.3.1).
-       The step gives one function for each group of rules (sections 2.2, 4, 5.1, 6 and 8), so that Step 64 can call
-       them in the order that Q64.1 gives and can add the module, the class and the rule to the message (section
+       of a value before it uses the value (test_definition_1.md: 1.9.3, 1.9.3.1).
+       The step gives one function for each group of rules (test_definition_2_2.md: 2.2, test_definition_4.md: 4, test_definition_5_1.md: 5.1, test_definition_6.md: 6 and test_definition_8.md: 8), so that Step 64 can call
+       them in the order that Q64.1 gives and can add the module, the class and the rule to the message (test_definition_1.md:
        1.9.3.2).
    11. The module imports no torch and no xfuser at module level. Reasons: the decorator imports it during
-       collection ([test_definition.md](../test_definition.md) sections 1.8 and 4;
+       collection (test_definition_1.md: 1.8 and test_definition_4.md: 4;
        [spec_update.md](../../spec_update.md) `pytest_integration.md`: 11), and the values of `dtype` are strings for
-       this reason (section 4.1).
+       this reason (test_definition_4.md: 4.1).
    12. The types of the two parameters that are not mappings and not harness types
-       ([test_definition.md](../test_definition.md) sections 2.2.1 and 2.2.2): `yaml_path` is a `str`, an
+       (test_definition_2_2.md: 2.2.1-2.2.2): `yaml_path` is a `str`, an
        `os.PathLike` or `None`, and `entry` is a `str` or `None`. The rule "only one of `yaml_path` and `entry` is
-       set" (section 3.1.1.3) is in the step that the location of E01.6 names (Step 05 or Step 08), and the check
-       that `overrides` is a mapping (section 3.1.3.1) is in Step 08.
+       set" (test_definition_3_1.md: 3.1.1.3) is in the step that the location of E01.6 names (Step 05 or Step 08), and the check
+       that `overrides` is a mapping (test_definition_3_1.md: 3.1.3.1) is in Step 08.
    13. Not in this step: the decorator, the class rules, the registry and the lazy exports (Step 64); the merged xDiT
        settings (Step 08); the settings of B from `harness.Reference` (Step 33); the use of the tolerances in the
        checks (Step 69).
@@ -92,7 +91,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       are valid.
    2. `Deadlines`: the defaults; a zero and a negative `timedelta` and a value of another type are errors. If the
       location of E52.2 gives the table of the defaults to this step: the twelve default values of A and of B of
-      section 6.1.
+      test_definition_6.md: 6.1.
    3. `Reference`: the defaults; the three valid values of `dtype` and another value; an empty backend name; `None`
       and a name for `cross_attention_backend`; wrong field types.
    4. `components`: an empty mapping and a value that is not a mapping are errors; an empty inner mapping is valid; a
@@ -112,9 +111,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       that Step 01 records.
    2. Checklist:
       1. the field names, the defaults and the keyword-only frozen dataclasses agree with
-         [test_definition.md](../test_definition.md) sections 4, 5.1 and 6;
+         test_definition_4.md: 4, test_definition_5_1.md: 5.1 and test_definition_6.md: 6;
       2. the place of the checks agrees with the answer to Q63.1;
-      3. no check goes beyond the rules of sections 2.2, 4, 5.1, 6 and 8;
+      3. no check goes beyond the rules of test_definition_2_2.md: 2.2, test_definition_4.md: 4, test_definition_5_1.md: 5.1, test_definition_6.md: 6 and test_definition_8.md: 8;
       4. the module imports no torch and no xfuser at module level;
       5. a value of a wrong type raises `TypeError` and every other error raises `ValueError`, with the answers to
          Q08.2 and Q63.2;

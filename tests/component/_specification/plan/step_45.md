@@ -56,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    4. Two entries of `model_execution_context()` one after the other: both audit.
    5. The tests of items 1-4 also pass inside `torch.inference_mode()`
       ([instance_a.md](../instance_a.md) section 2.6.1.4).
-   6. For each reference dtype of [test_definition.md](../test_definition.md) section 4.1 (`float32`, `bfloat16`,
+   6. For each reference dtype of [test_definition_4.md](../test_definition_4.md): 4.1 (`float32`, `bfloat16`,
       `float16`): one dtype that gives a warning and one that gives none, as E42.6 and E32.4 define.
    7. In a separate interpreter, `import harness.instance_b` loads no `torch` and no `xfuser` module.
 9. **Verification command and reviewer checklist.**

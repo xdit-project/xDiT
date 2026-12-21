@@ -58,10 +58,10 @@ the cast of RL100.2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
 10. Verify every code link again at xDiT commit `cfaab4d`. Use the statuses of HLS17 and the terms of index.md
     section 3.
 11. The parameters of B are the fields of `harness.Reference`
-    ([test_definition.md](_specification/test_definition.md) section 4): `dtype`,
+    ([test_definition_4.md](_specification/test_definition_4.md): 4): `dtype`,
     `self_attention_backend`, `cross_attention_backend`, `fidelity_check_override` and `deadlines`. The configuration
-    fixture applies the settings of B as the third layer of test_definition.md section 3.2. The check after the parse
-    (test_definition.md section 3.2.4.3) covers all settings of this layer: list each setting of B (IB10), and
+    fixture applies the settings of B as the third layer of [test_definition_3_2.md](_specification/test_definition_3_2.md): 3.2. The check after the parse
+    (test_definition_3_2.md: 3.2.4.3) covers all settings of this layer: list each setting of B (IB10), and
     whether layer 3 sets it or removes it. The configuration fixture gives these settings to the rank in the fields
     `expected_flags` and `expected_fields` of the rank input (instance_a.md sections 2.2 and 3.4.3). Layer 3 also
     resets backend-specific attention options (`solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`,
@@ -180,7 +180,7 @@ Coverage: TM10, TM20 (the check), TM30, TM35, PM40.5-PM40.6, PM50, PM60, HL150, 
 function writes).
 
 1. Section 3.7 refers to `index.md` section 6, which does not exist. TD10 and IA50 define the flags.
-   [test_definition.md](_specification/test_definition.md) section 8 describes them.
+   [test_definition_8.md](_specification/test_definition_8.md): 8 describes them.
 2. Sections 2 and 3: the determinism policy, NON_DETERMINISTIC, REPLAY_MISMATCH and NOT_REACHED_IN_B. Use the
    fidelity check override flags (IA50, IA60, PM40.4, PM80). For a call that A dumped and B did not make, the
    requirements have CALL_A_NOT_FOUND (HLS17 row 26). For a call of B's final replay list that some rank of A did not
@@ -198,14 +198,14 @@ function writes).
 7. Section 6.1: `record_property` is not in the requirements. Keep it or remove it.
 8. Verify every code link again. Use the terms of index.md section 3 ("call identifier" instead of "call address";
    HANGED, not HUNG).
-9. `harness.Tolerance` has the fields `abs` and `rel` (TM50, test_definition.md section 5.1);
+9. `harness.Tolerance` has the fields `abs` and `rel` (TM50, [test_definition_5_1.md](_specification/test_definition_5_1.md): 5.1);
    section 4.2.6 uses `tolerance.max_abs` and `tolerance.rel_l2`. A Python `float` output is compared as a
    0-dimensional floating-point tensor (TM10). The output names follow TM40: only dataclass instances that are not
-   mappings have attribute names (test_definition.md section 5.2).
+   mappings have attribute names ([test_definition_5_2.md](_specification/test_definition_5_2.md): 5.2).
 10. The comparison of a metric with its tolerance is strictly less: a metric passes only if it is below its tolerance
     (TM70, user decision 2026-12-01). Reason: a comparison with NaN is false, so a NaN metric fails. Do not use a negated
     comparison such as `not (metric > tolerance)`, which is true for NaN. A tolerance of 0 thus never passes; the user
-    is responsible for it (test_definition.md section 5.1.4).
+    is responsible for it (test_definition_5_1.md: 5.1.4).
 11. Output tensors are restricted by `is_supported_tensor()` (instance_a.md section 5.4.1) to exact `torch.Tensor` or
     `torch.nn.Parameter` that are strided, not nested, on `cpu` or `cuda`, not quantized, and not sub-byte integer
     dtypes (`int1`-`int7` and `uint1`-`uint7`), and `save_outputs()` also rejects `torch.float4_e2m1fn_x2` and `bits*`
@@ -279,16 +279,15 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
 6. Sections 2 and 7: the attribution follows TD120 and TD125. The processing after the end follows RL10 (world sizes,
    created logs, `started=false`), TD140 and TD150.
 7. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
-8. `harness.Deadlines` ([test_definition.md](_specification/test_definition.md)
-   section 6) has the fields `loading`, `run`, `after_run`, `cleanup`, `call` and `since_last_record`, with separate
-   values for A and B. The decorator checks `num_gpus` during collection (test_definition.md section 3.1.4.5), so
+8. `harness.Deadlines` ([test_definition_6.md](_specification/test_definition_6.md): 6) has the fields `loading`, `run`, `after_run`, `cleanup`, `call` and `since_last_record`, with separate
+   values for A and B. The decorator checks `num_gpus` during collection ([test_definition_3_1.md](_specification/test_definition_3_1.md): 3.1.4.5), so
    the launcher gets it absent, `None`, or a positive `int`. Mark the option `--nproc_per_node=<num_gpus>` as **Shared
    with CI** ([future_work/ci_refactoring.md](_specification/future_work/ci_refactoring.md),
    section 2.5).
-9. The launcher steps of HL120 (test_definition.md sections 3.1.4.3, 3.1.5.5, 3.1.6 and 3.1.7):
+9. The launcher steps of HL120 (test_definition_3_1.md: 3.1.4.3, 3.1.5.5, 3.1.6-3.1.7):
    1. The xDiT settings of an instance go from the configuration fixture to the launcher as strict JSON
       (`allow_nan=False`, HL160, no float-string decoding; User's decision). The decorator permits only JSON types and
-      finite floats in `args`, `tags`, `entrypoint` and `revision` (test_definition.md sections 3.1.4.3 and 3.1.4.6).
+      finite floats in `args`, `tags`, `entrypoint` and `revision` (test_definition_3_1.md: 3.1.4.3, 3.1.4.6).
    2. The launcher builds the arguments of `xdit` with the shared flag builder: `--nproc_per_node=<num_gpus>` if the
       field is set, then the flags of TD50. Mark the flag builder **Shared with CI**
       ([future_work/ci_refactoring.md](_specification/future_work/ci_refactoring.md),
@@ -371,7 +370,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     byte, it must not be longer than `MAX_ARG_STRLEN` (instance_a.md section 2.2.2; User's decision). A longer rank
     input is a launcher failure (TD140), because the start of the rank would fail with `E2BIG`.
 19. N of A and of B. IB10 and HL120 require the same N for A and B. Each launcher computes N from the flags of its own
-    instance, and B changes only the settings of layer 3 (test_definition.md section 3.2). Recommendation: the
+    instance, and B changes only the settings of layer 3 (test_definition_3_2.md: 3.2). Recommendation: the
     launcher of B compares its N with the `world_size` of rank 0 of A, and a difference is a launcher failure
     (TD140). Ask the user.
 20. xDiT initializes the default NCCL process group without a `timeout`
@@ -418,7 +417,7 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
 
 1. Sections 2 and 3: `make_test`, indirect parametrization and module scope. TD10 and TD40: a class-scoped
    configuration fixture, a function-scoped case fixture and the `pytest_generate_tests()` hook of the class (PI60.1).
-   [test_definition.md](_specification/test_definition.md) sections 1.4-1.5 give the
+   [test_definition_1.md](_specification/test_definition_1.md): 1.4-1.5 give the
    rules of the configuration class and the names of the members: `test_c`, `xdittest_configuration`,
    `xdittest_case` and `pytest_generate_tests()`. The prefix `xdittest_` is reserved for the members of the harness.
    The class can have other members, also other test functions, fixtures and `pytestmark`. The hook parametrizes only
@@ -434,14 +433,14 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
    identifier) can be selected only by its encoded form, for example `-k "pipe.+C3+A9"` for the name `é`, and the raw
    text does not match (PI50).
 5. Section 7: `--ff`, `--nf`, `pytest-xdist` and random-order plugins (TD85); `-k` and reruns (HL15).
-6. Collection: test_definition.md section 1.9 lists all errors during collection (among them
-   TD20, TD30, HL120, TD70, TD80, CP60, CP140 and FD40), and section 7.4 describes the TD70 checks, also the checks in
+6. Collection: test_definition_1.md: 1.9 lists all errors during collection (among them
+   TD20, TD30, HL120, TD70, TD80, CP60, CP140 and FD40), and [test_definition_7.md](_specification/test_definition_7.md): 7.4 describes the TD70 checks, also the checks in
    `pytest_generate_tests()` (the module and the name of the class node). Refer to these sections instead of a second
-   list. The harness plugin empties the TD70 registry in `pytest_configure` (test_definition.md section 7.4.1).
+   list. The harness plugin empties the TD70 registry in `pytest_configure` (test_definition_7.md: 7.4.1).
 7. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
 8. The configuration fixture makes the fields `expected_flags` and `expected_fields` of the rank input
    ([instance_a.md](_specification/instance_a.md) sections 2.2 and 3.4.3) in the same code
-   that applies layers 2 and 3 of test_definition.md section 3.2: `expected_flags` with the shared flag builder, from
+   that applies the layers of test_definition_3_2.md: 3.2.2-3.2.3: `expected_flags` with the shared flag builder, from
    `--model <model>` and the keys that layers 2 and 3 set; `expected_fields` with the argparse `dest` names of the
    settings that layers 2 and 3 set or remove. It gives the launcher the xDiT settings of the instance, `expected_flags`,
    `expected_fields`, and in B the field `reference` (`processes.md`: 12).
@@ -451,10 +450,10 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
 10. If the launcher exits with a nonzero code, the configuration fixture puts the reason that the launcher prints to
     stderr into the message of the error of PM10.1 (TD140).
 11. `harness/__init__.py` exports its public names lazily and imports no harness module, no torch, no xfuser and no
-    pytest at module level (test_definition.md section 1.3). The modules of the fixtures and of `test_c` can import
+    pytest at module level (test_definition_1.md: 1.3). The modules of the fixtures and of `test_c` can import
     pytest and torch at module level, because `harness/__init__.py` imports them only at the first access to a public
     name. The module of the decorator, and the modules that it imports at module level, import no torch and no xfuser,
-    because the decorator runs during collection (test_definition.md sections 1.8 and 4). The decorator therefore
+    because the decorator runs during collection (test_definition_1.md: 1.8 and test_definition_4.md: 4). The decorator therefore
     attaches the fixtures and `test_c` without an import of torch at collection time, for example with functions that
     import the torch modules inside their bodies.
 12. The case fixture issues the warnings of PM90 together with those of PM80 and PM85: one warning for each call,
@@ -481,7 +480,7 @@ format), UC6.
    one record for each run of the test function that computed a metric value (TM60, TM70, PI20.2.2).
 8. Use the terms of index.md section 3 ("call identifier", "rerun", "rank log").
 9. TM40:
-   [test_definition.md](_specification/test_definition.md) section 5.2 gives the order
+   test_definition_5_2.md: 5.2 gives the order
    of the walk over a value: a leaf (tensor, `float`, `int`, `bool`, `str`, `None`), then `tuple` and `list`, then a
    mapping, then a dataclass instance that is not a mapping. Any other value makes the call UNSUPPORTED. The outputs
    file must keep this structure, and FD30.2 needs only the dtype, the sizes and the values of each output. Decide
@@ -631,8 +630,7 @@ Coverage: TD200, IB80 (the backends of B), RL40, RL60 (UNSUPPORTED calls), FD30.
    ([bugs.md:51](bugs.md#L51-L51)); a later item adds it (`future_work/index.md`: 7).
 5. Verify every code link again at xDiT commit `cfaab4d`.
 6. Section 1: an instance is also UNSUPPORTED when a forced setting of TD90, or in B a setting of B (IB10, IB80), does
-   not take effect after the parse, for example because of an `args` key with `-` in place of `_` (test_definition.md
-   section 3.2.4; RL40). This runs in the pre-build check directly after `parse_flags()` (instance_a.md section 3.4.1).
+   not take effect after the parse, for example because of an `args` key with `-` in place of `_` (test_definition_3_2.md: 3.2.4; RL40). This runs in the pre-build check directly after `parse_flags()` (instance_a.md section 3.4.1).
 7. Section 1: the post-build detection reads `runner.config` after the build of the runner (instance_a.md sections 3.3
    and 3.4.2) in addition to the pre-build check on parsed flags (section 3.4.1), because three steps of xDiT change
    settings after the parse:
@@ -678,7 +676,7 @@ Coverage: HL90, the xDiT interfaces that the harness uses.
    Item 6 gives the private functions of `cli.py`.
 5. Verify every code link again at xDiT commit `cfaab4d`.
 6. Section 2: the launcher of the harness uses the private functions `_launcher_parser()` and
-   `_shortened_launcher_flag()` of `xfuser/cli.py` (HL120; test_definition.md section 3.1.5.5 and 3.1.6.4). In
+   `_shortened_launcher_flag()` of `xfuser/cli.py` (HL120; test_definition_3_1.md: 3.1.5.5, 3.1.6.4). In
    version 1, the steps of `main()` ([cli.py:181-197](../../../xDiT/xfuser/cli.py#L181-L197)) stay in `main()` (HL90),
    and the launcher copies their order (`future_work/index.md`: 12).
 7. Section 2: the interfaces of xDiT that the rank program uses (instance_a.md sections 2.2, 3 and 4):
@@ -791,9 +789,9 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
 6. Ignore the CI layout check ([tests/component/AGENTS.md](AGENTS.md)).
 7. (Empty.)
 8. Tests for the errors during collection of
-   [test_definition.md](_specification/test_definition.md) section 1.9. These tests run
+   test_definition_1.md: 1.9. These tests run
    pytest several times in one process, for example with `pytester`, so they depend on the reset of the TD70 registry
-   in `pytest_configure` (test_definition.md section 7.4.1).
+   in `pytest_configure` (test_definition_7.md: 7.4.1).
 9. Tests of the path code of
    [component_paths.md](_specification/component_paths.md). They need no model: fake
    objects are enough.
@@ -860,7 +858,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
 17. The imports of the rank program: in a new interpreter, `import harness.instance_rank`, then check that
     `sys.modules` has no `torch` and no `xfuser` module and none of their submodules (instance_a.md section 2.3.3). In
     another new interpreter, `import harness.support` and `import harness.rank_input`, then check that `sys.modules`
-    has no `pytest` module (instance_a.md section 2.3.4; test_definition.md section 1.3).
+    has no `pytest` module (instance_a.md section 2.3.4; test_definition_1.md: 1.3).
 18. `PYTHONOPTIMIZE`: an empty value and integer `0` are allowed, while non-zero or non-integer values are launcher
     failures (TD140; `processes.md`: 11.1). `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS`: the value
     `1` and a value that `int()` rejects are launcher failures, and `0` is not (`processes.md`: 17).

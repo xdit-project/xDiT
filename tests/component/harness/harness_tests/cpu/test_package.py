@@ -79,7 +79,7 @@ def test_relative_entry_that_resolves_to_root_does_not_count(monkeypatch):
 
 def test_inject_self_to_pythonpath_keeps_symbolic_link_root(tmp_path):
     # A process that imported the package through a symbolic link keeps the link in the root, so the entry that it
-    # imported the package from counts as the root (test_definition.md, section 1.3.2.1).
+    # imported the package from counts as the root (test_definition_1.md: 1.3.2.1).
     link = tmp_path / "link"
     link.symlink_to(COMPONENT_ROOT, target_is_directory=True)
     code = """

@@ -13,8 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_settings.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: TD20, TD30, TD40, TD60, TD80, TD90, HL120, HL160.
-   2. Up-to-date specification: [test_definition.md](../test_definition.md), sections 1.9.3, 2.2.1-2.2.3, 2.2.8,
-      3.1, 3.2.1, 3.2.2 and 7.1; [instance_a.md](../instance_a.md), sections 2.2.3 and 3.4.3.
+   2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.9.3, [test_definition_2_2.md](../test_definition_2_2.md): 2.2.1-2.2.3, 2.2.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1, [test_definition_3_2.md](../test_definition_3_2.md): 3.2.1-3.2.2 and [test_definition_7.md](../test_definition_7.md): 7.1; [instance_a.md](../instance_a.md), sections 2.2.3 and 3.4.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 8, 11;
       `processes.md`: 9.1).
    4. Step 01.6: the definitions of E01.6 and E01.7. Notes: [ci_refactoring.md](../future_work/ci_refactoring.md),
@@ -22,40 +21,39 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q08.1: layer 2 changes `args` with the key order of a `dict` update: a key that `args` already has keeps its
-      position, and a new key goes to the end. Layer 3 does the same ([test_definition.md](../test_definition.md),
-      section 3.2).
+      position, and a new key goes to the end. Layer 3 does the same (test_definition_3_2.md: 3.2).
    2. Q08.2: a `bool` for `num_gpus` is a `TypeError`. The general rule: a `bool` where a rule says "not a `bool`"
       is a `TypeError`, and a value of the right type outside its range is a `ValueError`
-      ([test_definition.md](../test_definition.md), section 1.9.3.4). This also answers Q63.2 (Step 62).
+      (test_definition_1.md: 1.9.3.4). This also answers Q63.2 (Step 62).
    3. Q05.2 (Step 05.5.2): no mapping with the name `entry` is a `ValueError` of the entry helper
-      ([test_definition.md](../test_definition.md), section 3.1.1.3).
+      (test_definition_3_1.md: 3.1.1.3).
 6. **Scope and key invariants.**
-   1. **Entry** (TD20; [test_definition.md](../test_definition.md), section 3.1.1). The helper gives the entry
+   1. **Entry** (TD20; test_definition_3_1.md: 3.1.1). The helper gives the entry
       from `yaml_path` and `entry` with the reader of Step 05. If both are `None`, the entry is an empty mapping.
       If only one of them is set, the helper raises an error. A relative `yaml_path` resolves from `os.getcwd()`
-      at the time of the call (section 2.2.1). The helper is in `harness/settings.py`
+      at the time of the call (test_definition_2_2.md: 2.2.1). The helper is in `harness/settings.py`
       ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4). It calls `read_entries()` and the
       selector of Step 05. Only one of `yaml_path` and `entry` set, and an empty list from the selector, are a
-      `ValueError`. If the selector returns several items, the helper may return any of them (section 3.1.1).
-   2. **Fields** (TD30; section 3.1.2). A field of the entry or of `overrides` that is not in the set of field
+      `ValueError`. If the selector returns several items, the helper may return any of them (test_definition_3_1.md: 3.1.1).
+   2. **Fields** (TD30; test_definition_3_1.md: 3.1.2). A field of the entry or of `overrides` that is not in the set of field
       names of Step 05 is an error, also with the value `None`.
-   3. **Merge** (TD30; section 3.1.3). The merged xDiT settings are `dict` objects: a deep copy of the entry,
-      changed by the copy of `overrides` (section 2.2.8).
-      1. `overrides` is a mapping; `None` has the effect of an empty mapping (sections 2.2.3 and 3.1.3.1).
-      2. This step makes the copies of `overrides` that section 2.2.8 defines: `dict()` for `overrides` and for
+   3. **Merge** (TD30; test_definition_3_1.md: 3.1.3). The merged xDiT settings are `dict` objects: a deep copy of the entry,
+      changed by the copy of `overrides` (test_definition_2_2.md: 2.2.8).
+      1. `overrides` is a mapping; `None` has the effect of an empty mapping (test_definition_2_2.md: 2.2.3 and test_definition_3_1.md: 3.1.3.1).
+      2. This step makes the copies of `overrides` that test_definition_2_2.md: 2.2.8 defines: `dict()` for `overrides` and for
          `overrides["args"]` if it is a mapping, and `copy.deepcopy` for their values.
       3. Each field of `overrides` other than `args` replaces the field of the entry. The value `None` removes
-         the field (section 3.1.3.2).
+         the field (test_definition_3_1.md: 3.1.3.2).
       4. `overrides["args"]` with the value `None` removes `args`. A mapping is merged key by key into the `args`
          of the entry, or into an empty mapping if the entry has no `args`; the `args` of the entry must then be
          absent or a mapping, and another value, also `None`, is a `TypeError`. A key with the value `None` is
          removed. Any other value replaces the value of the key as a whole, also a nested mapping. Another type
-         of `overrides["args"]` is an error (section 3.1.3.3).
+         of `overrides["args"]` is an error (test_definition_3_1.md: 3.1.3.3).
       5. The merge keeps the key order of a `dict` update: a replaced key keeps its position, and a key that the
-         entry does not have goes to the end (section 3.1.3.4).
-   4. **Checks** (section 3.1.4).
-      1. `name` is present, otherwise `ValueError`, and it is a `str`, otherwise `TypeError` (sections 1.9.1.3 and
-         3.1.4.1). This step does not call `check_config_name()`: the decorator checks TD80 (section 1.9.1.5; Step
+         entry does not have goes to the end (test_definition_3_1.md: 3.1.3.4).
+   4. **Checks** (test_definition_3_1.md: 3.1.4).
+      1. `name` is present, otherwise `ValueError`, and it is a `str`, otherwise `TypeError` (test_definition_1.md: 1.9.1.3 and
+         test_definition_3_1.md: 3.1.4.1). This step does not call `check_config_name()`: the decorator checks TD80 (test_definition_1.md: 1.9.1.5; Step
          64).
       2. `model` is required and is a non-empty `str`.
       3. `args` is optional. If it is present, it is a mapping whose keys are non-empty strings. Each value, also
@@ -66,12 +64,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). The answer to Q08.2
          answers that a `bool` is a `TypeError`.
       6. `tags`, `entrypoint` and `revision`: no check of their meaning. A present value follows the rules of item
-         6.4.3 for a value of `args` ([test_definition.md](../test_definition.md), section 3.1.4.6).
+         6.4.3 for a value of `args` (test_definition_3_1.md: 3.1.4.6).
    5. **Error classes.** A value of a wrong type raises `TypeError`, and every other error raises `ValueError`.
       The code checks the type of a value before it uses the value
-      ([test_definition.md](../test_definition.md), sections 1.9.3 and 1.9.3.1). The message names the rule. The
-      decorator adds the module and the class (section 1.9.3.2; Step 64).
-   6. **Layer 2** (TD90; section 3.2.2). In `args`, `warmup_calls` is `0`, `num_iterations` is `1` and
+      (test_definition_1.md: 1.9.3, 1.9.3.1). The message names the rule. The
+      decorator adds the module and the class (test_definition_1.md: 1.9.3.2; Step 64).
+   6. **Layer 2** (TD90; test_definition_3_2.md: 3.2.2). In `args`, `warmup_calls` is `0`, `num_iterations` is `1` and
       `use_torch_compile` is `False`. These values replace the values of the merged xDiT settings. If the
       settings have no `args`, this layer adds it. The key order is the order of a `dict` update (Q08.1). The
       function does not change the merged xDiT settings that it gets.
@@ -89,7 +87,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    9. The module imports no torch and no xfuser at module level, because the decorator uses it during collection
       ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11).
    10. This step does not implement the type checks of the other parameters of the configuration call and the
-       copies of the other mapping parameters (Step 63), the order of the checks of section 1.9.1 (Step 64), and
+       copies of the other mapping parameters (Step 63), the order of the checks of test_definition_1.md: 1.9.1 (Step 64), and
        the JSON transport of the settings to the launcher (E52.1 of Step 52 defines it).
 7. **Estimated production code lines.** About 120-130.
 8. **Required tests.**
@@ -117,18 +115,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    4. In a fresh interpreter: the import of the module loads no `torch` and no `xfuser` module. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    5. The entry helper: `yaml_path=None` with `entry=None` gives an empty mapping; only one of `yaml_path` and
       `entry` set is a `ValueError`; a file without a mapping with the name is a `ValueError`; several items with
-      the name give one of them ([test_definition.md](../test_definition.md), sections 3.1.1.1-3.1.1.3). Step
+      the name give one of them (test_definition_3_1.md: 3.1.1.1-3.1.1.3). Step
       05.8.5 holds the test of an item that is not a mapping.
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
       `python -m pytest cpu/test_settings.py` ([harness_tests.md](../harness_tests.md), section 3.3).
    2. Checklist:
       1. the merge, the key order and the split between `TypeError` and `ValueError` agree with
-         [test_definition.md](../test_definition.md), sections 1.9.3 and 3.1;
-      2. the `name` checks agree with [test_definition.md](../test_definition.md), sections 1.9.1.3 and 3.1.4.1,
+         test_definition_1.md: 1.9.3 and test_definition_3_1.md: 3.1;
+      2. the `name` checks agree with test_definition_1.md: 1.9.1.3 and test_definition_3_1.md: 3.1.4.1,
          and the entry rules agree with [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4;
       3. layer 2, `expected_flags` and `expected_fields` agree with
-         [test_definition.md](../test_definition.md), section 3.2.2, and [instance_a.md](../instance_a.md),
+         test_definition_3_2.md: 3.2.2, and [instance_a.md](../instance_a.md),
          section 2.2.3;
       4. the code keeps no reference to a mutable value of the caller;
       5. no import of torch or xfuser.

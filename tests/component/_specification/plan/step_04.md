@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 3. **What runs.**
    1. The script of Step 03, `harness/_temp/spike_wan22.py`, extended.
    2. The configuration of Step 03.3.2, with these changes: the vendor packages are blocked, the attention
-      backends are the defaults of B ([test_definition.md](../test_definition.md), sections 4.2 and 4.3), the
+      backends are the defaults of B ([test_definition_4.md](../test_definition_4.md): 4.2-4.3), the
       weights are fp32, and the dtype audit of IB30 is active around the run and the replays.
    3. The script builds and runs xDiT in this form. It reads the dumps of A that Step 03 wrote into
       `harness/_temp/data/spike/rank<r>/`, replays each dumped call, and compares the results of B with the

@@ -22,7 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), TD50 ([requirements_TD.md](../requirements_TD.md)), TD90, RL10 ([requirements_RL.md](../requirements_RL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.1.1, 2.2 and 7.4.5;
-      [test_definition.md](../test_definition.md) sections 2.1, 3.1.5.5, 3.1.6 and 3.2; [index.md](../index.md)
+      [test_definition_2_1.md](../test_definition_2_1.md): 2.1, [test_definition_3_1.md](../test_definition_3_1.md): 3.1.5.5, 3.1.6 and [test_definition_3_2.md](../test_definition_3_2.md): 3.2; [index.md](../index.md)
       section 2.2.3; the location of E23.6 in the table of Step 23; the locations of E01.1 and E01.4 in the table of
       Step 01; the location of E13.6 in the table of Step 13.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 9.4, 9.7, 11, 12, 16 and 21;
@@ -70,11 +70,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       builder, prints it, and starts it as a subprocess with a plain timeout. It uses no launcher and no pytest. Reason:
       Step 31 runs before the launcher exists, so no launcher enforces the deadlines ([plan.md](../plan.md) section
       3.5.2). The driver has no code for `PYTHONPATH`: it expects `PYTHONPATH` from its starter, and the ranks
-      inherit it ([test_definition.md](../test_definition.md), section 1.3.3;
+      inherit it ([test_definition_1.md](../test_definition_1.md): 1.3.3;
       [harness_tests.md](../harness_tests.md), section 4.3).
    7. **The settings and the flags of the driver.** The driver gets the entry, the merged xDiT settings and the
       forced settings of TD90 from the code of Steps 05 and 08, and the flags, `expected_flags` and `expected_fields`
-      from the flag builder of `harness/ci_shared.py` and from Step 08 (test_definition.md sections 3.1.6 and 3.2;
+      from the flag builder of `harness/ci_shared.py` and from Step 08 (test_definition_3_1.md: 3.1.6 and test_definition_3_2.md: 3.2;
       instance_a.md section 2.2.3). The driver holds no second copy of code of
       [run.py](../../../../../.ci/run.py): the duplicates of CI stay in `harness/ci_shared.py`, which is shared with
       CI and is a subject of the CI refactoring (ci_refactoring.md sections 1.3 and 1.4).

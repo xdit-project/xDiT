@@ -25,8 +25,7 @@ of TD90 (Ulysses degree 8, parallel VAE, `attention_backend: aiter_bf16`), on 8 
       use `functools.wraps` itself
       ([accelerate_utils.py:43-48](../../../../../external/diffusers/src/diffusers/utils/accelerate_utils.py#L43-L48)).
    6. The interceptions saw every call on every rank: 4 calls of each `pipe.transformer` element, 6 calls of each
-      `pipe.transformer_2` element, and 1 call of `pipe.vae.decode`. This agrees with test_definition.md, section
-      3.3.4. The calls start in the same order on all ranks.
+      `pipe.transformer_2` element, and 1 call of `pipe.vae.decode`. This agrees with [test_definition_3_3.md](../test_definition_3_3.md): 3.3.4. The calls start in the same order on all ranks.
 2. **Types of the inputs and the outputs.** The same on all 8 ranks; only storage offsets and values differ.
 
    | Element | Inputs | Output |

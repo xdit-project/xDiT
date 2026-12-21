@@ -28,14 +28,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             `python -m harness.launcher`, and the configuration fixture starts it through the supervisor of
             `run_in_pty()` ([processes.md](../processes.md), sections 1.2 and 1.3).
       2. Fixed by the sources:
-         1. The package is `xDiT/tests/component/harness/` ([test_definition.md](../test_definition.md), section
-            1.3), and a test module imports it with `import harness` (section 2.1).
+         1. The package is `xDiT/tests/component/harness/` ([test_definition_1.md](../test_definition_1.md): 1.3), and a test module imports it with `import harness` ([test_definition_2_1.md](../test_definition_2_1.md): 2.1).
          2. A test module is `xDiT/tests/component/test_c_<model>.py`. `tests/` and `tests/component/` have no
             `__init__.py`, so pytest imports a test module by its basename
-            ([test_definition.md](../test_definition.md), section 1.2).
+            (test_definition_1.md: 1.2).
          3. The command of the ranks runs `-m harness.instance_rank` ([spec_update.md](../../spec_update.md)
             `processes.md`: 11), and the ranks import `harness` through the `PYTHONPATH` that they inherit
-            ([test_definition.md](../test_definition.md), section 1.3.3).
+            (test_definition_1.md: 1.3.3).
          4. A rank imports the module that `XDITTEST_RUNNER_FACTORY` names
             ([instance_a.md](../instance_a.md), section 2.2.6.2).
          5. With the settings of [pytest.ini](../../../../pytest.ini) (no `pythonpath`, no `--import-mode`), a test
@@ -50,7 +49,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             of Python ([terminal.py:89](../../_prototypes/pytest_integration/terminal.py#L89-L89)). With this
             option, Python does not use `PYTHONPATH` and does not put the directory of the script on `sys.path`.
             Thus the supervisor process cannot import `harness` from the working directory or from `PYTHONPATH`.
-      3. Candidate owning file (candidate; the user decides): [test_definition.md](../test_definition.md), section 1.3,
+      3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.3,
          for pytest; [instance_a.md](../instance_a.md), section 2.2.5, for the ranks.
       4. Used by: every `code` and `test` step (verification commands); Step 02 (the mechanism for pytest); Steps 22 and
          30 (the fake runner module in the ranks); Step 29 (the command of the ranks and the milestone driver); Step 58
@@ -67,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          1. The directory of the tests of the harness. No source names it.
          2. Does this directory have an `__init__.py`? Without it, pytest imports each test file by its basename,
             and two collected test files with the same basename stop the session
-            ([test_definition.md](../test_definition.md), section 1.2). Which rule keeps the basenames unique?
+            (test_definition_1.md: 1.2). Which rule keeps the basenames unique?
          3. Does `python -m pytest xDiT/tests/component` collect the tests of the harness together with the test
             modules `test_c_<model>.py`?
          4. Where are the tests of the harness that need a GPU (Steps 50 and 82)? E46.5 (Step 46) holds how a CPU
@@ -105,7 +104,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       2. Fixed by the sources:
          1. When a command names `harness/` or a directory below it, pytest collects a module of `harness/` whose
             name matches `test_*.py` or `*_test.py` as a test module, and a module-level function `test_c` of it
-            becomes a test ([test_definition.md](../test_definition.md), section 1.3.5.2). A module of a package that
+            becomes a test (test_definition_1.md: 1.3.5.2). A module of a package that
             is not a test package must not match `python_files`
             ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), fact 3 and
             consequence 2).
@@ -117,7 +116,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             `harness/call_tracking.py` ([component_paths.md](../component_paths.md), section 1.4), the modules of
             the table of [instance_a.md](../instance_a.md), section 2.3, and `harness/ci_shared.py`
             ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4).
-      3. Candidate owning file (candidate; the user decides): [test_definition.md](../test_definition.md), section 1.3.
+      3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.3.
       4. Used by: Steps 64 and 77 (the module of the decorator); every step that creates a module in `harness/`. The
          entity E62.4 (Step 62) builds on this entity.
       5. User decisions: none.
@@ -169,9 +168,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          1. Does `harness/ci_shared.py` hold only code that has a counterpart in
             [run.py](../../../../../.ci/run.py)? If it does, which module holds the two rules of the entry helper
             that have no counterpart: "both `None` give an empty mapping"
-            ([test_definition.md](../test_definition.md), section 3.1.1.1) and the error "only one of `yaml_path`
-            and `entry` is set" (section 3.1.1.3)? The candidate is the settings module of Step 08.
-         2. Is the rule "skip the items that are not mappings" (section 3.1.1.2) a part of the shared reader?
+            ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.1.1) and the error "only one of `yaml_path`
+            and `entry` is set" (test_definition_3_1.md: 3.1.1.3)? The candidate is the settings module of Step 08.
+         2. Is the rule "skip the items that are not mappings" (test_definition_3_1.md: 3.1.1.2) a part of the shared reader?
             [run.py:621-623](../../../../../.ci/run.py#L621-L623) has no such rule: `Experiment(**bench)` raises
             for such an item.
       2. Fixed by the sources:
@@ -180,8 +179,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             1.4).
          2. Each place of the specification that describes a duplicate has the mark "**Shared with CI**"
             ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.2).
-            [test_definition.md](../test_definition.md), section 3.1.1.2, has the mark for the read of the file and
-            the selection of the entry. Sections 3.1.1.1 and 3.1.1.3 have no mark.
+            test_definition_3_1.md: 3.1.1.2 has the mark for the read of the file and
+            the selection of the entry. test_definition_3_1.md: 3.1.1.1, 3.1.1.3 have no mark.
          3. The harness does not check the entries of a file that it does not select, and CI does
             ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.5.2).
       3. Candidate owning file (candidate; the user decides): [ci_refactoring.md](../future_work/ci_refactoring.md),
@@ -190,41 +189,37 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       5. User decisions: none.
    7. **E01.7: place of the checks of `name`.**
       1. Undefined:
-         1. At which position of the order of [test_definition.md](../test_definition.md), section 1.9.1, does
+         1. At which position of the order of test_definition_1.md: 1.9.1 does
             each of these checks run: `name` is present; `name` is a `str`; `name` follows TD80
             (`check_config_name()`)?
-         2. Thus: does the code of Step 08 that checks the merged xDiT settings (section 3.1.4) call
+         2. Thus: does the code of Step 08 that checks the merged xDiT settings (test_definition_3_1.md: 3.1.4) call
             `check_config_name()`, or does only the decorator (Step 64) call it?
       2. Fixed by the sources:
-         1. Section 1.9.1.3 checks "the merged xDiT settings: TD20, TD30, HL120 and HL160 (section 3.1)", and
-            section 1.9.1.5 checks "the configuration name (TD80, section 7.3)"
-            ([test_definition.md](../test_definition.md)).
-         2. Section 3.1.4.1 says that "`name` is required and follows TD80 (section 7)"
-            ([test_definition.md](../test_definition.md)).
+         1. test_definition_1.md: 1.9.1.3 checks "the merged xDiT settings: TD20, TD30, HL120 and HL160 (test_definition_3_1.md: 3.1)", and
+            test_definition_1.md: 1.9.1.5 checks "the configuration name (TD80, [test_definition_7.md](../test_definition_7.md): 7.3)".
+         2. test_definition_3_1.md: 3.1.4.1 says that "`name` is required and is a `str`. The decorator checks TD80 ([test_definition_7.md](test_definition_7.md): 7.3)".
          3. The decorator checks the type of `name` before it calls `check_config_name()`
-            ([test_definition.md](../test_definition.md), section 1.9.3.1).
+            (test_definition_1.md: 1.9.3.1).
          4. TD80 says that the harness checks the names "together with the TD70 check".
-      3. Candidate owning file (candidate; the user decides): [test_definition.md](../test_definition.md), sections
-         1.9.1 and 3.1.4.1.
+      3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.9.1 and test_definition_3_1.md: 3.1.4.1.
       4. Used by: Steps 08 and 64.
       5. User decisions: none.
 4. **Single-step questions.**
    1. **Step 02.** None.
    2. **Step 03.**
       1. **Q03.1.** Which calls does the spike hook, and on which ranks? Evidence:
-         [test_definition.md](../test_definition.md), section 2.1, lists four component paths for the
+         test_definition_2_1.md: 2.1 lists four component paths for the
          configuration, and [component_paths.md](../component_paths.md), section 5.6.3, gives the expected
          mechanism of each of their elements. No source says which of them a spike uses.
       2. **Q03.2.** Does the spike apply the forced settings of TD90
-         ([test_definition.md](../test_definition.md), section 3.2.2)? Evidence: the entry sets
+         ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.2)? Evidence: the entry sets
          `use_torch_compile: true` ([wan2_2.yaml:23-39](../../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39)).
          TD90 applies to the instances of the harness. No source says if it applies to a spike.
       3. **Q03.3.** How does the script start the ranks, and how does it build and run the runner? Evidence: the
-         sources describe these steps only for the rank program ([test_definition.md](../test_definition.md),
-         section 3.1.7; [instance_a.md](../instance_a.md), section 2.2.6.1) and for the launcher
+         sources describe these steps only for the rank program (test_definition_3_1.md: 3.1.7; [instance_a.md](../instance_a.md), section 2.2.6.1) and for the launcher
          ([spec_update.md](../../spec_update.md) `processes.md`: 11). No source describes them for a spike.
       4. **Q03.4.** Which time limit does the plain `timeout` of one run have? Evidence:
-         [test_definition.md](../test_definition.md), section 6.1, gives the deadlines that the launcher enforces
+         [test_definition_6.md](../test_definition_6.md): 6.1 gives the deadlines that the launcher enforces
          for A. A spike has no launcher, and no source gives a limit for it.
       5. **Q03.5.** Which comparison gives the result of a replay, and which state does the spike restore before
          a replay? Evidence: RL100.6 defines the bitwise comparison of the fidelity check, IA20 defines the
@@ -240,7 +235,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          bind.
       2. **Q04.2.** Which xDiT settings does the spike use for B? Evidence: the sources fix the self-attention
          backend `sdpa_efficient` and the removal of `cross_attention_backend`
-         ([test_definition.md](../test_definition.md), sections 3.2.3, 4.2 and 4.3.2; IB80) and the list of the
+         (test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2, 4.3.2; IB80) and the list of the
          settings that B resets ([spec_update.md](../../spec_update.md) `instance_b.md`: 11). IB10.2, IB10.3 and
          IB10.5 name the other changes without setting names. The complete list is the shared entity E32.1
          (Step 32).
@@ -263,31 +258,31 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          that the audit also sees the operations of the harness. No source says what a spike does.
    4. **Step 05.**
       1. **Q05.1.** What does the flag builder do when `args` is absent or `None`? Evidence: the merged xDiT
-         settings can have no `args` ([test_definition.md](../test_definition.md), section 3.1.4.3).
+         settings can have no `args` (test_definition_3_1.md: 3.1.4.3).
          [run.py:585](../../../../../.ci/run.py#L585-L585) iterates `e.args.items()` without a check, because
          `Experiment` requires `args` ([run.py:84-93](../../../../../.ci/run.py#L84-L93)). Layer 2 always adds
-         `args` ([test_definition.md](../test_definition.md), section 3.2.2), so the callers of the plan give a
+         `args` (test_definition_3_2.md: 3.2.2), so the callers of the plan give a
          mapping. No source says what the function does for another value.
       2. **Q05.2.** Which exception class does the reader raise for a top level that is not a list, and for a
          file without a mapping whose `name` is equal to `entry`? Evidence:
-         [test_definition.md](../test_definition.md), section 3.1.1.3, lists these errors without a class. Section
-         1.9.3 says "A value of a wrong type raises `TypeError`. Every other error raises `ValueError`" for the
+         test_definition_3_1.md: 3.1.1.3 lists these errors without a class. test_definition_1.md: 1.9.3
+         says "A value of a wrong type raises `TypeError`. Every other error raises `ValueError`" for the
          decorator. It does not say if the content of a YAML file is such a value. The decorator of Step 64 reads
          the answer in Step 05.5, because it chains its own exception to the error of the reader.
    5. **Step 06.** None.
    6. **Step 07.** None.
    7. **Step 08.**
       1. **Q08.1.** Which key order does layer 2 give `args`: does a forced key keep the position of a key that
-         `args` already has (a `dict` update, as section 3.1.3.4 says for the merge), or does it go to the end?
-         Evidence: [test_definition.md](../test_definition.md), section 3.2.2, says only that the values "replace
+         `args` already has (a `dict` update, as test_definition_3_1.md: 3.1.3.4 says for the merge), or does it go to the end?
+         Evidence: test_definition_3_2.md: 3.2.2 says only that the values "replace
          the values of the merged xDiT settings". The order of `args` is the order of the flags, and argparse
-         keeps the last of two spellings of one flag (section 3.1.3.4).
+         keeps the last of two spellings of one flag (test_definition_3_1.md: 3.1.3.4).
       2. **Q08.2.** Is a `bool` for `num_gpus` a `TypeError` or a `ValueError`? Evidence:
-         [test_definition.md](../test_definition.md), section 3.1.4.5, says "a positive `int` that is not a
-         `bool`", and section 1.9.3 says "A value of a wrong type raises `TypeError`. Every other error raises
+         test_definition_3_1.md: 3.1.4.5 says "a positive `int` that is not a
+         `bool`", and test_definition_1.md: 1.9.3 says "A value of a wrong type raises `TypeError`. Every other error raises
          `ValueError`". A `bool` is an instance of `int`, and the text does not say on which side of the rule it
          is. The answer is one rule for each place that requires a number. Q63.2 (Step 62) refers to this
-         question and asks only what is specific to `harness.Tolerance` (section 5.1.4).
+         question and asks only what is specific to `harness.Tolerance` ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.4).
    8. **Step 09.**
       1. **Q09.1.** Which code owns the table from an original class to its subclass, and how long does the table
          live? Evidence: [component_paths.md](../component_paths.md), section 5.3.2.5, says "The tracker keeps a
@@ -335,13 +330,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E01.1 | [test_definition.md](../test_definition.md), section 1.3, [harness_tests.md](../harness_tests.md), sections 3.1, 3.2 and 4.3, and [instance_a.md](../instance_a.md), section 2.2.5 |
+   | E01.1 | test_definition_1.md: 1.3, [harness_tests.md](../harness_tests.md), sections 3.1, 3.2 and 4.3, and [instance_a.md](../instance_a.md), section 2.2.5 |
    | E01.2 | [harness_tests.md](../harness_tests.md), sections 2 and 3 |
-   | E01.3 | [test_definition.md](../test_definition.md), section 1.3 |
+   | E01.3 | test_definition_1.md: 1.3 |
    | E01.4 | [harness_tests.md](../harness_tests.md), section 4 |
    | E01.5 | [prototype_changes_new.md](../prototype_changes_new.md) |
-   | E01.6 | [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4, and [test_definition.md](../test_definition.md), section 3.1.1.2 |
-   | E01.7 | [test_definition.md](../test_definition.md), sections 1.9.1.3, 1.9.1.5 and 3.1.4.1 |
+   | E01.6 | [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4, and test_definition_3_1.md: 3.1.1.2 |
+   | E01.7 | test_definition_1.md: 1.9.1.3, 1.9.1.5 and test_definition_3_1.md: 3.1.4.1 |
 
 7. **Pass criteria.**
    1. Each entity E01.1-E01.7 has its file and section in the table of item 6, and the specification text there

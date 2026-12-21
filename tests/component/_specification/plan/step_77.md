@@ -12,14 +12,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    (gate, passed: E65.1, E65.7, E65.8, E65.10). Step 73 has no question for this step.
 3. **Target files.**
    1. `xDiT/tests/component/harness/fixtures.py` (suggested).
-   2. `xDiT/tests/component/harness/config_decorator.py` (mandated: [test_definition.md](../test_definition.md)
-      section 1.3.6): the wiring of the members.
+   2. `xDiT/tests/component/harness/config_decorator.py` (mandated: [test_definition_1.md](../test_definition_1.md): 1.3.6): the wiring of the members.
    3. `<harness tests>/test_case_fixture_wiring.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HLS40 ([requirements_HLS.md](../requirements_HLS.md)), TD10 ([requirements_TD.md](../requirements_TD.md)), TD40, TD140, IA50 ([requirements_IA.md](../requirements_IA.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PI50, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)),
       PM20, PM30, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [index.md](../index.md) sections 3.6.3, 3.6.4, 4.6 and 4.7;
-      [test_definition.md](../test_definition.md) sections 1.5, 1.8 and 8.5; [instance_a.md](../instance_a.md)
+      test_definition_1.md: 1.5, 1.8 and [test_definition_8.md](../test_definition_8.md): 8.5; [instance_a.md](../instance_a.md)
       section 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 9, 10, 11 and 12;
       `statuses.md`: 2 and 10; `checks.md`: 3).
@@ -33,7 +32,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. `xdittest_case` has function scope and runs before the test function of each selected case (TD40;
-      [test_definition.md](../test_definition.md) section 1.5.3; [index.md](../index.md) section 3.6.3). It gets the
+      test_definition_1.md: 1.5.3; [index.md](../index.md) section 3.6.3). It gets the
       result object of the configuration fixture (E62.3) and the case identifier (E62.1).
    2. The fixture has no outcome rule of its own. It uses the aggregator of Step 66 and the outcome resolver of Step
       67 for the statuses, the messages (PM70; E65.1) and the texts of the warnings, through the interfaces of
@@ -42,7 +41,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    3. **Warnings.** Whatever the outcome of the case is, also in a rerun, the fixture issues:
       1. one warning for each call and instance where the call has FIDELITY_FAILED on at least one rank of the
          instance and the fidelity check override flag of the instance is set, with the message of PM80 word for
-         word (PM80, IA50; [test_definition.md](../test_definition.md) section 8.5);
+         word (PM80, IA50; test_definition_8.md: 8.5);
       2. one warning for each instance of the configuration whose rank logs have the instance-level status CRASHED or
          HANGED (PM85; [spec_update.md](../../spec_update.md) `pytest_integration.md`: 9);
       3. one warning for each call, instance and warning text in the `warnings=` fields of the records of the call
@@ -69,9 +68,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       torch and no xfuser at module level: the bodies of the members import the runtime modules. The modules of the
       fixtures and of `test_c` can import pytest and torch at module level
       ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11;
-      [test_definition.md](../test_definition.md) section 1.8).
+      test_definition_1.md: 1.8).
    7. The node ID of a case is `<module path>::<class name>::test_c[<test case ID>]`
-      ([test_definition.md](../test_definition.md) section 1.5; PI50).
+      (test_definition_1.md: 1.5; PI50).
    8. Not in this step: the rules of PM10-PM50 and the texts of the messages (Step 67); the metrics and the checks
       (Steps 69-71); the pass records and the deletion of the data files (Step 72); `record_property`, which follows
       E65.10.
@@ -92,7 +91,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       set (PI30). Step 78 checks the records of the metrics file.
    5. The node IDs of the cases follow PI50.
    6. In a separate interpreter process, `python -m pytest --collect-only` on a test module with a decorated class
-      loads no torch and no xfuser ([test_definition.md](../test_definition.md) section 1.8).
+      loads no torch and no xfuser (test_definition_1.md: 1.8).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_case_fixture_wiring.py`, with the working directory and the
       options that Step 01 records. Also run the tests of Step 64 again.

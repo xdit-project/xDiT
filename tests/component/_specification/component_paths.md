@@ -27,11 +27,10 @@ calls, the path checks at the rank, the interception of calls, the counters, the
    after the loading. A path is a string, and the harness hard-codes no component. If xDiT changes the structure of a
    model, a path that no longer resolves gets a path error (section 4). The other paths stay valid, except for the
    effect of section 4.3.8.
-4. **Code.** Two modules of the harness package ([test_definition.md](test_definition.md), section 1.3) hold the
+4. **Code.** Two modules of the harness package ([test_definition_1.md](test_definition_1.md): 1.3) hold the
    path code:
    1. `harness/component_paths.py`: the syntax and the checks during collection (section 2). It does not import
-      torch, because the decorator uses it during collection ([test_definition.md](test_definition.md), sections 1.8
-      and 4).
+      torch, because the decorator uses it during collection (test_definition_1.md: 1.8 and [test_definition_4.md](test_definition_4.md): 4).
    2. `harness/call_tracking.py`: the path checks at the rank (section 4), the interception (section 5), the
       counters, the selection and the call identifiers (section 6).
 
@@ -89,7 +88,7 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 ### 2.3 Errors during collection
 
 1. The decorator calls `parse_component_path()` for each key of `components`
-   ([test_definition.md](test_definition.md), section 1.9.1.6). These are errors during collection (CP140):
+   (test_definition_1.md: 1.9.1.6). These are errors during collection (CP140):
    1. a path that does not follow the grammar or the rules of section 2.1 (CP30, CP50);
    2. a call number that is not a sequence of ASCII digits (CP60);
    3. the call number 0 on the last element (CP60). The counter of the last element is at least 1 when the rank
@@ -101,7 +100,7 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 
    For a name that is not in NFKC form, the message also gives the NFKC form, for example `filter` for `ﬁlter`.
 3. The decorator raises its own error with the module and the class, chained with `raise ... from`
-   ([test_definition.md](test_definition.md), section 1.9.3).
+   (test_definition_1.md: 1.9.3).
 4. All other path errors need the model. The ranks find them (section 4).
 
 ## 3. Elements and calls
@@ -208,7 +207,7 @@ The rank tests items 2 and 3 during the path checks with a change that it undoes
    1. `root` is the runner model object, `runner.model`, set in
       [runner.py:97](../../../xfuser/runner.py#L97-L97) (CP40);
    2. `case_ids` are the case identifiers of the cases that the rank must run (TD110), in the order of `components`
-      ([test_definition.md](test_definition.md), section 2.2.4).
+      ([test_definition_2_2.md](test_definition_2_2.md): 2.2.4).
 2. The function runs three stages. A path with a path error does not go into the later stages:
    1. the rules of the elements (section 4.2; CP15, CP30-CP50, CP140);
    2. the parents (section 4.3; CP80.5);
@@ -517,7 +516,7 @@ class CallObserver(Protocol):
 2. The rank writes each record to its rank log, without a `case=` field, because one element can serve several cases
    (CP85.6, HLS30). Rank 0 also prints the records to the console. [files.md](files.md) gives the format of the
    records.
-3. Example: the configuration `wan2_2.default.gfx950` of [test_definition.md](test_definition.md), section 2.1, gets
+3. Example: the configuration `wan2_2.default.gfx950` of [test_definition_2_1.md](test_definition_2_1.md): 2.1 gets
    these records:
    1. `call_rule=object mechanism=class_swap element=pipe` with all four cases;
    2. `call_rule=object mechanism=hooks element=pipe.transformer` with `pipe.transformer` and
@@ -569,7 +568,7 @@ Counting is off during the replays, so the interceptions only call the original 
 3. A path without call numbers selects all calls of its last element. Its case checks every call, and it fails if one
    call fails (CP50).
 4. Examples with the configurations of [index.md](index.md), section 2.2.3, where `pipe.transformer` has 4 calls and
-   `pipe.transformer_2` has 6 calls ([test_definition.md](test_definition.md), section 3.3):
+   `pipe.transformer_2` has 6 calls ([test_definition_3_3.md](test_definition_3_3.md): 3.3):
    1. `pipe.transformer_2:5` selects the fifth call of `transformer_2`;
    2. `pipe.transformer:3.blocks[0]` selects the calls of block 0 during the third call of the transformer;
    3. `pipe.vae:0.decode` selects the calls of `decode` while the counter of `vae` is 0 (CP60, CP130). A search for

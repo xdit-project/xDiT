@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. Requirements: HL50 ([requirements_HL.md](../requirements_HL.md)), HL60, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS40, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)), TD115 ([requirements_TD.md](../requirements_TD.md)),
       TD140, RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10, PM20, PM30, PM40, PM50, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) section 9;
-      [test_definition.md](../test_definition.md) section 8; [index.md](../index.md) sections 4.6 and 4.7.
+      [test_definition_8.md](../test_definition_8.md): 8; [index.md](../index.md) sections 4.6 and 4.7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`statuses.md`: 2, 3, 6, 9-11; `checks.md`: 2;
       `pytest_integration.md`: 9, 10, 12; `processes.md`: 22).
    4. Entities: E65.1, E65.5 and E65.7 (Step 65); E62.10 (Step 62).
@@ -25,7 +25,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. **Inputs.** The aggregate of Step 66 for the case; the exit code and the stderr reason of each launcher that
       the configuration fixture ran (TD140); the run mode (PI10); the fidelity check override flag of A and the flag
       that applies to B for the case. The resolver gets the two effective flags: B uses the flag of A when the
-      configuration does not set the flag of B (IA50; [test_definition.md](../test_definition.md) section 8.3), and
+      configuration does not set the flag of B (IA50; test_definition_8.md: 8.3), and
       the configuration types hold that rule. E65.7 gives the signature, in agreement with the result object of
       the configuration fixture (E62.3).
    2. **Warnings.** The resolver returns the warning texts for every decision and every run mode, because the case

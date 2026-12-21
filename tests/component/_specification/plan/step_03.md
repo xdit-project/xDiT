@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 3. **What runs.**
    1. One throwaway script, `harness/_temp/spike_wan22.py` ([harness_tests.md](../harness_tests.md), section
       4.1). No harness code is required.
-   2. The configuration `wan2_2.default.gfx950` as [test_definition.md](../test_definition.md), section 2.1,
+   2. The configuration `wan2_2.default.gfx950` as [test_definition_2_1.md](../test_definition_2_1.md): 2.1,
       defines it: the YAML file, the entry, and the override `num_inference_steps: 5`
       ([index.md](../index.md), section 2.2.3). The entry sets `ulysses_degree: 8`
       ([wan2_2.yaml:23-39](../../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39)). The run uses 8 GPUs.
@@ -38,7 +38,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    that Q03.1 names. A negative answer is also a result.
    1. Does the interception work on the real objects? For each hooked element: which rule and which mechanism of
       [component_paths.md](../component_paths.md), section 3.2, applies, and does it agree with section 5.6.3?
-      Does the interception see each call? [test_definition.md](../test_definition.md), section 3.3.4, expects 4
+      Does the interception see each call? [test_definition_3_3.md](../test_definition_3_3.md): 3.3.4 expects 4
       calls of `pipe.transformer` and 6 calls of `pipe.transformer_2`.
    2. Which Python types do the inputs and the outputs have? For the arguments and for the return value of each
       hooked call: the type of each container and of each leaf; for a tensor, also its class, dtype, device and
@@ -70,14 +70,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `pipe.transformer_2.blocks[0]`, `pipe.transformer_2.blocks[0].attn1`, `pipe.transformer_2.blocks[0].attn2`,
       `pipe.transformer_2.blocks[-1]` and `pipe.vae.decode` (user decision). All 8 ranks hook, dump, read back and
       replay these calls, in the same order.
-   2. Q03.2: yes. The forced settings of TD90 apply ([test_definition.md](../test_definition.md), section 3.2.2).
+   2. Q03.2: yes. The forced settings of TD90 apply ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.2).
    3. Q03.3: the command of item 4.1 starts the ranks with torchrun. Each rank:
       1. calls `setup_logging()` of the xDiT runner;
       2. builds its flags inline, without harness code: the entry, the override `num_inference_steps: 5`, the
-         forced settings of TD90, and the flag rules of CI ([test_definition.md](../test_definition.md), section
-         3.1.6);
-      3. parses the flags with the parser of the xDiT runner ([test_definition.md](../test_definition.md),
-         section 3.1.7) and builds the runner with `xFuserModelRunner(vars(ns))`;
+         forced settings of TD90, and the flag rules of CI ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.6);
+      3. parses the flags with the parser of the xDiT runner (test_definition_3_1.md: 3.1.7) and builds the runner with `xFuserModelRunner(vars(ns))`;
       4. calls `print_args()`, `preprocess_args()` and `initialize()` of the runner;
       5. installs the hooks: a forward pre-hook and a forward hook on each module, and a `functools.wraps` wrapper
          for `pipe.vae.decode`;

@@ -22,14 +22,14 @@ that lets CI and the harness share this code. The refactoring comes after versio
       ([run.py:201-208](../../../../../.ci/run.py#L201-L208), section 2.3). It returns a list. It selects an item only
       if the item is a mapping and `item.get("name") == entry`, and it checks no other item.
 
-   The rules of the entry helper ([test_definition.md](../test_definition.md), section 3.1.1) that have no
+   The rules of the entry helper ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.1) that have no
    counterpart in `run.py` are in `harness/settings.py`: both `yaml_path` and `entry` are `None`; only one of them is
    set; no item has the name `entry`; several items have this name.
 5. **Same results.** For each input that the harness accepts, a duplicate gives the same result as its counterpart in
    `run.py`, also where the behavior of CI is unusual, for example the flag `--<key> None` for a `None` value in an
-   entry ([test_definition.md](../test_definition.md), section 3.1.6). Thus the refactoring does not change the
+   entry (test_definition_3_1.md: 3.1.6). Thus the refactoring does not change the
    results of the harness. The harness differs from CI in these points:
-   1. It rejects more inputs: the checks of [test_definition.md](../test_definition.md), section 3.1.4, and a top
+   1. It rejects more inputs: the checks of test_definition_3_1.md: 3.1.4, and a top
       level of the file that is not a list (`TypeError`). CI accepts an empty mapping as the top level and then
       finds no entry.
    2. It does not check the entries of a file that it does not select, also an item that is not a mapping. CI makes
@@ -41,22 +41,22 @@ that lets CI and the harness share this code. The refactoring comes after versio
 
 1. **Fields of an entry.** The fields of the `Experiment` class ([run.py:84-93](../../../../../.ci/run.py#L84-L93)).
    The harness uses only the set of the field names, because TD30 permits only these fields
-   ([test_definition.md](../test_definition.md), section 3.1.2). The harness does not make an `Experiment`
+   (test_definition_3_1.md: 3.1.2). The harness does not make an `Experiment`
    object: `Experiment` requires the fields `name`, `tags`, `runner`, `model` and `args`, and the harness permits xDiT
-   settings without `tags`, `runner` and `args` ([test_definition.md](../test_definition.md), section 3.1.4).
+   settings without `tags`, `runner` and `args` (test_definition_3_1.md: 3.1.4).
    The refactoring must give the harness the set of the field names, for example as a public constant.
 2. **Entries of a YAML file.** `yaml.safe_load` of a file and the entries of its top-level list
    ([run.py:617-623](../../../../../.ci/run.py#L617-L623)). The harness reads the entries of one file
-   ([test_definition.md](../test_definition.md), section 3.1.1). The refactoring makes a function that reads the
+   (test_definition_3_1.md: 3.1.1). The refactoring makes a function that reads the
    entries of one file.
 3. **Selection of an entry by name.** `_filter_experiments_by_name()`
    ([run.py:201-208](../../../../../.ci/run.py#L201-L208)). The harness needs one entry with a given name
-   ([test_definition.md](../test_definition.md), section 3.1.1). The refactoring makes a public function that
+   (test_definition_3_1.md: 3.1.1). The refactoring makes a public function that
    selects entries by name.
 4. **Command-line flags.** The flag of the model and the flags of `args`
    ([run.py:581-606](../../../../../.ci/run.py#L581-L606)). Both the launcher (via section 2.5.1, taking the torchrun
    options out of them as `xdit` does and giving the other flags to the ranks, which parse them with the parser of the
-   xDiT runner; TD50, HL120, [test_definition.md](../test_definition.md), section 3.1.5-3.1.7) and the configuration
+   xDiT runner; TD50, HL120, test_definition_3_1.md: 3.1.5-3.1.7) and the configuration
    fixture (via section 2.4.3, without `num_gpus`, to build `expected_flags` of the rank input;
    [instance_a.md](../instance_a.md), section 2.2.3) call this flag builder.
    1. In `run.py`, this code is in `command()`, together with the start of the command for each runner
@@ -84,7 +84,7 @@ that lets CI and the harness share this code. The refactoring comes after versio
 ## 3. Code that is not shared
 
 The harness does not need the other code of `run.py`: the download and the cache of the models, the output directory
-(`--output-directory`, [test_definition.md](../test_definition.md), section 3.1.6), the result files, the timings
+(`--output-directory`, test_definition_3_1.md: 3.1.6), the result files, the timings
 and the MAD CSV, the logs of hipBLASLt and MIOpen, the report of the determinism check, and the option
 `--override-args-json`. The `overrides` of a configuration (TD30) have other rules than `--override-args-json`: in
 `overrides`, `None` removes a field or a key.

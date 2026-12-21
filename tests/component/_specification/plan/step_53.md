@@ -42,7 +42,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       ([test_terminal.py:104-112](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py#L104-L112)). Both
       import the module of the harness package without `sys.path.insert`: the test session imports `harness` when pytest
       imports `harness.conftest` ([harness_tests.md](../harness_tests.md), section 3.2), and the child process through
-      the `PYTHONPATH` that it inherits ([test_definition.md](../test_definition.md), section 1.3.3;
+      the `PYTHONPATH` that it inherits ([test_definition_1.md](../test_definition_1.md): 1.3.3;
       [prototype_changes_new.md](../prototype_changes_new.md), item 3).
    5. The tests do not put the prototype directory on `sys.path` (E01.5). Reason: the directory holds
       [harness.py](../../_prototypes/pytest_integration/harness.py), which then hides the package `harness`

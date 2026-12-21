@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. Requirements: HL140, IB10, IB30, IB50, IB80, RL80, RL90, RL100, RL120,
       HLS17 rows 10-15, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.4, 3.4, 6.1, 6.3, 6.4, 7.1, 7.2, 7.3,
-      9 and 10; [test_definition.md](../test_definition.md) sections 3.2 and 4; the definitions that the location
+      9 and 10; [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4; the definitions that the location
       tables of Steps 32, 42 and 46 name for the entities of item 2, and the locations of E01.1 and E01.2 (Step
       01) and of E17.8 (Step 17).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 2, 12, 13, 16, 17;
@@ -48,7 +48,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          post-build stage;
       4. a configuration of B without a backend that E42.5 rejects: no UNSUPPORTED.
    2. **Expected settings of B** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 19;
-      [test_definition.md](../test_definition.md) section 3.2.4): with the settings of layer 3 (Step 33),
+      test_definition_3_2.md: 3.2.4): with the settings of layer 3 (Step 33),
       `gemm_quantization` `none` and a removed `cross_attention_backend` give no UNSUPPORTED; an `args` key
       `cross-attention-backend` gives the instance-level UNSUPPORTED.
    3. **Dtype audit** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12; `instance_b.md`: 17):

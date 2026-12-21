@@ -5,7 +5,7 @@ applies. The section numbers of the README refer to
 [_prototypes/pytest_integration/README.md](../_prototypes/pytest_integration/README.md).
 
 1. **Hidden from the component tests.** `collect_ignore` of `xDiT/tests/component/conftest.py` contains
-   `_prototypes` ([test_definition.md](test_definition.md), section 1.3.1). Thus a run of the directory
+   `_prototypes` ([test_definition_1.md](test_definition_1.md): 1.3.1). Thus a run of the directory
    `xDiT/tests/component` or of a parent directory does not collect the prototype tests. The prototype tests are for
    manual runs only.
 2. **A `pytest.ini` of the prototype.** The prototype gets the file `_prototypes/pytest_integration/pytest.ini` with

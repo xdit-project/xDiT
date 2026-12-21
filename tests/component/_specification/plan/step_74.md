@@ -12,16 +12,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    passed: E62.2, E62.4, E62.5, E62.6, E62.7, E62.9) and Step 73 (gate: Q74.1, Q74.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/plugin.py` (suggested; E62.4 gives the mechanism and can give another module).
-   2. `xDiT/tests/component/conftest.py` (mandated: [test_definition.md](../test_definition.md), section 1.3.1; design
+   2. `xDiT/tests/component/conftest.py` (mandated: [test_definition_1.md](../test_definition_1.md): 1.3.1; design
       basis of the additions: [pytest_integration.md](../pytest_integration.md) sections 1.3 and 1.5). The file exists
       from Step 02 on; this step adds only what E62.4 requires and keeps `collect_ignore = ["harness", "_prototypes"]`
-      ([test_definition.md](../test_definition.md), section 1.3.1).
+      (test_definition_1.md: 1.3.1).
    3. `<harness tests>/test_session_mode.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), HL15 ([requirements_HL.md](../requirements_HL.md)), HL120, TD70, TM60 ([requirements_TM.md](../requirements_TM.md)), PI10, PI20, PI30, PI40,
       PI50, PI60.2, FD10, FD20; [requirements_appendix_a.md](../requirements_appendix_a.md) (`check_roots()`,
       `parse_tstcase_id()`, `config_dir()`).
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) section 7.4.1; [index.md](../index.md)
+   2. Up-to-date specification: [test_definition_7.md](../test_definition_7.md): 7.4.1; [index.md](../index.md)
       sections 3.6.1 and 4.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 2, 3 and 6; `files.md`: 1, 2,
       4 and 16).
@@ -32,7 +32,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          [prototype_changes.md](../prototype_changes.md) section 2.6.2): TD10 and TD40 make them members of the
          configuration class ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 1);
       2. the module names `test_*.py` of [pytest_integration.md](../pytest_integration.md) section 1.1:
-         [test_definition.md](../test_definition.md) section 1.2 gives `test_c_<model>.py`;
+         test_definition_1.md: 1.2 gives `test_c_<model>.py`;
       3. the lock and the marker file ([pytest_integration.md](../pytest_integration.md) sections 3.4 and 3.6;
          [prototype_changes.md](../prototype_changes.md) section 2.8): FD10 and PI60 apply
          ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 2; `files.md`: 1), and E62.9 holds the
@@ -45,7 +45,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       the paths `--xdit_data_dir` (default `./_data`) and `--xdit_metrics_dir` (default `./_metrics`).
    2. `pytest_configure` empties the TD70 registry with the function of Step 64. Reason: the tests of the harness
       run pytest several times in one process, and a registry of the process would give false errors
-      ([test_definition.md](../test_definition.md) section 7.4.1).
+      (test_definition_7.md: 7.4.1).
    3. pytest loads the plugin as E62.4 defines. The answer to Q74.1 gives the handling of the pytest version (PI50).
    4. The session fixture (its name and the way it exposes its data: E62.2):
       1. It resolves `--xdit_data_dir` and `--xdit_metrics_dir` to absolute paths, relative paths from
@@ -89,7 +89,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    5. Recognition (E62.5): another test function of a configuration class and a test of another module are not
       cases of the harness.
    6. Registry: two sessions in one process that import the same test module give no error of a duplicate name
-      ([test_definition.md](../test_definition.md) section 7.4.1; `pytester` as E62.7 defines).
+      (test_definition_7.md: 7.4.1; `pytester` as E62.7 defines).
    7. The handling of the pytest version, as the answer to Q74.1 gives it.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_session_mode.py`, with the working directory and the options

@@ -36,10 +36,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             ([spec_update.md](../../spec_update.md) `processes.md`: 12).
          2. The xDiT settings go to the launcher as strict JSON (`allow_nan=False`, HL160, no float-string decoding;
             [spec_update.md](../../spec_update.md) `processes.md`: 9.1). All fields of the merged xDiT settings hold
-            only JSON types and finite floats ([test_definition.md](../test_definition.md) section 3.1.4).
+            only JSON types and finite floats ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.4).
          3. The launcher gets `num_gpus` absent, `None`, or a positive `int`
-            ([spec_update.md](../../spec_update.md) `processes.md`: 8; [test_definition.md](../test_definition.md)
-            section 3.1.4.5).
+            ([spec_update.md](../../spec_update.md) `processes.md`: 8; test_definition_3_1.md: 3.1.4.5).
          4. The configuration fixture makes `expected_flags`, `expected_fields` and `reference`, and the launcher
             builds the rank input from its own input ([instance_a.md](../instance_a.md) section 2.2.1;
             [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8).
@@ -57,16 +56,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             `harness.Deadlines` is code of Step 63, and M3 (Step 61) runs without pytest.
          3. The checks of the launcher on the values that it gets.
          4. The step that implements and tests the table of the twelve defaults of
-            [test_definition.md](../test_definition.md) section 6.1 (six deadlines, for A and for B). Candidates:
+            [test_definition_6.md](../test_definition_6.md): 6.1 (six deadlines, for A and for B). Candidates:
             Step 63, if the pytest side replaces `None`; Step 58, if the launcher replaces it. With the first
             answer, the code that the answer of Q61.1 names gives all six values to the launcher in M3.
       2. Fixed by the sources: the six fields `loading`, `run`, `after_run`, `cleanup`, `call` and `since_last_record`
-         with separate defaults for A and B ([test_definition.md](../test_definition.md) section 6.1; TD100);
+         with separate defaults for A and B (test_definition_6.md: 6.1; TD100);
          `harness.Deadlines` is a frozen dataclass whose fields are a positive `datetime.timedelta` or `None`
-         (section 6.2); `deadlines` gives the deadlines of A and `reference.deadlines` those of B (section 6.3); the
-         decorator checks the types and positive values during collection (section 6.4).
-      3. Candidate owning file: [processes.md](../processes.md), or [test_definition.md](../test_definition.md)
-         section 6 (candidate; the user decides).
+         (test_definition_6.md: 6.2); `deadlines` gives the deadlines of A and `reference.deadlines` those of B (test_definition_6.md: 6.3); the
+         decorator checks the types and positive values during collection (test_definition_6.md: 6.4).
+      3. Candidate owning file: [processes.md](../processes.md), or test_definition_6.md: 6 (candidate; the user decides).
       4. Used by: Steps 56, 58, 59, 61, 63, 76.
       5. User decisions: none.
    3. **E52.3: the ownership of the process tree.**
@@ -125,7 +123,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             (`grace_period` of `run_in_pty()`).
          3. Where the value lives: the constant `DEFAULT_GRACE_PERIOD` of `terminal.py`, an argument that the
             configuration fixture gives, or a field of the launcher input (E52.1). No field of `harness.Deadlines`
-            ([test_definition.md](../test_definition.md) section 6.1) and no option of PI20 holds it.
+            (test_definition_6.md: 6.1) and no option of PI20 holds it.
          4. The relation to the 30-second shutdown of torchrun (E52.3.1.6).
          5. How the tests of the harness get a short value: the hang scenarios of Steps 58 and 59, and those of
             Step 79 through pytest. A test with a process that ignores SIGTERM waits one full grace period.
@@ -215,7 +213,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          ([instance_a.md](../instance_a.md) section 6.5.3; [spec_update.md](../../spec_update.md) `processes.md`:
          20; [torch-nccl-barrier-timeout.md](../_facts/torch-nccl-barrier-timeout.md), which says that no run
          showed the timeout). The defaults of B are 20 minutes for `run` and 10 minutes for `since_last_record`
-         ([test_definition.md](../test_definition.md) section 6.1). The `gloo` backend of the CPU tests has a
+         (test_definition_6.md: 6.1). The `gloo` backend of the CPU tests has a
          30-minute default (the same fact file, item 1), so the CPU tests cannot show this behavior.
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 56, 58, 59, 61, 84.
@@ -262,7 +260,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          [spec_update.md](../../spec_update.md) (`processes.md`: 14.2) speaks only of a rank that does not exit. The
          launcher sees only torchrun, not the rank processes. With the defaults, `cleanup` (2 minutes) is shorter
          than `since_last_record` (5 or 10 minutes), so the case needs a configuration with `cleanup` above
-         `since_last_record`. [test_definition.md](../test_definition.md) section 6.4 has a rule of this kind only
+         `since_last_record`. test_definition_6.md: 6.4 has a rule of this kind only
          for `call`.
    5. Step 57:
       1. **Q57.1.** What does the launcher do when a deletion of TD150 fails for a reason other than a missing file?

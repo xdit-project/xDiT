@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    without harness code.
 3. **What runs.**
    1. The harness code of Steps 14-29, with the configuration `wan2_2.default.gfx950` of
-      [test_definition.md](../test_definition.md) section 2.1, with the override `num_inference_steps: 5`, on 8 GPUs.
+      [test_definition_2_1.md](../test_definition_2_1.md): 2.1, with the override `num_inference_steps: 5`, on 8 GPUs.
       The entry has `ulysses_degree` 8 (index.md section 2.2.3).
    2. The milestone driver of Step 29 starts torchrun directly. The run uses no launcher and no pytest.
    3. `XDITTEST_RUNNER_FACTORY` is absent from the environment, so the factory is `xfuser.runner:xFuserModelRunner`

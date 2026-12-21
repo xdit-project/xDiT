@@ -14,7 +14,7 @@ attributes crashes and hangs.
 4. **torchrun.** The launcher starts `python -m torch.distributed.run` with the same options that the xDiT CLI uses
    ([cli.py:131-142](../../../xfuser/cli.py#L131-L142)), but with the worker module of the harness instead of
    `xfuser.runner`. The number of workers (`--nproc_per_node`) is the `num_gpus` field of the merged entry
-   ([test_definition.md](test_definition.md), section 3.1). Without it, the launcher computes the number as the
+   ([test_definition_3_1.md](test_definition_3_1.md): 3.1). Without it, the launcher computes the number as the
    xDiT CLI does ([cli.py:122-127](../../../xfuser/cli.py#L122-L127)).
 5. **Workers.** One worker for each rank: `python -m harness.worker`.
 
@@ -35,7 +35,7 @@ attributes crashes and hangs.
 ## 4. Deadlines
 
 1. The launcher enforces the deadlines, because it is the parent of torchrun.
-2. The defaults are in [test_definition.md](test_definition.md), section 6:
+2. The defaults are in [test_definition_6.md](test_definition_6.md): 6:
    1. **init:** from the start of the launcher to the record "init done" of the slowest rank;
    2. **pipeline run:** from the record "pipeline start" to the record "pipeline end" of the slowest rank;
    3. **each replayed call:** the time since the last progress record of the slowest rank, during the replays.

@@ -203,7 +203,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    2. The harness checks the definitions of the configurations, for example the merged xDiT settings (TD20, TD30,
       HL120), the configuration names (TD70, TD80), the path errors that need no model (CP60, CP140) and the lengths of
       the metrics file names (FD40). Each of these errors is an error during collection.
-      [test_definition.md](test_definition.md), section 1.9, lists all of them.
+      [test_definition_1.md](test_definition_1.md): 1.9 lists all of them.
    3. The `pytest_generate_tests()` hook of each configuration class makes one case for each component path (PI60.1, PI50).
 2. **Session start.** A session fixture resolves `--xdit_data_dir` and `--xdit_metrics_dir` (FD10). It selects the
    run mode for the whole session (PI40, PI60.2). In a fresh run, it then deletes the directories in `--xdit_data_dir`

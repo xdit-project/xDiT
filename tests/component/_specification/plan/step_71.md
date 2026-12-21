@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. Requirements: TM10 ([requirements_TM.md](../requirements_TM.md)), TM20, TM30, TM35, TM60, TM70, PM40, PM50, PM60,
       PM70.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 7.4 and 9;
-      [test_definition.md](../test_definition.md) section 5.1; [index.md](../index.md) section 4.7.
+      [test_definition_5_1.md](../test_definition_5_1.md): 5.1; [index.md](../index.md) section 4.7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 2-4, 6, 7, 12).
    4. Entities: E65.1-E65.7, E65.9 and E65.10 (Step 65).
    5. Design basis: [pytest_integration.md](../pytest_integration.md) section 5 (section 5.3 conflicts with the

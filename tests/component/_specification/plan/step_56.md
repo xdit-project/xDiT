@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: TD100, TD110, TD120.2.1, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, RL125, RL130,
       HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HL120 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) section 6;
+   2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6;
       [instance_a.md](../instance_a.md) sections 2.1.2, 2.5.2, 2.5.4, 5.6.5, 5.7, 6, 7 (paragraph "Deadlines"), 8.1
       and 8.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 3, 14, 15, 20, 23, 25).

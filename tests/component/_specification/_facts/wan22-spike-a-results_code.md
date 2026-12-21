@@ -45,7 +45,7 @@ import yaml
 YAML_PATH = Path("/app/.ci/benchmark_configs/wan2_2.yaml")
 ENTRY = "wan2_2.default.gfx950"
 OVERRIDE_ARGS = {"num_inference_steps": 5}
-# TD90 (test_definition.md, section 3.2.2).
+# TD90 (test_definition_3_2.md: 3.2.2).
 FORCED_ARGS = {"warmup_calls": 0, "num_iterations": 1, "use_torch_compile": False}
 ELEMENTS = [
     "pipe.transformer",
@@ -60,7 +60,7 @@ ELEMENTS = [
     "pipe.transformer_2.blocks[-1]",
     "pipe.vae.decode",
 ]
-# test_definition.md, section 3.3.4: 4 calls of `transformer`, 6 of `transformer_2`; each block and attention module
+# test_definition_3_3.md: 3.3.4: 4 calls of `transformer`, 6 of `transformer_2`; each block and attention module
 # runs once per transformer call. The pipeline decodes once.
 EXPECTED_CALLS = {e: {"transformer": 4, "transformer_2": 6, "vae": 1}[e.split(".")[1]] for e in ELEMENTS}
 # component_paths.md, section 5.6.3. Elements that the section does not list get "not listed".
@@ -100,7 +100,7 @@ def _json_float(x: float) -> float | str:
 
 
 def build_flags() -> list[str]:
-    """Flags of the entry with the override and TD90, by the CI rules (test_definition.md, section 3.1.6)."""
+    """Flags of the entry with the override and TD90, by the CI rules (test_definition_3_1.md: 3.1.6)."""
     entries = yaml.safe_load(YAML_PATH.read_text())
     entry = next(e for e in entries if isinstance(e, dict) and e.get("name") == ENTRY)
     args = copy.deepcopy(entry.get("args") or {})
@@ -127,7 +127,7 @@ def parse_flags(flags: list[str]):
     from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 
     ns = xFuserArgs.add_runner_args(FlexibleArgumentParser(description="xFuser Arguments")).parse_args(flags)
-    # Check after the parse (test_definition.md, section 3.2.4.1).
+    # Check after the parse (test_definition_3_2.md: 3.2.4.1).
     for key, value in FORCED_ARGS.items():
         if getattr(ns, key) != value:
             raise RuntimeError(f"forced setting {key}={value!r} did not take effect: {getattr(ns, key)!r}")

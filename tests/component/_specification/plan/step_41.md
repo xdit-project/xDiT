@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    04 show if B builds and runs on this machine with the vendor packages blocked.
 3. **What runs.**
    1. The real harness code, with the configuration `wan2_2.default.gfx950` of
-      [test_definition.md](../test_definition.md) section 2.1, with the override `num_inference_steps: 5`, on 8
+      [test_definition_2_1.md](../test_definition_2_1.md): 2.1, with the override `num_inference_steps: 5`, on 8
       GPUs.
    2. The milestone driver of Step 29, with the additions of Step 40, starts torchrun directly. The run uses no
       launcher and no pytest. `XDITTEST_RUNNER_FACTORY` is absent from the environment, so the factory is

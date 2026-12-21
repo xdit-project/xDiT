@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 4. **Authoritative references.**
    1. Requirements: UC2 ([requirements_UC.md](../requirements_UC.md)), UC10, HL50, HL60, HL130, HL140, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), IA50 ([requirements_IA.md](../requirements_IA.md)), IA60,
       IA80, TD100, TD115, TD120, TD140, TD200, RL125 ([requirements_RL.md](../requirements_RL.md)), FD30.5 ([requirements_FD.md](../requirements_FD.md)), FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90.
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 6 and 8;
+   2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6 and [test_definition_8.md](../test_definition_8.md): 8;
       [instance_a.md](../instance_a.md) sections 2.2.6 and 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 15, 16, 20, 21.6
       and 24.1; `statuses.md`: 2, 9, 10 and 11; `pytest_integration.md`: 9, 10 and 12; `processes.md`: 17 and 22).
@@ -42,7 +42,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       2. in A, with the flag of A set: the failed check does not fail the case, and the case fixture issues the
          warning of PM80 with the call identifier, the ranks and the instance;
       3. in B: the flag of B decides, and without a flag of B the flag of A applies
-         ([test_definition.md](../test_definition.md) section 8.3).
+         (test_definition_8.md: 8.3).
    5. **Exception in a replay on one rank** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`:
       24.1): the case fails, also when the flag of the instance is set (IA50).
    6. **Crash of one rank** (IA80, TD120):
@@ -51,7 +51,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       3. in both scenarios, each case gets the warning of PM85 for the instance that crashed.
    7. **Hang of one rank**, also a hang inside a replay
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.1), with short deadlines in
-      `harness.Deadlines` of the configuration ([test_definition.md](../test_definition.md) section 6; TD100): the
+      `harness.Deadlines` of the configuration (test_definition_6.md: 6; TD100): the
       launcher kills the instance, the records have HANGED, the outcomes follow as in item 6, and each case gets
       the warning of PM85. E52.4 and E52.6 decide how long such a test runs.
    8. **Crash and hang in phase=cleanup** (RL125; [spec_update.md](../../spec_update.md)

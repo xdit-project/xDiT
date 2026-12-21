@@ -8,7 +8,7 @@ instance A. B runs the same program, with its own steps at the extension points 
 
 1. A runs the components as production runs them, in eager mode (IA10, TD90).
 2. The run arguments of A are the xDiT settings of A: the merged xDiT settings with the forced settings of TD90
-   ([test_definition.md](test_definition.md), sections 3.2.1 and 3.2.2). A uses the kernels, the quantization and
+   ([test_definition_3_2.md](test_definition_3_2.md): 3.2.1-3.2.2). A uses the kernels, the quantization and
    the communication that these settings select.
 3. A differs from production in these points:
    1. the overrides of the configuration (TD30) and the forced settings (TD90). Note that forcing `use_torch_compile`
@@ -47,7 +47,7 @@ instance A. B runs the same program, with its own steps at the extension points 
    | cleanup | RL125 | releases the resources of the xDiT runner | 8 | `cleanup` |
    | after `finished=true` | RL130 | exits | 8 | `since_last_record` |
 
-   A name in the last column is a field of `harness.Deadlines` ([test_definition.md](test_definition.md), section 6),
+   A name in the last column is a field of `harness.Deadlines` ([test_definition_6.md](test_definition_6.md): 6),
    which gives the deadlines of TD100.1-TD100.4. A phase deadline ends at the next `phase=` record or at
    `finished=true` (TD100).
 3. **Differences from `main()` of the xDiT runner** ([runner.py:196-214](../../../xfuser/runner.py#L196-L214)). In the
@@ -65,7 +65,7 @@ instance A. B runs the same program, with its own steps at the extension points 
    5. It never calls `profile()`. A configuration with `profile` is UNSUPPORTED (TD200, section 3.4).
    6. It calls `run()` once in phase=run (section 5) and calls no saver (`save()`,
       [runner.py:166-193](../../../xfuser/runner.py#L166-L193)). Thus the harness needs no `--output-directory`
-      ([test_definition.md](test_definition.md), section 3.1.6.3).
+      ([test_definition_3_1.md](test_definition_3_1.md): 3.1.6.3).
    7. The barrier of section 6, phase=after_run (with its ending barrier), phase=replay and the barrier of section 8.1
       come between `run()` and `cleanup()`.
    8. It ends the process with `os._exit()` (section 2.7).
@@ -97,10 +97,10 @@ instance A. B runs the same program, with its own steps at the extension points 
    |---|---|---|
    | `instance` | `"A"` or `"B"` | The instance of the rank. |
    | `config_dir` | `str` | The absolute path of the configuration directory in `--xdit_data_dir` (FD20). It exists when the rank starts (PI60.3). The rank log and the data files go into it (RL10, TD75). |
-   | `flags` | list of `str` | The runner flags: the command-line flags of the instance without the torchrun options (TD50, HL120; [test_definition.md](test_definition.md), section 3.1.6.4). |
-   | `expected_flags` | list of `str` | The flags of only the settings that layers 2 and 3 of [test_definition.md](test_definition.md), section 3.2, set, built with the flag builder of [test_definition.md](test_definition.md), section 3.1.6. Thus the first two items are `--model` and the model. The rank parses them for the check of section 3.4.3. |
+   | `flags` | list of `str` | The runner flags: the command-line flags of the instance without the torchrun options (TD50, HL120; test_definition_3_1.md: 3.1.6.4). |
+   | `expected_flags` | list of `str` | The flags of only the settings that the layers of test_definition_3_2.md: 3.2.2-3.2.3 set, built with the flag builder of test_definition_3_1.md: 3.1.6. Thus the first two items are `--model` and the model. The rank parses them for the check of section 3.4.3. |
    | `expected_fields` | list of `str` | The names of the settings that layers 2 and 3 set or remove, as the parser of the xDiT runner names them (the `dest` of the option, for example `use_torch_compile`). Section 3.4.3 checks these fields. |
-   | `cases` | list of `str` | The case identifiers of the selected cases, in the order of `components` ([test_definition.md](test_definition.md), section 2.2.4). It is not empty. |
+   | `cases` | list of `str` | The case identifiers of the selected cases, in the order of `components` ([test_definition_2_2.md](test_definition_2_2.md): 2.2.4). It is not empty. |
    | `reference` | `dict[str, object] \| None` | In B only: the parameters of B that the rank uses, for example the reference dtype (IB10.1). [instance_b.md](instance_b.md) defines and validates its inner fields in `InstanceB.__init__()`. The JSON object of A has no `"reference"` key, and `RankInput.reference` is `None` in A. |
 
 4. **Check.** `RankInput.__post_init__()` and `RankInput.to_json()` require `reference is None` for `"A"` (omitting
@@ -122,7 +122,7 @@ instance A. B runs the same program, with its own steps at the extension points 
       ([runner.py:18-22](../../../xfuser/runner.py#L18-L22)).
 
    The rank imports `harness` through the `PYTHONPATH` that it inherits through the launcher and torchrun
-   ([test_definition.md](test_definition.md), section 1.3.3). The launcher has no code for this.
+   ([test_definition_1.md](test_definition_1.md): 1.3.3). The launcher has no code for this.
 6. **Runner factory** (HL20, HL140). The environment variable `XDITTEST_RUNNER_FACTORY` names the factory of the
    runner as `<module>:<qualified name>`. When the variable is absent from `os.environ`, the factory is
    `xfuser.runner:xFuserModelRunner`. If the variable is present with an empty string `""`, it is treated as set to an
@@ -151,7 +151,7 @@ instance A. B runs the same program, with its own steps at the extension points 
       `xFuserModelRunner` when `factory is None` (section 3.3), so the API that benchmarks use (HL100) does not read
       the variable.
    3. **Reason for an environment variable.** It reaches the ranks through pytest, the launcher and torchrun, and the
-      configuration call ([test_definition.md](test_definition.md), section 2.2) and the pytest options (PI20) need no
+      configuration call (test_definition_2_2.md: 2.2) and the pytest options (PI20) need no
       parameter for it.
    4. **Guard.** A variable that stays set by mistake replaces the xDiT runner in a real run. Thus the rank writes the
       record `runner_factory=<value>` when the variable is present in `os.environ`, and rank 0 (`int(LOCAL_RANK) == 0`)
@@ -159,7 +159,7 @@ instance A. B runs the same program, with its own steps at the extension points 
 
 ### 2.3 Modules
 
-All modules are in the harness package ([test_definition.md](test_definition.md), section 1.3).
+All modules are in the harness package (test_definition_1.md: 1.3).
 
 | Module | Content | Dependencies |
 |---|---|---|
@@ -186,8 +186,7 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
 3. **Imports before `process_setup()`** (IB10.4). The rank program imports no torch and no xfuser before it calls
    `process_setup()`. B's `process_setup()` imports torch itself, after it blocks the vendor packages (IB10.4). Thus `harness/__init__.py`, which the start of `harness.instance_rank` imports first,
    `instance_rank.py`, `rank_input.py`, `extension_points.py`, `instance_b.py`, `rank_log.py`, `support.py`,
-   `replay_lists.py`, and the modules that they import at module level do not import torch or xfuser. [test_definition.md](test_definition.md),
-   section 1.3, states the rule for `harness/__init__.py`. `xfuser.runner` imports torch at module level
+   `replay_lists.py`, and the modules that they import at module level do not import torch or xfuser. test_definition_1.md: 1.3 states the rule for `harness/__init__.py`. `xfuser.runner` imports torch at module level
    ([runner.py:3](../../../xfuser/runner.py#L3-L3)), so the rank imports `xdit_runner.py`, `device.py`,
    `call_tracking.py`, `capture.py`, `data_files.py`, `after_run.py` and `replay.py` only after `process_setup()`.
    1. Reason for the rule for torch: `import torch` loads the device backends that installed packages register as
@@ -198,7 +197,7 @@ All modules are in the harness package ([test_definition.md](test_definition.md)
 4. **Benchmarks** (HL100). `xdit_runner.py`, `support.py`, `data_files.py`, `device.py`, and `weights_only_env.py`,
    like `component_paths.py` and `call_tracking.py` ([component_paths.md](component_paths.md), section 1.4), use
    neither the rank log nor pytest. Benchmark scripts can use them. `harness/__init__.py` imports no harness module and
-   no pytest at module level ([test_definition.md](test_definition.md), section 1.3), so an import of these modules
+   no pytest at module level (test_definition_1.md: 1.3), so an import of these modules
    imports no pytest.
 
 ### 2.4 Extension points
@@ -437,7 +436,7 @@ The rank writes `phase=initialization` and does the steps of this section in thi
 1. The rank writes the record `flags=<the runner flags>` (HL80). The record comes before the parse, so the rank log
    shows the input of a parse that fails.
 2. `parse_flags()` of `xdit_runner.py` parses the runner flags with the parser of the xDiT runner (TD50,
-   [test_definition.md](test_definition.md), section 3.1.7):
+   test_definition_3_1.md: 3.1.7):
    `xFuserArgs.add_runner_args(FlexibleArgumentParser(description="xFuser Arguments")).parse_args(flags)`, as
    `main()` does ([runner.py:198-199](../../../xfuser/runner.py#L198-L199)).
 3. On an error, argparse prints its message to stderr and raises `SystemExit(2)`, because
@@ -497,7 +496,7 @@ The rank writes `phase=initialization` and does the steps of this section in thi
       or if the user selects `Reference(self_attention_backend="aiter_fp8")` on MiniMax-H3 (whose `_validate_config()`
       imports `aiter` at [minimax_h3.py:779-784](../../../xfuser/model_executor/models/runner_models/minimax_h3.py#L779-L784)),
       running `build_runner()` first crashes inside `_validate_config()` instead of reporting `UNSUPPORTED` as required
-      by [test_definition.md](test_definition.md), section 3.2.4, and IB80. Checking expected settings, explicit IB80
+      by test_definition_3_2.md: 3.2.4, and IB80. Checking expected settings, explicit IB80
       backends, and explicit unsupported flags right after `parse_flags()` returns `UNSUPPORTED` cleanly and avoids
       loading xDiT's runtime and initializing `torch.distributed` for those configurations.
    2. **Why a post-build check is still needed after `build_runner()`:** Some unsupported conditions depend on defaults
@@ -544,7 +543,7 @@ The rank writes `phase=initialization` and does the steps of this section in thi
       and `pre_build_support_facts(actual)` of `xdit_runner.py` read only `config` (or `actual`) and
       `xfuser.core.attention.registry` — they read no private attribute of `xFuserModelRunner`, matching the fake-runner
       contract of section 2.2.6.1.
-3. **Expected settings** ([test_definition.md](test_definition.md), section 3.2.4). `parse_flags()` of
+3. **Expected settings** (test_definition_3_2.md: 3.2.4). `parse_flags()` of
    `xdit_runner.py` parses `expected_flags` (section 2.2) with the parser of section 3.2. For each name in
    `expected_fields`, the field with that name in `actual` must be equal (`==`) to the field with that name in
    `expected`. A field that is missing in one of the two parses does not match. The reason names the field and both
@@ -846,7 +845,7 @@ to which they apply, and its record gives the problem (section 5.5).
    7.5), [files.md](files.md) defines a closed set of deterministic-order permitted input containers (excluding
    `set`/`frozenset` containing tensors and arbitrary unknown container subclasses, and rejecting `BaseOutput` or
    non-`str` mapping keys if order or naming is not deterministic). It names each value with the syntax of the output
-   names of TM40 ([test_definition.md](test_definition.md), section 5.2), relative to the arguments: for example
+   names of TM40 ([test_definition_5_2.md](test_definition_5_2.md): 5.2), relative to the arguments: for example
    `args[0]`, `kwargs["hidden_states"]` or `kwargs["x"][1].hidden` (where `.hidden` is a field of a non-mapping
    dataclass). A reason or a warning names the inputs with these names. Reason: the warnings reach the user through
    PM90, and one syntax for the inputs and the outputs is easier to read.
@@ -863,7 +862,7 @@ to which they apply, and its record gives the problem (section 5.5).
 
 `save_outputs(path, result)` of `data_files.py` saves the return value of the call (RL60.4):
 
-1. It walks the return value with the walk of TM40 ([test_definition.md](test_definition.md), section 5.2), including
+1. It walks the return value with the walk of TM40 (test_definition_5_2.md: 5.2), including
    active-ancestor cycle detection and dataclass `AttributeError` handling. A mapping with a key that
    is not a `str`, a cyclic container, an uninitialized dataclass field, or a value that is not a leaf, a `tuple`, a
    `list`, a mapping or a dataclass instance raises `UnsupportedData` with a reason that names the output, so the call
@@ -881,7 +880,7 @@ to which they apply, and its record gives the problem (section 5.5).
       sparse and nested tensors, and `torch.equal()` raised for all of them. The rank thus cannot process the data of
       the call correctly, which makes the call UNSUPPORTED (RL60).
    2. Reason for the exact-type rule (`type(t) in (torch.Tensor, torch.nn.Parameter)`): although the walk of TM40 treats
-      every `isinstance(..., torch.Tensor)` as a leaf ([test_definition.md](test_definition.md), section 5.2.2),
+      every `isinstance(..., torch.Tensor)` as a leaf (test_definition_5_2.md: 5.2.2),
       [the probes](_facts/tensor-subclass-compare.md) showed that `DTensor`, `FakeTensor` and `__torch_dispatch__`
       wrapper subclasses pass the layout, nested, device and quantized checks yet raise in `.view(torch.uint8)` or
       `torch.equal()` (including comparing a `DTensor` with a plain `torch.Tensor`, and unpickling a `DTensor` without
@@ -1298,7 +1297,7 @@ PRE_FIDELITY or PRE_REPLAY to the record that ends the procedure of the call (se
 FIDELITY_FAILED, REPLAYED or a failure status (section 7.3). TD100.4 (`since_last_record`) applies to all other steps,
 for example to the synchronization of RL65.2 and to the synchronizations and the barriers of RL100.3 and RL100.5 after
 a failure status, to CALL_A_NOT_APPROPRIATE, and to the deletions of RL120. Do not configure `since_last_record` smaller
-than `call` ([test_definition.md](test_definition.md), section 6.4), or a rank waiting under `since_last_record` can
+than `call` (test_definition_6.md: 6.4), or a rank waiting under `since_last_record` can
 time out while peer ranks legitimately execute under `call`. The records of this phase have no `duration_excluded`
 (section 2.5.4.2).
 
@@ -1482,7 +1481,7 @@ place can give stale metadata.
    run (FD30.1, section 2.8.3). Before returning, `read_inputs()` validates:
    1. `data_ptrs` has an `int` entry for every input tensor name produced by walking `args` and `kwargs` (section 5.3.7);
    2. `rng_states` is a 2-tuple `(cpu_state, cuda_state)` whose CPU state is a 1-D CPU `uint8` tensor of valid size and, when `cpu_mode` is provided (from `device.is_cpu_mode()` in RL100.2), whose `cuda_state` is `None` in CPU mode or a 1-D CPU `uint8` tensor in GPU mode. Any validation failure raises so RL100.2 records FIDELITY_READ_FAILED or REPLAY_READ_FAILED instead of crashing in RL100.4 or wasting GPU memory in `cast_inputs_of_a()`.
-2. **`read_outputs(path) -> dict[str, object]`.** The result maps the output names of TM40 ([test_definition.md](test_definition.md), section 5.2) to the leaves, whatever form of the outputs file [files.md](files.md) defines. The read gives `map_location="cpu"` to `torch.load()`. Before returning, `read_outputs()` validates that every key is a `str`, every tensor leaf satisfies `is_supported_tensor()` (section 5.4.1), and every other leaf is a permitted TM40 leaf type (`float`, `int`, `bool`, `str`, or `None`); a corrupt file thus raises in RL100.2 (FIDELITY_READ_FAILED) instead of crashing the rank in RL100.6. Reasons for `map_location="cpu"`: the comparison of section 7.7 runs on the CPU, the outputs of the read then use no device memory during the replay, and FD30.2 does not keep the device of an output. The pytest part reads the outputs with the same function (section 9).
+2. **`read_outputs(path) -> dict[str, object]`.** The result maps the output names of TM40 (test_definition_5_2.md: 5.2) to the leaves, whatever form of the outputs file [files.md](files.md) defines. The read gives `map_location="cpu"` to `torch.load()`. Before returning, `read_outputs()` validates that every key is a `str`, every tensor leaf satisfies `is_supported_tensor()` (section 5.4.1), and every other leaf is a permitted TM40 leaf type (`float`, `int`, `bool`, `str`, or `None`); a corrupt file thus raises in RL100.2 (FIDELITY_READ_FAILED) instead of crashing the rank in RL100.6. Reasons for `map_location="cpu"`: the comparison of section 7.7 runs on the CPU, the outputs of the read then use no device memory during the replay, and FD30.2 does not keep the device of an output. The pytest part reads the outputs with the same function (section 9).
 3. **`torch.load()`.** Both reads go through one helper of `data_files.py`, which opens `path` with `open(path, "rb")`
    and passes the file object to `torch.load(file, weights_only=False)` (FD30: the data files are not a security
    boundary). A missing file thus raises `FileNotFoundError` directly, before `torch.load()`. A file that does not have
@@ -1549,7 +1548,7 @@ each difference, and an empty list when the outputs are bitwise equal.
 1. **Up-front validation and names.** First, the function validates every entry of `expected` up front (all keys are
    `str`, every tensor satisfies `is_supported_tensor()`, every other value is a permitted TM40 leaf type), raising
    `UnsupportedData` if any entry is invalid (guarding standalone HL100 callers even when key sets differ; User's
-   decision). Next, it flattens `result` with the walk of TM40 ([test_definition.md](test_definition.md), section 5.2)
+   decision). Next, it flattens `result` with the walk of TM40 (test_definition_5_2.md: 5.2)
    into a `dict` from the output names to the leaves, as `read_outputs()` gives `expected`. If the walk rejects a value
    of `result` (including a cyclic container or an uninitialized dataclass field), the function returns
    one difference that names the output path of that value (for a mapping with a key that is not a `str`, the output

@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: HL150, TM10, TM20, TM30, TM35, TM40, TM50, PM40.5 ([requirements_PM.md](../requirements_PM.md)),
       PM40.6, PM50, PM60.
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 5.1 and 5.2;
+   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2;
       [instance_a.md](../instance_a.md) sections 5.4.1, 7.4.2 and 9.
    3. Facts: [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md).
    4. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 6, 9, 10, 11, 12; `files.md`: 9).
@@ -22,15 +22,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 6. **Scope and key invariants.**
    1. **Inputs.** Two mappings from the output names of TM40 to the leaves, as `read_outputs()` returns them for
       A and for B ([instance_a.md](../instance_a.md) sections 7.4.2 and 9), and the mapping from the output names to
-      the `harness.Tolerance` values of the case ([test_definition.md](../test_definition.md) section 5.1.1). The
+      the `harness.Tolerance` values of the case (test_definition_5_1.md: 5.1.1). The
       step reads no file.
    2. **Names** (TM20). For A and for B: the outputs without a configured name and the configured names without
       an output. The check covers each output, also an output that is not a tensor
-      ([test_definition.md](../test_definition.md) section 5.1.2; [spec_update.md](../../spec_update.md)
+      (test_definition_5_1.md: 5.1.2; [spec_update.md](../../spec_update.md)
       `checks.md`: 6).
    3. **Structure** (TM35). The sets of the output names of A and of B are equal. The structure is the set of the
       names; the mappings keep no container types ([spec_update.md](../../spec_update.md) `checks.md`: 12).
-   4. **Leaves** ([test_definition.md](../test_definition.md) section 5.1.6). For each name that A, B and the
+   4. **Leaves** (test_definition_5_1.md: 5.1.6). For each name that A, B and the
       configuration have:
       1. a tensor or a `float`: both values go to float64 on the CPU (TM30); the step checks A and B for NaN and
          Inf, each on its own (TM35, HL150); it computes the maximum absolute deviation, the relative L2 deviation
@@ -38,17 +38,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          check (TM10); a `float` is a 0-dimensional floating-point tensor (TM10);
       2. the tolerance checks: a metric passes only if `metric < tolerance`. The code uses this comparison and no
          negated one, so a NaN metric fails. A tolerance of 0 never passes, and the step does not reject it
-         ([test_definition.md](../test_definition.md) section 5.1.4; [spec_update.md](../../spec_update.md)
+         (test_definition_5_1.md: 5.1.4; [spec_update.md](../../spec_update.md)
          `checks.md`: 10). `abs` is the tolerance of the maximum absolute deviation and `rel` that of the relative L2
-         deviation ([test_definition.md](../test_definition.md) section 5.1.3);
+         deviation (test_definition_5_1.md: 5.1.3);
       3. an `int`, a `bool`, a `str` or `None`: the values must be equal, and the `Tolerance` of the output is not
-         used (TM10; [test_definition.md](../test_definition.md) section 5.1.6.2).
+         used (TM10; test_definition_5_1.md: 5.1.6.2).
    5. A mismatch of the names or of the structure does not stop the comparison of the other outputs (PM50, PM60).
       The outputs that the configuration does not name follow the answer of Q69.1.
    6. The edge cases follow E65.6. The metric names follow E65.2, the texts E65.1, and the result type E65.7.
    7. **Limits of the step.** The step uses no `pytest-check`, reads no file and writes no metrics file: Step 71
       does. One `Tolerance` applies to all ranks and calls, and the caller calls this step for each rank and call
-      ([test_definition.md](../test_definition.md) section 5.1.5).
+      (test_definition_5_1.md: 5.1.5).
 7. **Estimated production code lines.** About 130.
 8. **Required tests.** The expected metric values are literal numbers that a person computed, not the output of a
    second implementation of the formulas.

@@ -26,7 +26,7 @@ Only exact `torch.Tensor` and `torch.nn.Parameter` objects (strided, not nested,
 Backlinks:
 1. [unsupported.md:30-31](unsupported.md#L30-L31)
 2. [files.md:100-104](files.md#L100-L104)
-3. [test_definition.md:554-562](test_definition.md#L554-L562)
+3. [test_definition_5_2.md](test_definition_5_2.md): 5.2.2
 4. TM40
 5. [requirements_RL.md: RL60](requirements_RL.md)
 6. [requirements_FD.md: FD30.3](requirements_FD.md)
@@ -124,7 +124,7 @@ The model load cost is paid before such errors appear. The requirements accept t
 
 Backlinks:
 1. CP140
-2. [test_definition.md:189-192](test_definition.md#L189-L192)
+2. [test_definition_1.md](test_definition_1.md): 1.9.6
 
 ## 14 Calls that bypass the interception are not counted
 
@@ -199,7 +199,7 @@ Backlinks:
 1. [files.md:89-94](files.md#L89-L94)
 2. FD10
 3. TD70
-4. [test_definition.md:646-649](test_definition.md#L646-L649)
+4. [test_definition_7.md](test_definition_7.md): 7.4.4
 5. [instance_a.md:246-247](instance_a.md#L246-L247)
 
 ## 23 A fidelity-check override flag turns a failure into a warning
@@ -209,7 +209,7 @@ When the flag is set, FIDELITY_FAILED on that instance does not fail the case. I
 Backlinks:
 1. [index.md:167-169](index.md#L167-L169)
 2. [index.md:262](index.md#L262)
-3. [test_definition.md:662-666](test_definition.md#L662-L666)
+3. [test_definition_8.md](test_definition_8.md): 8.5
 
 ## 24 Silent memory corruption shows up in a later case
 
@@ -225,7 +225,7 @@ Backlinks:
 Call deadlines include the file operations of the call. `duration_excluded` of a save reaches the launcher only with the next record, so until then the save counts toward the `run` deadline, and it does not fully remove dumps in progress or nested calls. A slow dump can end the instance as HANGED without a real hang.
 
 Backlinks:
-1. [test_definition.md:602-603](test_definition.md#L602-L603)
+1. [test_definition_6.md](test_definition_6.md): 6.5
 2. TD100.3
 3. RL70
 4. [instance_a.md:1006-1009](instance_a.md#L1006-L1009)
@@ -259,7 +259,7 @@ Backlinks:
 The rule is not checked during collection. If a user violates it, ranks waiting at barriers can time out while a peer still runs a call.
 
 Backlinks:
-1. [test_definition.md:598-601](test_definition.md#L598-L601)
+1. test_definition_6.md: 6.4
 
 ## 30 A crash or hang in `phase=cleanup` gives no case outcome
 
@@ -292,7 +292,7 @@ Backlinks:
 Calibration runs a full eager pipeline pass inside `phase=loading`, under the `loading` deadline (5 minutes by default in A). Such configurations may need the scale flag or a larger deadline.
 
 Backlinks:
-1. [test_definition.md:435-440](test_definition.md#L435-L440)
+1. [test_definition_3_2.md](test_definition_3_2.md): 3.2.5
 2. [instance_a.md:584-587](instance_a.md#L584-L587)
 
 ## 34 Rank input of 128 KiB or more is rejected by the launcher
@@ -367,7 +367,7 @@ Backlinks:
 With few steps, a selected call can be absent from the run, so the case gets NOT_REACHED and cannot pass. The harness forces no warmup and one iteration, so behavior that appears only in warmup or later iterations is not tested. The 5-step override of the production 40 steps is "expected to be small" in effect but not verified.
 
 Backlinks:
-1. [test_definition.md:474-476](test_definition.md#L474-L476)
+1. [test_definition_3_3.md](test_definition_3_3.md): 3.3.5
 2. [index.md:35-36](index.md#L35-L36)
 3. [index.md:41](index.md#L41)
 4. [index.md:50-51](index.md#L50-L51)
@@ -414,7 +414,7 @@ Backlinks:
 6. [plan.md:23](plan.md#L23)
 7. [plan.md:75-84](plan.md#L75-L84)
 8. [plan.md:193-194](plan.md#L193-L194)
-9. [test_definition.md:313-314](test_definition.md#L313-L314)
+9. [test_definition_3_1.md](test_definition_3_1.md): 3.1.2
 
 ## 45 Test definitions are validated only partly
 
@@ -424,23 +424,23 @@ Backlinks:
 4. Python's `TypeError` for a missing or unknown `harness.configuration()` parameter does not name the class.
 5. A duplicate key in a `components` dictionary literal keeps the last value, undetected.
 6. The YAML entry lookup does not check other entries; duplicate `entry` names may return any, and non-mapping items are skipped.
-7. The meaning of `entrypoint` and `revision` is not checked; only their values must be strict-JSON values (test_definition.md section 3.1.4.6). They have no effect.
+7. The meaning of `entrypoint` and `revision` is not checked; only their values must be strict-JSON values (test_definition_3_1.md: 3.1.4.6). They have no effect.
 8. Backend names are not checked against xDiT, so a wrong name shows only in B after A ran; a set cross-attention backend name makes B crash for models without a separate one.
 9. A tolerance of 0 is accepted and never passes.
 10. The syntax of output names is not checked, so a non-matching name fails only at run time.
 
 Backlinks:
-1. [test_definition.md:10-11](test_definition.md#L10-L11)
-2. [test_definition.md:91-93](test_definition.md#L91-L93)
-3. [test_definition.md:121-141](test_definition.md#L121-L141)
-4. [test_definition.md:175-176](test_definition.md#L175-L176)
-5. [test_definition.md:266-267](test_definition.md#L266-L267)
-6. [test_definition.md:297-302](test_definition.md#L297-L302)
-7. [test_definition.md:341-346](test_definition.md#L341-L346)
-8. [test_definition.md:358-360](test_definition.md#L358-L360)
-9. [test_definition.md:493-508](test_definition.md#L493-L508)
-10. [test_definition.md:526-529](test_definition.md#L526-L529)
-11. [test_definition.md:538-541](test_definition.md#L538-L541)
+1. test_definition_1.md: 1.1
+2. test_definition_1.md: 1.4.3
+3. test_definition_1.md: 1.6.1
+4. test_definition_1.md: 1.9.3.3
+5. [test_definition_2_2.md](test_definition_2_2.md): 2.2.4
+6. test_definition_3_1.md: 3.1.1.2
+7. test_definition_3_1.md: 3.1.4.6
+8. test_definition_3_1.md: 3.1.5.7
+9. [test_definition_4.md](test_definition_4.md): 4
+10. [test_definition_5_1.md](test_definition_5_1.md): 5.1.4
+11. test_definition_5_1.md: 5.1.7
 
 ## 46 The harness depends on internal pytest API, a terminal and Linux
 

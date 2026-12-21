@@ -15,11 +15,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. **E32.1: layer-3 settings of B.**
       1. Fixed by the sources:
          1. Layer 3 applies in B only, after the merged xDiT settings and the forced settings of layer 2
-            ([test_definition.md](../test_definition.md) section 3.2.3).
+            ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.3).
          2. `attention_backend` is the self-attention backend of B. `cross_attention_backend` is the cross-attention
             backend of B if the user set it. Otherwise layer 3 removes the key `cross_attention_backend` from `args`,
-            also when the entry sets it for A (IB80; [test_definition.md](../test_definition.md) sections 3.2.3,
-            4.2 and 4.3; [spec_update.md](../../spec_update.md) `instance_b.md`: 1).
+            also when the entry sets it for A (IB80; test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2-4.3; [spec_update.md](../../spec_update.md) `instance_b.md`: 1).
          3. Layer 3 resets `solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`, `sparseattn_block_size`,
             `mha_v4_kv_splits`, `use_sparseattn_head_balance`, `use_spargeattn_head_balance`, `attention_a2a`,
             `attention_a2a_hadamard`, `attention_a2a_output`, `ulysses_a2a` and `ulysses_sdma_*` (IB10.5;
@@ -27,13 +26,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          4. `gemm_quantization` is `none` in B (IB10.2; [spec_update.md](../../spec_update.md) `instance_b.md`: 9,
             11; `harness_tests.md (new file)`: 19).
          5. "No compile" of IB10.5 comes from layer 2, which sets `use_torch_compile` to `False`
-            ([test_definition.md](../test_definition.md) section 3.2.2).
+            (test_definition_3_2.md: 3.2.2).
          6. `expected_flags` holds the flags of only the settings that layers 2 and 3 set, made with the flag
             builder, so its first two items are `--model` and the model. `expected_fields` holds the names of the
             settings that layers 2 and 3 set or remove, as the parser of the xDiT runner names them (the `dest` of
             the option). A setting that a layer removes gives the default of the parser in both parses
-            ([instance_a.md](../instance_a.md) sections 2.2.3 and 3.4.3; [test_definition.md](../test_definition.md)
-            section 3.2.4).
+            ([instance_a.md](../instance_a.md) sections 2.2.3 and 3.4.3; test_definition_3_2.md: 3.2.4).
       2. Undefined:
          1. For each option of item 1.3: does layer 3 remove the key, or set a value, and which value?
          2. Which option names does `ulysses_sdma_*` stand for? A search of
@@ -63,7 +61,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          9. The order of the keys of `args` after layer 3: does a key that layer 3 sets keep the position of a key
             that `args` already has, or does it go to the end? The order of `args` is the order of the flags, and
             argparse keeps the last of two spellings of one flag
-            ([test_definition.md](../test_definition.md) section 3.1.3.4). Q08.1 (Step 01) asks the same for
+            ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.3.4). Q08.1 (Step 01) asks the same for
             layer 2. The two answers must agree.
       3. Candidate owning file (candidate; the user decides): `instance_b.md` (document map,
          [index.md](../index.md) section 6.5).
@@ -102,7 +100,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          2. The configuration fixture makes the field ([instance_a.md](../instance_a.md) section 2.2.1;
             [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8).
          3. The reference dtype is one of the strings `"float32"`, `"bfloat16"` and `"float16"`
-            ([test_definition.md](../test_definition.md) section 4.1).
+            (test_definition_4.md: 4.1).
          4. `RankInput` checks only that the field is a `dict` in B and `None` in A
             ([instance_a.md](../instance_a.md) section 2.2.4). The JSON form of the rank input is E13.6, and
             Step 14 needs only E13.6.
@@ -129,7 +127,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. The module of the helper and its signature. Steps 35, 39 and 45 use it.
          2. The result for `torch.complex64` and `torch.complex128`. Note for the gate session: the parts of
             `torch.complex64` are `float32` values, and no reference dtype of
-            [test_definition.md](../test_definition.md) section 4.1 has more mantissa bits than `float32`.
+            test_definition_4.md: 4.1 has more mantissa bits than `float32`.
          3. The result for a floating-point dtype outside the permitted input dtypes, which a model weight can
             have (for example a `float8` dtype).
          4. With the reference dtype `float16`, the rule casts `bfloat16` data (7 mantissa bits, 8 exponent bits)

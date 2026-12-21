@@ -9,7 +9,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    the location of the tests).
 3. **Target files.**
    1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a.md](../instance_a.md) section 2.3;
-      [test_definition.md](../test_definition.md) section 1.3).
+      [test_definition_1.md](../test_definition_1.md): 1.3).
    2. `xDiT/tests/component/harness/instance_rank.py` (mandated: [instance_a.md](../instance_a.md) section 2.3),
       only for the object of B of item 6.5.
    3. `<harness tests>/test_instance_b_setup.py` (suggested; location from Step 01).
@@ -58,7 +58,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       module and none of their submodules ([instance_a.md](../instance_a.md) section 2.3.3). The same check for
       `import harness.instance_rank` still passes. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
    2. `InstanceB.__init__()`: a valid `reference` for each reference dtype of
-      [test_definition.md](../test_definition.md) section 4.1, and each invalid `reference` that the rules of the
+      [test_definition_4.md](../test_definition_4.md): 4.1, and each invalid `reference` that the rules of the
       location of E32.3 name.
    3. `process_setup()`, each case in its own subprocess:
       1. `sys.modules` has no `torch` before the call and has it after the call.

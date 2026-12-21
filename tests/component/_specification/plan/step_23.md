@@ -69,7 +69,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             for this class, and `support.py` imports no torch, no xfuser, no rank log and no pytest (instance_a.md
             section 2.3).
          7. xDiT reads a backend name as the member name of `AttentionBackendType`, without regard to case
-            ([test_definition.md](../test_definition.md) section 4).
+            ([test_definition_4.md](../test_definition_4.md): 4).
       2. Undefined:
          1. The complete definition of the class `SupportFacts`:
             1. the name and the type of each field, and if the data of one backend is a nested object or a group of
@@ -248,7 +248,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          question does not ask them.
       2. **Q29.2.** The command line of the driver. Which of these values are parameters, and which are fixed: the
          path of the YAML file, the name of the entry, the overrides, the cases, the data directory, the timeout, and
-         the instance? Evidence: [test_definition.md](../test_definition.md) section 2.1 defines the configuration
+         the instance? Evidence: [test_definition_2_1.md](../test_definition_2_1.md): 2.1 defines the configuration
          only as a configuration call of a test module, and the driver runs no pytest. The command line must let
          Step 40 add the instance B and the parameters of B without a change of the interface for A.
       3. **Q29.3.** How the driver gets N, the torchrun options and the runner flags. Evidence: HL120 ([requirements_HL.md](../requirements_HL.md)) and
@@ -279,7 +279,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       test file.
    8. Step 31. [plan.md](../plan.md) section 3.5.5.1 gives the success criteria of M1; the points below are not in
       it.
-      1. **Q31.1.** The cases of the run. Evidence: test_definition.md section 2.1 lists four component paths for
+      1. **Q31.1.** The cases of the run. Evidence: test_definition_2_1.md: 2.1 lists four component paths for
          `wan2_2.default.gfx950`, as the example of a test module. Candidate answer: these four paths.
       2. **Q31.2.** Does the run of M1 leave its configuration directory, with the rank logs and the data files of
          A, in place for Step 41 (Q41.1 uses the answer)? E01.4 (Step 01) gives the directory of the data of the
@@ -293,7 +293,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          dtypes is UNSUPPORTED (Step 19.6.5), so the answer also decides if M1 succeeds with this state.
       5. **Q31.5.** The results that the agent records as facts. Candidates: the duration of each phase from the
          timestamps of the `phase=` records, against TD100.1; the number of the calls of each case, against
-         test_definition.md section 3.3.4; the size of the data files; the statuses of each rank.
+         [test_definition_3_3.md](../test_definition_3_3.md): 3.3.4; the size of the data files; the statuses of each rank.
 5. **Procedure** ([plan.md](../plan.md) sections 3.3.4-3.3.6).
    1. The agent that runs this step examines each entity of item 3 against the sources. It shows the user the exact
       list of what is missing, and stops. The user has the specification updated in a specification session. The steps

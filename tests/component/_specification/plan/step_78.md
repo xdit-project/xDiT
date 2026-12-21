@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 4. **Authoritative references.**
    1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), UC8, HL15 ([requirements_HL.md](../requirements_HL.md)), HL140, TD70 ([requirements_TD.md](../requirements_TD.md)), TD85, TD110, TM60 ([requirements_TM.md](../requirements_TM.md)), CP150 ([requirements_CP.md](../requirements_CP.md)),
       PI10 ([requirements_PI.md](../requirements_PI.md)), PI20, PI30, PI40, PI50, PI60, PM30 ([requirements_PM.md](../requirements_PM.md)).
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 1.9.4, 1.9.5, 5.1.4 and 7.4;
+   2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.9.4-1.9.5, [test_definition_5_1.md](../test_definition_5_1.md): 5.1.4 and [test_definition_7.md](../test_definition_7.md): 7.4;
       [index.md](../index.md) section 4; [instance_a.md](../instance_a.md) section 2.2.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 5, 8, 9.5 and 16;
       `pytest_integration.md`: 3, 4, 5 and 6). The test list of E46.2, at the location that Step 46 records.
@@ -44,7 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          changed tolerance starts no launcher; it skips the passed cases with "Passed in previous run"; the test
          function of the failed case runs on the stored data and passes; the metrics file of that case has one more
          record. A tolerance of 0 gives a failed case, because it never passes
-         ([test_definition.md](../test_definition.md) section 5.1.4);
+         (test_definition_5_1.md: 5.1.4);
       2. the next session with `--xdit_allow_rerun`, when all selected cases have the pass record in all rank logs,
          is a fresh run (PI60.2.2);
       3. after a fresh run with `--xdit_no_cache_passed`, a session with `--xdit_allow_rerun` runs the test
@@ -66,11 +66,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          [pytest_integration.md](../pytest_integration.md) section 3.3).
    6. **Errors during collection** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8):
       1. an error of the decorator in one module: pytest runs no test of the session, and no launcher starts
-         ([test_definition.md](../test_definition.md) sections 1.9.4 and 1.9.5; [index.md](../index.md) section 4.1);
+         (test_definition_1.md: 1.9.4-1.9.5; [index.md](../index.md) section 4.1);
       2. the same configuration name in two test modules is an error that names both classes and both modules, also
-         when `-k` deselects one of them (TD70; [test_definition.md](../test_definition.md) sections 7.4.1 and 7.4.4);
+         when `-k` deselects one of them (TD70; test_definition_7.md: 7.4.1, 7.4.4);
       3. a configuration class that another test module imports, and a class under a second name, are errors of
-         `pytest_generate_tests()` ([test_definition.md](../test_definition.md) sections 1.9.2 and 7.4.3).
+         `pytest_generate_tests()` (test_definition_1.md: 1.9.2 and test_definition_7.md: 7.4.3).
    7. **Second start** (TD70, TD85): an order that runs the cases of one configuration in two parts, for example
       with `--ff` after a failure ([pytest_integration.md](../pytest_integration.md) section 7.4), gives the outcome
       error, with the message of Step 76, to the cases of the second part.

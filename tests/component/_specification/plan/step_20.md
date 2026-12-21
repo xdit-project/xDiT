@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: FD30.1, FD30.2, FD30.4, RL100.6 ([requirements_RL.md](../requirements_RL.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 7.3.1, 7.4, 7.5 and 7.7;
-      [test_definition.md](../test_definition.md) section 5.2.
+      [test_definition_5_2.md](../test_definition_5_2.md): 5.2.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 9 and 18; `harness_tests.md (new file)`: 21.1, 24.5 and
       24.7).
    4. Facts: [torch-bitwise-equality.md](../_facts/torch-bitwise-equality.md),

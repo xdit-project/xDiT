@@ -1,15 +1,6 @@
 0. instances have pretty complex rules ensuring correct cross-rank behaviour. The implementation must have a test set ensuring that however a component behaves (fails non-determinism or fidelity checks, hangs or crashes) - the instance and the launcher handle this correctly (as specification required). The specification should have an explicit list of test needed to verify that.
 
 
-4. **High — Configuration-name validation permits paths outside the configuration directory.**
-
-   [test_definition.md:237](/app/xDiT/tests/component/_specification/test_definition.md:237) uses the name directly in `_data/<name>/` and permits names containing only letters, digits, `_`, `.` and `-`.
-
-   Both `.` and `..` satisfy those rules. They resolve respectively to the shared `_data` directory and the test-module directory, rather than separate configuration directories. This breaks the isolation assumed by cleanup and locking. The marker check can reject some situations, but it does not make these names valid.
-
-   Explicitly rejecting `.` and `..`, and checking resolved-path containment, would close this gap.
-
-
 
 5. **Medium — B disables GEMM quantization but retains settings that require it.**
 

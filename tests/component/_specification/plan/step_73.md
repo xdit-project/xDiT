@@ -37,7 +37,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          ([harness.py:99](../../_prototypes/pytest_integration/harness.py#L99-L99)) names the module, the script
          and the cases. No higher source speaks of the line.
       2. **Q76.2.** What are the exception type and the exact message of the check of a second start? Evidence: TD70
-         and [test_definition.md](../test_definition.md) section 7.4.5 say only that the check "stops" the
+         and [test_definition_7.md](../test_definition_7.md): 7.4.5 say only that the check "stops" the
          configuration. The design basis gives the content: the configuration started a second time in this session,
          because pytest ran its cases in two parts, for example with `--ff`
          ([pytest_integration.md](../pytest_integration.md) section 3.2). TD85 also names `--nf`, `pytest-xdist` and

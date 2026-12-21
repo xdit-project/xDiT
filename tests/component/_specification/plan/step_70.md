@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: UC6 ([requirements_UC.md](../requirements_UC.md)), HL160, TM60 ([requirements_TM.md](../requirements_TM.md)), TM70, PI20.2.2 ([requirements_PI.md](../requirements_PI.md)), FD20 ([requirements_FD.md](../requirements_FD.md)), FD40;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`metrics_file_path()`).
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 5.1.4 and 7.2.
+   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1.4 and [test_definition_7.md](../test_definition_7.md): 7.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 4; `files.md`: 7, 10, 11).
    4. Entities: E65.2, E65.3, E65.4 and E65.5 (Step 65); E13.3 and E13.5 (Step 13).
 5. **Answers to single-step questions.**

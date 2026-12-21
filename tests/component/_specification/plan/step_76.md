@@ -22,8 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. Requirements: HL110 ([requirements_HL.md](../requirements_HL.md)), HL120, HL130, HL160, TD40, TD50, TD70, TD85, TD90,
       TD110, TD115, TD140, IB10.6 ([requirements_IB.md](../requirements_IB.md)), PI10, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)), FD20 ([requirements_FD.md](../requirements_FD.md));
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`config_dir()`).
-   2. Up-to-date specification: [index.md](../index.md) section 4.3; [test_definition.md](../test_definition.md)
-      sections 1.5.2, 3.2, 6.3 and 7.4.5; [instance_a.md](../instance_a.md) sections 2.2.1, 2.2.3 and 2.2.6.3.
+   2. Up-to-date specification: [index.md](../index.md) section 4.3; [test_definition_1.md](../test_definition_1.md): 1.5.2, [test_definition_3_2.md](../test_definition_3_2.md): 3.2, [test_definition_6.md](../test_definition_6.md): 6.3 and [test_definition_7.md](../test_definition_7.md): 7.4.5; [instance_a.md](../instance_a.md) sections 2.2.1, 2.2.3 and 2.2.6.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 2, 5, 8 and 10;
       `processes.md`: 9.1, 12 and 22; `prototype_changes.md`: 1, 4 and 5; `statuses.md`: 5; `files.md`: 16).
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 2.3, 2.4, 3.2, 3.3, 3.7 and 6.1;
@@ -50,9 +49,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 6. **Scope and key invariants.**
    1. Each configuration class has its own configuration fixture with class scope. The fixture gives its results to
       the case fixtures through its return value, not through `self` and not through class attributes (TD40;
-      [test_definition.md](../test_definition.md) section 1.5.2). E62.3 defines the result object, and E65.7 says
+      test_definition_1.md: 1.5.2). E62.3 defines the result object, and E65.7 says
       how it carries the aggregate of Step 66.
-   2. **Second start** (TD70; [test_definition.md](../test_definition.md) section 7.4.5). The fixture keeps the names
+   2. **Second start** (TD70; test_definition_7.md: 7.4.5). The fixture keeps the names
       of the configurations that started (E62.2 says where). At its start, it raises an exception if its
       configuration is in the set. Every case of this second start then gets the outcome "error"
       ([pytest_integration.md](../pytest_integration.md) section 3.2). The answer to Q76.2 gives the exception and
@@ -66,7 +65,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       1. It creates `--xdit_data_dir`, if it does not exist, and the directory of its configuration in it (PI60.3;
          `config_dir()` of Appendix A). E62.9 says if it writes a marker file.
       2. It makes the xDiT settings of A from the merged xDiT settings and layer 2, with the code of Step 08
-         ([test_definition.md](../test_definition.md) section 3.2; TD90), and the fields `expected_flags` and
+         (test_definition_3_2.md: 3.2; TD90), and the fields `expected_flags` and
          `expected_fields` in the same code ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 8;
          [instance_a.md](../instance_a.md) section 2.2.3).
       3. It writes the header line of A with the console writer of Step 75. The line names the configuration, the
@@ -94,10 +93,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          rank of A has the status DUMPED, the fixture runs B. Otherwise it does not. The instance status CLEAN of
          the design basis does not apply ([spec_update.md](../../spec_update.md) `prototype_changes.md`: 1; `statuses.md`: 5).
       8. For B, it makes the xDiT settings with layers 2 and 3 (Step 33;
-         [test_definition.md](../test_definition.md) section 3.2), `expected_flags`, `expected_fields` and the field
+         test_definition_3_2.md: 3.2), `expected_flags`, `expected_fields` and the field
          `reference` (E32.3). It gives the fields of `harness.Reference` to the builder of Step 33 in the form that
          E32.1.2.8 defines. It takes the deadlines of B from `reference.deadlines`
-         ([test_definition.md](../test_definition.md) section 6.3), writes the header line of B, and runs the
+         (test_definition_6.md: 6.3), writes the header line of B, and runs the
          launcher of B as items 4-6 say. B gets the same selected cases as A (TD115, IB10.6; E32.6). E32.5 says
          where the harness checks that N of B is N of A.
    6. A and B of one configuration run one after another, and the configurations run one after another (TD110;

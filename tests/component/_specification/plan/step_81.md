@@ -9,35 +9,34 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    (Q81.1).
 3. **Target files.**
    1. `xDiT/tests/component/test_c_wan22_i2v.py`. The directory and the pattern `test_c_<model>.py` are mandated
-      ([test_definition.md](../test_definition.md) section 1.2); the part `wan22_i2v` is suggested.
+      ([test_definition_1.md](../test_definition_1.md): 1.2); the part `wan22_i2v` is suggested.
 4. **Authoritative references.**
    1. Requirements: UC3 ([requirements_UC.md](../requirements_UC.md)), UC4, TD10 ([requirements_TD.md](../requirements_TD.md)), TD20, TD30, TD60, TD90, PI50 ([requirements_PI.md](../requirements_PI.md)), PI60.1.
-   2. Up-to-date specification: [index.md](../index.md) section 2.2.3; [test_definition.md](../test_definition.md)
-      sections 1.2, 1.5, 1.8, 2.1, 2.2 and 3.3.
+   2. Up-to-date specification: [index.md](../index.md) section 2.2.3; test_definition_1.md: 1.2, 1.5, 1.8, [test_definition_2_1.md](../test_definition_2_1.md): 2.1, [test_definition_2_2.md](../test_definition_2_2.md): 2.2 and [test_definition_3_3.md](../test_definition_3_3.md): 3.3.
    3. Entities: E62.4 (Step 62). The module is collected with the plugin that Step 74 loads as E62.4 defines; the
       module itself has no code for the load.
 5. **Answers to single-step questions.**
    1. Q81.1: not answered (asked in Step 80).
 6. **Scope and key invariants.**
-   1. The module is the example of [test_definition.md](../test_definition.md) section 2.1, which "defines the
+   1. The module is the example of test_definition_2_1.md: 2.1, which "defines the
       configurations of index.md, section 2.2.3":
       1. the classes `TestWan22Default` with the entry `wan2_2.default.gfx950` and `TestWan22QuantGemmQuantAttn`
          with the entry `wan2_2.quantgemm_quantattn.gfx950`;
       2. `yaml_path` is the CI file of the development machine, `/app/.ci/benchmark_configs/wan2_2.yaml`
-         ([test_definition.md](../test_definition.md) section 2.2.1);
+         (test_definition_2_2.md: 2.2.1);
       3. `overrides={"args": {"num_inference_steps": 5}}` in both configurations
-         ([index.md](../index.md) section 2.2.3; [test_definition.md](../test_definition.md) section 3.3);
+         ([index.md](../index.md) section 2.2.3; test_definition_3_3.md: 3.3);
       4. the components and their output names: `pipe.transformer` with `[0]`, `pipe.transformer.blocks[0]` with
          `""`, `pipe.transformer_2:5` with `[0]`, and `pipe.vae.decode` with `[0]`
-         ([test_definition.md](../test_definition.md) sections 2.1.2, 2.1.3 and 5.2.4);
+         (test_definition_2_1.md: 2.1.2-2.1.3 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2.4);
       5. the two configurations share their values through plain Python values
-         ([test_definition.md](../test_definition.md) section 1.6).
+         (test_definition_1.md: 1.6).
    2. The tolerances, the fidelity check override flags, the deadlines and the parameters of B follow the answer of
       Q81.1. Step 83 sets the final values with the user.
    3. The module imports only `harness` and the standard library. The collection builds no model, imports no xDiT
-      runtime and starts no GPU work ([test_definition.md](../test_definition.md) section 1.8).
+      runtime and starts no GPU work (test_definition_1.md: 1.8).
    4. The collection gives 8 cases, with the node IDs `<module path>::<class name>::test_c[<configuration
-      name>/<component path>]` ([test_definition.md](../test_definition.md) section 1.5; PI50). The four component
+      name>/<component path>]` (test_definition_1.md: 1.5; PI50). The four component
       paths have only characters that PI50.1 keeps unchanged.
    5. **Limits of the step.** The step starts no instance. The collect-only check is a command of item 9 and not a
       test file of the harness, because it needs the CI file of the development machine.
@@ -51,5 +50,5 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       `sys.modules` has no `torch` and no `xfuser` module and none of their submodules. The check holds for the
       imports that this collection causes.
    3. Checklist: the entries, the override, the class names, the component paths and the output names are those of
-      [test_definition.md](../test_definition.md) section 2.1; the values of Q81.1 are those of its answer; the
+      test_definition_2_1.md: 2.1; the values of Q81.1 are those of its answer; the
       module has no import of torch or xfuser.

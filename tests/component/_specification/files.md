@@ -19,7 +19,7 @@ safety guards, serialization, and the metrics file.
 ## 2. Configuration directory
 
 1. Each configuration writes into its own directory: `_data/<name>/`. `<name>` is the configuration name
-   ([test_definition.md](test_definition.md), section 7).
+   ([test_definition_7.md](test_definition_7.md): 7).
 2. The directory holds:
    1. a marker file that the harness creates with the directory;
    2. one state file for each case;

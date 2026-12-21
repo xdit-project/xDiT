@@ -27,7 +27,7 @@ Instance B is the eager reference. It runs the components in the reference dtype
 
 ### 2.2 Run-argument overrides of the profile
 
-B adds these overrides after all other layers ([test_definition.md](test_definition.md), section 3.2):
+B adds these overrides after all other layers ([test_definition_3_2.md](test_definition_3_2.md): 3.2):
 
 1. no GEMM quantization: `gemm_quantization` `none`; `use_fp8_gemms`, `use_fp4_gemms`, `use_int8_gemms` and
    `use_fp8_text_encoder` off;

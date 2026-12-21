@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. `<harness tests>/test_settings_b.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: IB10 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160.
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) sections 1.8, 3.1.6, 3.2 and 4;
+   2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1.6, [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4;
       [instance_a.md](../instance_a.md) sections 2.2.1, 2.2.3 and 3.4.3; [index.md](../index.md) section 2.2.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 1, 9, 11; `pytest_integration.md`:
       8; `harness_tests.md (new file)`: 19).
@@ -22,13 +22,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. The builder applies layer 3 to the output of layer 2 (Step 08), in B only
-      ([test_definition.md](../test_definition.md) section 3.2.3). It does not change its input. Reason: the caller
+      (test_definition_3_2.md: 3.2.3). It does not change its input. Reason: the caller
       uses the same result of layer 2 for A. The order of the
       keys of `args` in the result follows the location of E32.1 (E32.1.2.9).
    2. `attention_backend` is the self-attention backend of B. `cross_attention_backend` is the cross-attention
       backend of B if it is set. If it is `None`, the builder removes the key `cross_attention_backend` from
-      `args`, also when the entry sets it (IB80; [test_definition.md](../test_definition.md) sections 3.2.3 and
-      4.3.2).
+      `args`, also when the entry sets it (IB80; test_definition_3_2.md: 3.2.3 and test_definition_4.md: 4.3.2).
    3. The builder resets the options of E32.1.1.3 (IB10.5;
       [spec_update.md](../../spec_update.md) `instance_b.md`: 11) and sets `gemm_quantization` to `none`
       (IB10.2; [spec_update.md](../../spec_update.md) `instance_b.md`: 9, 11). For each option, the location of
@@ -40,7 +39,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       `nproc_per_node` and the parallel degrees stay as in A (IB10, HL120).
    6. The builder does not change the spelling of a key. An `args` key with `-` in place of `_`, for example
       `cross-attention-backend`, stays in the settings. The check of the rank after the parse finds it
-      ([test_definition.md](../test_definition.md) section 3.2.4; Step 43).
+      (test_definition_3_2.md: 3.2.4; Step 43).
    7. `expected_flags` of B holds the flags of only the settings that layers 2 and 3 set, made with the flag
       builder of Step 05, so its first two items are `--model` and the model. `expected_fields` of B holds the
       `dest` names of the settings that layers 2 and 3 set or remove
@@ -54,7 +53,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       layer 3 to the layer code of Step 08 without a change for the callers that use A.
    10. The module imports no torch and no xfuser at module level. Reason: the decorator uses the settings module
        during collection, and the collection does not import the xDiT runtime
-       ([test_definition.md](../test_definition.md) section 1.8).
+       (test_definition_1.md: 1.8).
    11. The step does not implement: the check of the expected settings in the rank (Step 43), the checks of the
        parameters of B during collection (Step 63), and the use of the builders in the configuration fixture
        (Step 76).

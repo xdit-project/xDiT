@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: IB18, IB20, HL40 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.4.1, 2.4.2, 2.6.1.4, 4.3 and 4.4;
-      [test_definition.md](../test_definition.md) section 4.1.
+      [test_definition_4.md](../test_definition_4.md): 4.1.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 5, 13.3, 14).
    4. Gate locations: E32.3, E32.4, E32.7 (Step 32.6); E23.1 (Step 23); E01.1, E01.2 (Step 01).
    5. Design basis: none.
@@ -57,7 +57,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    E32.7 and Q35.1 can change the second number. The method of a load extension point (item 6.5.1) is not in
    this number.
 8. **Required tests.**
-   1. The helper: each reference dtype of [test_definition.md](../test_definition.md) section 4.1 with the data
+   1. The helper: each reference dtype of test_definition_4.md: 4.1 with the data
       dtypes `float64`, `float32`, `float16`, `bfloat16`, `int64` and `bool`, and with the dtypes that the location
       of E32.4 names (complex dtypes, other floating-point dtypes). The expected values are literal values of a
       table in the test, taken from IB18 and from the location of E32.4.

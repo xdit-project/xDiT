@@ -20,9 +20,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    1. Step 81:
       1. **Q81.1.** Which tolerances, fidelity check override flags, deadlines and parameters of B does the module
          have before M4 sets them? Evidence: the values of the example "only show the syntax. They are not tuned
-         values" ([test_definition.md](../test_definition.md) section 2.1.1). Candidates: the defaults
+         values" ([test_definition_2_1.md](../test_definition_2_1.md): 2.1.1). Candidates: the defaults
          (`harness.Tolerance()`, no flag, no deadline, no `reference`), with which a case usually fails until the user
-         sets the tolerances ([test_definition.md](../test_definition.md) section 5.1.3), or the values of the
+         sets the tolerances ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.3), or the values of the
          example.
    2. Step 82:
       1. **Q82.1.** What does the test of the alignment of 512 bytes assert? Evidence:
@@ -40,7 +40,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       2. **Q83.2.** How are the tolerances set: who proposes the values from the metrics files, with which margin
          above the measured values, how many runs the step can use, and do these runs use `--xdit_no_cache_passed`?
          Evidence: the user sets the tolerances from the metrics that the test reports
-         ([test_definition.md](../test_definition.md) section 5.1.3; UC6), and a rerun compares the stored data again
+         (test_definition_5_1.md: 5.1.3; UC6), and a rerun compares the stored data again
          with other tolerances (UC7); no source gives a procedure. Without `--xdit_no_cache_passed`, a passed case
          loses its data files and a rerun skips it (PI30).
       3. **Q83.3.** Which `--xdit_data_dir` and `--xdit_metrics_dir` does the run use, and do the metrics files of
@@ -51,7 +51,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          defines a limit for the pytest process.
       5. **Q83.5.** Who decides a change of a fidelity check override flag or of a deadline of the module when the
          run shows FIDELITY_FAILED or a missed deadline? Evidence: the flags and the deadlines of the example are not
-         tuned values ([test_definition.md](../test_definition.md) section 2.1.1); UC10 and TD100 make them
+         tuned values (test_definition_2_1.md: 2.1.1); UC10 and TD100 make them
          parameters of the configuration and name no rule for their values.
    4. Step 84:
       1. **Q84.1.** Which file holds the limitations of version 1 and the accepted deviations (HL70), and for which
@@ -62,7 +62,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          agree.
       2. **Q84.2.** Does the document also list the responsibilities of the user that the sources state (for
          example UC7, HL15, TD70, TD200, RL80, IB15, TM70.2, PI60.2, FD10, and
-         [test_definition.md](../test_definition.md) sections 1.4.3, 1.6.1 and 5.1.4)? Evidence: HL70 names
+         [test_definition_1.md](../test_definition_1.md): 1.4.3, 1.6.1 and test_definition_5_1.md: 5.1.4)? Evidence: HL70 names
          limitations and deviations only.
       3. **Q84.3.** Is the definition of the content identifiers at the location of E17.1 the documentation that
          TD75.4 requires, or does the user want it in a second place? Evidence: TD75.4 says "consistent and

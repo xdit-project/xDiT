@@ -7,10 +7,10 @@ rule. [prototype_changes.md](prototype_changes.md) lists the changes that the ha
 ## 1. Files
 
 1. Test modules: `xDiT/tests/component/test_*.py`. By convention, one module for each xDiT model, with many or all
-   configurations of that model ([test_definition.md](test_definition.md), section 1).
+   configurations of that model ([test_definition_1.md](test_definition_1.md): 1).
 2. The harness package: `xDiT/tests/component/harness/`.
 3. The shared fixtures: `xDiT/tests/component/conftest.py`. A test module only defines its configurations and
-   calls `make_test` one time ([test_definition.md](test_definition.md), section 2.1).
+   calls `make_test` one time ([test_definition_2_1.md](test_definition_2_1.md): 2.1).
 4. [pytest.ini](../../../pytest.ini) does not collect `tests/component`. Run the component tests with explicit
    paths, for example `python -m pytest tests/component/test_wan22_i2v.py`.
 5. The prototype also has a top-level module named `harness`
@@ -47,12 +47,12 @@ rule. [prototype_changes.md](prototype_changes.md) lists the changes that the ha
       pairs in mixed order, pytest starts the fixture of one configuration more than one time.
    4. Configuration objects compare by identity. Reason: then the `==` of pytest never compares the nested settings
       of two configurations. Two different configurations can never be equal anyway, because their names are unique
-      ([test_definition.md](test_definition.md), section 7).
+      ([test_definition_7.md](test_definition_7.md): 7).
 2. **Second start.** The fixture keeps the set of names of the configurations that started in the pytest process.
    At its start, it raises an exception if its configuration is already in the set. Then every case of this second
    start gets the outcome "error". The message says that the configuration started a second time in this session,
    because pytest ran its cases in two parts, for example with `--ff` (section 7). The names are unique
-   ([test_definition.md](test_definition.md), section 7), so the name identifies the configuration.
+   (test_definition_7.md: 7), so the name identifies the configuration.
 3. **Selected cases.** The fixture gets the selected cases of its configuration from `request.session.items`: the
    tests whose configuration parameter is its configuration. The prototype does the same for a module in
    `selected_cases()` ([harness.py:27-39](../_prototypes/pytest_integration/harness.py#L27-L39)). Thus the instances

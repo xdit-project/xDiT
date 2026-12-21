@@ -22,17 +22,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             parameter, from `request.node`, or from the test case ID with `parse_tstcase_id()`.
       2. Fixed by the sources:
          1. The hook gives `test_c` one case for each component path, and it does not parametrize the other test
-            functions of the class ([test_definition.md](../test_definition.md) section 1.5.4; PI60.1).
+            functions of the class ([test_definition_1.md](../test_definition_1.md): 1.5.4; PI60.1).
          2. `test_c` has exactly one parametrization. Its ID is `<configuration_name>/<case_part>`, which
             `tstcase_id()` of [Appendix A](../requirements_appendix_a.md) makes (PI50).
          3. "The decorator defines the arguments of `test_c`", but the text does not list them. A direct
             parametrization of the name of a fixture replaces that fixture
-            ([test_definition.md](../test_definition.md) section 1.6.1).
+            (test_definition_1.md: 1.6.1).
          4. pytest groups the tests by the values of parameters with module, package or session scope, and it sets up
             the configuration fixture once for each value of a class-scoped parameter that the fixture uses (TD85).
             The definition must keep one set-up of the configuration fixture for each configuration class (TD40).
          5. The reserved member names are `test_c`, `pytest_generate_tests` and the names that start with `xdittest_`
-            ([test_definition.md](../test_definition.md) section 1.4.3).
+            (test_definition_1.md: 1.4.3).
          6. The design basis gives the configuration as an indirect parameter with module scope, made by `make_test`
             ([pytest_integration.md](../pytest_integration.md) section 3.1.1). This does not apply: TD10 and TD40
             require the decorator and a class-scoped configuration fixture
@@ -43,7 +43,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             ([spec_update.md](../../spec_update.md) `checks.md`: 7). E65.10 (Step 65) holds that decision, and the
             answer to item 3.1.1.5 follows it.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md), which describes what the members of
-         the class do ([test_definition.md](../test_definition.md) section 1.5) (candidate; the user decides).
+         the class do (test_definition_1.md: 1.5) (candidate; the user decides).
       4. Used by: Steps 64, 75, 76, 77.
       5. User decisions: none.
    2. **E62.2: the session fixture, `run_mode` and the state of a session.**
@@ -56,13 +56,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             somehow");
          4. where the set of the names of the configurations that started is kept, and when it is emptied. The design
             basis keeps the set for "the pytest process" ([pytest_integration.md](../pytest_integration.md) section
-            3.2). TD70 and [test_definition.md](../test_definition.md) section 7.4.5 speak of "one session", and the
+            3.2). TD70 and [test_definition_7.md](../test_definition_7.md): 7.4.5 speak of "one session", and the
             tests of the harness run several sessions in one process
-            ([test_definition.md](../test_definition.md) section 7.4.1);
+            (test_definition_7.md: 7.4.1);
          5. the module that defines the session fixture (the plugin or `conftest.py`; see E62.4).
       2. Fixed by the sources:
          1. The fixtures of a configuration class are the members `xdittest_configuration` (class scope) and
-            `xdittest_case` (function scope) ([test_definition.md](../test_definition.md) sections 1.5.2 and 1.5.3;
+            `xdittest_case` (function scope) (test_definition_1.md: 1.5.2-1.5.3;
             TD40). The design basis puts both fixtures into `tests/component/conftest.py`
             ([prototype_changes.md](../prototype_changes.md) section 2.6.2). This does not apply (TD10;
             [spec_update.md](../../spec_update.md) `prototype_changes.md`: 3).
@@ -105,11 +105,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          4. how the inner sessions of the tests of the harness load the plugin (see E62.7).
       2. Fixed by the sources:
          1. "The harness plugin empties the registry in `pytest_configure`"
-            ([test_definition.md](../test_definition.md) section 7.4.1;
+            (test_definition_7.md: 7.4.1;
             [spec_update.md](../../spec_update.md) `pytest_integration.md`: 6). The plugin also registers the options
             of PI20.
          2. `tests/component/conftest.py` exists from Step 02 on with `collect_ignore = ["harness", "_prototypes"]`
-            ([test_definition.md](../test_definition.md) section 1.3.1), and pytest needs a `conftest.py`
+            (test_definition_1.md: 1.3.1), and pytest needs a `conftest.py`
             in `tests/component` to import `harness`
             ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md) fact 2; E01.1).
          3. The `testpaths` of [pytest.ini](../../../../pytest.ini) do not contain `tests/component`. The design basis
@@ -134,7 +134,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    5. **E62.5: how the harness recognizes its items in `session.items`.**
       1. Undefined:
          1. the test that tells if an item of `session.items` is a case of a configuration class. A configuration
-            class can have other test functions ([test_definition.md](../test_definition.md) section 1.4.3), and one
+            class can have other test functions (test_definition_1.md: 1.4.3), and one
             session can hold tests that are not tests of the harness;
          2. how the session fixture and the configuration fixture get the configuration name and the case identifier
             of an item: from the test case ID with `parse_tstcase_id()` (the wording of PI60.2.2), or from the
@@ -142,7 +142,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          3. how the configuration fixture finds the items of its own configuration (by the class object or by the
             configuration name);
          4. confirmation that an item of `test_c` with an added parametrization gets no special handling
-            ([test_definition.md](../test_definition.md) section 1.6.1: "The harness does not check them, and the user
+            (test_definition_1.md: 1.6.1: "The harness does not check them, and the user
             is responsible").
       2. Fixed by the sources:
          1. The session fixture has access to all test case names that are about to run, and each name gives the
@@ -188,13 +188,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             `pytest_plugins = ["pytester"]` ([harness_tests.md](../harness_tests.md), section 3.2.2). This item asks
             nothing more;
          2. which tests run the inner session in the test process and which in a separate process.
-            [test_definition.md](../test_definition.md) section 7.4.1 names `pytester` runs in one process. The output
+            test_definition_7.md: 7.4.1 names `pytester` runs in one process. The output
             tests of the prototype use a separate process, "so the inner session writes to a real pipe as in CI, or to
             a pseudo-terminal"
             ([test_harness_output.py:3-4](../../_prototypes/pytest_integration/harness_output_tests/test_harness_output.py#L3-L4));
          3. how an inner session, whose working directory is a temporary directory, imports `harness`, loads the
             plugin (E62.4), and makes `harness` importable for the launcher and the ranks that it starts
-            ([test_definition.md](../test_definition.md), section 1.3).
+            (test_definition_1.md: 1.3).
       2. Fixed by the sources:
          1. The tests for the errors during collection run pytest several times in one process, "for example with
             `pytester`" ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8).
@@ -262,7 +262,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
              the reason that the launcher prints to stderr (TD140, PM10.1;
              [spec_update.md](../../spec_update.md) `pytest_integration.md`: 10; `processes.md`: 22).
           2. A check of the configuration fixture stops a configuration that starts a second time in one session
-             (TD70; [test_definition.md](../test_definition.md) section 7.4.5).
+             (TD70; test_definition_7.md: 7.4.5).
        3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
        4. Used by: Steps 67, 68, 76, 77, 79. E65.1 (Step 65) names this entity for the fixture that raises the error of
           PM10.1 and does not ask it again. Q74.2 and Q76.2 (Step 73) build on this entity.
@@ -270,30 +270,28 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
 4. **Single-step questions.**
    1. Step 63:
       1. **Q63.1.** Do `harness.Deadlines` and `harness.Reference` check their fields when the user makes the object,
-         or only in the decorator? Evidence: [test_definition.md](../test_definition.md) section 1.9.1 says that the
+         or only in the decorator? Evidence: test_definition_1.md: 1.9.1 says that the
          decorator checks the rules "when it gets the class, so that each message can name the class", in a fixed
-         order, and sections 4 and 6.4 say only "checks during collection". A check in `__post_init__()` raises in the
+         order, and [test_definition_4.md](../test_definition_4.md): 4 and [test_definition_6.md](../test_definition_6.md): 6.4 say only "checks during collection". A check in `__post_init__()` raises in the
          body of the test module, before the decorator runs: its message cannot name the class, and it comes before
-         the check of section 1.9.1.1. No source permits or forbids such a check. `harness.Tolerance` is a
-         `typing.NamedTuple` (section 5.1.3), which accepts every value when it is made, so its check can run only
+         the check of test_definition_1.md: 1.9.1.1. No source permits or forbids such a check. `harness.Tolerance` is a
+         `typing.NamedTuple` ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.3), which accepts every value when it is made, so its check can run only
          in the decorator.
       2. **Q63.2.** Does the answer to Q08.2 (Step 01) also apply to the fields `abs` and `rel` of
          `harness.Tolerance`? Q08.2 asks the rule one time, for `num_gpus`: is a `bool` in a place that requires a
-         number a `TypeError` or a `ValueError` ([test_definition.md](../test_definition.md) sections 1.9.3 and
-         3.1.4.5). Evidence for this question: section 5.1.4 says "a finite `int` or `float` that is not negative
+         number a `TypeError` or a `ValueError` (test_definition_1.md: 1.9.3 and [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.5). Evidence for this question: test_definition_5_1.md: 5.1.4 says "a finite `int` or `float` that is not negative
          and not a `bool`", and no source gives the tolerances a rule of their own. If the answer for the tolerances
          differs from the answer to Q08.2, the specification must state the two rules. A change of the code of Step
          08 is a change of an earlier decision, which the user decides ([plan.md](../plan.md) section 3.4.2).
-         Answered in Step 01 with Q08.2: the general rule of [test_definition.md](../test_definition.md) section
-         1.9.3.4 applies; Step 63.5.2 holds the answer.
+         Answered in Step 01 with Q08.2: the general rule of test_definition_1.md: 1.9.3.4 applies; Step 63.5.2 holds the answer.
    2. Step 64:
-      1. **Q64.1.** Which checks run at [test_definition.md](../test_definition.md) section 1.9.1.1 and which at
-         section 1.9.1.4, where two sections state the same rule? Evidence: section 2.2.4 says that `components` "is
-         required and must not be empty", and section 5.1.7 lists "`components` is a non-empty mapping with `str`
-         keys" under the checks of the tolerances. Section 2.2 gives the types of `fidelity_check_override`,
-         `deadlines` and `reference`, and sections 4, 6.4 and 8.4 give the checks of their contents. Section 2.2.3
-         says that `overrides` is a mapping or `None`, and section 3.1.3.1 states the same rule in the merge, which
-         is at section 1.9.1.3 (the code of Step 08). The order of section 1.9.1 decides which error the user sees
+      1. **Q64.1.** Which checks run at test_definition_1.md: 1.9.1.1 and which at
+         test_definition_1.md: 1.9.1.4, where two sections state the same rule? Evidence: [test_definition_2_2.md](../test_definition_2_2.md): 2.2.4 says that `components` "is
+         required and must not be empty", and test_definition_5_1.md: 5.1.7 lists "`components` is a non-empty mapping with `str`
+         keys" under the checks of the tolerances. test_definition_2_2.md: 2.2 gives the types of `fidelity_check_override`,
+         `deadlines` and `reference`, and test_definition_4.md: 4, test_definition_6.md: 6.4 and [test_definition_8.md](../test_definition_8.md): 8.4 give the checks of their contents. test_definition_2_2.md: 2.2.3
+         says that `overrides` is a mapping or `None`, and test_definition_3_1.md: 3.1.3.1 states the same rule in the merge, which
+         is at test_definition_1.md: 1.9.1.3 (the code of Step 08). The order of test_definition_1.md: 1.9.1 decides which error the user sees
          when a configuration call has two errors.
 5. **Procedure.**
    1. The agent that runs this step checks each entity of item 3 against the sources, shows the user the exact list of

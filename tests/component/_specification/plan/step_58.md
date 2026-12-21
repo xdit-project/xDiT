@@ -62,8 +62,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    9. Not in this step: the rank program; the call of the launcher by the configuration fixture and the header line
       (Step 76); the tests with the real torchrun and the fake runner (Steps 59 and 60).
    10. **Defaults of the deadlines.** If the location of E52.2 gives the launcher the replacement of a `None`
-       deadline, this step holds the table of the twelve defaults of [test_definition.md](../test_definition.md)
-       section 6.1 and applies it in the decode of item 6.1.1. Otherwise Step 63 holds the table, and this step
+       deadline, this step holds the table of the twelve defaults of [test_definition_6.md](../test_definition_6.md): 6.1 and applies it in the decode of item 6.1.1. Otherwise Step 63 holds the table, and this step
        requires six values.
 7. **Estimated production code lines.** About 140, and about 15 more if item 6.10 gives this step the table.
 8. **Required tests.** Each test runs the launcher with mock ranks in place of torchrun.
@@ -89,7 +88,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       test removes `HSA_DISABLE_COREDUMP_ON_EXCEPTION` from the environment that it gives to the launcher, because
       [conftest.py](../../../conftest.py) sets the variable for the pytest process.
    10. If item 6.10 gives this step the table of the defaults: the twelve values of
-       [test_definition.md](../test_definition.md) section 6.1, and a `None` deadline of A and of B gets its default.
+       test_definition_6.md: 6.1, and a `None` deadline of A and of B gets its default.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_launcher.py`, from the directory and with the import mechanism
       of E01.1.

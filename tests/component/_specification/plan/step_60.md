@@ -16,8 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. Requirements: HL120, HL140, RL10 ([requirements_RL.md](../requirements_RL.md)), RL40, TD90 ([requirements_TD.md](../requirements_TD.md)), TD120.1, TD125, TD140,
       TD200, IB80 ([requirements_IB.md](../requirements_IB.md)).
    2. Up-to-date specification: [index.md](../index.md) section 4.4.1; [instance_a.md](../instance_a.md) sections
-      2.2.2, 2.2.6, 2.5.1, 3.2.1, 3.3.3.1, 3.4 and 7.4.5; [test_definition.md](../test_definition.md) section
-      3.2.4.
+      2.2.2, 2.2.6, 2.5.1, 3.2.1, 3.3.3.1, 3.4 and 7.4.5; [test_definition_3_2.md](../test_definition_3_2.md): 3.2.4.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 9, 11, 13, 16-18, 22, 24;
       `unsupported.md`: 2, 6, 8; `harness_tests.md (new file)`: 12, 13, 18, 19).
    4. Facts: [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md).
@@ -42,7 +41,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    6. **UNSUPPORTED instance.** A forced setting spelled with `-` in place of `_`, an abbreviation of the flag of a
       forced setting, `profile: true`, and in B the `args` key `cross-attention-backend`
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12, 19;
-      [test_definition.md](../test_definition.md) section 3.2.4). Each gives: the instance-level UNSUPPORTED of the
+      test_definition_3_2.md: 3.2.4). Each gives: the instance-level UNSUPPORTED of the
       ranks, `status=UNSUPPORTED case=<case_id>` with the same reason for each case in each of the N rank logs, no other
       record of the launcher, and exit 0 (TD120.1, TD140).
    7. **Runner factory.** The record `runner_factory=` of each rank has the value of `XDITTEST_RUNNER_FACTORY` of

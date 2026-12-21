@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       [index.md](../index.md) section 2.2.3, with 5 steps, on 8 GPUs (`ulysses_degree` 8), and the 8 cases of
       Step 81. Without `--xdit_allow_rerun`, the run is a fresh run (PI40).
    2. The tolerances. The test writes its metric values into the metrics file of each case (TM60), and the user
-      sets the tolerances from them ([test_definition.md](../test_definition.md) section 5.1.3). A run with
+      sets the tolerances from them ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.3). A run with
       `--xdit_allow_rerun` compares the stored data again with the changed tolerances and starts no instance (UC7,
       PI10). The procedure follows the answer of Q83.2, and a change of a flag or a deadline that of Q83.5.
 4. **Permission and command rules.**

@@ -64,7 +64,7 @@ For each selected call of the case:
 
 1. **The call occurred.** A selected call that did not occur in A is a failure.
 2. **Output names.** The names of the tensor outputs must be equal to the names in the tolerances
-   ([test_definition.md](test_definition.md), section 5.1). Each missing or extra name is a failure. The outputs
+   ([test_definition_5_1.md](test_definition_5_1.md): 5.1). Each missing or extra name is a failure. The outputs
    with matching names are still checked.
 3. **Non-tensor outputs.** Each non-tensor leaf must be exactly equal in A and B.
 4. **Shapes.** Each tensor output must have the same shape in A and B. For an output with different shapes, the

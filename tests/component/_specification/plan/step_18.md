@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. `<harness tests>/test_data_files_walks.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: TM10, TM40, RL60 ([requirements_RL.md](../requirements_RL.md)), FD30.1, FD30.3, HL100 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: [test_definition.md](../test_definition.md) section 5.2;
+   2. Up-to-date specification: [test_definition_5_2.md](../test_definition_5_2.md): 5.2;
       [instance_a.md](../instance_a.md) sections 2.3, 5.3.2, 5.3.3, 5.3.7, 5.4.1, 5.5.1 and 7.7.1.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 13.1, 13.3 and 13.4; `harness_tests.md (new file)`: 21.4).
    4. Facts: [non-strided-tensors-compare.md](../_facts/non-strided-tensors-compare.md),
@@ -36,7 +36,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `torch.int32`, `torch.int64`, `torch.uint16`, `torch.uint32`, `torch.uint64`, `torch.float16`,
       `torch.bfloat16`, `torch.float32`, `torch.float64`, `torch.complex64` and `torch.complex128`
       ([instance_a.md](../instance_a.md) section 5.3.3).
-   4. Walk over the outputs (TM40; [test_definition.md](../test_definition.md) section 5.2):
+   4. Walk over the outputs (TM40; test_definition_5_2.md: 5.2):
       1. It checks each value in this order: a leaf (a tensor, a `float`, an `int`, a `bool`, a `str` or `None`);
          a `tuple` or a `list`, with `[i]`; a mapping (`collections.abc.Mapping`), with `["key"]` written as
          `json.dumps(key)` with its default arguments; a dataclass instance, with `.name` for each field of
@@ -105,7 +105,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       and a `__torch_dispatch__` wrapper subclass.
    2. Walk over the outputs: a bare leaf (name `""`); nested `tuple`, `list`, mapping, named tuple and dataclass;
       a class that is a dataclass and a mapping takes the mapping branch; the keys `a"b` and `é` give the names of
-      [test_definition.md](../test_definition.md) section 5.2.2.3; an unsupported tensor leaf (for example a
+      test_definition_5_2.md: 5.2.2.3; an unsupported tensor leaf (for example a
       sparse tensor) is a leaf of the result and no rejection. Rejections, each with the output path: a key that
       is not a `str`, a cyclic container, a `field(init=False)` attribute that is not initialized, and another
       object (for example a `set`).

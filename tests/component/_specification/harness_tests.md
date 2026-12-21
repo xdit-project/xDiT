@@ -11,7 +11,7 @@ and where the temporary scripts that build the harness are and where they write 
 3. The temporary scripts that build the harness, and their data.
 
 The tests of the harness are independent of the component tests `xDiT/tests/component/test_c_<model>.py`
-([test_definition.md](test_definition.md), section 1.2). They run in sessions of their own (section 3).
+([test_definition_1.md](test_definition_1.md): 1.2). They run in sessions of their own (section 3).
 
 ## 2. Location
 
@@ -28,7 +28,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    1. `harness/testing/__init__.py` is empty. Reason: the import of one helper module does not import the other
       helper modules, so a light helper does not load torch through another helper.
    2. A module name is a noun that names what the module gives the tests, for example `fake_runner.py`, `path_fakes.py` or `import_probe.py`. No module
-      name matches `test_*.py` or `*_test.py` ([test_definition.md](test_definition.md), section 1.3.5.2).
+      name matches `test_*.py` or `*_test.py` (test_definition_1.md: 1.3.5.2).
    3. The tests import the helpers with absolute names, for example `from harness.testing import path_fakes`. Such a
       name resolves in the same way in the pytest process, in the ranks and in the other child processes.
    4. A test that needs a fake runner sets `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:<factory>`
@@ -60,8 +60,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
 2. **`harness/conftest.py`.** pytest imports it as the module `harness.conftest`
    ([pytest-package-local-session.md](_facts/pytest-package-local-session.md), fact 2). It restates what the sessions
    of the harness tests need from the conftest files that they do not load:
-   1. Its first statements call `inject_self_to_pythonpath()` ([test_definition.md](test_definition.md), section
-      1.3.2), so that the child processes of the tests import `harness`.
+   1. Its first statements call `inject_self_to_pythonpath()` (test_definition_1.md: 1.3.2), so that the child processes of the tests import `harness`.
    2. `pytest_plugins = ["pytester"]`, for the tests that run inner pytest sessions.
    3. A `pytest_configure` hook sets the default of `HSA_DISABLE_COREDUMP_ON_EXCEPTION` to `1` with
       `os.environ.setdefault`, as [tests/conftest.py](../../conftest.py) does for the other tests of xDiT, so that a GPU
@@ -77,7 +76,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    4. all CPU tests of the harness: `python -m pytest cpu`.
 4. **Other sessions.**
    1. A run of the directory `xDiT/tests/component` or of a parent directory does not collect the tests of the harness
-      ([test_definition.md](test_definition.md), section 1.3.5.1).
+      (test_definition_1.md: 1.3.5.1).
    2. An explicit path to a test of the harness runs it, unless the same command also names `xDiT/tests/component` or
       a parent directory: pytest then drops the path inside the directory
       ([pytest-subsumed-arguments.md](_facts/pytest-subsumed-arguments.md)). With `--keep-duplicates`, it keeps the
@@ -102,7 +101,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
 2. **Permanent code.** Code that a permanent test of the harness uses is in a permanent module of the harness. A
    script in `harness/_temp/` holds only its command-line interface.
 3. **Commands.** A script that imports code of the harness starts in `xDiT/tests/component/` with the root in
-   `PYTHONPATH`, as the helper of [test_definition.md](test_definition.md), section 1.3.2, puts it:
+   `PYTHONPATH`, as the helper of test_definition_1.md: 1.3.2 puts it:
    1. on CPU:
 
       ```bash

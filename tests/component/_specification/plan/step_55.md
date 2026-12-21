@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: HL120, HL160, TD50, TD130, TD140, RL10 ([requirements_RL.md](../requirements_RL.md)).
    2. Up-to-date specification: [index.md](../index.md) section 4.4.1;
-      [test_definition.md](../test_definition.md) sections 1.9.6, 3.1.4.5, 3.1.5.5, 3.1.6 and 3.1.7;
+      [test_definition_1.md](../test_definition_1.md): 1.9.6 and [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.5, 3.1.5.5, 3.1.6-3.1.7;
       [instance_a.md](../instance_a.md) sections 2.2.1-2.2.3, 2.2.6, 2.5.1, 3.3.3.1 and 7.4.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 1, 2, 8, 9, 11, 12, 16-19, 21, 24;
       `xdit_changes.md`: 4, 6; `harness_tests.md (new file)`: 12, 13, 18).
@@ -58,7 +58,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       [spec_update.md](../../spec_update.md) `processes.md`: 16).
    7. **Arguments of `xdit` (HL120, TD50).** The function of `harness/ci_shared.py` (Step 05) gives the arguments:
       `--nproc_per_node=<num_gpus>` if the field is set, then the flags of TD50
-      ([test_definition.md](../test_definition.md) sections 3.1.5.5 and 3.1.6).
+      (test_definition_3_1.md: 3.1.5.5, 3.1.6).
    8. **Steps of `xdit` (HL120).** The launcher runs the steps of `main()` of `xfuser/cli.py`
       ([cli.py:181-197](../../../../xfuser/cli.py#L181-L197)) in the same order, with the functions of `cli.py`:
       `_launcher_parser().parse_args()`, `extract_torchrun_args()`, `_shortened_launcher_flag()`, and

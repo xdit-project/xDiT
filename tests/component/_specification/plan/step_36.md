@@ -194,7 +194,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          three variables of TD130 is defined? Evidence: TD130 gives this duty to the launcher, M2 has no launcher,
          and Q29.6 asks about `HSA_DISABLE_COREDUMP_ON_EXCEPTION` and the environment checks, and not about
          `PYTORCH_ALLOC_CONF`.
-      4. **Q41.4.** The parameters of B in M2: the defaults of [test_definition.md](../test_definition.md) section 4
+      4. **Q41.4.** The parameters of B in M2: the defaults of [test_definition_4.md](../test_definition_4.md): 4
          (`float32`, `sdpa_efficient`, no cross-attention backend)? Evidence: the definition of M2 in
          [plan.md](../plan.md) section 3.5.5.2 names no parameter of B.
       5. **Q41.5.** Which results does M2 record as facts, for example the duration of each phase against the defaults

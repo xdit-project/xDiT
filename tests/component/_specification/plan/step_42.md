@@ -80,7 +80,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             attribute of `xFuserModelRunner` ([instance_a.md](../instance_a.md) section 3.4.2.2;
             [spec_update.md](../../spec_update.md) `unsupported.md`: 10).
          6. xDiT reads a backend name as the member name of `AttentionBackendType`, without regard to case
-            ([test_definition.md](../test_definition.md) section 4).
+            ([test_definition_4.md](../test_definition_4.md): 4).
       3. Candidate owning file: [instance_a.md](../instance_a.md) section 3.4.2.2 (candidate; the user decides).
       4. Used by: Step 43, and Steps 48 and 49 (item 1.7: the assertion about CUDA calls of their tests). Step 24
          uses only the class, which E23.2 covers. Step 47 uses the facts functions only through the code of Step
@@ -181,7 +181,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             stage accepted.
       2. Fixed by the sources:
          1. An attention backend that declares a fallback, or that needs a blocked vendor package, makes B
-            UNSUPPORTED (IB80, RL40; [test_definition.md](../test_definition.md) section 4).
+            UNSUPPORTED (IB80, RL40; test_definition_4.md: 4).
          2. The checks run in two stages: `pre_build_support_reasons(actual, pre_facts)` for the backends that the
             flags name, before `_validate_config()` runs, and `support_reasons(config, facts)` after
             `build_runner()`, which also covers the defaults that the model applies
@@ -243,7 +243,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          that the build of xDiT rejects the name? Evidence: xDiT raises `ValueError` for such a name in the build
          ([base_model.py:118-124](../../../../xfuser/model_executor/models/runner_models/base_model.py#L118-L124)).
          The harness does not check the backend names during collection, and "A wrong name thus shows only in B,
-         after A ran" ([test_definition.md](../test_definition.md) section 4).
+         after A ran" (test_definition_4.md: 4).
          [instance_a.md](../instance_a.md) section 3.4.2.2 does not say what the two functions do. Both answers end
          the instance as a crash (IA80); they differ in the exception that the rank log shows. E23.2.2.1
          owns how the class holds such a backend. An answer that needs a value that the class does not permit is

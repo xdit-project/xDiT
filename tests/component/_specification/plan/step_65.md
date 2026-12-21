@@ -52,7 +52,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          and in the texts of E65.1.
       2. Fixed by the sources: the metrics are the maximum absolute deviation, the relative L2 deviation and the
          cosine similarity (TM10); the fields of `harness.Tolerance` are `abs` and `rel`
-         ([test_definition.md](../test_definition.md) section 5.1.3). No authoritative source gives a name string:
+         ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.3). No authoritative source gives a name string:
          TM10 and TM70 use only these words.
       3. Candidate owning file: `checks.md` ([index.md](../index.md) section 6.6: "the metric definitions").
          Candidate; the user decides.
@@ -79,7 +79,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          `metrics_file_path()` of [Appendix A](../requirements_appendix_a.md)); strict JSON, and the strings `"NaN"`,
          `"Infinity"` and `"-Infinity"` only in the float-typed metric value fields (HL160;
          [spec_update.md](../../spec_update.md) `files.md`: 11); a tolerance value is finite
-         ([test_definition.md](../test_definition.md) section 5.1.4). Defined by another entity, and not asked
+         (test_definition_5_1.md: 5.1.4). Defined by another entity, and not asked
          again here: `ensure_ascii` of the metrics file follows the location of E13.3 (Step 13); E13.3.1.3 asks
          whether one value applies to every JSON text of the harness. A call identifier and an output name can
          contain characters other than ASCII ([spec_update.md](../../spec_update.md) `files.md`: 10).
@@ -147,12 +147,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       2. Fixed by the sources: the relative L2 deviation is relative to B, with the value 0 for 0/0 and Inf for
          another zero denominator (TM10.2); the cosine similarity has no check (TM10) and is also reported for a
          `float` leaf, which is compared as a 0-dimensional floating-point tensor
-         ([test_definition.md](../test_definition.md) section 5.1.6.1); float64 on the CPU, for each rank and call
+         (test_definition_5_1.md: 5.1.6.1); float64 on the CPU, for each rank and call
          (TM30); a NaN or an Inf in A or in B fails the case (TM35, HL150); a metric passes only if it is strictly
          below its tolerance, a NaN metric fails, and no negated comparison is used
-         ([test_definition.md](../test_definition.md) section 5.1.4; [spec_update.md](../../spec_update.md)
+         (test_definition_5_1.md: 5.1.4; [spec_update.md](../../spec_update.md)
          `checks.md`: 10); a tolerance of 0 never passes and the harness does not reject it
-         ([test_definition.md](../test_definition.md) section 5.1.4); the structure of TM35 is the set of the output
+         (test_definition_5_1.md: 5.1.4); the structure of TM35 is the set of the output
          names ([spec_update.md](../../spec_update.md) `checks.md`: 12); an outputs file holds no quantized, sub-byte
          integer, `float4_e2m1fn_x2` or `bits*` tensor ([instance_a.md](../instance_a.md) sections 5.4.1 and 7.4.2).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
@@ -274,7 +274,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    4. Step 69:
       1. **Q69.1.** For an output that A and B both have and that the configuration does not name: does the test
          function compute its metrics, with which tolerance, and does the metrics file record hold them? Evidence:
-         TM20 and [test_definition.md](../test_definition.md) section 5.1.2 make the missing name a failure; PM50 and
+         TM20 and test_definition_5_1.md: 5.1.2 make the missing name a failure; PM50 and
          PM60 require as many checks as possible; no source gives the tolerance of an output without a name.
    5. Step 70:
       1. **Q70.1.** Does the harness have a function that reads a metrics file and decodes the float strings?

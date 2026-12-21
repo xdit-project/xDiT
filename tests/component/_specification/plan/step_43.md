@@ -25,7 +25,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 4. **Authoritative references.**
    1. Requirements: RL40, TD90, TD200, IB80, IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)), HL140.
    2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.3, 2.3, 2.4.1, 2.6.2, 2.7.1, 2.7.3,
-      3.2.4, 3.3.4 and 3.4; [test_definition.md](../test_definition.md) sections 3.2.4 and 4; the definitions that
+      3.2.4, 3.3.4 and 3.4; [test_definition_3_2.md](../test_definition_3_2.md): 3.2.4 and [test_definition_4.md](../test_definition_4.md): 4; the definitions that
       the location tables name for E42.1-E42.5 (Step 42), E23.2 (Step 23) and E32.2 (Step 32).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`unsupported.md`: 1, 2, 6-11; `instance_b.md`: 2, 13.2,
       16; `xdit_changes.md`: 7; `harness_tests.md (new file)`: 12, 17, 19).
@@ -114,7 +114,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       makes; several conditions together (all reasons come back); a supported configuration (`[]`); the post-build
       conditions of E42.2.
    2. The expected settings with the parser of xDiT ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 19; [test_definition.md](../test_definition.md) section 3.2.4). The test makes
+      `harness_tests.md (new file)`: 19; test_definition_3_2.md: 3.2.4). The test makes
       `flags` and `expected_flags` with the shared flag builder (Step 05) from `args` mappings, parses both with
       `parse_flags()`, and gives the results to `pre_build_unsupported_reasons()`:
       1. an `args` key with `-` in place of `_`, for example `use-torch-compile: true`: a reason;

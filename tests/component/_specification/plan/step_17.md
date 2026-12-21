@@ -87,11 +87,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          1. For each permitted container: a match by the exact type or by `isinstance()`.
             [instance_a.md](../instance_a.md) section 5.3.7 excludes "arbitrary unknown container subclasses",
             while the walk of TM40 for the outputs uses `isinstance()`
-            ([test_definition.md](../test_definition.md) section 5.2.2).
+            ([test_definition_5_2.md](../test_definition_5_2.md): 5.2.2).
          2. How the walk recognizes a `NamedTuple`, which section 5.3.5.3 rebuilds with `type(obj)(*items)`.
          3. The meaning of "rejecting `BaseOutput` or non-`str` mapping keys if order or naming is not
             deterministic" (section 5.3.7): is a `BaseOutput` of diffusers (a dataclass and a subclass of
-            `OrderedDict`, [test_definition.md](../test_definition.md) section 5.2.2) always rejected as an input,
+            `OrderedDict`, test_definition_5_2.md: 5.2.2) always rejected as an input,
             and is a key that is not a `str` always rejected ([spec_update.md](../../spec_update.md) `files.md`:
             13.4 requires `str` keys without a condition)?
          4. The order of the checks for a value that matches more than one kind.

@@ -21,8 +21,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), HL15 ([requirements_HL.md](../requirements_HL.md)), HL120, TD70, TM60 ([requirements_TM.md](../requirements_TM.md)), PI10, PI20, PI30, PI40,
       PI50, PI60.2, FD10, FD20; [requirements_appendix_a.md](../requirements_appendix_a.md) (`check_roots()`,
       `parse_tstcase_id()`, `config_dir()`).
-   2. Up-to-date specification: [test_definition_7.md](../test_definition_7.md): 7.4.1; [index.md](../index.md)
-      sections 3.6.1 and 4.2.
+   2. Up-to-date specification: [test_definition_7.md](../test_definition_7.md): 7.4.1; [index.md](../index.md): 3.6.1, 4.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 2, 3 and 6; `files.md`: 1, 2,
       4 and 16).
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 1.3-1.5;
@@ -68,7 +67,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          files of an earlier fresh run (PI10.2).
    5. The harness does not track the selection of earlier runs and gives no warning for a rerun after a changed `-k`
       value or node ID (HL15). No code prevents parallel sessions on the same directories (FD10).
-   6. Suggested structure: the rule of item 4.3 is a function of the option, of the selected pairs of configuration
+   6. Suggested structure: the rule of item: 6.4.3 is a function of the option, of the selected pairs of configuration
       name and case identifier, and of the data of the rank logs. Reason: the tests of the rule then need no pytest
       session.
    7. Not in this step: the creation of the directories and the check of a second start (Step 76); the effect of

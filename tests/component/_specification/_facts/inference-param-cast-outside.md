@@ -34,8 +34,8 @@ Experiment on 2026-12-16 on the CPU, Python 3.12.3, torch `2.13.0+git3369fa2`, w
 [inference-param-cast-outside_code.md](inference-param-cast-outside_code.md): an `nn.Linear` made and moved to bf16
 under `inference_mode()`, cast to fp32 by `.data` assignment, by `module.to(torch.float32)`, and by `.data` assignment
 in the inference state of each tensor, each under no mode, under `no_grad()` and under `inference_mode()`; then a
-forward inside and outside `inference_mode()`. For fact 5, an `nn.LayerNorm` made under `inference_mode()` and not
+forward inside and outside `inference_mode()`. For item: fact 5, an `nn.LayerNorm` made under `inference_mode()` and not
 cast raised in a forward with gradients enabled, and worked under `no_grad()` and `inference_mode()`; a module with
 `nn.Linear` and `nn.LayerNorm`, cast in the inference state of each tensor, gave fp32 forwards under
-`inference_mode()` and `no_grad()`. Fact 6 comes from reading the xDiT code at the commit of the work tree
+`inference_mode()` and `no_grad()`. item: fact 6 comes from reading the xDiT code at the commit of the work tree
 (`35117c0e`).

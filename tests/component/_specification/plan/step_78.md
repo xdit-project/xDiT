@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), UC8, HL15 ([requirements_HL.md](../requirements_HL.md)), HL140, TD70 ([requirements_TD.md](../requirements_TD.md)), TD85, TD110, TM60 ([requirements_TM.md](../requirements_TM.md)), CP150 ([requirements_CP.md](../requirements_CP.md)),
       PI10 ([requirements_PI.md](../requirements_PI.md)), PI20, PI30, PI40, PI50, PI60, PM30 ([requirements_PM.md](../requirements_PM.md)).
    2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.9.4-1.9.5, [test_definition_5_1.md](../test_definition_5_1.md): 5.1.4 and [test_definition_7.md](../test_definition_7.md): 7.4;
-      [index.md](../index.md) section 4; [instance_a.md](../instance_a.md) section 2.2.6.
+      [index.md](../index.md): 4; [instance_a.md](../instance_a.md): 2.2.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 5, 8, 9.5 and 16;
       `pytest_integration.md`: 3, 4, 5 and 6). The test list of E46.2, at the location that Step 46 records.
    4. Design basis: [pytest_integration.md](../pytest_integration.md) section 7.
@@ -26,12 +26,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 6. **Scope and key invariants.**
    1. **Form of the tests.** Each test writes a test module with configuration classes and runs an inner pytest
       session as E62.7 defines. The configurations use the fake runner through `XDITTEST_RUNNER_FACTORY`, which HL20
-      permits for the tests of the harness ([instance_a.md](../instance_a.md) section 2.2.6;
+      permits for the tests of the harness (instance_a.md: 2.2.6;
       [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 5). The tests run on CPU (HL140). An
       instance has at least 2 ranks. Reason: PI30 and PM30.2 state rules for "all ranks", and one rank cannot show
       them. The master address and the master port of the instances follow E17.8, and the content of the fake runner
       (the difference between the outputs of A and of B, the number of cases) follows E46.4.
-   2. **Source of the list.** The list of E46.2 is authoritative for the `pytester` tests that it names. Items 3-7
+   2. **Source of the list.** The list of E46.2 is authoritative for the `pytester` tests that it names. item: 6.3-6.7
       are the workflows that the requirements and [spec_update.md](../../spec_update.md) state. The step does not
       test combinations beyond them.
    3. **Fresh run** (UC7, PI10.1, PI30, TM60):
@@ -66,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          [pytest_integration.md](../pytest_integration.md) section 3.3).
    6. **Errors during collection** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8):
       1. an error of the decorator in one module: pytest runs no test of the session, and no launcher starts
-         (test_definition_1.md: 1.9.4-1.9.5; [index.md](../index.md) section 4.1);
+         (test_definition_1.md: 1.9.4-1.9.5; index.md: 4.1);
       2. the same configuration name in two test modules is an error that names both classes and both modules, also
          when `-k` deselects one of them (TD70; test_definition_7.md: 7.4.1, 7.4.4);
       3. a configuration class that another test module imports, and a class under a second name, are errors of
@@ -80,7 +80,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       tests of the launcher (Steps 59 and 60); the tests of single functions of Steps 74-77, also the test of two
       sessions in one process (Step 74).
 7. **Estimated production code lines.** 0. The step is test code, about 350-500 lines.
-8. **Required tests.** The tests of items 6.3-6.7.
+8. **Required tests.** The tests of item: 6.3-6.7.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_pytest_workflow.py`, with the working directory and the options
       that Step 01 records.

@@ -8,9 +8,9 @@
 
 ## Consequences
 
-1. Hooks that intercept the calls of one module object (component_paths.md, section 5.2) also see the calls of every copy of that module made after the registration, unless the hook checks the identity of its `module` argument.
+1. Hooks that intercept the calls of one module object ([component_paths.md](../component_paths.md): 5.2) also see the calls of every copy of that module made after the registration, unless the hook checks the identity of its `module` argument.
 2. Without such a check, the calls of a copy change the counters of the original element and can be captured as its calls.
 
 ## How the facts were established
 
-Experiment on 2026-12-18, torch 2.13.0+git3369fa2, Python 3.12.3. The script registers on `m = torch.nn.Linear(2, 2)` a pre-hook with `prepend=True, with_kwargs=True` that records `mod is m`, makes `c = copy.copy(m)` and `d = copy.deepcopy(m)`, and calls `c` and `d`. Both calls ran the hook with `mod is m` false, and `c._forward_pre_hooks is m._forward_pre_hooks` was true. Fact 1 about hooks registered after the copy follows from the shared dictionary; fact 2 about hooks registered after the deep copy follows from the new dictionaries; neither was run separately.
+Experiment on 2026-12-18, torch 2.13.0+git3369fa2, Python 3.12.3. The script registers on `m = torch.nn.Linear(2, 2)` a pre-hook with `prepend=True, with_kwargs=True` that records `mod is m`, makes `c = copy.copy(m)` and `d = copy.deepcopy(m)`, and calls `c` and `d`. Both calls ran the hook with `mod is m` false, and `c._forward_pre_hooks is m._forward_pre_hooks` was true. item: fact 1 about hooks registered after the copy follows from the shared dictionary; item: fact 2 about hooks registered after the deep copy follows from the new dictionaries; neither was run separately.

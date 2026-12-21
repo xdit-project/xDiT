@@ -5,7 +5,7 @@
    these steps and Steps 68 and 82.
 2. **Gate steps before M2:** Steps 01, 13, 17, 23, 32 and 36. Step 17 uses the facts of Step 03, Step 23 those of
    Steps 03 and 04, and Step 32 those of Step 04. All six can run before the code that they cover
-   ([plan.md](../plan.md) section 3.3.6).
+   ([plan.md](../plan.md): 3.3.6).
 3. **Independent work:**
    1. Gate steps: Step 52 has no prerequisite; Step 62 needs Steps 01 and 36; Step 65 needs Steps 13, 36 and 62;
       Step 73 needs Step 62.

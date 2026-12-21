@@ -25,7 +25,7 @@ rule. [prototype_changes.md](prototype_changes.md) lists the changes that the ha
 1. A test module holds one or more configurations.
 2. A case is one listed component path of one configuration. `make_test` parametrizes the test function with one
    pair (configuration, case) for each case. The case ID holds the configuration name and the path
-   ([component_paths.md](component_paths.md), section 6).
+   ([component_paths.md](component_paths.md): 8).
 3. The configurations run one after another. A and B of one configuration run one after another.
 4. The tests of a configuration run after its instances and before the next configuration starts its instances.
    Thus the disk holds the dumps of at most one configuration, plus the files that failing tests keep
@@ -97,7 +97,7 @@ rule. [prototype_changes.md](prototype_changes.md) lists the changes that the ha
 
 1. `-k`, node IDs, `-m`, `--deselect` and `--lf` work, because the configuration fixture reads the final list of
    tests (section 3.3). `--lf` keeps the order of the tests.
-2. `-k` matches substrings ([component_paths.md](component_paths.md), section 6). For example, `-k gfx950` selects
+2. `-k` matches substrings (component_paths.md: 8). For example, `-k gfx950` selects
    the cases of every configuration whose name contains `gfx950`.
 3. Selection by a node ID that contains nested brackets, for example
    `test_c[wan2_2.quantgemm_quantattn.gfx950:pipe.transformer.blocks[0]]`, is not verified.

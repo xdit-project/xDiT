@@ -12,8 +12,8 @@ In Python `3.12.3` with PyYAML `6.0.3` (code in [yaml-tagged-scalar-errors_code.
    3. `!!bool maybe`: `KeyError` (`'maybe'`), from `construct_yaml_bool()` (line 235).
    4. `!!int 0o`, `!!int 0x_`, `!!float '.'` and `!!timestamp '2020-01-01 25:00:00'`: `ValueError`, from
       `int()`, `float()` or `datetime` (lines 250, 252, 292 and 350).
-2. The exception messages in item 1 name no file, line or column.
-3. For the cases in item 1, the class did not change with the tested scalar position (top level, in a list or as a
+2. The exception messages in item: fact 1 name no file, line or column.
+3. For the cases in item: fact 1, the class did not change with the tested scalar position (top level, in a list or as a
    mapping value) or with the tested input form (`str` or text stream) under `SafeLoader`. The selected
    `CSafeLoader` checks reported the same classes as the `SafeLoader` checks.
 4. Limits: only the tags `!!timestamp`, `!!int`, `!!float` and `!!bool` are covered. A different explicit tag can

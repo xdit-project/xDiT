@@ -14,13 +14,13 @@ applies. The section numbers of the README refer to
    1. Reason: `xDiT/tests/component/conftest.py` imports the package `harness`, so a prototype test that runs
       `import harness` gets the package and not the prototype module `harness.py`. The ini file makes the prototype
       directory the root directory of the run, so the conftest files of the parent directories do not load
-      ([pytest-conftest-scope.md](_facts/pytest-conftest-scope.md), fact 5 and consequence 1).
+      ([_facts/pytest-conftest-scope.md](_facts/pytest-conftest-scope.md): fact 5, consequence 1).
    2. The README section 2.6.4 ("No `pytest.ini`") changes to match.
 3. **Ported tests.** The prototype tests that the harness takes (for example the tests in `terminal_tests/`,
    [prototype_changes.md](prototype_changes.md), section 1.3) become tests of the harness in
-   `harness/harness_tests/cpu/` ([harness_tests.md](harness_tests.md), section 2). They do not use
+   `harness/harness_tests/cpu/` ([harness_tests.md](harness_tests.md): 2). They do not use
    `sys.path.insert`: they import the modules of the package `harness`, which the session makes importable
-   ([harness_tests.md](harness_tests.md), section 3.2).
+   (harness_tests.md: 3.2).
 4. **The `pytest.ini` files of the harness.** This item replaces [prototype_changes.md](prototype_changes.md), section
    2.12. The component tests have no `pytest.ini` of their own: they use [pytest.ini](../../../pytest.ini) of xDiT.
-   `harness/pytest.ini` applies only to the tests of the harness ([harness_tests.md](harness_tests.md), section 3.1).
+   `harness/pytest.ini` applies only to the tests of the harness (harness_tests.md: 3.1).

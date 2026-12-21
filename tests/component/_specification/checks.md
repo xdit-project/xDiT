@@ -43,7 +43,7 @@ metric.
 5. REPLAY_MISMATCH always fails.
 6. Reason for overrides per case: a model can have one nondeterministic component among many. That component must
    be testable, and the other cases keep their determinism checks.
-7. How a test definition sets the overrides is an open question ([index.md](index.md), section 6).
+7. How a test definition sets the overrides is an open question ([test_definition_8.md](test_definition_8.md): 8).
 
 ## 4. Deferred checks
 

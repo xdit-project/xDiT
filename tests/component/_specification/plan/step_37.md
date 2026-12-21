@@ -12,16 +12,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. `xDiT/tests/component/harness/rank_log_model.py` (suggested): the status table, the fold and the rule for N.
    3. `<harness tests>/test_rank_log_reader.py` and `<harness tests>/test_rank_log_model.py` (suggested; location
       from Step 01).
-   4. The location of E36.1 can give other module names. They replace the names of items 3.1 and 3.2.
-   5. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a.md](../instance_a.md) section 2.3), only
-      in the case of item 6.4.3.
+   4. The location of E36.1 can give other module names. They replace the names of item: 3.1-3.2.
+   5. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a.md](../instance_a.md): 2.3), only
+      in the case of item: 6.4.3.
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HL160, HLS15, HLS16, HLS30, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30,
       RL70, RL130, TD100.3 ([requirements_TD.md](../requirements_TD.md)), TD100.4, TD110, TD120, TD150, PI30 ([requirements_PI.md](../requirements_PI.md)), PI60.2.2, PM90 ([requirements_PM.md](../requirements_PM.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.3, 2.3.3, 2.5.1, 2.5.2 and 6.4.1;
-      [index.md](../index.md) section 2.1.6.
+   2. Up-to-date specification: instance_a.md: 2.3, 2.3.3, 2.5.1-2.5.2, 6.4.1;
+      [index.md](../index.md): 2.1.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 14, 16, 17; `processes.md`: 15).
-   4. Gate locations: E36.1-E36.5 (Step 36.6); E13.1-E13.5 (Step 13); E01.1, E01.2 (Step 01).
+   4. Gate locations: E36.1-E36.5 ([step_36.md](step_36.md): 6); E13.1-E13.5 (Step 13); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -31,7 +31,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. The read of a whole file returns the records of the file in file order, with the API of the location of
       E36.1. It applies the truncated-line rule of the location of E36.2 and the rule of the location of E36.3
       for a file that does not exist. It raises for an I/O error and for an unexpected corrupt record
-      ([instance_a.md](../instance_a.md) section 6.4.1.2). It decodes with the strict decoder of Step 14 (E13.5).
+      (instance_a.md: 6.4.1.2). It decodes with the strict decoder of Step 14 (E13.5).
    3. The tail reads from an offset, with the API of the location of E36.1: this location gives the result of the
       tail and the unit of the offset. The tail does not read a line without `\n` as a record
       ([spec_update.md](../../spec_update.md) `processes.md`: 15). For a file that does not exist, the tail
@@ -46,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          decides none of these points.
       3. If that location requires the encoder of the writer of the rank, and `rank_log.py` of Step 15 gives no
          function for it that other code can call, the needed function is a change of Step 15. The agent reports
-         it to the user with its effects ([plan.md](../plan.md) section 3.4.2), and `rank_log.py` is then a target
+         it to the user with its effects (plan.md: 3.4.2), and `rank_log.py` is then a target
          file of this step. The step copies no encoding rule and no timestamp format.
    5. The status table holds, for each call status and for each of A and B, the HLS16 class. The location of E36.5
       gives its other content. No other step has a list of open, settled or pending statuses.
@@ -66,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       log does not exist or has no `world_size` value, the instance has no records. A log of a rank 0 to N-1 that
       does not exist is a log without records. The code never lists a directory to find the ranks (HL120).
    8. The modules import no torch and no xfuser at module level
-      ([spec_update.md](../../spec_update.md) `files.md`: 16; [instance_a.md](../instance_a.md) section 2.3.3).
+      ([spec_update.md](../../spec_update.md) `files.md`: 16; instance_a.md: 2.3.3).
       They import no pytest. Reason: the ranks and the launcher import them, and these processes run without
       pytest.
    9. The step does not implement: the deadlines (Step 56), the records of TD120 and the check of the world sizes
@@ -86,7 +86,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       offsets of two calls give each record one time.
    3. Append helper: a file whose last byte is `\n`; a file whose last byte is not `\n`, with the result that
       the location of E36.4 defines for each caller; the timestamp has the format of RL10; the lines before the
-      append are byte-equal after it; a record with a non-finite `float` is rejected; the read of item 8.1 returns
+      append are byte-equal after it; a record with a non-finite `float` is rejected; the read of item: 8.1 returns
       each appended record; a file that does not exist, as the location of E36.4 says; the form of an appended
       record (key names, booleans, characters outside ASCII), as the location of E36.4 says.
    4. Status table: the class of each call status for A and for B. The expected values are literal lists in the
@@ -98,7 +98,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    6. Rule for N: the log of rank 0 with `started=true`, with `started=false`, absent, and without `world_size`;
       the log of rank 1 absent; a directory with a file of a rank above N-1, which the code ignores.
    7. In a separate interpreter, an import of each module puts no `torch`, no `xfuser` and no `pytest` module
-      into `sys.modules`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
+      into `sys.modules`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_rank_log_reader.py <harness tests>/test_rank_log_model.py`,
       with the packaging of Step 01.

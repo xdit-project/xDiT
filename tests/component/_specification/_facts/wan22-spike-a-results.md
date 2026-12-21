@@ -6,9 +6,8 @@ The facts hold for the configuration `wan2_2.default.gfx950` with `num_inference
 of TD90 (Ulysses degree 8, parallel VAE, `attention_backend: aiter_bf16`), on 8 ranks, in one run.
 
 1. **Interception.**
-   1. Each hooked module element is an `nn.Module`, so the object rule with hooks applies (component_paths.md,
-      section 3.2). The hooks were a forward pre-hook with `prepend=True, with_kwargs=True` and a forward hook with
-      `with_kwargs=True, always_call=True` (component_paths.md, section 5.2.1). Classes: `pipe.transformer` and
+   1. Each hooked module element is an `nn.Module`, so the object rule with hooks applies ([component_paths.md](../component_paths.md): 3.2). The hooks were a forward pre-hook with `prepend=True, with_kwargs=True` and a forward hook with
+      `with_kwargs=True, always_call=True` (component_paths.md: 5.2.1). Classes: `pipe.transformer` and
       `pipe.transformer_2` are `xFuserWanTransformer3DWrapper`, `blocks[0]` and `blocks[-1]` are diffusers
       `WanTransformerBlock`, and `attn1` and `attn2` are diffusers `WanAttention`.
    2. `pipe.vae.decode` is the plain function `decode_guard` of xDiT
@@ -16,10 +15,9 @@ of TD90 (Ulysses degree 8, parallel VAE, `attention_backend: aiter_bf16`), on 8 
       the instance dictionary of the `AutoencoderKLWan` object. A class swap of it fails with
       `TypeError: type 'function' is not an acceptable base type`, so the attribute rule applies. A
       `functools.wraps` wrapper set with `setattr(vae, "decode", wrapper)` replaces it and sees the call.
-   3. `pipe` is an `xFuserWanImageToVideoPipeline`, not an `nn.Module`. The class swap of component_paths.md,
-      section 5.3.2 (a subclass with the metaclass, the names and the module of the class, and `__slots__ = ()`),
+   3. `pipe` is an `xFuserWanImageToVideoPipeline`, not an `nn.Module`. The class swap of component_paths.md: 5.3.2 (a subclass with the metaclass, the names and the module of the class, and `__slots__ = ()`),
       works on it and can be undone.
-   4. These mechanisms agree with component_paths.md, section 5.6.3, for every element that the section lists.
+   4. These mechanisms agree with component_paths.md: 5.6.3, for every element that the section lists.
    5. The signature of `decode_guard`, and thus of a `functools.wraps` wrapper of it, is `(*args, **kwargs)`.
       `functools.wraps` copies it from the bound method of the diffusers `apply_forward_hook` wrapper, which does not
       use `functools.wraps` itself
@@ -73,8 +71,7 @@ of TD90 (Ulysses degree 8, parallel VAE, `attention_backend: aiter_bf16`), on 8 
 
 ## Consequences
 
-1. The object rule with hooks, the attribute rule with `setattr`, and the replay targets of component_paths.md,
-   section 5, work on the real Wan2.2 objects, and the counts match the expected 4, 6 and 1 calls.
+1. The object rule with hooks, the attribute rule with `setattr`, and the replay targets of component_paths.md: 5, work on the real Wan2.2 objects, and the counts match the expected 4, 6 and 1 calls.
 2. For this configuration, a fidelity check of these elements in A can pass bitwise; that it passes in every run is
    not shown by one run.
 3. The data-file format must keep tuples, dicts, `None`, `bool` and plain strided CUDA tensors, including
@@ -104,7 +101,7 @@ Run on 2026-12-15, plan Step 03 (spike A), with the throwaway script `harness/_t
 3. Flags: `--model Wan-AI/Wan2.2-I2V-A14B-Diffusers --prompt <the prompt of the entry> --height 720 --width 1280
    --input_images /app/data/wan_input.jpg --num_frames 81 --ulysses_degree 8 --use_parallel_vae --seed 42
    --num_iterations 1 --num_inference_steps 5 --attention_backend aiter_bf16 --warmup_calls 0`.
-4. Answers of Step 03.8 that the run used:
+4. Answers of [plan/step_03.md](../plan/step_03.md): 8 that the run used:
    1. Q03.1: hooked `pipe.transformer`, `pipe.transformer.blocks[0]`, `.blocks[0].attn1`, `.blocks[0].attn2`,
       `.blocks[-1]`, the same five elements of `pipe.transformer_2`, and `pipe.vae.decode`, on all 8 ranks.
    2. Q03.2: the forced settings of TD90 applied, and a check after the parse confirmed them.
@@ -115,11 +112,11 @@ Run on 2026-12-15, plan Step 03 (spike A), with the throwaway script `harness/_t
    4. Q03.4: a 20-minute `timeout`.
    5. Q03.5: the bitwise comparison of RL100.6 (byte views, [torch-bitwise-equality.md](torch-bitwise-equality.md)),
       with the maximum absolute deviation in float64 for each differing tensor (none differed); RNG states as in
-      fact 4.1; no other state restored.
+      item: fact 4.1; no other state restored.
    6. Q03.6: the hooks catch each `Exception` of their own work and record it; no hook error, no failed save and no
       failed load occurred.
 5. Each rank wrote `report.json` and its dumps into `harness/_temp/data/spike/rank<r>/`. Each call has
    `<seq>_<element>_<n>.in.pt` (`element`, `n`, `args`, `kwargs`, `cpu_rng`, `cuda_rng`) and
    `<seq>_<element>_<n>.out.pt` (`output`). The read-back check compares a description of each input and output at
    dump time with the description after the load; the comparison of the descriptions across ranks gave the rank
-   independence of fact 2.
+   independence of item: fact 2.

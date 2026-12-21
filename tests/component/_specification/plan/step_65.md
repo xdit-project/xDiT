@@ -43,10 +43,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             channel of the stderr reason of the launcher is E52.7 (Step 52); the reason texts of the instance-level
             UNSUPPORTED are E42.4 (Step 42). The steps that use this entity copy these reasons and do not depend on
             their content.
-      3. Candidate owning file: `statuses.md` for items 1.1-1.4 and 1.6, `checks.md` for item 1.5
-         ([index.md](../index.md) sections 6.6 and 6.7). Candidate; the user decides.
+      3. Candidate owning file: `statuses.md` for item: 3.1.1.1-3.1.1.4, 3.1.1.6, `checks.md` for item: 3.1.1.5
+         ([index.md](../index.md): 6.3.2-6.3.3). Candidate; the user decides.
       4. Used by: Steps 67, 68, 69, 71, 77, 78, 79.
-      5. User decisions: none besides the texts of item 2.
+      5. User decisions: none besides the texts of item: 3.1.2.
    2. **E65.2: names of the metrics.**
       1. Undefined: the name string of each of the three metrics, as the key of the metrics dictionary of TM70.5.3.2
          and in the texts of E65.1.
@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          cosine similarity (TM10); the fields of `harness.Tolerance` are `abs` and `rel`
          ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.3). No authoritative source gives a name string:
          TM10 and TM70 use only these words.
-      3. Candidate owning file: `checks.md` ([index.md](../index.md) section 6.6: "the metric definitions").
+      3. Candidate owning file: `checks.md` (index.md: 6.3.2: "the metric definitions").
          Candidate; the user decides.
       4. Used by: Steps 69, 70, 71.
       5. User decisions: none.
@@ -72,7 +72,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             metrics cannot be computed); TM60 requires the comparison results, and TM70.5.3.2 has only a metrics
             dictionary;
          8. the encoding of the file. No source gives it. The rank creates its rank log with `encoding="utf-8"`
-            ([instance_a.md](../instance_a.md) section 2.5.1), which is a rule for the rank logs only.
+            ([instance_a.md](../instance_a.md): 2.5.1), which is a rule for the rank logs only.
       2. Fixed by the sources: the fields (TM70); the timestamp format `YYYY-MM-DDThh:mm:ssZ` in UTC (TM70.1); one
          record for each run of the test function that computed at least one metric value, and no change of the file
          otherwise (TM60; [spec_update.md](../../spec_update.md) `checks.md`: 4); the path (PI20.2.2,
@@ -83,7 +83,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          again here: `ensure_ascii` of the metrics file follows the location of E13.3 (Step 13); E13.3.1.3 asks
          whether one value applies to every JSON text of the harness. A call identifier and an output name can
          contain characters other than ASCII ([spec_update.md](../../spec_update.md) `files.md`: 10).
-      3. Candidate owning file: `files.md` ([index.md](../index.md) section 6.10: "the metrics file"). Candidate;
+      3. Candidate owning file: `files.md` (index.md: 6.3.6: "the metrics file"). Candidate;
          the user decides.
       4. Used by: Steps 70, 71, and Step 78 (its tests assert the records of the metrics file).
       5. User decisions: the scope of the float strings (HL160).
@@ -93,7 +93,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             repository, the tool, and whether untracked files count);
          2. the values when the xDiT tree has no git data or the tool fails;
          3. the source and the form of the GPU architecture, and its value in a CPU-only test of the harness (HL140).
-            A CUDA call creates a device context on a GPU ([instance_a.md](../instance_a.md) section 2.8.2.4), and
+            A CUDA call creates a device context on a GPU (instance_a.md: 2.8.2.4), and
             the pytest process needs no device for another purpose: it compares on the CPU (TM30);
          4. when the harness reads these values (one time for a session, or for each record) and which step gives
             them to the check runner.
@@ -101,7 +101,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          and the GPU architecture (TM70.2, TM70.3). In a rerun the harness records the commit of the rerun, and the
          user is responsible for its relation to the data (TM70.2).
       3. Candidate owning file: `files.md`. Candidate; the user decides.
-      4. Used by: Steps 70, 71, and the step of Stage 7 that item 1.4 names.
+      4. Used by: Steps 70, 71, and the step of Stage 7 that item: 3.4.1.4 names.
       5. User decisions: none.
    5. **E65.5: fidelity flags and list of calls of a metrics file record.**
       1. Undefined:
@@ -124,7 +124,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       1. Undefined:
          1. tensors with 0 elements: the values of the three metrics and the result of the checks (a CPU probe with
             torch 2.13.0 showed that `max()` of a tensor with 0 elements raises `RuntimeError`);
-         2. complex tensors: `is_supported_tensor()` permits them ([instance_a.md](../instance_a.md) section 5.4.1),
+         2. complex tensors: `is_supported_tensor()` permits them (instance_a.md: 5.4.1),
             and a CPU probe with torch 2.13.0 showed that `.to(torch.float64)` drops the imaginary part with a
             `UserWarning`;
          3. integer and `bool` tensors: TM10 gives the metrics to tensors, and float64 (TM30) is not exact for
@@ -139,7 +139,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          7. leaves of different kinds in A and B (a tensor against a `float`, a tensor or a `float` against another
             leaf): which check fails;
          8. tensors of A and B with different sizes: the metrics cannot be computed without broadcasting; which
-            condition of PM40 fails, given that the structure of TM35 is the set of the output names (item 2);
+            condition of PM40 fails, given that the structure of TM35 is the set of the output names (item: 3.6.2);
          9. the cosine similarity when a norm is 0 (TM10 gives a rule for a zero denominator only for the relative L2
             deviation);
          10. a NaN or an Inf in A or in B: whether the test function still computes and records the metrics of that
@@ -154,7 +154,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          `checks.md`: 10); a tolerance of 0 never passes and the harness does not reject it
          (test_definition_5_1.md: 5.1.4); the structure of TM35 is the set of the output
          names ([spec_update.md](../../spec_update.md) `checks.md`: 12); an outputs file holds no quantized, sub-byte
-         integer, `float4_e2m1fn_x2` or `bits*` tensor ([instance_a.md](../instance_a.md) sections 5.4.1 and 7.4.2).
+         integer, `float4_e2m1fn_x2` or `bits*` tensor (instance_a.md: 5.4.1, 7.4.2).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
       4. Used by: Step 69 (the comparison) and Step 71 (what the test function reports and records for such an
          output).
@@ -163,7 +163,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    7. **E65.7: interfaces between the aggregate, the outcome resolver, the check runner and the fixtures.**
       1. Undefined:
          1. the type that Step 66 returns for one configuration (for each instance: N or "no records"; for each rank,
-            case and call: the content of Step 66.6.5) and its field names, and the content of a violation of
+            case and call: the content of [step_66.md](step_66.md): 6.5) and its field names, and the content of a violation of
             HLS17 that Step 66 reports;
          2. the result of the outcome resolver for one case: the decision for the case fixture (error with its text,
             skip with its text, or run the test function), the warning texts, the comparable pairs with their two
@@ -174,7 +174,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          value (TD40). The configuration fixture, the case fixture and the test function implement different parts
          of the mapping (PM10): the case fixture gives the outcomes error and skipped and issues the warnings, and
          the test function gives the outcomes passed and failed
-         ([index.md](../index.md) sections 3.6.3, 3.6.4, 4.6 and 4.7;
+         (index.md: 3.6.3-3.6.4, 4.6-4.7;
          [spec_update.md](../../spec_update.md) `pytest_integration.md`: 9, 10, 12). The test function gets the
          results of the configuration fixture and the rank logs ([spec_update.md](../../spec_update.md)
          `checks.md`: 3). Defined by other entities, and not asked again here: E62.3 (Step 62) defines the result
@@ -185,7 +185,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          needs the result of the outcome resolver and the inputs of the check runner of this entity, and this
          entity needs the result object of E62.3, so one specification session defines E62.3 and this entity
          together. The fold of one rank log is that of E36.5.
-      3. Candidate owning file: `pytest_integration.md` ([index.md](../index.md) section 6.9: "fixtures").
+      3. Candidate owning file: `pytest_integration.md` (index.md: 6.3.5: "fixtures").
          Candidate; the user decides.
       4. Used by: Steps 66, 67, 68, 69, 71, 72, 76, 77.
       5. User decisions: none.
@@ -204,13 +204,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          the rank and the launcher; that the pytest part changes and deletes no line of a rank log is derived from
          PI30, which names only the append. The set of ranks comes from N (HL120); the harness never deletes a
          metrics file (TM60); the outputs file of the replay of the inputs of A is not a file of a DUMPED record, so
-         RL120 and TD150 do not delete it ([instance_a.md](../instance_a.md) section 9); the writer of the rank
-         creates its file with the mode `"x"` ([instance_a.md](../instance_a.md) section 2.5.1), so the append uses
+         RL120 and TD150 do not delete it (instance_a.md: 9); the writer of the rank
+         creates its file with the mode `"x"` (instance_a.md: 2.5.1), so the append uses
          the helper of E36.4; the record format is that of gate Step 13 (E13.1, E13.2). E36.4
          (Step 36) defines the helper, its encoder, what the append of PI30 does with a rank log that does not exist,
          and who guarantees that no process of the instance writes the file; this entity does not ask these points
          again.
-      3. Candidate owning file: `files.md` for items 1.2 and 1.3, `pytest_integration.md` for item 1.1
+      3. Candidate owning file: `files.md` for item: 3.8.1.2-3.8.1.3, `pytest_integration.md` for item: 3.8.1.1
          ([spec_update.md](../../spec_update.md), coverage lines of the sections `files.md` and
          `pytest_integration.md`). Candidate; the user decides.
       4. Used by: Steps 72, 77, 78.
@@ -221,12 +221,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       2. Fixed by the sources: the test function reads both files with `read_outputs()`, and the specification must
          say what a failed read does ([spec_update.md](../../spec_update.md) `checks.md`: 12); the read validates
          the file, and its error names `TORCH_FORCE_WEIGHTS_ONLY_LOAD` when that variable caused the failure, also
-         for the reads of the pytest part in a rerun ([instance_a.md](../instance_a.md) sections 7.4.2-7.4.4); the
+         for the reads of the pytest part in a rerun (instance_a.md: 7.4.2-7.4.4); the
          test runs as many checks as possible before it fails (PM60).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
       4. Used by: Step 71. No source lists a `pytester` scenario for a failed read in the test function; Step 79
          gets one only if the harness test list of E46.2 (Step 46) adds it. The point is an entity and not a
-         single-step question, because the specification must state it (item 2).
+         single-step question, because the specification must state it (item: 3.9.2).
       5. User decisions: none.
    10. **E65.10: report of the metric values.**
        1. Undefined: whether the metrics file alone meets "The test always reports its metric values, also when it
@@ -244,7 +244,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          that breaks them give? Evidence: HLS30 calls three field combinations an error and gives no outcome. PM40.1
          names only the sequences that HLS17 permits. A record with `call=` and without `case=` names no case. The
          writer does not check HLS30, and "The tests of the harness check the records"
-         ([instance_a.md](../instance_a.md) section 2.5.5). E36.5 defines what the fold of Step 37 does with such a
+         (instance_a.md: 2.5.5). E36.5 defines what the fold of Step 37 does with such a
          record; this question is about the outcome.
       2. **Q66.2.** Which record sequences are "not permitted" (HLS17, last paragraph) where the "Previous" column
          is silent? The cases: (a) a call record of a case after a case-level status of that case (rows 18, 19, 21
@@ -288,17 +288,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          against them, or is the user responsible? Evidence: PM60 requires the installed `pytest-check` package; no
          source mentions its options.
    7. Step 72: none (E65.8 covers the open points).
-5. **Procedure.** The gate rules of [plan.md](../plan.md) section 3.3.4 apply:
-   1. The agent that runs this step checks each entity of item 3 against the sources and the specification files.
+5. **Procedure.** The gate rules of plan.md: 3.3.4 apply:
+   1. The agent that runs this step checks each entity of item: 3 against the sources and the specification files.
    2. It shows the user the exact list of what is missing, and stops. The user has the specification updated in a
       specification session. A step is blocked only by the entities and the questions that it uses
-      ([plan.md](../plan.md) section 3.3.5); Steps 66.2, 67.2, 68.2, 69.2, 70.2, 71.2 and 72.2 name them.
+      (plan.md: 3.3.5); step_66.md: 2, [step_67.md](step_67.md): 2, [step_68.md](step_68.md): 2, [step_69.md](step_69.md): 2, [step_70.md](step_70.md): 2, [step_71.md](step_71.md): 2 and [step_72.md](step_72.md): 2 name them.
    3. When an entity is defined, the agent writes the file and the section of the definition into the table of
-      item 6. That location is authoritative for the later steps, also in a file that is otherwise only an outdated
-      hint ([plan.md](../plan.md) section 1.1.4).
-   4. The agent asks the user each question of item 4 and writes each answer into item 5 of the step that uses it.
+      item: 6. That location is authoritative for the later steps, also in a file that is otherwise only an outdated
+      hint (plan.md: 1.1.4).
+   4. The agent asks the user each question of item: 4 and writes each answer into item 5 of the step that uses it.
       Steps 66-72 are `code` and `test` steps, so item 5 is the place for each of them.
-   5. Each edit of a plan document is part of a plan that the user approves ([plan.md](../plan.md) section 3.2.8).
+   5. Each edit of a plan document is part of a plan that the user approves (plan.md: 3.2.8).
 6. **Location table.**
 
    | Entity | Defined in (file, section) |
@@ -314,5 +314,5 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    | E65.9 | |
    | E65.10 | |
 
-7. **Pass criteria.** Each row of item 6 has a location, and the specification text at that location answers each
-   point of item 3 for that entity. Item 5 of each of the Steps 66-71 has an answer for each of its questions.
+7. **Pass criteria.** Each row of item: 6 has a location, and the specification text at that location answers each
+   point of item: 3 for that entity. step_66.md: 5, step_67.md: 5, step_68.md: 5, step_69.md: 5, step_70.md: 5, step_71.md: 5 has an answer for each of its questions.

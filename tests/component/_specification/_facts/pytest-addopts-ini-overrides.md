@@ -34,7 +34,6 @@ In pytest `9.0.3` (Python `3.12.3`):
 ## How the facts were established
 
 CPU probe on 2026-12-14 with `/venv/bin/python` (pytest `9.0.3`): a directory with one test module that contains
-`@pytest.mark.unregistered_xyz` on a test function, and a `pytest.ini` that each run replaced with one variant of item
-3; command `python -m pytest -p no:cacheprovider -q`. Item 4: the same test as `test_c_strict.py` in a copy of the
-layout of `xDiT/tests/component` with a copy of the xDiT `pytest.ini` at its root. Items 1 and 2: reading the
+`@pytest.mark.unregistered_xyz` on a test function, and a `pytest.ini` that each run replaced with one variant of item: fact 3; command `python -m pytest -p no:cacheprovider -q`. item: fact 4: the same test as `test_c_strict.py` in a copy of the
+layout of `xDiT/tests/component` with a copy of the xDiT `pytest.ini` at its root. item: facts 1-2: reading the
 source.

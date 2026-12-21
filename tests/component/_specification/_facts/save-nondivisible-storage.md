@@ -28,7 +28,7 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 
 ## Consequences
 
-1. A successful `torch.save()` does not show that the file loads. Code that saves a tensor of a dtype of fact 3 must
+1. A successful `torch.save()` does not show that the file loads. Code that saves a tensor of a dtype of item: fact 3 must
    check `t.untyped_storage().nbytes() % t.element_size() != 0` itself, and reject the tensor or copy it to a storage of
    exact size. A check that also covers the dtypes of `_new_dtypes()` rejects tensors that save and load correctly.
 2. Code that needs only the dtype, the sizes and the values of a tensor can copy it to a storage of exact size before
@@ -36,14 +36,14 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 
 ## How the facts were established
 
-1. Facts 1 and 2: source inspection of the files of torch in `/venv` on 2026-12-09; `_dtype_to_storage_type_map()`
+1. item: facts 1-2: source inspection of the files of torch in `/venv` on 2026-12-09; `_dtype_to_storage_type_map()`
    was read on 2026-12-10.
-2. Fact 3 for `float32`: CPU probe on 2026-12-09 with `/venv/bin/python` (Python `3.12.3`, torch
+2. item: fact 3 for `float32`: CPU probe on 2026-12-09 with `/venv/bin/python` (Python `3.12.3`, torch
    `2.13.0+git3369fa2`) on a `float32` view of the first 8 bytes of a 10-byte `uint8` storage
-   ([save-nondivisible-storage_code.md](save-nondivisible-storage_code.md), section 1). `torch.save()` succeeded, and
+   ([save-nondivisible-storage_code.md](save-nondivisible-storage_code.md): 1). `torch.save()` succeeded, and
    `torch.load(buf, weights_only=False)` raised
    `RuntimeError: record size (10 bytes) does not match expected size (8 bytes = 8 elements * 1 bytes/element) for dtype Byte`.
-3. Facts 3 and 4 for all dtypes: CPU probe on 2026-12-10 with the same Python and torch
-   ([save-nondivisible-storage_code.md](save-nondivisible-storage_code.md), section 2). For each non-quantized dtype
+3. item: facts 3-4 for all dtypes: CPU probe on 2026-12-10 with the same Python and torch
+   (save-nondivisible-storage_code.md: 2). For each non-quantized dtype
    of both sets with the element size `e > 1`, it made a 2-element tensor on a `uint8` storage of `2·e+1` bytes, and
    then called `torch.save()` and `torch.load()` and compared the dtype, the shape and the bytes.

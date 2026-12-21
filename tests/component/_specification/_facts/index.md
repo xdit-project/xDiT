@@ -199,7 +199,7 @@ normal tensors.
 
 On Wan2.2 I2V with 8 Ulysses ranks, hooks and a `decode` wrapper see all component calls, `torch.save()`/`torch.load()` restore them, and same-process replays are bitwise equal.
 
-1. The interception mechanisms of component_paths.md section 5 work on the real objects without xDiT changes.
+1. The interception mechanisms of [component_paths.md](../component_paths.md): 5 work on the real objects without xDiT changes.
 2. Data files must keep tuples, dicts, `None`, `bool` and strided CUDA tensors, including stride-0 one-element views.
 3. Chunk views make `blocks[0]` input files 8 times larger than the views; budget about 18 GB per rank.
 4. The original signature of `pipe.vae.decode` is already `(*args, **kwargs)`.
@@ -339,7 +339,7 @@ The diffusers LTX-2 pipelines of the xDiT LTX-2.x runners deep-copy the schedule
 
 A three-argument `type(name, (cls,), ns)` creates the class with the metaclass of `cls`, as `type(cls)(...)` does, unless a meta-metaclass overrides `__call__`.
 
-1. For `ABCMeta` and similar metaclasses, `type(...)` and `type(cls)(...)` of component_paths.md section 5.3.2.1 agree.
+1. For `ABCMeta` and similar metaclasses, `type(...)` and `type(cls)(...)` of component_paths.md: 5.3.2.1 agree.
 2. Tests cannot tell `type(...)` from `type(cls)(...)` without a meta-metaclass `__call__`; such mutants are equivalent.
 
 ## attr-wrapper-breaks-pickle.md

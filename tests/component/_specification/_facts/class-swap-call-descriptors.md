@@ -10,7 +10,7 @@
    a static method and a callable object without `__get__` give the same object for all instances. A descriptor that
    is not a function can also bind the object itself, for example `functools.partialmethod`.
 3. An override that calls `cls.__call__(self, *args, **kwargs)` and is made with `functools.wraps(cls.__call__)`, as
-   `_make_subclass()` of [call_tracking.py](../../harness/call_tracking.py) did at commit `d615133a`, agrees with fact 1
+   `_make_subclass()` of [call_tracking.py](../../harness/call_tracking.py) did at commit `d615133a`, agrees with item: fact 1
    only for a `__call__` that a read on the class returns unbound and that takes the object as its first argument, for
    example a plain function. Results of such an override, the same with counting on and with counting off, for one
    object before and after the class swap:
@@ -20,8 +20,7 @@
       "Klass.__call__() takes 2 positional arguments but 3 were given", and the signature changes from `(x)` to `()`.
    3. `__call__ = CallObj()`, where `CallObj` has `def __call__(self, *a)` and no `__get__`: before, the call
       `obj(3)` gives `a == (3,)`; after, it gives `a == (obj, 3)`, without an error.
-4. With `_CallOverride` of call_tracking.py in the working tree on top of commit `c6c3e2fe`, the three objects of fact
-   3 give the results and the signature `(x)` (`(*a)` for `CallObj`) that they give without the class swap, with
+4. With `_CallOverride` of call_tracking.py in the working tree on top of commit `c6c3e2fe`, the three objects of item: fact 3 give the results and the signature `(x)` (`(*a)` for `CallObj`) that they give without the class swap, with
    counting on and off, and the handler gets one start for the call with counting on.
 5. With the same `_CallOverride`:
    1. a descriptor whose `__get__` raises `ValueError` for the object: the caller gets that `ValueError`, as without
@@ -37,21 +36,21 @@
 
 1. An override that always passes the object makes a tracked element of the class swap whose class has such a
    `__call__` raise `TypeError` or get wrong arguments in each call after the installation, also with counting off. The
-   class swap test of the path checks ([component_paths.md](../component_paths.md), section 4.2.4.2) does not show
+   class swap test of the path checks ([component_paths.md](../component_paths.md): 4.2.4.2) does not show
    this, because it only assigns `__class__`.
 2. An override that calls the original as Python does must take the first `__call__` of `cls.__mro__` and bind it with
    `type(value).__get__(value, obj, cls)` if that exists. It still needs one function for each object, also when the
    bound value is the same for all objects, because the call must reach the tracker with the object as the identity of
    the element.
-3. With `_CallOverride`, a call whose binding raises is not counted (fact 5.1), and a `__call__` that code replaces on
-   the original class after the installation does not reach the objects of the class swap (fact 5.2).
+3. With `_CallOverride`, a call whose binding raises is not counted (item: fact 5.1), and a `__call__` that code replaces on
+   the original class after the installation does not reach the objects of the class swap (item: fact 5.2).
 
 ## How the facts were established
 
 Experiment on 2026-12-18, Python 3.12.3, torch 2.13.0+git3369fa2, with `_install_class_swap()` of
 [call_tracking.py](../../harness/call_tracking.py) and a handler that intercepts the object, and with a control override
 that always passes the object. The code is in [class-swap-call-descriptors_code.md](class-swap-call-descriptors_code.md).
-The binding results of fact 2 come from a probe of the same day that compared the bound values of two objects. The
-search of fact 6 used
+The binding results of item: fact 2 come from a probe of the same day that compared the bound values of two objects. The
+search of item: fact 6 used
 `grep -rnE -B1 'def __call__' --include='*.py' xfuser /app/external/diffusers/src | grep -E '@(staticmethod|classmethod)'`
 and `grep -rnE '^\s+__call__\s*=' --include='*.py' xfuser /app/external/diffusers/src` in `xDiT/`.

@@ -35,7 +35,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       1. **Q83.1.** What is the success of M4: each of the 8 cases passed with the tolerances that the user set,
          or each case has an outcome that the user accepts (for example a failure that is a documented limitation,
          HL70)? Is a separate run with `--xdit_allow_rerun` part of the success? Evidence:
-         [index.md](../index.md) section 2.1.2 fixes only that version 1 "must run end to end" for these
+         [index.md](../index.md): 2.1.2 fixes only that version 1 "must run end to end" for these
          configurations.
       2. **Q83.2.** How are the tolerances set: who proposes the values from the metrics files, with which margin
          above the measured values, how many runs the step can use, and do these runs use `--xdit_no_cache_passed`?
@@ -55,7 +55,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          parameters of the configuration and name no rule for their values.
    4. Step 84:
       1. **Q84.1.** Which file holds the limitations of version 1 and the accepted deviations (HL70), and for which
-         reader? Evidence: HL70 requires the documentation and names no file. [index.md](../index.md) section 2.3.12
+         reader? Evidence: HL70 requires the documentation and names no file. index.md: 2.3.12
          lists requirement identifiers only, and `future_work/index.md` lists future work. Candidates: a section of
          `index.md`, a file of the specification, or `tests/component/README.md`. Item 1.2 of E52.8 (Step 52) asks
          for the document of one limitation, the 10-minute timeout of the NCCL process group; the two answers must
@@ -70,7 +70,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       4. **Q84.4.** Who applies the document items of [spec_update.md](../../spec_update.md) that no other step
          owns: Step 84, with the approval of the user for each edit, or the specification sessions of the user? The
          items: `index.md`: 2-3; `future_work/index.md`: 7 with its two links from
-         [instance_a.md](../instance_a.md) sections 6.5 and 7.8; `processes.md`: 21 ("Document it"); and each item of
+         [instance_a.md](../instance_a.md): 6.5, 7.8; `processes.md`: 21 ("Document it"); and each item of
          a section whose file the plan uses only as an outdated hint, if no gate step resolved it. The document of
          `processes.md`: 20 is E52.8.1.2 (Step 52) and is not asked again here. Evidence:
          [AGENTS.md](../../AGENTS.md) requires that documents stay synchronized with the code, and no source names
@@ -79,20 +79,20 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       1. **Q85.1.** Where does the closure check record its result: only in the report to the user, in
          [plan.md](../plan.md), or in a file? Evidence: no source defines a record of the closure.
       2. **Q85.2.** Where is a decision of the user recorded that an item of the section `harness_tests.md (new
-         file)` of [spec_update.md](../../spec_update.md) needs no test? Candidates: Step 85.5, or the
-         harness test list of E46.2. Evidence: the gate rules of [plan.md](../plan.md) section 3.3.4 define a place
+         file)` of [spec_update.md](../../spec_update.md) needs no test? Candidates: [step_85.md](step_85.md): 5, or the
+         harness test list of E46.2. Evidence: the gate rules of plan.md: 3.3.4 define a place
          only for the locations of the entities and for the answers to single-step questions.
-5. **Procedure.** The gate rules of [plan.md](../plan.md) section 3.3.4 apply:
-   1. The agent asks the user each question of item 4 and writes each answer into the step that uses it: Steps 81.5, 82.5, 84.5 and 85.5 (`code`, `test` and `doc` steps), and Step 83.8 (`milestone` step).
-   2. A step is blocked only by the questions and the entities that it uses ([plan.md](../plan.md) section 3.3.5);
-      Steps 81.2, 82.2, 83.2, 84.2 and 85.2 name them.
+5. **Procedure.** The gate rules of plan.md: 3.3.4 apply:
+   1. The agent asks the user each question of item: 4 and writes each answer into the step that uses it: [step_81.md](step_81.md): 5, [step_82.md](step_82.md): 5, [step_84.md](step_84.md): 5 and step_85.md: 5 (`code`, `test` and `doc` steps), and [step_83.md](step_83.md): 8 (`milestone` step).
+   2. A step is blocked only by the questions and the entities that it uses (plan.md: 3.3.5);
+      step_81.md: 2, step_82.md: 2, step_83.md: 2, step_84.md: 2 and step_85.md: 2 name them.
    3. If an answer shows an entity that more than one step uses, the specification gets its definition first, and
-      item 6 gets a row for it.
-   4. Each edit of a plan document is part of a plan that the user approves ([plan.md](../plan.md) section 3.2.8).
+      item: 6 gets a row for it.
+   4. Each edit of a plan document is part of a plan that the user approves (plan.md: 3.2.8).
 6. **Location table.**
 
    | Entity | Defined in (file, section) |
    |---|---|
 
-7. **Pass criteria.** Item 5 of each of the Steps 81, 82, 84 and 85, and Step 83.8, has an answer for each
+7. **Pass criteria.** step_81.md: 5, step_82.md: 5, step_84.md: 5, step_85.md: 5, and step_83.md: 8, has an answer for each
    question of that step.

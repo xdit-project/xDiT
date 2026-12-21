@@ -13,7 +13,7 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 3. In `ProcessGroupNCCL::barrier()`
    ([ProcessGroupNCCL.cpp:5325-5326](/app/_my_src/pytorch/torch/csrc/distributed/c10d/ProcessGroupNCCL.cpp#L5325-L5326)),
    NCCL allocates `at::zeros({1}, at::kFloat)` and runs an `allreduce_impl`.
-4. Items 1 and 2 were observed on the CPU with a 1-rank `gloo` process group only. Item 3 comes from reading the
+4. item: facts 1-2 were observed on the CPU with a 1-rank `gloo` process group only. item: fact 3 comes from reading the
    source only; the operations that NCCL `barrier()` dispatches were not observed in a run.
 
 ## Consequences

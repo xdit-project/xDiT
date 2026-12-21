@@ -7,11 +7,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    all its tests, so that the harness runs a program under a pseudo-terminal with live output and leaves no process
    of the run behind (HL130 ([requirements_HL.md](../requirements_HL.md))).
 2. **Prerequisites.** Steps 01 (E01.1, E01.2, E01.5), 02. The step uses no entity and no question of Step 52, so it
-   does not wait for Step 52 ([plan.md](../plan.md) section 3.3.5).
+   does not wait for Step 52 (plan.md: 3.3.5).
 3. **Target files.**
    1. `xDiT/tests/component/harness/terminal.py` (suggested).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_terminal.py` (suggested;
-      [prototype_changes_new.md](../prototype_changes_new.md), item 3).
+      [prototype_changes_new.md](../prototype_changes_new.md): 3).
 4. **Authoritative references.**
    1. Requirements: HL130, TD110 ([requirements_TD.md](../requirements_TD.md)).
    2. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 5).
@@ -41,9 +41,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       import in the child process of `_start_caller()`
       ([test_terminal.py:104-112](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py#L104-L112)). Both
       import the module of the harness package without `sys.path.insert`: the test session imports `harness` when pytest
-      imports `harness.conftest` ([harness_tests.md](../harness_tests.md), section 3.2), and the child process through
+      imports `harness.conftest` ([harness_tests.md](../harness_tests.md): 3.2), and the child process through
       the `PYTHONPATH` that it inherits ([test_definition_1.md](../test_definition_1.md): 1.3.3;
-      [prototype_changes_new.md](../prototype_changes_new.md), item 3).
+      prototype_changes_new.md: 3).
    5. The tests do not put the prototype directory on `sys.path` (E01.5). Reason: the directory holds
       [harness.py](../../_prototypes/pytest_integration/harness.py), which then hides the package `harness`
       ([prototype_changes.md](../prototype_changes.md) section 2.13;
@@ -61,7 +61,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    in the caller, SIGKILL of the caller, SIGKILL of the process group of the caller).
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`: `python -m pytest cpu/test_terminal.py`
-      ([harness_tests.md](../harness_tests.md), section 3.3).
+      (harness_tests.md: 3.3).
    2. Checklist: `harness/terminal.py` has no difference from the prototype module; the test file has all 19 test
       functions with the assertions of the prototype; no test puts the prototype directory on `sys.path`; the tests
       leave no process behind.

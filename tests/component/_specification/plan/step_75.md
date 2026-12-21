@@ -11,10 +11,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 3. **Target files.**
    1. `xDiT/tests/component/harness/console.py` (suggested).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_console_output.py` (suggested;
-      [prototype_changes_new.md](../prototype_changes_new.md), item 3).
+      [prototype_changes_new.md](../prototype_changes_new.md): 3).
 4. **Authoritative references.**
    1. Requirements: HL130 ([requirements_HL.md](../requirements_HL.md)), TD110 ([requirements_TD.md](../requirements_TD.md)), UC8 ([requirements_UC.md](../requirements_UC.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md) section 2.2.3 (the field `cases`).
+   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.2.3 (the field `cases`).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 5).
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 3.3, 6 and 7.1;
       [prototype_changes.md](../prototype_changes.md) sections 1.1, 1.2, 2.2, 2.11, 2.13 and 3; the prototype
@@ -48,14 +48,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       2. it takes the cases of one configuration class, not of one module, and it uses the recognition of Step 74
          (E62.5);
       3. the result has no duplicates and follows the order of `components`
-         ([instance_a.md](../instance_a.md) section 2.2.3).
+         (instance_a.md: 2.2.3).
    6. The port has no weaker guarantees for the visibility of the console output than the prototype (HL130;
       [spec_update.md](../../spec_update.md) `prototype_changes.md`: 5). The differences from the prototype are the
-      imports from the package `harness`, the adaptation of item 5, and what E01.5 requires: the prototype module
+      imports from the package `harness`, the adaptation of item: 6.5, and what E01.5 requires: the prototype module
       `harness.py` has the name of the package ([prototype_changes.md](../prototype_changes.md) section 2.13), and
       the prototype test puts the prototype directory on `sys.path`
       ([test_harness_output.py:14-21](../../_prototypes/pytest_integration/harness_output_tests/test_harness_output.py#L14-L21)).
-      The port has no `sys.path.insert` ([prototype_changes_new.md](../prototype_changes_new.md), item 3).
+      The port has no `sys.path.insert` (prototype_changes_new.md: 3).
    7. All ranks share one pseudo-terminal, so progress bars can mix their `\r` updates. This is a limitation that
       stays ([pytest_integration.md](../pytest_integration.md) section 6.3;
       [prototype_changes.md](../prototype_changes.md) section 3.2).
@@ -76,8 +76,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       `components`; no duplicates.
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
-      `python -m pytest cpu/test_console_output.py` ([harness_tests.md](../harness_tests.md), section 3.3).
+      `python -m pytest cpu/test_console_output.py` ([harness_tests.md](../harness_tests.md): 3.3).
    2. Checklist:
-      1. a comparison with the prototype file shows only the differences of item 6.6;
+      1. a comparison with the prototype file shows only the differences of item: 6.6;
       2. all six output tests of the prototype have a port, and none is weaker;
       3. no test and no module imports the prototype module `harness.py` (E01.5).

@@ -163,7 +163,7 @@ def test_calls_of_step_cases_already_in_final_keep_their_place_and_later_calls_g
 
 
 def test_case_gets_marks_only_because_of_current_call_of_another_rank():
-    # The example of instance_a.md, section 6.5.2 (HL50): case b has no problem of its own.
+    # The example of instance_a.md: 6.5.2 (HL50): case b has no problem of its own.
     result = compare_replay_lists(
         [
             [("a1", "a"), ("a2", "a"), ("b1", "b")],
@@ -285,7 +285,7 @@ def test_calls_not_found_keeps_order_of_dumped_of_a():
 
 
 def test_calls_not_found_skips_recorded_calls_also_open_ones():
-    # A call that stays open in B has ABOUT_TO_START, so it is in `recorded_calls` (instance_a.md, section 6.4.3.1).
+    # A call that stays open in B has ABOUT_TO_START, so it is in `recorded_calls` (instance_a.md: 6.4.3.1).
     dumped_of_a = [("c1", "a"), ("open", "a"), ("c2", "b")]
 
     assert calls_not_found(dumped_of_a, {"c1", "open"}, set()) == [("c2", "b")]
@@ -337,5 +337,5 @@ def test_import_replay_lists_is_isolated_in_fresh_interpreter():
 
     assert probe.files["harness.replay_lists"] == REPLAY_LISTS_PATH
     assert probe.loaded("torch", "xfuser", "pytest") == []
-    # No other harness module: this also excludes the rank log code (instance_a.md, section 2.3).
+    # No other harness module: this also excludes the rank log code (instance_a.md: 2.3).
     assert probe.submodules("harness") == ["harness.replay_lists"]

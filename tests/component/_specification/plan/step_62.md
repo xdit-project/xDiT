@@ -41,7 +41,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             ([pytest_integration.md](../pytest_integration.md) section 3.1.4) is a part of the question.
          7. `record_property` is not in the requirements, and the decision "keep it or remove it" is open
             ([spec_update.md](../../spec_update.md) `checks.md`: 7). E65.10 (Step 65) holds that decision, and the
-            answer to item 3.1.1.5 follows it.
+            answer to item: 3.1.1.5 follows it.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md), which describes what the members of
          the class do (test_definition_1.md: 1.5) (candidate; the user decides).
       4. Used by: Steps 64, 75, 76, 77.
@@ -111,7 +111,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          2. `tests/component/conftest.py` exists from Step 02 on with `collect_ignore = ["harness", "_prototypes"]`
             (test_definition_1.md: 1.3.1), and pytest needs a `conftest.py`
             in `tests/component` to import `harness`
-            ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md) fact 2; E01.1).
+            ([_facts/pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md): fact 2; E01.1).
          3. The `testpaths` of [pytest.ini](../../../../pytest.ini) do not contain `tests/component`. The design basis
             runs the component tests with explicit paths
             ([pytest_integration.md](../pytest_integration.md) section 1.4).
@@ -124,8 +124,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
                which are the conftest files that it finds from the paths of the command line
                ([__init__.py:591-608](../../../../../../venv/lib/python3.12/site-packages/_pytest/config/__init__.py#L591-L608)).
          5. A harness module whose name matches `python_files` is collected as a test module, and its `pytest_*`
-            functions act as hooks ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md)
-            consequence 2; E01.3).
+            functions act as hooks (_facts/pytest-sibling-package-import.md: consequence 2; E01.3).
          6. The mechanism keeps the definitions of Step 01: how pytest, the launcher and the ranks import `harness`
             (E01.1), and how the tests of the prototype run next to the package `harness` (E01.5).
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
@@ -154,7 +153,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             module of the fixture and by a parameter name. The module filter does not fit, because one test module
             holds many configuration classes (TD10; [prototype_changes.md](../prototype_changes.md) section 2.6.3).
          4. The selected cases go to the ranks in the order of `components`
-            ([instance_a.md](../instance_a.md) section 2.2.3, field `cases`).
+            ([instance_a.md](../instance_a.md): 2.2.3, field `cases`).
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 74, 75, 76.
       5. User decisions: none.
@@ -174,7 +173,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             such file exists, the session is a fresh run. Otherwise the session is a fresh run if and only if all
             rank logs have the record `case=<case_id> pass=true` for all cases to run, and it is a rerun in every
             other case. A rank log that does not exist is a log without records (PI60.2.2, HL120).
-         3. One mode applies to the whole session (PI60.2; [index.md](../index.md) section 3.6.1).
+         3. One mode applies to the whole session (PI60.2; [index.md](../index.md): 3.6.1).
          4. For the pytest part, N of an instance is the `world_size` value in the log of rank 0 (HL120).
          5. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`
             ([spec_update.md](../../spec_update.md) `files.md`: 16). E36.3 gives its rule for a file that does not
@@ -185,7 +184,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    7. **E62.7: `pytester` and the inner sessions of the tests of the harness.**
       1. Undefined:
          1. how the tests get the `pytester` fixture: defined. `harness/conftest.py` sets
-            `pytest_plugins = ["pytester"]` ([harness_tests.md](../harness_tests.md), section 3.2.2). This item asks
+            `pytest_plugins = ["pytester"]` ([harness_tests.md](../harness_tests.md): 3.2.2). This item asks
             nothing more;
          2. which tests run the inner session in the test process and which in a separate process.
             test_definition_7.md: 7.4.1 names `pytester` runs in one process. The output
@@ -199,8 +198,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          1. The tests for the errors during collection run pytest several times in one process, "for example with
             `pytester`" ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8).
          2. The fake runner reaches the ranks through the environment variable `XDITTEST_RUNNER_FACTORY`, which goes
-            through pytest, the launcher and torchrun without a change ([instance_a.md](../instance_a.md) section
-            2.2.6.3).
+            through pytest, the launcher and torchrun without a change (instance_a.md: 2.2.6.3).
          3. E01.2 gives the location of the tests of the harness and of their helpers, and E01.1 gives the import
             mechanism, also for the module of the fake runner factory in the ranks.
          4. Other gate steps define these points, also for an instance that an inner session starts, and this step
@@ -282,8 +280,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          number a `TypeError` or a `ValueError` (test_definition_1.md: 1.9.3 and [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.5). Evidence for this question: test_definition_5_1.md: 5.1.4 says "a finite `int` or `float` that is not negative
          and not a `bool`", and no source gives the tolerances a rule of their own. If the answer for the tolerances
          differs from the answer to Q08.2, the specification must state the two rules. A change of the code of Step
-         08 is a change of an earlier decision, which the user decides ([plan.md](../plan.md) section 3.4.2).
-         Answered in Step 01 with Q08.2: the general rule of test_definition_1.md: 1.9.3.4 applies; Step 63.5.2 holds the answer.
+         08 is a change of an earlier decision, which the user decides (plan.md: 3.4.2).
+         Answered in Step 01 with Q08.2: the general rule of test_definition_1.md: 1.9.3.4 applies; [step_63.md](step_63.md): 5.2 holds the answer.
    2. Step 64:
       1. **Q64.1.** Which checks run at test_definition_1.md: 1.9.1.1 and which at
          test_definition_1.md: 1.9.1.4, where two sections state the same rule? Evidence: [test_definition_2_2.md](../test_definition_2_2.md): 2.2.4 says that `components` "is
@@ -294,16 +292,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          is at test_definition_1.md: 1.9.1.3 (the code of Step 08). The order of test_definition_1.md: 1.9.1 decides which error the user sees
          when a configuration call has two errors.
 5. **Procedure.**
-   1. The agent that runs this step checks each entity of item 3 against the sources, shows the user the exact list of
+   1. The agent that runs this step checks each entity of item: 3 against the sources, shows the user the exact list of
       what is not defined, and stops.
    2. The user has the specification updated in a specification session. A step that uses an entity is blocked until
-      the specification defines the entity ([plan.md](../plan.md) section 3.3.5).
+      the specification defines the entity (plan.md: 3.3.5).
    3. When the specification defines an entity, the agent writes the file and the section of the definition into the
-      table of item 6. That location is authoritative for the later steps, also when [plan.md](../plan.md) section
-      1.3 lists the file as outdated (section 1.1.4).
-   4. The agent asks the user each question of item 4 and writes each answer into item 5 of the step that uses it.
+      table of item: 6. That location is authoritative for the later steps, also when plan.md: 1.3 lists the file as outdated (plan.md: 1.1.4).
+   4. The agent asks the user each question of item: 4 and writes each answer into item 5 of the step that uses it.
    5. Each edit of a plan document or of a specification document goes through the modification gate of the user
-      ([plan.md](../plan.md) section 3.2.8).
+      (plan.md: 3.2.8).
 6. **Location table.**
 
    | Entity | Defined in (file, section) |
@@ -319,7 +316,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    | E62.9 | |
    | E62.10 | |
 
-7. **Pass criteria.** Each row of the table of item 6 has a location, and the specification text at that location
-   answers every question of the entity. Item 5 of Step 63 and of Step 64 holds an answer for each question of
-   item 4. Step 63 needs only the answers to Q63.1 and Q63.2; it does not wait for the entities. Step 64 needs E62.1,
+7. **Pass criteria.** Each row of the table of item: 6 has a location, and the specification text at that location
+   answers every question of the entity. step_63.md: 5 and [step_64.md](step_64.md): 5 holds an answer for each question of
+   item: 4. Step 63 needs only the answers to Q63.1 and Q63.2; it does not wait for the entities. Step 64 needs E62.1,
    E62.2 and the answer to Q64.1.

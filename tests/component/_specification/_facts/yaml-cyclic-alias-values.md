@@ -19,7 +19,7 @@ With Python `3.12.3` and PyYAML `6.0.3`:
    neither `TypeError` nor `ValueError`.
 3. Strict-JSON encoding rejects a cycle with `ValueError`, so a check that mirrors the encoder raises `ValueError`.
 4. A cycle check counts only the containers that enclose a value; one set of all visited containers would also
-   reject a value that is shared without a cycle (fact 5).
+   reject a value that is shared without a cycle (item: fact 5).
 
 ## How the facts were established
 

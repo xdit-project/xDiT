@@ -7,7 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 2. **Prerequisites.** Steps 41 (M2), 51, 52 (Q61.1-Q61.5, E52.1-E52.4, E52.8), 54, 58, 59, 60. Step 01 (E01.4), if
    the answer of Q61.1 gives M3 a driver file.
 3. **What runs.**
-   1. The configuration `wan2_2.default.gfx950` ([index.md](../index.md) section 2.2.3) with the override
+   1. The configuration `wan2_2.default.gfx950` ([index.md](../index.md): 2.2.3) with the override
       `num_inference_steps: 5`, on 8 GPUs, with the cases of M1 and M2 unless the answer of Q61.1 says otherwise.
    2. The launcher of A, and then the launcher of B for the same cases if at least one call on a rank of A has
       DUMPED (TD115). The answers of Q61.1-Q61.3 say which code builds the launcher inputs, starts the launchers and
@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    4. No pytest and no configuration fixture.
 4. **Permission and command rules.**
    1. Each run needs the permission of the user and uses `/opt/brr/brr run --gpus 8 -- <command>`
-      ([plan.md](../plan.md) section 3.5.1).
+      (plan.md: 3.5.1).
    2. The command has a plain outer time limit (answer of Q61.5). Reason: the deadlines of the launcher are under
       test in this step.
    3. If a run shows that xDiT source code must change, the agent stops and asks the user (HL90; Step 51).
@@ -38,17 +38,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       the durations of the phases of A and B against the defaults of TD100; if a rank waited longer than 10 minutes
       in a barrier and how the instance ended (E52.8); the time that the GPU processes need to end after SIGTERM, if
       a run shows it (E52.4); the size of the rank input against `MAX_ARG_STRLEN`.
-   2. In the report to the user: the commands, the exit codes, and each difference from item 5.
-   3. When the step is complete, the agent deletes `harness/_temp/data/m3/` ([harness_tests.md](../harness_tests.md),
-      section 4.5). After a failed run, it keeps the data.
+   2. In the report to the user: the commands, the exit codes, and each difference from item: 5.
+   3. When the step is complete, the agent deletes `harness/_temp/data/m3/` ([harness_tests.md](../harness_tests.md): 4.5). After a failed run, it keeps the data.
 7. **What to do on failure.**
    1. A failure of the harness code: report the evidence to the user, and correct the code in the step that owns it,
       with its tests. Then repeat the run with a permission for that run.
    2. A result that contradicts a requirement, the specification or a location of Step 52: stop and report the
-      problem with a suggestion and all its effects ([plan.md](../plan.md) section 3.4). The user decides.
+      problem with a suggestion and all its effects (plan.md: 3.4). The user decides.
    3. A need for an xDiT change: stop and ask the user (HL90).
    4. An end as CRASHED after a wait above 10 minutes in a barrier: handle it as the location of E52.8 says, and
-      record it as item 6.1 says.
+      record it as item: 6.1 says.
 8. **Answers to single-step questions.**
    1. Q61.1: not answered (asked in Step 52).
    2. Q61.2: not answered (asked in Step 52).

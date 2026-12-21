@@ -60,7 +60,7 @@ Thus generic default sets are not possible. Each configuration must define its o
 ### 3.5 Test IDs
 
 1. Test IDs get a set dimension, for example `pipe.transformer@480p`.
-2. The characters must stay valid for `-k` ([../component_paths.md](../component_paths.md), section 6). `@` is
+2. The characters must stay valid for `-k` ([component_paths.md](../component_paths.md): 8). `@` is
    not valid in `-k`.
 
 ### 3.6 Data layout and re-runs

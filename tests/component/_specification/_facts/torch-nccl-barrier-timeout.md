@@ -15,7 +15,7 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
    `opts.timeout`
    ([ProcessGroupNCCL.cpp:5329-5331](/app/_my_src/pytorch/torch/csrc/distributed/c10d/ProcessGroupNCCL.cpp#L5329-L5331)).
    Thus `torch.distributed.barrier(timeout=...)` does **not** override the process group timeout on NCCL.
-4. Items 2 and 3 come from reading the source only; the NCCL watchdog timeout was not observed in a run.
+4. item: facts 2-3 come from reading the source only; the NCCL watchdog timeout was not observed in a run.
 
 ## Consequences
 

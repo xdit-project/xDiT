@@ -5,21 +5,21 @@ that lets CI and the harness share this code. The refactoring comes after versio
 
 ## 1. Version 1
 
-1. **Duplicates.** The harness does not import `run.py`. It duplicates the code of section 2. Reasons:
+1. **Duplicates.** The harness does not import `run.py`. It duplicates the code of item: 2. Reasons:
    1. `run.py` is outside the xDiT repository.
    2. Its module-level imports need packages and a sibling module that the harness does not otherwise need: numpy,
       pandas, huggingface_hub and `miopen_driver_commands` ([run.py:20-24](../../../../../.ci/run.py#L20-L24)).
 2. **Marks in the specification.** Each place of the specification that describes a duplicate has the mark
-   "**Shared with CI**" and a link to its item in section 2.
+   "**Shared with CI**" and a link to its item in item: 2.
 3. **Marks in the code.** The docstring or a comment of each duplicate says that the code is shared with CI and is a
-   subject of the CI refactoring. It names the counterpart in `run.py` and the item of section 2.
-4. **One module.** The harness keeps the duplicates of sections 2.1-2.5 in one module: `harness/ci_shared.py`.
+   subject of the CI refactoring. It names the counterpart in `run.py` and the item of item: 2.
+4. **One module.** The harness keeps the duplicates of item: 2.1-2.5 in one module: `harness/ci_shared.py`.
    The refactoring then replaces one module. The module holds only code that has a counterpart in `run.py`. Among this
    code:
-   1. `read_entries(path)`, the counterpart of [run.py:617-623](../../../../../.ci/run.py#L617-L623) (section 2.2). It
-      also raises `TypeError` if the top level of the file is not a list (section 1.5.1).
+   1. `read_entries(path)`, the counterpart of [run.py:617-623](../../../../../.ci/run.py#L617-L623) (item: 2.2). It
+      also raises `TypeError` if the top level of the file is not a list (item: 1.5.1).
    2. The selector by name, the counterpart of `_filter_experiments_by_name()`
-      ([run.py:201-208](../../../../../.ci/run.py#L201-L208), section 2.3). It returns a list. It selects an item only
+      ([run.py:201-208](../../../../../.ci/run.py#L201-L208), item: 2.3). It returns a list. It selects an item only
       if the item is a mapping and `item.get("name") == entry`, and it checks no other item.
 
    The rules of the entry helper ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.1) that have no
@@ -54,11 +54,11 @@ that lets CI and the harness share this code. The refactoring comes after versio
    (test_definition_3_1.md: 3.1.1). The refactoring makes a public function that
    selects entries by name.
 4. **Command-line flags.** The flag of the model and the flags of `args`
-   ([run.py:581-606](../../../../../.ci/run.py#L581-L606)). Both the launcher (via section 2.5.1, taking the torchrun
+   ([run.py:581-606](../../../../../.ci/run.py#L581-L606)). Both the launcher (via item: 2.5.1, taking the torchrun
    options out of them as `xdit` does and giving the other flags to the ranks, which parse them with the parser of the
    xDiT runner; TD50, HL120, test_definition_3_1.md: 3.1.5-3.1.7) and the configuration
-   fixture (via section 2.4.3, without `num_gpus`, to build `expected_flags` of the rank input;
-   [instance_a.md](../instance_a.md), section 2.2.3) call this flag builder.
+   fixture (via item: 2.4.3, without `num_gpus`, to build `expected_flags` of the rank input;
+   [instance_a.md](../instance_a.md): 2.2.3) call this flag builder.
    1. In `run.py`, this code is in `command()`, together with the start of the command for each runner
       ([run.py:540-580](../../../../../.ci/run.py#L540-L580)).
    2. `command()` changes its argument `e`: `e.runner` and `e.entrypoint`
@@ -67,13 +67,13 @@ that lets CI and the harness share this code. The refactoring comes after versio
    3. The refactoring makes a pure function that takes the model and `args`, returns the flags, and changes none of its
       arguments. `command()` and the harness then call this function.
 5. **Number of processes.** For the `xdit` runner, CI gives `num_gpus` to `xdit` as `--nproc_per_node`, before the
-   flags of section 2.4 ([run.py:543-545](../../../../../.ci/run.py#L543-L545)). In `harness/ci_shared.py`, the function
-   that gives the arguments of `xdit` puts this option before the flags of section 2.4, as CI does, so an `args` key
+   flags of item: 2.4 ([run.py:543-545](../../../../../.ci/run.py#L543-L545)). In `harness/ci_shared.py`, the function
+   that gives the arguments of `xdit` puts this option before the flags of item: 2.4, as CI does, so an `args` key
    `nproc_per_node` overrides `num_gpus`, as in `xdit`. Then the launcher gets N and the other torchrun options from
    these arguments as `xdit` does ([cli.py:181-197](../../../../xfuser/cli.py#L181-L197); HL120,
    [processes.md](../processes.md)).
    1. The refactoring makes a second pure function that takes `num_gpus`, the model and `args`, and returns the
-      arguments of `xdit`: this option, then the flags of the function of section 2.4.3. `command()` and the harness
+      arguments of `xdit`: this option, then the flags of the function of item: 2.4.3. `command()` and the harness
       then call it, so that CI and the harness build the same arguments of `xdit`. A change of the meaning of `num_gpus`
       in CI must also change the harness.
    2. The launcher also copies the order of the steps of `main()` of `xfuser/cli.py`: the parse, the extraction of the

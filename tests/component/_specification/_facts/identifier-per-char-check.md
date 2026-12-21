@@ -12,7 +12,7 @@ In Python `3.12.3`:
 3. No character for which `c.isspace()` is true passes `("_" + c).isidentifier()`, is an ASCII digit, or is one of
    `.`, `[`, `]`, `:` and `-`.
 
-Limits: fact 1 is exhaustive over pairs; fact 2 is a random sample, not a proof for all strings. Neither check
+Limits: item: fact 1 is exhaustive over pairs; item: fact 2 is a random sample, not a proof for all strings. Neither check
 normalizes the strings, as `str.isidentifier()` does not.
 
 ## Consequences
@@ -25,9 +25,9 @@ normalizes the strings, as `str.isidentifier()` does not.
 
 ## How the facts were established
 
-CPU probe on 2026-12-17 with `python3` (3.12.3): a loop over all code points checked facts 1 and 3. A second script
+CPU probe on 2026-12-17 with `python3` (3.12.3): a loop over all code points checked item: facts 1, 3. A second script
 drew 20000 random code points from all planes plus `_a1-. ²ﬁé`, U+0301, U+200B, U+00B7, U+0387, U+1369, U+19DA,
 U+2118, U+212E, U+309B, U+309C, U+00A0 and tab, built one million random strings of 1 to 6 of them, and compared
-both sides of fact 2: no mismatch. A differential fuzz of `parse_component_path()` of
+both sides of item: fact 2: no mismatch. A differential fuzz of `parse_component_path()` of
 [component_paths.py](../../harness/component_paths.py) against an independent reference of
-[component_paths.md](../component_paths.md), section 2, on 300000 random paths gave no mismatch.
+[component_paths.md](../component_paths.md): 2, on 300000 random paths gave no mismatch.

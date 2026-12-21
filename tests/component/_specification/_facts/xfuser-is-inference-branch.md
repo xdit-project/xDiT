@@ -25,7 +25,7 @@ in another way, for example through an exception that only inference tensors rai
 1. Whether the replay inputs are inference tensors or normal tensors changes the behavior of xDiT code only in Flux3
    components, through this cache.
 2. Replay inputs that `torch.load()` makes inside `torch.inference_mode()` are inference tensors
-   ([save-compare-type-pitfalls.md](save-compare-type-pitfalls.md), fact 2), as the inputs of a run under inference
+   ([save-compare-type-pitfalls.md](save-compare-type-pitfalls.md): fact 2), as the inputs of a run under inference
    mode are. The cache then takes the same branch as in the run.
 3. With normal-tensor inputs, a Flux3 call that changes a cached source in place between two uses recomputes in the
    replay, while the run reused the stale result. The outputs can then differ.

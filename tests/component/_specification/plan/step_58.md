@@ -15,8 +15,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HL130, TD100, TD110, TD120, TD125, TD130, TD140,
       TD150, RL10 ([requirements_RL.md](../requirements_RL.md)), RL130.
-   2. Up-to-date specification: [index.md](../index.md) sections 3.2.4 and 4.4;
-      [instance_a.md](../instance_a.md) sections 2.1.1, 2.2.1, 2.7.4 and 8.5.
+   2. Up-to-date specification: [index.md](../index.md): 3.2.4, 4.4;
+      [instance_a.md](../instance_a.md): 2.1.1, 2.2.1, 2.7.4, 8.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 11-14, 22; `pytest_integration.md`:
       10; `prototype_changes.md`: 4, 5).
    4. The locations of E52.1-E52.9 in the table of Step 52, of E01.1 in the table of Step 01, of E13.3 and E13.5 in
@@ -25,7 +25,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       [prototype_changes.md](../prototype_changes.md) sections 2.1 and 2.3.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
-   1. **Sequence** ([index.md](../index.md) section 4.4):
+   1. **Sequence** (index.md: 4.4):
       1. decode the launcher input (E52.1, E52.2; the strictness of the decode follows E13.5, and `ensure_ascii`
          follows E13.3);
       2. run the checks and steps of Step 55;
@@ -43,7 +43,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       reason that names the deadline. Every other end gives the exit code or the signal of torchrun as the reason of
       a possible CRASHED (TD120.2.1; E52.9). Step 57 decides from the rank logs if the end is a normal end
       (TD120.3) or an UNSUPPORTED instance (TD120.1).
-   3. **After `finished=true`.** The loop of item 6.1.5 runs until torchrun ends. Thus a rank that does not exit
+   3. **After `finished=true`.** The loop of item: 6.1.5 runs until torchrun ends. Thus a rank that does not exit
       after `finished=true` is stopped after the deadline of TD100.4, and the end is still a normal end when all N
       rank logs have `finished=true` ([spec_update.md](../../spec_update.md) `processes.md`: 14.1, 14.2).
    4. **Exit code (TD140).** The launcher exits with 0 when it worked, also after a crash, a hang or an UNSUPPORTED
@@ -62,9 +62,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    9. Not in this step: the rank program; the call of the launcher by the configuration fixture and the header line
       (Step 76); the tests with the real torchrun and the fake runner (Steps 59 and 60).
    10. **Defaults of the deadlines.** If the location of E52.2 gives the launcher the replacement of a `None`
-       deadline, this step holds the table of the twelve defaults of [test_definition_6.md](../test_definition_6.md): 6.1 and applies it in the decode of item 6.1.1. Otherwise Step 63 holds the table, and this step
+       deadline, this step holds the table of the twelve defaults of [test_definition_6.md](../test_definition_6.md): 6.1 and applies it in the decode of item: 6.1.1. Otherwise Step 63 holds the table, and this step
        requires six values.
-7. **Estimated production code lines.** About 140, and about 15 more if item 6.10 gives this step the table.
+7. **Estimated production code lines.** About 140, and about 15 more if item: 6.10 gives this step the table.
 8. **Required tests.** Each test runs the launcher with mock ranks in place of torchrun.
    1. Normal end: exit 0, and no record of the launcher.
    2. Crash: a mock that exits with a nonzero status without `finished=true`, and one that a signal kills: exit 0,
@@ -87,7 +87,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       variables; a value that the environment of the launcher defines reaches the mock ranks without a change. The
       test removes `HSA_DISABLE_COREDUMP_ON_EXCEPTION` from the environment that it gives to the launcher, because
       [conftest.py](../../../conftest.py) sets the variable for the pytest process.
-   10. If item 6.10 gives this step the table of the defaults: the twelve values of
+   10. If item: 6.10 gives this step the table of the defaults: the twelve values of
        test_definition_6.md: 6.1, and a `None` deadline of A and of B gets its default.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_launcher.py`, from the directory and with the import mechanism

@@ -17,9 +17,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 4. **Authoritative references.**
    1. Requirements: HLS40 ([requirements_HLS.md](../requirements_HLS.md)), TD10 ([requirements_TD.md](../requirements_TD.md)), TD40, TD140, IA50 ([requirements_IA.md](../requirements_IA.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PI50, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)),
       PM20, PM30, PM70, PM80, PM85, PM90.
-   2. Up-to-date specification: [index.md](../index.md) sections 3.6.3, 3.6.4, 4.6 and 4.7;
-      test_definition_1.md: 1.5, 1.8 and [test_definition_8.md](../test_definition_8.md): 8.5; [instance_a.md](../instance_a.md)
-      section 9.
+   2. Up-to-date specification: [index.md](../index.md): 3.6.3-3.6.4, 4.6-4.7;
+      test_definition_1.md: 1.5, 1.8 and [test_definition_8.md](../test_definition_8.md): 8.5; [instance_a.md](../instance_a.md): 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 9, 10, 11 and 12;
       `statuses.md`: 2 and 10; `checks.md`: 3).
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 4 and 5;
@@ -32,7 +31,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. `xdittest_case` has function scope and runs before the test function of each selected case (TD40;
-      test_definition_1.md: 1.5.3; [index.md](../index.md) section 3.6.3). It gets the
+      test_definition_1.md: 1.5.3; index.md: 3.6.3). It gets the
       result object of the configuration fixture (E62.3) and the case identifier (E62.1).
    2. The fixture has no outcome rule of its own. It uses the aggregator of Step 66 and the outcome resolver of Step
       67 for the statuses, the messages (PM70; E65.1) and the texts of the warnings, through the interfaces of
@@ -61,7 +60,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       4. otherwise the test function runs (PM40, PM50). This also applies when only some ranks have the pass record
          (PM30.2) or only some pairs of ranks have the data (PM20): the test function then fails.
    5. `test_c` calls the check runner of Step 71 with the data of the case, the run mode and the metrics root
-      (E65.7). It has no check of its own ([index.md](../index.md) section 4.7). Its argument list is the one of
+      (E65.7). It has no check of its own (index.md: 4.7). Its argument list is the one of
       E62.1. This step connects the pass caching of Step 72 at the place that E65.8 defines, with the value of
       `--xdit_no_cache_passed` (PI30).
    6. **Wiring.** The members that the decorator adds call this runtime code. The decorator module still imports no
@@ -77,7 +76,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 7. **Estimated production code lines.** About 100.
 8. **Required tests.** The tests can use prepared rank logs and data files in a rerun session, which runs no
    launcher (PI10.2), or a fresh run with the fake runner of Step 22.
-   1. One test for each rule of item 6.4: the error after a nonzero exit of a launcher with the reason in the
+   1. One test for each rule of item: 6.4: the error after a nonzero exit of a launcher with the reason in the
       message; the skip with the text "Passed in previous run" in a rerun; the error of PM20 with a message that
       names the ranks and their statuses; a case with data that reaches `test_c`. Where prepared rank logs make two
       rules apply, the earlier rule of PM10 gives the outcome.

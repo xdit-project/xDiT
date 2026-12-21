@@ -12,7 +12,7 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
    is part of `at::ThreadLocalState`
    ([ThreadLocalState.h:65](/app/_my_src/pytorch/aten/src/ATen/ThreadLocalState.h#L65-L65)), so only threads that
    PyTorch starts with that state propagated get it; a plain Python thread starts with an empty stack.
-3. Limits: item 1 was observed on the CPU with one thread. Which PyTorch-internal worker threads propagate the state
+3. Limits: item: fact 1 was observed on the CPU with one thread. Which PyTorch-internal worker threads propagate the state
    was not checked.
 
 ## Consequences
@@ -27,5 +27,5 @@ CPU experiment on 2026-12-16 with `python -I` (Python `3.12.3`, torch `2.13.0+gi
 `TorchDispatchMode` active in the main thread under `inference_mode()`; one operation in the main thread, then a
 `threading.Thread` that ran `(torch.ones(2) * 2).sum().item()`, started and joined inside the mode. The count grew
 by 0 during the thread, and the thread result was `4.0`. Code:
-[dispatch-mode-thread-local_code.md](dispatch-mode-thread-local_code.md). Item 2 comes from reading
+[dispatch-mode-thread-local_code.md](dispatch-mode-thread-local_code.md). item: fact 2 comes from reading
 `/app/_my_src/pytorch`.

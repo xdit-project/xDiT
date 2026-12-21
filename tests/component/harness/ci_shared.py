@@ -9,7 +9,7 @@ import yaml
 
 
 # Shared with CI and subject to the CI refactoring: Experiment fields in
-# /app/.ci/run.py:84-93; ci_refactoring.md section 2.1.
+# /app/.ci/run.py:84-93; future_work/ci_refactoring.md: 2.1.
 EXPERIMENT_FIELDS = frozenset(("name", "tags", "runner", "model", "args", "entrypoint", "num_gpus", "revision"))
 
 
@@ -17,7 +17,7 @@ def read_entries(path: str | PathLike[str]) -> list[Any]:
     """Read one CI YAML file's top-level list.
 
     Shared with CI and subject to the CI refactoring: /app/.ci/run.py:617-623
-    and ci_refactoring.md section 2.2.
+    and future_work/ci_refactoring.md: 2.2.
     """
     with open(path) as file:
         entries = yaml.safe_load(file)
@@ -31,7 +31,7 @@ def select_entries_by_name(entries: list[Any], entry: str) -> list[Mapping[Any, 
     """Return every mapping whose name matches ``entry``.
 
     Shared with CI and subject to the CI refactoring: /app/.ci/run.py:201-208
-    and ci_refactoring.md section 2.3.
+    and future_work/ci_refactoring.md: 2.3.
     """
     return [item for item in entries if isinstance(item, Mapping) and item.get("name") == entry]
 
@@ -40,7 +40,7 @@ def build_flags(model: str, args: Mapping[str, Any]) -> list[str]:
     """Build the model and benchmark argument flags as CI does.
 
     This pure function is shared with CI and subject to the CI refactoring:
-    /app/.ci/run.py:581-606 and ci_refactoring.md section 2.4.3.
+    /app/.ci/run.py:581-606 and future_work/ci_refactoring.md: 2.4.3.
     """
     flags = ["--model", model]
 
@@ -73,7 +73,7 @@ def build_xdit_args(
     """Build xDiT arguments with CI's process count before the other flags.
 
     This pure function is shared with CI and subject to the CI refactoring:
-    /app/.ci/run.py:543-545 and ci_refactoring.md section 2.5.1.
+    /app/.ci/run.py:543-545 and future_work/ci_refactoring.md: 2.5.1.
     """
     if num_gpus is None:
         return build_flags(model, args)

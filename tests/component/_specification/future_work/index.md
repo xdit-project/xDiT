@@ -5,8 +5,7 @@ limitation of version 1 and how the future work removes it.
 
 ## 1. Order
 
-1. Version 1 must first run end to end and validate the risky assumptions ([../index.md](../index.md),
-   section 3.1).
+1. Version 1 must first run end to end and validate the risky assumptions ([index.md](../index.md): 2.1.1).
 2. Compiled mode comes next. It needs refactors of xDiT ([compiled_mode.md](compiled_mode.md)).
 3. B1 comes after compiled mode (section 2.2).
 4. The order of the other items is not decided.
@@ -85,7 +84,7 @@ limitation of version 1 and how the future work removes it.
 ### 2.7 Fidelity check with a tolerance for nondeterministic components
 
 1. **Limitation.** When the determinism policy of a case permits nondeterminism, two different replays cannot show
-   whether hidden state is also missing. The fidelity of such a call is unknown ([../instance_a.md](../instance_a.md), section 4.3).
+   whether hidden state is also missing. The fidelity of such a call is unknown ([instance_a.md](../instance_a.md): 7.2).
 2. **Solution.** Measure the spread between replays. Then compare the replay with the capture against a tolerance
    derived from that spread. A deviation much larger than the spread shows missing hidden state.
 

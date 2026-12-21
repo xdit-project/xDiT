@@ -14,7 +14,7 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
    ([api.py:53-62](/venv/lib/python3.12/site-packages/torch/distributed/elastic/utils/api.py#L53-L62)).
 3. Any `$$` in a worker CLI argument silently collapses to `$`, and any `$local_rank` or `${local_rank}` silently
    expands to the worker's decimal local rank string.
-4. The probe called `macros.substitute()` directly, not through a `torchrun` launch; items 1 and 2 (the path from
+4. The probe called `macros.substitute()` directly, not through a `torchrun` launch; item: facts 1-2 (the path from
    `torchrun` to that call) come from reading the source only.
 
 ## Consequences

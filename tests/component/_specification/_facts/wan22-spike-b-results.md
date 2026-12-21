@@ -88,7 +88,7 @@ load. 8 ranks, one run.
 2. The IB20 cast of B can be an in-place `t.data` cast of the parameters and buffers of `pipe.components`, run in the
    inference mode of each tensor; for Wan2.2 no other module of the runner model holds weights.
 3. For this configuration, the dtype audit of IB30 sees no operation with a dtype less precise than fp32, so B
-   computes in fp32 within the limits of fact 3.3.
+   computes in fp32 within the limits of item: fact 3.3.
 4. The fp32 weights double the device memory of the weights (about 64 GiB more per rank). With the cached bf16 blocks
    the reserved peak is about 171 GiB (184 GB), which leaves at least 114.7 GiB free on a 288 GB device; whether B
    fits on a 192 GB device is not shown.
@@ -116,16 +116,16 @@ spike A run of [wan22-spike-a-results.md](wan22-spike-a-results.md).
    diffusers `0.41.0.dev0` at commit `9f7aee48215c5d01b1d84b52058669710596c7ee`, Python 3.12.3,
    `TORCH_FORCE_WEIGHTS_ONLY_LOAD` unset, 8 AMD GPUs (gfx950, 288 GB each).
 3. Flags: those of spike A with `--attention_backend sdpa_efficient` in place of `aiter_bf16`.
-4. Answers of Step 04.8 that the run used:
-   1. Q04.1: the `sys.modules` block of fact 1.1; `triton`, `yunchang` and `torch_npu` not blocked.
-   2. Q04.2: the settings of fact 1 and their check after the parse.
-   3. Q04.3: the cast of fact 2.2 for the modules of `pipe.components` and for the modules that the walk of fact 2.3
+4. Answers of [plan/step_04.md](../plan/step_04.md): 8 that the run used:
+   1. Q04.1: the `sys.modules` block of item: fact 1.1; `triton`, `yunchang` and `torch_npu` not blocked.
+   2. Q04.2: the settings of item: fact 1 and their check after the parse.
+   3. Q04.3: the cast of item: fact 2.2 for the modules of `pipe.components` and for the modules that the walk of item: fact 2.3
       finds (none); records of the dtype counts, the inference-tensor counts and the plain-attribute tensors.
    4. Q04.4: device peaks (reset after each point) and free memory at 4 points, host `ru_maxrss` at the end.
    5. Q04.5: plain `.to(torch.float32)` of the inputs less precise than fp32, layout records before and after the
       cast, RNG states of A, maximum absolute deviation, relative L2 deviation and cosine similarity in float64.
    6. Q04.6: 20 minutes for this run (the step says 40).
-   7. Q04.7: the audit of fact 3, active only around `runner.run()` and each replay call; findings recorded, not
+   7. Q04.7: the audit of item: fact 3, active only around `runner.run()` and each replay call; findings recorded, not
       fatal.
 5. Each rank wrote `report_b.json` into `harness/_temp/data/spike/rank<r>/`; B wrote no dumps. The reports were
-   deleted with the dumps of A after the step (harness_tests.md, section 4.5).
+   deleted with the dumps of A after the step ([harness_tests.md](../harness_tests.md): 4.5).

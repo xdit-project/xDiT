@@ -35,8 +35,8 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
 
    On the CPU, both ways gave results bitwise equal to the plain calls for nearest and nearest-exact upsampling,
    `F.linear` and SDPA.
-5. Limits: items 1, 2 and 4 were observed on the CPU only. The dispatch keys of item 3 are functionality keys, which
-   do not depend on the device; the CUDA behavior was not observed. That item 4.2 selects the same CUDA kernels as the
+5. Limits: item: facts 1-2, 4 were observed on the CPU only. The dispatch keys of item: fact 3 are functionality keys, which
+   do not depend on the device; the CUDA behavior was not observed. That item: fact 4.2 selects the same CUDA kernels as the
    plain call was not checked on a GPU; `_op_dk()` is a private API.
 
 ## Consequences
@@ -46,8 +46,8 @@ In torch `2.13.0+git3369fa2` (Python `3.12.3`):
    lower-precision tensor that exists only inside a composite kernel stays unseen, as do the names of the kernel
    operations, for example which SDPA kernel ran.
 2. Operation counts and names of such an audit differ from those of the same code under `no_grad()`.
-3. An audit that must see the inner operations runs the C++ composite kernel in its handler as item 4.2 says, not
-   `decompose()`, which can replace backend kernels of the code under test (item 4.1).
+3. An audit that must see the inner operations runs the C++ composite kernel in its handler as item: fact 4.2 says, not
+   `decompose()`, which can replace backend kernels of the code under test (item: fact 4.1).
 
 ## How the facts were established
 
@@ -56,7 +56,7 @@ CPU experiments on 2026-12-16 with `python -I` (Python `3.12.3`, torch `2.13.0+g
 `F.linear`, `F.layer_norm`, two `.to()` casts, `F.scaled_dot_product_attention` and `torch.matmul`, under
 `no_grad()`, `inference_mode()` and with gradients; then with normal tensors made outside `inference_mode()` and
 `F.linear`, `F.rms_norm`, `F.group_norm` inside it; then with `func.decompose()` in the handler, with and without
-`with self:`; then both ways of item 4 around `F.interpolate` (nearest, nearest-exact), `F.linear` and SDPA, compared
-with `torch.equal()` to the plain calls. Item 3 comes from reading `/app/_my_src/pytorch` at commit `3369fa23f83`;
-the Python kernels of item 4.1 are in `/venv/lib/python3.12/site-packages/torch/_decomp/decompositions.py` (lines
+`with self:`; then both ways of item: fact 4 around `F.interpolate` (nearest, nearest-exact), `F.linear` and SDPA, compared
+with `torch.equal()` to the plain calls. item: fact 3 comes from reading `/app/_my_src/pytorch` at commit `3369fa23f83`;
+the Python kernels of item: fact 4.1 are in `/venv/lib/python3.12/site-packages/torch/_decomp/decompositions.py` (lines
 3578-3600 and 3683-3700).

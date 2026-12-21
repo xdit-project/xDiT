@@ -13,13 +13,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    2. `<harness tests>/test_launcher_preflight.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL120, HL160, TD50, TD130, TD140, RL10 ([requirements_RL.md](../requirements_RL.md)).
-   2. Up-to-date specification: [index.md](../index.md) section 4.4.1;
+   2. Up-to-date specification: [index.md](../index.md): 4.4.1;
       [test_definition_1.md](../test_definition_1.md): 1.9.6 and [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.5, 3.1.5.5, 3.1.6-3.1.7;
-      [instance_a.md](../instance_a.md) sections 2.2.1-2.2.3, 2.2.6, 2.5.1, 3.3.3.1 and 7.4.5.
+      [instance_a.md](../instance_a.md): 2.2.1-2.2.3, 2.2.6, 2.5.1, 3.3.3.1, 7.4.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 1, 2, 8, 9, 11, 12, 16-19, 21, 24;
       `xdit_changes.md`: 4, 6; `harness_tests.md (new file)`: 12, 13, 18).
    4. Facts and notes: [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md);
-      [ci_refactoring.md](../future_work/ci_refactoring.md) section 2.5.
+      [future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 2.5.
    5. xDiT code: [cli.py:181-197](../../../../xfuser/cli.py#L181-L197).
    6. The locations of E52.1, E52.5 and E52.7 in the table of Step 52, of E13.6 in the table of Step 13, of E23.6
       in the table of Step 23, and of E32.5 in the table of Step 32.
@@ -27,13 +27,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. Q55.1: not answered (asked in Step 52).
    2. Q55.2: not answered (asked in Step 52).
 6. **Scope and key invariants.**
-   1. **Order.** The checks and steps run in the order of [index.md](../index.md) section 4.4.1. An error ends the
+   1. **Order.** The checks and steps run in the order of index.md: 4.4.1. An error ends the
       launcher with a nonzero exit code and a reason (TD140). This step reports each error with its reason to its
       caller; Step 58 maps it to the exit code (E52.5) and the reason channel (E52.7).
    2. **`PYTHONOPTIMIZE`.** The launcher fails when the variable has a non-empty value that `int()` does not read
-      as 0. Unset, empty and integer 0 pass ([index.md](../index.md) section 4.4.1;
+      as 0. Unset, empty and integer 0 pass (index.md: 4.4.1;
       [spec_update.md](../../spec_update.md) `processes.md`: 11.1). The message names the variable and the checks
-      of N that the variable removes ([instance_a.md](../instance_a.md) section 3.3.3.1). The launcher does not
+      of N that the variable removes (instance_a.md: 3.3.3.1). The launcher does not
       remove the variable. A `-O` option of the Python of the launcher needs no check
       ([spec_update.md](../../spec_update.md) `processes.md`: 11.2). Q55.2 can add a rule.
    3. **`PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS`.** The launcher fails when one of them is set and `int()`
@@ -41,10 +41,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       ([spec_update.md](../../spec_update.md) `processes.md`: 17).
    4. **`TORCH_FORCE_WEIGHTS_ONLY_LOAD`.** The launcher fails when `forced_weights_only_value(os.environ)` of
       `harness/weights_only_env.py` returns a value. The message names the variable and its value
-      ([instance_a.md](../instance_a.md) section 7.4.5; [spec_update.md](../../spec_update.md) `processes.md`:
+      (instance_a.md: 7.4.5; [spec_update.md](../../spec_update.md) `processes.md`:
       24).
    5. **Rank logs that exist.** The launcher fails when a file with a name of the pattern
-      `<instance>_rank_*.jsonl` exists in `config_dir` (RL10; [instance_a.md](../instance_a.md) section 2.5.1;
+      `<instance>_rank_*.jsonl` exists in `config_dir` (RL10; instance_a.md: 2.5.1;
       [spec_update.md](../../spec_update.md) `processes.md`: 11.3). The test is the glob pattern on the basenames.
       `parse_rank_log_name()` of [Appendix A](../requirements_appendix_a.md) is not the test: it rejects names that
       the pattern matches, for example `A_rank_01.jsonl`. Its docstring names it as the filter of the launcher;
@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    6. **Environment (TD130).** If `HSA_DISABLE_COREDUMP_ON_EXCEPTION` is not defined, the launcher sets it to `1`
       for itself and its child processes. For B only, if none of `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and
       `PYTORCH_HIP_ALLOC_CONF` is defined, the launcher sets `PYTORCH_ALLOC_CONF=expandable_segments:True`.
-      `XDITTEST_RUNNER_FACTORY` passes without a change ([instance_a.md](../instance_a.md) section 2.2.6;
+      `XDITTEST_RUNNER_FACTORY` passes without a change (instance_a.md: 2.2.6;
       [spec_update.md](../../spec_update.md) `processes.md`: 16).
    7. **Arguments of `xdit` (HL120, TD50).** The function of `harness/ci_shared.py` (Step 05) gives the arguments:
       `--nproc_per_node=<num_gpus>` if the field is set, then the flags of TD50
@@ -65,7 +65,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       `get_nproc_per_node()` if no argument sets `--nproc_per_node`
       ([spec_update.md](../../spec_update.md) `processes.md`: 9.3). A comment marks these lines as a copy of the
       order of the steps of `main()` ([spec_update.md](../../spec_update.md) `processes.md`: 9.4;
-      [ci_refactoring.md](../future_work/ci_refactoring.md) section 2.5.2). The launcher does not change `cli.py`
+      future_work/ci_refactoring.md: 2.5.2). The launcher does not change `cli.py`
       (HL90; [spec_update.md](../../spec_update.md) `xdit_changes.md`: 6).
    9. **Errors of these steps.** Each one is a launcher failure (HL120; [spec_update.md](../../spec_update.md)
       `processes.md`: 9.6):
@@ -84,12 +84,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
        ([spec_update.md](../../spec_update.md) `processes.md`: 21).
    12. **Rank input.** The launcher builds the `RankInput` (Step 14) from its input and the runner flags, serializes
        it with `RankInput.to_json()`, and gets the torchrun command from the builder of Step 29
-       ([instance_a.md](../instance_a.md) sections 2.2.1-2.2.3; [spec_update.md](../../spec_update.md)
+       (instance_a.md: 2.2.1-2.2.3; [spec_update.md](../../spec_update.md)
        `processes.md`: 11, 12). An exception of a check of `RankInput` (the location of E13.6 gives the types) is an
        error of this step, with the result that the location of E52.1 gives for a failed check of the launcher
        input.
    13. **Size check.** The launcher fails when the UTF-8 encoding of the `$`-escaped rank input has
-       `os.sysconf("SC_PAGE_SIZE") * 32` bytes or more ([instance_a.md](../instance_a.md) section 2.2.2;
+       `os.sysconf("SC_PAGE_SIZE") * 32` bytes or more (instance_a.md: 2.2.2;
        [spec_update.md](../../spec_update.md) `processes.md`: 18).
    14. **N of A and B.** IB10 ([requirements_IB.md](../requirements_IB.md)) and HL120 require the same N for A and B. The location of E32.5 says where the check
        is. If it gives the check to the launcher of B, this step compares N with the `world_size` of rank 0 of A,
@@ -118,11 +118,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    5. The torchrun options with their defaults, and `master_port` from `args`.
    6. The size check: a rank input one byte below the limit passes, and one at the limit fails; an input whose `$`
       characters cross the limit only after the escape fails.
-   7. If item 6.14 applies: equal N passes, and a different N fails.
+   7. If item: 6.14 applies: equal N passes, and a different N fails.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_launcher_preflight.py`, from the directory and with the import
       mechanism of E01.1.
-   2. Checklist: the answers of Q55.1 and Q55.2 are in item 5 and in the code; the check of item 6.5 uses the glob
+   2. Checklist: the answers of Q55.1 and Q55.2 are in item: 5 and in the code; the check of item: 6.5 uses the glob
       pattern, unless the location of E52.5 says otherwise; the copy of the order of `main()` has its mark; the
-      three error kinds of item 6.9 are launcher failures; `RankInput.to_json()` stays without the escape; no second
+      three error kinds of item: 6.9 are launcher failures; `RankInput.to_json()` stays without the escape; no second
       flag builder exists outside `harness/ci_shared.py`.

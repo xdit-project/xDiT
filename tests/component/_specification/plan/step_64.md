@@ -7,7 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    the decorator adds to the class, and the lazy exports of `harness/__init__.py`.
 2. **Prerequisites.** Step 02 (`harness/__init__.py`, the names of Appendix A), Step 06 (`parse_component_path()`),
    Step 08 (the entry, the merge and the checks of the merged xDiT settings), Step 63. Step 01 (gate, passed: E01.1,
-   E01.2, E01.3 and E01.7; the answer to Q05.2, which Step 05.5 holds) and Step 62 (gate, passed: E62.1 and
+   E01.2, E01.3 and E01.7; the answer to Q05.2, which [step_05.md](step_05.md): 5 holds) and Step 62 (gate, passed: E62.1 and
    E62.2, and the answer to Q64.1). The tests of this step do not need Step 74: they empty the registry themselves.
 3. **Target files.**
    1. `xDiT/tests/component/harness/config_decorator.py` (mandated: [test_definition_1.md](../test_definition_1.md): 1.3.6).
@@ -19,8 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       CP140, CP150, PI50 ([requirements_PI.md](../requirements_PI.md)), PI60.1, FD40 ([requirements_FD.md](../requirements_FD.md)), HL30 ([requirements_HL.md](../requirements_HL.md)), HL120, HL160; [requirements_appendix_a.md](../requirements_appendix_a.md)
       (`check_config_name()`, `tstcase_id()`, `metrics_file_path()`).
    2. Up-to-date specification: test_definition_1.md: 1.3-1.9, [test_definition_2_2.md](../test_definition_2_2.md): 2.2 and [test_definition_7.md](../test_definition_7.md): 7;
-      [component_paths.md](../component_paths.md) sections 1.4 and 2; [instance_a.md](../instance_a.md) sections
-      2.3.3 and 2.3.4.
+      [component_paths.md](../component_paths.md): 1.4, 2; [instance_a.md](../instance_a.md): 2.3.3-2.3.4.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 6 and 11;
       `harness_tests.md (new file)`: 8). Of item 8, this step holds the errors of the decorator, and Step 78 holds the
       tests in a pytest session.
@@ -52,7 +51,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    5. Messages and exception types (test_definition_1.md: 1.9.3): a value of a wrong
       type raises `TypeError`, and every other error raises `ValueError`. The message names the module, the class and
       the rule. If a function that the decorator calls raises the error, the decorator raises an exception with this
-      information, chained with `raise ... from` (test_definition_1.md: 1.9.3.2). The answer to Q05.2 (Step 05.5.2) gives the class of
+      information, chained with `raise ... from` (test_definition_1.md: 1.9.3.2). The answer to Q05.2 (step_05.md: 5.2) gives the class of
       an error of the YAML reader of Step 05. Python itself raises the `TypeError` for a
       missing or an unknown parameter of `harness.configuration()` (test_definition_1.md: 1.9.3.3).
    6. The TD70 registry (test_definition_7.md: 7.4): one registry of the pytest
@@ -88,15 +87,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    10. This step adds no module-level function whose name pytest reads as a test or as a hook to the decorator
        module. Reason: if the name of a module of the package matches `python_files`, pytest collects its
        module-level `test_*` functions and `Test*` classes, and its `pytest_*` functions act as hooks of that module
-       ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md) fact 3 and consequence 2;
+       (_facts/pytest-sibling-package-import.md: fact 3, consequence 2;
        E01.3).
    11. `harness/__init__.py` exports `configuration`, `Tolerance`, `Deadlines` and `Reference`, the public names
        that [test_definition_2_1.md](../test_definition_2_1.md): 2.1, test_definition_2_2.md: 2.2, [test_definition_4.md](../test_definition_4.md): 4, [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_6.md](../test_definition_6.md): 6 use, with a module
        `__getattr__` (PEP 562). It imports no harness module, no torch, no xfuser and no pytest at module level
-       (test_definition_1.md: 1.3; [instance_a.md](../instance_a.md) sections 2.3.3 and
-       2.3.4). The module `__getattr__` raises `AttributeError` for every other name, because pytest reads names
+       (test_definition_1.md: 1.3; instance_a.md: 2.3.3-2.3.4). The module `__getattr__` raises `AttributeError` for every other name, because pytest reads names
        such as `__test__` and `pytest_plugins` of the package through it
-       ([pytest-package-local-session.md](../_facts/pytest-package-local-session.md), fact 7). No module of the
+       ([_facts/pytest-package-local-session.md](../_facts/pytest-package-local-session.md): fact 7). No module of the
        package has the name of an exported name (test_definition_1.md: 1.3.6).
    12. Not in this step: the check for an added parametrization of `test_c` (the harness has none,
        test_definition_1.md: 1.6.1); the reset of the registry in `pytest_configure`
@@ -140,5 +138,5 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       3. the argument lists of the members and the parametrization agree with the locations that Step 62 records for
          E62.1 and E62.2;
       4. the registry holds only valid configurations, and no test depends on the order of the tests;
-      5. `harness/__init__.py` passes the import checks of item 8.5, and the import checks of the earlier steps
+      5. `harness/__init__.py` passes the import checks of item: 8.5, and the import checks of the earlier steps
          still pass.

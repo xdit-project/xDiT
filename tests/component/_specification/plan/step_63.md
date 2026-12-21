@@ -9,7 +9,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    [test_definition_1.md](../test_definition_1.md): 1.9.1.
 2. **Prerequisites.** Step 02 (the package `harness`). Step 62 (gate; this step needs the answers to Q63.1 and Q63.2
    and no shared entity of Step 62). Step 01 (gate; E01.1 and E01.2 for the tests, and the answer to Q08.2, which
-   Step 08.5 holds). Step 32 (gate; only E32.3.2.4, the one place of the permitted dtype names) and Step
+   [step_08.md](step_08.md): 5 holds). Step 32 (gate; only E32.3.2.4, the one place of the permitted dtype names) and Step
    52 (gate; only E52.2, which says who resolves a `None` deadline to the default of A or B and which step holds the
    table of the defaults).
 3. **Target files.**

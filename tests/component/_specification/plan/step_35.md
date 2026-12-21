@@ -7,15 +7,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 2. **Prerequisites.** Step 34. Gates: Step 32 (E32.3, E32.4, E32.7; Q35.1) and Step 23 (E23.1). Step 01 for E01.1
    and E01.2 (the packaging and the location of the tests).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a.md](../instance_a.md) section 2.3).
+   1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a.md](../instance_a.md): 2.3).
    2. The module of the mantissa helper, if the location of E32.4 names another module (suggested).
    3. `<harness tests>/test_instance_b_weight_cast.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: IB18, IB20, HL40 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.4.1, 2.4.2, 2.6.1.4, 4.3 and 4.4;
+   2. Up-to-date specification: instance_a.md: 2.4.1-2.4.2, 2.6.1.4, 4.3-4.4;
       [test_definition_4.md](../test_definition_4.md): 4.1.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 5, 13.3, 14).
-   4. Gate locations: E32.3, E32.4, E32.7 (Step 32.6); E23.1 (Step 23); E01.1, E01.2 (Step 01).
+   4. Gate locations: E32.3, E32.4, E32.7 ([step_32.md](step_32.md): 6); E23.1 (Step 23); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q35.1: not answered (asked in Step 32).
@@ -25,8 +25,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       gives its module, its signature and its results for the other dtypes. The rule exists once in the code;
       Steps 39 and 45 use this helper.
    2. `after_load(runner)` runs at the end of phase=loading, after the check of the rank numbers and after
-      `device.configure_mode()` ([instance_a.md](../instance_a.md) sections 2.4.1 and 4.4). The rank is inside
-      `torch.inference_mode()` at that time ([instance_a.md](../instance_a.md) section 2.6.1.4). The cast of each
+      `device.configure_mode()` (instance_a.md: 2.4.1, 4.4). The rank is inside
+      `torch.inference_mode()` at that time (instance_a.md: 2.6.1.4). The cast of each
       tensor runs in the inference mode of that tensor (`torch.inference_mode(t.is_inference())`): after
       `initialize()` the weights are inference tensors, and a cast of an inference tensor outside inference mode
       succeeds, but each later forward with it raises `RuntimeError: Inference tensors do not track version
@@ -46,15 +46,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. if it adds a load extension point, this step implements the method of `InstanceB` for it, as the
          location says (Step 24 has the method of the base class, and Step 28 has the call);
       2. otherwise this step changes nothing in the load.
-   6. An exception of `after_load()` ends the rank ([instance_a.md](../instance_a.md) section 2.4.2).
+   6. An exception of `after_load()` ends the rank (instance_a.md: 2.4.2).
    7. `instance_b.py` still imports no torch at module level. `after_load()` imports torch inside the function.
    8. The step does not implement the dtype audit of IB30 (`model_execution_context()`, `pause_audit()`): Step 45.
    9. **Dtypes that cannot be cast.** The helper can select a tensor whose dtype `Tensor.to()` cannot convert to the
       reference dtype; `float4_e2m1fn_x2` is such a dtype in torch `2.13.0+git3369fa2` (`NotImplementedError`). Then
-      `after_load()` raises an exception whose message names the tensor and its dtype, and B ends as a crash (item
-      6.6; IA80 ([requirements_IA.md](../requirements_IA.md))). A later support of such a cast removes this case.
+      `after_load()` raises an exception whose message names the tensor and its dtype, and B ends as a crash (item: 6.6; IA80 ([requirements_IA.md](../requirements_IA.md))). A later support of such a cast removes this case.
 7. **Estimated production code lines.** About 65 (helper: about 20; discovery and cast: about 45). The answers to
-   E32.7 and Q35.1 can change the second number. The method of a load extension point (item 6.5.1) is not in
+   E32.7 and Q35.1 can change the second number. The method of a load extension point (item: 6.5.1) is not in
    this number.
 8. **Required tests.**
    1. The helper: each reference dtype of test_definition_4.md: 4.1 with the data
@@ -81,10 +80,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. Checklist:
       1. One implementation of the mantissa rule, at the place of the location of E32.4.
       2. The discovery follows the location of E32.7 and no other rule.
-      3. Q35.1 has an answer in item 5, and the code follows it.
+      3. Q35.1 has an answer in item: 5, and the code follows it.
       4. No audit code. No change of the load, unless the location of E23.1 adds a load extension point; then
          the method of `InstanceB` agrees with that location.
       5. No module-level import of torch or xfuser in `instance_b.py`.
       6. A tensor that `after_load()` cannot cast ends the rank with an exception that names the tensor and its
-         dtype (item 6.9).
-      7. The cast of each tensor runs in the inference mode of that tensor (item 6.2).
+         dtype (item: 6.9).
+      7. The cast of each tensor runs in the inference mode of that tensor (item: 6.2).

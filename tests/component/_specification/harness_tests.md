@@ -5,25 +5,24 @@ and where the temporary scripts that build the harness are and where they write 
 
 ## 1. Scope
 
-1. The tests of the harness itself (HL140), and the tests of the xDiT changes that [index.md](index.md), section
-   2.2.4, permits.
+1. The tests of the harness itself (HL140), and the tests of the xDiT changes that [index.md](index.md): 2.2.4, permits.
 2. The helpers of these tests that are not tests, for example a fake runner (HL20).
 3. The temporary scripts that build the harness, and their data.
 
 The tests of the harness are independent of the component tests `xDiT/tests/component/test_c_<model>.py`
-([test_definition_1.md](test_definition_1.md): 1.2). They run in sessions of their own (section 3).
+([test_definition_1.md](test_definition_1.md): 1.2). They run in sessions of their own (item: 3).
 
 ## 2. Location
 
 1. The tests are in `xDiT/tests/component/harness/harness_tests/`, in two subdirectories:
    1. `cpu/`: the tests that run on CPU only. This is the default (HL140).
    2. `gpu/`: the tests that need a GPU, because the tested behavior needs one (HL140).
-2. `harness_tests/`, `cpu/` and `gpu/` have no `__init__.py` and no `conftest.py`. `harness/conftest.py` (section 3.2)
+2. `harness_tests/`, `cpu/` and `gpu/` have no `__init__.py` and no `conftest.py`. `harness/conftest.py` (item: 3.2)
    applies to all tests of the harness, so they need no conftest of their own.
-3. The same file name can be in `cpu/` and in `gpu/`. The import mode `importlib` (section 3.1) gives each test module
+3. The same file name can be in `cpu/` and in `gpu/`. The import mode `importlib` (item: 3.1) gives each test module
    the module name of its path, for example `harness_tests.cpu.test_x` and `harness_tests.gpu.test_x`
-   ([pytest-package-local-session.md](_facts/pytest-package-local-session.md), fact 4).
-4. The tests that start ranks over Gloo have the marker `gloo` (section 3.1).
+   ([_facts/pytest-package-local-session.md](_facts/pytest-package-local-session.md): fact 4).
+4. The tests that start ranks over Gloo have the marker `gloo` (item: 3.1).
 5. **Helpers.** The helpers of the tests are in the subpackage `harness/testing/`.
    1. `harness/testing/__init__.py` is empty. Reason: the import of one helper module does not import the other
       helper modules, so a light helper does not load torch through another helper.
@@ -32,7 +31,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    3. The tests import the helpers with absolute names, for example `from harness.testing import path_fakes`. Such a
       name resolves in the same way in the pytest process, in the ranks and in the other child processes.
    4. A test that needs a fake runner sets `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:<factory>`
-      ([instance_a.md](instance_a.md), section 2.2.6).
+      ([instance_a.md](instance_a.md): 2.2.6).
 
 ## 3. Sessions and commands
 
@@ -50,15 +49,13 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    1. Each run whose command-line paths are all in `harness/` uses this file and the root directory `harness/`. It
       loads `harness/conftest.py`, but not `xDiT/tests/component/conftest.py` and not
       [tests/conftest.py](../../conftest.py), and it does not use the `addopts` and the `markers` of
-      [pytest.ini](../../../pytest.ini) ([pytest-package-local-session.md](_facts/pytest-package-local-session.md),
-      fact 1). Thus these sessions are independent of the component tests.
+      [pytest.ini](../../../pytest.ini) (_facts/pytest-package-local-session.md: fact 1). Thus these sessions are independent of the component tests.
    2. `testpaths` applies to a run from `harness/` without paths. Thus such a run collects only the tests, not the
       modules of the package.
    3. `strict_markers = true` makes pytest reject a marker that the file does not register. `--strict-markers` in
-      `addopts` has no effect ([pytest-addopts-ini-overrides.md](_facts/pytest-addopts-ini-overrides.md), facts 2
-      and 3).
+      `addopts` has no effect ([_facts/pytest-addopts-ini-overrides.md](_facts/pytest-addopts-ini-overrides.md): facts 2-3).
 2. **`harness/conftest.py`.** pytest imports it as the module `harness.conftest`
-   ([pytest-package-local-session.md](_facts/pytest-package-local-session.md), fact 2). It restates what the sessions
+   (_facts/pytest-package-local-session.md: fact 2). It restates what the sessions
    of the harness tests need from the conftest files that they do not load:
    1. Its first statements call `inject_self_to_pythonpath()` (test_definition_1.md: 1.3.2), so that the child processes of the tests import `harness`.
    2. `pytest_plugins = ["pytester"]`, for the tests that run inner pytest sessions.
@@ -84,7 +81,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    3. A command that names tests of the harness and component tests uses [pytest.ini](../../../pytest.ini) and the
       import mode `prepend`. In such a session, two test files with the same name in `cpu/` and in `gpu/` stop the
       collection with "import file mismatch"
-      ([pytest-package-local-session.md](_facts/pytest-package-local-session.md), facts 4 and 6). Nothing prevents
+      (_facts/pytest-package-local-session.md: facts 4, 6). Nothing prevents
       such a command. The user is responsible for it.
 
 ## 4. Temporary scripts and their data

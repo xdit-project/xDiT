@@ -16,19 +16,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. Requirements: UC2 ([requirements_UC.md](../requirements_UC.md)), UC10, HL50, HL60, HL130, HL140, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), IA50 ([requirements_IA.md](../requirements_IA.md)), IA60,
       IA80, TD100, TD115, TD120, TD140, TD200, RL125 ([requirements_RL.md](../requirements_RL.md)), FD30.5 ([requirements_FD.md](../requirements_FD.md)), FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6 and [test_definition_8.md](../test_definition_8.md): 8;
-      [instance_a.md](../instance_a.md) sections 2.2.6 and 9.
+      [instance_a.md](../instance_a.md): 2.2.6, 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 15, 16, 20, 21.6
       and 24.1; `statuses.md`: 2, 9, 10 and 11; `pytest_integration.md`: 9, 10 and 12; `processes.md`: 17 and 22).
       The test list of E46.2, at the location that Step 46 records.
-   4. Other: none. The testing skill does not apply ([index.md](../index.md), section 1.2).
+   4. Other: none. The testing skill does not apply ([index.md](../index.md): 1.4).
    5. Design basis: [prototype_changes.md](../prototype_changes.md) sections 1.3 and 2.1.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
-   1. **Form of the tests.** As Step 78.6.1, with the fault injection of Step 47 (E46.1). Each configuration of
+   1. **Form of the tests.** As [step_78.md](step_78.md): 6.1, with the fault injection of Step 47 (E46.1). Each configuration of
       a scenario has more than one case, and the test asserts the outcome of every case of the configuration
       (HL140). E46.1 gives the control of the faults, also how a test selects the "random rank" and how a failed test
       runs again with the same rank.
-   2. **Source of the list.** The list of E46.2 is authoritative for the `pytester` tests that it names. Items 4-10
+   2. **Source of the list.** The list of E46.2 is authoritative for the `pytester` tests that it names. item: 6.4-6.10
       are the scenarios that the requirements and [spec_update.md](../../spec_update.md) state. HL140 names the
       events (a failed fidelity check, a crash, a hang) and not each phase; the step does not test every phase and
       not every combination. The permutations of the statuses belong to Step 68.
@@ -52,13 +52,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    7. **Hang of one rank**, also a hang inside a replay
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.1), with short deadlines in
       `harness.Deadlines` of the configuration (test_definition_6.md: 6; TD100): the
-      launcher kills the instance, the records have HANGED, the outcomes follow as in item 6, and each case gets
+      launcher kills the instance, the records have HANGED, the outcomes follow as in item: 6.6, and each case gets
       the warning of PM85. E52.4 and E52.6 decide how long such a test runs.
    8. **Crash and hang in phase=cleanup** (RL125; [spec_update.md](../../spec_update.md)
       `harness_tests.md (new file)`: 15; `statuses.md`: 9): each case of the configuration gets the warning of PM85
       and no outcome from the crash, so a case that passes without the fault still passes.
    9. **Warnings in a rerun and with failed cases** ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 20; `statuses.md`: 10): after a scenario of item 6, 7 or 8, a session with
+      `harness_tests.md (new file)`: 20; `statuses.md`: 10): after a scenario of item: 6.6, 6.7 or 6.8, a session with
       `--xdit_allow_rerun` gives the warning of PM85 again, for cases that fail and for cases that are skipped.
    10. **Warnings of a call** (PM90, FD30.6; [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`:
        21.6; `statuses.md`: 11): a call with a text in a `warnings=` field gives one pytest warning with the call
@@ -78,7 +78,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
        scenarios (Steps 59 and 60); every permutation of logged statuses (HL140, Step 68), unless the location of
        E46.3 (Step 46) puts a part of them into a pytest session and gives that part to this step.
 7. **Estimated production code lines.** 0. The step is test code, about 350-500 lines.
-8. **Required tests.** The tests of items 6.4-6.13.
+8. **Required tests.** The tests of item: 6.4-6.13.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_pytest_faults.py`, with the working directory and the options
       that Step 01 records.

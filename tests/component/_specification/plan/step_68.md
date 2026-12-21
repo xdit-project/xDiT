@@ -4,16 +4,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 
 1. **Type and goal.** `test`. The step adds the tests of HL140 ([requirements_HL.md](../requirements_HL.md)) for the permutations of the logged statuses: for
    each permutation, the result of the outcome resolver is the expected one.
-2. **Prerequisites.** Steps 37, 66 and 67. Gates: Step 46 (E46.2, E46.3), Step 62 (E62.10, for item 6.3.8) and
+2. **Prerequisites.** Steps 37, 66 and 67. Gates: Step 46 (E46.2, E46.3), Step 62 (E62.10, for item: 6.3.8) and
    Step 65 (E65.1, E65.7; Q68.1).
 3. **Target files.**
    1. `<harness tests>/test_status_permutations.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL120, HL140, HLS15-HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS30, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)),
       TD120 ([requirements_TD.md](../requirements_TD.md)), RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10-PM50 ([requirements_PM.md](../requirements_PM.md)), PM80-PM90.
-   2. Up-to-date specification: [instance_a.md](../instance_a.md) section 10.
+   2. Up-to-date specification: [instance_a.md](../instance_a.md): 10.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 20).
-   4. Testing skill: it does not apply ([index.md](../index.md), section 1.2).
+   4. Testing skill: it does not apply ([index.md](../index.md): 1.4).
    5. Entities: E46.2 and E46.3 (Step 46, [step_46.md](step_46.md)); E62.10 (Step
       62); E65.1 and E65.7 (Step 65).
 5. **Answers to single-step questions.**
@@ -41,7 +41,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       6. the fidelity check override flags of A and of B, for each sequence with FIDELITY_FAILED (IA50, IA60, PM80);
       7. the `pass=true` records: none, all ranks, some ranks, in a fresh run and in a rerun (PI30, PM30.2, PM40.3);
       8. a nonzero exit of the launcher of A and of the launcher of B (PM10.1), only if the resolver holds
-         this rule (E62.10; Step 67.6.3.1). If the configuration fixture holds it, the tests of Steps 76 and 79
+         this rule (E62.10; [step_67.md](step_67.md): 6.3.1). If the configuration fixture holds it, the tests of Steps 76 and 79
          cover it;
       9. `warnings=` texts on the records (PM90);
       10. sequences that HLS17 does not permit (PM40.1). Step 66 tests each such transition; this step needs only
@@ -53,10 +53,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       the decision.
    5. The tests run on CPU and start no process (HL140).
 7. **Estimated production code lines.** 0 (test code only).
-8. **Required tests.** The tests of item 6.3, within the limits of E46.3.
+8. **Required tests.** The tests of item: 6.3, within the limits of E46.3.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_status_permutations.py`, started as the packaging of Step 01
       defines.
    2. Checklist: the expected results come from the oracle of E46.3; the sequences come from HLS17 and not from the
-      data of Step 66; each item of 6.3 has tests or a recorded limit of E46.3; no test imports torch or starts a
+      data of Step 66; each item of item: 6.3 has tests or a recorded limit of E46.3; no test imports torch or starts a
       process.

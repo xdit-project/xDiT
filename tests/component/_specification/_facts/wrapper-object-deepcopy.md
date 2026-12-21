@@ -17,7 +17,7 @@ Limits: the probe used a plain class with a step counter as the owner and a boun
 plain function as the original value and diffusers schedulers were not run. If the function of the bound method has an
 explicit `__signature__`, `functools.update_wrapper()` copies it into the instance dictionary of the wrapper, and
 `inspect.signature(wrapper)` then gives the signature with `self`, for example `(self, x)` instead of `(x)`; without
-that copied `__signature__`, it gives `(x)` ([wraps-metadata-pitfalls.md](wraps-metadata-pitfalls.md), facts 2 and 3;
+that copied `__signature__`, it gives `(x)` ([wraps-metadata-pitfalls.md](wraps-metadata-pitfalls.md): facts 2-3;
 probe of the same day).
 
 ## Consequences
@@ -30,7 +30,7 @@ probe of the same day).
 
 ## How the facts were established
 
-Experiment on 2026-12-18, Python 3.12.3. The script stores the wrapper object of fact 1 as `step` in `vars(owner)`,
+Experiment on 2026-12-18, Python 3.12.3. The script stores the wrapper object of item: fact 1 as `step` in `vars(owner)`,
 where `step` increments `owner.step_index`, calls `step` of `copy.deepcopy(owner)` and then of `copy.copy(owner)`, and
 prints the step indexes of the original and the copy, the number of wrapper calls, and the results of
 `inspect.signature()` and `inspect.isfunction()`. Output: deep copy `0 1 0 True` (original index, copy index, wrapper

@@ -46,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    3. Each field of TM70 is in the record in the form of E65.3: the timestamp format, the schema version, the
       commit and the flag, the GPU architecture, the run mode, the flags of TM70.5.2, a metric with a tolerance and a
       metric without one.
-   4. The functions of item 6.6: a tree with a commit and no change, a tree with an uncommitted change, a directory
+   4. The functions of item: 6.6: a tree with a commit and no change, a tree with an uncommitted change, a directory
       without git data, and a run without a GPU, as E65.4 defines them.
    5. The answer of Q70.1.
 9. **Verification command and reviewer checklist.**

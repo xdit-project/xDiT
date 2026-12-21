@@ -18,8 +18,7 @@ For the byte view `bv(t) = t.resolve_conj().resolve_neg().contiguous().reshape(-
    `[1]` vs `[2]`).
 4. For Python `float` values with distinct NaN payloads (e.g., `bytes.fromhex("010000000000f87f")` vs
    `bytes.fromhex("020000000000f87f")` unpacked with `"<d"`), `struct.pack("<d", nan1) != struct.pack("<d", nan2)`,
-   while `repr(nan1)` and `repr(nan2)` are both `"nan"`. See also fact 3 of
-   [torch-bitwise-equality.md](torch-bitwise-equality.md).
+   while `repr(nan1)` and `repr(nan2)` are both `"nan"`. See also [torch-bitwise-equality.md](torch-bitwise-equality.md): fact 3.
 
 ## Consequences
 

@@ -9,99 +9,94 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 2. **Prerequisites.** Step 01: E01.1, E01.2 and E01.3 are defined, and Q09.1 and Q09.2 are answered. Step 02.
    This step does not need Steps 06, 10, 11 and 12.
 3. **Target files.**
-   1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md),
-      section 1.4.2).
+   1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths.md](../component_paths.md): 1.4.2).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_interception.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: CP15 ([requirements_CP.md](../requirements_CP.md)), CP80.1, CP85.1-CP85.3, HL70 ([requirements_HL.md](../requirements_HL.md)), HL100.
-   2. Up-to-date specification: [component_paths.md](../component_paths.md), sections 1.4, 3.2 and 5.1-5.5.
+   2. Up-to-date specification: component_paths.md: 1.4, 3.2, 5.1-5.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.3).
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q09.1: the subclass table is a private object of `call_tracking.py`. `resolve_paths()` creates it and keeps
       it in the `PathResolution`, and `CallTracker` takes it from there. Its keys are `id(cls)`, with a strong
       reference to each class. The module keeps no table at module level
-      ([component_paths.md](../component_paths.md), sections 4.1.3.3 and 5.3.2.5).
+      (component_paths.md: 4.1.3.3, 5.3.2.5).
    2. Q09.2: yes, the token of the observer can be `None`. The stack entry holds a private marker of the tracker,
-      not `None`, for a call that no case selects ([component_paths.md](../component_paths.md), section 5.2.3).
+      not `None`, for a call that no case selects (component_paths.md: 5.2.3).
 6. **Scope and key invariants.**
-   1. **The three mechanisms.** Each mechanism is code that installs one interception: on one module (section
-      5.2), on one other object (section 5.3), or on one attribute of an owner object (section 5.4) of
-      [component_paths.md](../component_paths.md). `CallTracker` (Step 12) calls this code for each tracked
-      element (section 5.1.1).
-   2. **Call handler (internal seam).** [component_paths.md](../component_paths.md), sections 5.1.3, 5.3.3 and
-      5.5, make each mechanism depend on four operations of the tracker:
-      1. tell if counting is on (section 5.1.3);
-      2. tell if the tracker intercepted an object (section 5.3.3);
+   1. **The three mechanisms.** Each mechanism is code that installs one interception: on one module (component_paths.md: 5.2), on one other object (component_paths.md: 5.3), or on one attribute of an owner object (component_paths.md: 5.4). `CallTracker` (Step 12) calls this code for each tracked
+      element (component_paths.md: 5.1.1).
+   2. **Call handler (internal seam).** component_paths.md: 5.1.3, 5.3.3, 5.5, make each mechanism depend on four operations of the tracker:
+      1. tell if counting is on (component_paths.md: 5.1.3);
+      2. tell if the tracker intercepted an object (component_paths.md: 5.3.3);
       3. start a call: update the counters, check the selection, and call `call_started()` for a selected call
-         (section 5.5.1);
-      4. end a call: call `call_ended()` (section 5.5.3).
+         (component_paths.md: 5.5.1);
+      4. end a call: call `call_ended()` (component_paths.md: 5.5.3).
 
       This step defines one internal interface with these four operations, the call handler. The mechanisms use
       the tracker only through it. The sources do not define this interface: it is private to
       `harness/call_tracking.py`, and the implementing agent chooses its form. Rationale: the tests of this step
       give the mechanisms a stub call handler, so they need no counters, no selection and no `CallTracker`.
       Step 12 makes `CallTracker` provide the call handler and does not change this interface
-      ([plan.md](../plan.md), section 3.4.1).
+      (plan.md: 3.4.1).
    3. **Start and end of a call.** The start of a call gets what identifies the element, and `args` and `kwargs`
       of the call: for a module, the values that the pre-hook gets; for the class swap, the
-      arguments of `obj(...)` without `self`; for the attribute wrapper, the arguments of the wrapper (section
-      5.5.2). It tells the mechanism if a case selects the call. For a selected call, the mechanism ends the call
+      arguments of `obj(...)` without `self`; for the attribute wrapper, the arguments of the wrapper (component_paths.md: 5.5.2). It tells the mechanism if a case selects the call. For a selected call, the mechanism ends the call
       exactly once: when the call returns, with the return value and `None`; when the call raises, with `None`
-      and the exception (section 5.5.3). For a call that no case selects, the mechanism does not end the call
-      (sections 5.5.1 and 5.5.3). The mechanism knows that a case selected the call by the private marker of the
+      and the exception (component_paths.md: 5.5.3). For a call that no case selects, the mechanism does not end the call
+      (component_paths.md: 5.5.1, 5.5.3). The mechanism knows that a case selected the call by the private marker of the
       tracker, not by `None`, because the token can be `None` (Q09.2).
    4. **Counting off.** With counting off, the hooks return at once, and the class swap and the attribute wrapper
-      only call the original (section 5.1.3; CP80.1).
-   5. **Hooks** (section 5.2; CP85.1).
+      only call the original (component_paths.md: 5.1.3; CP80.1).
+   5. **Hooks** (component_paths.md: 5.2; CP85.1).
       1. The code registers a forward pre-hook with `prepend=True, with_kwargs=True` and a forward hook with
-         `with_kwargs=True, always_call=True` (section 5.2.1).
+         `with_kwargs=True, always_call=True` (component_paths.md: 5.2.1).
       2. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds
          the exception that `sys.exc_info()` returns at that time, and the token of the observer, or the private
          marker of the tracker if no case selects the call. Thus the entry is on the stack also when the start of
-         the call raises (section 5.2.3).
-      3. The forward hook returns immediately if the stack is empty. Otherwise it pops the entry (section 5.2.3).
+         the call raises (component_paths.md: 5.2.3).
+      3. The forward hook returns immediately if the stack is empty. Otherwise it pops the entry (component_paths.md: 5.2.3).
       4. The forward hook decides that the call raised only if `sys.exc_info()` returns another exception than
-         the one in the entry (section 5.2.4; CP85.1.2).
+         the one in the entry (component_paths.md: 5.2.4; CP85.1.2).
       5. When the call raised, the forward hook does not raise. When the call returned, the forward hook raises
-         again the exception of the end of the call, if there is one (section 5.2.5; CP85.1.3).
-      6. The limitations of section 5.2.6 are accepted (HL70). The code does not work around them.
+         again the exception of the end of the call, if there is one (component_paths.md: 5.2.5; CP85.1.3).
+      6. The limitations of component_paths.md: 5.2.6 are accepted (HL70). The code does not work around them.
       7. Both hooks return at once, before they use the stack, if their `module` argument is not the module on which
-         the code registered them, for example for a copy of the module (section 5.2.7).
-   6. **Subclass factory and table** (section 5.3.2; CP85.2). The subclass:
+         the code registered them, for example for a copy of the module (component_paths.md: 5.2.7).
+   6. **Subclass factory and table** (component_paths.md: 5.3.2; CP85.2). The subclass:
       1. is made with the metaclass of the original class: `type(cls)(cls.__name__, (cls,), namespace)`;
       2. has the `__name__`, `__qualname__` and `__module__` of the original class;
       3. defines `__slots__ = ()`;
       4. overrides only `__call__`: with a function made with `functools.wraps(cls.__call__)` if the first
          `__call__` in `cls.__mro__` is a plain function, and otherwise with a descriptor that binds the original
-         `__call__` as Python does (section 5.3.2.4);
+         `__call__` as Python does (component_paths.md: 5.3.2.4);
       5. is made once for each original class. A table maps the original class to the subclass, and it notes each
          class for which the subclass cannot be made. The table is the object of Q09.1; the factory keeps no table
          of its own.
 
       Step 10 uses this factory for the class swap test
-      ([component_paths.md](../component_paths.md), section 4.2.4.2), which runs before the rank makes
-      `CallTracker` (section 5.1.1). Implementation need, which the sources do not state: by Q09.1, a subclass
+      (component_paths.md: 4.2.4.2), which runs before the rank makes
+      `CallTracker` (component_paths.md: 5.1.1). Implementation need, which the sources do not state: by Q09.1, a subclass
       exists before a `CallTracker` exists, so the override finds the call handler of an object when the object is
       called, not when the subclass is made. Rationale: no call handler exists when the subclass is made.
-   7. **Class swap** (section 5.3). The code sets `obj.__class__` to the subclass. The override only calls the
-      original `__call__` as section 5.3.3 says if counting is off, or if the tracker did not intercept `self`, for
-      example after `copy.copy()` of an intercepted object (section 5.3.3). Otherwise it starts the call, calls the original `__call__` inside `try: ... except Exception:`, ends the call, and then
-      raises the exception of the call again or returns the result (section 5.3.4). Modules get no class swap
-      (section 5.3.5).
-   8. **Attribute wrapper** (section 5.4; CP85.3). The wrapper is a function made with
+   7. **Class swap** (component_paths.md: 5.3). The code sets `obj.__class__` to the subclass. The override only calls the
+      original `__call__` as component_paths.md: 5.3.3 says if counting is off, or if the tracker did not intercept `self`, for
+      example after `copy.copy()` of an intercepted object (component_paths.md: 5.3.3). Otherwise it starts the call, calls the original `__call__` inside `try: ... except Exception:`, ends the call, and then
+      raises the exception of the call again or returns the result (component_paths.md: 5.3.4). Modules get no class swap
+      (component_paths.md: 5.3.5).
+   8. **Attribute wrapper** (component_paths.md: 5.4; CP85.3). The wrapper is a function made with
       `functools.wraps(<original value>)`, without the `__signature__` that `functools.wraps` copies, and the code
-      sets it with `setattr(owner, name, wrapper)` (section 5.4.2). If counting is off, the wrapper only calls the original value. Otherwise it works as the override
-      of item 7 (section 5.4.3). Step 10 uses the code that makes the wrapper for the attribute test.
+      sets it with `setattr(owner, name, wrapper)` (component_paths.md: 5.4.2). If counting is off, the wrapper only calls the original value. Otherwise it works as the override
+      of item: 6.7 (component_paths.md: 5.4.3). Step 10 uses the code that makes the wrapper for the attribute test.
    9. **Exceptions.** The mechanisms handle only `Exception`. Another exception, for example
-      `KeyboardInterrupt`, passes without an end of the call (section 5.5.6). The exception of a call reaches the
+      `KeyboardInterrupt`, passes without an end of the call (component_paths.md: 5.5.6). The exception of a call reaches the
       caller. When the call returned, an exception of the end of the call becomes the exception of the call
-      (section 5.5.5).
+      (component_paths.md: 5.5.5).
    10. **Lifetime.** The code has no removal of an interception: the interceptions stay installed until the rank
-       ends (section 5.1.4). An exception of torch during the registration of a hook passes to the caller of the
-       installation (section 5.1.5).
+       ends (component_paths.md: 5.1.4). An exception of torch during the registration of a hook passes to the caller of the
+       installation (component_paths.md: 5.1.5).
    11. The module does not read or write rank logs or data files, and it does not use pytest
-       ([component_paths.md](../component_paths.md), section 1.4; HL100).
+       (component_paths.md: 1.4; HL100).
    12. This step does not implement the counters, the selection, the call identifiers, `counting()`,
        `interception_records()` and `replay_target()` (Step 12), and it does not implement the path checks
        (Steps 10 and 11).
@@ -114,10 +109,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       return reaches the caller; a global forward pre-hook and a `prepend=True` pre-hook registered later that raise
       before the pre-hook of the harness pushes (the guard for the empty stack): the caller gets the same exception
       object, no warning occurs, each end has the token of a start, and the next call works, and the test does not
-      require that the failed call has no start ([known_limitations.md](../known_limitations.md), section 48); a start that raises, alone and inside a nested call
+      require that the failed call has no start ([known_limitations.md](../known_limitations.md): 48); a start that raises, alone and inside a nested call
       of the same module (the outer call still gets its own entry); the handler gets the arguments of the caller
       when a pre-hook that is registered earlier replaces the arguments (CP85.1.1); other hooks of the module
-      (section 5.2.2): with a global forward pre-hook, a `prepend=True` pre-hook registered later and a forward
+      (component_paths.md: 5.2.2): with a global forward pre-hook, a `prepend=True` pre-hook registered later and a forward
       hook registered later that only observe, with a global forward hook and a forward hook registered later with
       `prepend=True` that replace the result or raise, and with a module that raises while a later forward hook
       with `always_call=True` observes, the handler gets the arguments of the caller and the result or the same
@@ -125,13 +120,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       replaces the arguments, and with a forward hook registered later with the default order that replaces the
       result or raises, the test checks only that the caller gets the result or the exception that it gets without the
       harness, that each selected start gets exactly one end and that the next call works, and not which values
-      the handler gets ([known_limitations.md](../known_limitations.md), section 48); in each of these tests, the
+      the handler gets (known_limitations.md: 48); in each of these tests, the
       other hook records its runs and runs once, as without the harness; copies of the module
-      (section 5.2.7): a call of a `copy.copy()` or a `copy.deepcopy()` made after the installation does not reach
+      (component_paths.md: 5.2.7): a call of a `copy.copy()` or a `copy.deepcopy()` made after the installation does not reach
       the handler, and a module and its `copy.copy()` made before the installation, each with its own
       installation, give one start and one end for each call; counting off (no call of start or end, no entry on
       the stack); a call that no case selects (no end); the two situations of
-      [component_paths.md](../component_paths.md), section 5.2.6, with assertions only of the behavior that stays
+      component_paths.md: 5.2.6, with assertions only of the behavior that stays
       true after any valid fix: the caller gets its result or its exception, no warning occurs, each selected start
       gets exactly one end, and the stack is empty afterwards.
    2. Subclass factory and class swap: a plain callable object; an object of a class with `__slots__`; an object
@@ -139,7 +134,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `__call__`; a static method, a class method, a class method of a base class, a callable object without
       `__get__`, a callable object whose `__name__` is not a `str`, and a class method whose function has an
       explicit `__signature__` as the `__call__` of the class, also a `__call__` without parameters, with a
-      keyword-only parameter, with a keyword argument named `self`, and one that raises (section 5.3.2.4), in each
+      keyword-only parameter, with a keyword argument named `self`, and one that raises (component_paths.md: 5.3.2.4), in each
       mode (the call counts, counting off, `copy.copy()` of an intercepted object, no handler): first the result or
       the same exception object, the signatures of the object, of `obj.__call__` and of `__call__` on the subclass,
       and `bind()` of the arguments to the signature of the object, as without the class swap; then the events: a
@@ -153,24 +148,23 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Attribute wrapper: a bound method, a plain function and a `functools.partial` object as the original
       value; `inspect.signature` gives the signature of the original value; a bound method whose function has an
       explicit `__signature__`: the signature without `self`, `bind()` of the arguments, a call, and a custom
-      attribute of the function that stays readable on the wrapper (section 5.4.2); a reference that code saved before
+      attribute of the function that stays readable on the wrapper (component_paths.md: 5.4.2); a reference that code saved before
       the installation does not reach the handler (CP15); a method that a wrapper object with `__getattr__`
       forwards, with the harness wrapper on the wrapped object: the calls through the wrapper object and the
-      calls inside the wrapped object reach the handler ([component_paths.md](../component_paths.md), section
-      3.2, example 3); counting off only calls the original value.
-   4. The contract of [component_paths.md](../component_paths.md), section 5.5, for each mechanism: `args` and
+      calls inside the wrapped object reach the handler (component_paths.md: 3.2."Examples".3); counting off only calls the original value.
+   4. The contract of component_paths.md: 5.5, for each mechanism: `args` and
       `kwargs` as the caller passed them, in tests without other hooks that change these values outside the hooks
-      of the harness (for a module with such hooks, item 8.1 and section 5.2.2 apply); exactly one end for each selected start; an exception that passes
-      through open selected calls of two elements gives each call its own end with the exception (section 5.5.7).
+      of the harness (for a module with such hooks, item: 8.1 and component_paths.md: 5.2.2 apply); exactly one end for each selected start; an exception that passes
+      through open selected calls of two elements gives each call its own end with the exception (component_paths.md: 5.5.7).
    5. The behavior of Q09.1 and Q09.2: one subclass for each class in one table, and no table at module level; an
       observer that returns `None` as its token gets its `call_ended()` call.
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
-      `python -m pytest cpu/test_interception.py` ([harness_tests.md](../harness_tests.md), section 3.3).
+      `python -m pytest cpu/test_interception.py` ([harness_tests.md](../harness_tests.md): 3.3).
    2. Checklist:
       1. the pre-hook pushes its entry before it starts the call;
       2. the guard for the empty stack and the comparison of `sys.exc_info()` agree with
-         [component_paths.md](../component_paths.md), sections 5.2.3 and 5.2.4;
+         component_paths.md: 5.2.3-5.2.4;
       3. the mechanisms use the tracker only through the call handler, and no test needs Step 12;
       4. with counting off, each mechanism only passes the call through;
       5. the subclass and the wrapper keep the signature, and the subclass keeps the names and the layout;

@@ -21,9 +21,9 @@ In Python `3.12.3`:
 
 ## How the facts were established
 
-CPU probes on 2026-12-14 with `/venv/bin/python`. Item 1: a second directory with a stand-in `harness/__init__.py`,
+CPU probes on 2026-12-14 with `/venv/bin/python`. item: fact 1: a second directory with a stand-in `harness/__init__.py`,
 `PYTHONPATH=<other>:<own>`, a parent that ran `sys.path.insert(0, <own>)`, `import harness`, and the helper of
 [pytest-package-local-session_code.md](pytest-package-local-session_code.md), then
-`subprocess.run([sys.executable, "-c", "import harness; print(harness.__file__)"])`. Item 2:
+`subprocess.run([sys.executable, "-c", "import harness; print(harness.__file__)"])`. item: fact 2:
 `PYTHONPATH=<own> python -I -c ...` that printed `<own> in sys.path` (`False`) and `os.environ["PYTHONPATH"]`, then
 started a child with `os.posix_spawnp()` that printed `harness.__file__` from `<own>`.

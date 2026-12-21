@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: TM10 ([requirements_TM.md](../requirements_TM.md)), TM20, TM30, TM35, TM60, TM70, PM40, PM50, PM60,
       PM70.
-   2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 7.4 and 9;
-      [test_definition_5_1.md](../test_definition_5_1.md): 5.1; [index.md](../index.md) section 4.7.
+   2. Up-to-date specification: [instance_a.md](../instance_a.md): 7.4, 9;
+      [test_definition_5_1.md](../test_definition_5_1.md): 5.1; [index.md](../index.md): 4.7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 2-4, 6, 7, 12).
    4. Entities: E65.1-E65.7, E65.9 and E65.10 (Step 65).
    5. Design basis: [pytest_integration.md](../pytest_integration.md) section 5 (section 5.3 conflicts with the
@@ -27,10 +27,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       metrics root, the run mode, and the values of E65.4. E65.7 gives the signature.
    2. **Deferred checks.** The step reports each failure through the installed `pytest-check` package, so that the
       test runs all checks before it fails and pytest lists every independent reason (PM50, PM60).
-   3. **Statuses.** Each failure reason of Step 67.6.4.2 is one reported failure (PM40.1-PM40.4, PM50).
+   3. **Statuses.** Each failure reason of [step_67.md](step_67.md): 6.4.2 is one reported failure (PM40.1-PM40.4, PM50).
    4. **Outputs.** For each comparable pair (a call and a rank r), the step reads the outputs file of the capture
       of rank r of A and the outputs file of the replay of the inputs of A on rank r of B with `read_outputs()`
-      ([instance_a.md](../instance_a.md) section 9), compares them with Step 69, and reports each failure of
+      (instance_a.md: 9), compares them with Step 69, and reports each failure of
       Step 69. A failed read follows E65.9. One pair that fails does not stop the other pairs (PM60). What the step
       reports and records for an output of an edge case follows E65.6.
    5. **Metrics file.** The step builds the record of TM70 (E65.3, E65.5) from all pairs. If the run computed at
@@ -40,8 +40,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    7. **Limits of the step.** The pass caching of PI30 ([requirements_PI.md](../requirements_PI.md)) is Step 72. The fixtures, `test_c` and the command-line
       options are Steps 74-77; this step gets the run mode and the option values as arguments. The step reads no
       rank log and appends nothing to one: the data of the rank logs come from the result of Step 67, so the step
-      has no decoder of a line, no status table, no fold and no rule for N ([plan.md](../plan.md) section
-      2.5).
+      has no decoder of a line, no status table, no fold and no rule for N (plan.md: 2.5).
 7. **Estimated production code lines.** About 115.
 8. **Required tests.** The tests make the outputs files with `save_outputs()`. They build the result of the
    resolver directly, in the type of E65.7; they write no rank log, because the step reads none. How a test
@@ -56,7 +55,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    5. A run without a metric value: the metrics file is not created, and an existing file keeps its bytes.
    6. The record is in the file when the failure of the test is reported (PM60).
    7. A failed read, as E65.9 defines it, also with `TORCH_FORCE_WEIGHTS_ONLY_LOAD` set to a value that torch reads
-      as true ([instance_a.md](../instance_a.md) section 7.4.4).
+      as true (instance_a.md: 7.4.4).
    8. The report of E65.10 and the answer of Q71.1.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_checks_runner.py`, started as the packaging of Step 01

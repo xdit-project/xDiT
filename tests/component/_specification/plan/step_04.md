@@ -11,14 +11,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    and its dumps exist.
 3. **What runs.**
    1. The script of Step 03, `harness/_temp/spike_wan22.py`, extended.
-   2. The configuration of Step 03.3.2, with these changes: the vendor packages are blocked, the attention
+   2. The configuration of [step_03.md](step_03.md): 3.2, with these changes: the vendor packages are blocked, the attention
       backends are the defaults of B ([test_definition_4.md](../test_definition_4.md): 4.2-4.3), the
       weights are fp32, and the dtype audit of IB30 is active around the run and the replays.
    3. The script builds and runs xDiT in this form. It reads the dumps of A that Step 03 wrote into
       `harness/_temp/data/spike/rank<r>/`, replays each dumped call, and compares the results of B with the
-      outputs of A in the dumps. B writes no dumps ([harness_tests.md](../harness_tests.md), section 4.4.1). The
-      answers of item 8 fix the details.
-4. **Permission and command rules.** The rules of Step 03.4 apply, with the limit of Q04.6 (`40m` in place of
+      outputs of A in the dumps. B writes no dumps ([harness_tests.md](../harness_tests.md): 4.4.1). The
+      answers of item: 8 fix the details.
+4. **Permission and command rules.** The rules of step_03.md: 4 apply, with the limit of Q04.6 (`40m` in place of
    `20m`).
 5. **Questions to answer.** The spike is complete when it answers each question. A negative answer is also a
    result.
@@ -34,18 +34,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       through the PyTorch dispatcher; a kernel that bypasses the dispatcher, for example a Triton kernel launched
       from Python, stays unseen. Under `torch.inference_mode()`, in which B runs, the audit sees a composite
       operation, for example `aten::linear`, as one operation, and not the operations inside it
-      ([known_limitations.md](../known_limitations.md), limitation 40).
+      ([known_limitations.md](../known_limitations.md): 40).
 6. **What to record and where.**
-   1. Record the answers of item 5 as Step 03.6 says, with the answers to Q04.1-Q04.7 that the run used.
+   1. Record the answers of item: 5 as step_03.md: 6 says, with the answers to Q04.1-Q04.7 that the run used.
    2. These gate steps use the facts: Step 23 uses the load dtype and the cast of the weights (IB20) for E23.1.
       Step 32 uses the blocked packages for E32.2, the settings of B for E32.1, and the places of the weights for
       E32.7. Step 42 uses the result of the build and the run of B with the vendor packages blocked. Step 46 uses
       the facts for Q51.1. Step 45 also uses the results of the audit for IB30.
    3. The memory of the ranks and the result of the build and the run are also evidence for M2 (Step 41).
-   4. When the step is complete, delete `harness/_temp/data/spike/` ([harness_tests.md](../harness_tests.md),
-      section 4.5). After a failed run, keep the dumps.
-7. **What to do on failure.** The rules of Step 03.7 apply. If B cannot build or run without a change of
-   xDiT, stop and ask the user (HL90; [plan.md](../plan.md), section 3.5.4).
+   4. When the step is complete, delete `harness/_temp/data/spike/` (harness_tests.md: 4.5). After a failed run, keep the dumps.
+7. **What to do on failure.** The rules of step_03.md: 7 apply. If B cannot build or run without a change of
+   xDiT, stop and ask the user (HL90; plan.md: 3.5.4).
 8. **Answers to single-step questions.**
    1. Q04.1: in B mode only, before the first `import torch`, the script sets `sys.modules[name] = None` for each
       blocked package, so that its import raises `ImportError`. Blocked: `aiter`, `flash_attn`,
@@ -62,11 +61,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       It casts each tensor once. The cast covers:
       1. each `nn.Module` in `runner.model.pipe.components`;
       2. each `nn.Module` that a walk of the attributes (`vars()`) of `runner.model`, two levels deep, finds and
-         that item 8.3.1 does not reach, as `_set_eval_mode()` of the xDiT runner walks them
+         that item: 8.3.1 does not reach, as `_set_eval_mode()` of the xDiT runner walks them
          ([base_model.py:608-640](../../../../xfuser/model_executor/models/runner_models/base_model.py#L608-L640)).
 
       For each module, the script records the counts of the dtypes and of the inference tensors after the load and
-      after the cast, and it records the modules of item 8.3.2 separately. It also records the tensors that are
+      after the cast, and it records the modules of item: 8.3.2 separately. It also records the tensors that are
       plain attributes and not parameters or buffers.
    4. Q04.4: on each rank, the device values `max_memory_allocated()`, `max_memory_reserved()` and `mem_get_info()`
       at 4 points: after `initialize()`, after the cast, after the run, and after the replays. The script resets
@@ -82,4 +81,4 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       if a floating tensor of its inputs or outputs has a type less precise than fp32 (IB18). For the run and for
       each replay, the audit records the count of all operations that it saw, each imprecise operation with its
       dtypes and its count, and each operation outside the `aten` namespace with its count. A finding does not
-      stop the run: the script records it, prints a summary, and the spike reports it (item 5).
+      stop the run: the script records it, prints a summary, and the spike reports it (item: 5).

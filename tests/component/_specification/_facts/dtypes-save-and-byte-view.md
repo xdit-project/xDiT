@@ -10,7 +10,7 @@ such as `torch.half`, are aliases), on the CPU, for a contiguous 4x3 tensor and 
 2. The byte view (`t.resolve_conj().resolve_neg().contiguous().reshape(-1).view(torch.uint8)`) can be built for every
    dtype in the contiguous case. In the non-contiguous case it raises
    `NotImplementedError: "copy_kernel" not implemented for '<dtype>'` for `torch.quint4x2`, `torch.quint2x4` and the
-   14 sub-byte dtypes of item 1, because `.contiguous()` needs a copy kernel.
+   14 sub-byte dtypes of item: fact 1, because `.contiguous()` needs a copy kernel.
 3. So two dtypes pass `torch.save()` but fail the byte view: a non-contiguous `torch.quint4x2` or `torch.quint2x4`.
    For them, `clone()` and `torch.equal()` raise the same `NotImplementedError`, and `int_repr()` returns wrong sizes
    (a 4x4 `quint4x2` tensor gives 8 values, a 4x4 `quint2x4` tensor gives 4). `.view(torch.uint8)` works without a

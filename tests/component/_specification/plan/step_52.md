@@ -4,7 +4,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 
 1. **Type and goal.** `gate`. Get a complete definition of the launcher contract into the specification before a
    step codes it, and get the answers to the single-step questions of Steps 53-61.
-2. **Prerequisites.** None. The gate can run before the code of Stages 1-3 ([plan.md](../plan.md) section 3.3.6).
+2. **Prerequisites.** None. The gate can run before the code of Stages 1-3 (plan.md: 3.3.6).
    1. Some entities below refer to entities of other gate steps: E01.1, E01.2, E01.4 and E01.5 (Step 01), E13.1-E13.5
       (Step 13), E17.8 (Step 17), E23.6 (Step 23), E32.3 and E32.5 (Step 32), E36.1-E36.5 (Step 36), E46.1, E46.2
       and E46.5 (Step 46). The specification session keeps the definitions consistent with them.
@@ -17,11 +17,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          1. The carrier of the input from the configuration fixture to the launcher: command-line arguments, a file,
             or stdin. Facts for the decision: `run_in_pty()` gives the program `/dev/null` as stdin
             ([terminal.py:66](../../_prototypes/pytest_integration/terminal.py#L66-L66)), and Linux limits one
-            command-line argument to `MAX_ARG_STRLEN` ([instance_a.md](../instance_a.md) section 2.2.2).
+            command-line argument to `MAX_ARG_STRLEN` ([instance_a.md](../instance_a.md): 2.2.2).
          2. The schema: the names and the JSON types of the fields, and the form of "the xDiT settings of the
             instance" (one object with the fields of an entry, or separate fields).
          3. The checks that the launcher does on its input, and the result of a failed check.
-            [instance_a.md](../instance_a.md) section 2.2.4 gives only the checks of the rank input.
+            instance_a.md: 2.2.4 gives only the checks of the rank input.
          4. The fields for the grace period and the polling interval, if E52.4.1.3 or E52.6.1.2 puts
             a value into the input.
          5. The command line of the launcher. [processes.md](../processes.md) section 1.3 says
@@ -40,10 +40,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          3. The launcher gets `num_gpus` absent, `None`, or a positive `int`
             ([spec_update.md](../../spec_update.md) `processes.md`: 8; test_definition_3_1.md: 3.1.4.5).
          4. The configuration fixture makes `expected_flags`, `expected_fields` and `reference`, and the launcher
-            builds the rank input from its own input ([instance_a.md](../instance_a.md) section 2.2.1;
+            builds the rank input from its own input (instance_a.md: 2.2.1;
             [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8).
          5. `config_dir` is the absolute path of the configuration directory, and the cases are the selected cases in
-            the order of `components` ([instance_a.md](../instance_a.md) section 2.2.3).
+            the order of `components` (instance_a.md: 2.2.3).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 55, 58, 59, 60, 61, 76.
       5. User decisions: strict JSON for the xDiT settings ([spec_update.md](../../spec_update.md) `processes.md`:
@@ -150,7 +150,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             The docstring of `parse_rank_log_name()` in
             [requirements_appendix_a.md:211](../requirements_appendix_a.md#L211-L211) says "Also the launcher's
             filter for rank logs (RL10)". RL10 gives the pattern `<instance_id>_rank_*.jsonl`, and so do
-            [instance_a.md](../instance_a.md) section 2.5.1 and [spec_update.md](../../spec_update.md)
+            instance_a.md: 2.5.1 and [spec_update.md](../../spec_update.md)
             (`processes.md`: 11.3, user decision). The function rejects names that the pattern matches, for example
             `A_rank_01.jsonl` and `A_rank_x.jsonl`. Which text changes? Step 55 uses the pattern.
       2. Fixed by the sources:
@@ -160,7 +160,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          2. A `world_size` value that differs from N is a harness defect, and the launcher exits with a nonzero code
             (RL10).
          3. TD150 applies "no matter if B ended properly, or crashed, or hanged".
-         4. The order RL10, TD120, TD125, TD150 ([index.md](../index.md) section 4.4.3).
+         4. The order RL10, TD120, TD125, TD150 ([index.md](../index.md): 4.4.3).
          5. After a crash, a hang or an UNSUPPORTED instance, the launcher exits with 0 when it wrote its records
             (TD140; [processes.md](../processes.md) section 2.3).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
@@ -210,11 +210,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          3. What M3 does when B waits longer than 10 minutes in a barrier and ends as CRASHED.
       2. Fixed by the sources: a rank that waits longer than 10 minutes in a barrier or collective of the default NCCL
          process group ends as a crash before a longer deadline ends, so the instance gets CRASHED and not HANGED
-         ([instance_a.md](../instance_a.md) section 6.5.3; [spec_update.md](../../spec_update.md) `processes.md`:
+         (instance_a.md: 6.5.3; [spec_update.md](../../spec_update.md) `processes.md`:
          20; [torch-nccl-barrier-timeout.md](../_facts/torch-nccl-barrier-timeout.md), which says that no run
          showed the timeout). The defaults of B are 20 minutes for `run` and 10 minutes for `since_last_record`
          (test_definition_6.md: 6.1). The `gloo` backend of the CPU tests has a
-         30-minute default (the same fact file, item 1), so the CPU tests cannot show this behavior.
+         30-minute default (_facts/torch-nccl-barrier-timeout.md: fact 1), so the CPU tests cannot show this behavior.
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 56, 58, 59, 61, 84.
       5. User decisions: the limitation is documented and not removed in version 1
@@ -247,10 +247,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          a help text of about 33 kB to stdout. No source says if the reason on the channel of E52.7 holds the
          argparse text, or what it says for `SystemExit(0)`.
       2. **Q55.2.** Does the `PYTHONOPTIMIZE` check reject a value that `int()` reads as 0 and CPython does not?
-         Evidence: [index.md](../index.md) section 4.4.1 and [spec_update.md](../../spec_update.md) (`processes.md`:
+         Evidence: index.md: 4.4.1 and [spec_update.md](../../spec_update.md) (`processes.md`:
          11.1) permit a value that `int()` reads as 0. With `PYTHONOPTIMIZE=0_0`, `int()` gives 0, but a probe with
          Python 3.12.3 gives `__debug__ == False`, so the `assert` checks of
-         [instance_a.md](../instance_a.md) section 3.3.3.1 are off.
+         instance_a.md: 3.3.3.1 are off.
    4. Step 56:
       1. **Q56.1.** Which moment is "the instance start moment" of TD100.4: the start of the launcher, or the start
          of torchrun? Does it also serve a rank log that exists and has no complete record? Evidence: TD100.4 names
@@ -273,7 +273,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       1. **Q61.1.** Which code builds the launcher inputs of A and B without pytest, and which cases, deadlines and
          data directory does M3 use? Evidence: the configuration fixture (Step 76) makes the xDiT settings of an
          instance, `expected_flags`, `expected_fields` and `reference`
-         ([instance_a.md](../instance_a.md) section 2.2.1), and it does not exist at M3. The milestone driver of
+         (instance_a.md: 2.2.1), and it does not exist at M3. The milestone driver of
          Step 29 starts torchrun directly. If the answer gives M3 a driver file, the place of the file follows the
          location of E01.4 (Step 01).
       2. **Q61.2.** Does M3 start the launcher through `run_in_pty()`, as the configuration fixture does
@@ -282,22 +282,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       3. **Q61.3.** Which code applies TD115 between A and B in M3? Evidence: TD115 gives this decision to the
          configuration fixture.
       4. **Q61.4.** Does M3 include a run with a forced hang or crash on the real model, to see the stop of GPU
-         processes and the grace period (E52.4)? Evidence: [plan.md](../plan.md) section 3.5.5.3 says only "the
+         processes and the grace period (E52.4)? Evidence: plan.md: 3.5.5.3 says only "the
          launcher runs A, then B".
-      5. **Q61.5.** Which outer time limit does the command of M3 have? Evidence: [plan.md](../plan.md) section
-         3.5.2 gives the plain time limit only to the runs before this step, and no source gives a value.
+      5. **Q61.5.** Which outer time limit does the command of M3 have? Evidence: plan.md: 3.5.2 gives the plain time limit only to the runs before this step, and no source gives a value.
 5. **Procedure.**
-   1. The agent that runs this step compares each shared entity of item 3 with the documents of
-      [plan.md](../plan.md) section 1.
-   2. It shows the user the exact list of what is not defined, and the single-step questions of item 4. Then it
+   1. The agent that runs this step compares each shared entity of item: 3 with the documents of
+      plan.md: 1.
+   2. It shows the user the exact list of what is not defined, and the single-step questions of item: 4. Then it
       stops.
    3. The user has the specification updated in a specification session and answers the single-step questions.
    4. The agent checks each entity again. It writes the file and the section of each definition into the table of
-      item 6, and it writes each answer into the step that uses it: Steps 55.5, 56.5 and 57.5, and the milestone
-      Step 61.8 ([plan.md](../plan.md) section 3.3.4.4). These edits need the approval of the user
-      ([plan.md](../plan.md) section 3.2.8).
+      item: 6, and it writes each answer into the step that uses it: [step_55.md](step_55.md): 5, [step_56.md](step_56.md): 5, [step_57.md](step_57.md): 5, and the milestone
+      [step_61.md](step_61.md): 8 (plan.md: 3.3.4.4). These edits need the approval of the user
+      (plan.md: 3.2.8).
    5. A step of Steps 54-61 is blocked only by the entities and the questions of this step that it uses
-      ([plan.md](../plan.md) section 3.3.5): it waits until the table of item 6 has the location of each such entity
+      (plan.md: 3.3.5): it waits until the table of item: 6 has the location of each such entity
       and the step has the answer to each such question. Step 53 uses none of them. No step codes a provisional
       answer.
 6. **Location table.**
@@ -315,7 +314,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    | E52.9: the texts of the launcher | |
 
 7. **Pass criteria.**
-   1. Each entity of item 3 has a location in the table of item 6, and the definition at that location answers each
+   1. Each entity of item: 3 has a location in the table of item: 6, and the definition at that location answers each
       "Undefined" point of the entity.
-   2. Each question of item 4 has its answer in its step: Steps 55.5, 56.5 and 57.5, and Step 61.8.
+   2. Each question of item: 4 has its answer in its step: step_55.md: 5, step_56.md: 5, step_57.md: 5, and step_61.md: 8.
    3. The definitions agree with the locations of E13.1-E13.5, E32.3, E32.5 and E36.1-E36.5, where those exist.

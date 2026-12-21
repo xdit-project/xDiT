@@ -25,7 +25,7 @@ def old_descriptor_function(bound):
 def old_attribute_wrapper(original):
     return functools.wraps(original)(lambda *a, **k: original(*a, **k))
 
-# Fact 1: a non-str __name__
+# wraps-metadata-pitfalls.md: fact 1: a non-str __name__
 class Target:
     __name__ = None
     def __call__(self, x): return x
@@ -37,7 +37,7 @@ for on in (True, False):
     h.on = on; attempt(f"installed class swap, counting {on}:", lambda: (o(3), h.starts))
 attempt("installed attribute wrapper creation:", lambda: ct._make_attribute_wrapper(Target(), "E"))
 
-# Facts 2-3: an explicit __signature__ on the function of a bound method
+# wraps-metadata-pitfalls.md: facts 2-3: an explicit __signature__ on the function of a bound method
 class C:
     @classmethod
     def __call__(cls, x, *, k=2): return x + k

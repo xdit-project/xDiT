@@ -11,13 +11,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    E01.1, E01.2). Step 17 (gate: E17.8; the answer to Q22.1 in Step 22). Step 32 (gate: E32.7). Step 46 (gate: E46.1,
    E46.2, E46.4, E46.5).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: [harness_tests.md](../harness_tests.md),
-      section 2.5.4; the same module as in Step 22).
+   1. `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: [harness_tests.md](../harness_tests.md): 2.5.4; the same module as in Step 22).
    2. `<harness tests>/test_fake_runner_faults.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL20, HL140, HL160, RL65 ([requirements_RL.md](../requirements_RL.md)), IA80 ([requirements_IA.md](../requirements_IA.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.2.6, 2.8, 3.3.4.2, 4.3, 5.5.5, 5.6,
-      7.3 and 8.4; [component_paths.md](../component_paths.md) section 5.5.6; the definitions that the location
+   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.2.6, 2.8, 3.3.4.2, 4.3, 5.5.5, 5.6, 7.3, 8.4; [component_paths.md](../component_paths.md): 5.5.6; the definitions that the location
       tables name for E46.1 and E46.4 (Step 46), E17.8 (Step 17) and E32.7 (Step 32).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 4, 5, 11, 15, 16, 22.6;
       `processes.md`: 16).
@@ -27,24 +25,24 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. The fake runner keeps the contract of the runner: `config`, `model`, `print_args()`, `preprocess_args()`,
       `initialize()`, `run()` and `cleanup()`; `config` has the fields of `xFuserArgs` that the support check reads;
       when `initialize()` returns, the default process group is initialized with `gloo`, and the runner sets no
-      device ([instance_a.md](../instance_a.md) section 2.2.6.1).
+      device (instance_a.md: 2.2.6.1).
    2. Without a setting of the control, the fake runner behaves as it does at the end of Step 40. Reason: the tests
       of Steps 30 and 40 use it for the best case.
    3. The step implements the channel, the addresses and the faults that the definition of E46.1 lists, and the content
-      of E46.4. If the answer to Q22.1 (Step 22.5) gives Step 22 only the minimum, this step also adds the two
+      of E46.4. If the answer to Q22.1 ([step_22.md](step_22.md): 5) gives Step 22 only the minimum, this step also adds the two
       pipelines with a shared module, the pipeline that the runner calls two times, and the direct call by the runner
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 4). Otherwise Step 22 holds them. The fake
       runner keeps what the weight cast of B needs to find its components (E32.7) and the content that Step 40 added for
       B. The step builds a fault only if a test of Step 48, 49, 59 or 79 uses it. If the definition of E46.1 lists
       a fault that no test of these steps uses, the agent tells the user before it writes that fault.
    4. The module of the fake runner factory replaces the synchronization of `device.py` when the control asks for a
-      failure of RL65.2, RL65.3 or RL65.4 (the tests of Step 48.8.3.2, Step 48.8.3.3 and Step 48.8.5.4 use them). It has
+      failure of RL65.2, RL65.3 or RL65.4 (the tests of [step_48.md](step_48.md): 8.3.2-8.3.3, 8.5.4 use them). It has
       the failure of RL65.1 only if the location of E46.2.1.5 asks for a test of RL65.1 in a rank process
-      (Step 48.8.3.4); otherwise only the tests of Steps 25 and 27, which start no rank, test RL65.1. The
+      (step_48.md: 8.3.4); otherwise only the tests of Steps 25 and 27, which start no rank, test RL65.1. The
       replacement happens in the rank process, when the rank imports the module in phase=initialization, and it
       replaces the attribute of the module `device`, because `capture.py` and `replay.py` call the function through
       the module ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.6;
-      [instance_a.md](../instance_a.md) section 2.8.3). It replaces another function only if the definition of
+      instance_a.md: 2.8.3). It replaces another function only if the definition of
       E46.1 permits it.
    5. A fault applies only at its address. A rank, a call or an instance that the control does not name runs
       without the fault.
@@ -52,9 +50,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       `harness_tests.md (new file)`: 16). It imports no vendor package. Reason: the fake runner also runs in B,
       and B blocks the vendor packages (IB10.4 ([requirements_IB.md](../requirements_IB.md))).
    7. The fault "code of the pipeline catches an exception that is not an `Exception`" leaves a call open, with
-      ABOUT_TO_START as its last status ([component_paths.md](../component_paths.md) section 5.5.6;
-      [instance_a.md](../instance_a.md) section 8.4.2). The test that uses it is the cleanup scenario of Step 59
-      (Step 59.6.7: the open call gets the call-level CRASHED or HANGED). The unit test of the rule is in
+      ABOUT_TO_START as its last status (component_paths.md: 5.5.6;
+      instance_a.md: 8.4.2). The test that uses it is the cleanup scenario of Step 59
+      ([step_59.md](step_59.md): 6.7: the open call gets the call-level CRASHED or HANGED). The unit test of the rule is in
       Step 57.
    8. Not in this step: the tests that use the faults (Steps 48, 49, 59, 79).
 7. **Estimated production code lines.** 0 (test code only; about 200 lines of the fake runner and 100 lines of
@@ -75,8 +73,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. Checklist:
       1. the channel, the addresses and the faults are those of the location of E46.1; the content is that of the
          location of E46.4;
-      2. the contract of [instance_a.md](../instance_a.md) section 2.2.6.1 holds with and without a fault;
+      2. the contract of instance_a.md: 2.2.6.1 holds with and without a fault;
       3. the only replaced functions are those that E46.1 permits;
       4. no CUDA call; `gloo` only;
       5. no process stays alive after a test;
-      6. each fault has a test that uses it in Step 48, 49, 59 or 79 (items 6.3, 6.4 and 6.7).
+      6. each fault has a test that uses it in Step 48, 49, 59 or 79 (item: 6.3-6.4, 6.7).

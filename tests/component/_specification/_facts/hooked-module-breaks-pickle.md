@@ -20,7 +20,7 @@
 ## Consequences
 
 1. Code that pickles a whole tracked module, or data that contains it, fails while the hooks stay installed, that is
-   until the rank ends ([component_paths.md](../component_paths.md), section 5.1.4); the error names a local function
+   until the rank ends ([component_paths.md](../component_paths.md): 5.1.4); the error names a local function
    of the harness.
 2. The class swap and the attribute wrapper break the default pickling. A class with its own `__reduce__`,
    `__reduce_ex__` or `__getstate__` keeps pickling only if the result leaves out the subclass and the wrapper; a

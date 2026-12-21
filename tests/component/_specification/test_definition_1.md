@@ -18,21 +18,21 @@ See [test_definition.md](test_definition.md)
       level, import the module `harness/pythonpath.py` and call its function `inject_self_to_pythonpath()` (item: 1.3.2). Then the conftest sets `collect_ignore = ["harness", "_prototypes"]` (item: 1.3.5 and
       [prototype_changes_new.md](prototype_changes_new.md)). pytest puts the directory of each `conftest.py` that it
       loads on `sys.path`, so the conftest and the test modules can import `harness`
-      ([pytest-sibling-package-import.md](_facts/pytest-sibling-package-import.md): fact 2). In a session of the
+      ([_facts/pytest-sibling-package-import.md](_facts/pytest-sibling-package-import.md): fact 2). In a session of the
       component tests, pytest loads this conftest before it imports a test module
-      ([pytest-conftest-scope.md](_facts/pytest-conftest-scope.md): fact 1), so the helper runs before a test or a
+      ([_facts/pytest-conftest-scope.md](_facts/pytest-conftest-scope.md): fact 1), so the helper runs before a test or a
       fixture starts a child process. A session that uses `harness/pytest.ini` ([harness_tests.md](harness_tests.md): 3.1) does not load this conftest; `harness/conftest.py` calls the helper there (harness_tests.md: 3.2).
    2. **The helper** `inject_self_to_pythonpath() -> str`. The module `harness/pythonpath.py` imports only `os`.
       1. The root is the parent directory of the package directory, from `os.path.abspath` of the path of the package. The helper does not resolve symbolic links. Reason: the root is then the path through which the process that calls the helper imported the package, also through a symbolic link. Thus its child processes import the package under the same paths, and an absolute first entry of `PYTHONPATH` through which the process imported the package counts as the root ([symlinked-cwd-import-paths.md](_facts/symlinked-cwd-import-paths.md)).
       2. If `PYTHONPATH` is unset or empty, the helper sets it to the root alone. Reason: an empty entry puts the
          working directory of each child process on `sys.path`
-         ([pythonpath-child-processes.md](_facts/pythonpath-child-processes.md): fact 1).
+         ([_facts/pythonpath-child-processes.md](_facts/pythonpath-child-processes.md): fact 1).
       3. If the first entry of `PYTHONPATH` is an absolute path that is equal to the root after `os.path.normpath`,
          the helper changes nothing. Otherwise it puts the root first: the root, `os.pathsep` and the old value,
          unchanged. Reasons:
          1. A child process imports `harness` from the first entry that contains a package `harness`. Thus only the
             first position makes the children import the same copy of the package as the pytest process
-            ([pythonpath-order-and-isolated.md](_facts/pythonpath-order-and-isolated.md): fact 1). A second entry
+            ([_facts/pythonpath-order-and-isolated.md](_facts/pythonpath-order-and-isolated.md): fact 1). A second entry
             of the root does no harm.
          2. A relative entry does not count, because each child process resolves it against its own working
             directory.
@@ -41,10 +41,10 @@ See [test_definition.md](test_definition.md)
       `PYTHONPATH` and thus imports `harness` from the root: the supervisor of `run_in_pty()` that starts the launcher
       ([processes.md](processes.md): 1.2), the launcher, torchrun, the ranks, and the child processes and the
       `pytester` sessions of the tests
-      (pythonpath-child-processes.md: facts 2-4).
+      (_facts/pythonpath-child-processes.md: facts 2-4).
       1. The supervisor imports only the standard library. Thus it also works when it is started with `python -I`, as
          in the prototype. `-I` keeps `PYTHONPATH` in `os.environ`
-         (pythonpath-order-and-isolated.md: fact 2).
+         (_facts/pythonpath-order-and-isolated.md: fact 2).
       2. Each environment that the harness builds for a child process starts from `os.environ`.
       3. The launcher has no code for `PYTHONPATH` (instance_a.md: 2.2.5).
    4. **Commands.** In version 1, a pytest command of the component tests starts in `xDiT/tests/component/` and needs
@@ -53,11 +53,11 @@ See [test_definition.md](test_definition.md)
    5. **Collection.** pytest does not collect `harness/` or its subdirectories:
       1. `collect_ignore` (item: 1.3.1) removes `harness/` from the collection of the directory `xDiT/tests/component`
          and of its parent directories. It does not remove an explicit path below `harness/`
-         (pytest-conftest-scope.md: fact 6).
+         (_facts/pytest-conftest-scope.md: fact 6).
       2. No module below `harness/`, other than the test modules of `harness/harness_tests/`, has a name that matches
          `test_*.py` or `*_test.py`. Reason: pytest collects such a module as a test module when a command names
          `harness/` or a directory below it
-         (pytest-sibling-package-import.md: fact 3, consequence 2).
+         (_facts/pytest-sibling-package-import.md: fact 3, consequence 2).
    6. **Module names.** No module or subpackage of `harness` has the name of a public name that `harness/__init__.py`
       exports lazily. Reason: after the import of such a submodule, the attribute of the package is the submodule,
       and the module `__getattr__` does not run for that name. The decorator `harness.configuration()` is in

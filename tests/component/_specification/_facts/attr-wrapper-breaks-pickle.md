@@ -23,15 +23,15 @@ whose pickled state leaves out `vars(owner)[name]` keeps pickling.
 
 1. Code that pickles the owner object of a tracked element of the attribute rule, or data that contains it, fails
    while the interception is installed, also outside `counting()` (the interceptions stay until the rank ends,
-   component_paths.md, section 5.1.4). This is the attribute-wrapper counterpart of
+   [component_paths.md](../component_paths.md): 5.1.4). This is the attribute-wrapper counterpart of
    [class-swap-breaks-pickle.md](class-swap-breaks-pickle.md).
 2. The message names the original method or function of the user, or a local function of the harness, not the
    attribute wrapper; a `partial` original gives `AttributeError`, not `PicklingError`.
 3. For `pipe.vae.decode` in xDiT, pickling of the VAE very likely fails also without the harness, by the mechanism of
-   fact 2.1 (inferred, not run on a VAE): xDiT already writes its local function `decode_guard`, made with
+   item: fact 2.1 (inferred, not run on a VAE): xDiT already writes its local function `decode_guard`, made with
    `functools.wraps(original_decode)`, into `vars(vae)`
    ([vae_manager.py:350-377](../../../../xfuser/model_executor/models/runner_models/vae_manager.py#L350-L377)).
-   For `pipe.scheduler.step`, the harness makes a scheduler unpicklable, if it was picklable before (fact 1).
+   For `pipe.scheduler.step`, the harness makes a scheduler unpicklable, if it was picklable before (item: fact 1).
 
 ## How the facts were established
 

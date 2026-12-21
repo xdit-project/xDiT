@@ -27,7 +27,7 @@ In pytest `9.0.3` (Python `3.12.3`), in a copy of the layout of `xDiT/tests/comp
    the root directory, for example `harness_tests.cpu.test_x` and `harness_tests.gpu.test_x`, so both modules run in
    one session. In prepend mode, which a session with the xDiT `pytest.ini` uses, the same two files stop the
    collection with "import file mismatch", because the module name is the basename.
-5. `pytest_plugins = ["pytester"]` in `harness/conftest.py` works in the runs of item 1, and in a run from
+5. `pytest_plugins = ["pytester"]` in `harness/conftest.py` works in the runs of item: fact 1, and in a run from
    `tests/component` that names a test file of `tests/component` and a test file in `harness/harness_tests`, in
    either order: in both, `harness/conftest.py` loads before the configuration ends. With the plugin, an inner
    session of `pytester.runpytest()` and of `pytester.runpytest_subprocess()` whose test imports
@@ -36,7 +36,7 @@ In pytest `9.0.3` (Python `3.12.3`), in a copy of the layout of `xDiT/tests/comp
 6. A run whose paths are not all in `harness/` uses the xDiT `pytest.ini`, prepend mode, and the conftest files of
    `tests/` and `tests/component/` together with `harness/conftest.py`. A check in `pytest_configure(config)` of
    `harness/conftest.py` that `config.inipath` is `harness/pytest.ini`, which raises `pytest.UsageError` otherwise,
-   stops such a run before the collection. It does not affect runs without paths in `harness/` or runs of item 1.
+   stops such a run before the collection. It does not affect runs without paths in `harness/` or runs of item: fact 1.
 7. When `harness/` is the root directory, `harness/` is a `Package` node, and pytest reads these attributes of the
    module `harness` through its module `__getattr__`: `__test__`, `__bases__`, `pytest_plugins`, `setUpModule`,
    `setup_module`, `tearDownModule` and `teardown_module`.

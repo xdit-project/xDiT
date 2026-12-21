@@ -101,7 +101,7 @@ safety guards, serialization, and the metrics file.
    tuples and mappings.
 4. Each tensor in the JSON structure refers to its entry in the safetensors file.
 5. Any other object type cannot be serialized. Its case gets UNSUPPORTED with a message that names the argument
-   ([instance_a.md](instance_a.md), section 3).
+   ([instance_a.md](instance_a.md): 5.3).
 
 ## 8. Files that stay
 

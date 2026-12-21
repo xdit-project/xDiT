@@ -1,12 +1,12 @@
 # Script of wan22-spike-a-results.md
 
-The script `harness/_temp/spike_wan22.py` as it ran (harness_tests.md, section 4.1, deletes `harness/_temp/` when the harness is complete).
+The script `harness/_temp/spike_wan22.py` as it ran ([harness_tests.md](../harness_tests.md): 4.1, deletes `harness/_temp/` when the harness is complete).
 
 ```python
 """Spike A on Wan2.2: intercept, dump, read back and replay component calls.
 
 Throwaway script of plan Step 03 (`_specification/plan/step_03.md`). It uses no harness code. Start it in
-`xDiT/tests/component/` with the command of Step 03.4.1 (torchrun, 8 ranks).
+`xDiT/tests/component/` with the command of plan/step_03.md: 4.1 (torchrun, 8 ranks).
 
 Each rank:
 
@@ -17,7 +17,7 @@ Each rank:
    output) after it, into `data/spike/rank<r>/`;
 3. reads each call back, replays it in the start order of the calls with the hooks inactive, and compares the result
    with the dumped output bitwise (Q03.5);
-4. writes `report.json` with the answers of Step 03.5 into its directory.
+4. writes `report.json` with the answers of plan/step_03.md: 5 into its directory.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ ELEMENTS = [
 # test_definition_3_3.md: 3.3.4: 4 calls of `transformer`, 6 of `transformer_2`; each block and attention module
 # runs once per transformer call. The pipeline decodes once.
 EXPECTED_CALLS = {e: {"transformer": 4, "transformer_2": 6, "vae": 1}[e.split(".")[1]] for e in ELEMENTS}
-# component_paths.md, section 5.6.3. Elements that the section does not list get "not listed".
+# component_paths.md: 5.6.3. Elements that the section does not list get "not listed".
 EXPECTED_MECHANISM = {
     "pipe": "class_swap",
     "pipe.transformer": "hooks",
@@ -74,7 +74,7 @@ EXPECTED_MECHANISM = {
 }
 
 DATA_ROOT = Path(__file__).resolve().parent / "data" / "spike"
-# Step 03.4.1; recorded in the report because `sys.argv` of a worker holds only the script path.
+# plan/step_03.md: 4.1; recorded in the report because `sys.argv` of a worker holds only the script path.
 COMMAND = ("/opt/brr/brr run --gpus 8 -- env HSA_DISABLE_COREDUMP_ON_EXCEPTION=1 timeout --kill-after=60s 20m "
            "torchrun --standalone --nproc_per_node=8 harness/_temp/spike_wan22.py")
 
@@ -135,11 +135,11 @@ def parse_flags(flags: list[str]):
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Type descriptions and byte views (Step 03.5.2, Q03.5)
+# Type descriptions and byte views (plan/step_03.md: 5.2, Q03.5)
 
 
 def byte_view(t: torch.Tensor) -> torch.Tensor:
-    # Bitwise view of the values in element order (_facts/torch-bitwise-equality.md, fact 2). `.contiguous()` is
+    # Bitwise view of the values in element order (torch-bitwise-equality.md: fact 2). `.contiguous()` is
     # not enough: a one-element tensor with a stride other than 1 counts as contiguous, and `.view(torch.uint8)`
     # then raises (_facts/byte-view-one-element-stride.md). Wan passes such a `timestep` (`t.expand(1)`).
     x = t.detach().resolve_conj().resolve_neg().reshape(-1)
@@ -268,7 +268,7 @@ class Spike:
         self.hook_errors: list[dict] = []
         self.elements: list[dict] = []
         self.replay_targets: dict[str, object] = {}
-        # Pre-hook -> forward-hook pairing per module (component_paths.md, section 5.2.3).
+        # Pre-hook -> forward-hook pairing per module (component_paths.md: 5.2.3).
         self.stacks: dict[str, list[tuple[dict, BaseException | None]]] = {e: [] for e in ELEMENTS}
 
     # -- resolution and installation ------------------------------------------------------------------------------
@@ -287,7 +287,7 @@ class Spike:
 
     @staticmethod
     def class_swap_test(obj: object) -> str:
-        """Try the class swap of component_paths.md, section 5.3, and undo it at once (section 3.2, item 2)."""
+        """Try the class swap of component_paths.md: 5.3, and undo it at once (component_paths.md: 3.2."Which rule applies".2)."""
         cls = type(obj)
         try:
             sub = type(cls)(cls.__name__, (cls,), {"__slots__": (), "__qualname__": cls.__qualname__,
@@ -306,7 +306,7 @@ class Spike:
             "is_module": isinstance(pipe, torch.nn.Module),
             "mechanism_5_6_3": EXPECTED_MECHANISM["pipe"],
             "class_swap_test": self.class_swap_test(pipe),
-            "note": "not hooked (Q03.1); recorded for the rule of component_paths.md, section 3.2",
+            "note": "not hooked (Q03.1); recorded for the rule of component_paths.md: 3.2",
         })
         _, vae, _ = self.resolve(model, "pipe.vae")
         self.elements.append({
@@ -326,7 +326,7 @@ class Spike:
                 obj.register_forward_hook(self._post_hook(element), with_kwargs=True, always_call=True)
                 self.replay_targets[element] = obj
             else:
-                # Attribute rule (component_paths.md, section 3.2): owner is `__self__` of a bound method,
+                # Attribute rule (component_paths.md: 3.2): owner is `__self__` of a bound method,
                 # otherwise the object before the element.
                 rec["class_swap_test"] = self.class_swap_test(obj)
                 if inspect.ismethod(obj):
@@ -342,7 +342,7 @@ class Spike:
                 setattr(owner, last, wrapper)
                 rec["wrapper_installed"] = getattr(owner, last) is wrapper
                 rec["wrapper_signature_same"] = str(inspect.signature(wrapper)) == rec["signature"]
-                # The replay calls the original value, not the attribute (component_paths.md, section 5.7.3).
+                # The replay calls the original value, not the attribute (component_paths.md: 5.7.3).
                 self.replay_targets[element] = obj
             rec["agrees_with_5_6_3"] = (rec["mechanism_5_6_3"] == "not listed"
                                         or rec["mechanism_5_6_3"] == rec["mechanism"])
@@ -440,7 +440,7 @@ class Spike:
                 return None
             call, prior = self.stacks[element].pop()
             current = sys.exc_info()[1]
-            # torch calls an always_call hook inside its except block when the call raised (section 5.2.4).
+            # torch calls an always_call hook inside its except block when the call raised (component_paths.md: 5.2.4).
             raised = current if current is not None and current is not prior else None
             try:
                 if not call.get("broken"):
@@ -591,7 +591,7 @@ def main() -> int:
     rank = int(os.environ["RANK"])
     out_dir = DATA_ROOT / f"rank{rank}"
     if out_dir.exists() and any(out_dir.iterdir()):
-        # Dumps of two runs must not mix; no script deletes a data directory (harness_tests.md, section 4.5).
+        # Dumps of two runs must not mix; no script deletes a data directory (harness_tests.md: 4.5).
         print(f"rank {rank}: {out_dir} is not empty; remove it first", file=sys.stderr)
         return 2
     out_dir.mkdir(parents=True, exist_ok=True)

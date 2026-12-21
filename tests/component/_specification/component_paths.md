@@ -2,7 +2,7 @@
 
 This document describes the component paths: their syntax and the checks during collection, the elements and the
 calls, the path checks at the rank, the interception of calls, the counters, the selection and the call identifiers.
-[index.md](index.md), section 3.3, defines the terms.
+[index.md](index.md): 3.3, defines the terms.
 
 ## 1. Scope and code
 
@@ -11,7 +11,7 @@ calls, the path checks at the rank, the interception of calls, the counters, the
    2. another callable object, for example a pipeline or an attention processor;
    3. a method or a function, for example `pipe.vae.decode` or `pipe.scheduler.step`.
 
-   Section 3 gives the rules. Call numbers select single calls, for example `pipe.transformer:3` (section 6).
+   item: 3 gives the rules. Call numbers select single calls, for example `pipe.transformer:3` (item: 6).
 
    A path can lead to any of these components, but a call whose inputs contain an object that FD30.3 does not permit
    is UNSUPPORTED (RL60). For example, each call of a diffusers attention processor is UNSUPPORTED in version 1,
@@ -25,17 +25,17 @@ calls, the path checks at the rank, the interception of calls, the counters, the
    A rank on which a case has no call gives the case NOT_REACHED (RL80).
 3. **The model of the runner** (HL20, UC9). The rank resolves the paths on the model that the xDiT runner builds,
    after the loading. A path is a string, and the harness hard-codes no component. If xDiT changes the structure of a
-   model, a path that no longer resolves gets a path error (section 4). The other paths stay valid, except for the
-   effect of section 4.3.8.
+   model, a path that no longer resolves gets a path error (item: 4). The other paths stay valid, except for the
+   effect of item: 4.3.8.
 4. **Code.** Two modules of the harness package ([test_definition_1.md](test_definition_1.md): 1.3) hold the
    path code:
-   1. `harness/component_paths.py`: the syntax and the checks during collection (section 2). It does not import
+   1. `harness/component_paths.py`: the syntax and the checks during collection (item: 2). It does not import
       torch, because the decorator uses it during collection (test_definition_1.md: 1.8 and [test_definition_4.md](test_definition_4.md): 4).
-   2. `harness/call_tracking.py`: the path checks at the rank (section 4), the interception (section 5), the
-      counters, the selection and the call identifiers (section 6).
+   2. `harness/call_tracking.py`: the path checks at the rank (item: 4), the interception (item: 5), the
+      counters, the selection and the call identifiers (item: 6).
 
    Neither module reads or writes the rank logs or the data files, and neither uses pytest. The rank gives them their
-   inputs and writes their results (section 5.5, [instance_a.md](instance_a.md)). Thus benchmark scripts can use them
+   inputs and writes their results (item: 5.5, [instance_a.md](instance_a.md)). Thus benchmark scripts can use them
    later (HL100).
 
 ## 2. Syntax and checks during collection
@@ -59,7 +59,7 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
       reach an attribute that source code defines (CP30).
 2. **Text in brackets** (CP30). It is not empty, and each of its characters is `-` or a character `c` for which
    `("_" + c).isidentifier()` is true. Examples: `[0]`, `[-1]`, `[2-1]`, `[q]`. The text has no NFKC rule, because
-   the keys of an `nn.ModuleDict` are strings, which Python does not convert. Section 4.2.2 tells how the rank
+   the keys of an `nn.ModuleDict` are strings, which Python does not convert. item: 4.2.2 tells how the rank
    uses the text.
 3. **Call number** (CP50, CP60). One or more ASCII digits. Leading zeros are permitted: `:03` selects the same calls
    as `:3`. Other digits, for example `٣`, are an error, although `int()` accepts them.
@@ -72,7 +72,7 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
    2. A text in brackets ends at the first `]`.
    3. A call number is the longest run of characters after `:` up to the next `.` or the end of the text.
 
-   Then the parser checks each part with the rules of section 2.1.
+   Then the parser checks each part with the rules of item: 2.1.
 2. `ComponentPath` is a frozen dataclass with these fields:
    1. `text`: the path as the user wrote it;
    2. `elements`: a tuple of `PathElement`.
@@ -83,16 +83,16 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 
    Its property `text` gives the name and the indexes as written, without the call number, for example `blocks[0]`.
 4. The parser does not change the text. The case identifier is the path as the user wrote it (CP20). The call
-   identifiers keep the names and the indexes as written (section 6.3).
+   identifiers keep the names and the indexes as written (item: 6.3).
 
 ### 2.3 Errors during collection
 
 1. The decorator calls `parse_component_path()` for each key of `components`
    (test_definition_1.md: 1.9.1.6). These are errors during collection (CP140):
-   1. a path that does not follow the grammar or the rules of section 2.1 (CP30, CP50);
+   1. a path that does not follow the grammar or the rules of item: 2.1 (CP30, CP50);
    2. a call number that is not a sequence of ASCII digits (CP60);
    3. the call number 0 on the last element (CP60). The counter of the last element is at least 1 when the rank
-      checks the selection (CP80.2, section 6.1), so such a path never selects a call.
+      checks the selection (CP80.2, item: 6.1), so such a path never selects a call.
 2. The parser raises `ValueError`. The message gives the requirement ID of the rule, the path and a position, counted from 0:
    1. the position of the first wrong character;
    2. for a rule on a whole part, the position where the part starts: an empty path, a name that is not in NFKC form, an empty name, an empty text in brackets, an empty call number, and the call number 0 on the last element. NFKC can merge characters, for example `e` and U+0301 into `é`, so a name that is not in NFKC form has no single wrong character;
@@ -101,14 +101,14 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
    For a name that is not in NFKC form, the message also gives the NFKC form, for example `filter` for `ﬁlter`.
 3. The decorator raises its own error with the module and the class, chained with `raise ... from`
    (test_definition_1.md: 1.9.3).
-4. All other path errors need the model. The ranks find them (section 4).
+4. All other path errors need the model. The ranks find them (item: 4).
 
 ## 3. Elements and calls
 
 ### 3.1 Elements
 
 1. An element is a name with all its indexes, for example `blocks[0]` (CP30). The object of an element is the value
-   that the rank gets for it (section 4.2).
+   that the rank gets for it (item: 4.2).
 2. A container that an index selects from is not an element. It has no counter and no call number (CP30). Example:
    in `pipe.transformer.blocks[0]`, the `nn.ModuleList` `blocks` is not an element.
 3. An element is callable if `callable(obj)` is true for its object (CP10). The harness uses only this test.
@@ -117,10 +117,10 @@ digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
    2. Every `nn.Module` is callable, also an `nn.ModuleList` and an `nn.ModuleDict`. Such a container has no
       `forward`, so a call of it raises `NotImplementedError`, and working code does not call it. A case whose last
       element is such a container thus usually gets NOT_REACHED (RL80).
-4. A tracked element is a callable element of a listed path ([index.md](index.md), section 3.3.3). It has a counter
-   (section 6). The rank intercepts the calls of the tracked elements of the paths without a path error (CP85).
+4. A tracked element is a callable element of a listed path (index.md: 3.3.3). It has a counter
+   (item: 6). The rank intercepts the calls of the tracked elements of the paths without a path error (CP85).
 5. The last element of a path must be callable, and only a callable element can have a call number (CP50).
-   Otherwise the path has a path error (section 4.2).
+   Otherwise the path has a path error (item: 4.2).
 
 ### 3.2 Calls
 
@@ -140,7 +140,7 @@ The **owner object** of an element under the attribute rule (CP15):
 
 Examples:
 
-1. `pipe.vae.decode` in the configurations of [index.md](index.md), section 2.2.3. In `xFuserModel.initialize()`,
+1. `pipe.vae.decode` in the configurations of index.md: 2.2.3. In `xFuserModel.initialize()`,
    which the rank calls through `runner.initialize()` before phase=run, xDiT replaces `decode` on the `vae` object with
    the plain function `decode_guard`
    ([base_model.py:519](../../../xfuser/model_executor/models/runner_models/base_model.py#L519-L519),
@@ -160,17 +160,17 @@ Examples:
 
 **Which rule applies.** The rank decides for each tracked element, in this order (CP15, CP85):
 
-1. An `nn.Module`: the object rule, with hooks (section 5.2).
-2. Another object whose class the rank can swap (section 5.3), for example a pipeline or an attention processor: the
+1. An `nn.Module`: the object rule, with hooks (item: 5.2).
+2. Another object whose class the rank can swap (item: 5.3), for example a pipeline or an attention processor: the
    object rule, with a class swap.
 3. Otherwise, if the element ends with a name and not with an index: the attribute rule, with an attribute wrapper
-   (section 5.4). Plain functions, bound methods, builtin functions and `functools.partial` objects get this rule.
+   (item: 5.4). Plain functions, bound methods, builtin functions and `functools.partial` objects get this rule.
    Python cannot make a subclass of `function`, `method` or `builtin_function_or_method`, and a `functools.partial`
    object refuses the assignment of `__class__`.
 4. Otherwise, no rule applies, and the path has a path error (CP15). Example: `funcs[0]`, where `funcs` is a list of
    functions.
 
-The rank tests items 2 and 3 during the path checks with a change that it undoes at once (CP15, section 4.2.4).
+The rank tests items 2-3 of the “Which rule applies” list during the path checks with a change that it undoes at once (CP15, item: 4.2.4).
 
 ### 3.3 Identity of an element
 
@@ -194,9 +194,9 @@ The rank tests items 2 and 3 during the path checks with a change that it undoes
    1. in `pipe.vae.decode`, the parent of `decode` is `vae`;
    2. in `pipe.scheduler.step`, the parent of `step` is `pipe`;
    3. the first element has no parent.
-2. Each tracked element has one parent for all paths without a path error (CP80.5). Section 4.3 checks this.
+2. Each tracked element has one parent for all paths without a path error (CP80.5). item: 4.3 checks this.
 3. The children of an element are the tracked elements whose parent it is, in the paths without a path error (CP80).
-   A call of an element sets the counters of its children, of their children, and so on, to 0 (section 6.1).
+   A call of an element sets the counters of its children, of their children, and so on, to 0 (item: 6.1).
 
 ## 4. Path checks at the rank
 
@@ -209,26 +209,26 @@ The rank tests items 2 and 3 during the path checks with a change that it undoes
    2. `case_ids` are the case identifiers of the cases that the rank must run (TD110), in the order of `components`
       ([test_definition_2_2.md](test_definition_2_2.md): 2.2.4).
 2. The function runs three stages. A path with a path error does not go into the later stages:
-   1. the rules of the elements (section 4.2; CP15, CP30-CP50, CP140);
-   2. the parents (section 4.3; CP80.5);
-   3. the overlap (section 4.4; CP120).
+   1. the rules of the elements (item: 4.2; CP15, CP30-CP50, CP140);
+   2. the parents (item: 4.3; CP80.5);
+   3. the overlap (item: 4.4; CP120).
 3. The result is a `PathResolution`:
    1. `errors`: a mapping from the case identifier to the reason, for each case with a path error. The rank writes
       `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` for each of them (CP140, HLS17 row 18). Such a case
       gets no interception and no NOT_REACHED (RL60).
    2. The resolved paths without a path error, with the objects, the rules, the owner objects and the parents of
-      their elements. `CallTracker` uses them (section 5).
-   3. The subclass table of section 5.3.2.5: a private object of `harness/call_tracking.py` that `resolve_paths()`
+      their elements. `CallTracker` uses them (item: 5).
+   3. The subclass table of item: 5.3.2.5: a private object of `harness/call_tracking.py` that `resolve_paths()`
       creates. Its keys are `id(cls)` of the original classes, and it keeps a strong reference to each class, so that
       Python cannot give the `id` of a class to another object while the table lives. `CallTracker` takes the table
       from the `PathResolution`. The module keeps no table at module level. Reason: `resolve_paths()` needs the
-      subclass for the class swap test (section 4.2.4.2) before the rank creates `CallTracker` (section 5.1.1).
+      subclass for the class swap test (item: 4.2.4.2) before the rank creates `CallTracker` (item: 5.1.1).
 4. The checks see only the selected cases. Thus the result of stages 2 and 3 can depend on the selection: a path can
    be valid when it is the only selected path, and have a path error when an earlier path of `components` is also
    selected. The user is responsible for the selection (HL15).
 5. A path must resolve in A and in B (CP140). A and B check their paths separately, so a path can have a path error in
    only one of them. The case then cannot pass (HLS17 row 18, IB10.6).
-6. An exception in `resolve_paths()` that is not a path error, for example from an undo of section 4.2.4, ends
+6. An exception in `resolve_paths()` that is not a path error, for example from an undo of item: 4.2.4, ends
    the rank. This is a crash (IA80).
 
 ### 4.2 Stage 1: elements
@@ -251,23 +251,23 @@ model object. For each element:
       `nn.ModuleDict`.
 3. **Callable.** If the element is the last element, or if it has a call number, `callable(obj)` must be true (CP10,
    CP50). Otherwise the path has a path error.
-4. **Rule.** For a callable element, the rank finds the rule (section 3.2):
+4. **Rule.** For a callable element, the rank finds the rule (item: 3.2):
    1. If `isinstance(obj, torch.nn.Module)` is true: the object rule with hooks. The rank does not test the hooks.
-   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (section 5.3.2), sets
+   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (item: 5.3.2), sets
       `obj.__class__` to it, and then sets `obj.__class__` back to the original class. If the subclass cannot be made,
       or if the assignment raises an exception, the object rule does not apply (CP85.2.3).
    3. Otherwise, if the element ends with a name, the attribute test (CP15, CP85.3):
-      1. The rank finds the owner object (section 3.2). The owner refuses the wrapper, and the test ends, if
+      1. The rank finds the owner object (item: 3.2). The owner refuses the wrapper, and the test ends, if
          `vars(owner)` raises `TypeError`, or if the first class in `type(owner).__mro__` whose `__dict__` has the key
          `name` holds there an object whose type has `__set__` or `__delete__`, for example a property or a slot.
       2. It notes whether `vars(owner)` has the key `name`, and its value.
-      3. It calls `setattr(owner, name, wrapper)` with a test wrapper made as in section 5.4. Then it notes whether
+      3. It calls `setattr(owner, name, wrapper)` with a test wrapper made as in item: 5.4. Then it notes whether
          `vars(owner)` holds the wrapper under the key `name`.
       4. It reads `getattr(previous, name)`: through the path, on the object before the element (CP15).
-      5. If `vars(owner)` has another state under the key `name` than noted in item 2, it restores that state: it
+      5. If `vars(owner)` has another state under the key `name` than noted in item: 4.2.4.3.2, it restores that state: it
          calls `setattr(owner, name, <noted value>)`, or `delattr(owner, name)` if there was no key. It does not
          assign to `vars(owner)`, because `vars()` of a class, for example the owner of a classmethod, is read-only.
-         Because item 1 found no such object on the class, both calls change only `vars(owner)`. If `setattr` raised
+         Because item: 4.2.4.3.1 found no such object on the class, both calls change only `vars(owner)`. If `setattr` raised
          before it changed `vars(owner)`, there is nothing to undo.
       6. The attribute rule applies if `setattr` did not raise, `vars(owner)` held the wrapper, and the read returned
          the test wrapper itself (`is`).
@@ -290,8 +290,8 @@ With the read through the path, both cases get a path error with a clear reason.
 
 1. The rank goes through the paths that passed stage 1 in the order of `components` (CP80.5).
 2. In each path, it goes through the tracked elements from left to right and computes the parent of each element
-   (section 3.4). "None" is also a parent: the first element has the parent none. The rank compares elements by their
-   identity (section 3.3).
+   (item: 3.4). "None" is also a parent: the first element has the parent none. The rank compares elements by their
+   identity (item: 3.3).
 3. If an earlier path, or an earlier position in the same path, fixed another parent for an element, the path has a
    path error. The reason names the element and the path that fixed the other parent, and says that another
    configuration can test the path (CP80.5). Examples:
@@ -309,7 +309,7 @@ With the read through the path, both cases get a path error with a clear reason.
 6. A path that passes this stage keeps the parents that it fixed, also if stage 3 gives it a path error (CP80.5).
 7. Thus each tracked element has one parent. When a path fixes the parent of an element, the parent of that parent is
    already fixed, by an earlier path or at an earlier position of the same path. Thus the parents form no cycle, and
-   the resets of section 6.1 end.
+   the resets of item: 6.1 end.
 8. Consequence: a path error of stage 1 in an earlier path can change which later paths are valid, also differently
    in A and in B. This is a limitation of version 1 (CP80.5).
 
@@ -329,7 +329,7 @@ With the read through the path, both cases get a path error with a clear reason.
       `pipe.transformer.blocks[0]:1` and `pipe.transformer:1.blocks[0]`, because both select the first call of the
       block during the first call of the transformer; `pipe.vae:0.decode` and `pipe.vae.decode`; `pipe.transformer:3`
       and `pipe.transformer:03`.
-6. Thus each call of an element matches at most one case (section 6.2).
+6. Thus each call of an element matches at most one case (item: 6.2).
 
 ### 4.5 List of path errors
 
@@ -352,9 +352,9 @@ Each reason starts with the requirement ID and names the element as the path wri
 
 1. After the rank writes the UNRESOLVABLE_PATH records, it creates `CallTracker(resolution, observer)`. The tracker
    installs one interception for each tracked element of the paths without a path error (CP85), with the mechanism of
-   the rule of the element (sections 5.2-5.4). It also makes the tables of section 6.
+   the rule of the element (item: 5.2-5.4). It also makes the tables of item: 6.
 2. The rank intercepts after the loading, because xDiT sets the classes of some pipelines and installs some wrappers
-   during the loading (CP85). The `decode` wrappers of section 3.2 are an example: the harness wrapper is installed
+   during the loading (CP85). The `decode` wrappers of item: 3.2 are an example: the harness wrapper is installed
    after them, so the xDiT wrappers run inside the captured call.
 3. **Counting.** The interceptions update counters and report calls only inside `with tracker.counting():`. The rank
    uses this context around the run of the runner, and nowhere else ([instance_a.md](instance_a.md)). Outside the
@@ -376,7 +376,7 @@ Each reason starts with the requirement ID and names the element as the path wri
 1. The tracker registers on the module:
    1. a forward pre-hook with `prepend=True, with_kwargs=True`;
    2. a forward hook with `with_kwargs=True, always_call=True`.
-2. The pre-hook starts the call (section 5.5). It runs before the pre-hooks that code registered earlier on the
+2. The pre-hook starts the call (item: 5.5). It runs before the pre-hooks that code registered earlier on the
    module, so these pre-hooks cannot change the arguments that it gets. Reason: a pre-hook can replace the arguments,
    and a replay `m(...)` runs the pre-hooks again (CP85.1.1). The tracker thus gets the arguments, the result and the
    exception of a call at its own hooks: the global forward pre-hooks of torch and a pre-hook that code registers later
@@ -388,11 +388,11 @@ Each reason starts with the requirement ID and names the element as the path wri
 3. The pre-hook first pushes an entry onto a stack of the module, and then starts the call. The entry holds the
    exception that `sys.exc_info()` returns at that time (usually `None`), and the token of the observer, or a marker of
    the tracker if no case selects the call. The marker is a private object, not `None`, because an observer can return
-   `None` as its token (section 5.5). The forward hook checks if the stack is empty and returns immediately if so
+   `None` as its token (item: 5.5). The forward hook checks if the stack is empty and returns immediately if so
    (guarding against an unmatched invocation when a `_global_forward_pre_hook` or a later `prepend=True` pre-hook raises before
    our pre-hook pushes), and otherwise pops the entry. A call in which such a pre-hook raises has no start: no counter
    counts it, and the counters of its descendants are not reset (CP80.2, HL70). The forward hook finds its entry also
-   when the start of the call raises, because torch then also calls the forward hook (item 4). Calls of one module
+   when the start of the call raises, because torch then also calls the forward hook (item: 5.2.4). Calls of one module
    are properly nested in one thread, so the stack pairs each forward hook with its pre-hook.
 4. torch calls an `always_call` forward hook also when the call raises: inside its `except Exception:` block, with
    the output `None` ([module.py:1791](../../../../../venv/lib/python3.12/site-packages/torch/nn/modules/module.py#L1791-L1791),
@@ -401,7 +401,7 @@ Each reason starts with the requirement ID and names the element as the path wri
    than the one in the entry. Reason: code can call a module while it handles another exception (CP85.1.2).
 5. When the call raised, the forward hook must not raise, because torch turns an exception of the hook into a warning
    in that case (CP85.1.3). When the call returned, the forward hook raises again the exception of `call_ended()`, if
-   there is one (section 5.5). torch then gives it to the caller.
+   there is one (item: 5.5). torch then gives it to the caller.
 6. **Limitation.** If a module raises again the exception that its caller handles, `sys.exc_info()` returns the same
    exception before and after the call. The forward hook then decides that the call returned with the output `None`,
    and the capture records a wrong output. Similarly, if an earlier pre-hook fails during a recursive call of the same
@@ -410,7 +410,7 @@ Each reason starts with the requirement ID and names the element as the path wri
 7. **Copies of the module.** `copy.copy()` and `copy.deepcopy()` of a module keep its hooks, so a call of a copy runs
    the hooks of the tracker, with the copy as their `module` argument
    ([module-copy-keeps-hooks.md](_facts/module-copy-keeps-hooks.md)). A copy is not the object of the element (CP15),
-   and it shares the stack of section 5.2.3 with the module. Thus both hooks return at once, before they use the
+   and it shares the stack of item: 5.2.3 with the module. Thus both hooks return at once, before they use the
    stack, if their `module` argument is not the module on which the tracker registered them. This also covers a
    shallow copy that code made before the registration: it shares the hook dictionaries, so its hooks also run for the
    module.
@@ -440,32 +440,31 @@ Each reason starts with the requirement ID and names the element as the path wri
       ([class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)). A read of the descriptor on a class
       gives what a read of `__call__` on `cls` gives. A read on an object binds the original `__call__` as Python does,
       with `type(<original>).__get__(<original>, obj, cls)` if that exists, and gives a new function that holds the
-      object as the identity of the element (section 5.3.3), also where the bound original is the same for all
+      object as the identity of the element (item: 5.3.3), also where the bound original is the same for all
       objects. The function has the bound original as its `__wrapped__`, which `inspect.signature` follows, and it
       copies no other attribute of the bound original. Reason: `functools.wraps` would copy names that a function can
       refuse, for example a `__name__` that is not a `str`, and the `__signature__` of the function of a bound method,
       which holds the receiver ([wraps-metadata-pitfalls.md](_facts/wraps-metadata-pitfalls.md));
-   5. is made once for each original class (CP85.2.2). The table of the `PathResolution` (section 4.1.3.3) maps the
+   5. is made once for each original class (CP85.2.2). The table of the `PathResolution` (item: 4.1.3.3) maps the
       original class to the subclass. It also notes each class for which the subclass cannot be made.
 3. The override calls the original `__call__` as Python calls it without the class swap:
-   `cls.__call__(self, *args, **kwargs)` for a plain function, and otherwise the bound original `__call__` of section
-   5.3.2.4. It does only this if counting is off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
+   `cls.__call__(self, *args, **kwargs)` for a plain function, and otherwise the bound original `__call__` of item: 5.3.2.4. It does only this if counting is off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
    gives a new object with the subclass.
-4. Otherwise, the override starts the call (section 5.5), calls the original `__call__` inside
+4. Otherwise, the override starts the call (item: 5.5), calls the original `__call__` inside
    `try: ... except Exception:`, ends the call, and then raises the exception of the call again or returns the result.
 5. Modules do not get a class swap. Reason: code that checks the exact class, or that uses the class as a key, could
    then take another branch than in production, in A and in B alike (CP85, rationale).
 
 ### 5.4 Attribute rule: attribute wrapper (CP85.3)
 
-1. The original value is the object of the element that stage 1 got (section 4.2). For `pipe.vae.decode` in the
-   configurations of [index.md](index.md), section 2.2.3, this is the xDiT function `decode_guard`.
+1. The original value is the object of the element that stage 1 got (item: 4.2). For `pipe.vae.decode` in the
+   configurations of index.md: 2.2.3, this is the xDiT function `decode_guard`.
 2. The wrapper is a function made with `functools.wraps(<original value>)`, so that `inspect.signature` gives the
    signature of the original value (CP85.3). It keeps no `__signature__` that `functools.wraps` copies. Reason: for a
    bound method, this is the `__signature__` of its function, which holds `self`, and `inspect.signature` stops at it
    before it follows `__wrapped__` ([wraps-metadata-pitfalls.md](_facts/wraps-metadata-pitfalls.md)). The tracker sets
    the wrapper with `setattr(owner, name, wrapper)`.
-3. If counting is off, the wrapper only calls the original value. Otherwise, it works as the override of section 5.3.4.
+3. If counting is off, the wrapper only calls the original value. Otherwise, it works as the override of item: 5.3.4.
 4. A call through a reference that code saved before the installation does not count (CP15). Example: the
    initialization of xDiT saves `original_decode = vae.decode`
    ([vae_manager.py:171](../../../xfuser/model_executor/models/runner_models/vae_manager.py#L171-L171)) and calls it
@@ -482,16 +481,15 @@ class CallObserver(Protocol):
     def call_ended(self, token: object, result: object, exception: Exception | None) -> None: ...
 ```
 
-1. At each call of a tracked element with counting on, the interception first updates the counters (section 6.1).
-   Then it checks the selection (section 6.2). Only for a selected call, it calls `call_started()` with the case
+1. At each call of a tracked element with counting on, the interception first updates the counters (item: 6.1).
+   Then it checks the selection (item: 6.2). Only for a selected call, it calls `call_started()` with the case
    identifier, the call identifier and the arguments of the call, and keeps the token that it returns.
-2. `args` and `kwargs` are the arguments of the call: for a module, the values that the pre-hook gets (section 5.2.2);
+2. `args` and `kwargs` are the arguments of the call: for a module, the values that the pre-hook gets (item: 5.2.2);
    for the class swap, the arguments of `obj(...)` without `self`; for the attribute wrapper, the arguments of the
    wrapper.
 3. The interception calls `call_ended()` exactly once for each `call_started()`: when the call returns, with the
    return value as `result` and `None` as `exception`; when the call raises, with `None` as `result` and the
-   exception. For a module, `result` and `exception` are the values at the forward hook of the tracker (section
-   5.2.2).
+   exception. For a module, `result` and `exception` are the values at the forward hook of the tracker (item: 5.2.2).
 4. `call_started()` must not raise. The capture records its own problems as statuses (RL60). `call_started()` can end
    the rank (RL65.3).
 5. `call_ended()` must not raise when the call raised. When the call returned, an exception of `call_ended()`, for
@@ -533,11 +531,11 @@ class CallObserver(Protocol):
 
 1. hooks: the module, so the replay calls `m(*args, **kwargs)`, with all hooks of the module;
 2. class swap: the object, so the replay calls `obj(*args, **kwargs)`;
-3. attribute wrapper: the original value of section 5.4, not the attribute. Reason: code can wrap the attribute again
+3. attribute wrapper: the original value of item: 5.4, not the attribute. Reason: code can wrap the attribute again
    after the installation, and then the attribute holds another wrapper
    ([future_work/index.md](future_work/index.md), section 2.23).
 
-Counting is off during the replays, so the interceptions only call the original (section 5.1.3).
+Counting is off during the replays, so the interceptions only call the original (item: 5.1.3).
 
 ## 6. Counters, selection and call identifiers
 
@@ -547,11 +545,11 @@ Counting is off during the replays, so the interceptions only call the original 
    before the run. Only the calls with counting on change it (CP80.1).
 2. At a call of an element, the interception (CP80.2):
    1. adds 1 to the counter of the element;
-   2. sets the counters of its children, of their children, and so on, to 0 (section 3.4);
-   3. then checks the selection (section 6.2).
+   2. sets the counters of its children, of their children, and so on, to 0 (item: 3.4);
+   3. then checks the selection (item: 6.2).
 3. Thus the first call has the number 1. The counter of an element is 0 while the element was not called since the
    last call of its parent (CP80.3, CP60).
-4. Every call counts, whatever code makes it (CP80.4, CP110, section 7). A call during an open call of the same
+4. Every call counts, whatever code makes it (CP80.4, CP110, item: 7). A call during an open call of the same
    element counts like any other call.
 
 ### 6.2 Selection
@@ -563,11 +561,11 @@ Counting is off during the replays, so the interceptions only call the original 
 
    An element without a call number accepts any value of its counter (CP50).
 2. The tracker keeps, for each element, the cases whose last element it is. At most one of them selects a call
-   (section 4.4.6). If two cases select one call, the tracker has a defect: it raises an exception. The
+   (item: 4.4.6). If two cases select one call, the tracker has a defect: it raises an exception. The
    exception passes through the code that calls the element, so it usually ends the rank as a crash (IA80).
 3. A path without call numbers selects all calls of its last element. Its case checks every call, and it fails if one
    call fails (CP50).
-4. Examples with the configurations of [index.md](index.md), section 2.2.3, where `pipe.transformer` has 4 calls and
+4. Examples with the configurations of index.md: 2.2.3, where `pipe.transformer` has 4 calls and
    `pipe.transformer_2` has 6 calls ([test_definition_3_3.md](test_definition_3_3.md): 3.3):
    1. `pipe.transformer_2:5` selects the fifth call of `transformer_2`;
    2. `pipe.transformer:3.blocks[0]` selects the calls of block 0 during the third call of the transformer;
@@ -578,7 +576,7 @@ Counting is off during the replays, so the interceptions only call the original 
 ### 6.3 Call identifiers
 
 1. The call identifier of a selected call is the path of its case in which each tracked element carries the value of
-   its counter at the time of the call, after the update of section 6.1.2 (CP100). Elements that are not
+   its counter at the time of the call, after the update of item: 6.1.2 (CP100). Elements that are not
    callable carry no number. The names and the indexes stay as the path writes them. Examples:
    1. `pipe:1.transformer:3.blocks[0]:1`: the first call of block 0 during the third call of the transformer during
       the first call of `pipe`;
@@ -621,12 +619,12 @@ Counting is off during the replays, so the interceptions only call the original 
       ([lingbot_video.py:217-223](../../../xfuser/model_executor/models/runner_models/lingbot_video.py#L217-L223)),
       and it calls `vae.encode(...)` on this VAE between the two pipeline calls
       ([lingbot_video.py:410](../../../xfuser/model_executor/models/runner_models/lingbot_video.py#L410-L410)). A
-      configuration can list a shared object through one parent only (section 4.3), and its counter counts the calls
+      configuration can list a shared object through one parent only (item: 4.3), and its counter counts the calls
       of all pipelines.
 3. The results stay valid. Each such call is a real call with its real inputs, and B makes the same calls with the
    same identifiers. Only the identifier can mislead.
 4. The user must know which code calls a listed object, and must choose the paths and the call numbers to match.
-5. If code calls `m.forward(...)` directly, the case on the module `m` does not see the call (section 3.2). A path
+5. If code calls `m.forward(...)` directly, the case on the module `m` does not see the call (item: 3.2). A path
    that ends with `.forward` sees it (CP10).
 6. Code can remove or replace an interception during the run, for example with an assignment to the attribute that
    holds a component, or to `__class__`. The later calls of the element are then missing, and no record names the
@@ -634,8 +632,8 @@ Counting is off during the replays, so the interceptions only call the original 
    other ranks dump get CASE_CALLS_MISMATCH (RL80). If it happens in B only, the missing calls that A dumped get
    CALL_A_NOT_FOUND in B, unless the case has a case-level status (RL80). If it happens in A only, the calls of the final
    replay list of B that some rank of A did not dump get CALL_A_NOT_APPROPRIATE in B when their fidelity check ends (RL100).
-7. [future_work/index.md](future_work/index.md), section 2.15, describes the limitation of items 2-4 and a solution.
-   Section 2.23 describes a detection of the lost interceptions of item 6.
+7. [future_work/index.md](future_work/index.md), section 2.15, describes the limitation of item: 7.2-7.4 and a solution.
+   Section 2.23 describes a detection of the lost interceptions of item: 7.6.
 
 ## 8. Case identifiers and test case IDs
 

@@ -15,8 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: HL120, HL140, RL10 ([requirements_RL.md](../requirements_RL.md)), RL40, TD90 ([requirements_TD.md](../requirements_TD.md)), TD120.1, TD125, TD140,
       TD200, IB80 ([requirements_IB.md](../requirements_IB.md)).
-   2. Up-to-date specification: [index.md](../index.md) section 4.4.1; [instance_a.md](../instance_a.md) sections
-      2.2.2, 2.2.6, 2.5.1, 3.2.1, 3.3.3.1, 3.4 and 7.4.5; [test_definition_3_2.md](../test_definition_3_2.md): 3.2.4.
+   2. Up-to-date specification: [index.md](../index.md): 4.4.1; [instance_a.md](../instance_a.md): 2.2.2, 2.2.6, 2.5.1, 3.2.1, 3.3.3.1, 3.4, 7.4.5; [test_definition_3_2.md](../test_definition_3_2.md): 3.2.4.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 9, 11, 13, 16-18, 22, 24;
       `unsupported.md`: 2, 6, 8; `harness_tests.md (new file)`: 12, 13, 18, 19).
    4. Facts: [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md).
@@ -27,14 +26,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. **Environment guards.** For each of `PYTHONOPTIMIZE`, `PET_VIRTUAL_LOCAL_RANK`, `PET_MAX_RESTARTS` and
       `TORCH_FORCE_WEIGHTS_ONLY_LOAD`, one value that fails: the launcher exits with a nonzero code, the reason on
       the channel of E52.7 names the variable, and `config_dir` has no rank log, so torchrun did not start
-      ([index.md](../index.md) section 4.4.1). The tables of values are in the tests of Step 55.
+      (index.md: 4.4.1). The tables of values are in the tests of Step 55.
    2. **Arguments.** `help: true` and one flag error: a nonzero exit with the reason, and no rank log
       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 13).
    3. **Rank logs that exist.** A rank log of the instance in `config_dir`: a nonzero exit, the file without a
       change, and no other rank log ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12).
    4. **`$` round trip.** An `args` value with `$`, `$$`, `$local_rank` and `${local_rank}`: the record `flags=` of
-      each rank ([instance_a.md](../instance_a.md) section 3.2.1) has the same text as the runner flags of the
-      launcher ([instance_a.md](../instance_a.md) section 2.2.2; [spec_update.md](../../spec_update.md)
+      each rank (instance_a.md: 3.2.1) has the same text as the runner flags of the
+      launcher (instance_a.md: 2.2.2; [spec_update.md](../../spec_update.md)
       `harness_tests.md (new file)`: 12).
    5. **Size.** A rank input above `MAX_ARG_STRLEN`: a nonzero exit, and no rank log
       ([spec_update.md](../../spec_update.md) `processes.md`: 18).
@@ -53,7 +52,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    9. Not in this step: the value tables of the checks (Step 55); the support checks of a rank without the launcher
       (Steps 43, 48 and 49); the PM10 ([requirements_PM.md](../requirements_PM.md)) error of the pytest side (Steps 77-79).
 7. **Estimated production code lines.** 0 (test code; about 150 to 250 test lines).
-8. **Required tests.** The scenarios of items 6.1-6.7.
+8. **Required tests.** The scenarios of item: 6.1-6.7.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_launcher_guards.py`, from the directory and with the import
       mechanism of E01.1.

@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    8. Step 65: E65.1, E65.3, E65.7, E65.8, E65.10.
 
    If the agent that runs this step finds a point that more than one step uses and that no location table covers, it
-   shows the point to the user as an entity for Step 62 and stops (item 5.3).
+   shows the point to the user as an entity for Step 62 and stops (item: 5.3).
 4. **Single-step questions.**
    1. Step 74:
       1. **Q74.1.** What does the harness do about the pytest version: a check in the plugin (with which message and
@@ -47,20 +47,20 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    6. Step 79: none. E46.1 holds the open points of the fault injection, also the selection of the "random
       rank" of HL140 (E46.1.1.5).
 5. **Procedure.**
-   1. The agent that runs this step reads the location tables of the gate steps of item 3 and shows the user the
-      entities of item 3 that have no location. This list does not block the step: each of Steps 74-79 waits only
-      for the entities that its prerequisites name ([plan.md](../plan.md) section 3.3.5).
-   2. The agent asks the user each question of item 4 and writes each answer into item 5 of the step that uses it.
+   1. The agent that runs this step reads the location tables of the gate steps of item: 3 and shows the user the
+      entities of item: 3 that have no location. This list does not block the step: each of Steps 74-79 waits only
+      for the entities that its prerequisites name (plan.md: 3.3.5).
+   2. The agent asks the user each question of item: 4 and writes each answer into item 5 of the step that uses it.
    3. If an answer shows that more than one step uses it, the answer goes into the specification first
-      ([plan.md](../plan.md) section 3.2.4): the agent shows the point to the user as an entity for Step 62, and the
+      (plan.md: 3.2.4): the agent shows the point to the user as an entity for Step 62, and the
       step that needs it is blocked until the specification defines it.
    4. Each edit of a plan document or of a specification document goes through the modification gate of the user
-      ([plan.md](../plan.md) section 3.2.8).
+      (plan.md: 3.2.8).
 6. **Location table.**
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | (none; the tables of the gate steps of item 3 apply) | |
+   | (none; the tables of the gate steps of item: 3 apply) | |
 
-7. **Pass criteria.** Item 5 of Steps 74 and 76 holds an answer for each question of item 4. Steps 75, 77, 78 and 79
+7. **Pass criteria.** [step_74.md](step_74.md): 5, [step_76.md](step_76.md): 5 holds an answer for each question of item: 4. Steps 75, 77, 78 and 79
    have no question, so they do not wait for this step.

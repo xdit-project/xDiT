@@ -11,8 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    the explicit approval of the user ([AGENTS.md](../../AGENTS.md)).
 4. **Authoritative references.**
    1. Requirements: HL70, TD75.4.
-   2. Up-to-date specification: [index.md](../index.md) sections 2.1.3 and 2.3; [instance_a.md](../instance_a.md)
-      sections 2.3, 3.3.4, 6.5 and 7.8; [component_paths.md](../component_paths.md) section 5.2.6.
+   2. Up-to-date specification: [index.md](../index.md): 2.1.3, 2.3; [instance_a.md](../instance_a.md): 2.3, 3.3.4, 6.5, 7.8; [component_paths.md](../component_paths.md): 5.2.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`index.md`: 2-3; `instance_b.md`: 6, 15;
       `processes.md`: 20, 21; `files.md`: 12; `unsupported.md`: 11; `future_work/index.md`: 7;
       `harness_tests.md (new file)`: 1).
@@ -28,13 +27,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    1. **Limitations.** "A wrong report is acceptable as a documented limitation", and "A deviation from some
       requirements that a working test needs is permitted with a due documentation" (HL70). The document has an entry
       for each of these:
-      1. the limitations of version 1 that [index.md](../index.md) section 2.3 names: items 2.3.1-2.3.11, and the
-         requirements of item 2.3.12 (HL15, HL50, TD100.3, CP80.5 ([requirements_CP.md](../requirements_CP.md)), IB15 ([requirements_IB.md](../requirements_IB.md)), IB30, RL70 ([requirements_RL.md](../requirements_RL.md)), RL80, RL100, FD30.3 ([requirements_FD.md](../requirements_FD.md)), FD30.5 and
+      1. the limitations of version 1 that index.md: 2.3 names: index.md: 2.3.1-2.3.11, and the
+         requirements of index.md: 2.3.12 (HL15, HL50, TD100.3, CP80.5 ([requirements_CP.md](../requirements_CP.md)), IB15 ([requirements_IB.md](../requirements_IB.md)), IB30, RL70 ([requirements_RL.md](../requirements_RL.md)), RL80, RL100, FD30.3 ([requirements_FD.md](../requirements_FD.md)), FD30.5 and
          FD30.7);
       2. the limitations that the requirements state in other places: the paragraph "Limitation of version 1" of
          RL65, and pytest 7.0 or later (PI50 ([requirements_PI.md](../requirements_PI.md)));
-      3. the limitations sections of the up-to-date specification: [instance_a.md](../instance_a.md) sections 6.5
-         and 7.8, and [component_paths.md](../component_paths.md) section 5.2.6;
+      3. the limitations sections of the up-to-date specification: instance_a.md: 6.5, 7.8, and component_paths.md: 5.2.6;
       4. the limitations that [spec_update.md](../../spec_update.md) asks to document: the 10-minute timeout of the
          NCCL process group (`processes.md`: 20), in the document that the location of E52.8 names, and the default
          port 29500 of torchrun, with which two instances on one node at the same time collide (`processes.md`: 21);
@@ -42,7 +40,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       6. each limitation that item 6 of a step of this plan names as a limitation that Step 84 documents. The step
          texts name these: a configuration whose unsupported setting comes only from the inside of a `gemm_config`
          file, or that xDiT itself rejects, can end as a crash and not as UNSUPPORTED (Step 43;
-         [instance_a.md](../instance_a.md) section 3.3.4.3; [spec_update.md](../../spec_update.md) `unsupported.md`:
+         instance_a.md: 3.3.4.3; [spec_update.md](../../spec_update.md) `unsupported.md`:
          11); in the replay, tensors of different dtypes or of different storages do not share memory (Step 44;
          FD30.5); the warnings of the dtype audit are not recorded, and only B produces them (Step 45; IB30;
          [spec_update.md](../../spec_update.md) `instance_b.md`: 6). The entry for the audit refers to the rule at
@@ -58,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    2. An entry states the limitation and refers to the requirement or the section that defines it. It holds no
       second definition of a rule. The document describes the current state only.
    3. **Content identifiers** (TD75.4: "consistent and documented"). The content identifiers are in
-      `harness/data_files.py` ([instance_a.md](../instance_a.md) section 2.3). The step compares them with the
+      `harness/data_files.py` (instance_a.md: 2.3). The step compares them with the
       definition at the location that the table of Step 17 records for E17.1: the same strings, and for each
       identifier the content of its file ([spec_update.md](../../spec_update.md) `files.md`: 12). A second place of
       documentation follows the answer of Q84.3.
@@ -67,10 +65,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       user and asks which of the two changes ([AGENTS.md](../../AGENTS.md)).
 7. **Estimated production code lines.** 0.
 8. **Required tests.** None as code: a test that reads the text of a document tests source text, not behavior. The
-   checks of item 9 replace it.
+   checks of item: 9 replace it.
 9. **Verification command and reviewer checklist.**
    1. Command: none.
-   2. Checklist: each item of 6.1.1-6.1.7 has an entry or a recorded decision of the user to leave it out; each
+   2. Checklist: each item of item: 6.1.1-6.1.7 has an entry or a recorded decision of the user to leave it out; each
       entry cites its source; each content identifier of `harness/data_files.py` is in the documentation with the
       same string; each edit of a document has the approval of the user; the references follow the format of
       [_specification/AGENTS.md](../AGENTS.md).

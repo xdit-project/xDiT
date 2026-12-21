@@ -1,9 +1,9 @@
-"""Pure functions of RL80: the comparison of the replay lists and the lists of A's calls (instance_a.md, 6.2, 6.4).
+"""Pure functions of RL80: the comparison of the replay lists and the lists of A's calls (instance_a.md: 6.2, 6.4).
 
 The steps with the gather and the records are in `after_run.py`; this module holds only pure functions, so the harness
-tests can check the many edge cases of RL80 without ranks (instance_a.md, section 6.2.6). For the same reason it
-depends on no rank log code and no pytest (instance_a.md, section 2.3). The rank imports it before `process_setup()`
-through `extension_points.py`, so it imports no torch and no xfuser (instance_a.md, sections 2.3.3 and 6.4.6).
+tests can check the many edge cases of RL80 without ranks (instance_a.md: 6.2.6). For the same reason it
+depends on no rank log code and no pytest (instance_a.md: 2.3). The rank imports it before `process_setup()`
+through `extension_points.py`, so it imports no torch and no xfuser (instance_a.md: 2.3.3, 6.4.6).
 """
 
 from dataclasses import dataclass
@@ -12,7 +12,7 @@ import heapq
 
 @dataclass(frozen=True)
 class Mark:
-    """A CASE_CALLS_MISMATCH mark of one call of a rank (instance_a.md, section 6.2.2.2).
+    """A CASE_CALLS_MISMATCH mark of one call of a rank (instance_a.md: 6.2.2.2).
 
     `reason` is `None` for every mark of a step except the mark of the current call of the rank.
     """
@@ -24,10 +24,10 @@ class Mark:
 
 @dataclass(frozen=True)
 class Comparison:
-    """The result of `compare_replay_lists()` (instance_a.md, section 6.2.2).
+    """The result of `compare_replay_lists()` (instance_a.md: 6.2.2).
 
     `final` is the final replay list. `marks[i]` holds the marks of the calls of rank i, in the order in which rank i
-    writes them (instance_a.md, section 6.3).
+    writes them (instance_a.md: 6.3).
     """
 
     final: list[str]
@@ -36,7 +36,7 @@ class Comparison:
 
 @dataclass(frozen=True)
 class ListsOfA:
-    """The lists of B for the calls of A (instance_a.md, sections 6.4.2 and 6.4.6).
+    """The lists of B for the calls of A (instance_a.md: 6.4.2, 6.4.6).
 
     `calls` is the list of A's calls; `not_appropriate` maps each call for CALL_A_NOT_APPROPRIATE to
     `(missing_dumped_ranks, mismatched_ranks)`; `not_found` holds the `(call_id, case_id)` items for CALL_A_NOT_FOUND.
@@ -48,7 +48,7 @@ class ListsOfA:
 
 
 def compare_replay_lists(lists: list[list[tuple[str, str]]]) -> Comparison:
-    """Run the steps of RL80 on the replay lists of all ranks (instance_a.md, section 6.2).
+    """Run the steps of RL80 on the replay lists of all ranks (instance_a.md: 6.2).
 
     `lists[i]` holds the `(call_id, case_id)` items of rank i in the order of its replay list. Raises `ValueError` if
     `lists` is empty or if a `call_id` occurs more than once in one `lists[i]`. Every rank that calls the function with
@@ -66,7 +66,7 @@ def compare_replay_lists(lists: list[list[tuple[str, str]]]) -> Comparison:
     marks: list[list[Mark]] = [[] for _ in lists]
     # `pos[i]` only advances: an item before it is in `final` or marked. A call enters `final` only as the current
     # call of every rank, so no item after `pos[i]` is in `final`. This keeps the search of the current calls linear
-    # (instance_a.md, section 6.2.5.5).
+    # (instance_a.md: 6.2.5.5).
     pos = [0] * len(lists)
 
     while True:
@@ -91,12 +91,12 @@ def compare_replay_lists(lists: list[list[tuple[str, str]]]) -> Comparison:
         step_cases = {item[1] for item in current if item is not None}
         for rank, items in enumerate(lists):
             # Merging the ascending positions of the step's cases gives the order of `lists[i]` even when the cases
-            # interleave; walking case by case would group the marks by case (instance_a.md, section 6.2.5.5). The
+            # interleave; walking case by case would group the marks by case (instance_a.md: 6.2.5.5). The
             # current call of the rank is its first item that is not in `final` and has no mark, and its case is in
             # `step_cases`, so it is the first position that the filter below keeps: its mark comes first and is
-            # the only one with the reason (instance_a.md, section 6.3.2). The iteration order of the set `step_cases`
+            # the only one with the reason (instance_a.md: 6.3.2). The iteration order of the set `step_cases`
             # depends on the hash seed of the process, which can differ between ranks; the merge makes the marks
-            # independent of it, so all ranks get the same result (instance_a.md, section 6.2.5.1).
+            # independent of it, so all ranks get the same result (instance_a.md: 6.2.5.1).
             positions = (case_positions[rank][case] for case in step_cases if case in case_positions[rank])
             for p in heapq.merge(*positions):
                 call_id, case_id = items[p]
@@ -109,7 +109,7 @@ def compare_replay_lists(lists: list[list[tuple[str, str]]]) -> Comparison:
 def calls_of_a(
     final_replay_list: list[str], a_rank_calls: list[tuple[list[str], list[str]]]
 ) -> tuple[list[str], dict[str, tuple[list[int], list[int]]]]:
-    """Split the final replay list of B by the records of the ranks of A (instance_a.md, section 6.4.2.1).
+    """Split the final replay list of B by the records of the ranks of A (instance_a.md: 6.4.2.1).
 
     `a_rank_calls[r]` is `(dumped_ids, mismatched_ids)` of rank r of A. The first result holds, in the order of
     `final_replay_list`, the calls that every rank of A dumped and no rank of A marked with CASE_CALLS_MISMATCH. The
@@ -135,7 +135,7 @@ def calls_of_a(
 def calls_not_found(
     dumped_of_a: list[tuple[str, str]], recorded_calls: set[str], case_level_cases: set[str]
 ) -> list[tuple[str, str]]:
-    """Return the calls for CALL_A_NOT_FOUND (instance_a.md, section 6.4.2.2).
+    """Return the calls for CALL_A_NOT_FOUND (instance_a.md: 6.4.2.2).
 
     `dumped_of_a` holds the `(call_id, case_id)` items of the DUMPED records of one rank of A, in file order. The result
     holds, in that order, the items whose call is not in `recorded_calls` and whose case is not in `case_level_cases`.
@@ -166,6 +166,6 @@ def _check_unique_calls(where: str, items: list[tuple[str, str]]) -> None:
 
 
 def _mismatch_reason(current: list[tuple[str, str] | None]) -> str:
-    """Build the `reason=` text of a mismatch step (instance_a.md, section 6.2.4)."""
+    """Build the `reason=` text of a mismatch step (instance_a.md: 6.2.4)."""
     parts = (f"rank {rank}: {item[0] if item is not None else 'no current call'}" for rank, item in enumerate(current))
     return "RL80: the current calls of the ranks differ: " + "; ".join(parts)

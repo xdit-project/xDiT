@@ -1,15 +1,15 @@
 # xDiT component test harness: specification
 
-This specification describes version 1 of a test harness for components of xDiT diffusion models. Start here. The documents in section 6 give the details.
+This specification describes version 1 of a test harness for components of xDiT diffusion models. Start here. The documents in item: 6 give the details.
 
 ## 1. Priorities
 
 1. The requirements in the `requirements_<ID>.md` files, indexed by [requirements.md](requirements.md), and their appendix
    [requirements_appendix_a.md](requirements_appendix_a.md) have an absolute priority over any specification text.
    Where this specification conflicts with the requirements, the requirements apply.
-2. Up-to-date documents from section 6.1 have an absolute priority over the outdated documents from section 6.3.
+2. Up-to-date documents from item: 6.1 have an absolute priority over the outdated documents from item: 6.3.
 4. In version 1, the testing skill in [SKILL.md](../../../.github/skills/testing/SKILL.md) does not apply to the
-   harness, to its tests, or to the xDiT changes of section 2.2.4.
+   harness, to its tests, or to the xDiT changes of item: 2.2.4.
 
 ## 2. Version 1
 
@@ -17,7 +17,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 
 1. The idea of this harness rests on many risky assumptions. Version 1 must validate these assumptions first.
 2. Thus version 1 is the simplest solution that meets the requirements. It must run end to end for the
-   configurations of section 2.2.3. It handles the special cases that the requirements define, and no other
+   configurations of item: 2.2.3. It handles the special cases that the requirements define, and no other
    special cases.
 3. Working tests come first (HL70 ([requirements_HL.md](requirements_HL.md))). Test coverage has priority over correct reports. A wrong report is acceptable as
    a documented limitation.
@@ -50,7 +50,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    The entries also set 40 inference steps, `num_iterations` 1 and `use_torch_compile`. The override sets 5 steps,
    which keeps the run time of A and B low. Its effect on the numerics is expected to be small. TD90 overrides the
    other two settings. HL90 uses the term "a few first tested configurations", and this item defines these.
-4. **xDiT changes.** Version 1 changes xDiT only where the configurations of section 2.2.3 need a change (HL90). See
+4. **xDiT changes.** Version 1 changes xDiT only where the configurations of item: 2.2.3 need a change (HL90). See
    [xdit_changes.md](xdit_changes.md).
 5. **Other models.** The harness runs other models as they are. It reports their failures. Version 1 does not fix
    them.
@@ -112,10 +112,10 @@ This specification describes version 1 of a test harness for components of xDiT 
 5. **Phase.** A stage in the life of a rank: initialization, loading, run, after_run, replay or cleanup
    (RL40-RL125). The rank records each change of phase in its rank log (RL20).
 6. **Deadline.** A time limit for a phase, for a call, or for the time between two records of a rank log (TD100).
-7. **Rank program.** The program that each rank of A and of B runs ([instance_a.md](instance_a.md), section 2).
+7. **Rank program.** The program that each rank of A and of B runs ([instance_a.md](instance_a.md): 2).
 8. **Extension point.** A named step of the rank program where B adds or changes work
-   ([instance_a.md](instance_a.md), section 2.4). In A, an extension point does nothing.
-9. **Rank input.** The data that the launcher gives to each rank ([instance_a.md](instance_a.md), section 2.2).
+   (instance_a.md: 2.4). In A, an extension point does nothing.
+9. **Rank input.** The data that the launcher gives to each rank (instance_a.md: 2.2).
 10. **Runner flags.** The command-line flags of an instance without the torchrun options (TD50, HL120). The launcher
     gives them to each rank in the rank input, and the rank parses them with the parser of the xDiT runner.
 
@@ -219,10 +219,9 @@ This specification describes version 1 of a test harness for components of xDiT 
 
    Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
 4. **Launcher** of one instance:
-   1. It checks that `PYTHONOPTIMIZE` is unset, empty, or parsed by `int()` as 0 ([instance_a.md](instance_a.md),
-      section 3.3.3.1), checks that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
+   1. It checks that `PYTHONOPTIMIZE` is unset, empty, or parsed by `int()` as 0 (instance_a.md: 3.3.3.1), checks that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
       ([processes.md](processes.md)), checks that `TORCH_FORCE_WEIGHTS_ONLY_LOAD` is not set to a value that torch reads
-      as true ([instance_a.md](instance_a.md), section 7.4.5), checks that no rank log of the instance already exists in
+      as true (instance_a.md: 7.4.5), checks that no rank log of the instance already exists in
       the configuration directory (RL10, TD140), and sets the environment (TD130). It builds the arguments of `xdit`
       from the xDiT settings of the instance, takes the torchrun options and N out of them as `xdit` does (TD50, HL120),
       and starts torchrun with N ranks. An error in these steps ends the launcher with a nonzero exit code and a reason
@@ -237,7 +236,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    2. phase=initialization: it runs `process_setup()`, parses the runner flags with the parser of the xDiT runner
       (TD50), runs the pre-build support check (expected settings, explicit IB80 backends and explicit unsupported
       flags), builds the xDiT runner — which builds the model object without its weights (HL20,
-      [instance_a.md](instance_a.md), section 3.3) — and runs the post-build support check on the model-applied
+      instance_a.md: 3.3) — and runs the post-build support check on the model-applied
       configuration. If either support check finds that it cannot run the configuration, it writes the instance-level
       status UNSUPPORTED and exits (RL40, TD200, IB80).
    3. phase=loading: it loads the model as the xDiT runner does (HL20). B loads the model with the changes of IB10
@@ -286,7 +285,7 @@ PM10 gives the order of the rules that select the outcome of a case.
 
 ## 6. Document map and the state of the specification
 
-### 1. Up-to-date files
+### 6.1. Up-to-date files
 
 These files contain binding statements and other up-to-date information.
 
@@ -310,7 +309,7 @@ These files contain binding statements and other up-to-date information.
 9. [known_limitations.md](known_limitations.md): known limitations that aren't a future work
 10. [future_work/index_new.md](future_work/index_new.md) and files in `future_work/` directory linked from it are future work items.
 
-### 3. Outdated files
+### 6.3. Outdated files
 
 These files contains no binding statements and serves as a hint and design direction only.
 

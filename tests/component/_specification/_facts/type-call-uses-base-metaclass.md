@@ -17,7 +17,7 @@ metaclass whose own metaclass overrides `__call__`; metaclasses whose `__new__` 
 
 ## Consequences
 
-1. [component_paths.md](../component_paths.md), section 5.3.2.1, mandates `type(cls)(cls.__name__, (cls,), namespace)`
+1. [component_paths.md](../component_paths.md): 5.3.2.1, mandates `type(cls)(cls.__name__, (cls,), namespace)`
    as the call of the metaclass that a `class` statement makes. For a metaclass such as `ABCMeta`, plain `type(...)`
    gives the same result; the mandated form differs only for a meta-metaclass with `__call__`.
 2. A test that checks `type(type(obj)) is type(original)` for an `ABCMeta` class verifies the metaclass of the
@@ -45,7 +45,7 @@ D type(cls) D_Meta [('metameta-call', 'D')]
 A second probe on 2026-12-18 (Python 3.12.3, `python3 -I`) defined a meta-metaclass whose `__call__` logs and a
 metaclass whose `__prepare__` logs, and made a subclass of a class of that metaclass with a `class` statement, with
 `type(cls)(...)` and with `type(...)`: the logs were `prepare` and `metameta-call`, then only `metameta-call`, then
-nothing (fact 3).
+nothing (item: fact 3).
 
 A mutation run of [test_interception.py](../../harness/harness_tests/cpu/test_interception.py) with `type(...)` in
 `_make_subclass()` passed all 48 tests. The probe code is in

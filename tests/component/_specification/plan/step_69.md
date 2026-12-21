@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. Requirements: HL150, TM10, TM20, TM30, TM35, TM40, TM50, PM40.5 ([requirements_PM.md](../requirements_PM.md)),
       PM40.6, PM50, PM60.
    2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2;
-      [instance_a.md](../instance_a.md) sections 5.4.1, 7.4.2 and 9.
+      [instance_a.md](../instance_a.md): 5.4.1, 7.4.2, 9.
    3. Facts: [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md).
    4. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 6, 9, 10, 11, 12; `files.md`: 9).
    5. Entities: E65.1, E65.2, E65.6 and E65.7 (Step 65).
@@ -21,7 +21,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. Q69.1: not answered (asked in Step 65).
 6. **Scope and key invariants.**
    1. **Inputs.** Two mappings from the output names of TM40 to the leaves, as `read_outputs()` returns them for
-      A and for B ([instance_a.md](../instance_a.md) sections 7.4.2 and 9), and the mapping from the output names to
+      A and for B (instance_a.md: 7.4.2, 9), and the mapping from the output names to
       the `harness.Tolerance` values of the case (test_definition_5_1.md: 5.1.1). The
       step reads no file.
    2. **Names** (TM20). For A and for B: the outputs without a configured name and the configured names without

@@ -5,19 +5,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 1. **Type and goal.** `code`. The settings module gets the builder of the xDiT settings of B (layer 3), the
    `expected_flags` and `expected_fields` of B, and the builder of the field `reference` of the rank input.
 2. **Prerequisites.** Steps 05 and 08. Gate: Step 32 (E32.1, E32.3). Step 01 for E01.1 and E01.2 (the packaging
-   and the location of the tests), and for Q08.1 (the key order of layer 3, Step 08.5.1).
+   and the location of the tests), and for Q08.1 (the key order of layer 3, [step_08.md](step_08.md): 5.1).
 3. **Target files.**
    1. The settings module of Step 08, `xDiT/tests/component/harness/settings.py` (suggested;
-      [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4, names this module, so keep the name unless
+      [future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 1.4, names this module, so keep the name unless
       the user decides otherwise).
    2. `<harness tests>/test_settings_b.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: IB10 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160.
    2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1.6, [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4;
-      [instance_a.md](../instance_a.md) sections 2.2.1, 2.2.3 and 3.4.3; [index.md](../index.md) section 2.2.3.
+      [instance_a.md](../instance_a.md): 2.2.1, 2.2.3, 3.4.3; [index.md](../index.md): 2.2.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 1, 9, 11; `pytest_integration.md`:
       8; `harness_tests.md (new file)`: 19).
-   4. Gate locations: E32.1, E32.3 (Step 32.6); E01.1, E01.2 (Step 01).
+   4. Gate locations: E32.1, E32.3 ([step_32.md](step_32.md): 6); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -43,11 +43,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    7. `expected_flags` of B holds the flags of only the settings that layers 2 and 3 set, made with the flag
       builder of Step 05, so its first two items are `--model` and the model. `expected_fields` of B holds the
       `dest` names of the settings that layers 2 and 3 set or remove
-      ([instance_a.md](../instance_a.md) section 2.2.3). A setting that layer 3 removes has a name in
-      `expected_fields` and no flag in `expected_flags` ([instance_a.md](../instance_a.md) section 3.4.3.1.2).
+      (instance_a.md: 2.2.3). A setting that layer 3 removes has a name in
+      `expected_fields` and no flag in `expected_flags` (instance_a.md: 3.4.3.1.2).
    8. The builder of `reference` makes the `dict` that the location of E32.3 defines, at the place that this
       location defines. The values are strict-JSON values, because the field goes into the rank input (HL160;
-      [instance_a.md](../instance_a.md) section 2.2.2).
+      instance_a.md: 2.2.2).
    9. The interface of both builders takes the parameters of B in the form that the location of E32.1 defines
       (E32.1.2.8). The step does not use `harness.Reference`, which Step 63 implements. The step adds
       layer 3 to the layer code of Step 08 without a change for the callers that use A.
@@ -61,7 +61,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    `expected_flags` and `expected_fields`: about 10; the builder of `reference`: about 15).
 8. **Required tests.**
    1. Each setting of the location of E32.1: set to its value, or removed. The test data use the settings of the
-      two entries of [index.md](../index.md) section 2.2.3 (`attention_backend`, `cross_attention_backend`,
+      two entries of index.md: 2.2.3 (`attention_backend`, `cross_attention_backend`,
       `gemm_quantization`, `memory_efficient_replicated_load`). The order of the keys of `args` is the order that
       the location of E32.1 defines.
    2. `cross_attention_backend`: removed for `None` when the entry sets it; set for a name.
@@ -70,13 +70,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. `expected_flags`: the first two items are `--model` and the model; it has the settings that layers 2 and 3
       set and no other flag; a removed setting has no flag. `expected_fields` has each setting that layers 2 and 3
       set or remove.
-   5. Invariant of item 6.5: `num_gpus`, `nproc_per_node` and each key outside the list of E32.1 are equal before
+   5. Invariant of item: 6.5: `num_gpus`, `nproc_per_node` and each key outside the list of E32.1 are equal before
       and after layer 3.
    6. The input of the builder is equal to a deep copy of it that the test makes before the call.
    7. `reference`: the content that the location of E32.3 defines, and `json.dumps(reference, allow_nan=False)`
       passes.
    8. In a separate interpreter, an import of the settings module puts no `torch` and no `xfuser` module into
-      `sys.modules`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md), section 2.5).
+      `sys.modules`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_settings_b.py`, with the packaging of Step 01.
    2. Checklist:

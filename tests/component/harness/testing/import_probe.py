@@ -1,6 +1,6 @@
 """Import probe: the modules that an import loads, seen in a fresh interpreter.
 
-The harness tests check import isolation (instance_a.md, sections 2.3.3 and 2.3.4; test_definition_1.md: 1.3)
+The harness tests check import isolation (instance_a.md: 2.3.3-2.3.4; test_definition_1.md: 1.3)
 with this probe. A fresh interpreter is needed because the test process has already imported pytest and maybe torch.
 """
 

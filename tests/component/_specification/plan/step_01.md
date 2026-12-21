@@ -22,7 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             runner factory that `XDITTEST_RUNNER_FACTORY` names (Steps 22 and 30)? The definition covers a rank
             that torchrun starts and a child process that a test of the harness starts. It gives the module name
             that the tests write into `XDITTEST_RUNNER_FACTORY=<module>:<qualified name>`
-            ([instance_a.md](../instance_a.md), section 2.2.6) for the location of E01.2.
+            ([instance_a.md](../instance_a.md): 2.2.6) for the location of E01.2.
          5. How does the launcher process import `harness`: from its working directory, or from `PYTHONPATH`? Which
             process sets the directory or the variable? Design basis: the launcher is the program
             `python -m harness.launcher`, and the configuration fixture starts it through the supervisor of
@@ -36,12 +36,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             `processes.md`: 11), and the ranks import `harness` through the `PYTHONPATH` that they inherit
             (test_definition_1.md: 1.3.3).
          4. A rank imports the module that `XDITTEST_RUNNER_FACTORY` names
-            ([instance_a.md](../instance_a.md), section 2.2.6.2).
+            (instance_a.md: 2.2.6.2).
          5. With the settings of [pytest.ini](../../../../pytest.ini) (no `pythonpath`, no `--import-mode`), a test
             file in a subdirectory of `tests/component` cannot import `harness` when `tests/component` has no
             `conftest.py`, and it can import `harness` when `tests/component` has an empty `conftest.py`. The probe
             did not test other import modes, an installed package, or `PYTHONPATH`
-            ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), facts 1, 2 and 4).
+            ([_facts/pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md): facts 1-2, 4).
          6. Design basis: `xDiT/tests/component/conftest.py` holds the shared fixtures, and
             [pytest.ini](../../../../pytest.ini) does not collect `tests/component`, so the component tests run with
             explicit paths ([pytest_integration.md](../pytest_integration.md), sections 1.3 and 1.4).
@@ -50,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             option, Python does not use `PYTHONPATH` and does not put the directory of the script on `sys.path`.
             Thus the supervisor process cannot import `harness` from the working directory or from `PYTHONPATH`.
       3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.3,
-         for pytest; [instance_a.md](../instance_a.md), section 2.2.5, for the ranks.
+         for pytest; instance_a.md: 2.2.5, for the ranks.
       4. Used by: every `code` and `test` step (verification commands); Step 02 (the mechanism for pytest); Steps 22 and
          30 (the fake runner module in the ranks); Step 29 (the command of the ranks and the milestone driver); Step 58
          (the launcher); Step 74 (the plugin part of `conftest.py`); Steps 28, 40 and 47 (the fake runner module in the
@@ -74,19 +74,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          5. Where are the helpers of the tests that are not tests, for example the fake runner (Step 22) and the
             fake objects of the path tests (Step 10), and how do the tests import them? The file name of a helper
             must not match `test_*.py` or `*_test.py`, because pytest collects such a file as a test module
-            ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), fact 3 and
-            consequence 2). The module name of the fake runner in `XDITTEST_RUNNER_FACTORY` follows from this
+            (_facts/pytest-sibling-package-import.md: fact 3, consequence 2). The module name of the fake runner in `XDITTEST_RUNNER_FACTORY` follows from this
             location (E01.1.1.4).
-         6. Do the tests that start `gloo` ranks get the marker `gloo` of [pytest.ini](../../../../pytest.ini)? Such tests start in Step 22, before Step 46. [pytest.ini](../../../../pytest.ini) sets `--strict-markers` and registers the marker `gloo` ("spawns multiple ranks over Gloo on CPU; no accelerator required"). [index.md](../index.md), section 2.3.11, puts "Markers of the component tests, and CI integration." outside version 1. The answer applies to each test of the harness that starts `gloo` ranks. E46.5 (Step 46) refers to this item and asks only what goes beyond it.
+         6. Do the tests that start `gloo` ranks get the marker `gloo` of [pytest.ini](../../../../pytest.ini)? Such tests start in Step 22, before Step 46. [pytest.ini](../../../../pytest.ini) sets `--strict-markers` and registers the marker `gloo` ("spawns multiple ranks over Gloo on CPU; no accelerator required"). [index.md](../index.md): 2.3.11, puts "Markers of the component tests, and CI integration." outside version 1. The answer applies to each test of the harness that starts `gloo` ranks. E46.5 (Step 46) refers to this item and asks only what goes beyond it.
       2. Fixed by the sources:
          1. The harness has a test set. Its tests run on CPU only, unless the tested behavior needs a GPU (HL140).
-         2. The file [harness_tests.md](../harness_tests.md) gives the location of the tests (section 2). It lists
+         2. The file [harness_tests.md](../harness_tests.md) gives the location of the tests (harness_tests.md: 2). It lists
             the tests of the harness and the fake runner ([spec_update.md](../../spec_update.md)
             `harness_tests.md (new file)`: 1).
          3. The file names the tests that need a GPU and the reason for each
             ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16).
       3. Candidate owning file (candidate; the user decides): `harness_tests.md`. [index.md](../index.md) links it in
-         sections 2.2.9 and 6.
+         index.md: 2.2.9, 6.
       4. Used by: every `code` and `test` step (target files and verification commands); Steps 22 and 47 (the fake
          runner); Steps 50 and 82 (the GPU tests); Step 10 (the fake objects of the path tests); Steps 28, 30 and
          40 (the fake runner module, and the marker of the tests that start `gloo` ranks); Step 78 (the support
@@ -106,16 +105,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             name matches `test_*.py` or `*_test.py` as a test module, and a module-level function `test_c` of it
             becomes a test (test_definition_1.md: 1.3.5.2). A module of a package that
             is not a test package must not match `python_files`
-            ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), fact 3 and
-            consequence 2).
+            (_facts/pytest-sibling-package-import.md: fact 3, consequence 2).
          2. [pytest.ini](../../../../pytest.ini) sets no `python_files`, so the patterns are `test_*.py` and
             `*_test.py` ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), facts).
          3. No source names the module of the decorator. [spec_update.md](../../spec_update.md)
             (`pytest_integration.md`: 11) calls it "The module of the decorator".
          4. The module names that the sources fix do not match the patterns: `harness/component_paths.py` and
-            `harness/call_tracking.py` ([component_paths.md](../component_paths.md), section 1.4), the modules of
-            the table of [instance_a.md](../instance_a.md), section 2.3, and `harness/ci_shared.py`
-            ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4).
+            `harness/call_tracking.py` ([component_paths.md](../component_paths.md): 1.4), the modules of
+            the table of instance_a.md: 2.3, and `harness/ci_shared.py`
+            ([future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 1.4).
       3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.3.
       4. Used by: Steps 64 and 77 (the module of the decorator); every step that creates a module in `harness/`. The
          entity E62.4 (Step 62) builds on this entity.
@@ -139,7 +137,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       1. Undefined:
          1. How do the tests of the prototype run when `xDiT/tests/component/conftest.py` and the package
             `harness` exist? The directory of each loaded `conftest.py` is on `sys.path`
-            ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), fact 2), so
+            (_facts/pytest-sibling-package-import.md: fact 2), so
             `import harness` in a prototype test can get the package in place of the prototype module.
          2. Is `collect_ignore = ["_prototypes"]` the only measure, or does the prototype module get another name
             or another place?
@@ -174,17 +172,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             [run.py:621-623](../../../../../.ci/run.py#L621-L623) has no such rule: `Experiment(**bench)` raises
             for such an item.
       2. Fixed by the sources:
-         1. The harness keeps the duplicates of [ci_refactoring.md](../future_work/ci_refactoring.md), sections
-            2.1-2.5, in one module, `harness/ci_shared.py`, and "The refactoring then replaces one module" (section
-            1.4).
+         1. The harness keeps the duplicates of future_work/ci_refactoring.md: 2.1-2.5, in one module, `harness/ci_shared.py`, and "The refactoring then replaces one module" (future_work/ci_refactoring.md: 1.4).
          2. Each place of the specification that describes a duplicate has the mark "**Shared with CI**"
-            ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.2).
+            (future_work/ci_refactoring.md: 1.2).
             test_definition_3_1.md: 3.1.1.2 has the mark for the read of the file and
             the selection of the entry. test_definition_3_1.md: 3.1.1.1, 3.1.1.3 have no mark.
          3. The harness does not check the entries of a file that it does not select, and CI does
-            ([ci_refactoring.md](../future_work/ci_refactoring.md), section 1.5.2).
-      3. Candidate owning file (candidate; the user decides): [ci_refactoring.md](../future_work/ci_refactoring.md),
-         section 1.4.
+            (future_work/ci_refactoring.md: 1.5.2).
+      3. Candidate owning file (candidate; the user decides): future_work/ci_refactoring.md: 1.4.
       4. Used by: Steps 05 and 08.
       5. User decisions: none.
    7. **E01.7: place of the checks of `name`.**
@@ -197,7 +192,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       2. Fixed by the sources:
          1. test_definition_1.md: 1.9.1.3 checks "the merged xDiT settings: TD20, TD30, HL120 and HL160 (test_definition_3_1.md: 3.1)", and
             test_definition_1.md: 1.9.1.5 checks "the configuration name (TD80, [test_definition_7.md](../test_definition_7.md): 7.3)".
-         2. test_definition_3_1.md: 3.1.4.1 says that "`name` is required and is a `str`. The decorator checks TD80 ([test_definition_7.md](test_definition_7.md): 7.3)".
+         2. test_definition_3_1.md: 3.1.4.1 says that "`name` is required and is a `str`. The decorator checks TD80 (test_definition_7.md: 7.3)".
          3. The decorator checks the type of `name` before it calls `check_config_name()`
             (test_definition_1.md: 1.9.3.1).
          4. TD80 says that the harness checks the names "together with the TD70 check".
@@ -209,14 +204,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    2. **Step 03.**
       1. **Q03.1.** Which calls does the spike hook, and on which ranks? Evidence:
          test_definition_2_1.md: 2.1 lists four component paths for the
-         configuration, and [component_paths.md](../component_paths.md), section 5.6.3, gives the expected
+         configuration, and component_paths.md: 5.6.3, gives the expected
          mechanism of each of their elements. No source says which of them a spike uses.
       2. **Q03.2.** Does the spike apply the forced settings of TD90
          ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.2)? Evidence: the entry sets
          `use_torch_compile: true` ([wan2_2.yaml:23-39](../../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39)).
          TD90 applies to the instances of the harness. No source says if it applies to a spike.
       3. **Q03.3.** How does the script start the ranks, and how does it build and run the runner? Evidence: the
-         sources describe these steps only for the rank program (test_definition_3_1.md: 3.1.7; [instance_a.md](../instance_a.md), section 2.2.6.1) and for the launcher
+         sources describe these steps only for the rank program (test_definition_3_1.md: 3.1.7; instance_a.md: 2.2.6.1) and for the launcher
          ([spec_update.md](../../spec_update.md) `processes.md`: 11). No source describes them for a spike.
       4. **Q03.4.** Which time limit does the plain `timeout` of one run have? Evidence:
          [test_definition_6.md](../test_definition_6.md): 6.1 gives the deadlines that the launcher enforces
@@ -268,7 +263,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          test_definition_3_1.md: 3.1.1.3 lists these errors without a class. test_definition_1.md: 1.9.3
          says "A value of a wrong type raises `TypeError`. Every other error raises `ValueError`" for the
          decorator. It does not say if the content of a YAML file is such a value. The decorator of Step 64 reads
-         the answer in Step 05.5, because it chains its own exception to the error of the reader.
+         the answer in [step_05.md](step_05.md): 5, because it chains its own exception to the error of the reader.
    5. **Step 06.** None.
    6. **Step 07.** None.
    7. **Step 08.**
@@ -285,65 +280,62 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          question and asks only what is specific to `harness.Tolerance` ([test_definition_5_1.md](../test_definition_5_1.md): 5.1.4).
    8. **Step 09.**
       1. **Q09.1.** Which code owns the table from an original class to its subclass, and how long does the table
-         live? Evidence: [component_paths.md](../component_paths.md), section 5.3.2.5, says "The tracker keeps a
-         table", but `resolve_paths()` needs the subclass for the class swap test (section 4.2.4.2) before the
-         rank creates `CallTracker` (section 5.1.1). CP85.2.2 says that the subclass "is made once for each
+         live? Evidence: component_paths.md: 5.3.2.5, says "The tracker keeps a
+         table", but `resolve_paths()` needs the subclass for the class swap test (component_paths.md: 4.2.4.2) before the
+         rank creates `CallTracker` (component_paths.md: 5.1.1). CP85.2.2 says that the subclass "is made once for each
          original class".
       2. **Q09.2.** Can `call_started()` return `None` as its token? Evidence:
-         [component_paths.md](../component_paths.md), section 5.5, gives the token the type `object`. Section
+         component_paths.md: 5.5, gives the token the type `object`. component_paths.md:
          5.2.3 uses `None` in the stack entry for "no case selects the call". If an observer returns `None`, an
-         interception that tests the token for `None` does not call `call_ended()`, which breaks section 5.5.3.
+         interception that tests the token for `None` does not call `call_ended()`, which breaks component_paths.md: 5.5.3.
    9. **Step 10.**
       1. **Q10.1.** Which exception class do the path checks of stage 1 handle, and what does the attribute test
          do when a step raises for which the sources give no rule? Evidence:
-         [component_paths.md](../component_paths.md), sections 4.2.1, 4.2.2.3 and 4.2.4.2, say "an exception"
-         without a class; section 5.5.6 gives `Exception` only for the three mechanisms. Section 4.2.4.3 gives a
+         component_paths.md: 4.2.1, 4.2.2.3, 4.2.4.2, say "an exception"
+         without a class; component_paths.md: 5.5.6 gives `Exception` only for the three mechanisms. component_paths.md: 4.2.4.3 gives a
          rule for a `TypeError` of `vars(owner)` and for an exception of `setattr`. It gives no rule for another
          exception of `vars(owner)` and for an exception of the read `getattr(previous, name)`.
    10. **Step 11.** None.
    11. **Step 12.** None.
-5. **Procedure.** The procedure of [plan.md](../plan.md), section 3.3.4, applies.
+5. **Procedure.** The procedure of plan.md: 3.3.4, applies.
    1. At the start of the stage, the agent shows the user this step and the gate steps of the next stage
-      ([plan.md](../plan.md), section 3.3.6).
-   2. For each entity of item 3, the agent reads the sources and checks if a specification file defines the entity
-      completely. It shows the user the exact list of what is missing, together with the questions of item 4, and
+      (plan.md: 3.3.6).
+   2. For each entity of item: 3, the agent reads the sources and checks if a specification file defines the entity
+      completely. It shows the user the exact list of what is missing, together with the questions of item: 4, and
       stops. The agent does not decide an entity or a question, and it writes no code.
-   3. The user decides the definitions of the entities and answers the questions of item 4. The agent writes the
-      definitions, and the answers that more than one step uses, into the specification ([plan.md](../plan.md),
-      sections 3.3.4.3 and 3.6), unless the user has the specification updated in a specification session. A step
-      is blocked only by the entities and the questions that it uses: it waits until the table of item 6 holds the
+   3. The user decides the definitions of the entities and answers the questions of item: 4. The agent writes the
+      definitions, and the answers that more than one step uses, into the specification (plan.md: 3.3.4.3, 3.6), unless the user has the specification updated in a specification session. A step
+      is blocked only by the entities and the questions that it uses: it waits until the table of item: 6 holds the
       location of each such entity, and until the step holds the answer to each such question
-      ([plan.md](../plan.md), section 3.3.5).
-   4. After the last review of the changes of this step is clean, or the user overrode it ([plan.md](../plan.md),
-      section 3.3.4.4), the agent writes the file and the section of each definition into the table of item 6. This
+      (plan.md: 3.3.5).
+   4. After the last review of the changes of this step is clean, or the user overrode it (plan.md: 3.3.4.4), the agent writes the file and the section of each definition into the table of item: 6. This
       location is the authority for the later steps, also if the file is otherwise an outdated hint
-      ([plan.md](../plan.md), section 1.1.4).
-   5. After the same review, the agent writes the answer to each question of item 4 into the step that uses it, in place
+      (plan.md: 1.1.4).
+   5. After the same review, the agent writes the answer to each question of item: 4 into the step that uses it, in place
       of "not answered": into item 5 of a `code`, `test` or `doc` step, and into item 8 of a `spike` or `milestone` step
-      ([plan.md](../plan.md), section 3.3.4.4.5). For the questions of this step, these places are Steps 03.8 and 04.8,
-      and Steps 05.5, 08.5, 09.5 and 10.5. If an answer changes a target file, a prerequisite or the scope of a step,
+      (plan.md: 3.3.4.4.5). For the questions of this step, these places are [step_03.md](step_03.md): 8 and [step_04.md](step_04.md): 8,
+      and step_05.md: 5, [step_08.md](step_08.md): 5, [step_09.md](step_09.md): 5 and [step_10.md](step_10.md): 5. If an answer changes a target file, a prerequisite or the scope of a step,
       the agent changes that step text in the same edit.
    6. Each edit of a plan document and of a specification file is a protected document
       modification. It is a part of the modification plan that the user approves
-      ([plan.md](../plan.md), section 3.2.8).
+      (plan.md: 3.2.8).
 6. **Location table.**
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E01.1 | test_definition_1.md: 1.3, [harness_tests.md](../harness_tests.md), sections 3.1, 3.2 and 4.3, and [instance_a.md](../instance_a.md), section 2.2.5 |
-   | E01.2 | [harness_tests.md](../harness_tests.md), sections 2 and 3 |
+   | E01.1 | test_definition_1.md: 1.3, harness_tests.md: 3.1-3.2, 4.3, and instance_a.md: 2.2.5 |
+   | E01.2 | harness_tests.md: 2-3 |
    | E01.3 | test_definition_1.md: 1.3 |
-   | E01.4 | [harness_tests.md](../harness_tests.md), section 4 |
+   | E01.4 | harness_tests.md: 4 |
    | E01.5 | [prototype_changes_new.md](../prototype_changes_new.md) |
-   | E01.6 | [ci_refactoring.md](../future_work/ci_refactoring.md), section 1.4, and test_definition_3_1.md: 3.1.1.2 |
+   | E01.6 | future_work/ci_refactoring.md: 1.4, and test_definition_3_1.md: 3.1.1.2 |
    | E01.7 | test_definition_1.md: 1.9.1.3, 1.9.1.5 and test_definition_3_1.md: 3.1.4.1 |
 
 7. **Pass criteria.**
-   1. Each entity E01.1-E01.7 has its file and section in the table of item 6, and the specification text there
-      answers each question of item 3 for that entity.
-   2. Each question of item 4 has its answer in the step that uses it.
+   1. Each entity E01.1-E01.7 has its file and section in the table of item: 6, and the specification text there
+      answers each question of item: 3 for that entity.
+   2. Each question of item: 4 has its answer in the step that uses it.
    3. Each test path `<harness tests>/...` and each verification command of Steps 02-12 agrees with the definitions
       of E01.1 and E01.2.
    4. The user approved each edit.
-   5. The last review of the changes of this step is clean, or the user overrode it ([plan.md](../plan.md), sections
-      3.3.4.4 and 3.3.4.5).
+   5. The last review of the changes of this step is clean, or the user overrode it (plan.md: 3.3.4.4-3.3.4.5).

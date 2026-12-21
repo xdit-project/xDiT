@@ -35,8 +35,8 @@ In Python `3.12.3`, torch `2.13.0+git3369fa2` and pytest `9.0.3`:
 
 ## How the facts were established
 
-CPU probes on 2026-12-14 with `/venv/bin/python` for facts 1 and 4 (fact 4 in the layout of
+CPU probes on 2026-12-14 with `/venv/bin/python` for item: facts 1, 4 (item: fact 4 in the layout of
 [pytest-conftest-scope_code.md](pytest-conftest-scope_code.md), test file `harness/harness_tests/test_probe_env.py`:
-4 passed), and reading the source of torch `2.13.0+git3369fa2` and pytest `9.0.3` for facts 2 and 3
+4 passed), and reading the source of torch `2.13.0+git3369fa2` and pytest `9.0.3` for item: facts 2-3
 (`grep -rn PYTHONPATH` in `torch/distributed/run.py`, `torch/distributed/elastic/` and `torch/distributed/launcher/`
 found nothing).

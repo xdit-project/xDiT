@@ -24,6 +24,6 @@ With `sys.modules["pkg"] = None` (an installed package `pkg`):
 
 Experiment on 2026-12-16 with `python -I` (Python 3.12.3) and the installed package `aiter`: `sys.modules["aiter"] =
 None`, then `import aiter`, `import aiter.ops`, `from aiter import x`, `find_spec("aiter")`, `find_spec("aiter.ops")`,
-each in a `try` block that prints the exception. For fact 4, with the block set, `packages_distributions()` mapped
-`aiter` to `amd-aiter`, and `version("amd-aiter")` returned its version. Fact 5 comes from reading the diffusers tree in `/app/external/diffusers` and the xDiT work tree
+each in a `try` block that prints the exception. For item: fact 4, with the block set, `packages_distributions()` mapped
+`aiter` to `amd-aiter`, and `version("amd-aiter")` returned its version. item: fact 5 comes from reading the diffusers tree in `/app/external/diffusers` and the xDiT work tree
 (commit `35117c0e`).

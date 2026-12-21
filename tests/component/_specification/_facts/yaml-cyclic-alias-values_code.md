@@ -22,11 +22,11 @@ for label, text in {"list": "v: &a [x, *a]", "mapping": "v: &a {k: *a}"}.items()
         w = "RecursionError"
     print(f"{label}: self-reference {inner is v}; deepcopy keeps cycle {c_inner is c}; json.dumps {j}; naive walk {w}")
 
-# Fact 5: a repeated value without a cycle.
+# yaml-cyclic-alias-values.md: fact 5: a repeated value without a cycle.
 s = yaml.safe_load("v: [&s [1], *s]")["v"]
 c = copy.deepcopy(s)
 print(s[0] is s[1], c[0] is c[1])
 ```
 
 Output: for both `list` and `mapping`: `self-reference True; deepcopy keeps cycle True; json.dumps ValueError: Circular
-reference detected; naive walk RecursionError`. Fact 5: `True True`.
+reference detected; naive walk RecursionError`. [yaml-cyclic-alias-values.md](yaml-cyclic-alias-values.md): fact 5: `True True`.

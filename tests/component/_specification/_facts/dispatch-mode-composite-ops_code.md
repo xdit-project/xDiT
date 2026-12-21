@@ -2,7 +2,7 @@
 
 Run with `python -I` on the CPU.
 
-Facts 1 and 2: the operations that a recording mode sees, by grad mode.
+[dispatch-mode-composite-ops.md](dispatch-mode-composite-ops.md): facts 1-2: the operations that a recording mode sees, by grad mode.
 
 ```python
 import torch, torch.nn.functional as F
@@ -38,11 +38,11 @@ inference_mode ['aten.randn.default', 'aten.randn.default', 'aten.linear.default
 grad (the same as no_grad)
 ```
 
-Fact 1, normal tensors: `x` and `w` made outside `inference_mode()`, then
+dispatch-mode-composite-ops.md: fact 1, normal tensors: `x` and `w` made outside `inference_mode()`, then
 `F.linear(x, w)`, `F.rms_norm(y, (16,))` and `F.group_norm(y.view(2, 8, 16), 2)` inside it gave
 `['aten.linear.default', 'aten.rms_norm.default', 'aten.view.default', 'aten.group_norm.default']`.
 
-Fact 4: the handler with `decompose()`, everything inside `inference_mode()`.
+dispatch-mode-composite-ops.md: fact 4: the handler with `decompose()`, everything inside `inference_mode()`.
 
 ```python
 class Rec(TorchDispatchMode):
@@ -75,7 +75,7 @@ Output:
 same result: True
 ```
 
-Fact 4.1 against 4.2: `decompose()` against the C++ composite kernel only, everything inside `inference_mode()`.
+dispatch-mode-composite-ops.md: fact 4.1 against fact 4.2: `decompose()` against the C++ composite kernel only, everything inside `inference_mode()`.
 
 ```python
 import torch, torch.nn.functional as F

@@ -12,8 +12,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HLS15, HLS16, HLS17, HLS20, HLS30, HLS40, RL10 ([requirements_RL.md](../requirements_RL.md)),
       TD120 ([requirements_TD.md](../requirements_TD.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM40.1 ([requirements_PM.md](../requirements_PM.md)), PM40.2, PM85, PM90, FD30.6 ([requirements_FD.md](../requirements_FD.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md) sections 2.5.5, 9 and 10;
-      [index.md](../index.md) section 3.5.
+   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.5.5, 9-10;
+      [index.md](../index.md): 3.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`statuses.md`: 1, 7-12; `files.md`: 16).
    4. Entities: E36.1-E36.3 and E36.5 (Step 36), E65.7 (Step 65).
 5. **Answers to single-step questions.**
@@ -36,7 +36,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       1. each call-level status record: the last status of the same call before the record is in the "Previous" set
          of its row (rows 1-17, 20, 26 and 27);
       2. a status that only B has (rows 10-15, 26 and 27: HLS15.1, HLS16.2, the "Writer" column, and
-         [instance_a.md](../instance_a.md) section 10.1) does not occur in a rank log of A;
+         instance_a.md: 10.1) does not occur in a rank log of A;
       3. each status name is in HLS17, which is the normative list of the statuses;
       4. the case-level records: rows 18, 19 and 22 have no record of the same case before them; row 21 has no record
          of the case or only call records before it; row 26 has no status of the same call before it, and the case
@@ -55,9 +55,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       2. whether the log has the record `case=<case_id> pass=true` (PI30);
       3. for each call of the case: the sequence of its statuses, the HLS16 class of the last status (from Step 37),
          the reasons, the basename of the outputs file of the capture from the second list of `files=` of the DUMPED
-         record, the basename `file=` of the REPLAYED record ([instance_a.md](../instance_a.md) section 9), and the
+         record, the basename `file=` of the REPLAYED record (instance_a.md: 9), and the
          `warnings=` texts with the rank (FD30.6, PM90);
-      4. the violations of item 3;
+      4. the violations of item: 6.3;
 
       and, for each instance and each rank, the instance-level status records with their reasons (HLS15.3) and the
       last `phase=` record (PM85). E65.7 gives the types and the names.
@@ -74,7 +74,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       status, each previous status outside its "Previous" set is a violation, also a missing previous status.
    3. A status of rows 10-15, 26 and 27 in a log of A is a violation; a status name that HLS17 does not list is a
       violation.
-   4. The rules of item 6.3.4 for the case-level records, one accepted and one rejected sequence for each row.
+   4. The rules of item: 6.3.4 for the case-level records, one accepted and one rejected sequence for each row.
    5. The aggregate: the two basenames, the reasons, `pass=true`, the last `phase=` record, the instance-level
       statuses, and the warnings: two texts in one record and no text in the next record of the call give two texts
       for the first record only ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.6, the
@@ -86,5 +86,5 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       defines.
    2. Checklist: each of the 27 rows of HLS17 is in the data with its "Previous" set as the requirement gives it,
       in one place (E36.5); the module has no parser, no HLS16 table, no fold and no rule for N of its own; N never
-      comes from a directory listing; the types follow E65.7; the answers of item 5 are implemented; the module
-      has no import of torch, xfuser or pytest (item 6.7).
+      comes from a directory listing; the types follow E65.7; the answers of item: 5 are implemented; the module
+      has no import of torch, xfuser or pytest (item: 6.7).

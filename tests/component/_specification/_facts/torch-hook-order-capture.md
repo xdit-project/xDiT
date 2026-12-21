@@ -37,7 +37,7 @@
 
 ## Consequences
 
-1. The pre-hook of [component_paths.md](../component_paths.md), section 5.2.2, gets the arguments as the caller passed
+1. The pre-hook of [component_paths.md](../component_paths.md): 5.2.2, gets the arguments as the caller passed
    them only if no global forward pre-hook and no later `prepend=True` pre-hook replaces them. A replay `m(...)` runs a
    global pre-hook again on saved inputs that already hold its change.
 2. A forward hook that code registers after the installation with the default order, for example the temporary CFG
@@ -54,5 +54,5 @@
 
 ## How the facts were established
 
-Code reading of torch 2.13.0+git3369fa2, lines 1745-1752 and 1782-1914 of the file of fact 1, and an experiment on 2026-12-18 with
+Code reading of torch 2.13.0+git3369fa2, lines 1745-1752 and 1782-1914 of the file of item: fact 1, and an experiment on 2026-12-18 with
 Python 3.12.3 and the same torch. The code is in [torch-hook-order-capture_code.md](torch-hook-order-capture_code.md).

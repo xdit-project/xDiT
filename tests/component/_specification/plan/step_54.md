@@ -27,7 +27,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       2.3.2); the definition of E52.3 decides.
    3. **Failure reason.** The step implements the part of E52.7 that needs a change of `run_in_pty()` or of the
       supervisor, if any.
-   4. Each change keeps the guarantees of Step 53.6.2 and the rule of Step 53.6.3 (HL130;
+   4. Each change keeps the guarantees of [step_53.md](step_53.md): 6.2 and the rule of step_53.md: 6.3 (HL130;
       [spec_update.md](../../spec_update.md) `prototype_changes.md`: 5).
    5. If the definitions of E52.3, E52.4 and E52.7 need no change of `terminal.py`, the step has no code. The
       implementing agent tells the user and proposes to close the step as "not needed".

@@ -21,8 +21,8 @@ runs `import harness` (code and commands in [pytest-subdir-conftest-import_code.
 2. In the import mode `importlib`, pytest imports this conftest as the module `harness_tests.conftest`; in the import
    mode `prepend`, as `conftest`.
 3. The import works because `harness/conftest.py` loads first, as the module `harness.conftest`, and thus puts the
-   package `harness` into `sys.modules` ([pytest-package-local-session.md](pytest-package-local-session.md), fact 2).
-   The `ModuleNotFoundError` of fact 3 of [pytest-package-local-session.md](pytest-package-local-session.md) needs the
+   package `harness` into `sys.modules` ([pytest-package-local-session.md](pytest-package-local-session.md): fact 2).
+   The `ModuleNotFoundError` of pytest-package-local-session.md: fact 3 needs the
    ini file in `harness/harness_tests/`, so that `harness/conftest.py` does not load.
 
 ## Consequences

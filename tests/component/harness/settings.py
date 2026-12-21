@@ -2,7 +2,7 @@
 
 The entry helper, the merge and its checks follow test_definition_3_1.md: 3.1. The layers of the xDiT settings of
 an instance follow test_definition_3_2.md: 3.2. The rules of the entry helper that have no counterpart in CI are
-here, and the code shared with CI is in `harness.ci_shared` (ci_refactoring.md, section 1.4).
+here, and the code shared with CI is in `harness.ci_shared` (future_work/ci_refactoring.md: 1.4).
 
 The configuration decorator uses this module during collection, so it imports no torch and no xfuser
 (test_definition_1.md: 1.8). Errors follow test_definition_1.md: 1.9.3: a value of a wrong type raises
@@ -81,7 +81,7 @@ class InstanceSettings:
     `settings`: the merged xDiT settings changed by the layers of the instance (test_definition_3_2.md: 3.2).
     `expected_flags`: the flags of only the settings that the layers set, so the first two items are `--model` and the
     model. `expected_fields`: the parser `dest` names of the settings that the layers set or remove
-    (instance_a.md, sections 2.2.3 and 3.4.3).
+    (instance_a.md: 2.2.3, 3.4.3).
 
     Only the attribute bindings are frozen; the values are plain mutable containers that the receiver owns.
     """
@@ -102,7 +102,7 @@ def _apply_layers(
     """Set `set_args` and remove `removed_args` in the `args` of a copy of `merged`.
 
     The layers of every instance go through this one call, so the settings, `expected_flags` and `expected_fields`
-    come from the same keys (instance_a.md, section 3.4.3.1.4). The key order is the order of a `dict` update (Q08.1).
+    come from the same keys (instance_a.md: 3.4.3.1.4). The key order is the order of a `dict` update (Q08.1).
     Preconditions: `merged` is the result of `merge_settings()` (layer 1), not the settings of another instance;
     `set_args` holds the set settings of all layers of the instance in layer order, for example
     `{**_FORCED_ARGS, **<layer-3 settings>}` for B; `set_args` and `removed_args` are disjoint, because a key that is

@@ -158,7 +158,9 @@ class xFuserZSingleStreamAttnProcessor:
         value = attn.to_v(hidden_states)
         return tuple(x.unflatten(-1, (attn.heads, -1)) for x in (query, key, value))
 
-    def _attend_token_major(self, attn: Attention, query, key, value, freqs_cis, world: int) -> torch.Tensor:
+    def _attend_token_major(
+        self, attn: Attention, query, key, value, freqs_cis, world: int, attention_mask=None
+    ) -> torch.Tensor:
         """A bare all-to-all around the backend: Q/K/V travel in the layout the backend reads in place.
 
         Head-major tensors cost a copy of each of Q, K and V after the input exchange and one of the
@@ -168,12 +170,13 @@ class xFuserZSingleStreamAttnProcessor:
         dtype = query.dtype
         query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis, send_world=world)
         query, key = query.to(dtype), key.to(dtype)
-        return USP_bshd(query, key, to_send_layout(value, world), self.attention_kwargs, batch=batch, heads=heads)
+        attention_kwargs = key_padding_attention_kwargs(self.attention_kwargs, attention_mask)
+        return USP_bshd(query, key, to_send_layout(value, world), attention_kwargs, batch=batch, heads=heads)
 
     def _attend_head_major(
         self, attn: Attention, query, key, value, freqs_cis, world: int, attention_mask=None
     ) -> torch.Tensor:
-        """Everything else goes through USP: no Ulysses, a key-padding mask, FP8 comms, SDMA, ring, PipeFusion's KV cache."""
+        """Everything else goes through USP: no Ulysses, FP8 comms, SDMA, ring, PipeFusion's KV cache."""
         query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis)
 
         # Cast to correct dtype
@@ -225,9 +228,8 @@ class xFuserZSingleStreamAttnProcessor:
         # falls back to the unfused diffusers path (norm then complex rope) whenever the FlyDSL stack is
         # absent or the shape is out of envelope, so it is numerically interchangeable with that code.
         world = get_ulysses_parallel_world_size()
-        # A key-padding mask differs per batch row, which the token-major path folds into the heads.
-        if world > 1 and attention_mask is None and plain_ulysses_exchange(attn):
-            hidden_states = self._attend_token_major(attn, query, key, value, freqs_cis, world)
+        if world > 1 and plain_ulysses_exchange(attn):
+            hidden_states = self._attend_token_major(attn, query, key, value, freqs_cis, world, attention_mask)
         else:
             hidden_states = self._attend_head_major(attn, query, key, value, freqs_cis, world, attention_mask)
         hidden_states = hidden_states.to(dtype)

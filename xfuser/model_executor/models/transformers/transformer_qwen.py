@@ -136,9 +136,7 @@ class xFuserQwenDoubleStreamAttnProcessor(QwenDoubleStreamAttnProcessor2_0):
 
     def _joint_attention(self, attn, query, key, value) -> torch.Tensor:
         """Ulysses attention of the joint ``[B, S/P, H, D]`` Q/K/V; returns ``[B, S/P, H, D]``."""
-        # Per-row key packing or masks describe a [B, S] key layout, which folding the batch into the heads would break.
-        per_row_keys = any(self.attention_kwargs.get(name) is not None for name in ("indices_k", "attn_mask"))
-        if not per_row_keys and plain_ulysses_exchange(attn):
+        if plain_ulysses_exchange(attn):
             world = get_ulysses_parallel_world_size()
             send = (to_send_layout(x, world) for x in (query, key, value))
             out = USP_bshd(*send, self.attention_kwargs, batch=query.shape[0], heads=attn.heads)

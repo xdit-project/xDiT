@@ -403,6 +403,18 @@ def USP_pair(qkv_a, qkv_b, kwargs_a=None, kwargs_b=None):
     return tuple(_packed_output_all_to_all(outs))
 
 
+def _swap_leading_dims(x):
+    """``[M, N, H, D]`` -> ``[N, M, H, D]``, contiguous when ``x`` is; a view when M or N is 1.
+
+    A strided copy costs per element, so it moves the rows as int64: on B200 a bf16 copy takes a
+    third to two thirds of the time.
+    """
+    if 1 in x.shape[:2]:
+        return x.transpose(0, 1)
+    rows = x.flatten(2).view(torch.int64).transpose(0, 1).contiguous()
+    return rows.view(x.dtype).unflatten(2, x.shape[2:])
+
+
 def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Optional[int] = None):
     """Ulysses attention on token-major send buffers; returns ``[B, S/P, H*D]``.
 
@@ -412,14 +424,16 @@ def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Op
     ``[1, S, B * H'/P, D]`` tensor the backend reads in place, and the backend's BSHD output is
     already the output all-to-all's send buffer, so the head-major transposes and copies USP pays
     on both sides go away. ``batch`` is the number of batch entries folded into the head axis and
-    ``heads`` the head count before padding. Falls back to USP whenever the exchange is not a
-    plain all-to-all.
+    ``heads`` the head count before padding. An ``attn_mask`` or packed keys differ per batch entry,
+    so with either the backend gets the entries as ``[B, S, H'/P, D]``: the exchange stays the same,
+    but reading its buffers costs a copy. Falls back to USP whenever the exchange is not a plain
+    all-to-all.
     """
     world, local_len, local_heads, head_dim = query.shape
     if not _plain_ulysses_exchange() or world != get_ulysses_parallel_world_size():
 
         def head_major(x):
-            return x.transpose(0, 1).reshape(1, local_len, world * local_heads, head_dim).transpose(1, 2)
+            return from_send_layout(x, batch).unflatten(-1, (-1, head_dim)).transpose(1, 2)
 
         out = USP(
             head_major(query),
@@ -430,11 +444,15 @@ def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Op
             attention_kwargs=attention_kwargs,
             combine_qkv_a2a=True,
         )
-        out = out.transpose(1, 2).reshape(local_len, world, local_heads, head_dim).transpose(0, 1)
-        return from_send_layout(out, batch, heads)
+        return out.transpose(1, 2)[:, :, :heads].flatten(2)
+
+    kwargs = attention_kwargs or {}
+    per_entry_keys = kwargs.get("attn_mask") is not None or kwargs.get("indices_k") is not None
+    rows = batch if per_entry_keys else 1
 
     def exchange_in(x):
-        return _sdpa_all_to_all_single(x).view(1, world * local_len, local_heads, head_dim).transpose(1, 2)
+        x = _sdpa_all_to_all_single(x).view(world * local_len, rows, local_heads // rows, head_dim)
+        return _swap_leading_dims(x).transpose(1, 2)
 
     query, key, value = exchange_in(query), exchange_in(key), exchange_in(value)
     backend = get_runtime_state().attention_backend
@@ -442,7 +460,7 @@ def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Op
     out, _ = _get_attention_function()(
         query, key, value, dropout_p=0.0, is_causal=False, joint_attn_kwargs=None, attention_kwargs=attention_kwargs
     )
-    out = out.transpose(1, 2).contiguous().view(world, local_len, local_heads, head_dim)
+    out = _swap_leading_dims(out.transpose(1, 2)).contiguous().view(world, local_len, local_heads, head_dim)
     return from_send_layout(_sdpa_all_to_all_single(out), batch, heads)
 
 

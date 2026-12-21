@@ -17,7 +17,7 @@ instance A. B runs the same program, with its own steps at the extension points 
       ([base_model.py:536](../../../xfuser/model_executor/models/runner_models/base_model.py#L536-L536),
       [base_model.py:1063-1065](../../../xfuser/model_executor/models/runner_models/base_model.py#L1063-L1065)); this
       does not affect the Wan2.2 configurations of [index.md](index.md): 2.2.3;
-   2. the interception and the capture of the calls of the cases (CP85, RL60). The capture includes the device
+   2. the interception and the capture of the calls of the cases (CP85, [requirements_RL.md](requirements_RL.md): RL60). The capture includes the device
       synchronizations before and directly after each captured call (RL65.1, RL65.3), which change the asynchronous
       timing around these calls;
    3. the differences of the rank program from `main()` of the xDiT runner (item: 2.1.3);
@@ -219,7 +219,7 @@ All modules are in the harness package (test_definition_1.md: 1.3).
    | `pause_audit()` | Returns a re-entrant context manager. Entered inside `Capture.call_started()` and `Capture.call_ended()` around harness work (`save_inputs()`, `save_outputs()`, `get_rng_states()`, synchronizations; item: 5.2). | Returns `contextlib.nullcontext()`. | Temporarily suspends IB30 warnings while harness capture code runs inside `runner.run()`. |
    | `after_run_shared(rank) -> tuple[object, object]` | Before the gather of RL80 (item: 6.1.2). `rank` is `int(LOCAL_RANK)`. Returns `(shared_value, local_state)`. `shared_value` goes into the gather, so pickle must be able to save it; `local_state` is passed directly to `lists_of_a()`. | Returns `(None, None)`. | Reads the rank log of rank `rank` of A, returning `(shared_value, local_state)` where `shared_value` holds the DUMPED and CASE_CALLS_MISMATCH call identifiers of rank `rank` of A and `local_state` holds the `(call_id, case_id)` DUMPED items in file order (item: 6.4.1). |
    | `lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases) -> ListsOfA` | After the CASE_CALLS_MISMATCH records (item: 6.1.6). `gathered_shared` holds the `shared_value` results of all ranks in rank order; `local_state` is the second element returned by `after_run_shared(rank)`. | Returns `ListsOfA([], {}, [])`. | Returns the list of A's calls, the calls for CALL_A_NOT_APPROPRIATE, and the calls for CALL_A_NOT_FOUND (item: 6.4.2). |
-   | `dumped_call_settled(call_id: str, paths: tuple[str, ...]) -> None` | Directly after CASE_CALLS_MISMATCH (item: 6.3), REPLAYED, CALL_A_NOT_APPROPRIATE (item: 7.1), and after RL65.2 synchronization on replay failures of A's inputs (item: 7.3.3). In B, these are the records that settle a DUMPED call (HLS16). The statuses of the fidelity check, which settle the call in A, are not places of this method. `paths` is a flat tuple of the absolute path strings from the field `files=` of the DUMPED record (item: 5.8). No DUMPED call settles in phase=run (HLS17 rows 5 and 20). | Nothing. | Deletes the files of `paths` (RL120). |
+   | `dumped_call_settled(call_id: str, paths: tuple[str, ...]) -> None` | Directly after CASE_CALLS_MISMATCH (item: 6.3), REPLAYED, CALL_A_NOT_APPROPRIATE (item: 7.1), and after RL65.2 synchronization on replay failures of A's inputs (item: 7.3.3). In B, these are the records that settle a DUMPED call ([requirements_HLS.md](requirements_HLS.md): HLS16). The statuses of the fidelity check, which settle the call in A, are not places of this method. `paths` is a flat tuple of the absolute path strings from the field `files=` of the DUMPED record (item: 5.8). No DUMPED call settles in phase=run (HLS17.5, HLS17.20). | Nothing. | Deletes the files of `paths` (RL120). |
    | `cast_inputs_of_a(args, kwargs) -> tuple[tuple, dict]` | RL100.2 of the replay of the inputs of A, after the read (item: 7.2.2.2). `args` and `kwargs` are the inputs of A of the read. The replay uses the result. Contract: the method does not mutate `args`, `kwargs` or the objects in them. The result has the structure of `args` and `kwargs`, with one object for each object that they contain several times (FD30.1), and each tensor that the method does not cast stays the same object. Thus `alignment_warnings()` identifies tensors created by the cast by object identity (item: 7.5): if the method mutated a container of `args` or `kwargs` in place to hold a cast tensor, `alignment_warnings()` would reach that cast tensor while walking `read.args`/`read.kwargs` and mistakenly check its alignment. | Returns `(args, kwargs)`. A never calls it, because its list of A's calls is empty (item: 7.1.4). | Casts the inputs to the reference dtype (IB18) and keeps their layout (FD30.1). |
 
 2. An exception of an extension point ends the rank, as item: 2.7 says. One method differs: an `Exception` of
@@ -633,7 +633,7 @@ for each call (TD100.3). Then `run_phase()` of `harness/capture.py` does the ste
    (component_paths.md: 4.1). `cases` is the field `cases` of the rank input: the
    selected cases in the order of `components` (item: 2.2.3). For each case of `cases` that has an entry in
    `PathResolution.errors`, in the order of `cases`, the rank writes
-   `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` (CP140, HLS17 row 18). Such a case gets no interception
+   `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` (CP140, HLS17.18). Such a case gets no interception
    and no NOT_REACHED (RL60), because it is not in the unseen cases set (item: 5.2.1.1).
 2. **Capture and tracker.** The rank makes the capture (item: 5.2) with the cases without a path error and `points`
    (item: 2.4). Then it makes `CallTracker(resolution, capture)`, which installs the interceptions
@@ -779,7 +779,7 @@ to which they apply, and its record gives the problem (item: 5.5).
       the quantized and sub-byte integer dtypes through `is_supported_tensor()`, and `float4_e2m1fn_x2`/`bits*` in
       `save_outputs()`, because the harness cannot save or compare them.
    3. MX data that is packed into `torch.uint8` has a permitted dtype, so the check does not find it
-      ([future_work/index.md](future_work/index.md), section 2.14).
+      ([future_work/index.md](future_work/index.md): 2.14).
 4. **Storages that overlap** (FD30.5).
    1. The check uses the distinct storages of the input tensors of the run, as `torch.save()` counts them: by the
       storage behind the Python object (`storage._cdata`,
@@ -909,7 +909,7 @@ to which they apply, and its record gives the problem (item: 5.5).
 
 ### 5.5 UNSUPPORTED and CALL_EXCEPTION
 
-1. **Conditions of UNSUPPORTED** (RL60, HLS17 row 3).
+1. **Conditions of UNSUPPORTED** (RL60, HLS17.3).
 
    | RL60 step | Condition | Section |
    |---|---|---|
@@ -925,7 +925,7 @@ to which they apply, and its record gives the problem (item: 5.5).
    | 4 | The open or the write of the outputs file fails. | 5.4.2, 5.4.3 |
 
    The rank writes `status=UNSUPPORTED case=<case_id> call=<call_id> reason=<reason>` when the call returns, also for
-   a problem of step 2 (RL60). The reason names the problem, and the input or the output if there is one (item: 5.3.7). For an exception that is not a problem of the data, the record also has `traceback=` (item: 5.5.2). If the call
+   a problem in RL60.2. The reason names the problem, and the input or the output if there is one (item: 5.3.7). For an exception that is not a problem of the data, the record also has `traceback=` (item: 5.5.2). If the call
    raises, CALL_EXCEPTION replaces this record (item: 5.5.3).
 2. **Exceptions of the saves.** `save_inputs()` and `save_outputs()` raise `UnsupportedData` for the problems of the
    data, and `check_basename_length()` raises `ValueError` for a basename that is too long (item: 5.3.2.1). The
@@ -933,12 +933,12 @@ to which they apply, and its record gives the problem (item: 5.5).
    message. `capture.py` turns every other `Exception` of a save into the reason of UNSUPPORTED, also an exception
    that is not `UnsupportedData`, for example an `OSError` or an out-of-memory error. The reason then has the type and
    the message of the exception, and the record also has the field `traceback=` with the formatted traceback of the
-   exception, as CALL_EXCEPTION has (item: 5.5.3). Reasons: HLS17 row 3 covers each call whose data the rank cannot dump,
+   exception, as CALL_EXCEPTION has (item: 5.5.3). Reasons: HLS17.3 covers each call whose data the rank cannot dump,
    and `call_started()` must not raise (component_paths.md: 5.5.4). An exception that is not a problem of the
    data can come from a defect of the harness or from the environment, and the traceback helps to find it (HL80).
 3. **CALL_EXCEPTION** (RL60, RL65.1). The record is `status=CALL_EXCEPTION case=<case_id> call=<call_id>
    reason=<type>: <message> traceback=<text>`, with the type and the message of the exception, as in the record
-   `exception=` (item: 2.6.2). If step 2 found a problem, the reason also names it, and the record replaces
+   `exception=` (item: 2.6.2). If the rank found a problem in RL60.2, the reason also names it, and the record replaces
    UNSUPPORTED (RL60). The field `traceback=` has the formatted traceback of the exception. Reason for a separate
    field: the traceback helps to debug the call (HL80), and the reason goes into the message of PM70, where a long
    traceback would make the message hard to read.
@@ -1004,7 +1004,7 @@ to which they apply, and its record gives the problem (item: 5.5).
    4. `dumped_paths(call_id) -> tuple[str, ...]`: a flat tuple of the absolute path strings of the files in the field
       `files=` of the DUMPED record of the call, that is `config_dir` (item: 2.2.3) joined with each basename.
       `dumped_call_settled()` gets them (item: 2.4).
-2. No DUMPED call settles in phase=run (HLS17 rows 5 and 20), so the rank does not call `dumped_call_settled()` in
+2. No DUMPED call settles in phase=run (HLS17.5, HLS17.20), so the rank does not call `dumped_call_settled()` in
    this phase.
 3. Failed writes unlink newly created partial files (item: 5.3.8, 5.4.2). Any remaining files of a call without
    DUMPED (for example an inputs file whose call later raised CALL_EXCEPTION or failed RL60.4) stay until a fresh run
@@ -1040,7 +1040,7 @@ instance as a hang, and the reason of HANGED would name the deadline `after_run`
 the UNRESOLVABLE_PATH records (item: 5.1.5), the object of the extension points (item: 2.4), the writer of the rank
 log (item: 2.5), the rank number `int(LOCAL_RANK)`, and W (item: 2.6.1.2). It does these steps in this order:
 
-1. **NOT_REACHED** (RL80, IA30, HLS17 row 19). For each case of the unseen cases set (item: 5.8.1.1), in the order
+1. **NOT_REACHED** (RL80, IA30, HLS17.19). For each case of the unseen cases set (item: 5.8.1.1), in the order
    of `cases`, the rank writes `status=NOT_REACHED case=<case_id>`. A case with UNRESOLVABLE_PATH is not in this set
    (item: 5.1.1), so it gets no NOT_REACHED (RL60).
 2. **What the rank shares.** `replay_items` is the replay list (item: 5.8.1.3) as a list of `(call_id, case_id)`
@@ -1084,7 +1084,7 @@ log (item: 2.5), the rank number `int(LOCAL_RANK)`, and W (item: 2.6.1.2). It do
       rank (item: 6.4.3.2).
 
    In A, `lists` is `ListsOfA([], {}, [])`. item: 6.4.2 gives the result in B.
-7. **CALL_A_NOT_FOUND** (RL80, HLS17 row 26). For each `(call_id, case_id)` of `lists.not_found`, in its order, the
+7. **CALL_A_NOT_FOUND** (RL80, HLS17.26). For each `(call_id, case_id)` of `lists.not_found`, in its order, the
    rank writes `status=CALL_A_NOT_FOUND case=<case_id> call=<call_id>`. These are the last records of the phase
    (RL80). These calls have no DUMPED in B, so the rank calls no `dumped_call_settled()` for them.
 8. **Result.** `after_run_phase()` returns the 3-tuple `(comparison.final, lists.calls, lists.not_appropriate)`, and
@@ -1176,13 +1176,13 @@ function: it uses only its argument, and it uses no torch, no rank log and no pr
 
 1. For each mark of `comparison.marks[rank]`, in order, the rank writes
    `status=CASE_CALLS_MISMATCH case=<case_id> call=<call_id>`, adding `reason=<reason>` when `mark.reason is not None`
-   and omitting the `reason=` field (not writing `reason=null`) when `mark.reason is None` (RL80, HLS17 row 20). A rank
+   and omitting the `reason=` field (not writing `reason=null`) when `mark.reason is None` (RL80, HLS17.20). A rank
    writes only the marks of its own calls (RL80).
 2. In each step of item: 6.2.3.2, the mark of the current call of the rank comes first, with the reason. The other
    marks of the step follow without a reason, in the order of the replay list of the rank.
 3. Each marked call has DUMPED, because it is in the replay list (item: 5.2.4.4). After each record, the rank calls
    `dumped_call_settled()` (item: 6.1.5). In B, this deletes the data files of the call (RL120).
-4. CASE_CALLS_MISMATCH settles the call in A and in B (HLS16, HLS17 row 20). The call gets no fidelity check and, in
+4. CASE_CALLS_MISMATCH settles the call in A and in B (HLS16, HLS17.20). The call gets no fidelity check and, in
    B, no replay of the inputs of A. Its case cannot pass.
 
 ### 6.4 Variant of B
@@ -1216,7 +1216,7 @@ for these places, so its methods return `(None, None)` and an empty `ListsOfA`.
       index.md: 3.4.2.2). The second result maps each other call of
       `final_replay_list`, in its order, to `(missing_dumped_ranks, mismatched_ranks)` — the ranks of A without DUMPED
       for the call and the ranks of A with CASE_CALLS_MISMATCH for the call, each in ascending order. item: 7 writes
-      CALL_A_NOT_APPROPRIATE for these calls, and its `reason=` names these ranks (RL100, HLS17 row 27).
+      CALL_A_NOT_APPROPRIATE for these calls, and its `reason=` names these ranks (RL100, HLS17.27).
    2. `calls_not_found(dumped_of_a: list[tuple[str, str]], recorded_calls: set[str], case_level_cases: set[str]) -> list[tuple[str, str]]`,
       with `local_state` as `dumped_of_a` (validating unique `call_id`s with `ValueError`). The result is the items of
       `dumped_of_a` whose call identifier is not in `recorded_calls` and whose case identifier is not in
@@ -1230,7 +1230,7 @@ for these places, so its methods return `(None, None)` and an empty `ListsOfA`.
       no CALL_A_NOT_FOUND.
    2. When the rank is in phase=after_run, the case-level statuses in its rank log are UNRESOLVABLE_PATH and
       NOT_REACHED (HLS15.2). The launcher writes FAILED_TO_START and the case-level UNSUPPORTED only after the
-      instance ends (TD120; HLS17 rows 21 and 22).
+      instance ends (TD120; HLS17.21-HLS17.22).
 4. The list of A's calls is the same on all ranks of B, because `final_replay_list` and `gathered_shared` are the same
    on all ranks (RL80).
 5. Calls that any rank of A marked with CASE_CALLS_MISMATCH are excluded from the list of A's calls, so B does not
@@ -1268,12 +1268,12 @@ writes `phase=replay` with `start_phase("replay")` (RL20). Then
 `replay_phase(lists, capture, tracker, points, writer, instance, config_dir, rank)` of `harness/replay.py` does the
 steps of item: 7.1:
 
-1. `lists` is the 3-tuple `(final, calls, not_appropriate)` of item: 6.1.8: the final replay list, the list of A's
-   calls, and the map from each call for CALL_A_NOT_APPROPRIATE to `(missing_dumped_ranks, mismatched_ranks)` (item: 6.4.2.1);
-2. `capture` is the capture with its state after the run (item: 5.8);
-3. `tracker` is the `CallTracker` that `run_phase()` returns (item: 5.1.5);
-4. `points` is the object of the extension points (item: 2.4), and `writer` is the writer of the rank log (item: 2.5);
-5. `instance` and `config_dir` are fields of the rank input (item: 2.2.3), and `rank` is `int(LOCAL_RANK)`.
+- `lists` is the 3-tuple `(final, calls, not_appropriate)` of item: 6.1.8: the final replay list, the list of A's
+  calls, and the map from each call for CALL_A_NOT_APPROPRIATE to `(missing_dumped_ranks, mismatched_ranks)` (item: 6.4.2.1);
+- `capture` is the capture with its state after the run (item: 5.8);
+- `tracker` is the `CallTracker` that `run_phase()` returns (item: 5.1.5);
+- `points` is the object of the extension points (item: 2.4), and `writer` is the writer of the rank log (item: 2.5);
+- `instance` and `config_dir` are fields of the rank input (item: 2.2.3), and `rank` is `int(LOCAL_RANK)`.
 
 The rank is still inside the `torch.inference_mode()` block of item: 2.6.1.4, so the replays, with the reads and the casts of RL100.2, run under `torch.inference_mode()` (RL90). Only the call `target(*args, **kwargs)` in RL100.4 enters `points.model_execution_context()` (item: 7.2.4), so B's dtype audit (IB30) checks component execution without seeing harness data-file reads, casts, barriers, saves, or comparisons. When `replay_phase()` returns, the rank continues with item: 8.1.
 
@@ -1293,7 +1293,7 @@ time out while peer ranks legitimately execute under `call`. The records of this
 
 1. **Fidelity checks** (RL90, IA40). For each call of `final`, in its order, the rank runs the procedure of item: 7.2
    as a fidelity check.
-   1. **CALL_A_NOT_APPROPRIATE** (RL100, HLS17 row 27). If the call is a key of `not_appropriate`,
+   1. **CALL_A_NOT_APPROPRIATE** (RL100, HLS17.27). If the call is a key of `not_appropriate`,
       directly after the procedure and before the procedure of the next call:
       1. the rank writes `status=CALL_A_NOT_APPROPRIATE case=<case_id> call=<call_id> reason=<reason>`. The procedure
          ends with the status of item: 7.2.6, or with the barrier of item: 7.2.5 when a failure status replaced item: 7.2.6 (item: 7.3.3.4), so the record comes at the place that RL100 gives. `<reason>` names the ranks of A without DUMPED
@@ -1302,7 +1302,7 @@ time out while peer ranks legitimately execute under `call`. The records of this
       2. then the rank calls `dumped_call_settled(call_id, capture.dumped_paths(call_id))` (item: 2.4).
 2. **Replays of the inputs of A** (RL90). Then, for each call of `calls`, in its order, the rank runs the procedure of
    item: 7.2 as a replay of the inputs of A. The record that ends the procedure, REPLAYED or a failure status, settles
-   the call (HLS17 rows 11-15). The rank calls `dumped_call_settled(call_id, capture.dumped_paths(call_id))` directly
+   the call (HLS17.11-HLS17.15). The rank calls `dumped_call_settled(call_id, capture.dumped_paths(call_id))` directly
    after REPLAYED (item: 7.2.7), or after RL65.2 synchronization (and RNG restoration in item: 7.2.4) on a failure status
    (item: 7.2.4, 7.3.3.3).
 3. **Lock step** (RL100). All ranks run the same procedures in the same order. `final` (item: 6.2.5.1), `calls`
@@ -1620,7 +1620,7 @@ each difference, and an empty list when the outputs are bitwise equal.
    2. a call can stay open only when an exception that is not an `Exception`, for example `KeyboardInterrupt`, passes
       the interception without `call_ended()`, and code of the pipeline catches it
       (component_paths.md: 5.5.6). Its ABOUT_TO_START is then the last status, and
-      the case cannot pass anyway (HLS17 row 1).
+      the case cannot pass anyway (HLS17.1).
 
    Thus after a crash or a hang in the cleanup, the launcher appends the instance-level CRASHED or HANGED (TD120.2),
    which gives no outcome by itself (HLS15.3), and appends a call-level status only to an open call of item: 8.4.2. The
@@ -1633,10 +1633,10 @@ each difference, and an empty list when the outputs are bitwise equal.
 
 For each call and each rank r, the test function compares the outputs of A with the outputs of B (TM10, PM60):
 
-1. the outputs of A: the outputs file of the capture of rank r of A (item: 5.4). Its basename is the item of the
-   second list of `files=` of the DUMPED record of the call in the rank log of rank r of A (item: 5.2.4.4);
-2. the outputs of B: the outputs file of the replay of the inputs of A on rank r of B (item: 7.2.4). Its basename is
-   the field `file=` of the REPLAYED record of the call in the rank log of rank r of B.
+- the outputs of A: the outputs file of the capture of rank r of A (item: 5.4). Its basename is the item of the
+  second list of `files=` of the DUMPED record of the call in the rank log of rank r of A (item: 5.2.4.4);
+- the outputs of B: the outputs file of the replay of the inputs of A on rank r of B (item: 7.2.4). Its basename is
+  the field `file=` of the REPLAYED record of the call in the rank log of rank r of B.
 
 The test function reads both files with `read_outputs()` (item: 7.4.2), so it gets them on the CPU, as a `dict` from
 the output names of TM40 to the leaves (note that empty containers produce no keys under leaf-only TM40 flattening, as
@@ -1681,8 +1681,8 @@ A rank writes the statuses of these rows of HLS17. [statuses.md](statuses.md) de
 | 26 | CALL_A_NOT_FOUND | 6.1.7 |
 | 27 | CALL_A_NOT_APPROPRIATE | 7.1.1.1 |
 
-1. Only B writes rows 10-15, 26 and 27, because only B has a list of A's calls, calls for CALL_A_NOT_APPROPRIATE and
+1. Only B writes the statuses of HLS17.10-HLS17.15, HLS17.26-HLS17.27, because only B has a list of A's calls, calls for CALL_A_NOT_APPROPRIATE and
    calls for CALL_A_NOT_FOUND (item: 6.1.6, 7.1.4). The shared rank program has no check of the instance for them
    (item: 2.4.1).
-2. The launcher writes rows 16, 17, 21, 22, 24 and 25 ([processes.md](processes.md)).
+2. The launcher writes the statuses of HLS17.16-HLS17.17, HLS17.21-HLS17.22, HLS17.24-HLS17.25 ([processes.md](processes.md)).
 3. The record `exception=` of item: 2.7.2 has no status (HLS30).

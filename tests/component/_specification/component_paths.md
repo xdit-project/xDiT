@@ -134,9 +134,9 @@ A call of a tracked element follows one of two rules (CP15):
 
 The **owner object** of an element under the attribute rule (CP15):
 
-1. If the object of the element is a bound method (`isinstance(obj, types.MethodType)`), the owner is `obj.__self__`.
-2. Otherwise, the owner is the object of the element before it in the path, or the runner model object for the first
-   element.
+- If the object of the element is a bound method (`isinstance(obj, types.MethodType)`), the owner is `obj.__self__`.
+- Otherwise, the owner is the object of the element before it in the path, or the runner model object for the first
+  element.
 
 Examples:
 
@@ -214,7 +214,7 @@ The rank tests items 2-3 of the “Which rule applies” list during the path ch
    3. the overlap (item: 4.4; CP120).
 3. The result is a `PathResolution`:
    1. `errors`: a mapping from the case identifier to the reason, for each case with a path error. The rank writes
-      `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` for each of them (CP140, HLS17 row 18). Such a case
+      `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` for each of them (CP140, [requirements_HLS.md](requirements_HLS.md): HLS17.18). Such a case
       gets no interception and no NOT_REACHED (RL60).
    2. The resolved paths without a path error, with the objects, the rules, the owner objects and the parents of
       their elements. `CallTracker` uses them (item: 5).
@@ -227,7 +227,7 @@ The rank tests items 2-3 of the “Which rule applies” list during the path ch
    be valid when it is the only selected path, and have a path error when an earlier path of `components` is also
    selected. The user is responsible for the selection (HL15).
 5. A path must resolve in A and in B (CP140). A and B check their paths separately, so a path can have a path error in
-   only one of them. The case then cannot pass (HLS17 row 18, IB10.6).
+   only one of them. The case then cannot pass (HLS17.18, IB10.6).
 6. An exception in `resolve_paths()` that is not a path error, for example from an undo of item: 4.2.4, ends
    the rank. This is a crash (IA80).
 
@@ -278,11 +278,11 @@ model object. For each element:
 is not where the path leads, and calls that read the attribute as the path names it do not reach the wrapper. A read
 on the owner object cannot show this. Probes in Python 3.12 showed two such cases:
 
-1. A bound method whose `__self__` is a class, for example a classmethod: the wrapper goes to the class, and the read
-   through the path returns a new bound method.
-2. A bound method that code stored on another object than its `__self__`, for example `holder.cb = other.method`:
-   the wrapper goes to `other.cb`, which no call reads. A bound method that code stored under another name on its
-   `__self__`, for example `holder.cb = holder.method`, passes the read: the wrapper goes to `holder.cb`.
+- A bound method whose `__self__` is a class, for example a classmethod: the wrapper goes to the class, and the read
+  through the path returns a new bound method.
+- A bound method that code stored on another object than its `__self__`, for example `holder.cb = other.method`:
+  the wrapper goes to `other.cb`, which no call reads. A bound method that code stored under another name on its
+  `__self__`, for example `holder.cb = holder.method`, passes the read: the wrapper goes to `holder.cb`.
 
 With the read through the path, both cases get a path error with a clear reason.
 
@@ -362,7 +362,7 @@ Each reason starts with the requirement ID and names the element as the path wri
    counters are 0 before the run, and the replays do not count (CP80.1, CP85).
 4. The interceptions stay installed until the rank ends. Reason: code can wrap an attribute again after the
    installation, and then the harness wrapper is a part of a chain. A removal could break this chain
-   ([future_work/index.md](future_work/index.md), section 2.23).
+   ([future_work/index.md](future_work/index.md): 2.23).
 5. If torch raises an exception during the registration of a hook, the rank ends. This is a crash (IA80), not a path
    error, because CP15 has no test for hooks.
 6. **One thread.** The counters have no lock. Assumption (not verified): xDiT calls the components from one thread.
@@ -497,7 +497,7 @@ class CallObserver(Protocol):
    to the caller (CP85.1.3, RL60). `call_ended()` can also end the rank (RL65.2).
 6. The three mechanisms handle only `Exception`, as torch does for an `always_call` hook. Another exception, for
    example `KeyboardInterrupt`, passes without `call_ended()`. It usually ends the rank. If code catches it, the call
-   stays open, and the case cannot pass (HLS17, row 1).
+   stays open, and the case cannot pass (HLS17.1).
 7. Each tracked element has its own interception. If an exception passes through several open calls of selected
    cases, each of these calls gets its own `call_ended()` with the exception (RL60).
 
@@ -533,7 +533,7 @@ class CallObserver(Protocol):
 2. class swap: the object, so the replay calls `obj(*args, **kwargs)`;
 3. attribute wrapper: the original value of item: 5.4, not the attribute. Reason: code can wrap the attribute again
    after the installation, and then the attribute holds another wrapper
-   ([future_work/index.md](future_work/index.md), section 2.23).
+   (future_work/index.md: 2.23).
 
 Counting is off during the replays, so the interceptions only call the original (item: 5.1.3).
 
@@ -632,8 +632,8 @@ Counting is off during the replays, so the interceptions only call the original 
    other ranks dump get CASE_CALLS_MISMATCH (RL80). If it happens in B only, the missing calls that A dumped get
    CALL_A_NOT_FOUND in B, unless the case has a case-level status (RL80). If it happens in A only, the calls of the final
    replay list of B that some rank of A did not dump get CALL_A_NOT_APPROPRIATE in B when their fidelity check ends (RL100).
-7. [future_work/index.md](future_work/index.md), section 2.15, describes the limitation of item: 7.2-7.4 and a solution.
-   Section 2.23 describes a detection of the lost interceptions of item: 7.6.
+7. future_work/index.md: 2.15 describes the limitation of item: 7.2-7.4 and a solution.
+   future_work/index.md: 2.23 describes how to detect the lost interceptions of item: 7.6.
 
 ## 8. Case identifiers and test case IDs
 

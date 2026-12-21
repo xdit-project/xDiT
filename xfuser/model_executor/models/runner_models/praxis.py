@@ -127,25 +127,31 @@ class xFuserPraxisModel(xFuserInterfaceModel):
         return policy.eval().requires_grad_(False)
 
     def _post_load(self) -> None:
-        self._negatives = {}
-        from xfuser.core.distributed import get_cfg_group, get_classifier_free_guidance_world_size
+        self._default_negative = None
+        from xfuser.core.distributed import (
+            get_cfg_group,
+            get_classifier_free_guidance_world_size,
+            model_parallel_is_initialized,
+        )
 
         # The praxis sampler runs both guidance passes in one process unless this is set.
         # Rank 0 of the group runs the unguided pass and rank 1 the guided pass.
-        if get_classifier_free_guidance_world_size() == 2:
+        # Unit tests build the model with no process groups, and one GPU never sets the attribute.
+        if model_parallel_is_initialized() and get_classifier_free_guidance_world_size() == 2:
             self.pipe.policy._xdit_cfg_group = get_cfg_group().device_group
 
     def _encode(self, prompt: str):
         return self.pipe.text.encode([prompt])[0]
 
     def _negative(self, prompt: Optional[str]):
-        if prompt is None:
+        # A custom negative lives on the session. Only the default is kept on the model.
+        if prompt is not None:
+            return self._encode(prompt)
+        if self._default_negative is None:
             from praxis.eval.autoregressive.rollout import NEGATIVE_PROMPT
 
-            prompt = NEGATIVE_PROMPT
-        if prompt not in self._negatives:
-            self._negatives[prompt] = self._encode(prompt)
-        return self._negatives[prompt]
+            self._default_negative = self._encode(NEGATIVE_PROMPT)
+        return self._default_negative
 
     def _new_rollout(self, first_frame: np.ndarray, seed: int):
         from praxis.eval.autoregressive import rollout as R

@@ -296,8 +296,9 @@ parallel:
 ```
 
 `use_cfg_parallel` needs the praxis sampler to exchange the two velocities each Euler step
-(it reads the process group from the policy). The combine is unchanged, so the frames
-match a one-GPU rollout. One GPU leaves the line out.
+(it reads the process group from the policy). Upstream praxis-1-oss does not read that
+group, so each rank still runs both passes until the sampler does. The combine is
+unchanged, so the frames match a one-GPU rollout. One GPU leaves the line out.
 
 A request is those fields on their own. It returns the whole rollout:
 

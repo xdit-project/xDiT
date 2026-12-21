@@ -128,12 +128,12 @@ def test_the_seed_of_the_request_or_the_run_seeds_the_rollout():
     assert [rollout.seed for rollout in model.rollouts] == [3, 7]
 
 
-def test_the_negative_prompt_is_encoded_once_per_text():
+def test_a_custom_negative_is_encoded_for_each_session():
     model = _model()
     _session(model)
     _session(model)
 
-    assert model.encoded == ["static", "a", "a"]
+    assert model.encoded == ["static", "a", "static", "a"]
 
 
 def test_a_request_returns_the_whole_rollout():

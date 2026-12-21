@@ -156,8 +156,8 @@ class xFuserHunyuanvideoModel(xFuserModel):
         """Compile the VAE decoder alongside the transformer."""
         return True
 
-    def _compile_vae_decoder(self, mode: str = "default") -> None:
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, static_shapes=True)
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"static_shapes": True}
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         output = self.pipe(
@@ -347,6 +347,9 @@ class xFuserHunyuanvideo15Model(xFuserModel):
         """Compile the VAE decoder alongside the transformer."""
         return True
 
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True, "static_shapes": True}
+
     def _compile_vae_decoder(self, mode: str = "default") -> None:
         from diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15 import (
             HunyuanVideo15AttnBlock,
@@ -361,7 +364,7 @@ class xFuserHunyuanvideo15Model(xFuserModel):
                     module.add_temporal_upsample = bool(module.add_temporal_upsample)
                 elif isinstance(module, HunyuanVideo15AttnBlock):
                     module.prepare_causal_attention_mask = _causal_frame_mask
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, nhwc_convs=True, static_shapes=True)
+        super()._compile_vae_decoder(mode)
 
 
 @register_model("hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled")

@@ -709,10 +709,11 @@ def test_decoder_compile_arguments(kwargs, compile_kwargs):
 def test_hunyuanvideo_compiles_its_decoder_with_static_shapes_in_its_own_layout():
     from xfuser.model_executor.models.runner_models.hunyuan import xFuserHunyuanvideoModel
 
-    manager = mock.Mock()
-    runner = SimpleNamespace(_decoding_vaes=lambda: ["vae"], _vae_manager=manager)
+    runner = object.__new__(xFuserHunyuanvideoModel)
+    runner._vae_manager = manager = mock.Mock()
+    runner._decoding_vaes = lambda: ["vae"]
 
-    xFuserHunyuanvideoModel._compile_vae_decoder(runner)
+    runner._compile_vae_decoder()
 
     manager.compile_decoders.assert_called_once_with(["vae"], mode="default", static_shapes=True)
 
@@ -724,10 +725,11 @@ def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
     upsample = hunyuanvideo15_vae.HunyuanVideo15Upsample(8, 8, add_temporal_upsample=np.bool_(True))
     attention = hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8)
     vae = SimpleNamespace(decoder=nn.Sequential(upsample, attention))
-    manager = mock.Mock()
-    runner = SimpleNamespace(_decoding_vaes=lambda: [vae], _vae_manager=manager)
+    runner = object.__new__(xFuserHunyuanvideo15Model)
+    runner._vae_manager = manager = mock.Mock()
+    runner._decoding_vaes = lambda: [vae]
 
-    xFuserHunyuanvideo15Model._compile_vae_decoder(runner)
+    runner._compile_vae_decoder()
 
     # Dynamo traces a NumPy bool as a tensor, and the branch on it as data-dependent.
     assert upsample.add_temporal_upsample is True

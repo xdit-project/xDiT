@@ -6,12 +6,10 @@ You must keep the requirements and the specification in sync, make sure they are
 
 ## Reference format (mandatory; overrides any local style)
 
-1. Refer to a numbered element of a document by its hierarchical identifier: the ID or section number, then the
-   number of each enclosing numbered element, joined by dots, whatever the text calls the element (item, step,
-   point, rule, sub-item). Examples: "PI60 item 1" → "PI60.1"; "RL100 step 6" → "RL100.6";
-   "Section 4, item 2, sub-item 5" → "Section 4.2.5".
-2. Use a longer form only if the short form matches more than one element; then use the shortest form that
-   matches exactly one.
-3. This applies to every reference in text that you write, copy or move, and to unchanged text in files that you edit.
-4. A long-form reference is a defect. When you see one in a file that you read or edit, report it to the user as a
-   problem to fix before you continue the task.
+Applies to every reference in text that you write, copy or move, and to unchanged text in files that you edit.
+
+Each reference must be in a form of `<file>: <ID>`, where `<file>` is a markdown link to the file `[file.md](file.md)` when it first appears in the edited document, and simply a file name `file.md` otherwise. `<ID>` is the shortest unambiguous hierarchical identifier of the referred element: the ID or section number, then the number of each enclosing numbered element, joined by dots, whatever the text calls the element (item, step, point, rule, sub-item). Examples: "PI60 item 1" → "PI60.1"; "RL100 step 6" → "RL100.6"; "Section 4, item 2, sub-item 5" → "4.2.5". Separate several identifiers belonging to the same file with commas when need to refer several items, for example `file.md: 1.2.3, 4.1`.
+
+Use a longer form (such as `RL100 step 1`) only if the short form matches more than one element; then use the shortest form that matches exactly one.
+
+A long-form reference when a shorter unambiguous form exists is a defect. When you see one in a file that you read or edit, report it to the user as a problem to fix before you continue the task.

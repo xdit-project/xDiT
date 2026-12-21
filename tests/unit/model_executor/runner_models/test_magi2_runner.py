@@ -96,3 +96,29 @@ def test_1080p_preset_defaults_to_the_refiner_size():
 
     defaults = xFuserMagi2Preview1080pModel.default_input_values
     assert (defaults.width, defaults.height) == (1920, 1088)
+
+
+@pytest.mark.parametrize("hip", [True, False])
+def test_runner_engine_and_cli_select_through_the_platform_registry(monkeypatch, hip):
+    """All three lookups see the platform overrides: none reads MODEL_REGISTRY directly."""
+    from xfuser import runner
+    from xfuser.engine import cli, engine
+    from xfuser.model_executor.models.runner_models import base_model, magi2
+
+    monkeypatch.setattr(base_model, "_is_hip", lambda: hip)
+    expected = base_model.platform_model_registry()
+    for lookup in (runner._model_registry, engine._model_registry, cli._registry):
+        registry = lookup()
+        assert registry == expected, lookup.__module__
+        assert (registry["MAGI-2-preview"] is magi2.xFuserMagi2PreviewModel) is hip
+
+
+def test_missing_extra_is_named_before_loading(monkeypatch):
+    import importlib.util
+
+    real_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "unfoldNd" else real_find_spec(name, *a)
+    )
+    with pytest.raises(ValueError, match=r"unfoldNd: pip install 'xfuser\[magi2\]'"):
+        _build()._magi2_config()

@@ -42,6 +42,8 @@ from xfuser.core.utils.runner_utils import log
 
 _MAGI2_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "magi2")
 _HF_REPO = "sand-ai/MAGI-2-preview"
+# Modules the vendored code needs beyond xDiT's own dependencies (pip install "xfuser[magi2]")
+_EXTRA_MODULES = ("pydantic_settings", "unfoldNd", "scipy", "soundfile", "imageio")
 _SECONDS = 10.0  # the only clip length the preview model supports
 
 # Components that stay on the GPU by default: MI355X holds the whole model, the reference
@@ -172,8 +174,14 @@ class xFuserMagi2PreviewModel(xFuserModel):
     # ------------------------------------------------------------------ loading
 
     def _magi2_config(self):
-        from xfuser.model_executor.models.magi2.common.magi2_config import load_config
+        import importlib.util
 
+        # before importing the vendored code and before any download, and only when the model loads (the
+        # registry-wide tests construct the runner without the extra)
+        missing = [m for m in _EXTRA_MODULES if importlib.util.find_spec(m) is None]
+        if missing:
+            raise ValueError(f"MAGI-2 needs {', '.join(missing)}: pip install 'xfuser[magi2]'")
+        from xfuser.model_executor.models.magi2.common.magi2_config import load_config
         from xfuser.model_executor.models.magi2.rocm import options as opts
 
         world = dist.get_world_size()

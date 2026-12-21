@@ -1,6 +1,6 @@
 # Handover for the specification update
 
-One section for each file in [xDiT/tests/component/_specification/](../../../xDiT/tests/component/_specification/).
+One section for each file in [_specification/](_specification/).
 "Coverage" is an estimate of the requirement IDs that the file must cover in detail.
 
 ## index.md
@@ -33,7 +33,7 @@ the cast of RL100.2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
    the user sets the cross-attention backend of B, B passes it to xDiT. Otherwise B removes `cross_attention_backend`
    from its xDiT settings, also when the entry of A sets it, so xDiT uses the self-attention backend of B also for
    cross-attention. Section 3.2 (open question) and section 3.3 (`sdpa_math` for cross-attention) change. The memory
-   estimate in [bugs.md](../../../xDiT/tests/component/bugs.md) item 20 is for `SDPA_MATH`, so it does not apply to
+   estimate in [bugs.md](bugs.md) item 20 is for `SDPA_MATH`, so it does not apply to
    this default.
 2. Section 3.1.4: a validation failure ends B with ERROR_B. IB80: a backend that declares a fallback or needs a
    blocked vendor package makes B UNSUPPORTED (RL40). For a model without a separate cross-attention backend, xDiT
@@ -53,12 +53,12 @@ the cast of RL100.2), RL120, FD30.1 and FD30.4 (the cast of the inputs of A).
 7. Section 5 (NOT_REACHED_IN_B): IB10.6, PM40.4 and item 12.
 8. Add RL120 (B deletes the data files of a DUMPED call after a settled status) and TD150 (the launcher deletes the
    remaining ones).
-9. Section 2.2: [bugs.md](../../../xDiT/tests/component/bugs.md) item 5 (B keeps `gemm_config` and the advanced
+9. Section 2.2: [bugs.md](bugs.md) item 5 (B keeps `gemm_config` and the advanced
    precision targets while it sets `gemm_quantization` to `none`).
 10. Verify every code link again at xDiT commit `cfaab4d`. Use the statuses of HLS17 and the terms of index.md
     section 3.
 11. The parameters of B are the fields of `harness.Reference`
-    ([test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 4): `dtype`,
+    ([test_definition.md](_specification/test_definition.md) section 4): `dtype`,
     `self_attention_backend`, `cross_attention_backend`, `fidelity_check_override` and `deadlines`. The configuration
     fixture applies the settings of B as the third layer of test_definition.md section 3.2. The check after the parse
     (test_definition.md section 3.2.4.3) covers all settings of this layer: list each setting of B (IB10), and
@@ -180,7 +180,7 @@ Coverage: TM10, TM20 (the check), TM30, TM35, PM40.5-PM40.6, PM50, PM60, HL150, 
 function writes).
 
 1. Section 3.7 refers to `index.md` section 6, which does not exist. TD10 and IA50 define the flags.
-   [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 8 describes them.
+   [test_definition.md](_specification/test_definition.md) section 8 describes them.
 2. Sections 2 and 3: the determinism policy, NON_DETERMINISTIC, REPLAY_MISMATCH and NOT_REACHED_IN_B. Use the
    fidelity check override flags (IA50, IA60, PM40.4, PM80). For a call that A dumped and B did not make, the
    requirements have CALL_A_NOT_FOUND (HLS17 row 26). For a call of B's final replay list that some rank of A did not
@@ -212,7 +212,7 @@ function writes).
     dtypes (User's decision). An output can still have a `float8` dtype. TM30 computes the metrics in float64. Say how
     the test function converts `float8` outputs, or what it does if a conversion fails.
 12. The outputs that the test function compares
-    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 9): for each call and rank r,
+    ([instance_a.md](_specification/instance_a.md) section 9): for each call and rank r,
     the outputs file of the capture of rank r of A (the second list of `files=` of its DUMPED record) and the outputs
     file of the replay of the inputs of A on rank r of B (`file=` of its REPLAYED record). The test function reads both
     with `read_outputs()` of `harness/data_files.py` (instance_a.md section 7.4.2), which gives a `dict` from the
@@ -257,7 +257,7 @@ Coverage: HLS10-HLS40, PM10-PM50, PM70, PM80, PM85, PM90, IA60, HL50, HL60, UC2.
     next status record of the call (FD30.6). A warning gives no status and no outcome. The warnings that a rank has not
     written when it ends early are lost, because the next record of the call is then a record of the launcher
     (TD120).
-12. [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 10 lists the statuses that a
+12. [instance_a.md](_specification/instance_a.md) section 10 lists the statuses that a
     rank writes, with the sections that write them. The launcher writes HLS17 rows 16, 17, 21, 22, 24 and 25. Refer to
     that section in place of a second list of the statuses of the ranks.
 
@@ -279,11 +279,11 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
 6. Sections 2 and 7: the attribution follows TD120 and TD125. The processing after the end follows RL10 (world sizes,
    created logs, `started=false`), TD140 and TD150.
 7. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
-8. `harness.Deadlines` ([test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md)
+8. `harness.Deadlines` ([test_definition.md](_specification/test_definition.md)
    section 6) has the fields `loading`, `run`, `after_run`, `cleanup`, `call` and `since_last_record`, with separate
    values for A and B. The decorator checks `num_gpus` during collection (test_definition.md section 3.1.4.5), so
    the launcher gets it absent, `None`, or a positive `int`. Mark the option `--nproc_per_node=<num_gpus>` as **Shared
-   with CI** ([future_work/ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md),
+   with CI** ([future_work/ci_refactoring.md](_specification/future_work/ci_refactoring.md),
    section 2.5).
 9. The launcher steps of HL120 (test_definition.md sections 3.1.4.3, 3.1.5.5, 3.1.6 and 3.1.7):
    1. The xDiT settings of an instance go from the configuration fixture to the launcher as strict JSON
@@ -291,7 +291,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
       finite floats in `args`, `tags`, `entrypoint` and `revision` (test_definition.md sections 3.1.4.3 and 3.1.4.6).
    2. The launcher builds the arguments of `xdit` with the shared flag builder: `--nproc_per_node=<num_gpus>` if the
       field is set, then the flags of TD50. Mark the flag builder **Shared with CI**
-      ([future_work/ci_refactoring.md](../../../xDiT/tests/component/_specification/future_work/ci_refactoring.md),
+      ([future_work/ci_refactoring.md](_specification/future_work/ci_refactoring.md),
       sections 2.4 and 2.5).
    3. Then it runs the steps of `main()` of `xfuser/cli.py`
       ([cli.py:181-197](../../../xDiT/xfuser/cli.py#L181-L197)) with the functions of `cli.py`:
@@ -378,7 +378,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     ([parallel_state.py:278-283](../../../xDiT/xfuser/core/distributed/parallel_state.py#L278-L283)), so PyTorch's
     `default_pg_nccl_timeout` (10 minutes in torch 2.13) applies, and `ProcessGroupNCCL::barrier()` ignores
     `BarrierOptions.timeout`
-    ([torch-nccl-barrier-timeout.md](../../../xDiT/tests/component/_specification/_facts/torch-nccl-barrier-timeout.md)).
+    ([torch-nccl-barrier-timeout.md](_specification/_facts/torch-nccl-barrier-timeout.md)).
     If a barrier or collective waits longer than 10 minutes (for example under B's 20-minute `run` deadline or A's
     `duration_excluded`), the NCCL watchdog aborts waiting ranks as CRASHED instead of HANGED. Document this as a
     version-1 limitation (instance_a.md section 6.5.3; User's decision).
@@ -388,7 +388,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     2026-12-07). Document it.
 22. The launcher prints the reason of a nonzero exit to stderr (TD140). The configuration fixture puts it into the
     message of the error of PM10.1 (`pytest_integration.md`: 10).
-23. `duration_excluded` (RL70; [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section
+23. `duration_excluded` (RL70; [instance_a.md](_specification/instance_a.md) section
     5.7) counts only the saves of the capture. The counter grows only when a save ends, so the deadline `run` still
     applies to a rank that hangs in a save. The launcher sees the duration of a save of the inputs only in the next
     record of the rank. The deadline `call` (TD100.3) runs from ABOUT_TO_START to the record that ends the call. Thus it
@@ -396,7 +396,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     RL65.3, which comes before ABOUT_TO_START, nor the synchronization of RL65.2, which comes after CALL_EXCEPTION
     (instance_a.md section 5.6). Describe the computation of the duration of phase=run with these facts.
 24. `TORCH_FORCE_WEIGHTS_ONLY_LOAD`: if `forced_weights_only_value(os.environ)` of `harness/weights_only_env.py`
-    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 7.4.5) returns a value, the
+    ([instance_a.md](_specification/instance_a.md) section 7.4.5) returns a value, the
     launcher fails (TD140) with a message that names the variable and its value (user decision, 2026-12-09). Reason:
     torch then reads the data files with `weights_only=True`
     ([serialization.py:1479-1494](../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1479-L1494),
@@ -408,7 +408,7 @@ Coverage: HL120, HL130 (the child processes), TD100 (the enforcement), TD110, TD
     deadline `call` (TD100.3) runs from PRE_FIDELITY or PRE_REPLAY to the record that ends the procedure of the call.
     TD100.4 applies to all other steps, also to the synchronization of RL65.2 and the barriers of RL100.3 and RL100.5
     after a failure status, to CALL_A_NOT_APPROPRIATE and to the deletions of RL120
-    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 7). Describe the enforcement of
+    ([instance_a.md](_specification/instance_a.md) section 7). Describe the enforcement of
     the deadlines in phase=after_run and phase=replay with these facts.
 
 ## pytest_integration.md
@@ -418,7 +418,7 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
 
 1. Sections 2 and 3: `make_test`, indirect parametrization and module scope. TD10 and TD40: a class-scoped
    configuration fixture, a function-scoped case fixture and the `pytest_generate_tests()` hook of the class (PI60.1).
-   [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) sections 1.4-1.5 give the
+   [test_definition.md](_specification/test_definition.md) sections 1.4-1.5 give the
    rules of the configuration class and the names of the members: `test_c`, `xdittest_configuration`,
    `xdittest_case` and `pytest_generate_tests()`. The prefix `xdittest_` is reserved for the members of the harness.
    The class can have other members, also other test functions, fixtures and `pytestmark`. The hook parametrizes only
@@ -440,7 +440,7 @@ appends the pass records), PI40, PI50, PI60, CP150, HL15, HL130 (live output), U
    list. The harness plugin empties the TD70 registry in `pytest_configure` (test_definition.md section 7.4.1).
 7. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
 8. The configuration fixture makes the fields `expected_flags` and `expected_fields` of the rank input
-   ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) sections 2.2 and 3.4.3) in the same code
+   ([instance_a.md](_specification/instance_a.md) sections 2.2 and 3.4.3) in the same code
    that applies layers 2 and 3 of test_definition.md section 3.2: `expected_flags` with the shared flag builder, from
    `--model <model>` and the keys that layers 2 and 3 set; `expected_fields` with the argparse `dest` names of the
    settings that layers 2 and 3 set or remove. It gives the launcher the xDiT settings of the instance, `expected_flags`,
@@ -481,7 +481,7 @@ format), UC6.
    one record for each run of the test function that computed a metric value (TM60, TM70, PI20.2.2).
 8. Use the terms of index.md section 3 ("call identifier", "rerun", "rank log").
 9. TM40:
-   [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 5.2 gives the order
+   [test_definition.md](_specification/test_definition.md) section 5.2 gives the order
    of the walk over a value: a leaf (tensor, `float`, `int`, `bool`, `str`, `None`), then `tuple` and `list`, then a
    mapping, then a dataclass instance that is not a mapping. Any other value makes the call UNSUPPORTED. The outputs
    file must keep this structure, and FD30.2 needs only the dtype, the sizes and the values of each output. Decide
@@ -617,7 +617,7 @@ Coverage: TD200, IB80 (the backends of B), RL40, RL60 (UNSUPPORTED calls), FD30.
    appends the case statuses (TD120.1). In version 1, these cases get the outcome error (PM20), not skipped. B does not
    start, because A has no DUMPED call (TD115).
 3. Section 2: UNSUPPORTED applies to one call, not to one case (RL60).
-   [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 5.5.1 lists all conditions: a
+   [instance_a.md](_specification/instance_a.md) section 5.5.1 lists all conditions: a
    data file name longer than 255 bytes (FD40), an unsupported input type / cyclic container / uninitialized dataclass
    field (FD30.3; `unsupported.md`: 4), an input dtype outside section 5.3.3 (`torch.complex32` excluded), any input with
    `t.is_neg()`, any input with `nbytes % element_size != 0`, a failed clone or failed write, a TM40 output rejection
@@ -628,7 +628,7 @@ Coverage: TD200, IB80 (the backends of B), RL40, RL60 (UNSUPPORTED calls), FD30.
 4. Section 2.2: a call is UNSUPPORTED when its inputs contain a value that FD30.3 does not permit (`files.md`: 13), for example an `nn.Module` (a diffusers attention processor gets one, component_paths.md section
    1.1), a tensor subclass other than `nn.Parameter`, a sparse or a nested tensor, or a tensor on a device other than
    `cpu` and `cuda`. The item has no future-work entry yet
-   ([bugs.md:51](../../../xDiT/tests/component/bugs.md#L51-L51)); a later item adds it (`future_work/index.md`: 7).
+   ([bugs.md:51](bugs.md#L51-L51)); a later item adds it (`future_work/index.md`: 7).
 5. Verify every code link again at xDiT commit `cfaab4d`.
 6. Section 1: an instance is also UNSUPPORTED when a forced setting of TD90, or in B a setting of B (IB10, IB80), does
    not take effect after the parse, for example because of an `args` key with `-` in place of `_` (test_definition.md
@@ -712,7 +712,7 @@ requirements accept.
    DUMPED.
 3. Section 2.7: the determinism policy and `instance_a.md` section 4.3. Use the fidelity check override flag (IA50)
    and the one fidelity check replay of RL100
-   ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 7).
+   ([instance_a.md](_specification/instance_a.md) section 7).
 4. Section 2.16: the safety guards of files.md section 6, and the cleaning "only when every recorded case passed".
    Use PI40 and PI60. There is no lock (FD10).
 5. Section 2.19: ERROR_B does not exist. An exception during the initialization ends B as a crash (IA80, TD120).
@@ -730,22 +730,22 @@ requirements accept.
    changes inside `run()` and inference-tensor mutation during replay (instance_a.md section 7.8.4), the RL65 device
    synchronization limitation (point-to-point communication deadlock and out-of-stream SDMA peer copies; instance_a.md
    section 5.6.1), and the module that raises again the exception that its caller
-   handles ([component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 5.2.6). A
+   handles ([component_paths.md](_specification/component_paths.md) section 5.2.6). A
    possible solution for the last one: the pre-hook also stores the `__traceback__` of the exception. A probe with
    torch 2.13 and Python 3.12 showed that a raise inside the module replaces this object, and that a module that
    returns keeps it. This changes CP85.1.2. Check each against the existing items first. index.md section 2.3.12 says
    that this file lists the future work for the limitations of version 1.
    After you add the items of the limitations of RL80 and the NCCL timeout, link them from
-   [instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 6.5. After you add the items of
+   [instance_a.md](_specification/instance_a.md) section 6.5. After you add the items of
    the failures on some ranks during the replays (RL100), storage sharing of FD30.7, and autograd mode (section 7.8.4),
    link them from instance_a.md section 7.8.
 8. Section 2.20: name the harness code that benchmarks will use (HL100), for example the model build (TD50, HL20),
    the path resolution and interception (CP10-CP140), and the serialization and comparison of data files (FD30). The
    path code is in the modules `harness/component_paths.py` and `harness/call_tracking.py`
-   ([component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md) section 1.4). The model build
+   ([component_paths.md](_specification/component_paths.md) section 1.4). The model build
    is in `harness/xdit_runner.py`, the support check in `harness/support.py`, and the data files, device helpers,
    weights-only helper, and `compare_outputs()` in `harness/data_files.py`, `harness/device.py`, and
-   `harness/weights_only_env.py` ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) sections
+   `harness/weights_only_env.py` ([instance_a.md](_specification/instance_a.md) sections
    2.3.4 and 7.7.7).
 9. Verify every code link again at xDiT commit `cfaab4d`. Use the terms of index.md section 3.
 10. (Empty.)
@@ -756,7 +756,7 @@ requirements accept.
     ([cli.py:181-197](../../../xDiT/xfuser/cli.py#L181-L197)) that raises exceptions in place of `parser.error()` and
     `sys.exit()`, and that `xdit` and the launcher of the harness both call. The limitation: in version 1, the launcher
     copies the order of these steps (HL90, HL120;
-    [processes.md](../../../xDiT/tests/component/_specification/processes.md)). The function must also handle the
+    [processes.md](_specification/processes.md)). The function must also handle the
     exits of `argparse.ArgumentParser.parse_args()` itself: in Python 3.12, it ends with `SystemExit(2)` for an
     unrecognized argument and with `SystemExit(0)` for `--help`, also with `exit_on_error=False`.
 13. The link at future_work/index.md:88 (`../instance_a.md` section 4.3, the fidelity check) changes to instance_a.md
@@ -783,19 +783,19 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
 2. HL140 names the most important tests: a random rank fails a fidelity check, crashes or hangs, and the pytest
    outcomes of all cases of the configuration are correct; every permutation of logged statuses gives the correct
    pytest outcomes.
-3. [bugs.md](../../../xDiT/tests/component/bugs.md) item 0 asks for an explicit list of tests for the behavior across
+3. [bugs.md](bugs.md) item 0 asks for an explicit list of tests for the behavior across
    ranks.
 4. future_work/index.md section 2.15.3.5 describes a fake runner: two pipelines with a shared module, a pipeline
    that the runner calls two times, and a direct call by the runner.
 5. HL20 permits the tests of the harness to build components themselves.
-6. Ignore the CI layout check ([tests/component/AGENTS.md](../../../xDiT/tests/component/AGENTS.md)).
+6. Ignore the CI layout check ([tests/component/AGENTS.md](AGENTS.md)).
 7. (Empty.)
 8. Tests for the errors during collection of
-   [test_definition.md](../../../xDiT/tests/component/_specification/test_definition.md) section 1.9. These tests run
+   [test_definition.md](_specification/test_definition.md) section 1.9. These tests run
    pytest several times in one process, for example with `pytester`, so they depend on the reset of the TD70 registry
    in `pytest_configure` (test_definition.md section 7.4.1).
 9. Tests of the path code of
-   [component_paths.md](../../../xDiT/tests/component/_specification/component_paths.md). They need no model: fake
+   [component_paths.md](_specification/component_paths.md). They need no model: fake
    objects are enough.
    1. The parser (section 2): every error during collection, also names that are not identifiers, names that are not
       in NFKC form, digits other than ASCII, and the call number 0 on the last element.
@@ -830,7 +830,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     the final replay list that are not in the list of A's calls, with the ranks of A without DUMPED and/or with
     CASE_CALLS_MISMATCH (RL100, HLS17 row 27).
 11. The runner factory and its contract
-    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 2.2.6). The fake runner
+    ([instance_a.md](_specification/instance_a.md) section 2.2.6). The fake runner
     of item 4 follows this contract.
 12. Tests of the rank program with the fake runner: pre-launch rejection of pre-existing rank logs (TD140, RL10) and
     direct-rank `open(path, "x")` failure (instance_a.md section 2.5.1.1); `$`/`$$`/`$local_rank`/`${local_rank}`
@@ -887,7 +887,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
        alignment check for the tensors that the cast makes.
     6. FD30.6: two warnings of one call in one record, no warning in the next record of the call, and the warnings of
        PM90.
-22. Tests of the capture ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 5):
+22. Tests of the capture ([instance_a.md](_specification/instance_a.md) section 5):
     1. nested calls with an exception: a CALL_EXCEPTION record for each open call (section 5.5.4);
     2. a problem in RL60.2 and then an exception of the call: one CALL_EXCEPTION whose reason names both
        (section 5.5.3);
@@ -919,7 +919,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
         read gives the conj bit and the values of the input), and an input of the type `torch.nn.Parameter` (the read
         gives this type and `requires_grad` of the input).
 23. Tests of phase=after_run with a fake runner, `gloo` and 2 ranks
-    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 6): replay lists that differ
+    ([instance_a.md](_specification/instance_a.md) section 6): replay lists that differ
     between the ranks give the CASE_CALLS_MISMATCH records of section 6.3 on each rank, with `reason=` only on the mark
     of the current call; NOT_REACHED comes before them; in B, CALL_A_NOT_FOUND comes after all other records of the
     phase; with the deadlines of the configuration made short for the test, a rank that ends `runner.run()` later than
@@ -927,7 +927,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
     section 6); and a rank that finishes `after_run_phase()` early waits in the end-of-`after_run` barrier before
     writing `phase=replay` (RL80, RL90).
 24. Tests of phase=replay with a fake runner, `gloo` and 2 ranks
-    ([instance_a.md](../../../xDiT/tests/component/_specification/instance_a.md) section 7):
+    ([instance_a.md](_specification/instance_a.md) section 7):
     1. HL140: a random rank fails a fidelity check, raises in a replay, or hangs in a replay, and the pytest outcomes
        of all cases of the configuration are correct. A failure on one rank in a call without collectives keeps the
        lock step: the other rank continues with the next call (section 7.3.3.4);
@@ -957,7 +957,7 @@ Coverage: HL140, and the exception of HL20 for the tests of the harness.
        `reason=` of the failure status names the variable and the error of `torch.load()` (section 7.4.4). The inputs
        file of the test must hold a type that the weights-only unpickler rejects, for example a `torch.Generator`: a
        file with only tensors and values of the built-in types loads also with `weights_only=True`
-       ([weights-only-env-override.md](../../../xDiT/tests/component/_specification/_facts/weights-only-env-override.md));
+       ([weights-only-env-override.md](_specification/_facts/weights-only-env-override.md));
     8. an exception of the synchronization of step 3 and of step 5: the record `exception=` with the note of section
        7.3.4 in `traceback=`, and exit code 1. The tests replace the synchronization as item 22.6 says;
     9. A writes no PRE_REPLAY and no CALL_A_NOT_APPROPRIATE (section 7.1.4).

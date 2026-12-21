@@ -8,7 +8,7 @@ See [test_definition.md](test_definition.md)
 
 ### 3.1 The merged xDiT settings
 
-1. **The entry** (TD20). A helper gives the entry from `yaml_path` and `entry`.
+1. **The entry** ([requirements_TD.md](requirements_TD.md): TD20). A helper gives the entry from `yaml_path` and `entry`.
    1. If both are `None`, the entry is an empty mapping. The merged xDiT settings then come from `overrides` only.
    2. If both are set, the helper reads the file with `yaml.safe_load` and goes through the items of the top-level
       list ([run.py:617-623](../../../../.ci/run.py#L617-L623)). An item that is not a mapping has no `name`; the
@@ -50,7 +50,7 @@ See [test_definition.md](test_definition.md)
       A value that contains itself, for example through a YAML alias, is a `ValueError`, as in `json.dumps` (User's
       decision; [yaml-cyclic-alias-values.md](_facts/yaml-cyclic-alias-values.md)). Reason: the settings go from the
       configuration fixture to the launcher, and the flags go from the launcher to the ranks, as strict JSON
-      (`allow_nan=False`, HL160), and strict JSON keeps only these types and finite floats, and no cycles (User's
+      (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160), and strict JSON keeps only these types and finite floats, and no cycles (User's
       decision). All entries of the CI benchmark files follow this rule.
    4. `runner` is absent or `"xdit"`. Reason: the harness runs only the xDiT runner (HL20).
    5. `num_gpus` is absent, `None`, or a positive `int` that is not a `bool` (HL120). `None` means that the field is not
@@ -103,4 +103,4 @@ See [test_definition.md](test_definition.md)
    ([runner.py:198-199](../../../xfuser/runner.py#L198-L199)). The launcher parses all flags first, as `xdit` does
    (HL120). Its parser has all options of the parser of the rank ([cli.py:93-111](../../../xfuser/cli.py#L93-L111)),
    so a flag error ends the launcher before a rank starts (TD140). If the parser of the rank still finds an error, it
-   ends the rank, so the instance ends as a crash (IA80). [instance_a.md](instance_a.md) describes the rank.
+   ends the rank, so the instance ends as a crash ([requirements_IA.md](requirements_IA.md): IA80). [instance_a.md](instance_a.md) describes the rank.

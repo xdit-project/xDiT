@@ -4,11 +4,11 @@ See [test_definition.md](test_definition.md)
 
 ## 6. Deadlines
 
-1. The default deadlines (TD100):
+1. The default deadlines ([requirements_TD.md](requirements_TD.md): TD100):
 
    | Deadline | Field of `harness.Deadlines` | A | B |
    |---|---|---|---|
-   | `phase=loading` (RL50) | `loading` | 5 minutes | 10 minutes |
+   | `phase=loading` ([requirements_RL.md](requirements_RL.md): RL50) | `loading` | 5 minutes | 10 minutes |
    | `phase=run` (RL60) | `run` | 10 minutes | 20 minutes |
    | `phase=after_run` (RL80) | `after_run` | 2 minutes | 2 minutes |
    | `phase=cleanup` (RL125) | `cleanup` | 2 minutes | 2 minutes |

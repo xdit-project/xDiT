@@ -8,8 +8,8 @@ See [test_definition.md](test_definition.md)
 
 ### 5.2 Output names
 
-1. An output name is a path relative to the return value of the component (TM40). The walk that gives the names also
-   gives the structure of the outputs that the data files keep (FD30, [files.md](files.md)).
+1. An output name is a path relative to the return value of the component ([requirements_TM.md](requirements_TM.md): TM40). The walk that gives the names also
+   gives the structure of the outputs that the data files keep ([requirements_FD.md](requirements_FD.md): FD30, [files.md](files.md)).
 2. The walk checks each value in this order. The checks of item: 5.2.2.1-5.2.2.3 use `isinstance()`, so a subclass gets the names of its base
    type:
    1. A leaf: a tensor, a `float`, an `int`, a `bool`, a `str` or `None` (TM10). A return value that is a leaf has the
@@ -18,7 +18,7 @@ See [test_definition.md](test_definition.md)
    3. A mapping (`collections.abc.Mapping`): `["key"]` names the item with the `str` key `key`. The key is written as
       `json.dumps(key)` writes it with its default arguments, so each key has exactly one name. Examples: `["sample"]`;
       `["a\"b"]` for the key `a"b`; `["\u00e9"]` for the key `é`. A mapping with a key that is not a `str` makes the
-      call UNSUPPORTED (TM40, RL60).
+      call UNSUPPORTED (TM40, [requirements_RL.md](requirements_RL.md): RL60).
    4. A dataclass instance (`dataclasses.is_dataclass(value)` is true, and `value` is not a class): `.name` names each
       field of `dataclasses.fields()`, in that order (TM40). If reading a field raises `AttributeError` (for example an
       uninitialized `field(init=False)` attribute), the walk rejects the value and makes the call UNSUPPORTED (RL60).

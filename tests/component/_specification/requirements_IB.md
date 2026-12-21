@@ -35,7 +35,7 @@ so a fidelity check on own inputs is needed.
 
 **IB50.** After pipeline run and components fidelity check B replays the inputs of A (using A's random-number states, but restoring the original state after a replay).
 
-**IB70.** B has three run-related parameters for the user: the reference dtype, the self-attention backend and the cross-attention backend, and also own per-path fidelity check override flag (IA50), and deadlines.
+**IB70.** B has three run-related parameters for the user: the reference dtype, the self-attention backend and the cross-attention backend, and also own per-path fidelity check override flag (requirements_IA.md: IA50), and deadlines.
 
-**IB80.** An attention backend that declares a fallback, or that needs a blocked vendor package, makes instance B UNSUPPORTED (RL40). The default self-attention backend of B is `sdpa_efficient`. If the user sets the cross-attention backend of B (IB70), B passes it to xDiT. Otherwise B removes the cross-attention backend from its xDiT settings (TD40), so xDiT also uses the self-attention backend of B for cross-attention.
+**IB80.** An attention backend that declares a fallback, or that needs a blocked vendor package, makes instance B UNSUPPORTED ([requirements_RL.md](requirements_RL.md): RL40). The default self-attention backend of B is `sdpa_efficient`. If the user sets the cross-attention backend of B (IB70), B passes it to xDiT. Otherwise B removes the cross-attention backend from its xDiT settings ([requirements_TD.md](requirements_TD.md): TD40), so xDiT also uses the self-attention backend of B for cross-attention.
 

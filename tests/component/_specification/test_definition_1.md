@@ -4,7 +4,7 @@ See [test_definition.md](test_definition.md)
 
 ## 1. Test modules and configuration classes
 
-1. A test module covers many or all configurations of one xDiT model (UC4, PI60.1). This is a convention. The harness
+1. A test module covers many or all configurations of one xDiT model ([requirements_UC.md](requirements_UC.md): UC4, [requirements_PI.md](requirements_PI.md): PI60.1). This is a convention. The harness
    does not check it.
 2. Test modules go directly into `xDiT/tests/component/`, as `test_c_<model>.py`. Reason: `tests/` and
    `tests/component/` have no `__init__.py`, so pytest imports a test module by its basename. A session that collects
@@ -64,7 +64,7 @@ See [test_definition.md](test_definition.md)
       `harness/config_decorator.py`. A test module uses `import harness` with `@harness.configuration(...)`, or
       `from harness import configuration`.
 4. **Configuration class.** Each configuration is one class of the test module with one call of the decorator
-   `harness.configuration()`: the configuration call (TD10, test_definition.md: 2). The decorated object must be a class. The class
+   `harness.configuration()`: the configuration call ([requirements_TD.md](requirements_TD.md): TD10, test_definition.md: 2). The decorated object must be a class. The class
    must follow these rules:
    1. Its name starts with `Test` (TD10). With its default `python_classes` value, pytest collects only such classes
       ([python.py:94-97](../../../../../venv/lib/python3.12/site-packages/_pytest/python.py#L94-L97), pytest 9.0.3).
@@ -109,7 +109,7 @@ See [test_definition.md](test_definition.md)
 
    [pytest_integration.md](pytest_integration.md) describes what these members do. The node ID of a case is
    `<module path>::<class name>::test_c[<test case ID>]` (PI50).
-6. **Generic tests** (HL30). The members of item: 1.5 are the same for every configuration, so the tests do not depend on
+6. **Generic tests** ([requirements_HL.md](requirements_HL.md): HL30). The members of item: 1.5 are the same for every configuration, so the tests do not depend on
    the details of a configuration. Configurations can share settings through plain Python values (UC4), for example
    one dictionary of components. The decorator copies these values ([test_definition_2_2.md](test_definition_2_2.md): 2.2.8).
    1. PI50 permits only the parametrization that the hook of item: 1.5.4 makes. These can add another parametrization to
@@ -147,10 +147,10 @@ See [test_definition.md](test_definition.md)
       4. the parameters of B ([test_definition_4.md](test_definition_4.md): 4), the tolerances ([test_definition_5_1.md](test_definition_5_1.md): 5.1), the deadlines ([test_definition_6.md](test_definition_6.md): 6) and the fidelity check override flags ([test_definition_8.md](test_definition_8.md): 8);
       5. the configuration name (TD80, test_definition_7.md: 7.3): the decorator calls `check_config_name()` of Appendix A, and it
          chains the error of this function (item: 1.9.3.2);
-      6. the path errors that need no model: a path that breaks the syntax of CP30 or of CP50, and a call number that
+      6. the path errors that need no model: a path that breaks the syntax of [requirements_CP.md](requirements_CP.md): CP30 or of CP50, and a call number that
          is not a non-negative integer or the call number 0 on the last element (CP60, CP140).
          [component_paths.md](component_paths.md): 2 gives the rules;
-      7. the length of the basename of each metrics file (FD40). The decorator calls
+      7. the length of the basename of each metrics file ([requirements_FD.md](requirements_FD.md): FD40). The decorator calls
          `metrics_file_path(".", <configuration name>, <case identifier>)` of
          [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases). The basename
          does not depend on the root directory, so any root gives the same check;

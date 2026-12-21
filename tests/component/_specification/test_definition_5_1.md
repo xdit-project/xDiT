@@ -8,10 +8,10 @@ See [test_definition.md](test_definition.md)
 
 ### 5.1 Rules
 
-1. `components` maps each component path to a mapping from an output name to a `harness.Tolerance` (TM50).
+1. `components` maps each component path to a mapping from an output name to a `harness.Tolerance` ([requirements_TM.md](requirements_TM.md): TM50).
    [component_paths.md](component_paths.md) describes the component paths.
 2. Every output of the component must have a key in the mapping of its path, also an output that is not a tensor
-   (TM20). An output without a key, and a key that names no output, fail the test (PM50). The test function checks the
+   (TM20). An output without a key, and a key that names no output, fail the test ([requirements_PM.md](requirements_PM.md): PM50). The test function checks the
    names for each call when it loads the outputs of A and of B. The message lists, for each call, the outputs without
    a key and the keys without an output (TM20). [checks.md](checks.md) describes the check.
 3. `harness.Tolerance` is a `typing.NamedTuple` with two fields (TM50):
@@ -19,9 +19,9 @@ See [test_definition.md](test_definition.md)
    2. `rel`: the tolerance of the relative L2 deviation (TM10.2).
 
    The default of each field is `1e-10` (TM10). This value is so small that a new case usually fails. The user then
-   sets the tolerances from the metrics that the test reports (TM30, UC6).
+   sets the tolerances from the metrics that the test reports (TM30, [requirements_UC.md](requirements_UC.md): UC6).
 4. A tolerance value is a finite `int` or `float` that is not negative and not a `bool`. Reason: a NaN tolerance makes
-   every check fail (HL150), and an infinite tolerance turns off the assertion of TM10. A metric passes only if it is
+   every check fail ([requirements_HL.md](requirements_HL.md): HL150), and an infinite tolerance turns off the assertion of TM10. A metric passes only if it is
    strictly below its tolerance (TM70), so a tolerance of 0 never passes. The harness does not reject it, and the user
    is responsible.
 5. One `Tolerance` applies to all ranks and all calls of the case. The test function checks each rank and each call

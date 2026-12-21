@@ -4,7 +4,7 @@ See [test_definition.md](test_definition.md)
 
 ## 4. Parameters of B
 
-`harness.Reference` is a frozen dataclass with keyword-only fields. The fields are the parameters of B (IB70):
+`harness.Reference` is a frozen dataclass with keyword-only fields. The fields are the parameters of B ([requirements_IB.md](requirements_IB.md): IB70):
 
 1. `dtype`: the reference dtype (IB10.1). One of `"float32"` (the default), `"bfloat16"` and `"float16"`. IB10.1 needs
    the parameter for models that need a smaller dtype than fp32. The values are strings, because the decorator does not import torch ([test_definition_1.md](test_definition_1.md): 1.8).
@@ -19,7 +19,7 @@ See [test_definition.md](test_definition.md)
    3. For a model without a separate cross-attention backend, xDiT rejects a name: the check of the model capabilities
       raises `ValueError`
       ([base_model.py:884-897](../../../xfuser/model_executor/models/runner_models/base_model.py#L884-L897)). B then
-      ends as a crash (IA80), after A ran.
+      ends as a crash ([requirements_IA.md](requirements_IA.md): IA80), after A ran.
 4. `fidelity_check_override`: a mapping from a component path to a `bool`, or `None` (the default, with the effect of
    an empty mapping). The fidelity check override flags of B ([test_definition_8.md](test_definition_8.md): 8).
 5. `deadlines`: a `harness.Deadlines` or `None` (the default, with the effect of `harness.Deadlines()`). The deadlines of B ([test_definition_6.md](test_definition_6.md): 6).

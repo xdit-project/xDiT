@@ -4,12 +4,12 @@ See [test_definition.md](test_definition.md)
 
 ## 7. Configuration name
 
-1. **Source** (TD60). The configuration name is the `name` field of the merged xDiT settings ([test_definition_3_1.md](test_definition_3_1.md): 3.1).
+1. **Source** ([requirements_TD.md](requirements_TD.md): TD60). The configuration name is the `name` field of the merged xDiT settings ([test_definition_3_1.md](test_definition_3_1.md): 3.1).
    1. With `yaml_path` and `entry`, the name is thus `entry` by default.
    2. `overrides={"name": ...}` sets another name. Example: two configurations that use the same entry with different
       parameters of B need different names (item: 7.4).
    3. Without `yaml_path` and `entry`, `overrides` must set `name`.
-2. **Use** (FD20, PI20.2.2, PI50).
+2. **Use** ([requirements_FD.md](requirements_FD.md): FD20, [requirements_PI.md](requirements_PI.md): PI20.2.2, PI50).
    1. `<xdit_data_dir>/<name>/` is the configuration directory with the data files and the rank logs.
    2. `<xdit_metrics_dir>/<name>/` holds one metrics file for each case.
    3. Each test case ID starts with the name: `<name>/<case_part>`.
@@ -27,7 +27,7 @@ See [test_definition.md](test_definition.md)
       its class. It does this after all other checks ([test_definition_1.md](test_definition_1.md): 1.9.1). If the registry has the name already, the
       decorator raises an error that names both classes and both modules. Reason: two configurations with the same
       name would share their configuration directories. The harness plugin empties the registry in
-      `pytest_configure`. Reason: the tests of the harness (HL140) can run pytest several times in one process. For
+      `pytest_configure`. Reason: the tests of the harness ([requirements_HL.md](requirements_HL.md): HL140) can run pytest several times in one process. For
       example, `pytester` restores `sys.modules` after each run
       ([pytester.py:1117-1121](../../../../../venv/lib/python3.12/site-packages/_pytest/pytester.py#L1117-L1121)), so
       the next run imports the test modules again, and a registry of the process would report false errors.

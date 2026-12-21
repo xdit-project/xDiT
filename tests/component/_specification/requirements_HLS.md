@@ -8,7 +8,7 @@ See [requirements_HL.md](requirements_HL.md)
 
 #### Statuses
 
-**HLS10.** A component path in the list of components to test for a configuration (TD10) identifies a single component, for which a test case is created, and the component must be executed (called by the model) at least once during a model/pipeline execution. Statues are written in CAPITAL_LETTERS and carry information necessary for proper conversion of behavior observed during an attempt to run instances into pytest outcomes, while giving a user enough information for debugging.
+**HLS10.** A component path in the list of components to test for a configuration (TD10) identifies a single component, for which a test case is created, and the component must be executed (called by the model) at least once during a model/pipeline execution. Statuses are written in CAPITAL_LETTERS and carry information necessary for proper conversion of behavior observed during an attempt to run instances into pytest outcomes, while giving a user enough information for debugging.
 
 **HLS15.** Statuses are the nodes of exactly one directed acyclic graph. The graph describes how the knowledge about a call, a case, or an instance grows. HLS17 is the normative list of the statuses and of the permitted transitions. A status has one of three scopes:
 1. a component call on a rank: ABOUT_TO_START, DUMPED, UNSUPPORTED, CALL_EXCEPTION, CASE_CALLS_MISMATCH, CALL_A_NOT_FOUND (in B only), CALL_A_NOT_APPROPRIATE (in B only), PRE_FIDELITY, FIDELITY_PASSED, FIDELITY_FAILED, FIDELITY_READ_FAILED, FIDELITY_EXCEPTION, PRE_REPLAY, REPLAY_READ_FAILED, REPLAY_CAST_FAILED, REPLAY_EXCEPTION, REPLAY_WRITE_FAILED, REPLAYED, and CRASHED or HANGED if the instance ended while the call was open (HLS16);
@@ -67,5 +67,5 @@ from each of the instances and by aggregating statuses from all ranks decides ho
 to handle case testing. During that, rank statuses might trigger standard pytest
 states: error (an exception is thrown from setup/teardown or fixture code),
 failure (an exception is thrown from a test function), test skip or test pass. If an exception
-is raised, it's message contain all important information to explain the reason for that.
+is raised, its message contain all important information to explain the reason for that.
 

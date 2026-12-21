@@ -508,13 +508,13 @@ format), UC6.
     applies **only** to float-typed metric value fields in TM70 metrics files, never to string fields, rank logs
     (`duration_excluded` is a finite `float`), `RankInput`, or xDiT settings JSON. Thus string fields such as
     `config_name`, `case`, `call`, `flags`, `runner_factory`, and `yaml_entry` have no `"NaN"`/`"Infinity"` string bans.
-12. TD75 and RL100.1: in B, the rank logs one field `file=` for the outputs of a replay of the inputs of A. Thus
+12. TD75 and RL100 step 1: in B, the rank logs one field `file=` for the outputs of a replay of the inputs of A. Thus
     the outputs of one call are one data file, although TD75.4 permits several files for one call identifier. Define
     three content identifiers:
     1. the inputs file: the arguments, the random-number states and the data pointers of the inputs
        (instance_a.md section 5.3.1 gives the reasons for one file);
     2. the outputs file of the capture (instance_a.md section 5.4);
-    3. in B, the outputs file of the replay of the inputs of A (RL100.1). It must differ from item 12.2, because
+    3. in B, the outputs file of the replay of the inputs of A (RL100 step 1). It must differ from item 12.2, because
        a rank of B writes both files for one call identifier, and `dumped_call_settled()` deletes the files of the
        DUMPED record (RL120; instance_a.md section 2.4), while the test function still needs the outputs of the
        replay (TM10). Its content identifier must not be longer, in bytes, than the one of item 12.2. Then the check of

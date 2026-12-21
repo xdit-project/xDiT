@@ -46,17 +46,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       replay. The procedure has the seven steps of RL100 (instance_a.md
       sections 7.2.1-7.2.7). In the text of this plan step, "step 1" to "step 7" in lower case are these steps of
       RL100, not steps of this plan.
-      1. RL100.1. A fidelity check writes `status=PRE_FIDELITY case=<case_id> call=<call_id>`. A replay of the
+      1. RL100 step 1. A fidelity check writes `status=PRE_FIDELITY case=<case_id> call=<call_id>`. A replay of the
          inputs of A writes `status=PRE_REPLAY case=<case_id> call=<call_id> file=<basename>`, where `<basename>` is
          `data_file_name(instance, rank, call_id, content_id)` with the content identifier of the outputs of a replay
          of the inputs of A. The rank does not check the length of this basename (section 7.2.1).
-      2. RL100.2, the read. A fidelity check calls `read_inputs()` and `read_outputs()` on `config_dir` joined
+      2. RL100 step 2, the read. A fidelity check calls `read_inputs()` and `read_outputs()` on `config_dir` joined
          with `data_file_name(instance, rank, call_id, content_id)`, with the content identifiers of the inputs file
          and of the outputs file. A replay of the inputs of A calls `read_inputs()` on `config_dir` joined with
          `data_file_name("A", rank, call_id, content_id)`, with the content identifier of the inputs file, and then
          `points.cast_inputs_of_a(read.args, read.kwargs)`; the replay uses the arguments that this call returns.
          `read_inputs()` gets `cpu_mode=device.is_cpu_mode()` (sections 7.2.2.1, 7.2.2.2 and 7.4.1.2).
-      3. RL100.2, the alignment. `alignment_warnings(read, args, kwargs)` examines the arguments of the replay,
+      3. RL100 step 2, the alignment. `alignment_warnings(read, args, kwargs)` examines the arguments of the replay,
          and the rank appends its warnings to the list of the warnings of the call (section 7.2.2.3). This call is
          not inside the `try` of the read or of the cast (item 6.6). The answer to Q20.1 in Step 20.5
          decides which step holds three things: the call of `alignment_warnings()` in `replay.py`; the test of

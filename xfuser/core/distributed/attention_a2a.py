@@ -1309,9 +1309,10 @@ def _get_output_op(group, rank, shape, device, codec):
 
 
 def _e4m3_destination_scales(output, world_size, group):
-    """Descales of every destination's full attention output, as its TorchAO projection computes them.
+    """Descales of every destination's full attention output, as TorchAO's per-tensor quantization computes them.
 
     AITER writes the device's native E4M3, which TorchAO also quantizes to: E4M3FNUZ on gfx942.
+    A projection with per-row scales applies its destination's descale to every row.
     """
     b, s, h_local, d = output.shape
     amax = output.view(b, world_size, s // world_size, h_local, d).abs().amax(dim=(0, 2, 3, 4))

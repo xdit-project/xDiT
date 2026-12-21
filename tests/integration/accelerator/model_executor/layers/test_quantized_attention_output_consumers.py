@@ -45,26 +45,20 @@ def _project(linear, activation, payload, scale, codec):
     return project_attention_output(linear, output, tuple(activation.shape))
 
 
-def test_torchao_fp8_projection_matches_dynamic_activation_quantization():
+@pytest.mark.parametrize("row_scales", [False, True], ids=["per_tensor", "per_row"])
+def test_torchao_fp8_projection_matches_dynamic_activation_quantization(row_scales):
     arch = _arch()
     if arch not in ("gfx942", "gfx950"):
         pytest.skip(f"the FP8 attention-output consumer requires gfx942 or gfx950, found {arch}")
     activation = _activation()
+    # Every row shares the activation's maximum, so TorchAO's per-row scales equal the destination's descale.
+    activation[..., 0] = 8.0
     torchao_quantization = pytest.importorskip("torchao.quantization")
-    from torchao.quantization.granularity import PerTensor
 
-    from xfuser.core.utils.runner_utils import FP8_ACTIVATION_SCALE_FLOOR, _get_fp8_kernel_preference
+    from xfuser.core.utils.runner_utils import build_torchao_fp8_config
 
     linear = nn.Linear(IN_FEATURES, OUT_FEATURES, dtype=torch.bfloat16, device="cuda")
-    torchao_quantization.quantize_(
-        linear,
-        torchao_quantization.Float8DynamicActivationFloat8WeightConfig(
-            granularity=PerTensor(),
-            set_inductor_config=False,
-            kernel_preference=_get_fp8_kernel_preference(),
-            activation_value_lb=FP8_ACTIVATION_SCALE_FLOOR,
-        ),
-    )
+    torchao_quantization.quantize_(linear, build_torchao_fp8_config(row_scales=row_scales))
     float8_dtype = linear.weight.qdata.dtype
     # The output hop transports the device's native E4M3.
     assert float8_dtype == (torch.float8_e4m3fnuz if arch == "gfx942" else torch.float8_e4m3fn)

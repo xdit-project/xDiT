@@ -151,20 +151,49 @@ def test_projection_rejects_an_output_quantized_for_another_gemm():
         _project(nn.Linear(IN_FEATURES, OUT_FEATURES), payload, scale, "mxfp4", (1, 2, IN_FEATURES))
 
 
-def test_torchao_tensorwise_fp8_projection_uses_external_scales():
+def _torchao_fp8_linear(block_size):
     pytest.importorskip("torchao")
     from torchao.quantization.quantize_.workflows.float8.float8_tensor import Float8Tensor
 
-    def linear_with_scale(scale):
-        linear = nn.Linear(IN_FEATURES, OUT_FEATURES, bias=False)
-        qdata = torch.zeros(OUT_FEATURES, IN_FEATURES, dtype=torch.float8_e4m3fn)
-        block_size = [1 if scale.numel() > 1 else OUT_FEATURES, IN_FEATURES]
-        weight = Float8Tensor(qdata, scale, block_size=block_size, dtype=torch.bfloat16)
-        linear.weight = nn.Parameter(weight, requires_grad=False)
-        return linear
+    linear = nn.Linear(IN_FEATURES, OUT_FEATURES, bias=False)
+    qdata = torch.zeros(OUT_FEATURES, IN_FEATURES, dtype=torch.float8_e4m3fn)
+    scale = torch.ones(OUT_FEATURES // block_size[0], IN_FEATURES // block_size[1])
+    weight = Float8Tensor(qdata, scale, block_size=block_size, dtype=torch.bfloat16)
+    linear.weight = nn.Parameter(weight, requires_grad=False)
+    return linear
 
-    assert attention_output_codec(linear_with_scale(torch.ones(1, 1))) == E4M3_EXTERNAL_SCALE
-    assert attention_output_codec(linear_with_scale(torch.ones(OUT_FEATURES, 1))) is None
+
+def test_torchao_per_tensor_and_per_row_fp8_projections_use_external_scales():
+    assert attention_output_codec(_torchao_fp8_linear([OUT_FEATURES, IN_FEATURES])) == E4M3_EXTERNAL_SCALE
+    assert attention_output_codec(_torchao_fp8_linear([1, IN_FEATURES])) == E4M3_EXTERNAL_SCALE
+    assert attention_output_codec(_torchao_fp8_linear([8, 32])) is None
+
+
+@pytest.mark.parametrize(
+    ("weight_block_size", "activation_block_size", "activation_scale_shape"),
+    [([OUT_FEATURES, IN_FEATURES], [6, IN_FEATURES], (1, 1)), ([1, IN_FEATURES], [1, IN_FEATURES], (6, 1))],
+    ids=["per_tensor", "per_row"],
+)
+def test_torchao_fp8_projection_scales_every_row_with_the_destination_descale(
+    monkeypatch, weight_block_size, activation_block_size, activation_scale_shape
+):
+    linear = _torchao_fp8_linear(weight_block_size)
+    activations = []
+
+    def fake_linear(activation, weight, bias):
+        activations.append(activation)
+        return torch.zeros(activation.shape[0], OUT_FEATURES, dtype=torch.bfloat16)
+
+    monkeypatch.setattr(torch.nn.functional, "linear", fake_linear)
+    payload = torch.zeros(6 * IN_FEATURES, dtype=torch.uint8)
+
+    output = _project(linear, payload, torch.tensor([0.25]), E4M3_EXTERNAL_SCALE, (1, 6, IN_FEATURES))
+
+    (activation,) = activations
+    assert output.shape == (1, 6, OUT_FEATURES)
+    assert list(activation.block_size) == activation_block_size
+    assert activation.scale.is_contiguous()
+    assert torch.equal(activation.scale, torch.full(activation_scale_shape, 0.25))
 
 
 @pytest.mark.parametrize(("float8_dtype", "fp8_max"), [(torch.float8_e4m3fn, 448.0), (torch.float8_e4m3fnuz, 240.0)])

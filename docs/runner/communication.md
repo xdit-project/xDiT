@@ -213,16 +213,18 @@ Each block transports the format its output projection consumes:
 
 | Output projection | Transported activation |
 | --- | --- |
-| TorchAO FP8 (`fp8`) | `e4m3_external_scale`: the device's native FP8 (E4M3FNUZ on `gfx942`) with one descale per destination rank, derived exactly as TorchAO's dynamic per-tensor activation quantization would |
+| TorchAO FP8 (`fp8`) | `e4m3_external_scale`: the device's native FP8 (E4M3FNUZ on `gfx942`) with one descale per destination rank, derived exactly as TorchAO's dynamic per-tensor activation quantization would. A projection with per-row scales applies that descale to every row |
 | MXFP4 (`fp4`) | `mxfp4`: E2M1 with E8M0 per-1x32 scales in the A4W4 layout |
 | MXFP6 (`fp6`) and A6W4 (`a6w4`) | `mxfp6`: packed values and scales in the A6W6/A6W4 layout |
 
 The output hop requires a `--gemm_quantization` profile built from `fp8`, `fp4`,
 `fp6`, or `a6w4`, including the `low=fp4` pairs and `--use_hybrid_gemm_schedule`.
 The MX formats require `gfx950`. On `gfx942` the output hop serves `fp8`, and
-needs an AITER that transports `e4m3_external_scale` there. A projection that
-consumes BF16 is an error rather than a silent fallback to the regular collective.
-Wan2.2 T2V and Wan2.1/2.2 I2V support the output hop.
+needs an AITER that transports `e4m3_external_scale` there. Its FP8 projections
+quantize their activations per row, so the output hop, which quantizes each
+destination's activation with one scale, does not reproduce them bit for bit. A
+projection that consumes BF16 is an error rather than a silent fallback to the
+regular collective. Wan2.2 T2V and Wan2.1/2.2 I2V support the output hop.
 
 The output hop serves any attention backend, because it starts from the attention
 output. Without the input hop, Q/K/V take the regular Ulysses exchange and the

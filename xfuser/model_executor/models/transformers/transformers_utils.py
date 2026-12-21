@@ -8,6 +8,11 @@ from xfuser.core.distributed import (
 )
 
 
+def _version(tensor: torch.Tensor) -> int | None:
+    # Inference tensors have no version counter.
+    return None if tensor.is_inference() else tensor._version
+
+
 class StaticBlockInputs:
     """Persistent buffers for the inputs every compiled block of a step reads.
 
@@ -15,6 +20,11 @@ class StaticBlockInputs:
     their own memory before every replay, so 28 blocks reading the same RoPE table copy it
     28 times. A buffer marked static keeps one address and is filled once per step instead;
     stream order keeps a later fill behind earlier readers.
+
+    A buffer keeps the tensor it last copied, and is not filled again from that same,
+    unmodified tensor: a call's RoPE tables, the same tensors on every step, are copied on
+    its first step only. As in :class:`PerCallCache`, identity alone decides for an inference
+    tensor, and autograd always copies. :meth:`forget_sources` drops the kept tensors.
 
     Each name keeps its ``shapes_per_name`` most recent shapes (two: CFG's branches may
     differ in text length). A graph replayed with a static input at a new address is
@@ -24,6 +34,8 @@ class StaticBlockInputs:
     def __init__(self, shapes_per_name: int = 2):
         self.shapes_per_name = shapes_per_name
         self._buffers: dict[str, list[torch.Tensor]] = {}
+        # id(buffer): the tensor the buffer last copied, and that tensor's version.
+        self._sources: dict[int, tuple[torch.Tensor, int | None]] = {}
 
     def __call__(self, name: str, tensor: torch.Tensor) -> torch.Tensor:
         """``tensor``, copied into the buffer that ``name`` keeps for its shape."""
@@ -35,12 +47,28 @@ class StaticBlockInputs:
         else:
             buffer = torch.empty(tensor.shape, dtype=tensor.dtype, device=tensor.device)
             mark_static_address(buffer)
-            buffers[:] = [*buffers[max(0, len(buffers) + 1 - self.shapes_per_name) :], buffer]
-        buffer.copy_(tensor)
+            evicted = max(0, len(buffers) + 1 - self.shapes_per_name)
+            for old in buffers[:evicted]:
+                self._sources.pop(id(old), None)
+            buffers[:] = [*buffers[evicted:], buffer]
+        if torch.is_grad_enabled():
+            self._sources.pop(id(buffer), None)
+            buffer.copy_(tensor)
+            return buffer
+        version = _version(tensor)
+        held = self._sources.get(id(buffer))
+        if held is None or held[0] is not tensor or held[1] != version:
+            buffer.copy_(tensor)
+            self._sources[id(buffer)] = (tensor, version)
         return buffer
+
+    def forget_sources(self) -> None:
+        """Copy every buffer's next tensor, and release the tensors they last copied."""
+        self._sources.clear()
 
     def clear(self) -> None:
         self._buffers.clear()
+        self._sources.clear()
 
 
 class PerCallCache:
@@ -48,28 +76,39 @@ class PerCallCache:
 
     A denoise loop hands every step the same prompt embeddings and position ids, so what is
     derived from them (a text projection, RoPE tables) needs computing once per call, or once
-    per branch under CFG: each name keeps its ``entries_per_name`` most recent sources. An
-    entry holds its ``source``, so a later tensor cannot reuse its identity; in-place writes
-    bump its version. Inference tensors have no version counter, so for them identity alone
-    decides, which needs a pipeline that never writes its conditioning in place. Autograd
-    always recomputes. :meth:`clear` drops the entries, and with them the sources they hold.
+    per branch under CFG: each name keeps its ``entries_per_name`` most recent sources. A
+    source is a tensor or a tuple of tensors, each of which must be the same. An entry holds
+    its sources, so a later tensor cannot reuse their identity; in-place writes bump their
+    version. Inference tensors have no version counter, so for them identity alone decides,
+    which needs a pipeline that never writes its conditioning in place. Autograd always
+    recomputes. :meth:`clear` drops the entries, and with them the sources they hold.
     """
 
     def __init__(self, entries_per_name: int = 2):
         self.entries_per_name = entries_per_name
-        self._entries: dict[str, list[tuple[torch.Tensor, Any, Any]]] = {}
+        self._entries: dict[str, list[tuple[tuple[torch.Tensor, ...], tuple[int | None, ...], Any]]] = {}
 
-    def __call__(self, name: str, source: torch.Tensor, compute: Callable[[torch.Tensor], Any]) -> Any:
+    def __call__(
+        self,
+        name: str,
+        source: torch.Tensor | tuple[torch.Tensor, ...],
+        compute: Callable[[Any], Any],
+    ) -> Any:
         if torch.is_grad_enabled():
             return compute(source)
-        version = None if source.is_inference() else source._version
+        tensors = source if isinstance(source, tuple) else (source,)
+        versions = tuple(_version(tensor) for tensor in tensors)
         entries = self._entries.setdefault(name, [])
-        for cached_source, cached_version, result in entries:
-            if cached_source is source and cached_version == version:
+
+        def same(cached: tuple[torch.Tensor, ...]) -> bool:
+            return len(cached) == len(tensors) and all(a is b for a, b in zip(cached, tensors))
+
+        for cached, cached_versions, result in entries:
+            if same(cached) and cached_versions == versions:
                 return result
         result = compute(source)
-        kept = [entry for entry in entries if entry[0] is not source]
-        entries[:] = [*kept[max(0, len(kept) + 1 - self.entries_per_name) :], (source, version, result)]
+        kept = [entry for entry in entries if not same(entry[0])]
+        entries[:] = [*kept[max(0, len(kept) + 1 - self.entries_per_name) :], (tensors, versions, result)]
         return result
 
     def clear(self) -> None:

@@ -76,6 +76,75 @@ def test_block_inputs_keep_only_the_latest_shapes_per_name():
     assert inputs._buffers == {}
 
 
+def _plant(buffer):
+    # Only StaticBlockInputs writes its buffers, so a value planted in one stays until it copies again.
+    with torch.no_grad():
+        buffer.fill_(-1)
+    return buffer
+
+
+@pytest.mark.parametrize(
+    "next_source",
+    ["another tensor", "the source modified", "after forget_sources", "with autograd"],
+)
+def test_block_inputs_copy_again_a_new_or_modified_source(next_source):
+    inputs = StaticBlockInputs()
+    source = torch.ones(4, 2)
+    with torch.no_grad():
+        buffer = _plant(inputs("joint.cos", source))
+        assert inputs("joint.cos", source).eq(-1).all(), "the same, unmodified source is not copied again"
+        if next_source == "another tensor":
+            source = torch.ones(4, 2)
+        elif next_source == "the source modified":
+            source.add_(1)
+        elif next_source == "after forget_sources":
+            inputs.forget_sources()
+    with torch.enable_grad() if next_source == "with autograd" else torch.no_grad():
+        assert inputs("joint.cos", source) is buffer
+    assert torch.equal(buffer, source)
+
+
+def test_block_inputs_keep_an_inference_tensors_copy_by_identity():
+    inputs = StaticBlockInputs()
+    with torch.inference_mode():
+        source = torch.ones(4, 2)
+        _plant(inputs("joint.cos", source))
+        assert inputs("joint.cos", source).eq(-1).all()
+        assert torch.equal(inputs("joint.cos", torch.ones(4, 2)), source)
+
+
+def test_block_inputs_keep_each_shapes_source_and_release_an_evicted_one():
+    inputs = StaticBlockInputs(shapes_per_name=2)
+    short, long = torch.ones(4, 2), torch.ones(5, 2)
+    with torch.no_grad():
+        _plant(inputs("txt.cos", short))
+        inputs("txt.cos", long)
+        # CFG's two text lengths alternate: each buffer keeps its own source.
+        assert inputs("txt.cos", short).eq(-1).all()
+        inputs("txt.cos", torch.ones(6, 2))  # evicts the buffer of `long`
+        assert [held.shape for held, _ in inputs._sources.values()] == [(4, 2), (6, 2)]
+
+
+def test_per_call_cache_keys_a_tuple_on_each_of_its_tensors():
+    cache = PerCallCache()
+    calls = []
+
+    def compute(tables):
+        calls.append(1)
+        return tables[0] + tables[1]
+
+    cos, sin = torch.ones(3), torch.zeros(3)
+    with torch.no_grad():
+        first = cache("rotary", (cos, sin), compute)
+        assert cache("rotary", (cos, sin), compute) is first and len(calls) == 1
+        cache("rotary", (cos, torch.zeros(3)), compute)
+        assert len(calls) == 2, "a new tensor in the tuple"
+        sin.add_(1)
+        assert torch.equal(cache("rotary", (cos, sin), compute), torch.full((3,), 2.0)) and len(calls) == 3
+        cache("rotary", (sin, cos), compute)
+        assert len(calls) == 4, "the same tensors in another order"
+
+
 def test_per_call_cache_recomputes_for_a_new_or_modified_source():
     cache = PerCallCache()
     calls = []

@@ -13,7 +13,7 @@ See [component_paths.md](component_paths.md)
    during the loading (CP85). The `decode` wrappers of [component_paths_3.md](component_paths_3.md): 3.2 are an example: the harness wrapper is installed
    after them, so the xDiT wrappers run inside the captured call.
 3. **Counting.** The interceptions update counters and report calls only inside `with tracker.counting():`. The rank
-   uses this context around the run of the runner, and nowhere else ([instance_a.md](instance_a.md): 5.1.4). Outside the
+   uses this context around the run of the runner, and nowhere else ([instance_a_5_1.md](instance_a_5_1.md): 5.1.4). Outside the
    context, the hooks return at once, and the class swap and the attribute wrapper only call the original. Thus the
    counters are 0 before the run, and the replays do not count (CP80.1, CP85).
 4. The interceptions stay installed until the rank ends. Reason: code can wrap an attribute again after the
@@ -129,7 +129,7 @@ See [component_paths.md](component_paths.md)
 ### 5.5 Contract with the observer
 
 The tracker reports the selected calls to an observer, which the rank gives to `CallTracker`. In the harness, the
-observer is the capture of the rank (instance_a.md: 5.2.1). The observer follows this `typing.Protocol`:
+observer is the capture of the rank ([instance_a_5_2.md](instance_a_5_2.md): 5.2.1). The observer follows this `typing.Protocol`:
 
 ```python
 class CallObserver(Protocol):
@@ -168,7 +168,7 @@ class CallObserver(Protocol):
    4. `cases`: the case identifiers of the cases without a path error whose paths contain the element, in the order of
       `components`.
 2. The rank writes each record to its rank log, without a `case=` field, because one element can serve several cases
-   (CP85.6, HLS30). Rank 0 also prints the records to the console. instance_a.md: 5.1.3 gives the format of the
+   (CP85.6, HLS30). Rank 0 also prints the records to the console. instance_a_5_1.md: 5.1.3 gives the format of the
    records.
 3. Example: the configuration `wan2_2.default.gfx950` of [test_definition_2_1.md](test_definition_2_1.md): 2.1 gets
    these records:

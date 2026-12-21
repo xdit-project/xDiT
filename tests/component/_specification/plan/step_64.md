@@ -19,7 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       CP140, CP150, PI50 ([requirements_PI.md](../requirements_PI.md)), PI60.1, FD40 ([requirements_FD.md](../requirements_FD.md)), HL30 ([requirements_HL.md](../requirements_HL.md)), HL120, HL160; [requirements_appendix_a.md](../requirements_appendix_a.md)
       (`check_config_name()`, `tstcase_id()`, `metrics_file_path()`).
    2. Up-to-date specification: test_definition_1.md: 1.3-1.9, [test_definition_2_2.md](../test_definition_2_2.md): 2.2 and [test_definition_7.md](../test_definition_7.md): 7;
-      [component_paths_1.md](../component_paths_1.md): 1.4 and [component_paths_2.md](../component_paths_2.md): 2; [instance_a.md](../instance_a.md): 2.3.3-2.3.4.
+      [component_paths_1.md](../component_paths_1.md): 1.4 and [component_paths_2.md](../component_paths_2.md): 2; [instance_a_2_3.md](../instance_a_2_3.md): 2.3.3-2.3.4.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 6 and 11;
       `harness_tests.md (new file)`: 8). Of item 8, this step holds the errors of the decorator, and Step 78 holds the
       tests in a pytest session.
@@ -92,7 +92,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    11. `harness/__init__.py` exports `configuration`, `Tolerance`, `Deadlines` and `Reference`, the public names
        that [test_definition_2_1.md](../test_definition_2_1.md): 2.1, test_definition_2_2.md: 2.2, [test_definition_4.md](../test_definition_4.md): 4, [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_6.md](../test_definition_6.md): 6 use, with a module
        `__getattr__` (PEP 562). It imports no harness module, no torch, no xfuser and no pytest at module level
-       (test_definition_1.md: 1.3; instance_a.md: 2.3.3-2.3.4). The module `__getattr__` raises `AttributeError` for every other name, because pytest reads names
+       (test_definition_1.md: 1.3; instance_a_2_3.md: 2.3.3-2.3.4). The module `__getattr__` raises `AttributeError` for every other name, because pytest reads names
        such as `__test__` and `pytest_plugins` of the package through it
        ([_facts/pytest-package-local-session.md](../_facts/pytest-package-local-session.md): fact 7). No module of the
        package has the name of an exported name (test_definition_1.md: 1.3.6).

@@ -153,7 +153,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             module of the fixture and by a parameter name. The module filter does not fit, because one test module
             holds many configuration classes (TD10; [prototype_changes.md](../prototype_changes.md) section 2.6.3).
          4. The selected cases go to the ranks in the order of `components`
-            ([instance_a.md](../instance_a.md): 2.2.3, field `cases`).
+            ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, field `cases`).
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 74, 75, 76.
       5. User decisions: none.
@@ -198,7 +198,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          1. The tests for the errors during collection run pytest several times in one process, "for example with
             `pytester`" ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8).
          2. The fake runner reaches the ranks through the environment variable `XDITTEST_RUNNER_FACTORY`, which goes
-            through pytest, the launcher and torchrun without a change (instance_a.md: 2.2.6.3).
+            through pytest, the launcher and torchrun without a change (instance_a_2_2.md: 2.2.6.3).
          3. E01.2 gives the location of the tests of the harness and of their helpers, and E01.1 gives the import
             mechanism, also for the module of the fake runner factory in the ranks.
          4. Other gate steps define these points, also for an instance that an inner session starts, and this step

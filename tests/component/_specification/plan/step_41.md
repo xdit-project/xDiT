@@ -14,13 +14,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       GPUs.
    2. The milestone driver of Step 29, with the additions of Step 40, starts torchrun directly. The run uses no
       launcher and no pytest. `XDITTEST_RUNNER_FACTORY` is absent from the environment, so the factory is
-      `xfuser.runner:xFuserModelRunner` ([instance_a.md](../instance_a.md): 2.2.6).
+      `xfuser.runner:xFuserModelRunner` ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6).
    3. B runs after a complete run of A (answer to Q41.1), for the cases of M1, with the settings of layer 3 of
       Step 33 and the parameters of B of the answer to Q41.4. B gets the cases and the N of A as the locations of
       E32.5 and E32.6 say.
    4. Not in the run, because later steps implement these parts:
       1. the support checks of the rank program (Step 43): the pre-build and post-build checks of
-         instance_a.md: 3.4, the check of the expected settings with `expected_flags`
+         [instance_a_3_4.md](../instance_a_3_4.md): 3.4, the check of the expected settings with `expected_flags`
          and `expected_fields`, and the IB80 checks of B. Thus no rank writes the instance-level UNSUPPORTED, and
          a configuration that these checks reject runs or crashes;
       2. the handling of FD30.5 (Step 44). Thus a call whose inputs have views of one storage with different

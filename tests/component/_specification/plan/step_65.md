@@ -72,7 +72,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             metrics cannot be computed); TM60 requires the comparison results, and TM70.5.3.2 has only a metrics
             dictionary;
          8. the encoding of the file. No source gives it. The rank creates its rank log with `encoding="utf-8"`
-            ([instance_a.md](../instance_a.md): 2.5.1), which is a rule for the rank logs only.
+            ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1), which is a rule for the rank logs only.
       2. Fixed by the sources: the fields (TM70); the timestamp format `YYYY-MM-DDThh:mm:ssZ` in UTC (TM70.1); one
          record for each run of the test function that computed at least one metric value, and no change of the file
          otherwise (TM60; [spec_update.md](../../spec_update.md) `checks.md`: 4); the path (PI20.2.2,
@@ -93,7 +93,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             repository, the tool, and whether untracked files count);
          2. the values when the xDiT tree has no git data or the tool fails;
          3. the source and the form of the GPU architecture, and its value in a CPU-only test of the harness (HL140).
-            A CUDA call creates a device context on a GPU (instance_a.md: 2.8.2.4), and
+            A CUDA call creates a device context on a GPU ([instance_a_2_8.md](../instance_a_2_8.md): 2.8.2.4), and
             the pytest process needs no device for another purpose: it compares on the CPU (TM30);
          4. when the harness reads these values (one time for a session, or for each record) and which step gives
             them to the check runner.
@@ -124,7 +124,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       1. Undefined:
          1. tensors with 0 elements: the values of the three metrics and the result of the checks (a CPU probe with
             torch 2.13.0 showed that `max()` of a tensor with 0 elements raises `RuntimeError`);
-         2. complex tensors: `is_supported_tensor()` permits them (instance_a.md: 5.4.1),
+         2. complex tensors: `is_supported_tensor()` permits them ([instance_a_5_4.md](../instance_a_5_4.md): 5.4.1),
             and a CPU probe with torch 2.13.0 showed that `.to(torch.float64)` drops the imaginary part with a
             `UserWarning`;
          3. integer and `bool` tensors: TM10 gives the metrics to tensors, and float64 (TM30) is not exact for
@@ -154,7 +154,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          `checks.md`: 10); a tolerance of 0 never passes and the harness does not reject it
          (test_definition_5_1.md: 5.1.4); the structure of TM35 is the set of the output
          names ([spec_update.md](../../spec_update.md) `checks.md`: 12); an outputs file holds no quantized, sub-byte
-         integer, `float4_e2m1fn_x2` or `bits*` tensor (instance_a.md: 5.4.1, 7.4.2).
+         integer, `float4_e2m1fn_x2` or `bits*` tensor (instance_a_5_4.md: 5.4.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.2).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
       4. Used by: Step 69 (the comparison) and Step 71 (what the test function reports and records for such an
          output).
@@ -204,8 +204,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          the rank and the launcher; that the pytest part changes and deletes no line of a rank log is derived from
          PI30, which names only the append. The set of ranks comes from N (HL120); the harness never deletes a
          metrics file (TM60); the outputs file of the replay of the inputs of A is not a file of a DUMPED record, so
-         RL120 and TD150 do not delete it (instance_a.md: 9); the writer of the rank
-         creates its file with the mode `"x"` (instance_a.md: 2.5.1), so the append uses
+         RL120 and TD150 do not delete it ([instance_a_9.md](../instance_a_9.md): 9); the writer of the rank
+         creates its file with the mode `"x"` (instance_a_2_5.md: 2.5.1), so the append uses
          the helper of E36.4; the record format is that of gate Step 13 (E13.1, E13.2). E36.4
          (Step 36) defines the helper, its encoder, what the append of PI30 does with a rank log that does not exist,
          and who guarantees that no process of the instance writes the file; this entity does not ask these points
@@ -221,7 +221,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       2. Fixed by the sources: the test function reads both files with `read_outputs()`, and the specification must
          say what a failed read does ([spec_update.md](../../spec_update.md) `checks.md`: 12); the read validates
          the file, and its error names `TORCH_FORCE_WEIGHTS_ONLY_LOAD` when that variable caused the failure, also
-         for the reads of the pytest part in a rerun (instance_a.md: 7.4.2-7.4.4); the
+         for the reads of the pytest part in a rerun (instance_a_7_4.md: 7.4.2-7.4.4); the
          test runs as many checks as possible before it fails (PM60).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
       4. Used by: Step 71. No source lists a `pytester` scenario for a failed read in the test function; Step 79
@@ -244,7 +244,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          that breaks them give? Evidence: HLS30 calls three field combinations an error and gives no outcome. PM40.1
          names only the sequences that HLS17 permits. A record with `call=` and without `case=` names no case. The
          writer does not check HLS30, and "The tests of the harness check the records"
-         (instance_a.md: 2.5.5). E36.5 defines what the fold of Step 37 does with such a
+         (instance_a_2_5.md: 2.5.5). E36.5 defines what the fold of Step 37 does with such a
          record; this question is about the outcome.
       2. **Q66.2.** Which record sequences are "not permitted" (HLS17, last paragraph) where the "Previous" column
          is silent? The cases: (a) a call record of a case after a case-level status of that case (rows 18, 19, 21

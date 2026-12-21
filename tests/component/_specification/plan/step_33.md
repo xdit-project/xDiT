@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: IB10 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160.
    2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1.6, [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4;
-      [instance_a.md](../instance_a.md): 2.2.1, 2.2.3, 3.4.3; [index.md](../index.md): 2.2.3.
+      [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, 2.2.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.3; [index.md](../index.md): 2.2.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 1, 9, 11; `pytest_integration.md`:
       8; `harness_tests.md (new file)`: 19).
    4. Gate locations: E32.1, E32.3 ([step_32.md](step_32.md): 6); E01.1, E01.2 (Step 01).
@@ -43,11 +43,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    7. `expected_flags` of B holds the flags of only the settings that layers 2 and 3 set, made with the flag
       builder of Step 05, so its first two items are `--model` and the model. `expected_fields` of B holds the
       `dest` names of the settings that layers 2 and 3 set or remove
-      (instance_a.md: 2.2.3). A setting that layer 3 removes has a name in
-      `expected_fields` and no flag in `expected_flags` (instance_a.md: 3.4.3.1.2).
+      (instance_a_2_2.md: 2.2.3). A setting that layer 3 removes has a name in
+      `expected_fields` and no flag in `expected_flags` (instance_a_3_4.md: 3.4.3.1.2).
    8. The builder of `reference` makes the `dict` that the location of E32.3 defines, at the place that this
       location defines. The values are strict-JSON values, because the field goes into the rank input (HL160;
-      instance_a.md: 2.2.2).
+      instance_a_2_2.md: 2.2.2).
    9. The interface of both builders takes the parameters of B in the form that the location of E32.1 defines
       (E32.1.2.8). The step does not use `harness.Reference`, which Step 63 implements. The step adds
       layer 3 to the layer code of Step 08 without a change for the callers that use A.

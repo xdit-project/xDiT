@@ -81,7 +81,7 @@ class InstanceSettings:
     `settings`: the merged xDiT settings changed by the layers of the instance (test_definition_3_2.md: 3.2).
     `expected_flags`: the flags of only the settings that the layers set, so the first two items are `--model` and the
     model. `expected_fields`: the parser `dest` names of the settings that the layers set or remove
-    (instance_a.md: 2.2.3, 3.4.3).
+    (instance_a_2_2.md: 2.2.3, instance_a_3_4.md: 3.4.3).
 
     Only the attribute bindings are frozen; the values are plain mutable containers that the receiver owns.
     """
@@ -102,7 +102,7 @@ def _apply_layers(
     """Set `set_args` and remove `removed_args` in the `args` of a copy of `merged`.
 
     The layers of every instance go through this one call, so the settings, `expected_flags` and `expected_fields`
-    come from the same keys (instance_a.md: 3.4.3.1.4). The key order is the order of a `dict` update (Q08.1).
+    come from the same keys (instance_a_3_4.md: 3.4.3.1.4). The key order is the order of a `dict` update (Q08.1).
     Preconditions: `merged` is the result of `merge_settings()` (layer 1), not the settings of another instance;
     `set_args` holds the set settings of all layers of the instance in layer order, for example
     `{**_FORCED_ARGS, **<layer-3 settings>}` for B; `set_args` and `removed_args` are disjoint, because a key that is

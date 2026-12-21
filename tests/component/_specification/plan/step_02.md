@@ -24,7 +24,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. Requirements: [requirements_appendix_a.md](../requirements_appendix_a.md);
       TD75 ([requirements_TD.md](../requirements_TD.md)), TD80, RL10 ([requirements_RL.md](../requirements_RL.md)), PI20.2.2 ([requirements_PI.md](../requirements_PI.md)), PI50, FD10 ([requirements_FD.md](../requirements_FD.md)), FD20, FD40.
    2. Up-to-date specification: test_definition_1.md: 1.2-1.3 and [test_definition_7.md](../test_definition_7.md): 7.3;
-      [component_paths_8.md](../component_paths_8.md): 8; [instance_a.md](../instance_a.md): 2.3.3-2.3.4; harness_tests.md: 2-3;
+      [component_paths_8.md](../component_paths_8.md): 8; [instance_a_2_3.md](../instance_a_2_3.md): 2.3.3-2.3.4; harness_tests.md: 2-3;
       prototype_changes_new.md: 1-2, 4.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.5;
       `pytest_integration.md`: 11).
@@ -39,7 +39,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. `harness/__init__.py` imports no harness module, no torch, no xfuser and no pytest at module level
-      (test_definition_1.md: 1.3; instance_a.md: 2.3.3). In this step it exports no public name. Step 64 adds the lazy exports (PEP 562).
+      (test_definition_1.md: 1.3; instance_a_2_3.md: 2.3.3). In this step it exports no public name. Step 64 adds the lazy exports (PEP 562).
    2. `xDiT/tests/component/conftest.py` first imports `harness.pythonpath` and calls
       `inject_self_to_pythonpath()` at module level. Then it sets `collect_ignore = ["harness", "_prototypes"]`
       (test_definition_1.md: 1.3.1). It defines no fixture, no option and no hook:

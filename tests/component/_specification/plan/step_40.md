@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL140, IB10 ([requirements_IB.md](../requirements_IB.md)), IB18, IB20, IB40, IB50, RL80 ([requirements_RL.md](../requirements_RL.md)), RL90,
       RL100, RL120, RL130, TD115 ([requirements_TD.md](../requirements_TD.md)), HLS17 rows 2, 5, 6, 10 and 15 ([requirements_HLS.md](../requirements_HLS.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.2.6, 2.8.1, 6.4, 7.1-7.2, 9.
+   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_9.md](../instance_a_9.md): 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 11;
       `harness_tests.md (new file)`: 4, 5, 11, 16).
    4. Gate locations: E32.1, E32.3, E32.5, E32.6, E32.7 (Step 32); E17.8 (Step 17); E01.1, E01.2, E01.4
@@ -33,8 +33,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       The rank inputs come from the permanent modules of E23.6.2.3 (Step 23) that the milestone driver of Step 29
       uses (item: 6.2), so that M2 runs code that this test covers. The test uses no launcher and no pytest fixture
       of the harness. `XDITTEST_RUNNER_FACTORY` names the fake runner
-      (instance_a.md: 2.2.6), which initializes the default process group with `gloo`,
-      so the ranks run in CPU mode (HL140; instance_a.md: 2.8.1). The test runs at least
+      (instance_a_2_2.md: 2.2.6), which initializes the default process group with `gloo`,
+      so the ranks run in CPU mode (HL140; instance_a_2_8.md: 2.8.1). The test runs at least
       2 ranks and makes no CUDA call. The ranks import `harness` and the module of the fake runner as the location
       of E01.1 says. The master address, the master port and the environment of the ranks follow the location of
       E17.8 (Step 17).
@@ -49,9 +49,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       2. for each call of the final replay list: DUMPED, PRE_FIDELITY, FIDELITY_PASSED, PRE_REPLAY with `file=`,
          and REPLAYED with the same `file=`, in this order (RL100; HLS17 rows 2, 5, 6, 10 and 15);
       3. the files of the field `files=` of each DUMPED record of B do not exist after the run (RL120;
-         instance_a.md: 7.2.7);
+         instance_a_7_2.md: 7.2.7);
       4. the file of the field `file=` of each REPLAYED record exists, and `read_outputs()` reads it
-         (instance_a.md: 9);
+         (instance_a_9.md: 9);
       5. the data files of A still exist (RL120 deletes only files of B).
    4. The test shows the effects of IB20 (Step 35) and of RL100.2 (Step 39), in the way that the answer to Q40.1
       defines.

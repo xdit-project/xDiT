@@ -33,7 +33,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             pipeline that catches an exception that is not an `Exception` and leaves a call open; a constructor
             of the runner that changes `config`
             ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 2, 12, 14, 15, 22, 23, 24;
-            [instance_a.md](../instance_a.md): 3.3.4.2, 4.3, 8.4.2);
+            [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4.2, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_8.md](../instance_a_8.md): 8.4.2);
          4. which functions the module of the fake runner factory can replace in the rank process, besides the
             synchronization of `device.py`. Evidence: no code of the runner runs in phase=after_run and in
             phase=replay outside the component calls, so an exception or a delay in these phases, and an exception
@@ -48,16 +48,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       2. Fixed by the sources:
          1. The tests of the harness can build components themselves (HL20). `XDITTEST_RUNNER_FACTORY` names the
             factory, and it reaches the ranks through pytest, the launcher and torchrun without a change
-            (instance_a.md: 2.2.6, 2.2.6.3; [spec_update.md](../../spec_update.md)
+            ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, 2.2.6.3; [spec_update.md](../../spec_update.md)
             `processes.md`: 16).
          2. The flags of a configuration with a fake runner are flags of the xDiT runner, because the launcher
-            parses them with the parser of `xdit` (instance_a.md: 2.2.6.1.4). Thus a
+            parses them with the parser of `xdit` (instance_a_2_2.md: 2.2.6.1.4). Thus a
             flag that the parser of xDiT does not know cannot carry the control.
          3. The tests replace the synchronization of `device.py`, because in CPU mode it does nothing. The replacement
             happens in the rank process, for example in the module of the fake runner factory, which the rank imports in
             phase=initialization. `capture.py` and `replay.py` call the functions of `device.py` through the module, so
             the replacement works for RL65.1-RL65.4 ([spec_update.md](../../spec_update.md)
-            `harness_tests.md (new file)`: 22.6; instance_a.md: 2.8.3).
+            `harness_tests.md (new file)`: 22.6; [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3).
          4. JSON that the harness owns is strict JSON (HL160).
          5. E17.8 (Step 17) owns the master address, the master port and the environment of the ranks that a test
             starts. This entity does not ask them again.
@@ -178,14 +178,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          4. how many cases and calls the test configurations have, so that "all cases of the configuration" (HL140)
             has more than one case.
       2. Fixed by the sources:
-         1. The contract of the runner (instance_a.md: 2.2.6.1), which the fake runner
+         1. The contract of the runner (instance_a_2_2.md: 2.2.6.1), which the fake runner
             follows ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 11).
          2. The fake runner has two pipelines with a shared module, one pipeline that the runner calls two times,
             and a direct call by the runner ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 4;
             [future_work/index.md](../future_work/index.md) section 2.15.3.5).
          3. It initializes the default process group with `gloo` in `initialize()` and sets no device, so the rank
             program runs in CPU mode ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16;
-            instance_a.md: 2.2.6.1.3, 2.8).
+            instance_a_2_2.md: 2.2.6.1.3, instance_a_2_8.md: 2.8).
          4. Step 22 holds the content that the answer to Q22.1 gives it, and Step 40 adds the content of the
             answer to Q40.1. Step 47 adds the rest.
       3. Candidate owning file: `harness_tests.md` (candidate; the user decides).
@@ -225,7 +225,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          phase=after_run by the order of the timestamps of the records, or does only Step 59 test them? Evidence: the
          test item uses "the deadlines of the configuration made short" ([spec_update.md](../../spec_update.md)
          `harness_tests.md (new file)`: 23), which needs the launcher. Without the launcher, a test can only compare
-         timestamps, which have a resolution of 1 second (instance_a.md: 2.5.2.1), so the
+         timestamps, which have a resolution of 1 second ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.2.1), so the
          delay of the slow rank must be several seconds for each test.
    3. Step 49:
       1. **Q49.1.** Which backends do the IB80 tests in a rank process use, so that the result does not depend on
@@ -239,7 +239,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    4. Step 50:
       1. **Q50.1.** Does this step also test, on the GPU, the overlap check and the clones of FD30.5 and the CUDA
          random-number state in the inputs file? Evidence: the overlap check runs "for each device", and
-         `UntypedStorage.clone()` "keeps the device" (instance_a.md: 5.3.4.2, 5.3.5.2); `read_inputs()` validates a CUDA state in GPU mode (instance_a.md: 7.4.1.2). No test item names these behaviors as tests that need a GPU.
+         `UntypedStorage.clone()` "keeps the device" ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.2, 5.3.5.2); `read_inputs()` validates a CUDA state in GPU mode ([instance_a_7_4.md](../instance_a_7_4.md): 7.4.1.2). No test item names these behaviors as tests that need a GPU.
    5. Step 51:
       1. **Q51.1.** For each candidate of [step_51.md](step_51.md): 6.2 that is known when this gate runs: does version 1 change
          xDiT, or does it accept a limitation? Evidence: HL90 permits a change "only where a few first tested

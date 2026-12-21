@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_settings.py` (suggested).
 4. **Authoritative references.**
    1. Requirements: TD20, TD30, TD40, TD60, TD80, TD90, HL120, HL160.
-   2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.9.3, [test_definition_2_2.md](../test_definition_2_2.md): 2.2.1-2.2.3, 2.2.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1, [test_definition_3_2.md](../test_definition_3_2.md): 3.2.1-3.2.2 and [test_definition_7.md](../test_definition_7.md): 7.1; [instance_a.md](../instance_a.md): 2.2.3, 3.4.3.
+   2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.9.3, [test_definition_2_2.md](../test_definition_2_2.md): 2.2.1-2.2.3, 2.2.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1, [test_definition_3_2.md](../test_definition_3_2.md): 3.2.1-3.2.2 and [test_definition_7.md](../test_definition_7.md): 7.1; [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.3.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 8, 11;
       `processes.md`: 9.1).
    4. [step_01.md](step_01.md): 6: the definitions of E01.6 and E01.7. Notes: future_work/ci_refactoring.md: 1.4 (the rules of the entry helper).
@@ -71,8 +71,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `use_torch_compile` is `False`. These values replace the values of the merged xDiT settings. If the
       settings have no `args`, this layer adds it. The key order is the order of a `dict` update (Q08.1). The
       function does not change the merged xDiT settings that it gets.
-   7. **`expected_flags` and `expected_fields`** (instance_a.md: 2.2.3). The code
-      that makes a layer also makes these two values (instance_a.md: 3.4.3.1.4;
+   7. **`expected_flags` and `expected_fields`** (instance_a_2_2.md: 2.2.3). The code
+      that makes a layer also makes these two values (instance_a_3_4.md: 3.4.3.1.4;
       [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8). `expected_flags` holds the flags of
       only the settings that the layers set, built with the flag function of Step 05 from the model and these
       settings, so its first two items are `--model` and the model. `expected_fields` holds the names of the
@@ -123,6 +123,6 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       2. the `name` checks agree with test_definition_1.md: 1.9.1.3 and test_definition_3_1.md: 3.1.4.1,
          and the entry rules agree with future_work/ci_refactoring.md: 1.4;
       3. layer 2, `expected_flags` and `expected_fields` agree with
-         test_definition_3_2.md: 3.2.2, and instance_a.md: 2.2.3;
+         test_definition_3_2.md: 3.2.2, and instance_a_2_2.md: 2.2.3;
       4. the code keeps no reference to a mutable value of the caller;
       5. no import of torch or xfuser.

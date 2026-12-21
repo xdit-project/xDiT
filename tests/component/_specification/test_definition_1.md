@@ -13,7 +13,7 @@ See [test_definition.md](test_definition.md)
    modules such as [test_wan.py](../../unit/model_executor/runner_models/test_wan.py) already exist.
 3. The harness package goes into `xDiT/tests/component/harness/`. `harness/__init__.py` exports its public names
    lazily (a PEP 562 module `__getattr__`), and imports no harness module, no torch, no xfuser and no pytest at module
-   level ([instance_a.md](instance_a.md): 2.3.3).
+   level ([instance_a_2_3.md](instance_a_2_3.md): 2.3.3).
    1. **How the package becomes importable.** The first statements of `xDiT/tests/component/conftest.py`, at module
       level, import the module `harness/pythonpath.py` and call its function `inject_self_to_pythonpath()` (item: 1.3.2). Then the conftest sets `collect_ignore = ["harness", "_prototypes"]` (item: 1.3.5 and
       [prototype_changes_new.md](prototype_changes_new.md)). pytest puts the directory of each `conftest.py` that it
@@ -46,7 +46,7 @@ See [test_definition.md](test_definition.md)
          in the prototype. `-I` keeps `PYTHONPATH` in `os.environ`
          (_facts/pythonpath-order-and-isolated.md: fact 2).
       2. Each environment that the harness builds for a child process starts from `os.environ`.
-      3. The launcher has no code for `PYTHONPATH` (instance_a.md: 2.2.5).
+      3. The launcher has no code for `PYTHONPATH` ([instance_a_2_2.md](instance_a_2_2.md): 2.2.5).
    4. **Commands.** In version 1, a pytest command of the component tests starts in `xDiT/tests/component/` and needs
       no extra options. harness_tests.md: 3-4 gives the commands of the harness
       tests and of the scripts that a user starts by hand.

@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. Requirements: HLS40 ([requirements_HLS.md](../requirements_HLS.md)), TD10 ([requirements_TD.md](../requirements_TD.md)), TD40, TD140, IA50 ([requirements_IA.md](../requirements_IA.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PI50, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)),
       PM20, PM30, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [index.md](../index.md): 3.6.3-3.6.4, 4.6-4.7;
-      test_definition_1.md: 1.5, 1.8 and [test_definition_8.md](../test_definition_8.md): 8.5; [instance_a.md](../instance_a.md): 9.
+      test_definition_1.md: 1.5, 1.8 and [test_definition_8.md](../test_definition_8.md): 8.5; [instance_a_9.md](../instance_a_9.md): 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 9, 10, 11 and 12;
       `statuses.md`: 2 and 10; `checks.md`: 3).
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 4 and 5;

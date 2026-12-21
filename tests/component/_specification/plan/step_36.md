@@ -16,11 +16,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`. Its module imports
             no torch at module level, because `harness/instance_b.py` uses it
             ([spec_update.md](../../spec_update.md) `files.md`: 16;
-            [instance_a.md](../instance_a.md): 2.3, 2.3.3).
+            [instance_a_2_3.md](../instance_a_2_3.md): 2.3, 2.3.3).
          2. A record is one line of strict JSON that ends with `\n`, in a file with the encoding `utf-8`
-            (instance_a.md: 2.5.1-2.5.2).
+            ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2).
          3. `InstanceB` reads a record with `record.get("status")` and `record["call"]`
-            (instance_a.md: 6.4.1.1).
+            ([instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.1).
          4. The launcher reads the rank logs periodically while the instance runs (TD110), and it reads all rank
             logs after the instance ends (TD120). It does not read a line without `\n` as a record
             ([spec_update.md](../../spec_update.md) `processes.md`: 15).
@@ -48,7 +48,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          2. The launcher, the pytest part and `InstanceB.after_run_shared()` skip that line. They still raise
             for an I/O error and for an unexpected corrupt record
             ([spec_update.md](../../spec_update.md) `files.md`: 16;
-            instance_a.md: 6.4.1.2). E36.3 gives the rule for a file that does not
+            instance_a_6_4.md: 6.4.1.2). E36.3 gives the rule for a file that does not
             exist.
       2. Undefined:
          1. How does the reader tell the line that the launcher terminated from an unexpected corrupt record: by
@@ -69,7 +69,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. The pytest part: a rank log that does not exist is a log without records. If the log of rank 0 does
             not exist or has no `world_size` value, the instance has no records (HL120, PI60.2.2).
          2. `InstanceB.after_run_shared()`: the read raises, and the rank ends as a crash
-            (instance_a.md: 6.4.1.2).
+            (instance_a_6_4.md: 6.4.1.2).
          3. The launcher while the instance runs: before the rank creates its log, the launcher uses the time of
             the start of the instance as the time of the last record (TD100.4). A file that does not exist is thus
             a normal state of the tail.
@@ -87,7 +87,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. **E36.4: append helper.**
       1. Fixed by the sources:
          1. The writer of the rank creates the file with the mode `"x"`
-            (instance_a.md: 2.5.1), so it cannot append to a rank log that exists.
+            (instance_a_2_5.md: 2.5.1), so it cannot append to a rank log that exists.
          2. The launcher appends `started=false world_size=<N>` to each rank log without a `started=true` record,
             and then the records of TD120 (RL10, TD120). The pytest part appends `case=<case_id> pass=true` to
             each rank log (PI30).
@@ -101,7 +101,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          3. Does each append add `\n` after a last byte that is not `\n`, or only an append of the launcher?
          4. A rank log that does not exist: the launcher creates it (RL10). What does the append of PI30 do?
          5. Does the helper flush and close the file at each call, and does it call `os.fsync()`? The rule "no
-            `os.fsync()`" of instance_a.md: 2.5.3 covers the writer of the rank.
+            `os.fsync()`" of instance_a_2_5.md: 2.5.3 covers the writer of the rank.
          6. The helper has a precondition: no process of the instance writes the rank log at the time of the
             append. During the instance execution only the rank writes to its rank log, and after the instance
             ends the launcher owns the rank logs (RL10). The launcher side of this guarantee is E52.3 (Step 52),
@@ -150,23 +150,23 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. **Q38.1.** What does `dumped_call_settled()` do when the deletion of a file fails, for a file that does not
          exist and for another `OSError`? Evidence: [spec_update.md](../../spec_update.md) (`instance_b.md`: 13.5)
          says "Decide what a failed deletion does". RL120 gives no rule. An exception of an extension point ends
-         the rank (instance_a.md: 2.4.2), and the launcher deletes the files that
+         the rank ([instance_a_2_4.md](../instance_a_2_4.md): 2.4.2), and the launcher deletes the files that
          remain after B ends (TD150).
       2. **Q38.2.** Which exception type does `after_run_shared()` raise for a DUMPED record whose `call` or `case` is
          not a `str`? Does it raise `ValueError` for two DUMPED records with the same call identifier? Evidence:
-         instance_a.md: 6.4.1.1 says only "validates". Answered by the sources for
+         instance_a_6_4.md: 6.4.1.1 says only "validates". Answered by the sources for
          `calls_not_found()` only: that function validates the same list for unique call identifiers with
-         `ValueError` (instance_a.md: 6.4.2.2;
+         `ValueError` (instance_a_6_4.md: 6.4.2.2;
          [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 10). The question asks only the
          types of `after_run_shared()`.
    3. Step 39:
       1. **Q39.1.** A container of the inputs that holds no tensor of the cast: is it the same object in the result,
-         or a copy? Evidence: the contract of instance_a.md: 2.4.1 gives the rule for
+         or a copy? Evidence: the contract of instance_a_2_4.md: 2.4.1 gives the rule for
          tensors only.
       2. **Q39.2.** [spec_update.md](../../spec_update.md) (`instance_b.md`: 19.2) gives the algorithm of the cast
          (one cast of each whole storage, then `Tensor.set_()` for each view) as a recommendation, without the mark
          of a user decision. Is it the algorithm of version 1? Does the cast find the distinct storages by
-         `storage._cdata`, as instance_a.md: 5.3.4.1 does for the save? Evidence: no
+         `storage._cdata`, as [instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.1 does for the save? Evidence: no
          source names the identity of a storage for the cast, and `_cdata` is a private attribute of torch.
       3. **Q39.3.** [spec_update.md](../../spec_update.md) (`instance_b.md`: 19.6) requires the cast to keep the conj
          bit of a tensor that it rebuilds. Only a tensor with a complex dtype has the conj bit. If the location of

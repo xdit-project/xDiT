@@ -70,7 +70,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       4. **Q84.4.** Who applies the document items of [spec_update.md](../../spec_update.md) that no other step
          owns: Step 84, with the approval of the user for each edit, or the specification sessions of the user? The
          items: `index.md`: 2-3; `future_work/index.md`: 7 with its two links from
-         [instance_a.md](../instance_a.md): 6.5, 7.8; `processes.md`: 21 ("Document it"); and each item of
+         [instance_a_6_5.md](../instance_a_6_5.md): 6.5, [instance_a_7_8.md](../instance_a_7_8.md): 7.8; `processes.md`: 21 ("Document it"); and each item of
          a section whose file the plan uses only as an outdated hint, if no gate step resolved it. The document of
          `processes.md`: 20 is E52.8.1.2 (Step 52) and is not asked again here. Evidence:
          [AGENTS.md](../../AGENTS.md) requires that documents stay synchronized with the code, and no source names

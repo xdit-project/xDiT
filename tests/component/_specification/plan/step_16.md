@@ -7,16 +7,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 02
    (package skeleton), Step 13 (gate: Q16.1).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/device.py` (mandated: [instance_a.md](../instance_a.md): 2.3, 2.8.3).
+   1. `xDiT/tests/component/harness/device.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3).
    2. `<harness tests>/test_device.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL100 ([requirements_HL.md](../requirements_HL.md)), HL140, IA20 ([requirements_IA.md](../requirements_IA.md)), RL65 ([requirements_RL.md](../requirements_RL.md)), RL100, FD30.4 ([requirements_FD.md](../requirements_FD.md)).
-   2. Up-to-date specification: instance_a.md: 2.3, 2.8.
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, instance_a_2_8.md: 2.8.
    3. Facts: [cuda-rng-set-state-host-only.md](../_facts/cuda-rng-set-state-host-only.md).
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q16.1: not answered (asked in Step 13).
-6. **Scope and key invariants.** All items come from instance_a.md: 2.8.3.
+6. **Scope and key invariants.** All items come from instance_a_2_8.md: 2.8.3.
    1. Module state, unconfigured at the start: `_cpu_mode: bool | None = None` and
       `_cuda_device: torch.device | None = None`. `is_cpu_mode()`, `synchronize()`, `get_rng_states()` and
       `set_rng_states()` raise `RuntimeError` before `configure_mode()`.
@@ -37,9 +37,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    8. `alignment(device: torch.device) -> int` returns 64 for `device.type == "cpu"` and 512 for
       `device.type == "cuda"`, and raises `ValueError` for each other device type (FD30.4). It does not depend on
       `_cpu_mode`.
-   9. In CPU mode the module makes no CUDA call (instance_a.md: 2.8.1, 2.8.2.4). In
-      GPU mode it gives the explicit device of `configure_mode()` to each `torch.cuda` call (instance_a.md: 2.8.2.5).
-   10. The module imports torch. It uses no rank log, no pytest and no xfuser (instance_a.md: 2.3; HL100).
+   9. In CPU mode the module makes no CUDA call (instance_a_2_8.md: 2.8.1, 2.8.2.4). In
+      GPU mode it gives the explicit device of `configure_mode()` to each `torch.cuda` call (instance_a_2_8.md: 2.8.2.5).
+   10. The module imports torch. It uses no rank log, no pytest and no xfuser (instance_a_2_3.md: 2.3; HL100).
    11. Not in this step: the callers. `capture.py` (Step 25) and `replay.py` (Step 27) call the functions through
        the module object. `instance_rank.py` (Step 28) calls `configure_mode()`.
 7. **Estimated production code lines.** About 60.
@@ -58,7 +58,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_device.py`, started as Step 01 defines.
    2. Checklist:
-      1. each function is as instance_a.md: 2.8.3 gives it;
+      1. each function is as instance_a_2_8.md: 2.8.3 gives it;
       2. no CUDA call in CPU mode;
       3. no rank-log, xfuser or pytest import;
       4. the real CUDA calls have no test in this step; Milestone M1 (Step 31) is the first run that uses them.

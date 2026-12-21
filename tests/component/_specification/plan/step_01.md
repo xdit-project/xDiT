@@ -22,7 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             runner factory that `XDITTEST_RUNNER_FACTORY` names (Steps 22 and 30)? The definition covers a rank
             that torchrun starts and a child process that a test of the harness starts. It gives the module name
             that the tests write into `XDITTEST_RUNNER_FACTORY=<module>:<qualified name>`
-            ([instance_a.md](../instance_a.md): 2.2.6) for the location of E01.2.
+            ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6) for the location of E01.2.
          5. How does the launcher process import `harness`: from its working directory, or from `PYTHONPATH`? Which
             process sets the directory or the variable? Design basis: the launcher is the program
             `python -m harness.launcher`, and the configuration fixture starts it through the supervisor of
@@ -36,7 +36,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             `processes.md`: 11), and the ranks import `harness` through the `PYTHONPATH` that they inherit
             (test_definition_1.md: 1.3.3).
          4. A rank imports the module that `XDITTEST_RUNNER_FACTORY` names
-            (instance_a.md: 2.2.6.2).
+            (instance_a_2_2.md: 2.2.6.2).
          5. With the settings of [pytest.ini](../../../../pytest.ini) (no `pythonpath`, no `--import-mode`), a test
             file in a subdirectory of `tests/component` cannot import `harness` when `tests/component` has no
             `conftest.py`, and it can import `harness` when `tests/component` has an empty `conftest.py`. The probe
@@ -50,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             option, Python does not use `PYTHONPATH` and does not put the directory of the script on `sys.path`.
             Thus the supervisor process cannot import `harness` from the working directory or from `PYTHONPATH`.
       3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.3,
-         for pytest; instance_a.md: 2.2.5, for the ranks.
+         for pytest; instance_a_2_2.md: 2.2.5, for the ranks.
       4. Used by: every `code` and `test` step (verification commands); Step 02 (the mechanism for pytest); Steps 22 and
          30 (the fake runner module in the ranks); Step 29 (the command of the ranks and the milestone driver); Step 58
          (the launcher); Step 74 (the plugin part of `conftest.py`); Steps 28, 40 and 47 (the fake runner module in the
@@ -112,7 +112,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             (`pytest_integration.md`: 11) calls it "The module of the decorator".
          4. The module names that the sources fix do not match the patterns: `harness/component_paths.py` and
             `harness/call_tracking.py` ([component_paths_1.md](../component_paths_1.md): 1.4), the modules of
-            the table of instance_a.md: 2.3, and `harness/ci_shared.py`
+            the table of [instance_a_2_3.md](../instance_a_2_3.md): 2.3, and `harness/ci_shared.py`
             ([future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 1.4).
       3. Candidate owning file (candidate; the user decides): test_definition_1.md: 1.3.
       4. Used by: Steps 64 and 77 (the module of the decorator); every step that creates a module in `harness/`. The
@@ -211,7 +211,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          `use_torch_compile: true` ([wan2_2.yaml:23-39](../../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39)).
          TD90 applies to the instances of the harness. No source says if it applies to a spike.
       3. **Q03.3.** How does the script start the ranks, and how does it build and run the runner? Evidence: the
-         sources describe these steps only for the rank program (test_definition_3_1.md: 3.1.7; instance_a.md: 2.2.6.1) and for the launcher
+         sources describe these steps only for the rank program (test_definition_3_1.md: 3.1.7; instance_a_2_2.md: 2.2.6.1) and for the launcher
          ([spec_update.md](../../spec_update.md) `processes.md`: 11). No source describes them for a spike.
       4. **Q03.4.** Which time limit does the plain `timeout` of one run have? Evidence:
          [test_definition_6.md](../test_definition_6.md): 6.1 gives the deadlines that the launcher enforces
@@ -322,7 +322,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E01.1 | test_definition_1.md: 1.3, harness_tests.md: 3.1-3.2, 4.3, and instance_a.md: 2.2.5 |
+   | E01.1 | test_definition_1.md: 1.3, harness_tests.md: 3.1-3.2, 4.3, and instance_a_2_2.md: 2.2.5 |
    | E01.2 | harness_tests.md: 2-3 |
    | E01.3 | test_definition_1.md: 1.3 |
    | E01.4 | harness_tests.md: 4 |

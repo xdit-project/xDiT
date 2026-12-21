@@ -33,5 +33,5 @@ See [component_paths.md](component_paths.md)
       counters, the selection and the call identifiers (component_paths_6.md: 6).
 
    Neither module reads or writes the rank logs or the data files, and neither uses pytest. The rank gives them their
-   inputs and writes their results (component_paths_5.md: 5.5 and [instance_a.md](instance_a.md): 5.1). Thus benchmark scripts can use them
+   inputs and writes their results (component_paths_5.md: 5.5 and [instance_a_5_1.md](instance_a_5_1.md): 5.1). Thus benchmark scripts can use them
    later (HL100).

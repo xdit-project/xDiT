@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. Requirements: HL120, HL160, TD50, TD130, TD140, RL10 ([requirements_RL.md](../requirements_RL.md)).
    2. Up-to-date specification: [index.md](../index.md): 4.4.1;
       [test_definition_1.md](../test_definition_1.md): 1.9.6 and [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.5, 3.1.5.5, 3.1.6-3.1.7;
-      [instance_a.md](../instance_a.md): 2.2.1-2.2.3, 2.2.6, 2.5.1, 3.3.3.1, 7.4.5.
+      [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1-2.2.3, 2.2.6, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.3.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 1, 2, 8, 9, 11, 12, 16-19, 21, 24;
       `xdit_changes.md`: 4, 6; `harness_tests.md (new file)`: 12, 13, 18).
    4. Facts and notes: [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md);
@@ -33,7 +33,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    2. **`PYTHONOPTIMIZE`.** The launcher fails when the variable has a non-empty value that `int()` does not read
       as 0. Unset, empty and integer 0 pass (index.md: 4.4.1;
       [spec_update.md](../../spec_update.md) `processes.md`: 11.1). The message names the variable and the checks
-      of N that the variable removes (instance_a.md: 3.3.3.1). The launcher does not
+      of N that the variable removes (instance_a_3_3.md: 3.3.3.1). The launcher does not
       remove the variable. A `-O` option of the Python of the launcher needs no check
       ([spec_update.md](../../spec_update.md) `processes.md`: 11.2). Q55.2 can add a rule.
    3. **`PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS`.** The launcher fails when one of them is set and `int()`
@@ -41,10 +41,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       ([spec_update.md](../../spec_update.md) `processes.md`: 17).
    4. **`TORCH_FORCE_WEIGHTS_ONLY_LOAD`.** The launcher fails when `forced_weights_only_value(os.environ)` of
       `harness/weights_only_env.py` returns a value. The message names the variable and its value
-      (instance_a.md: 7.4.5; [spec_update.md](../../spec_update.md) `processes.md`:
+      (instance_a_7_4.md: 7.4.5; [spec_update.md](../../spec_update.md) `processes.md`:
       24).
    5. **Rank logs that exist.** The launcher fails when a file with a name of the pattern
-      `<instance>_rank_*.jsonl` exists in `config_dir` (RL10; instance_a.md: 2.5.1;
+      `<instance>_rank_*.jsonl` exists in `config_dir` (RL10; instance_a_2_5.md: 2.5.1;
       [spec_update.md](../../spec_update.md) `processes.md`: 11.3). The test is the glob pattern on the basenames.
       `parse_rank_log_name()` of [Appendix A](../requirements_appendix_a.md) is not the test: it rejects names that
       the pattern matches, for example `A_rank_01.jsonl`. Its docstring names it as the filter of the launcher;
@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    6. **Environment (TD130).** If `HSA_DISABLE_COREDUMP_ON_EXCEPTION` is not defined, the launcher sets it to `1`
       for itself and its child processes. For B only, if none of `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and
       `PYTORCH_HIP_ALLOC_CONF` is defined, the launcher sets `PYTORCH_ALLOC_CONF=expandable_segments:True`.
-      `XDITTEST_RUNNER_FACTORY` passes without a change (instance_a.md: 2.2.6;
+      `XDITTEST_RUNNER_FACTORY` passes without a change (instance_a_2_2.md: 2.2.6;
       [spec_update.md](../../spec_update.md) `processes.md`: 16).
    7. **Arguments of `xdit` (HL120, TD50).** The function of `harness/ci_shared.py` (Step 05) gives the arguments:
       `--nproc_per_node=<num_gpus>` if the field is set, then the flags of TD50
@@ -84,12 +84,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
        ([spec_update.md](../../spec_update.md) `processes.md`: 21).
    12. **Rank input.** The launcher builds the `RankInput` (Step 14) from its input and the runner flags, serializes
        it with `RankInput.to_json()`, and gets the torchrun command from the builder of Step 29
-       (instance_a.md: 2.2.1-2.2.3; [spec_update.md](../../spec_update.md)
+       (instance_a_2_2.md: 2.2.1-2.2.3; [spec_update.md](../../spec_update.md)
        `processes.md`: 11, 12). An exception of a check of `RankInput` (the location of E13.6 gives the types) is an
        error of this step, with the result that the location of E52.1 gives for a failed check of the launcher
        input.
    13. **Size check.** The launcher fails when the UTF-8 encoding of the `$`-escaped rank input has
-       `os.sysconf("SC_PAGE_SIZE") * 32` bytes or more (instance_a.md: 2.2.2;
+       `os.sysconf("SC_PAGE_SIZE") * 32` bytes or more (instance_a_2_2.md: 2.2.2;
        [spec_update.md](../../spec_update.md) `processes.md`: 18).
    14. **N of A and B.** IB10 ([requirements_IB.md](../requirements_IB.md)) and HL120 require the same N for A and B. The location of E32.5 says where the check
        is. If it gives the check to the launcher of B, this step compares N with the `world_size` of rank 0 of A,

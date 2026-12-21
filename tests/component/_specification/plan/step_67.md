@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: HL50 ([requirements_HL.md](../requirements_HL.md)), HL60, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS40, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)), TD115 ([requirements_TD.md](../requirements_TD.md)),
       TD140, RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10, PM20, PM30, PM40, PM50, PM70, PM80, PM85, PM90.
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 9;
+   2. Up-to-date specification: [instance_a_9.md](../instance_a_9.md): 9;
       [test_definition_8.md](../test_definition_8.md): 8; [index.md](../index.md): 4.6-4.7.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`statuses.md`: 2, 3, 6, 9-11; `checks.md`: 2;
       `pytest_integration.md`: 9, 10, 12; `processes.md`: 22).
@@ -45,14 +45,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          `Passed in previous run` (PI30). If only some rank logs have the record, the case is not skipped: the test
          function runs and fails (PM30.2, PM40.3).
       3. PM20: no rank r has a call of the case with DUMPED in the log of rank r of A and REPLAYED in the log of rank
-         r of B (instance_a.md: 9): error, with the PM70 text. This rule also gives the
+         r of B (instance_a_9.md: 9): error, with the PM70 text. This rule also gives the
          error to each case of an UNSUPPORTED instance ([spec_update.md](../../spec_update.md) `statuses.md`: 2), of a
          configuration whose B did not start (TD115), and of an instance without records (HL120). An error of the
          configuration or of an instance is reported as the error of each case (PM20).
       4. Otherwise the test function runs.
    4. **For the test function.** The resolver returns:
       1. the comparable pairs: each call and rank r with DUMPED in A and REPLAYED in B, with the two basenames of
-         [step_66.md](step_66.md): 6.5.3 (instance_a.md: 9);
+         [step_66.md](step_66.md): 6.5.3 (instance_a_9.md: 9);
       2. every failure reason of PM40.1-PM40.4, without a stop at the first one (PM50):
          1. PM40.1: each violation that Step 66 reports for the case;
          2. PM40.2: each case-level status record of the case in a rank log of A or B;

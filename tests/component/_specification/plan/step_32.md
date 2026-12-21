@@ -31,7 +31,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             builder, so its first two items are `--model` and the model. `expected_fields` holds the names of the
             settings that layers 2 and 3 set or remove, as the parser of the xDiT runner names them (the `dest` of
             the option). A setting that a layer removes gives the default of the parser in both parses
-            ([instance_a.md](../instance_a.md): 2.2.3, 3.4.3; test_definition_3_2.md: 3.2.4).
+            ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.3; test_definition_3_2.md: 3.2.4).
       2. Undefined:
          1. For each option of item: 3.1.1.3: does layer 3 remove the key, or set a value, and which value?
          2. Which option names does `ulysses_sdma_*` stand for? A search of
@@ -49,7 +49,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             `use_fbcache`), "no FP8 communication" (`use_fp8_comms`, `fp8_comms_scale`,
             `fp8_comms_safety_factor`) and "no hybrid schedules" (`use_hybrid_attn_schedule`,
             `use_hybrid_gemm_schedule` and their options)? Step caching and hybrid schedules already make an
-            instance UNSUPPORTED in the pre-build check (TD200; instance_a.md: 3.4.1.2).
+            instance UNSUPPORTED in the pre-build check (TD200; instance_a_3_4.md: 3.4.1.2).
          6. Does layer 3 change `vae_dtype`, `memory_efficient_replicated_load`
             ([index.md](../index.md): 2.2.3.6) or `memory_efficient_sharding` (IB10.2, IB20)?
          7. The `dest` name of each setting of layer 3 for `expected_fields`.
@@ -71,11 +71,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. **E32.2: blocked vendor packages.**
       1. Fixed by the sources:
          1. B blocks the vendor packages (IB10.4) in `process_setup()`, the first step of phase=initialization
-            (instance_a.md: 2.4.1, 3.1).
+            ([instance_a_2_4.md](../instance_a_2_4.md): 2.4.1, [instance_a_3_1.md](../instance_a_3_1.md): 3.1).
          2. The rank program imports no torch and no xfuser before `process_setup()`. `process_setup()` of B
             imports torch itself, after it blocks the packages. Reason: `import torch` loads the entry points of
             the group `torch.backends`, so torch can import other packages
-            (instance_a.md: 2.3.3, 2.3.3.1).
+            ([instance_a_2_3.md](../instance_a_2_3.md): 2.3.3, 2.3.3.1).
          3. An attention backend that needs a blocked vendor package makes B UNSUPPORTED (IB80).
             [spec_update.md](../../spec_update.md) (`instance_b.md`: 16) names `aiter` as a blocked vendor
             package.
@@ -95,14 +95,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. Fixed by the sources:
          1. The field is `dict[str, object] | None`. It exists in B only and holds only the parameters of B that
             the rank uses. They include the reference dtype. `InstanceB.__init__()` validates its inner fields
-            (instance_a.md: 2.2.3;
+            (instance_a_2_2.md: 2.2.3;
             [spec_update.md](../../spec_update.md) `instance_b.md`: 11).
-         2. The configuration fixture makes the field (instance_a.md: 2.2.1;
+         2. The configuration fixture makes the field (instance_a_2_2.md: 2.2.1;
             [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8).
          3. The reference dtype is one of the strings `"float32"`, `"bfloat16"` and `"float16"`
             (test_definition_4.md: 4.1).
          4. `RankInput` checks only that the field is a `dict` in B and `None` in A
-            (instance_a.md: 2.2.4). The JSON form of the rank input is E13.6, and
+            (instance_a_2_2.md: 2.2.4). The JSON form of the rank input is E13.6, and
             Step 14 needs only E13.6.
       2. Undefined:
          1. The key names and the value types of the inner fields.
@@ -120,9 +120,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             dtype. It never casts boolean and integer dtypes (IB18).
          2. Data with more precision than the reference dtype stays unchanged (IB20).
          3. The rule exists once in the code: the alignment check needs no second copy of it
-            (instance_a.md: 7.5.2.2).
+            ([instance_a_7_5.md](../instance_a_7_5.md): 7.5.2.2).
          4. `torch.complex64` and `torch.complex128` are permitted input dtypes. `torch.complex32` is not, because
-            IB18 defines no complex promotion target (instance_a.md: 5.3.3).
+            IB18 defines no complex promotion target ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.3).
       2. Undefined:
          1. The module of the helper and its signature. Steps 35, 39 and 45 use it.
          2. The result for `torch.complex64` and `torch.complex128`. Note for the gate session: the parts of
@@ -144,7 +144,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. B uses the same configuration, the same world size and the same parallel layout as A, with the
             changes of IB10.1-IB10.6 (IB10). N is the same for A and B (HL120).
          2. `InstanceB.after_run_shared()` relies on it: the rank log of rank r of A exists for each rank r of B
-            (instance_a.md: 6.4.1.2).
+            ([instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.2).
       2. Undefined:
          1. Answered by the sources: layer 3 changes no setting that changes N or the parallel layout
             (`num_gpus`, an `args` key `nproc_per_node`, the parallel degrees), because B has the configuration, the
@@ -161,7 +161,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    6. **E32.6: the cases of B are the cases of A.**
       1. Fixed by the sources: the fixture runs B for the same test cases that A used (TD115). B gets the same
          list of component paths as A (IB10.6). `cases` holds the case identifiers of the selected cases in the
-         order of `components` (instance_a.md: 2.2.3).
+         order of `components` (instance_a_2_2.md: 2.2.3).
       2. Undefined:
          1. Which code gives the same list to A and B, and does any code check that the two lists are equal?
          2. Who gives the equality in Steps 40 and 41, which run without the configuration fixture?
@@ -172,9 +172,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. Fixed by the sources:
          1. B converts all components at once (IB20). `after_load(runner)` does it at the end of phase=loading,
             after the check of the rank numbers and after `device.configure_mode()`
-            (instance_a.md: 2.4.1, 4.4).
+            (instance_a_2_4.md: 2.4.1, [instance_a_4.md](../instance_a_4.md): 4.4).
          2. The contract of the runner gives `runner.model`, the runner model object
-            (instance_a.md: 2.2.6.1.2; index.md: 3.1.1).
+            (instance_a_2_2.md: 2.2.6.1.2; index.md: 3.1.1).
       2. Undefined:
          1. How does `after_load()` find all components from `runner`: which attributes of the runner model object,
             and which kinds of objects (`nn.Module` objects, pipelines, tensors that are not parameters or buffers)?
@@ -195,12 +195,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          states this as an open question for the user. An answer that needs an xDiT change goes to Step 51
          (HL90). An answer that accepts the effect is a limitation for Step 84.
       2. **Q34.2.** Which exception type does `InstanceB.__init__()` raise for a `reference` that breaks the rules
-         of E32.3? Evidence: instance_a.md: 2.2.3 says only that the method validates
+         of E32.3? Evidence: instance_a_2_2.md: 2.2.3 says only that the method validates
          the inner fields. E23.3 defines where the rank builds the object and how the rank reports the failure.
    3. Step 35:
       1. **Q35.1.** The mechanism of the cast of a parameter and of a buffer: does the cast keep the `Parameter`
          object and the module objects (a change in place), or can it replace them? Evidence: IB20 and
-         instance_a.md: 2.4.1 give only the result ("Casts the model"). The only
+         instance_a_2_4.md: 2.4.1 give only the result ("Casts the model"). The only
          mechanism text is in the outdated `instance_b.md`, which is a non-binding hint.
 5. **Procedure** (plan.md: 3.3.4).
    1. The gate session checks each entity of item: 3 against the sources and against the facts of Step 04.

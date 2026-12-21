@@ -35,7 +35,7 @@ Then:
 
    If a value differs, the rank writes the instance-level record `status=UNSUPPORTED reason=<the setting>` and exits
    ([requirements_RL.md](requirements_RL.md): RL40). The rank compares the parse of its flags with a parse of the flags of only the settings of the layers of item: 3.2.2-3.2.3,
-   which the configuration fixture gives in the rank input. [instance_a.md](instance_a.md): 2.2, 3.4 describes this check.
+   which the configuration fixture gives in the rank input. [instance_a_2_2.md](instance_a_2_2.md): 2.2, [instance_a_3_4.md](instance_a_3_4.md): 3.4 describes this check.
 5. **Effect of the forced settings.** The run loop of the xDiT runner runs the pipeline code of the runner once for
    each warmup call
    ([base_model.py:1449-1453](../../../xfuser/model_executor/models/runner_models/base_model.py#L1449-L1453)) and once
@@ -50,4 +50,4 @@ Then:
    `--use_fp8_comms` without `--fp8_comms_scale` causes `xFuserModel.initialize()`
    ([base_model.py:554-563](../../../xfuser/model_executor/models/runner_models/base_model.py#L554-L563)) to execute a
    full eager calibration pass before `phase=run`; such configurations may need `--fp8_comms_scale` or an increased
-   `Deadlines.loading` override (instance_a.md: 4.2).
+   `Deadlines.loading` override ([instance_a_4.md](instance_a_4.md): 4.2).

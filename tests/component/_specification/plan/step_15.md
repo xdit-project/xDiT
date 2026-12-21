@@ -7,12 +7,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 02
    (`rank_log_name()` of `names.py`), Step 13 (gate: E13.1, E13.3, Q15.1-Q15.3), Step 14 (strict JSON helper).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a.md](../instance_a.md): 2.3).
+   1. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `<harness tests>/test_rank_log.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, HLS30 ([requirements_HLS.md](../requirements_HLS.md)), HL80 ([requirements_HL.md](../requirements_HL.md)), HL160;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`rank_log_name()`).
-   2. Up-to-date specification: instance_a.md: 2.3, 2.5, 2.7.
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.
    3. [spec_update.md](../../spec_update.md) (`files.md`: 10 and 14).
    4. Gate locations: the table of Step 13 for E13.1 and E13.3.
    5. Design basis: none.
@@ -21,41 +21,41 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. Q15.2: not answered (asked in Step 13).
    3. Q15.3: not answered (asked in Step 13).
 6. **Scope and key invariants.**
-   1. `RankLogWriter` (instance_a.md: 2.5):
+   1. `RankLogWriter` (instance_a_2_5.md: 2.5):
       1. Creation: `open(path, "x", encoding="utf-8")`, where `path` is `config_dir` joined with
-         `rank_log_name(instance, rank)` (instance_a.md: 2.5.1). An error of `open()`, also for a file that exists, goes
-         to the caller, and the writer writes nothing into the file (instance_a.md: 2.5.1.1-2.5.1.2). Step 28 prints
+         `rank_log_name(instance, rank)` (instance_a_2_5.md: 2.5.1). An error of `open()`, also for a file that exists, goes
+         to the caller, and the writer writes nothing into the file (instance_a_2_5.md: 2.5.1.1-2.5.1.2). Step 28 prints
          the reason and returns `1`. The constructor follows Q15.1.
       2. `start_phase(name)` validates `name` against the six phase names (`initialization`, `loading`, `run`,
          `after_run`, `replay`, `cleanup`), updates the current phase of the writer before the write, and writes
-         the record `phase=<name>` (instance_a.md: 2.5.2; RL20). An unknown name follows Q15.2.
+         the record `phase=<name>` (instance_a_2_5.md: 2.5.2; RL20). An unknown name follows Q15.2.
       3. `write(fields)` copies `fields`, does not change the dictionary of the caller, and rejects the reserved
-         keys `timestamp` and `duration_excluded` through the error path of item: 6.1.8 (instance_a.md: 2.5.2).
+         keys `timestamp` and `duration_excluded` through the error path of item: 6.1.8 (instance_a_2_5.md: 2.5.2).
       4. For each record, the writer adds the timestamp in UTC in the format `YYYY-MM-DDThh:mm:ssZ` under the key
-         `timestamp` (instance_a.md: 2.5.2; user decision of E13.1), adds `duration_excluded` in phase=run, encodes the
+         `timestamp` (instance_a_2_5.md: 2.5.2; user decision of E13.1), adds `duration_excluded` in phase=run, encodes the
          record as one line with the helper of Step 14, writes the line with its `\n`, and calls `flush()`
-         (instance_a.md: 2.5.2.1-2.5.2.3; RL10). It does not call `os.fsync()` (instance_a.md: 2.5.3). The step makes the line
+         (instance_a_2_5.md: 2.5.2.1-2.5.2.3; RL10). It does not call `os.fsync()` (instance_a_2_5.md: 2.5.3). The step makes the line
          of a record (the timestamp, the encoding and the `\n`) in one function of the module. This is an
          implementation choice. Rationale: if the location of E36.4 (Step 36) gives the append helper of Step 37
          the encoder of the writer, Step 37 calls this function, and this module needs no change
          (plan.md: 3.4.1).
       5. The writer does not read field values to find the phase. The file stays open until the rank ends. The
-         writer never reads, changes or deletes a line (instance_a.md: 2.5.2; RL10).
-      6. `duration_excluded` (RL70; instance_a.md: 2.5.4): a `float` counter in seconds, measured with
+         writer never reads, changes or deletes a line (instance_a_2_5.md: 2.5.2; RL10).
+      6. `duration_excluded` (RL70; instance_a_2_5.md: 2.5.4): a `float` counter in seconds, measured with
          `time.monotonic()`. `start_phase("run")` sets it to `0.0`, and its record has `duration_excluded=0.0`.
          Each later record of phase=run has the current value. The records of the other phases have no such field.
          The context manager `excluded()` checks `current_phase == "run"` on entry and adds the duration of its
          block in a `finally` clause. Only the outermost of nested blocks adds its duration. Outside phase=run,
          `excluded()` adds nothing.
-      7. The writer does not check the rules of HLS30 (instance_a.md: 2.5.5).
-      8. Errors (instance_a.md: 2.5.6): if the validation, the encoding (also a circular reference or a reserved key),
+      7. The writer does not check the rules of HLS30 (instance_a_2_5.md: 2.5.5).
+      8. Errors (instance_a_2_5.md: 2.5.6): if the validation, the encoding (also a circular reference or a reserved key),
          `write()` or `flush()` raises an `Exception`, the writer tries to print the reason to stderr, ignores an
          error of stderr (for example `BrokenPipeError`), and calls `end_rank(1, self)` in a `finally` clause,
          without a further record.
    2. `end_rank(code: int, writer: RankLogWriter | None = None)` closes `writer` if it is not `None` and open,
       flushes `sys.stdout` and `sys.stderr`, and calls `os._exit(code)`. It never raises: it ignores the errors of
-      the close and of the flushes, so that `os._exit()` always runs (instance_a.md: 2.7.1).
-   3. `end_with_exception(exception: BaseException, writer: RankLogWriter | None = None)` never raises (instance_a.md: 2.7.2):
+      the close and of the flushes, so that `os._exit()` always runs (instance_a_2_7.md: 2.7.1).
+   3. `end_with_exception(exception: BaseException, writer: RankLogWriter | None = None)` never raises (instance_a_2_7.md: 2.7.2):
       1. Inside independent `try ... except BaseException:` blocks, it formats the exception as
          `f"{type(e).__name__}: {e}"`, with the fallback `type(e).__name__` if `str(e)` raises; formats the
          traceback as `"".join(traceback.format_exception(e))`, which keeps the notes of `add_note()`; prints the
@@ -64,7 +64,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          HLS30). A failure of the format of the traceback follows Q15.3.
       2. In a `finally:` block, it calls `end_rank(1, writer)` without a condition.
    4. The module imports the helper of Step 14, `names.py` and the standard library only: no torch, no xfuser and
-      no pytest (instance_a.md: 2.3, 2.3.3).
+      no pytest (instance_a_2_3.md: 2.3, 2.3.3).
    5. Not in this step:
       1. the reader of the rank logs, the record model, and the helper that appends records after a rank ended
          (Step 37; the writer opens with the mode `"x"` and serves only the rank);
@@ -89,7 +89,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       still reaches `os._exit()`.
    4. `end_with_exception()`: the record has `exception` and `traceback`, and no `case` and no `status`; the
       traceback text has the note of `add_note()`; an exception whose `__str__()` raises gives `exception=` with
-      the type name; `SystemExit(0)` gives exit code 1 (instance_a.md: 2.7.3.2);
+      the type name; `SystemExit(0)` gives exit code 1 (instance_a_2_7.md: 2.7.3.2);
       `writer` `None`, a closed writer, a writer whose write fails inside `end_with_exception()`, and a broken
       stderr still give exit code 1; the answer to Q15.3.
    5. Imports, in a fresh interpreter: after `import harness.rank_log`, `sys.modules` has no `torch`, no `xfuser`

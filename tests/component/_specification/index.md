@@ -114,8 +114,8 @@ This specification describes version 1 of a test harness for components of xDiT 
 6. **Deadline.** A time limit for a phase, for a call, or for the time between two records of a rank log (TD100).
 7. **Rank program.** The program that each rank of A and of B runs ([instance_a.md](instance_a.md): 2).
 8. **Extension point.** A named step of the rank program where B adds or changes work
-   (instance_a.md: 2.4). In A, an extension point does nothing.
-9. **Rank input.** The data that the launcher gives to each rank (instance_a.md: 2.2).
+   ([instance_a_2_4.md](instance_a_2_4.md): 2.4). In A, an extension point does nothing.
+9. **Rank input.** The data that the launcher gives to each rank ([instance_a_2_2.md](instance_a_2_2.md): 2.2).
 10. **Runner flags.** The command-line flags of an instance without the torchrun options (TD50, HL120). The launcher
     gives them to each rank in the rank input, and the rank parses them with the parser of the xDiT runner.
 
@@ -219,9 +219,9 @@ This specification describes version 1 of a test harness for components of xDiT 
 
    Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
 4. **Launcher** of one instance:
-   1. It checks that `PYTHONOPTIMIZE` is unset, empty, or parsed by `int()` as 0 (instance_a.md: 3.3.3.1), checks that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
+   1. It checks that `PYTHONOPTIMIZE` is unset, empty, or parsed by `int()` as 0 ([instance_a_3_3.md](instance_a_3_3.md): 3.3.3.1), checks that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
       ([processes.md](processes.md)), checks that `TORCH_FORCE_WEIGHTS_ONLY_LOAD` is not set to a value that torch reads
-      as true (instance_a.md: 7.4.5), checks that no rank log of the instance already exists in
+      as true ([instance_a_7_4.md](instance_a_7_4.md): 7.4.5), checks that no rank log of the instance already exists in
       the configuration directory (RL10, TD140), and sets the environment (TD130). It builds the arguments of `xdit`
       from the xDiT settings of the instance, takes the torchrun options and N out of them as `xdit` does (TD50, HL120),
       and starts torchrun with N ranks. An error in these steps ends the launcher with a nonzero exit code and a reason
@@ -236,7 +236,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    2. phase=initialization: it runs `process_setup()`, parses the runner flags with the parser of the xDiT runner
       (TD50), runs the pre-build support check (expected settings, explicit IB80 backends and explicit unsupported
       flags), builds the xDiT runner — which builds the model object without its weights (HL20,
-      instance_a.md: 3.3) — and runs the post-build support check on the model-applied
+      instance_a_3_3.md: 3.3) — and runs the post-build support check on the model-applied
       configuration. If either support check finds that it cannot run the configuration, it writes the instance-level
       status UNSUPPORTED and exits (RL40, TD200, IB80).
    3. phase=loading: it loads the model as the xDiT runner does (HL20). B loads the model with the changes of IB10

@@ -22,6 +22,6 @@ See [test_definition.md](test_definition.md)
 4. Checks during collection: the types, and positive values. In custom overrides, do not set `since_last_record`
    smaller than `call`, because during `phase=replay` ranks waiting at barriers after a failure status or at the end of
    `phase=replay` wait under `since_last_record` while peer ranks can still execute a call under `call`
-   ([instance_a.md](instance_a.md): 7).
+   ([instance_a_7.md](instance_a_7.md): 7).
 5. [processes.md](processes.md) describes how the launcher enforces the deadlines (TD110, RL70). The call
    deadlines include the file operations of the call. This is a limitation of version 1 (TD100.3).

@@ -7,12 +7,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 2. **Prerequisites.** Step 34. Gates: Step 32 (E32.3, E32.4, E32.7; Q35.1) and Step 23 (E23.1). Step 01 for E01.1
    and E01.2 (the packaging and the location of the tests).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a.md](../instance_a.md): 2.3).
+   1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. The module of the mantissa helper, if the location of E32.4 names another module (suggested).
    3. `<harness tests>/test_instance_b_weight_cast.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: IB18, IB20, HL40 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: instance_a.md: 2.4.1-2.4.2, 2.6.1.4, 4.3-4.4;
+   2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.4, [instance_a_4.md](../instance_a_4.md): 4.3-4.4;
       [test_definition_4.md](../test_definition_4.md): 4.1.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 5, 13.3, 14).
    4. Gate locations: E32.3, E32.4, E32.7 ([step_32.md](step_32.md): 6); E23.1 (Step 23); E01.1, E01.2 (Step 01).
@@ -25,8 +25,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       gives its module, its signature and its results for the other dtypes. The rule exists once in the code;
       Steps 39 and 45 use this helper.
    2. `after_load(runner)` runs at the end of phase=loading, after the check of the rank numbers and after
-      `device.configure_mode()` (instance_a.md: 2.4.1, 4.4). The rank is inside
-      `torch.inference_mode()` at that time (instance_a.md: 2.6.1.4). The cast of each
+      `device.configure_mode()` (instance_a_2_4.md: 2.4.1, instance_a_4.md: 4.4). The rank is inside
+      `torch.inference_mode()` at that time (instance_a_2_6.md: 2.6.1.4). The cast of each
       tensor runs in the inference mode of that tensor (`torch.inference_mode(t.is_inference())`): after
       `initialize()` the weights are inference tensors, and a cast of an inference tensor outside inference mode
       succeeds, but each later forward with it raises `RuntimeError: Inference tensors do not track version
@@ -46,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. if it adds a load extension point, this step implements the method of `InstanceB` for it, as the
          location says (Step 24 has the method of the base class, and Step 28 has the call);
       2. otherwise this step changes nothing in the load.
-   6. An exception of `after_load()` ends the rank (instance_a.md: 2.4.2).
+   6. An exception of `after_load()` ends the rank (instance_a_2_4.md: 2.4.2).
    7. `instance_b.py` still imports no torch at module level. `after_load()` imports torch inside the function.
    8. The step does not implement the dtype audit of IB30 (`model_execution_context()`, `pause_audit()`): Step 45.
    9. **Dtypes that cannot be cast.** The helper can select a tensor whose dtype `Tensor.to()` cannot convert to the

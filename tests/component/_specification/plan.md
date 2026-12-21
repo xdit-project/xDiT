@@ -58,7 +58,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 ## 2. Global engineering invariants
 
 1. **Import isolation** ([test_definition_1.md](test_definition_1.md): 1.3, 1.8;
-   instance_a.md: 2.3.3-2.3.4):
+   [instance_a_2_3.md](instance_a_2_3.md): 2.3.3-2.3.4):
    1. `harness/__init__.py` imports no harness module, `torch`, `xfuser`, or `pytest` at module level. It exports
       the public names lazily through PEP 562 `__getattr__` (Step 64).
    2. Collection-time modules (configuration decorator, path parser, naming, CI-shared helpers) import no `torch`

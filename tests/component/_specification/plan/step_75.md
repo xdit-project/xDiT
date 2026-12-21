@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       [prototype_changes_new.md](../prototype_changes_new.md): 3).
 4. **Authoritative references.**
    1. Requirements: HL130 ([requirements_HL.md](../requirements_HL.md)), TD110 ([requirements_TD.md](../requirements_TD.md)), UC8 ([requirements_UC.md](../requirements_UC.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.2.3 (the field `cases`).
+   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3 (the field `cases`).
    3. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 5).
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 3.3, 6 and 7.1;
       [prototype_changes.md](../prototype_changes.md) sections 1.1, 1.2, 2.2, 2.11, 2.13 and 3; the prototype
@@ -48,7 +48,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       2. it takes the cases of one configuration class, not of one module, and it uses the recognition of Step 74
          (E62.5);
       3. the result has no duplicates and follows the order of `components`
-         (instance_a.md: 2.2.3).
+         (instance_a_2_2.md: 2.2.3).
    6. The port has no weaker guarantees for the visibility of the console output than the prototype (HL130;
       [spec_update.md](../../spec_update.md) `prototype_changes.md`: 5). The differences from the prototype are the
       imports from the package `harness`, the adaptation of item: 6.5, and what E01.5 requires: the prototype module

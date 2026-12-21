@@ -13,12 +13,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    3. `<harness tests>/test_rank_log_reader.py` and `<harness tests>/test_rank_log_model.py` (suggested; location
       from Step 01).
    4. The location of E36.1 can give other module names. They replace the names of item: 3.1-3.2.
-   5. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a.md](../instance_a.md): 2.3), only
+   5. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3), only
       in the case of item: 6.4.3.
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HL160, HLS15, HLS16, HLS30, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30,
       RL70, RL130, TD100.3 ([requirements_TD.md](../requirements_TD.md)), TD100.4, TD110, TD120, TD150, PI30 ([requirements_PI.md](../requirements_PI.md)), PI60.2.2, PM90 ([requirements_PM.md](../requirements_PM.md)).
-   2. Up-to-date specification: instance_a.md: 2.3, 2.3.3, 2.5.1-2.5.2, 6.4.1;
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1;
       [index.md](../index.md): 2.1.6.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 14, 16, 17; `processes.md`: 15).
    4. Gate locations: E36.1-E36.5 ([step_36.md](step_36.md): 6); E13.1-E13.5 (Step 13); E01.1, E01.2 (Step 01).
@@ -31,7 +31,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. The read of a whole file returns the records of the file in file order, with the API of the location of
       E36.1. It applies the truncated-line rule of the location of E36.2 and the rule of the location of E36.3
       for a file that does not exist. It raises for an I/O error and for an unexpected corrupt record
-      (instance_a.md: 6.4.1.2). It decodes with the strict decoder of Step 14 (E13.5).
+      (instance_a_6_4.md: 6.4.1.2). It decodes with the strict decoder of Step 14 (E13.5).
    3. The tail reads from an offset, with the API of the location of E36.1: this location gives the result of the
       tail and the unit of the offset. The tail does not read a line without `\n` as a record
       ([spec_update.md](../../spec_update.md) `processes.md`: 15). For a file that does not exist, the tail
@@ -66,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       log does not exist or has no `world_size` value, the instance has no records. A log of a rank 0 to N-1 that
       does not exist is a log without records. The code never lists a directory to find the ranks (HL120).
    8. The modules import no torch and no xfuser at module level
-      ([spec_update.md](../../spec_update.md) `files.md`: 16; instance_a.md: 2.3.3).
+      ([spec_update.md](../../spec_update.md) `files.md`: 16; instance_a_2_3.md: 2.3.3).
       They import no pytest. Reason: the ranks and the launcher import them, and these processes run without
       pytest.
    9. The step does not implement: the deadlines (Step 56), the records of TD120 and the check of the world sizes

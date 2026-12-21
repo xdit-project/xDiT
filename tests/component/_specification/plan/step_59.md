@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: HL50, HL140, HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HLS17, IA80 ([requirements_IA.md](../requirements_IA.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), RL65, RL80, RL90,
       RL100, RL120, RL125, RL130, TD100-TD150 ([requirements_TD.md](../requirements_TD.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.1.2, 2.7-2.8, 5.6, 6, 7 (paragraph
+   2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_5_6.md](../instance_a_5_6.md): 5.6, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph
       "Deadlines"), 7.3, 8.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 10, 13-15, 20, 23, 25; `statuses.md`:
       9; `harness_tests.md (new file)`: 2, 3, 14, 15, 16, 23, 24.1).
@@ -26,7 +26,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       deadlines, the short grace period and polling interval that E52.4 and E52.6 give to the tests, and the fake
       runner through `XDITTEST_RUNNER_FACTORY`. The fault injection of Step 47 makes the fault, and the control of
       the fault reaches the ranks through the launcher as the location of E46.1 says (E46.1.1.6). The tests
-      run on CPU (HL140; instance_a.md: 2.8).
+      run on CPU (HL140; instance_a_2_8.md: 2.8).
    2. Each scenario uses a configuration with more than one case and checks the records of every case in each of the
       N rank logs (HL140: "for all cases of the configuration"). The faulty rank is not only rank 0 (HL140: "random
       rank"); the location of E46.1 says how a test selects the rank and how a failed test runs again with the same
@@ -36,11 +36,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       (TD125); that settled calls keep their status; and that no process of the instance is left (TD110, HL130).
    4. **Baseline.** A, then B, without a fault: exit 0, no record of the launcher (TD120.3), no file of a DUMPED
       record of B left after B, and the files of `file=` of the REPLAYED records present (TD150, RL120;
-      instance_a.md: 5.8.3, 9.3).
+      [instance_a_5_8.md](../instance_a_5_8.md): 5.8.3, [instance_a_9.md](../instance_a_9.md): 9.3).
    5. **Crash** (a rank that ends early) and **hang** (a rank that waits), each at least in: phase=initialization,
       phase=loading, phase=run inside a call and inside nested calls, phase=after_run, phase=replay inside a
       fidelity check and in B inside a replay of the inputs of A, and phase=cleanup. A hang gives HANGED, and its
-      reason names the deadline of the phase or `call` or `since_last_record` (instance_a.md: 2.1.2). Rationale for the list of the phases: the reason of HANGED names a different deadline in each
+      reason names the deadline of the phase or `call` or `since_last_record` (instance_a_2_1.md: 2.1.2). Rationale for the list of the phases: the reason of HANGED names a different deadline in each
       of them (TD120.2.1), and the open calls differ. The location of E46.2 can change the list.
    6. **Barriers** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 23): a rank that ends
       `runner.run()` later than the deadline `after_run` after the other rank does not end the instance as a hang
@@ -50,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       phase=cleanup give only the instance-level record, also when the rank that crashes is the first to pass the
       barrier at the end of phase=replay and another rank is the last to log its last status of phase=replay. With
       the fault of Step 47 that leaves a call open with ABOUT_TO_START as its last status (code of the pipeline
-      catches an exception that is not an `Exception`; instance_a.md: 8.4.2), the
+      catches an exception that is not an `Exception`; [instance_a_8.md](../instance_a_8.md): 8.4.2), the
       crash and the hang in phase=cleanup also give the call-level CRASHED or HANGED to that call (TD120.2.2).
    8. **CALL_A_NOT_APPROPRIATE** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 14): with a call
       that a rank of A did not dump, and with a call that has CASE_CALLS_MISMATCH in A, a crash in phase=replay of B

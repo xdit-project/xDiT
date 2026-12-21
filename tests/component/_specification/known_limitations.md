@@ -16,8 +16,8 @@ Backlinks:
 The comparison does not look at strides, memory format, storage offset, device, conj and neg bits, tensor versus `Parameter`, `requires_grad`, container types or empty containers. Two outputs that differ only in these properties compare equal. The alignment check also skips 0-element tensors and tensors that B's cast creates, so an alignment change on them is not reported.
 
 Backlinks:
-1. [instance_a.md](instance_a.md): 7.7.3
-2. instance_a.md: 7.5.2
+1. [instance_a_7_7.md](instance_a_7_7.md): 7.7.3
+2. [instance_a_7_5.md](instance_a_7_5.md): 7.5.2
 
 ## 3 Calls with unsupported argument or output types are UNSUPPORTED
 
@@ -30,17 +30,17 @@ Backlinks:
 4. TM40
 5. [requirements_RL.md: RL60](requirements_RL.md)
 6. [requirements_FD.md: FD30.3](requirements_FD.md)
-7. instance_a.md: 5.3.2.2
-8. instance_a.md: 5.3.7
-9. instance_a.md: 5.4.1
+7. [instance_a_5_3.md](instance_a_5_3.md): 5.3.2.2
+8. instance_a_5_3.md: 5.3.7
+9. [instance_a_5_4.md](instance_a_5_4.md): 5.4.1
 
 ## 4 Tensors with unsupported dtypes or flags are UNSUPPORTED
 
 Input tensors with a dtype outside the permitted list (for example `torch.complex32`, quantized dtypes, `bits*` dtypes, integer dtypes narrower than 8 bits), tensors with the neg bit, and tensors whose storage size is not divisible by the element size make the call UNSUPPORTED. Quantized tensors, sub-byte integer dtypes and `torch.float4_e2m1fn_x2` cannot be saved or compared as outputs, so a call that returns them is UNSUPPORTED. No part of the harness supports quantized tensors.
 
 Backlinks:
-1. instance_a.md: 5.3.2.4-5.3.2.5, 5.3.3
-2. instance_a.md: 5.4.1.3-5.4.1.4
+1. instance_a_5_3.md: 5.3.2.4-5.3.2.5, 5.3.3
+2. instance_a_5_4.md: 5.4.1.3-5.4.1.4
 
 ## 5 Data and metrics file names longer than 255 bytes are not supported
 
@@ -52,8 +52,8 @@ Backlinks:
 3. [requirements_appendix_a.md](requirements_appendix_a.md): `NAME_MAX`
 4. requirements_appendix_a.md: `check_basename_length()`
 5. requirements_appendix_a.md: `metrics_file_path()`
-6. instance_a.md: 5.3.2.1
-7. instance_a.md: 5.5.1
+6. instance_a_5_3.md: 5.3.2.1
+7. [instance_a_5_5.md](instance_a_5_5.md): 5.5.1
 
 ## 6 Restricted alphabets for configuration names and content identifiers
 
@@ -97,7 +97,7 @@ Backlinks:
 The harness compares only call identifiers across ranks. Equal lists do not show that the same code ran in the calls. A case without a problem of its own can get CASE_CALLS_MISMATCH when another rank's current call in the same step belongs to another case (example: rank 0 with `[a1, a2, b1]`, rank 1 with `[a1, b1]`, where case b cannot pass).
 
 Backlinks:
-1. instance_a.md: 6.5.1-6.5.2
+1. [instance_a_6_5.md](instance_a_6_5.md): 6.5.1-6.5.2
 2. RL80
 
 ## 11 Container modules and non-indexable mappings cannot be listed as components
@@ -200,7 +200,7 @@ Backlinks:
 2. FD10
 3. TD70
 4. [test_definition_7.md](test_definition_7.md): 7.4.4
-5. instance_a.md: 2.5.1.1
+5. [instance_a_2_5.md](instance_a_2_5.md): 2.5.1.1
 
 ## 23 A fidelity-check override flag turns a failure into a warning
 
@@ -218,7 +218,7 @@ The synchronization and barrier at the end of each case attribute asynchronous G
 Backlinks:
 1. [processes.md](processes.md): 5.4
 2. RL100
-3. instance_a.md: 7.8.3
+3. [instance_a_7_8.md](instance_a_7_8.md): 7.8.3
 
 ## 25 Deadlines include file operations and dumps
 
@@ -228,7 +228,7 @@ Backlinks:
 1. [test_definition_6.md](test_definition_6.md): 6.5
 2. TD100.3
 3. RL70
-4. instance_a.md: 5.7.3.2
+4. [instance_a_5_7.md](instance_a_5_7.md): 5.7.3.2
 
 ## 26 Device synchronization does not wait for out-of-stream peer copies
 
@@ -236,7 +236,7 @@ The synchronization waits for communication kernels but not for data that peers 
 
 Backlinks:
 1. RL65
-2. instance_a.md: 5.6.1
+2. [instance_a_5_6.md](instance_a_5_6.md): 5.6.1
 
 ## 27 A failure on some ranks in a collective call hangs the others
 
@@ -244,15 +244,15 @@ After a failed replay call in B, other ranks continue only if the failure occurs
 
 Backlinks:
 1. RL100
-2. instance_a.md: 7.8.1
+2. instance_a_7_8.md: 7.8.1
 
 ## 28 The default NCCL timeout can abort ranks before the `run` deadline
 
 xDiT passes no `timeout=` to the default NCCL process group, so PyTorch uses 10 minutes, and `ProcessGroupNCCL::barrier()` ignores `BarrierOptions.timeout`. Ranks that wait longer in the barrier before `after_run` (possible in B under its 20-minute `run` deadline, or in A when `duration_excluded` extends the run) are aborted as a crash before `Deadlines.run` expires. The specification says future work tracks this, but `future_work/index.md` has no entry containing "nccl" or "timeout".
 
 Backlinks:
-1. instance_a.md: 6
-2. instance_a.md: 6.5.3
+1. [instance_a_6.md](instance_a_6.md): 6
+2. instance_a_6_5.md: 6.5.3
 
 ## 29 `since_last_record` smaller than `call` is not rejected
 
@@ -273,15 +273,15 @@ Backlinks:
 The synchronizations before and after each captured call (RL65.1, RL65.3) mean that a race or timing effect that appears only without them stays invisible.
 
 Backlinks:
-1. instance_a.md: 1.3.2
+1. [instance_a_1.md](instance_a_1.md): 1.3.2
 
 ## 32 Unsupported xDiT settings: profile, CPU offload, multi-node
 
 Configurations with `profile`, sparse-attention head balancing (a permutation), `enable_group_cpu_offload` or `enable_sequential_cpu_offload` are UNSUPPORTED (rejected by the pre-build check). Multi-node runs are not supported; an instance runs on one node, and multi-node settings fail as launcher errors. Some unsupported settings are visible only inside `gemm_config`, or xDiT rejects them only in `_validate_config()` during `build_runner()`; such a configuration ends as a crash (IA80) instead of UNSUPPORTED.
 
 Backlinks:
-1. instance_a.md: 2.1.3.5
-2. instance_a.md: 3.4.1-3.4.2
+1. [instance_a_2_1.md](instance_a_2_1.md): 2.1.3.5
+2. [instance_a_3_4.md](instance_a_3_4.md): 3.4.1-3.4.2
 3. HL120
 4. TD200
 5. index.md: 2.2.6
@@ -293,14 +293,14 @@ Calibration runs a full eager pipeline pass inside `phase=loading`, under the `l
 
 Backlinks:
 1. [test_definition_3_2.md](test_definition_3_2.md): 3.2.5
-2. instance_a.md: 4.2.1
+2. [instance_a_4.md](instance_a_4.md): 4.2.1
 
 ## 34 Rank input of 128 KiB or more is rejected by the launcher
 
 The launcher rejects a `$`-escaped rank input of 32 pages (128 KiB with 4 KiB pages) or more, because Linux limits one argument to `MAX_ARG_STRLEN`. Configurations whose rank input reaches this size cannot run.
 
 Backlinks:
-1. instance_a.md: 2.2.2
+1. [instance_a_2_2.md](instance_a_2_2.md): 2.2.2
 
 ## 35 Replays lose storage sharing and can change alignment
 
@@ -310,39 +310,39 @@ Backlinks:
 1. index.md: 3.4.3
 2. index.md: 3.5.6
 3. FD30
-4. instance_a.md: 7.8.2
+4. instance_a_7_8.md: 7.8.2
 
 ## 36 The replay does not restore autograd or inference mode changes
 
 Code inside `run()` can change the autograd mode around a call. Tensors loaded under `torch.inference_mode()` are inference tensors that cannot be modified in place or given `requires_grad` during replay, even if the component enters `torch.inference_mode(False)`.
 
 Backlinks:
-1. instance_a.md: 2.6.1.4
-2. instance_a.md: 7.8.4
+1. [instance_a_2_6.md](instance_a_2_6.md): 2.6.1.4
+2. instance_a_7_8.md: 7.8.4
 
 ## 37 Warnings from a failed `save_inputs()` are dropped
 
 When `save_inputs()` raises, warnings it already found (for example storage overlaps) are not kept; the record gives only the problem.
 
 Backlinks:
-1. instance_a.md: 5.3
+1. instance_a_5_3.md: 5.3
 
 ## 38 Data files of undumped calls stay until a fresh run
 
 Files of a call that never reached DUMPED (after CALL_EXCEPTION or a failed output save) stay in the configuration directory. RL120 and TD150 delete only B's DUMPED files.
 
 Backlinks:
-1. instance_a.md: 5.8.3
+1. [instance_a_5_8.md](instance_a_5_8.md): 5.8.3
 
 ## 39 Rank log durability and writer checks are weak
 
 The rank log is not `fsync`'d, so a machine crash can lose records, and the harness does not handle a machine crash. The writer does not check the HLS30 ([requirements_HLS.md](requirements_HLS.md)) rules; only harness tests check them. `os._exit()` does not flush C or C++ `stdio` buffers, so native output can be lost. Apple MPS (where xDiT uses `gloo`) is not supported and the specification does not say what happens there.
 
 Backlinks:
-1. instance_a.md: 2.5.3
-2. instance_a.md: 2.5.5
-3. instance_a.md: 2.7.1.1
-4. instance_a.md: 2.8.2.3
+1. instance_a_2_5.md: 2.5.3
+2. instance_a_2_5.md: 2.5.5
+3. [instance_a_2_7.md](instance_a_2_7.md): 2.7.1.1
+4. [instance_a_2_8.md](instance_a_2_8.md): 2.8.2.3
 
 ## 40 The dtype audit of B is partial
 
@@ -453,11 +453,11 @@ Backlinks:
 
 ## 47 Pickling of intercepted objects can fail
 
-While the interceptions are installed, which is until the rank ends (component_paths_5.md: 5.1.4), the default pickling of `pickle.dumps()` and `torch.save()` fails for an intercepted object, also inside other data: for a module with the hooks of the tracker (component_paths_5.md: 5.2), because the hooks are local functions; for an object whose class the tracker swapped (component_paths_5.md: 5.3), because pickle finds the original class under the name of the subclass; for the owner object of an attribute wrapper (component_paths_5.md: 5.4), because pickle cannot save the wrapper by its name. A class that defines its own pickling, for example with `__reduce__`, `__reduce_ex__` or `__getstate__`, avoids these errors only if the result leaves out the hooks, the wrapper and the subclass; a `__reduce__` that returns `type(self)` names the subclass and fails. Code under test that pickles such an object fails. A save of the harness fails in the same way if the data that it pickles still holds such an object, for example a non-mapping dataclass (FD30.3, TM40) whose instance dictionary holds an attribute wrapper. Whether the saves pickle such a dataclass itself or only its field values is open ([plan/step_17.md](plan/step_17.md), E17.2 and E17.5). The status of the call then follows instance_a.md: 5.5: UNSUPPORTED if the call returns, CALL_EXCEPTION if it raises, and REPLAY_WRITE_FAILED for the save of the outputs in the replay of B (instance_a.md: 5.4.4).
+While the interceptions are installed, which is until the rank ends (component_paths_5.md: 5.1.4), the default pickling of `pickle.dumps()` and `torch.save()` fails for an intercepted object, also inside other data: for a module with the hooks of the tracker (component_paths_5.md: 5.2), because the hooks are local functions; for an object whose class the tracker swapped (component_paths_5.md: 5.3), because pickle finds the original class under the name of the subclass; for the owner object of an attribute wrapper (component_paths_5.md: 5.4), because pickle cannot save the wrapper by its name. A class that defines its own pickling, for example with `__reduce__`, `__reduce_ex__` or `__getstate__`, avoids these errors only if the result leaves out the hooks, the wrapper and the subclass; a `__reduce__` that returns `type(self)` names the subclass and fails. Code under test that pickles such an object fails. A save of the harness fails in the same way if the data that it pickles still holds such an object, for example a non-mapping dataclass (FD30.3, TM40) whose instance dictionary holds an attribute wrapper. Whether the saves pickle such a dataclass itself or only its field values is open ([plan/step_17.md](plan/step_17.md), E17.2 and E17.5). The status of the call then follows instance_a_5_5.md: 5.5: UNSUPPORTED if the call returns, CALL_EXCEPTION if it raises, and REPLAY_WRITE_FAILED for the save of the outputs in the replay of B (instance_a_5_4.md: 5.4.4).
 
 Backlinks:
 1. component_paths_5.md: 5.2.1, 5.3.2.2, 5.4.2
-2. instance_a.md: 5.3.8.2, 5.4.3-5.4.4, 5.5
+2. instance_a_5_3.md: 5.3.8.2, instance_a_5_4.md: 5.4.3-5.4.4, instance_a_5_5.md: 5.5
 3. [_facts/class-swap-breaks-pickle.md](_facts/class-swap-breaks-pickle.md)
 4. [_facts/attr-wrapper-breaks-pickle.md](_facts/attr-wrapper-breaks-pickle.md)
 5. [_facts/hooked-module-breaks-pickle.md](_facts/hooked-module-breaks-pickle.md)

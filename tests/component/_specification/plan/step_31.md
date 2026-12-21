@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       The entry has `ulysses_degree` 8 (index.md: 2.2.3).
    2. The milestone driver of Step 29 starts torchrun directly. The run uses no launcher and no pytest.
    3. `XDITTEST_RUNNER_FACTORY` is absent from the environment, so the factory is `xfuser.runner:xFuserModelRunner`
-      ([instance_a.md](../instance_a.md): 2.2.6).
+      ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6).
    4. Instance A only. The cases and the timeout come from the answers to Q31.1 and Q31.3. The data directory is
       at the location of E01.4, and the answer to Q31.2 says if the configuration directory stays for Step 41.
    5. Not in the run. The code of Steps 14-29 does not have these parts, so the run does not show them:
@@ -41,7 +41,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       user.
 5. **Success criteria.** With the answer to Q31.4 for the statuses that count:
    1. torchrun ends before the timeout. Its exit code is evidence and not a criterion: a nonzero exit code after
-      `finished=true` in all rank logs is a normal end (TD120.3; instance_a.md: 8.5).
+      `finished=true` in all rank logs is a normal end (TD120.3; [instance_a_8.md](../instance_a_8.md): 8.5).
    2. Each of the 8 rank logs `A_rank_<r>.jsonl` has `started=true world_size=8`, the six `phase=` records, and
       `finished=true` as its last record.
    3. Each rank has DUMPED records for the calls of the cases, and the data files of these records exist.

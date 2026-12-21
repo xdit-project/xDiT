@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), RL30, RL40, RL120, RL125, RL130, TD120,
       TD125, TD140, TD150, HLS15 ([requirements_HLS.md](../requirements_HLS.md)), HLS16, HLS17 rows 16, 17, 21, 22, 24 and 25, HLS30.
-   2. Up-to-date specification: [index.md](../index.md): 4.4.3; [instance_a.md](../instance_a.md): 2.7.4, 3.4.4, 5.8.3, 8.4-8.5, 9.3, 10.2.
+   2. Up-to-date specification: [index.md](../index.md): 4.4.3; [instance_a_2_7.md](../instance_a_2_7.md): 2.7.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.3, [instance_a_8.md](../instance_a_8.md): 8.4-8.5, [instance_a_9.md](../instance_a_9.md): 9.3, [instance_a_10.md](../instance_a_10.md): 10.2.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 6, 10, 13, 14.1, 15; `statuses.md`: 9,
       12; `files.md`: 16, 17; `harness_tests.md (new file)`: 14, 15).
    4. The locations of E52.3, E52.5 and E52.9 in the table of Step 52, of E36.1-E36.5 in the table of Step 36, and
@@ -43,11 +43,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       1. **Unsupported instance (TD120.1).** At least one rank log has the instance-level `status=UNSUPPORTED`. The
          step appends `status=UNSUPPORTED case=<case_id> reason=<reason>` for each case to each of the N rank logs,
          and nothing else. If the rank logs have different reasons, the reason of the lowest rank number counts
-         (instance_a.md: 3.4.4; [spec_update.md](../../spec_update.md) `processes.md`:
+         (instance_a_3_4.md: 3.4.4; [spec_update.md](../../spec_update.md) `processes.md`:
          13).
       2. **Normal end (TD120.3).** Each of the N rank logs has `finished=true`. The step appends nothing, also when
          torchrun has a nonzero exit status, and also when the launcher killed a rank after `finished=true`
-         (instance_a.md: 8.5; [spec_update.md](../../spec_update.md) `processes.md`:
+         (instance_a_8.md: 8.5; [spec_update.md](../../spec_update.md) `processes.md`:
          14.1).
       3. **Crash or hang (TD120.2).** Every other end. X is HANGED if the launcher stopped the instance for a missed
          deadline, and CRASHED otherwise. To each of the N rank logs the step appends these records. TD120.2 gives
@@ -67,12 +67,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    9. **TD150, for B only.** For each call on each rank of B that has a DUMPED record, the step deletes the files of
       the field `files=` of that record, joined with `config_dir`, after every kind of end. A file that does not
       exist is the normal case (RL120). The step does not delete the file of the field `file=` of a REPLAYED record
-      and no file of A (instance_a.md: 5.8.3, 9.3). Q57.1 gives the rule for another
+      and no file of A (instance_a_5_8.md: 5.8.3, instance_a_9.md: 9.3). Q57.1 gives the rule for another
       error.
    10. **Order.** RL10, then TD120, then TD125, then TD150 (index.md: 4.4.3).
    11. **Cleanup phase.** After a crash or a hang in phase=cleanup, the rules of item: 6.3 give only the
        instance-level record, and a call-level record only for a call that an exception that is not an `Exception`
-       left open (instance_a.md: 8.4; [spec_update.md](../../spec_update.md)
+       left open (instance_a_8.md: 8.4; [spec_update.md](../../spec_update.md)
        `statuses.md`: 9). The step needs no rule for the phase.
    12. Implementation need: the step appends the records of item: 6.6.3 in the order 1, 2, 3 of that item, and the
        records of the cases of item: 6 in the order of the cases of the launcher input. Rationale: the tests compare

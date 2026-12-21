@@ -19,7 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       stops it.
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), TD50 ([requirements_TD.md](../requirements_TD.md)), TD90, RL10 ([requirements_RL.md](../requirements_RL.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 2.1.1, 2.2, 7.4.5;
+   2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5;
       [test_definition_2_1.md](../test_definition_2_1.md): 2.1, [test_definition_3_1.md](../test_definition_3_1.md): 3.1.5.5, 3.1.6 and [test_definition_3_2.md](../test_definition_3_2.md): 3.2; [index.md](../index.md): 2.2.3; the location of E23.6 in the table of Step 23; the locations of E01.1 and E01.4 in the table of
       Step 01; the location of E13.6 in the table of Step 13.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 9.4, 9.7, 11, 12, 16 and 21;
@@ -27,7 +27,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    4. Facts: [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md).
    5. Design basis: [processes.md](../processes.md) sections 1.4 and 1.5 (torchrun with the options of the xDiT CLI
       and a module of the harness in place of `xfuser.runner`). The module name `harness.worker` of its section 1.5
-      conflicts with instance_a.md: 2.1.1, which applies: the module is `harness.instance_rank`.
+      conflicts with instance_a_2_1.md: 2.1.1, which applies: the module is `harness.instance_rank`.
 5. **Answers to single-step questions.**
    1. Q29.1: not answered (asked in Step 23).
    2. Q29.2: not answered (asked in Step 23).
@@ -45,14 +45,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       [cli.py:206-210](../../../../xfuser/cli.py#L206-L210) ([spec_update.md](../../spec_update.md)
       `processes.md`: 9.7).
    2. **The escape.** The last argument is the text of `RankInput.to_json()` with each `$` replaced by `$$`.
-      `RankInput.to_json()` itself stays unescaped (instance_a.md: 2.2.2; [spec_update.md](../../spec_update.md)
+      `RankInput.to_json()` itself stays unescaped (instance_a_2_2.md: 2.2.2; [spec_update.md](../../spec_update.md)
       `processes.md`: 12). Reason: torchrun runs `string.Template.safe_substitute()` on each argument of a rank (the
       fact file of item: 4.4).
    3. **The printed command.** A function gives the text of the command in the form of the location of E23.6
       ([spec_update.md](../../spec_update.md) `processes.md`: 11, "The launcher prints the command").
    4. **Pure code.** The builder reads no environment variable and no file, and it starts no process. Its module
       imports no torch. Reason: the command needs no function of torch, because torchrun runs as a subprocess. No
-      source requires a launcher without torch: instance_a.md: 7.4.5 says only that the launcher can use
+      source requires a launcher without torch: instance_a_7_4.md: 7.4.5 says only that the launcher can use
       `weights_only_env.py` without an import of torch. A builder without torch keeps this possible for the code
       that builds the command.
    5. **Source of the options.** A comment at the lines of item: 6.1 names the command of `main()` of
@@ -71,7 +71,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    7. **The settings and the flags of the driver.** The driver gets the entry, the merged xDiT settings and the
       forced settings of TD90 from the code of Steps 05 and 08, and the flags, `expected_flags` and `expected_fields`
       from the flag builder of `harness/ci_shared.py` and from Step 08 (test_definition_3_1.md: 3.1.6 and test_definition_3_2.md: 3.2;
-      instance_a.md: 2.2.3). The driver holds no second copy of code of
+      instance_a_2_2.md: 2.2.3). The driver holds no second copy of code of
       [run.py](../../../../../.ci/run.py): the duplicates of CI stay in `harness/ci_shared.py`, which is shared with
       CI and is a subject of the CI refactoring (future_work/ci_refactoring.md: 1.3-1.4).
    8. **The other parts of the driver** follow the answers to Q29.1-Q29.8: its start and its command line, the source

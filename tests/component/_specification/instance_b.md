@@ -97,7 +97,7 @@ The default is `sdpa_math`. Cross-attention in Wan has 512 text keys, so the ful
 ## 4. Flow of one worker
 
 1. **Start with the profile.** Block the vendor packages (section 2.1) and set the matmul precision (section 2.3).
-2. **Build and initialize** as A does ([instance_a.md](instance_a.md): 3.3), with the run arguments
+2. **Build and initialize** as A does ([instance_a_3_3.md](instance_a_3_3.md): 3.3), with the run arguments
    of the profile. The weights load in the production dtype. For the first configuration, this is bf16
    ([wan.py:414](../../../xfuser/model_executor/models/runner_models/wan.py#L414-L414)).
 3. **Validate the backend parameters** (section 3.1).
@@ -114,7 +114,7 @@ The default is `sdpa_math`. Cross-attention in Wan has 512 text keys, so the ful
    ([pipeline_wan_i2v.py:114-115](../../../xfuser/model_executor/pipelines/pipeline_wan_i2v.py#L114-L115)). The
    hooks capture the calls of the listed components, as in A.
 8. **Fidelity check of B.** Replay the calls that B captured, with the algorithm of A
-   (instance_a.md: 7.2). The statuses are NON_DETERMINISTIC_B and REPLAY_MISMATCH_B. The
+   ([instance_a_7_2.md](instance_a_7_2.md): 7.2). The statuses are NON_DETERMINISTIC_B and REPLAY_MISMATCH_B. The
    determinism policy of the case for B applies ([checks.md](checks.md), section 3).
 9. **Replays of the inputs of A.** For each selected case, call and rank:
    1. load the inputs that A captured on the same rank;

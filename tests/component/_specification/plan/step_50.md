@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       [harness_tests.md](../harness_tests.md): 2.1.2).
 4. **Authoritative references.**
    1. Requirements: HL140 ([requirements_HL.md](../requirements_HL.md)), HL100, FD30.1, FD30.2, RL100.6 ([requirements_RL.md](../requirements_RL.md)).
-   2. Up-to-date specification: [instance_a.md](../instance_a.md): 5.4.2, 7.4.1-7.4.2, 7.7.2.3; the
+   2. Up-to-date specification: [instance_a_5_4.md](../instance_a_5_4.md): 5.4.2, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.1-7.4.2, [instance_a_7_7.md](../instance_a_7_7.md): 7.7.2.3; the
       definition that the location table of Step 46 names for E46.5.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 16, 24.5; `files.md`: 18).
    4. Repository guidance: none. The testing skill does not apply ([index.md](../index.md): 1.4).
@@ -24,14 +24,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 6. **Scope and key invariants.**
    1. The tests call the functions of `data_files.py` in one process. They start no rank and need no fake runner.
       Reason: these functions use no rank log, so a script can call them (HL100;
-      instance_a.md: 2.3.4).
+      [instance_a_2_3.md](../instance_a_2_3.md): 2.3.4).
    2. The reason that each test needs a GPU ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16):
       1. `compare_outputs()` copies a device tensor of `expected` to the CPU for the byte view
-         (instance_a.md: 7.7.2.3);
+         (instance_a_7_7.md: 7.7.2.3);
       2. `read_inputs()` gives no `map_location` to `torch.load()`, so each tensor gets the device that it had in
-         the run (FD30.1; instance_a.md: 7.4.1);
+         the run (FD30.1; instance_a_7_4.md: 7.4.1);
       3. `save_outputs()` detaches each output tensor and copies it to a plain CPU `torch.Tensor`
-         (instance_a.md: 5.4.2).
+         (instance_a_5_4.md: 5.4.2).
    3. The tests run on 1 GPU through the scheduler: `/opt/brr/brr run --gpus 1 -- <command>`. They write only into
       the temporary directory of pytest.
    4. A CPU run of the tests of the harness does not run these tests, by the selection of E46.5. A test that did

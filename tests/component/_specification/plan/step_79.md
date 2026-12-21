@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. Requirements: UC2 ([requirements_UC.md](../requirements_UC.md)), UC10, HL50, HL60, HL130, HL140, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), IA50 ([requirements_IA.md](../requirements_IA.md)), IA60,
       IA80, TD100, TD115, TD120, TD140, TD200, RL125 ([requirements_RL.md](../requirements_RL.md)), FD30.5 ([requirements_FD.md](../requirements_FD.md)), FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6 and [test_definition_8.md](../test_definition_8.md): 8;
-      [instance_a.md](../instance_a.md): 2.2.6, 9.
+      [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_9.md](../instance_a_9.md): 9.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 15, 16, 20, 21.6
       and 24.1; `statuses.md`: 2, 9, 10 and 11; `pytest_integration.md`: 9, 10 and 12; `processes.md`: 17 and 22).
       The test list of E46.2, at the location that Step 46 records.

@@ -28,8 +28,12 @@ def parse_command(body: str) -> dict[str, str]:
     seen = set()
     for token in tokens[1:]:
         key, separator, value = token.partition("=")
-        if not separator or key not in request or key in seen:
-            raise ValueError(f"Unknown, duplicate, or malformed input: {token!r}")
+        if not separator:
+            raise ValueError(f"Expected key=value, got {token!r}.")
+        if key not in request:
+            raise ValueError(f"Unknown input {key!r}; the inputs are {', '.join(request)}.")
+        if key in seen:
+            raise ValueError(f"Input {key!r} is given twice.")
         if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
             raise ValueError(f"Input {key!r} must be a non-empty single-line value.")
         if key in {"downstream_configs", "run_tests"} and value not in {"true", "false"}:
@@ -50,6 +54,9 @@ def main() -> None:
         try:
             request = parse_command(event["comment"]["body"])
         except ValueError as error:
+            # The workflow replies to the comment with this reason.
+            if os.environ.get("REQUEST_ERROR_FILE"):
+                Path(os.environ["REQUEST_ERROR_FILE"]).write_text(f"{error}\n")
             raise SystemExit(f"::error::{error}") from error
 
     with Path(os.environ["GITHUB_ENV"]).open("a") as output:

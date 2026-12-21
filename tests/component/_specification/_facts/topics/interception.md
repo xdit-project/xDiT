@@ -1,0 +1,84 @@
+# Capture, count, copy and pickle objects
+
+## module-copy-keeps-hooks.md
+
+`copy.copy()` and `copy.deepcopy()` of an `nn.Module` keep its forward hooks, so calls of the copy run the hooks of the original.
+
+1. Hooks that intercept one module also see calls of its copies, unless they check `module is` the original.
+2. Such calls would change the counters of the original element and could be captured as its calls.
+
+## class-swap-breaks-pickle.md
+
+An object whose class the class swap replaced fails the default `pickle.dumps()` and `torch.save()` until the swap is undone; its copies keep the subclass.
+
+1. Default pickling of a tracked object of the class swap fails while the interception is installed.
+2. The class swap test of the path checks leaves pickling intact, because it undoes the swap.
+
+## attr-wrapper-owner-copies.md
+
+Copies of an owner object keep the attribute wrapper, so their method calls run on the original owner and count as calls of the element.
+
+1. Wrapping `scheduler.step` changes LTX-2 pipeline calls and Cosmos3 omni calls that have sound or action latents.
+2. Calls of owner copies are captured as element calls, although [requirements_CP.md](../../requirements_CP.md): CP15 excludes them.
+3. A wrapper in `vars(owner)` cannot detect shallow copies; a fix needs another mechanism or a documented limitation.
+
+## wrapper-object-deepcopy.md
+
+An attribute wrapper object whose `__deepcopy__` deep-copies the original value leaves deep copies of the owner unwrapped; shallow copies still share it.
+
+1. The solution in [attribute_wrapper_copies.md](../../future_work/attribute_wrapper_copies.md): 4.1 works for deep copies and keeps `inspect.signature()` without a copied `__signature__`.
+2. `inspect.isfunction()` of the attribute becomes false, which can change branches.
+
+## type-call-uses-base-metaclass.md
+
+A three-argument `type(name, (cls,), ns)` creates the class with the metaclass of `cls`, as `type(cls)(...)` does, unless a meta-metaclass overrides `__call__`.
+
+1. For `ABCMeta` and similar metaclasses, `type(...)` and `type(cls)(...)` of [component_paths.md](../../component_paths.md): 5.3.2.1 agree.
+2. Tests cannot tell `type(...)` from `type(cls)(...)` without a meta-metaclass `__call__`; such mutants are equivalent.
+
+## attr-wrapper-breaks-pickle.md
+
+While an attribute wrapper is installed, the default pickling of its owner object fails; a `partial` original gives `AttributeError`.
+
+1. Default pickling of an owner of a tracked attribute element fails while the interception is installed.
+2. For `pipe.scheduler.step`, the harness makes a picklable scheduler unpicklable; the xDiT VAE likely is already.
+
+## shallow-copy-shares-hooks.md
+
+A module and its shallow copy made before the installation share the harness hooks; if both are tracked, hooks that look up the element by `element_of` start it twice.
+
+1. Hooks that skip copies only by `handler.element_of(mod)` double-count such a module pair.
+2. A hook check `mod is module` of the installed module removes the double start and still skips copies.
+
+## torch-hook-order-capture.md
+
+Hooks that torch runs before the harness pre-hook or after the harness forward hook can change the captured values, hide a later exception, or leave a failed call uncounted.
+
+1. The saved inputs can differ from the arguments that the caller passed.
+2. A replay applies a global forward pre-hook again if it is still registered.
+3. A later default-order forward hook's result change or exception escapes the capture; a later prepend one does not.
+4. A pre-hook failure before the harness pre-hook shifts the later call numbers of the module.
+
+## class-swap-call-descriptors.md
+
+An override that always passes the object breaks a `__call__` that is not a plain function: calls raise or get an extra argument.
+
+1. Such tracked objects fail after the installation, also with counting off, unless the override binds as Python does.
+2. The override needs one function per object for the tracking identity, also when the bound target is shared.
+3. With the descriptor override, a raising binding is not counted, and a later replaced `__call__` is not seen.
+
+## hooked-module-breaks-pickle.md
+
+While the harness hooks are installed, pickling an `nn.Module` with them fails with `AttributeError` naming the local hook function of the harness.
+
+1. Code that pickles a whole tracked module, for example with `torch.save(module)`, fails until the rank ends.
+2. A class-swapped object pickles only if its own reduction names the original class, not `type(self)`.
+3. A save fails if it pickles the owner of an attribute wrapper itself, not only its field values.
+
+## wraps-metadata-pitfalls.md
+
+`functools.wraps` raises for a callable whose `__name__` is not a string, and on a bound method it copies a signature that includes the receiver.
+
+1. A class swap override that copies names at each call breaks such callables, also with counting off.
+2. Wrappers of bound methods must not keep a copied `__signature__`; `__wrapped__` alone gives the right signature.
+3. Such a `__name__` makes the creation of an attribute wrapper raise, also during the path checks.

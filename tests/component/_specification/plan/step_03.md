@@ -44,10 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Do `torch.save()` and `torch.load()` save and restore this data?
    4. What does the replay give: the same outputs or other outputs, on each rank?
 6. **What to record and where.**
-   1. Record the answers of item: 5 in the facts database [_facts/](../_facts/), as its `_rules.md` says: a fact
-      file, and its section in [_facts/index.md](../_facts/index.md) (plan.md: 3.5.3). The
-      fact file also gives the command, the xDiT commit, the versions of torch and diffusers, and the answers to
-      Q03.1-Q03.6 that the run used.
+   1. Record the answers to item: 5 according to [_facts/_rules.md](../_facts/_rules.md) (plan.md: 3.5.3). Write the fact file, its section in one [_facts/topics/](../_facts/topics/) page and its cue in [_facts/index.md](../_facts/index.md). The fact file also gives the command, the xDiT commit, the versions of torch and diffusers, and the answers to Q03.1-Q03.6 that the run used.
    2. These gate steps use the facts: Step 17 uses the types of the leaves and of the containers of the inputs
       and the outputs for E17.3 and E17.4. Step 23 uses the result of the interception and of the replays for the
       questions of Step 31. Step 46 uses the facts for Q51.1.

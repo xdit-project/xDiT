@@ -187,7 +187,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 1. Each run on the real model uses `/opt/brr/brr run --gpus 8 -- ...`.
 2. Each run command has a plain timeout. Before Step 61 no launcher enforces the deadlines; in Steps 61 and 83 the
    timeout bounds the launcher under test and the pytest process.
-3. Results that other sessions can reuse go to the facts database ([_facts/](_facts/)), by its `_rules.md`. Adding new fact files and new sections of `_facts/index.md`, and changing only what the agent added in the same conversation, is not a protected document modification. It is not part of the modification plan of a step, and it needs no approval. All other changes of the facts database go through the modification gate.
+3. Record reusable results in the facts database ([_facts/](_facts/)) according to [_facts/_rules.md](_facts/_rules.md). An agent may add a new fact file, its optional code appendix, its section in one existing [_facts/topics/](_facts/topics/) page and its cue in `_facts/index.md`. It may also revise what it added in the same conversation. These additions and revisions need no approval and are exempt from document protection and the step's modification plan. All other changes to the facts database go through the modification gate.
 4. If a run shows that xDiT source code must change, the agent stops and asks the user (HL90). Step 51 holds the
    approved changes.
 5. Milestones:

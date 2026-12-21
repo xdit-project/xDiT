@@ -1,10 +1,13 @@
-"""What the FLUX.3 transformer computes once per call, and that each step's output stays what it
-would be if the step computed everything again.
+"""What the FLUX.3 transformer computes once per call, and how a rank gets its joint chunk.
 
 The text and the references run at timestep 0, so a call's steps share their conditioning and,
-while the text stream runs whole on every rank, the text blocks' output. One rank of a simulated
-sequence-parallel group runs here: a stand-in attention on its own tokens, and a gather that tiles
-its piece. Its reference is the same call with the per-call constants released before each step.
+while the text stream runs whole on every rank, the text blocks' output. Each step's output must
+stay what it is when the step computes everything again: the same call with the per-call
+constants released before each step. With the text on every rank, a rank's joint chunk takes the
+previous rank's last image rows instead of the gathered image, and must equal the gathered one.
+
+One rank of a simulated sequence-parallel group runs here: a stand-in attention on its own tokens,
+and a gather that tiles its piece.
 """
 
 import gc
@@ -30,6 +33,9 @@ TINY = {
 }
 TEXT_LEN, NEGATIVE_LEN, IMAGE_GRID, REFERENCE_GRID = 5, 3, (2, 3), (1, 4)
 STEPS = 3
+# 4 text and 8 image tokens over 2 ranks: rank 1's joint chunk is rank 0's last 2 image rows and
+# its own 4.
+HALO_TEXT_LEN, HALO_IMAGE_GRID = 4, (2, 4)
 
 
 def _ids(height, width, layer=0):
@@ -49,13 +55,15 @@ def _sdpa(query, key, value, **kwargs):
 
 @pytest.fixture
 def rank(monkeypatch):
-    """Rank 1 of 2: replicated text, sharded image, one gather per stream."""
+    """Rank 1 of 2: replicated text, sharded image. Records each gather's dim."""
     world = 2
     runtime = SimpleNamespace(
         get_cross_attention_backend=lambda: None, increment_step_counter=lambda: None, step_counter=None
     )
+    gathers = []
 
     def gather_and_unpad(x, pad, dim):
+        gathers.append(dim)
         x = torch.cat([x] * world, dim=dim)
         return x.narrow(dim, 0, x.shape[dim] - pad)
 
@@ -65,7 +73,7 @@ def rank(monkeypatch):
     monkeypatch.setattr(transformer_flux3, "USP", _sdpa)
     monkeypatch.setattr(transformer_flux3, "attention", _sdpa)
     monkeypatch.setattr(transformer_flux3, "gather_and_unpad", gather_and_unpad)
-    return runtime
+    return SimpleNamespace(runtime=runtime, gathers=gathers)
 
 
 def _wrapper(flow_map=False):
@@ -204,17 +212,25 @@ def test_releasing_a_calls_constants_releases_the_tensors_the_block_inputs_copie
     assert copied and all(ref() is None for ref in copied)
 
 
-def test_a_grid_change_within_a_call_takes_the_new_grids_tables(rank):
+@pytest.mark.parametrize(
+    ("text_len", "grids"),
+    [(TEXT_LEN, (IMAGE_GRID, (4, 3))), (HALO_TEXT_LEN, (HALO_IMAGE_GRID, (4, 4)))],
+    ids=["gathered image", "halo"],
+)
+def test_a_grid_change_within_a_call_takes_the_new_grids_tables(rank, exchanges, monkeypatch, text_len, grids):
     # SPD denoises a call's first steps on a reduced grid: new latents and image ids, the same prompt.
-    reduced, full = (_call(image_grid=grid, steps=2) for grid in (IMAGE_GRID, (4, 3)))
+    reduced, full = (_call(text_len=text_len, image_grid=grid, steps=2) for grid in grids)
     prompt = {key: reduced[0][key] for key in ("encoder_hidden_states", "txt_ids")}
     forwards = reduced + [{**forward, **prompt} for forward in full]
     wrapper = _wrapper()
 
     actual, counts = _run(wrapper, forwards, release_every_step=False)
+    exchanged = len(exchanges)
+    monkeypatch.setattr(transformer_flux3, "halo_chunks", lambda *args: None)
     expected, _ = _run(wrapper, forwards, release_every_step=True)
 
     assert counts["txt"] == 1
+    assert exchanged == (len(forwards) if text_len == HALO_TEXT_LEN else 0)
     for step, (a, e) in enumerate(zip(actual, expected)):
         assert torch.equal(a, e), f"forward {step}"
 
@@ -223,7 +239,7 @@ def test_a_grid_change_within_a_call_takes_the_new_grids_tables(rank):
 def test_the_text_blocks_run_on_every_step_when_their_inputs_can_vary(rank, monkeypatch, reason):
     wrapper = _wrapper(flow_map=reason == "flow map")
     if reason == "schedule":
-        rank.step_counter = torch.tensor(0)
+        rank.runtime.step_counter = torch.tensor(0)
     elif reason == "fsdp":
         monkeypatch.setattr(transformer_flux3, "_FSDP_MODULES", (type(wrapper.txt_mode_blocks[0]),))
     elif reason == "group offloading":
@@ -246,7 +262,66 @@ def test_the_text_blocks_run_on_every_step_when_their_inputs_can_vary(rank, monk
         assert counts["timestep_embedder"] == 2 * len(forwards), "the target timestep moves the zero embedding"
 
 
-def test_step_caching_skips_the_same_joint_blocks_while_the_calls_constants_are_reused(rank, monkeypatch):
+@pytest.fixture
+def exchanges(monkeypatch):
+    """The halo's all-to-all on the simulated rank, recorded. As the tiling gather has it, the
+    previous rank's shard is this rank's own."""
+    from xfuser.model_executor.models.transformers import transformers_utils
+
+    calls = []
+    halo_chunk = transformers_utils.halo_chunk
+
+    def chunk(prefix, shard, chunks, sp_rank):
+        def all_to_all_single(output, input, output_split_sizes, input_split_sizes, group):
+            calls.append((list(output_split_sizes), list(input_split_sizes)))
+            output.copy_(shard[:, shard.shape[1] - output.shape[0] :].transpose(0, 1))
+
+        monkeypatch.setattr(transformers_utils.dist, "all_to_all_single", all_to_all_single)
+        return halo_chunk(prefix, shard, chunks, sp_rank)
+
+    monkeypatch.setattr(transformers_utils, "get_sp_group", lambda: SimpleNamespace(device_group=None))
+    monkeypatch.setattr(transformer_flux3, "halo_chunk", chunk)
+    return calls
+
+
+def test_the_joint_chunk_takes_the_previous_ranks_last_rows_instead_of_the_gathered_image(rank, exchanges, monkeypatch):
+    wrapper = _wrapper()
+    forwards = _call(text_len=HALO_TEXT_LEN, image_grid=HALO_IMAGE_GRID)
+
+    actual, _ = _run(wrapper, forwards, release_every_step=False)
+    halo_gathers = rank.gathers.copy()
+    monkeypatch.setattr(transformer_flux3, "halo_chunks", lambda *args: None)
+    rank.gathers.clear()
+    expected, _ = _run(wrapper, forwards, release_every_step=False)
+
+    assert all(torch.equal(a, e) for a, e in zip(actual, expected))
+    assert exchanges == [([2, 0], [0, 0])] * len(forwards), "2 rows from rank 0; the last rank sends none"
+    # Each forward gathers its output; without the halo, the image stream too.
+    assert (len(halo_gathers), len(rank.gathers)) == (len(forwards), 2 * len(forwards))
+
+
+@pytest.mark.parametrize("layout", ["references", "SP pad", "sharded text"])
+def test_the_image_is_gathered_where_the_halo_does_not_apply(rank, exchanges, layout):
+    wrapper = _wrapper()
+    if layout == "sharded text":
+        wrapper.replicate_text_max_tokens = HALO_TEXT_LEN - 1
+    text_len = HALO_TEXT_LEN + 1 if layout == "SP pad" else HALO_TEXT_LEN
+    forwards = _call(references=layout == "references", text_len=text_len, image_grid=HALO_IMAGE_GRID)
+
+    _run(wrapper, forwards, release_every_step=False)
+
+    assert exchanges == []
+    assert len(rank.gathers) >= 2 * len(forwards), "the image and the output, at least"
+
+
+@pytest.mark.parametrize(
+    ("text_len", "image_grid"),
+    [(TEXT_LEN, IMAGE_GRID), (HALO_TEXT_LEN, HALO_IMAGE_GRID)],
+    ids=["gathered image", "halo"],
+)
+def test_step_caching_skips_the_same_joint_blocks_while_the_calls_constants_are_reused(
+    rank, exchanges, monkeypatch, text_len, image_grid
+):
     pytest.importorskip("cache_dit")
     from xfuser.core import distributed
     from xfuser.model_executor.cache.adapters.cache_dit.apply import apply_cache_dit_cache
@@ -256,12 +331,15 @@ def test_step_caching_skips_the_same_joint_blocks_while_the_calls_constants_are_
     monkeypatch.setattr(distributed, "get_pipeline_parallel_world_size", lambda: 1)
     monkeypatch.setattr(distributed, "get_sequence_parallel_world_size", lambda: 1)
     cache = flux3.xFuserFlux3KleinBaseModel.settings.step_cache_config["dbcache"]
-    forwards = _call(steps=8)
+    forwards = _call(text_len=text_len, image_grid=image_grid, steps=8)
     # The latents drift a little from step to step, as a denoise loop's do, so the cache can reuse.
     for step, forward in enumerate(forwards):
         forward["hidden_states"] = forwards[0]["hidden_states"] * (1 - 0.01 * step)
     runs = []
     for release_every_step in (False, True):
+        if release_every_step:
+            # The reference: everything computed on every step, the image gathered.
+            monkeypatch.setattr(transformer_flux3, "halo_chunks", lambda *args: None)
         torch.manual_seed(0)
         # Two more joint blocks than the cache always computes, so a cached step skips the last.
         wrapper = transformer_flux3.xFuserFlux3Transformer2DWrapper(**{**TINY, "num_single_layers": 4}).eval()
@@ -290,4 +368,5 @@ def test_step_caching_skips_the_same_joint_blocks_while_the_calls_constants_are_
 
     assert computed == computed_every_step and 0 < len(computed) < len(forwards)
     assert (text_once, text_every_step) == (1, len(forwards))
+    assert len(exchanges) == (len(forwards) if image_grid == HALO_IMAGE_GRID else 0)
     assert all(torch.equal(a, e) for a, e in zip(actual, expected))

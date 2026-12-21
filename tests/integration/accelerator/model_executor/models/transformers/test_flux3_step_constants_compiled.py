@@ -7,8 +7,9 @@ equal, bit for bit, the same step run with the call's constants released before 
 
 One rank of a simulated 4-rank sequence-parallel group runs, as in the unit test: the text runs
 whole, the image is a quarter, a stand-in attention attends this rank's tokens and the gather
-tiles them. The transformer has FLUX.3 klein base's hidden size and a 2,048-wide text input (the
-checkpoint's is 20,480), two blocks of each kind and random weights.
+tiles them. The joint chunk takes the previous rank's last image rows, which under that tiling
+are this rank's own. The transformer has FLUX.3 klein base's hidden size and a 2,048-wide text
+input (the checkpoint's is 20,480), two blocks of each kind and random weights.
 """
 
 from types import SimpleNamespace
@@ -63,6 +64,28 @@ def compiled(monkeypatch):
     torch._dynamo.reset()
 
 
+@pytest.fixture
+def exchanges(monkeypatch):
+    """The halo's all-to-all on the simulated rank, counted: the tiling gather has the previous
+    rank's shard equal to this rank's own, so its last rows arrive."""
+    from xfuser.model_executor.models.transformers import transformers_utils
+
+    calls = []
+    halo_chunk = transformers_utils.halo_chunk
+
+    def chunk(prefix, shard, chunks, sp_rank):
+        def all_to_all_single(output, input, output_split_sizes, input_split_sizes, group):
+            calls.append(output.shape[0])
+            output.copy_(shard[:, shard.shape[1] - output.shape[0] :].transpose(0, 1))
+
+        monkeypatch.setattr(transformers_utils.dist, "all_to_all_single", all_to_all_single)
+        return halo_chunk(prefix, shard, chunks, sp_rank)
+
+    monkeypatch.setattr(transformers_utils, "get_sp_group", lambda: SimpleNamespace(device_group=None))
+    monkeypatch.setattr(transformer_flux3, "halo_chunk", chunk)
+    return calls
+
+
 def _ids(height, width):
     grid = torch.meshgrid(torch.arange(1), torch.arange(height), torch.arange(width), torch.tensor([0]), indexing="ij")
     return torch.stack(grid, dim=-1).reshape(-1, 4).float().cuda()
@@ -107,7 +130,7 @@ def _run(wrapper, forwards, release_every_step):
 
 
 @pytest.mark.parametrize("prompts", [1, 2], ids=["one branch per rank", "sequential CFG"])
-def test_compiled_steps_reuse_the_calls_constants_bit_for_bit(compiled, prompts):
+def test_compiled_steps_reuse_the_calls_constants_bit_for_bit(compiled, exchanges, prompts):
     # Warm-up: the first call records the graphs of both paths, the reused and the recomputed.
     _run(compiled, _call(0, prompts), release_every_step=False)
     _run(compiled, _call(0, prompts), release_every_step=True)
@@ -118,5 +141,7 @@ def test_compiled_steps_reuse_the_calls_constants_bit_for_bit(compiled, prompts)
         actual, once = _run(compiled, forwards, release_every_step=False)
 
         assert (every_step, once) == (len(forwards), prompts)
+        # 80 text and 1,024 image tokens over 4 ranks: rank 1 takes rank 0's last 60 image rows.
+        assert exchanges[-2 * len(forwards) :] == [60] * (2 * len(forwards))
         for index, (a, e) in enumerate(zip(actual, expected)):
             assert torch.equal(a, e), f"call {seed}, forward {index}"

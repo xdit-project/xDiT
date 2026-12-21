@@ -1,6 +1,8 @@
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import torch
+import torch.distributed as dist
 from torch._dynamo import mark_static_address
 
 from xfuser.core.distributed import (
@@ -142,6 +144,79 @@ def gather_and_unpad(x: torch.Tensor, pad_amount: int, dim: int) -> torch.Tensor
     x = get_sp_group().all_gather(x, dim=dim)
     size = x.size(dim)
     return x.narrow(dim=dim, start=0, length=size - pad_amount)
+
+
+@dataclass(frozen=True)
+class HaloChunk:
+    """Where one rank's chunk of ``[prefix, sequence]`` comes from, when every rank holds the
+    whole prefix and an even shard of the sequence: prefix rows ``[prefix_start, prefix_stop)``,
+    then the last ``received`` rows of the previous rank's shard, then the first ``own`` rows of
+    this rank's. The rank sends the last ``sent`` rows of its shard to the next rank."""
+
+    prefix_start: int
+    prefix_stop: int
+    received: int
+    own: int
+    sent: int
+
+
+def halo_chunks(prefix_len: int, seq_len: int, sp_world_size: int) -> list[HaloChunk] | None:
+    """Each rank's :class:`HaloChunk` of ``[prefix, sequence]`` split evenly over the ranks.
+
+    None where the sequence or ``[prefix, sequence]`` needs an SP pad, or where a chunk takes
+    rows other than the tail of the previous rank's shard and the head of its own.
+    """
+    world = sp_world_size
+    if world < 2 or seq_len % world or (prefix_len + seq_len) % world:
+        return None
+    shard, chunk = seq_len // world, (prefix_len + seq_len) // world
+    rows = []
+    for rank in range(world):
+        start, stop = chunk * rank, chunk * (rank + 1)
+        first, last = max(start - prefix_len, 0), max(stop - prefix_len, 0)  # its rows of the sequence
+        own_first = shard * rank
+        if first == last:
+            received = own = 0
+        elif own_first - shard <= first <= own_first <= last <= own_first + shard:
+            received, own = own_first - first, last - own_first
+        else:
+            return None
+        rows.append((min(start, prefix_len), min(stop, prefix_len), received, own))
+    sent = [row[2] for row in rows[1:]] + [0]
+    return [HaloChunk(*row, sent=rank_sent) for row, rank_sent in zip(rows, sent)]
+
+
+def halo_chunk(prefix: torch.Tensor, shard: torch.Tensor, chunks: list[HaloChunk], sp_rank: int) -> torch.Tensor:
+    """This rank's chunk of ``[prefix, sequence]`` along dim 1, built from the whole ``prefix``
+    it holds, its ``shard`` of the sequence, and the rows one all-to-all on the sequence-parallel
+    group brings from the previous rank. Nothing else is exchanged.
+
+    The chunk equals ``chunk_and_pad_sequence(torch.cat([prefix, sequence], dim=1), sp_rank,
+    world, 0, dim=1)``, and is the same view of a buffer of the whole length, so compiled
+    consumers see the same sizes, strides and offset.
+    """
+    world, rows = len(chunks), chunks[sp_rank]
+    batch, shard_len, channels = shard.shape
+    # all_to_all_single splits dim 0, so the rows go first; at batch 1 this is a view of the tail.
+    send = shard[:, shard_len - rows.sent :].transpose(0, 1).contiguous()
+    received = torch.empty((rows.received, batch, channels), dtype=shard.dtype, device=shard.device)
+    input_splits, output_splits = [0] * world, [0] * world
+    if rows.sent:
+        input_splits[sp_rank + 1] = rows.sent
+    if rows.received:
+        output_splits[sp_rank - 1] = rows.received
+    dist.all_to_all_single(
+        received,
+        send,
+        output_split_sizes=output_splits,
+        input_split_sizes=input_splits,
+        group=get_sp_group().device_group,
+    )
+    joint = torch.empty((batch, prefix.shape[1] + shard_len * world, channels), dtype=shard.dtype, device=shard.device)
+    out = chunk_and_pad_sequence(joint, sp_rank, world, 0, dim=1)
+    parts = (prefix[:, rows.prefix_start : rows.prefix_stop], received.transpose(0, 1), shard[:, : rows.own])
+    torch.cat([part for part in parts if part.shape[1]], dim=1, out=out)
+    return out
 
 
 def local_sp_pad_rows(seq_len: int, local_len: int, sp_rank: int) -> int:

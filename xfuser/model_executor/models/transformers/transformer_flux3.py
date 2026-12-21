@@ -30,6 +30,8 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
     StaticBlockInputs,
     chunk_and_pad_sequence,
     gather_and_unpad,
+    halo_chunk,
+    halo_chunks,
 )
 
 logger = init_logger(__name__)
@@ -207,7 +209,10 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
       rank's chunk can straddle the text/content boundary, so each block gets
       the chunk's text part (possibly empty) as ``encoder_hidden_states`` and the
       rest as ``hidden_states``. The blocks run unmodified; with one rank this is
-      exactly the upstream call.
+      exactly the upstream call. While the text runs whole on every rank, a rank's
+      chunk of ``[text, image]`` is text it holds, the previous rank's last image
+      rows and its own first ones, so the image stays sharded and only those rows
+      are exchanged (``halo_chunk``).
 
     The text and the references run at timestep 0, so a call's steps share their
     conditioning, and the steps share the RoPE tables of the call's ids. Each is
@@ -360,7 +365,9 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         mod_row: torch.Tensor,
         rotary_emb: Tuple[torch.Tensor, torch.Tensor],
         local: bool = False,
+        gather: bool = True,
     ) -> torch.Tensor:
+        """The blocks' output: the whole stream, or with ``gather`` False this rank's shard."""
         processor.local = local
         sp_world_size = get_sequence_parallel_world_size()
         seq_len = hidden_states.shape[1]
@@ -375,7 +382,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         rotary_emb = self._rotary(name, rotary_emb)
         for block in blocks:
             hidden_states = block(hidden_states, temb_mod, rotary_emb)
-        return hidden_states if local else gather_and_unpad(hidden_states, pad, dim=1)
+        return hidden_states if local or not gather else gather_and_unpad(hidden_states, pad, dim=1)
 
     def forward(
         self,
@@ -469,8 +476,29 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
                 txt_rotary_emb,
                 local=replicate_text,
             )
+        # With the text whole on every rank, a rank's chunk of the joint sequence is text it holds,
+        # the last image rows of the previous rank's shard and the first of its own: it needs
+        # those rows, not the whole image (halo_chunks).
+        halo = None
+        if replicate_text and image_cond_hidden_states is None:
+            halo = halo_chunks(encoder_hidden_states.shape[1], image_seq_len, get_sequence_parallel_world_size())
+            if halo is None:
+                log_once(
+                    logger,
+                    ("joint_halo", encoder_hidden_states.shape[1], image_seq_len),
+                    f"FLUX.3 gathers the whole image for its joint blocks: {encoder_hidden_states.shape[1]} text "
+                    f"and {image_seq_len} image tokens need an SP pad or more than the neighbouring shard's rows.",
+                )
+        elif replicate_text:
+            log_once(logger, "joint_halo_references", "FLUX.3 gathers the image and references for its joint blocks.")
         hidden_states = self._run_mode_blocks(
-            "image", self.mode_blocks["image"], self._image_processor, hidden_states, image_early_mod, image_rotary_emb
+            "image",
+            self.mode_blocks["image"],
+            self._image_processor,
+            hidden_states,
+            image_early_mod,
+            image_rotary_emb,
+            gather=halo is None,
         )
         streams = [
             (encoder_hidden_states, txt_single_mod, txt_rotary_emb),
@@ -489,7 +517,6 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
 
         # 6. Joint blocks over [text, image, reference], sharded as one sequence.
         txt_seq_len = encoder_hidden_states.shape[1]
-        joint_states = torch.cat([s[0] for s in streams], dim=1)
         joint_rotary_emb = self._step_constants(
             "joint.rotary",
             tuple(table for s in streams for table in s[2]),
@@ -498,16 +525,32 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
                 torch.cat([s[2][1] for s in streams], dim=0),
             ),
         )
-        joint_seq_len = joint_states.shape[1]
+        # Lengths from the RoPE tables, a row per token: the image stream may be this rank's shard.
+        joint_seq_len = joint_rotary_emb[0].shape[0]
+        content_mods = [s[1] for s in streams[1:]]
+        content_lens = [s[2][0].shape[0] for s in streams[1:]]
 
         sp_rank = get_sequence_parallel_rank()
         sp_world_size = get_sequence_parallel_world_size()
         pad = (sp_world_size - joint_seq_len % sp_world_size) % sp_world_size
         self._joint_processor.valid_kv_len = joint_seq_len if pad else None
         self._joint_processor.exact_tokens = self._joint_exact_tokens(
-            txt_seq_len, joint_seq_len + pad, joint_states.device
+            txt_seq_len, joint_seq_len + pad, encoder_hidden_states.device
         )
-        joint_states = chunk_and_pad_sequence(joint_states, sp_rank, sp_world_size, pad, dim=1)
+        if halo is None:
+            joint_states = torch.cat([s[0] for s in streams], dim=1)
+            joint_states = chunk_and_pad_sequence(joint_states, sp_rank, sp_world_size, pad, dim=1)
+        else:
+            warn_once(
+                logger,
+                f"FLUX.3 builds SP rank {sp_rank}'s joint chunk from its image shard and "
+                f"{halo[sp_rank].received} rows of the previous rank's, without gathering the image.",
+                primary_only=False,
+            )
+            joint_states = halo_chunk(encoder_hidden_states, hidden_states, halo, sp_rank)
+            # Nothing refers to the image blocks' output any more, as after a gather: CUDA graph
+            # trees track which outputs of a recorded graph stay alive.
+            hidden_states = streams = None
         joint_rotary_emb = self._rotary(
             "joint", self._rotary_chunk("joint", joint_rotary_emb, sp_rank, sp_world_size, pad)
         )
@@ -519,8 +562,8 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         content_states = joint_states[:, local_txt_len:]
         context_mod = self._modulation("joint.txt_mod", txt_single_mod, local_txt_len)
         content_mod = self._content_modulation(
-            [s[1] for s in streams[1:]],
-            [s[0].shape[1] for s in streams[1:]],
+            content_mods,
+            content_lens,
             start=max(sp_rank * chunk_len - txt_seq_len, 0),
             length=chunk_len - local_txt_len,
         )

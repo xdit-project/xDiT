@@ -222,6 +222,7 @@ def _register_input_collective():
         constrain_to_fx_strides,
         register_lowering,
     )
+    from torch._inductor.virtualized import V
 
     config.reorder_for_compute_comm_overlap = True
     lib = torch.library.Library("xfuser", "FRAGMENT")
@@ -312,6 +313,9 @@ def _register_input_collective():
             valid_kv_len,
             group_name,
         )
+        # The outputs alias AITER's double-buffered receive buffers, which peers rewrite for the
+        # trio two submits later while Inductor still considers them free for its own buffers.
+        V.graph.never_reuse_buffers.update(output.get_name() for output in outputs)
         return [ir.TensorBox.create(output) for output in outputs]
 
     @register_lowering(wait_op, type_promotion_kind=None)

@@ -1,3 +1,7 @@
+import pytest
+
+pytest.importorskip("diffusers.modular_pipelines.flux3.encoders", reason="installed diffusers has no FLUX.3")
+
 from xfuser.model_executor.pipelines.pipeline_flux3 import prepare_flux3_pipeline
 
 

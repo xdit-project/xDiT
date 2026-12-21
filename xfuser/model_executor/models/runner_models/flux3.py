@@ -136,7 +136,7 @@ class _Flux3Model(xFuserModel):
         from xfuser.model_executor.models.transformers.transformer_flux3 import (
             xFuserFlux3Transformer2DWrapper,
         )
-        from xfuser.model_executor.pipelines.pipeline_flux3 import prepare_flux3_pipeline
+        from xfuser.model_executor.pipelines.pipeline_flux3 import prepare_flux3_pipeline, split_cfg_branches
 
         log(f"Loading {self.settings.model_name}")
         transformer = self.loader.load_transformer(xFuserFlux3Transformer2DWrapper)
@@ -145,9 +145,7 @@ class _Flux3Model(xFuserModel):
         )
         pipe.update_components(transformer=transformer)
         if self.config.use_cfg_parallel:
-            from xfuser.model_executor.pipelines.guiders import xFuserCFGParallelGuidance
-
-            pipe.update_components(guider=xFuserCFGParallelGuidance.from_config(pipe.guider.config))
+            split_cfg_branches(pipe)
         # By name: the checkpoints also list the prompt upsampler, a separate 9B model.
         pipe.load_components(names=["text_encoder", "tokenizer"], dtype=torch.bfloat16)
         trim_text_encoder(pipe.text_encoder, _deepest_text_encoder_layer(pipe.blocks))
@@ -353,7 +351,8 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
     """FLUX.3 image klein base: the undistilled checkpoint, 50 steps with classifier-free guidance.
 
     ``--use_cfg_parallel`` runs the conditional and unconditional branches on two rank
-    groups through xFuserCFGParallelGuidance. ``--negative_prompt`` sets the unconditional branch's prompt (empty by default).
+    groups through xFuserCFGParallelGuidance; each group encodes only its branch's prompt.
+    ``--negative_prompt`` sets the unconditional branch's prompt (empty by default).
     """
 
     capabilities = replace(

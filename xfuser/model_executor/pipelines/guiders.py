@@ -28,21 +28,30 @@ class xFuserCFGParallelGuidance(ClassifierFreeGuidance):
 
     _all_batches = None
 
+    @staticmethod
+    def local_branch_index() -> int | None:
+        """The index of the one branch batch this rank runs: 0 the conditional branch, whose
+        inputs are the first of each pair the denoise step passes, 1 the unconditional one.
+        None without CFG parallel, where a rank runs every branch."""
+        if get_classifier_free_guidance_world_size() == 1:
+            return None
+        return get_classifier_free_guidance_rank()
+
     def _local_branch(self, batches: list) -> list:
-        world_size = get_classifier_free_guidance_world_size()
-        if world_size == 1:
+        branch = self.local_branch_index()
+        if branch is None:
             return batches
+        world_size = get_classifier_free_guidance_world_size()
         if len(batches) != world_size:
             raise ValueError(
                 f"CFG parallel splits {world_size} guidance branches, but step {self._step} has {len(batches)}; "
                 "a guidance scale of 1 disables classifier-free guidance."
             )
-        rank = get_classifier_free_guidance_rank()
         self._all_batches = batches
         # Other ranks prepare the branches before this one; count them, so is_conditional
         # describes this rank's branch while its denoiser call runs.
-        self._count_prepared += rank
-        return [batches[rank]]
+        self._count_prepared += branch
+        return [batches[branch]]
 
     def prepare_inputs(self, data):
         return self._local_branch(super().prepare_inputs(data))

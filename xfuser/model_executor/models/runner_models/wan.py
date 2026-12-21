@@ -110,8 +110,8 @@ class xFuserWanModel(xFuserModel):
         """Compile the Wan VAE decoder alongside the transformers, also as DistVAE shards it."""
         return True
 
-    def _compile_vae_decoder(self, mode: str = "default") -> None:
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, nhwc_convs=True, distvae=True)
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True, "distvae": True}
 
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:

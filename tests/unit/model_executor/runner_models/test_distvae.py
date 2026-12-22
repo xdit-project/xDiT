@@ -771,12 +771,13 @@ def test_decoder_compilation_under_parallel_vae_takes_only_opted_in_whole_tile_d
             runner.pipe.vae, ParallelContext(group=None, rank=0, world_size=2, patch_dim=-2)
         )
 
-    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: ("compiled", m)) as compiled:
+    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: m) as compiled:
         runner._compile_vae_decoder()
 
     if compiles:
         # Each rank runs the unchanged decoder on its own tiles; they are exchanged outside it.
-        assert runner.pipe.vae.decoder == ("compiled", tree)
+        compiled.assert_called_once()
+        assert compiled.call_args.args[0] is tree
     else:
         # Without the runner's opt-in for its kind of parallel decode, the decoder stays eager.
         compiled.assert_not_called()
@@ -796,6 +797,20 @@ def test_decoder_compilation_under_parallel_vae_takes_only_distvae(distvae_decod
         runner._vae_manager.compile_decoders(runner._decoding_vaes(), distvae=True)
 
     assert compiled.call_count == int(compiles)
+
+
+@pytest.mark.parametrize("distvae, tile_parallel", [(True, False), (False, True)])
+def test_decoder_compilation_under_parallel_vae_takes_each_decode_only_with_its_own_opt_in(distvae, tile_parallel):
+    runner = _runner(use_parallel_vae=True)
+    distvae_vae = SimpleNamespace(decoder=_DecoderTree(), _xfuser_distvae_decoder=True)
+    tile_vae = SimpleNamespace(decoder=_DecoderTree())
+    vae_manager.vae_tile_parallel.mark(tile_vae, ParallelContext(group=None, rank=0, world_size=2, patch_dim=-2))
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: m) as compiled:
+        runner._vae_manager.compile_decoders([distvae_vae, tile_vae], distvae=distvae, tile_parallel=tile_parallel)
+
+    expected = distvae_vae if distvae else tile_vae
+    assert [call.args[0] for call in compiled.call_args_list] == [expected.decoder]
 
 
 class _ConfigProbe(nn.Module):

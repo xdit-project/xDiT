@@ -816,8 +816,9 @@ class _Decoder3d(nn.Module):
     "hip, preset, env_in_call, channels_last",
     [
         ("7.1.0", None, "1", True),
-        # The user's own setting stands.
-        ("7.1.0", "0", "0", True),
+        # The user's own setting stands, and only 1 turns NHWC on.
+        ("7.1.0", "1", "1", True),
+        ("7.1.0", "0", "0", False),
         # MIOpen only: elsewhere the decoder compiles as before.
         (None, None, None, False),
     ],

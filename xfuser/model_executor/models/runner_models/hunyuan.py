@@ -157,7 +157,7 @@ class xFuserHunyuanvideoModel(xFuserModel):
         return True
 
     def _vae_decoder_compile_options(self) -> dict:
-        return {"static_shapes": True}
+        return {"static_shapes": True, "tile_parallel": True}
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         output = self.pipe(
@@ -348,7 +348,7 @@ class xFuserHunyuanvideo15Model(xFuserModel):
         return True
 
     def _vae_decoder_compile_options(self) -> dict:
-        return {"nhwc_convs": True, "static_shapes": True}
+        return {"nhwc_convs": True, "static_shapes": True, "tile_parallel": True}
 
     def _compile_vae_decoder(self, mode: str = "default") -> None:
         from diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15 import (

@@ -716,7 +716,7 @@ def test_hunyuanvideo_compiles_its_decoder_with_static_shapes_in_its_own_layout(
 
     runner._compile_vae_decoder()
 
-    manager.compile_decoders.assert_called_once_with(["vae"], mode="default", static_shapes=True)
+    manager.compile_decoders.assert_called_once_with(["vae"], mode="default", static_shapes=True, tile_parallel=True)
 
 
 def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
@@ -736,7 +736,9 @@ def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
     assert upsample.add_temporal_upsample is True
     assert attention.prepare_causal_attention_mask is _causal_frame_mask
     assert hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8).prepare_causal_attention_mask is not _causal_frame_mask
-    manager.compile_decoders.assert_called_once_with([vae], mode="default", nhwc_convs=True, static_shapes=True)
+    manager.compile_decoders.assert_called_once_with(
+        [vae], mode="default", nhwc_convs=True, static_shapes=True, tile_parallel=True
+    )
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
@@ -754,17 +756,32 @@ def test_hunyuanvideo_15_causal_frame_mask_matches_diffusers(n_frame, n_hw, batc
     assert torch.equal(mask, expected)
 
 
-def test_decoder_compilation_defers_to_parallel_vae():
+@pytest.mark.parametrize(
+    "whole_tiles, tile_parallel, compiles", [(False, True, False), (True, True, True), (True, False, False)]
+)
+def test_decoder_compilation_under_parallel_vae_takes_only_opted_in_whole_tile_decoders(
+    whole_tiles, tile_parallel, compiles
+):
     runner = _runner(use_parallel_vae=True)
+    runner._vae_decoder_compile_options = lambda: {"tile_parallel": tile_parallel}
     tree = _DecoderTree()
     runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
+    if whole_tiles:
+        vae_manager.vae_tile_parallel.mark(
+            runner.pipe.vae, ParallelContext(group=None, rank=0, world_size=2, patch_dim=-2)
+        )
 
-    with mock.patch.object(torch, "compile") as compiled:
+    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: m) as compiled:
         runner._compile_vae_decoder()
 
-    compiled.assert_not_called()
-    # Without the runner's DistVAE opt-in, the parallel decode stays eager.
-    assert runner.pipe.vae.decoder is tree
+    if compiles:
+        # Each rank runs the unchanged decoder on its own tiles; they are exchanged outside it.
+        compiled.assert_called_once()
+        assert compiled.call_args.args[0] is tree
+    else:
+        # Without the runner's opt-in for its kind of parallel decode, the decoder stays eager.
+        compiled.assert_not_called()
+        assert runner.pipe.vae.decoder is tree
 
 
 @pytest.mark.parametrize("distvae_decoder, compiles", [(True, True), (False, False)])
@@ -780,6 +797,20 @@ def test_decoder_compilation_under_parallel_vae_takes_only_distvae(distvae_decod
         runner._vae_manager.compile_decoders(runner._decoding_vaes(), distvae=True)
 
     assert compiled.call_count == int(compiles)
+
+
+@pytest.mark.parametrize("distvae, tile_parallel", [(True, False), (False, True)])
+def test_decoder_compilation_under_parallel_vae_takes_each_decode_only_with_its_own_opt_in(distvae, tile_parallel):
+    runner = _runner(use_parallel_vae=True)
+    distvae_vae = SimpleNamespace(decoder=_DecoderTree(), _xfuser_distvae_decoder=True)
+    tile_vae = SimpleNamespace(decoder=_DecoderTree())
+    vae_manager.vae_tile_parallel.mark(tile_vae, ParallelContext(group=None, rank=0, world_size=2, patch_dim=-2))
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: m) as compiled:
+        runner._vae_manager.compile_decoders([distvae_vae, tile_vae], distvae=distvae, tile_parallel=tile_parallel)
+
+    expected = distvae_vae if distvae else tile_vae
+    assert [call.args[0] for call in compiled.call_args_list] == [expected.decoder]
 
 
 class _ConfigProbe(nn.Module):

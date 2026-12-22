@@ -479,34 +479,45 @@ class VAEManager:
         vae.decode = decode_wrapper
         vae._xfuser_decode_channels_last = True
 
-    def _compilable_decoders(self, vaes, distvae: bool = False):
+    def _compilable_decoders(self, vaes, distvae: bool = False, tile_parallel: bool = False):
         """Yield ``(vae, decoder)`` for each decoder the compile policy covers.
 
         ``torch.compile(vae)`` would be a no-op: pipelines call ``vae.decode``,
         not ``vae.forward``, so the compiled wrapper is never entered.  The
         decoder submodule is the thing whose ``forward`` actually runs.
 
-        Under ``--use_parallel_vae`` it yields only a decoder DistVAE sharded, and
-        only with `distvae`. The sharded decode (``--parallel_vae_impl sharded``)
-        runs fused kernels and SDMA halos Dynamo cannot trace, and tile-parallel
-        and model-specific decodes own their execution. It passes over a decoder
-        that is compiled already or that the sharded decode runs on one rank
-        (`setup_single_rank_decode`).
+        Under ``--use_parallel_vae`` it yields only a decoder DistVAE sharded,
+        with `distvae`, and a decoder whose VAE hands whole tiles to ranks, with
+        `tile_parallel`: each rank runs the unchanged decoder on its tiles, and
+        the tiles are exchanged outside it. The sharded decode
+        (``--parallel_vae_impl sharded``) runs fused kernels and SDMA halos Dynamo
+        cannot trace, and model-specific decodes own their execution. It passes
+        over a decoder that is compiled already or that the sharded decode runs on
+        one rank (`setup_single_rank_decode`).
         """
-        if self.config.use_parallel_vae and not distvae:
+        if self.config.use_parallel_vae and not (distvae or tile_parallel):
             return
         for vae in vaes:
             decoder = getattr(vae, "decoder", None)
             if decoder is None or isinstance(decoder, torch._dynamo.OptimizedModule):
                 continue
-            if self.config.use_parallel_vae and not getattr(vae, "_xfuser_distvae_decoder", False):
+            if self.config.use_parallel_vae and not (
+                (distvae and getattr(vae, "_xfuser_distvae_decoder", False))
+                or (tile_parallel and vae_tile_parallel.context_of(vae) is not None)
+            ):
                 continue
             if hasattr(vae, "_xfuser_sharded_ctx"):
                 continue
             yield vae, decoder
 
     def compile_decoders(
-        self, vaes, mode: str = "default", nhwc_convs: bool = False, static_shapes: bool = False, distvae: bool = False
+        self,
+        vaes,
+        mode: str = "default",
+        nhwc_convs: bool = False,
+        static_shapes: bool = False,
+        distvae: bool = False,
+        tile_parallel: bool = False,
     ) -> None:
         """Compile each VAE's decoder.
 
@@ -536,6 +547,11 @@ class VAEManager:
         tiled decode has smaller tiles at the edges, and from the second shape
         on Dynamo would otherwise trace one dynamic-shape graph for all of them.
 
+        ``tile_parallel``: also compile a decoder whose VAE hands whole tiles to
+        ranks under ``--use_parallel_vae``. A runner opts in once it has measured
+        it: without ``static_shapes``, the smaller edge tiles go through a
+        dynamic-shape graph.
+
         The encoder stays eager, so its GroupNorms go back to AITER's, the faster
         kernel there (`xFuserModel._uses_aiter_group_norm`): on one MI325X, a
         1024x1024 image through the FLUX.2 encoder takes 23 ms with it, 44 ms with
@@ -543,7 +559,7 @@ class VAEManager:
         """
         kwargs = {"dynamic": False} if static_shapes else {}
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
-        for vae, decoder in self._compilable_decoders(vaes, distvae=distvae):
+        for vae, decoder in self._compilable_decoders(vaes, distvae=distvae, tile_parallel=tile_parallel):
             distvae_decoder = getattr(vae, "_xfuser_distvae_decoder", False)
             nhwc = nhwc_convs and torch.version.hip and not distvae_decoder and user_value in (None, "1")
             if nhwc:

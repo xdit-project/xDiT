@@ -12,7 +12,7 @@ import torch.distributed as dist
 
 from xfuser import envs
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
-from xfuser.logger import init_logger
+from xfuser.logger import init_logger, warn_once
 
 logger = init_logger(__name__)
 _warned = set()
@@ -39,6 +39,20 @@ def selected() -> bool:
         return False
     config = getattr(get_runtime_state().runtime_config, "ulysses_a2a", None)
     return getattr(config, "mode", None) == "flydsl"
+
+
+# The same compilation without CUDA graphs.
+_WITHOUT_CUDAGRAPHS = {"reduce-overhead": "default", "max-autotune": "max-autotune-no-cudagraphs"}
+
+
+def compile_mode(mode: str) -> str:
+    """The torch.compile mode for a transformer whose Ulysses attention takes this path: without
+    CUDA graphs. The exchanges are issued from the host, so with graphs Inductor splits the graph
+    at each one, two per attention. On MiniMax-H3 that costs more than the graphs save."""
+    if mode not in _WITHOUT_CUDAGRAPHS or not selected():
+        return mode
+    warn_once(logger, f"--ulysses_a2a flydsl: compiling the transformer with mode {_WITHOUT_CUDAGRAPHS[mode]!r}.")
+    return _WITHOUT_CUDAGRAPHS[mode]
 
 
 def _env(name: str) -> str:

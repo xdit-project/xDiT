@@ -479,6 +479,9 @@ class xFuserQwenImage21Model(xFuserModel):
                 "--parallel_vae_impl sharded (not with group or sequential CPU offload)."
             )
 
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        return True
+
     def _fuses_projections(self) -> bool:
         # RDNA4 is not measured.
         return not PACKAGES_CHECKER._on_rdna4()

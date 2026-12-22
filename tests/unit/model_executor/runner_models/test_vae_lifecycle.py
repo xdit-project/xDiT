@@ -193,7 +193,8 @@ def test_initialize_sets_up_every_parallel_vae_before_enabling_options(
         runner._vae_manager.setup_parallel_vae.assert_not_called()
 
 
-def test_initialize_routes_a_single_rank_decode_without_the_parallel_vae(monkeypatch):
+@pytest.mark.parametrize("opts_in", [True, False])
+def test_initialize_routes_a_single_rank_decode_without_the_parallel_vae(monkeypatch, opts_in):
     vae = object()
 
     class Runner:
@@ -201,6 +202,9 @@ def test_initialize_routes_a_single_rank_decode_without_the_parallel_vae(monkeyp
         _decoding_vaes = xFuserModel._decoding_vaes
         _uses_aiter_group_norm = xFuserModel._uses_aiter_group_norm
         _compiles_vae_decoder = xFuserModel._compiles_vae_decoder
+
+        def _decodes_vae_sharded_on_one_rank(self):
+            return opts_in
 
         def __init__(self):
             self.engine = SimpleNamespace(runtime_config=SimpleNamespace())
@@ -225,7 +229,7 @@ def test_initialize_routes_a_single_rank_decode_without_the_parallel_vae(monkeyp
             pass
 
         def _enable_options(self):
-            self._vae_manager.setup_single_rank_decode.assert_called_once_with([vae])
+            assert self._vae_manager.setup_single_rank_decode.call_count == opts_in
 
         def _set_eval_mode(self):
             pass
@@ -244,7 +248,24 @@ def test_initialize_routes_a_single_rank_decode_without_the_parallel_vae(monkeyp
             torch._inductor.config.custom_should_partition_ops = list(ops)
 
     runner._vae_manager.setup_parallel_vae.assert_not_called()
-    runner._vae_manager.setup_single_rank_decode.assert_called_once_with([vae])
+    if opts_in:
+        runner._vae_manager.setup_single_rank_decode.assert_called_once_with([vae])
+    else:
+        runner._vae_manager.setup_single_rank_decode.assert_not_called()
+
+
+def test_only_the_measured_runners_decode_sharded_on_one_rank():
+    from xfuser.model_executor.models.runner_models.causal_wan import xFuserCausalWanModel
+    from xfuser.model_executor.models.runner_models.prism import xFuserPrismModel
+    from xfuser.model_executor.models.runner_models.qwen import xFuserQwenImage21Model
+    from xfuser.model_executor.models.runner_models.wan import xFuserWan21T2VModel, xFuserWan22T2VModel
+
+    assert xFuserModel._decodes_vae_sharded_on_one_rank(object()) is False
+    assert xFuserCausalWanModel._decodes_vae_sharded_on_one_rank(object()) is False
+    assert xFuserPrismModel._decodes_vae_sharded_on_one_rank(object()) is False
+    assert xFuserWan21T2VModel._decodes_vae_sharded_on_one_rank(object()) is True
+    assert xFuserWan22T2VModel._decodes_vae_sharded_on_one_rank(object()) is True
+    assert xFuserQwenImage21Model._decodes_vae_sharded_on_one_rank(object()) is True
 
 
 class AutoencoderKLWan(TinyVAE):
@@ -261,6 +282,7 @@ class AutoencoderKL(AutoencoderKLWan):
 def sharded(monkeypatch):
     """The sharded decode module, with `install` recorded and every VAE supported."""
     from xfuser.model_executor.layers import vae_sharded
+    from xfuser.model_executor.models.runner_models import vae_manager
 
     module = SimpleNamespace(installed=[], supports=lambda vae: True)
 
@@ -273,6 +295,7 @@ def sharded(monkeypatch):
     monkeypatch.setitem(sys.modules, "xfuser.model_executor.layers.vae_sharded.decode", module)
     monkeypatch.setattr(vae_sharded, "decode", module, raising=False)
     monkeypatch.setattr(torch.version, "hip", "7.0")
+    monkeypatch.setattr(vae_manager, "device_arch", lambda: "gfx950:sramecc+:xnack-")
     monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
     monkeypatch.setattr(torch.distributed, "get_world_size", lambda group=None: 1)
     monkeypatch.delenv("XDIT_VAE_SHARDED_SINGLE_RANK", raising=False)
@@ -340,6 +363,16 @@ def test_single_rank_decode_off_by_environment_on_cuda_or_without_support(sharde
     sharded.supports = lambda vae: True
     monkeypatch.setattr(torch.version, "hip", None)
     manager.setup_single_rank_decode([AutoencoderKLWan()])
+
+    assert sharded.installed == []
+
+
+@pytest.mark.parametrize("arch", ["gfx942:sramecc+:xnack-", "gfx1201", ""])
+def test_single_rank_decode_only_on_the_measured_architectures(sharded, monkeypatch, arch):
+    from xfuser.model_executor.models.runner_models import vae_manager
+
+    monkeypatch.setattr(vae_manager, "device_arch", lambda: arch)
+    _single_rank_manager().setup_single_rank_decode([AutoencoderKLWan()])
 
     assert sharded.installed == []
 

@@ -169,6 +169,11 @@ def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
 # 164 ms in both, with 10 GiB against 23 GiB. The GroupNorm image decoders are faster compiled (26 ms against
 # 17 ms), and HunyuanVideo-1.5 decodes its whole clip at once, in some 160 GiB.
 _SINGLE_RANK_SHARDED = ("AutoencoderKLWan", "AutoencoderKLQwenImage21")
+# The architectures where the single-rank decode was measured to win. AITER's FlyDSL conv runs on gfx950 only here, so
+# gfx942 takes the Triton conv, with tiles picked on MI355X: on one MI325X the Wan2.1 decode at 720p then takes 2.76 s,
+# against 2.26 s compiled with NHWC convolutions (2.00 s with BLOCK_K=32, a gfx942 tile still to measure). Other GPUs,
+# RDNA4 included, keep the VAE's own decoder: the Wan decode's peak memory triples at 720p (10 to 29 GiB).
+_ARCHS_SINGLE_RANK_SHARDED = ("gfx950",)
 
 
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
@@ -380,12 +385,16 @@ class VAEManager:
         Where the parallel VAE is off, every rank that decodes does so alone. The sharded decode
         over a group of one exchanges no halo rows and gathers nothing: what is left are its
         fused kernels. Its conditions are those of ``--parallel_vae_impl sharded`` (bf16, no
-        tiling, no leaf offload), on ROCm, where it was measured. XDIT_VAE_SHARDED_SINGLE_RANK=0
-        turns this off. Collective: every rank must call it with the same VAEs.
+        tiling, no leaf offload), on the ROCm architectures it was measured on
+        (`_ARCHS_SINGLE_RANK_SHARDED`). A runner opts in with `_decodes_vae_sharded_on_one_rank`.
+        XDIT_VAE_SHARDED_SINGLE_RANK=0 turns this off. Collective: every rank must call it with
+        the same VAEs.
         """
         if self.config.use_parallel_vae or envs.XDIT_VAE_SHARDED_SINGLE_RANK == "0":
             return
         if torch.version.hip is None or not dist.is_initialized():
+            return
+        if device_arch().split(":")[0] not in _ARCHS_SINGLE_RANK_SHARDED:
             return
         if self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload:
             return

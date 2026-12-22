@@ -1,4 +1,5 @@
 import copy
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
@@ -190,6 +191,209 @@ def test_initialize_sets_up_every_parallel_vae_before_enabling_options(
         runner._vae_manager.setup_parallel_vae.assert_called_once_with([first, second])
     else:
         runner._vae_manager.setup_parallel_vae.assert_not_called()
+
+
+@pytest.mark.parametrize("opts_in", [True, False])
+def test_initialize_routes_a_single_rank_decode_without_the_parallel_vae(monkeypatch, opts_in):
+    vae = object()
+
+    class Runner:
+        initialize = xFuserModel.initialize
+        _decoding_vaes = xFuserModel._decoding_vaes
+        _uses_aiter_group_norm = xFuserModel._uses_aiter_group_norm
+        _compiles_vae_decoder = xFuserModel._compiles_vae_decoder
+
+        def _decodes_vae_sharded_on_one_rank(self):
+            return opts_in
+
+        def __init__(self):
+            self.engine = SimpleNamespace(runtime_config=SimpleNamespace())
+            self.config = SimpleNamespace(
+                use_parallel_vae=False,
+                vae_parallel_size=0,
+                use_torch_compile=False,
+                cache_method=None,
+                create_config=lambda: (self.engine, None),
+            )
+            self.loader = mock.Mock()
+            self._vae_manager = mock.Mock()
+            self._vae_manager.decoding_vaes.side_effect = lambda pipes: [pipe.vae for pipe in pipes if pipe]
+
+        def _load_model_checked(self):
+            return Pipe(vae)
+
+        def _get_runtime_state_pipeline(self):
+            return self.pipe
+
+        def _post_load_and_state_initialization(self, input_args):
+            pass
+
+        def _enable_options(self):
+            assert self._vae_manager.setup_single_rank_decode.call_count == opts_in
+
+        def _set_eval_mode(self):
+            pass
+
+    runner = Runner()
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(base_model, "log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(base_model, "get_world_group", lambda: SimpleNamespace(world_size=1))
+    monkeypatch.setattr(base_model, "initialize_runtime_state", lambda *args: None)
+
+    ops = getattr(torch._inductor.config, "custom_should_partition_ops", None)
+    try:
+        runner.initialize({})
+    finally:
+        if ops is not None:
+            torch._inductor.config.custom_should_partition_ops = list(ops)
+
+    runner._vae_manager.setup_parallel_vae.assert_not_called()
+    if opts_in:
+        runner._vae_manager.setup_single_rank_decode.assert_called_once_with([vae])
+    else:
+        runner._vae_manager.setup_single_rank_decode.assert_not_called()
+
+
+def test_only_the_measured_runners_decode_sharded_on_one_rank():
+    from xfuser.model_executor.models.runner_models.causal_wan import xFuserCausalWanModel
+    from xfuser.model_executor.models.runner_models.prism import xFuserPrismModel
+    from xfuser.model_executor.models.runner_models.qwen import xFuserQwenImage21Model
+    from xfuser.model_executor.models.runner_models.wan import xFuserWan21T2VModel, xFuserWan22T2VModel
+
+    assert xFuserModel._decodes_vae_sharded_on_one_rank(object()) is False
+    assert xFuserCausalWanModel._decodes_vae_sharded_on_one_rank(object()) is False
+    assert xFuserPrismModel._decodes_vae_sharded_on_one_rank(object()) is False
+    assert xFuserWan21T2VModel._decodes_vae_sharded_on_one_rank(object()) is True
+    assert xFuserWan22T2VModel._decodes_vae_sharded_on_one_rank(object()) is True
+    assert xFuserQwenImage21Model._decodes_vae_sharded_on_one_rank(object()) is True
+
+
+class AutoencoderKLWan(TinyVAE):
+    def __init__(self):
+        super().__init__()
+        self.decoder = nn.Conv2d(4, 4, kernel_size=1)
+
+
+class AutoencoderKL(AutoencoderKLWan):
+    pass
+
+
+@pytest.fixture
+def sharded(monkeypatch):
+    """The sharded decode module, with `install` recorded and every VAE supported."""
+    from xfuser.model_executor.layers import vae_sharded
+    from xfuser.model_executor.models.runner_models import vae_manager
+
+    module = SimpleNamespace(installed=[], supports=lambda vae: True)
+
+    def install(vae, group=None, halo="auto"):
+        vae._xfuser_sharded_ctx = group
+        module.installed.append((vae, group, halo))
+        return halo
+
+    module.install = install
+    monkeypatch.setitem(sys.modules, "xfuser.model_executor.layers.vae_sharded.decode", module)
+    monkeypatch.setattr(vae_sharded, "decode", module, raising=False)
+    monkeypatch.setattr(torch.version, "hip", "7.0")
+    monkeypatch.setattr(vae_manager, "device_arch", lambda: "gfx950:sramecc+:xnack-")
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.distributed, "get_world_size", lambda group=None: 1)
+    monkeypatch.delenv("XDIT_VAE_SHARDED_SINGLE_RANK", raising=False)
+    return module
+
+
+def _single_rank_manager(**config):
+    defaults = dict(
+        use_parallel_vae=False,
+        enable_tiling=False,
+        enable_group_cpu_offload=False,
+        enable_sequential_cpu_offload=False,
+    )
+    return VAEManager(
+        config=SimpleNamespace(**{**defaults, **config}),
+        capabilities=object(),
+        settings=SimpleNamespace(model_output_type="video"),
+    )
+
+
+def test_single_rank_decode_runs_the_measured_vaes_sharded_over_the_world_of_one(sharded):
+    wan, image = AutoencoderKLWan(), AutoencoderKL()
+
+    _single_rank_manager().setup_single_rank_decode([wan, image])
+
+    assert sharded.installed == [(wan, torch.distributed.group.WORLD, "nccl")]
+
+
+def test_single_rank_decode_gives_each_of_several_ranks_a_group_of_its_own(sharded, monkeypatch):
+    own = object()
+    monkeypatch.setattr(torch.distributed, "get_world_size", lambda group=None: 4)
+    new_subgroups = mock.Mock(return_value=(own, [own] * 4))
+    monkeypatch.setattr(torch.distributed, "new_subgroups", new_subgroups)
+    wan = AutoencoderKLWan()
+
+    _single_rank_manager().setup_single_rank_decode([wan])
+
+    new_subgroups.assert_called_once_with(group_size=1)
+    assert sharded.installed == [(wan, own, "nccl")]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"use_parallel_vae": True},
+        {"enable_tiling": True},
+        {"enable_group_cpu_offload": True},
+        {"enable_sequential_cpu_offload": True},
+    ],
+)
+def test_single_rank_decode_keeps_its_own_decoder_where_the_sharded_decode_does_not_apply(sharded, config):
+    _single_rank_manager(**config).setup_single_rank_decode([AutoencoderKLWan()])
+
+    assert sharded.installed == []
+
+
+def test_single_rank_decode_off_by_environment_on_cuda_or_without_support(sharded, monkeypatch):
+    manager = _single_rank_manager()
+
+    monkeypatch.setenv("XDIT_VAE_SHARDED_SINGLE_RANK", "0")
+    manager.setup_single_rank_decode([AutoencoderKLWan()])
+    monkeypatch.delenv("XDIT_VAE_SHARDED_SINGLE_RANK")
+    sharded.supports = lambda vae: False
+    manager.setup_single_rank_decode([AutoencoderKLWan()])
+    sharded.supports = lambda vae: True
+    monkeypatch.setattr(torch.version, "hip", None)
+    manager.setup_single_rank_decode([AutoencoderKLWan()])
+
+    assert sharded.installed == []
+
+
+@pytest.mark.parametrize("arch", ["gfx942:sramecc+:xnack-", "gfx1201", ""])
+def test_single_rank_decode_only_on_the_measured_architectures(sharded, monkeypatch, arch):
+    from xfuser.model_executor.models.runner_models import vae_manager
+
+    monkeypatch.setattr(vae_manager, "device_arch", lambda: arch)
+    _single_rank_manager().setup_single_rank_decode([AutoencoderKLWan()])
+
+    assert sharded.installed == []
+
+
+def test_compile_decoders_leaves_a_single_rank_sharded_decoder_alone(sharded, monkeypatch):
+    wan, image = AutoencoderKLWan(), AutoencoderKL()
+    manager = _single_rank_manager()
+    manager.setup_single_rank_decode([wan, image])
+    decoders = wan.decoder, image.decoder
+
+    class Compiled(nn.Module):
+        def __init__(self, module):
+            super().__init__()
+            self.module = module
+
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: Compiled(module))
+
+    manager.compile_decoders([wan, image])
+
+    assert wan.decoder is decoders[0]
+    assert isinstance(image.decoder, Compiled) and image.decoder.module is decoders[1]
 
 
 def test_runner_managed_parallel_vae_skips_legacy_pipeline_conversion():

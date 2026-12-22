@@ -178,7 +178,12 @@ def test_initialize_sets_up_every_parallel_vae_before_enabling_options(
     monkeypatch.setattr(base_model, "get_world_group", lambda: SimpleNamespace(world_size=1))
     monkeypatch.setattr(base_model, "initialize_runtime_state", lambda *args: None)
 
-    runner.initialize({})
+    ops = getattr(torch._inductor.config, "custom_should_partition_ops", None)
+    try:
+        runner.initialize({})
+    finally:
+        if ops is not None:
+            torch._inductor.config.custom_should_partition_ops = list(ops)
 
     assert events == expected_events
     if vae_parallel_size == 0:

@@ -37,13 +37,16 @@ def _collect(rank, world_size, init_method, results, payload=b""):
 
     from xfuser.core.cache_manager.cache_manager import get_cache_manager
     from xfuser.core.distributed import parallel_state, runtime_state
+    from xfuser.core.distributed import attention_a2a
 
     assert not dist.is_initialized()
     assert not parallel_state.model_parallel_is_initialized()
     assert runtime_state._RUNTIME is None
     assert not get_cache_manager().cache
+    assert not attention_a2a._OP_CACHE
     assert torch.nn.GroupNorm is torch.nn.modules.normalization.GroupNorm
     assert "XDIT_CPU_RANKS_TEST" not in os.environ
+    assert "XFUSER_CPU_RANKS_TEST" not in os.environ
     assert os.environ["RANK"] == str(rank)
     assert os.environ["WORLD_SIZE"] == str(world_size)
     dist.init_process_group("gloo", rank=rank, world_size=world_size, init_method=init_method)
@@ -103,6 +106,7 @@ def _leave_state(rank, world_size, init_method, results):
 
     from xfuser.core.cache_manager.cache_manager import get_cache_manager
     from xfuser.core.distributed import parallel_state, runtime_state
+    from xfuser.core.distributed import attention_a2a
 
     with patch.object(parallel_state, "set_device"):
         parallel_state.init_distributed_environment(
@@ -116,8 +120,10 @@ def _leave_state(rank, world_size, init_method, results):
 
     runtime_state._RUNTIME = SimpleNamespace(test=True)
     get_cache_manager().register_cache_entry(torch.nn.Linear(1, 1), "attn")
+    attention_a2a._OP_CACHE[("cpu-ranks-test",)] = SimpleNamespace()
     torch.nn.GroupNorm = object
     os.environ["XDIT_CPU_RANKS_TEST"] = "1"
+    os.environ["XFUSER_CPU_RANKS_TEST"] = "1"
     os.chdir(init_method)
     results.put(("returned", rank, os.getpid()))
 

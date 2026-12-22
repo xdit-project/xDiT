@@ -112,6 +112,34 @@ torchrun --nproc_per_node=8 -m xfuser.runner \
     --cross_attention_backend AITER
 ```
 
+## Text or image to video with audio (Kandinsky 6.0)
+
+Kandinsky 6.0 Pro generates 121 frames at 480x864 with a synchronized 44.1 kHz audio
+track. Add `--input_images` with one image to condition the first frame. Ulysses or ring
+shards the video stream; the audio and text streams stay whole on every rank.
+
+`Kandinsky-6.0-Pro` runs 50 steps with classifier-free guidance (scale 5).
+`--use_cfg_parallel` runs the conditional and unconditional branches on two rank groups,
+and `--negative_prompt` replaces the pipeline's default negative prompt.
+
+```bash
+xdit --model Kandinsky-6.0-Pro \
+    --prompt "A red fox trots through a snowy pine forest. Audio: crunching snow, wind in the trees." \
+    --use_cfg_parallel --ulysses_degree 4 \
+    --use_torch_compile \
+    --use_parallel_vae --enable_tiling
+```
+
+`Kandinsky-6.0-Pro-distill` runs 10 steps without guidance, so it takes no CFG parallel:
+
+```bash
+xdit --model Kandinsky-6.0-Pro-distill \
+    --prompt "A red fox trots through a snowy pine forest. Audio: crunching snow, wind in the trees." \
+    --ulysses_degree 8 \
+    --use_torch_compile \
+    --use_parallel_vae --enable_tiling
+```
+
 ## Text-to-video with audio (VDN-H3)
 
 VDN-H3 combines window softmax attention with Video-Delta linear attention.

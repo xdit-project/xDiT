@@ -401,7 +401,7 @@ class VAEManager:
         vae.decode = decode_wrapper
         vae._xfuser_decode_channels_last = True
 
-    def _compilable_decoders(self, vaes):
+    def _compilable_decoders(self, vaes, tile_parallel: bool = False):
         """Yield ``(vae, decoder)`` for each decoder the compile policy covers.
 
         ``torch.compile(vae)`` would be a no-op: pipelines call ``vae.decode``,
@@ -409,10 +409,13 @@ class VAEManager:
         decoder submodule is the thing whose ``forward`` actually runs.
 
         Under ``--use_parallel_vae`` it yields only a decoder whose VAE hands
-        whole tiles to ranks: each rank runs the unchanged decoder on its tiles,
-        and the tiles are exchanged outside it. A decoder sharded across ranks
-        owns its execution. It passes over a decoder that is compiled already.
+        whole tiles to ranks, and only with `tile_parallel`: each rank runs the
+        unchanged decoder on its tiles, and the tiles are exchanged outside it. A
+        decoder sharded across ranks owns its execution. It passes over a decoder
+        that is compiled already.
         """
+        if self.config.use_parallel_vae and not tile_parallel:
+            return
         for vae in vaes:
             decoder = getattr(vae, "decoder", None)
             if decoder is None or isinstance(decoder, torch._dynamo.OptimizedModule):
@@ -422,7 +425,12 @@ class VAEManager:
             yield vae, decoder
 
     def compile_decoders(
-        self, vaes, mode: str = "default", nhwc_convs: bool = False, static_shapes: bool = False
+        self,
+        vaes,
+        mode: str = "default",
+        nhwc_convs: bool = False,
+        static_shapes: bool = False,
+        tile_parallel: bool = False,
     ) -> None:
         """Compile each VAE's decoder.
 
@@ -441,10 +449,15 @@ class VAEManager:
         ``static_shapes`` gives each input shape a static graph of its own. A
         tiled decode has smaller tiles at the edges, and from the second shape
         on Dynamo would otherwise trace one dynamic-shape graph for all of them.
+
+        ``tile_parallel``: also compile a decoder whose VAE hands whole tiles to
+        ranks under ``--use_parallel_vae``. A runner opts in once it has measured
+        it: without ``static_shapes``, the smaller edge tiles go through a
+        dynamic-shape graph.
         """
         kwargs = {"dynamic": False} if static_shapes else {}
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
-        for vae, decoder in self._compilable_decoders(vaes):
+        for vae, decoder in self._compilable_decoders(vaes, tile_parallel=tile_parallel):
             nhwc = nhwc_convs and torch.version.hip and user_value in (None, "1")
             if nhwc:
                 convert_model_convs_to_channels_last(decoder)

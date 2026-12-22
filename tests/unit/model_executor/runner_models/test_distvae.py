@@ -715,7 +715,7 @@ def test_hunyuanvideo_compiles_its_decoder_with_static_shapes_in_its_own_layout(
 
     runner._compile_vae_decoder()
 
-    manager.compile_decoders.assert_called_once_with(["vae"], mode="default", static_shapes=True)
+    manager.compile_decoders.assert_called_once_with(["vae"], mode="default", static_shapes=True, tile_parallel=True)
 
 
 def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
@@ -735,7 +735,9 @@ def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
     assert upsample.add_temporal_upsample is True
     assert attention.prepare_causal_attention_mask is _causal_frame_mask
     assert hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8).prepare_causal_attention_mask is not _causal_frame_mask
-    manager.compile_decoders.assert_called_once_with([vae], mode="default", nhwc_convs=True, static_shapes=True)
+    manager.compile_decoders.assert_called_once_with(
+        [vae], mode="default", nhwc_convs=True, static_shapes=True, tile_parallel=True
+    )
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
@@ -753,9 +755,14 @@ def test_hunyuanvideo_15_causal_frame_mask_matches_diffusers(n_frame, n_hw, batc
     assert torch.equal(mask, expected)
 
 
-@pytest.mark.parametrize("whole_tiles", [False, True])
-def test_decoder_compilation_under_parallel_vae_takes_only_whole_tile_decoders(whole_tiles):
+@pytest.mark.parametrize(
+    "whole_tiles, tile_parallel, compiles", [(False, True, False), (True, True, True), (True, False, False)]
+)
+def test_decoder_compilation_under_parallel_vae_takes_only_opted_in_whole_tile_decoders(
+    whole_tiles, tile_parallel, compiles
+):
     runner = _runner(use_parallel_vae=True)
+    runner._vae_decoder_compile_options = lambda: {"tile_parallel": tile_parallel}
     tree = _DecoderTree()
     runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
     if whole_tiles:
@@ -766,11 +773,12 @@ def test_decoder_compilation_under_parallel_vae_takes_only_whole_tile_decoders(w
     with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: ("compiled", m)) as compiled:
         runner._compile_vae_decoder()
 
-    if whole_tiles:
+    if compiles:
         # Each rank runs the unchanged decoder on its own tiles; they are exchanged outside it.
         assert runner.pipe.vae.decoder == ("compiled", tree)
     else:
-        # A decoder sharded across ranks owns its execution, so the compile policy stays out of it.
+        # A decoder sharded across ranks owns its execution, and a runner that has not
+        # measured its tile-parallel decode compiled keeps it eager.
         compiled.assert_not_called()
         assert runner.pipe.vae.decoder is tree
 

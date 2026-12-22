@@ -52,6 +52,13 @@ YAML anchors and aliases can give self-containing lists and mappings, which surv
 2. A check of the key set after decoding misses duplicate keys.
 3. Error handling covers `ValueError` and `RecursionError`, not only `json.JSONDecodeError`.
 
+## json-big-int-stays-int.md
+
+`json.loads()` keeps an integer literal above the `float` range as an exact `int`, and `math.isfinite()` raises `OverflowError` for it.
+
+1. A finite check in `parse_float` does not reject such an integer.
+2. A finite check of a value tests for `float` before it calls `math.isfinite()`.
+
 ## json-surrogate-writes.md
 
 Undecodable bytes in arguments, variables or paths become lone surrogates, which `ensure_ascii=False` output cannot write to a UTF-8 file.

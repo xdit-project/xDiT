@@ -1,4 +1,4 @@
-"""Tests of stage 1 of ``resolve_paths()`` (component_paths_4.md: 4.1-4.2, 4.5) with the fakes of ``path_fakes``."""
+"""Tests of ``resolve_paths()`` (component_paths_4.md: 4) with the fakes of ``path_fakes``."""
 
 import functools
 import gc
@@ -1000,8 +1000,8 @@ def test_elements_with_one_identity_hold_the_object_of_their_own_path():
             seen.append(vars(model.pipe.scheduler).get("step", model.pipe.scheduler.step))
             return seen[-1]
 
-    model.recording = Recording()
-    case_ids = ["pipe.scheduler.step:1", "recording.step:2"]
+    model.pipe.recording = Recording()
+    case_ids = ["pipe.scheduler.step:1", "pipe.recording.step:2"]
     paths = resolve_paths(model, case_ids).paths
     first, second = (paths[case_id][-1] for case_id in case_ids)
     assert first.tracked is second.tracked
@@ -1079,5 +1079,207 @@ def test_repr_of_the_resolution_does_not_contain_the_model_objects():
             raise AssertionError("__repr__ called")
 
     root = types.SimpleNamespace(pipe=NoRepr(callback=path_fakes.function))
-    root.pipe.stage = types.SimpleNamespace(pipe=root.pipe)
-    repr(resolve_paths(root, ["pipe.callback", "pipe.stage.pipe"]))
+    # The stage is not callable, and its own repr contains the repr of the pipeline.
+    root.pipe.stage = types.SimpleNamespace(pipe=root.pipe, callback=path_fakes.function)
+    resolution = resolve_paths(root, ["pipe.callback", "pipe.stage.callback"])
+    assert len(resolution.paths) == 2
+    repr(resolution)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Parents (component_paths_4.md: 4.3; CP80.5)
+
+
+def assert_parent_error(reason, element, fixing_path):
+    """Check the reason of a path whose ``element`` got another parent from the path ``fixing_path``."""
+    assert reason.startswith(f"CP80.5: element {element}: ")
+    assert repr(fixing_path) in reason
+    assert "another configuration can test this path" in reason
+
+
+def shared_component_model():
+    """A runner model object that holds the same callable object ``a`` as its ``pipe``. ``a`` holds the function ``f``
+    and the object ``b``, which is not callable and holds a reference back to ``a``."""
+    a = path_fakes.Pipeline(f=path_fakes.function)
+    a.b = types.SimpleNamespace(a=a)
+    return types.SimpleNamespace(a=a, pipe=path_fakes.Pipeline(a=a))
+
+
+def test_parent_is_the_nearest_tracked_element_before_the_element():
+    model = path_fakes.runner_model()
+    case_ids = ["pipe.scheduler.step", "pipe.transformer.blocks[0]", "pipe.transformer.blocks[1]"]
+    paths = resolve_paths(model, case_ids).paths
+    pipe, scheduler, step = paths["pipe.scheduler.step"]
+    assert pipe.tracked.parent is None
+    assert scheduler.tracked is None
+    assert step.tracked.parent is pipe.tracked
+    for case_id in case_ids[1:]:
+        _, transformer, block = paths[case_id]
+        assert transformer.tracked.parent is pipe.tracked
+        assert block.tracked.parent is transformer.tracked
+
+
+def test_parent_of_an_element_after_elements_that_are_not_callable_is_none():
+    root = types.SimpleNamespace(stage=types.SimpleNamespace(block=path_fakes.Block()))
+    assert last_tracked(root, "stage.block").parent is None
+
+
+@pytest.mark.parametrize(
+    ("make_model", "first", "second", "element"),
+    [
+        (path_fakes.runner_model, "pipe.transformer:1", "second_pipe.transformer:2", "transformer"),
+        (path_fakes.runner_model, "pipe.transformer.blocks[0]", "second_pipe.transformer.blocks[1]", "transformer"),
+        (shared_component_model, "a.f", "pipe.a.f", "a"),  # the parent none
+    ],
+)
+def test_first_path_fixes_the_parent(make_model, first, second, element):
+    for fixing_path, later_path in [(first, second), (second, first)]:
+        resolution = resolve_paths(make_model(), [fixing_path, later_path])
+        assert list(resolution.paths) == [fixing_path]
+        assert list(resolution.errors) == [later_path]
+        assert_parent_error(resolution.errors[later_path], element, fixing_path)
+
+
+def test_element_of_the_attribute_rule_has_one_parent():
+    # Each read of a method gives a new bound method, so only the owner and the name show that it is the same element.
+    model = path_fakes.runner_model()
+    model.second_pipe.scheduler = model.pipe.scheduler
+    resolution = resolve_paths(model, ["pipe.scheduler.step", "second_pipe.scheduler.step"])
+    assert list(resolution.paths) == ["pipe.scheduler.step"]
+    assert_parent_error(resolution.errors["second_pipe.scheduler.step"], "step", "pipe.scheduler.step")
+
+
+def test_parent_error_names_the_element_as_its_own_path_writes_it():
+    block = path_fakes.Block()
+    root = types.SimpleNamespace(
+        pipe=path_fakes.Pipeline(blocks=[block]), second_pipe=path_fakes.Pipeline(layers=[None, block])
+    )
+    resolution = resolve_paths(root, ["pipe.blocks[0]", "second_pipe.layers[-1]:3"])
+    assert_parent_error(resolution.errors["second_pipe.layers[-1]:3"], "layers[-1]", "pipe.blocks[0]")
+
+
+def test_element_two_times_in_one_path_has_two_parents():
+    resolution = resolve_paths(shared_component_model(), ["pipe.a.b.a", "a.f"])
+    assert list(resolution.errors) == ["pipe.a.b.a"]
+    assert_parent_error(resolution.errors["pipe.a.b.a"], "a", "pipe.a.b.a")
+    # The first path fixed no parent, so a can have the parent none here.
+    assert resolution.paths["a.f"][0].tracked.parent is None
+
+
+def test_path_with_a_parent_error_fixes_no_parent():
+    model = path_fakes.runner_model()
+    # The second path has its parent error at transformer. The elements before and after it are in no earlier path.
+    model.stage = path_fakes.Pipeline(pipe=model.second_pipe)
+    model.block = model.pipe.transformer.blocks[0]
+    case_ids = ["pipe.transformer", "second_pipe.transformer.blocks[0]", "stage.pipe.vae", "block"]
+    resolution = resolve_paths(model, case_ids)
+    assert_parent_error(resolution.errors.pop(case_ids[1]), "transformer", "pipe.transformer")
+    assert resolution.errors == {}
+    stage, second_pipe, _ = resolution.paths["stage.pipe.vae"]
+    assert second_pipe.tracked.parent is stage.tracked
+    assert resolution.paths["block"][0].tracked.parent is None
+
+
+def test_path_with_an_overlap_keeps_the_parents_that_it_fixed():
+    case_ids = ["pipe.transformer", "pipe.transformer:1", "second_pipe.transformer.blocks[0]"]
+    resolution = resolve_paths(path_fakes.runner_model(), case_ids)
+    assert resolution.paths == {}
+    assert resolution.errors[case_ids[0]].startswith("CP120: ")
+    assert resolution.errors[case_ids[1]].startswith("CP120: ")
+    assert_parent_error(resolution.errors[case_ids[2]], "transformer", case_ids[0])
+
+
+def test_valid_path_has_the_parents_that_an_overlapping_path_fixed():
+    case_ids = ["pipe.transformer", "pipe.transformer:1", "pipe.transformer.blocks[0]"]
+    resolution = resolve_paths(path_fakes.runner_model(), case_ids)
+    assert list(resolution.paths) == case_ids[2:]
+    pipe, transformer, block = resolution.paths[case_ids[2]]
+    assert transformer.tracked.parent is pipe.tracked
+    assert block.tracked.parent is transformer.tracked
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Overlap (component_paths_4.md: 4.4; CP120)
+
+
+@pytest.mark.parametrize(
+    "case_ids",
+    [
+        ["pipe.transformer:1", "pipe.transformer:2"],
+        ["pipe:1.transformer:1", "pipe:2.transformer:1"],
+        ["pipe:1.transformer", "pipe:2.transformer:1"],
+        ["pipe.transformer.blocks[0]:1", "pipe.transformer.blocks[-3]:2"],
+        ["pipe:1.scheduler.step", "pipe:2.scheduler.step"],
+        ["pipe.vae:0.decode", "pipe.vae:1.decode"],
+        ["pipe", "pipe.transformer", "pipe.transformer.blocks[0]", "pipe.transformer.blocks[1]"],  # other components
+    ],
+)
+def test_disjoint_paths(case_ids):
+    resolution = resolve_paths(path_fakes.runner_model(), case_ids)
+    assert resolution.errors == {}
+    assert list(resolution.paths) == case_ids
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("pipe.transformer.blocks[0]", "pipe.transformer.blocks[-3]"),
+        ("pipe.transformer.blocks[0]:1", "pipe.transformer:1.blocks[0]"),
+        ("pipe.vae:0.decode", "pipe.vae.decode"),
+        ("pipe.transformer:3", "pipe.transformer:03"),
+        ("pipe:1.transformer:2", "pipe.transformer:2"),
+    ],
+)
+def test_overlapping_paths(first, second):
+    resolution = resolve_paths(path_fakes.runner_model(), [first, second])
+    assert resolution.paths == {}
+    assert resolution.errors.keys() == {first, second}
+    for path, other in [(first, second), (second, first)]:
+        reason = resolution.errors[path]
+        last_element = path.split(".")[-1].split(":")[0]
+        assert reason.startswith(f"CP120: element {last_element}: ")
+        assert repr(other) in reason
+        assert repr(path) not in reason
+
+
+def test_overlap_ignores_elements_that_are_not_callable():
+    # Both paths have the tracked elements pipe and step, but not the same number of other elements before step.
+    model = path_fakes.runner_model()
+    model.pipe.group = types.SimpleNamespace(scheduler=model.pipe.scheduler)
+    disjoint = ["pipe.scheduler.step:1", "pipe.group.scheduler.step:2"]
+    assert list(resolve_paths(model, disjoint).paths) == disjoint
+    overlapping = ["pipe:1.scheduler.step", "pipe.group.scheduler.step"]
+    errors = resolve_paths(model, overlapping).errors
+    assert errors.keys() == set(overlapping)
+    assert all(reason.startswith("CP120: element step: ") for reason in errors.values())
+
+
+def test_overlap_names_every_overlapping_path_and_no_other_path():
+    case_ids = ["pipe.transformer:1", "pipe.transformer", "pipe.vae", "pipe.transformer:2", "pipe:1.transformer:2"]
+    resolution = resolve_paths(path_fakes.runner_model(), case_ids)
+    named = {path: {other for other in case_ids if repr(other) in reason} for path, reason in resolution.errors.items()}
+    assert named == {
+        "pipe.transformer:1": {"pipe.transformer"},
+        "pipe.transformer": {"pipe.transformer:1", "pipe.transformer:2", "pipe:1.transformer:2"},
+        "pipe.transformer:2": {"pipe.transformer", "pipe:1.transformer:2"},
+        "pipe:1.transformer:2": {"pipe.transformer", "pipe.transformer:2"},
+    }
+    assert list(resolution.paths) == ["pipe.vae"]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Order of the stages (component_paths_4.md: 4.1.2)
+
+
+def test_path_with_an_element_error_does_not_take_part_in_the_later_stages():
+    # Both wrong paths contain transformer with the parent second_pipe, which would block pipe.transformer.
+    case_ids = ["second_pipe.transformer.missing", "second_pipe.transformer.blocks[9]", "pipe.transformer"]
+    resolution = resolve_paths(path_fakes.runner_model(), case_ids)
+    assert list(resolution.paths) == ["pipe.transformer"]
+    assert all(resolution.errors[case_id].startswith("CP140: ") for case_id in case_ids[:2])
+
+
+def test_path_with_a_parent_error_does_not_take_part_in_the_overlap():
+    resolution = resolve_paths(path_fakes.runner_model(), ["pipe.transformer", "second_pipe.transformer"])
+    assert list(resolution.paths) == ["pipe.transformer"]
+    assert resolution.errors["second_pipe.transformer"].startswith("CP80.5: ")

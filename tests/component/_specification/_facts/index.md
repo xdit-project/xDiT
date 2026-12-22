@@ -42,6 +42,7 @@
 - yaml-values-strict-json.md — dates, bytes, sets, keys and tuples fail or change
 - yaml-cyclic-alias-values.md — deepcopy preserves cycles, distinguish shared aliases
 - json-loads-not-strict.md — NaN literals, 1e999 overflow, duplicate keys, errors outside JSONDecodeError
+- json-big-int-stays-int.md — integer above the float range passes a strict decoder, math.isfinite() raises OverflowError
 - json-surrogate-writes.md — ensure_ascii choice, log write fails on undecodable bytes, splitlines, grep
 - open-int-path-is-fd.md — bool or int paths can close stdout
 - open-errors-not-oserror.md — open() raises ValueError for NUL or surrogate paths that isabs() accepts

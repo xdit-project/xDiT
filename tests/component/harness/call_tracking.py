@@ -600,9 +600,9 @@ def _resolve_elements(
 ) -> tuple[ResolvedElement, ...]:
     """Go through the elements of one path from left to right (component_paths_4.md: 4.2).
 
-    ``tracked_elements`` holds the tracked elements of the paths without a path error by their identity; the function
-    adds the new ones. Raises ``_PathError`` at the first path error, and then adds none: an element of a wrong path can
-    hold another original value than a valid path with the same identity reaches.
+    ``tracked_elements`` holds the tracked elements of the paths without a path error of this stage by their identity;
+    the function adds the new ones. Raises ``_PathError`` at the first path error, and then adds none: an element of a
+    wrong path can hold another original value than a valid path with the same identity reaches.
     """
     new_elements: dict[tuple[int, str | None], TrackedElement] = {}
     # ChainMap writes only into its first mapping.
@@ -631,9 +631,76 @@ def _resolve_elements(
     return tuple(resolved)
 
 
+def _fix_parents(
+    case_id: str,
+    elements: tuple[ResolvedElement, ...],
+    fixed: dict[TrackedElement, tuple[TrackedElement | None, str]],
+) -> None:
+    """Fix the parents of the tracked elements of the path ``case_id`` that have no fixed parent yet
+    (component_paths_4.md: 4.3; CP80.5).
+
+    ``fixed`` maps each element with a fixed parent to this parent, or ``None`` for no parent, and to the case
+    identifier of the path that fixed it. Raises ``_PathError`` if an element has another fixed parent, and then fixes
+    no parent.
+    """
+    new: dict[TrackedElement, tuple[TrackedElement | None, str]] = {}
+    # ChainMap writes only into its first mapping. The entries of this path must also be visible here: a path can reach
+    # one element two times, and then gives it two parents.
+    known = ChainMap(new, fixed)
+    parent = None
+    for element in elements:
+        if element.tracked is None:
+            continue
+        fixed_parent, fixing_case_id = known.setdefault(element.tracked, (parent, case_id))
+        if fixed_parent is not parent:
+            # The last part of the reason is for a path that conflicts with itself: no configuration can test it.
+            raise _PathError(
+                f"CP80.5: element {element.parsed.text}: the path {fixing_case_id!r} already gave it another parent; "
+                f"another configuration can test this path, unless the path itself gives the element two parents"
+            )
+        parent = element.tracked
+    fixed.update(new)
+    for tracked, (parent, _) in new.items():
+        tracked.parent = parent
+
+
+def _overlap(first: tuple[int | None, ...], second: tuple[int | None, ...]) -> bool:
+    """Whether two paths with the same last element overlap (component_paths_4.md: 4.4.3; CP120).
+
+    The arguments are the call numbers of the tracked elements of each path. Equal positions belong to the same element,
+    because each element has one parent (component_paths_4.md: 4.4.2).
+    """
+    return all(a is None or b is None or a == b for a, b in zip(first, second, strict=True))
+
+
+def _overlap_errors(paths: dict[str, tuple[ResolvedElement, ...]]) -> dict[str, str]:
+    """The reasons of the paths of ``paths`` that overlap another one (component_paths_4.md: 4.4). The parents of
+    all elements are fixed."""
+    # The last element of a path is always tracked (component_paths_3.md: 3.1.5).
+    groups: dict[TrackedElement, dict[str, tuple[int | None, ...]]] = {}
+    for case_id, elements in paths.items():
+        call_numbers = tuple(element.parsed.call_number for element in elements if element.tracked is not None)
+        groups.setdefault(elements[-1].tracked, {})[case_id] = call_numbers
+
+    errors = {}
+    for group in groups.values():
+        for case_id, call_numbers in group.items():
+            others = [
+                repr(other_id)
+                for other_id, other_numbers in group.items()
+                if other_id != case_id and _overlap(call_numbers, other_numbers)
+            ]
+            if others:
+                errors[case_id] = (
+                    f"CP120: element {paths[case_id][-1].parsed.text}: the path overlaps {', '.join(others)}; "
+                    f"with each of them, no element has different call numbers in both paths"
+                )
+    return errors
+
+
 def resolve_paths(root: object, case_ids: Sequence[str]) -> PathResolution:
-    """Resolve the component paths ``case_ids`` on the runner model object ``root``, and find the rule of each callable
-    element (component_paths_4.md: 4.2).
+    """Resolve the component paths ``case_ids`` on the runner model object ``root``: find the rule and the parent of
+    each callable element, and the paths that overlap (component_paths_4.md: 4.1-4.4).
 
     ``case_ids`` are in the order of ``components``. The function changes objects of the model to test the rules, and
     undoes each change at once (exceptions: known_limitations.md: 50). An exception that is not a path error
@@ -643,11 +710,25 @@ def resolve_paths(root: object, case_ids: Sequence[str]) -> PathResolution:
     table = _SubclassTable()
     tracked_elements: dict[tuple[int, str | None], TrackedElement] = {}
     errors = {}
-    paths = {}
+    resolved = {}
     for case_id in case_ids:
         elements = parse_component_path(case_id).elements
         try:
-            paths[case_id] = _resolve_elements(root, elements, table, tracked_elements)
+            resolved[case_id] = _resolve_elements(root, elements, table, tracked_elements)
         except _PathError as error:
             errors[case_id] = str(error)
+
+    fixed: dict[TrackedElement, tuple[TrackedElement | None, str]] = {}
+    with_parents = {}
+    for case_id, elements in resolved.items():
+        try:
+            _fix_parents(case_id, elements, fixed)
+        except _PathError as error:
+            errors[case_id] = str(error)
+        else:
+            with_parents[case_id] = elements
+
+    overlap_errors = _overlap_errors(with_parents)
+    errors.update(overlap_errors)
+    paths = {case_id: elements for case_id, elements in with_parents.items() if case_id not in overlap_errors}
     return PathResolution(errors, paths, table)

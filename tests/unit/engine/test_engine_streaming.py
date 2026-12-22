@@ -308,7 +308,7 @@ def test_idle_sessions_close_while_another_session_runs_live():
         idle_directory = dispatcher.view(idle).hls.directory
         client.post(f"/v1/sessions/{live}/live", json={"live": True})
         deadline = time.monotonic() + 10
-        while idle in engine.sessions and time.monotonic() < deadline:
+        while dispatcher.has_session(idle) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert idle not in engine.sessions and not idle_directory.exists()
         assert client.get(f"/v1/sessions/{idle}").status_code == 404

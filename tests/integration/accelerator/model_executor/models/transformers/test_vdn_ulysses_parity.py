@@ -106,33 +106,35 @@ def _ulysses_parity_worker(rank, world_size, init_method, hidden, heads, head_di
     )
 
     torch.cuda.set_device(rank)
-    torch.set_grad_enabled(False)  # inference-only; the scan uses baddbmm(out=...)
     device = torch.device("cuda", rank)
     init_distributed_environment(rank=rank, world_size=world_size, local_rank=rank, distributed_init_method=init_method)
     initialize_runtime_state()
     initialize_model_parallel(ring_degree=1, ulysses_degree=world_size)
 
-    # identical weights + inputs on every rank
-    torch.manual_seed(1234)
-    attn, hybrid, hidden_states, seq_len = _build_inputs(
-        hidden, heads, head_dim, radius=radius, text_len=4, num_frames=4, gh=2, gw=2, device=device
-    )
-    processor = VDNMiniMaxH3AttnProcessor(hybrid)
+    # Inference-only; the scan uses baddbmm(out=...). Keep grad mode scoped so
+    # later tests on the same pool rank keep the default grad state.
+    with torch.set_grad_enabled(False):
+        # identical weights + inputs on every rank
+        torch.manual_seed(1234)
+        attn, hybrid, hidden_states, seq_len = _build_inputs(
+            hidden, heads, head_dim, radius=radius, text_len=4, num_frames=4, gh=2, gw=2, device=device
+        )
+        processor = VDNMiniMaxH3AttnProcessor(hybrid)
 
-    # single-GPU reference over the full sequence (no collectives)
-    reference = processor._compute(attn, hidden_states, None, attn._vdn_meta)
+        # single-GPU reference over the full sequence (no collectives)
+        reference = processor._compute(attn, hidden_states, None, attn._vdn_meta)
 
-    # the rank's contiguous sequence shard -> head-sharded Ulysses path
-    s_local = seq_len // world_size
-    assert get_ulysses_parallel_rank() == rank
-    shard = hidden_states[:, rank * s_local : (rank + 1) * s_local, :]
-    out_shard = processor(attn, shard, None)
+        # the rank's contiguous sequence shard -> head-sharded Ulysses path
+        s_local = seq_len // world_size
+        assert get_ulysses_parallel_rank() == rank
+        shard = hidden_states[:, rank * s_local : (rank + 1) * s_local, :]
+        out_shard = processor(attn, shard, None)
 
-    gathered = [torch.empty_like(out_shard) for _ in range(world_size)]
-    torch.distributed.all_gather(gathered, out_shard.contiguous())
-    full = torch.cat(gathered, dim=1)
+        gathered = [torch.empty_like(out_shard) for _ in range(world_size)]
+        torch.distributed.all_gather(gathered, out_shard.contiguous())
+        full = torch.cat(gathered, dim=1)
 
-    torch.testing.assert_close(full, reference, atol=2e-4, rtol=2e-4)
+        torch.testing.assert_close(full, reference, atol=2e-4, rtol=2e-4)
 
 
 @pytest.mark.parametrize(

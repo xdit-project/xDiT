@@ -19,6 +19,8 @@
   "xFuserHunyuanvideoModel": {"input": "Text"},
   "xFuserIdeogram4Model": {"input": "Text"},
   "xFuserIdeogram46Model": {"input": "Text; optional reference images (editing)"},
+  "xFuserKandinsky6ProDistillModel": {"input": "Text; optional image", "output": "video + audio"},
+  "xFuserKandinsky6ProModel": {"input": "Text; optional image", "output": "video + audio"},
   "xFuserKrea2RawModel": {"input": "Text"},
   "xFuserKrea2TurboModel": {"input": "Text"},
   "xFuserLTX23VideoModel": {"input": "Text", "output": "video + audio"},

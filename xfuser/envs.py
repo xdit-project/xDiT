@@ -113,6 +113,9 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     # implicit-GEMM conv when available, "triton" forces the built-in Triton kernel, "module:function" names
     # another conv with flydsl_conv_implicit's signature.
     "XDIT_VAE_SHARDED_CONV": lambda: os.environ.get("XDIT_VAE_SHARDED_CONV", ""),
+    # "0" keeps the Wan and Qwen-Image-2.1 VAEs on their own decoder where the parallel VAE is off, instead of
+    # the sharded decode's kernels on one rank.
+    "XDIT_VAE_SHARDED_SINGLE_RANK": lambda: os.environ.get("XDIT_VAE_SHARDED_SINGLE_RANK", "1"),
 }
 
 

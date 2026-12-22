@@ -6,6 +6,7 @@ import os
 from typing import List, Optional, Tuple
 
 import torch
+import torch.distributed as dist
 import torch.nn.functional as F
 from distvae.vae import ParallelContext, VAERowSplitError, latent_rows, mark
 from distvae.vae import parallel as vae_parallel
@@ -17,6 +18,7 @@ from xfuser.core.distributed.parallel_state import (
     get_vae_parallel_group,
     get_vae_parallel_world_size,
 )
+from xfuser import envs
 from xfuser.envs import _TORCH_GROUPNORM, _is_npu, aiter_group_norm
 from xfuser.core.utils.runner_utils import (
     convert_model_convs_to_channels_last,
@@ -161,6 +163,18 @@ def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
 
     module.register_forward_pre_hook(set_variable)
     module.register_forward_hook(clear_variable, always_call=True)
+
+
+# VAEs that decode faster, or in less memory, with the sharded decode's kernels on one rank than with their own
+# decoder compiled (one MI355X, bf16): Wan2.1 at 720x1280x81 0.91 s against 1.95 s, Qwen-Image-2.1 at 2048x2048
+# 164 ms in both, with 10 GiB against 23 GiB. The GroupNorm image decoders are faster compiled (26 ms against
+# 17 ms), and HunyuanVideo-1.5 decodes its whole clip at once, in some 160 GiB.
+_SINGLE_RANK_SHARDED = ("AutoencoderKLWan", "AutoencoderKLQwenImage21")
+# The architectures where the single-rank decode was measured to win. AITER's FlyDSL conv runs on gfx950 only here, so
+# gfx942 takes the Triton conv, with tiles picked on MI355X: on one MI325X the Wan2.1 decode at 720p then takes 2.76 s,
+# against 2.26 s compiled with NHWC convolutions (2.00 s with BLOCK_K=32, a gfx942 tile still to measure). Other GPUs,
+# RDNA4 included, keep the VAE's own decoder: the Wan decode's peak memory triples at 720p (10 to 29 GiB).
+_ARCHS_SINGLE_RANK_SHARDED = ("gfx950",)
 
 
 # The Wan decoder's causal cache and DistVAE's halo buffers change what its
@@ -395,6 +409,40 @@ class VAEManager:
                 adapter = vae_parallel.parallelize_encoder(vae, vae_group)
                 log(f"Parallel VAE encoder enabled on {type(vae).__name__} via {adapter}.")
 
+    def setup_single_rank_decode(self, vaes) -> None:
+        """Decode the `_SINGLE_RANK_SHARDED` VAEs with the sharded decode on each rank alone.
+
+        Where the parallel VAE is off, every rank that decodes does so alone. The sharded decode
+        over a group of one exchanges no halo rows and gathers nothing: what is left are its
+        fused kernels. Its conditions are those of ``--parallel_vae_impl sharded`` (bf16, no
+        tiling, no leaf offload), on the ROCm architectures it was measured on
+        (`_ARCHS_SINGLE_RANK_SHARDED`). A runner opts in with `_decodes_vae_sharded_on_one_rank`.
+        XDIT_VAE_SHARDED_SINGLE_RANK=0 turns this off. Collective: every rank must call it with
+        the same VAEs.
+        """
+        if self.config.use_parallel_vae or envs.XDIT_VAE_SHARDED_SINGLE_RANK == "0":
+            return
+        if torch.version.hip is None or not dist.is_initialized():
+            return
+        if device_arch().split(":")[0] not in _ARCHS_SINGLE_RANK_SHARDED:
+            return
+        if self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload:
+            return
+        from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
+
+        eligible = [
+            vae
+            for vae in vaes
+            if type(vae).__name__ in _SINGLE_RANK_SHARDED and vae_sharded.supports(vae) and not self._tiles(vae)
+        ]
+        if not eligible:
+            return
+        # new_subgroups is collective over the world; on one process the world is the group of one
+        group = dist.group.WORLD if dist.get_world_size() == 1 else dist.new_subgroups(group_size=1)[0]
+        for vae in eligible:
+            vae_sharded.install(vae, group, halo="nccl")
+            log(f"VAE decode on {type(vae).__name__}: the sharded decode's kernels on one rank.")
+
     def convert_to_channels_last(self, vaes) -> None:
         """Convert every supplied decoding VAE to channels-last exactly once."""
         for vae in vaes:
@@ -444,7 +492,8 @@ class VAEManager:
         the tiles are exchanged outside it. The sharded decode
         (``--parallel_vae_impl sharded``) runs fused kernels and SDMA halos Dynamo
         cannot trace, and model-specific decodes own their execution. It passes
-        over a decoder that is compiled already.
+        over a decoder that is compiled already or that the sharded decode runs on
+        one rank (`setup_single_rank_decode`).
         """
         if self.config.use_parallel_vae and not (distvae or tile_parallel):
             return
@@ -456,6 +505,8 @@ class VAEManager:
                 (distvae and getattr(vae, "_xfuser_distvae_decoder", False))
                 or (tile_parallel and vae_tile_parallel.context_of(vae) is not None)
             ):
+                continue
+            if hasattr(vae, "_xfuser_sharded_ctx"):
                 continue
             yield vae, decoder
 

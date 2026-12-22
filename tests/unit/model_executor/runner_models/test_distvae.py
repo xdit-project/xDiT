@@ -672,7 +672,8 @@ class _DecoderTree(nn.Module):
         self.block = nn.Sequential(nn.Conv2d(8, 8, 1), nn.GroupNorm(4, 8))
 
 
-def test_decoder_compilation_covers_every_decoding_vae():
+def test_decoder_compilation_covers_every_decoding_vae(monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", None)
     runner = _runner()
     first, second = _DecoderTree(), _DecoderTree()
     runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=first))
@@ -697,6 +698,43 @@ def test_decoder_compilation_defers_to_parallel_vae():
     compiled.assert_not_called()
     # DistVAE owns this decoder's execution, so the compile policy stays out of it.
     assert runner.pipe.vae.decoder is tree
+
+
+class _InplaceProbe(nn.Module):
+    """Records Inductor's ``inplace_buffers`` at each call."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(8, 8, 1)
+        self.seen = []
+
+    def forward(self, x):
+        import torch._inductor.config as inductor_config
+
+        self.seen.append(inductor_config.inplace_buffers)
+        return self.conv(x)
+
+
+@pytest.mark.parametrize("hip", ["7.1.0", None])
+def test_compiled_decoder_runs_without_inplace_buffers_on_rocm(monkeypatch, hip):
+    import torch._inductor.config as inductor_config
+
+    monkeypatch.setattr(torch.version, "hip", hip)
+    runner = _runner()
+    decoder = _InplaceProbe()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    before = inductor_config.inplace_buffers
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._compile_vae_decoder()
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 2, 2))
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 2, 2))
+
+    # ROCm only: the in-place reduction race of pytorch/pytorch#210212.
+    assert decoder.seen == [before if hip is None else False] * 2
+    # Restored after each call, a failed one too, so nothing else compiles under it.
+    assert inductor_config.inplace_buffers == before
 
 
 @pytest.mark.parametrize(

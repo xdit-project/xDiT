@@ -139,6 +139,27 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
     return padded
 
 
+def _patch_inductor_config_while_running(module: torch.nn.Module, **patch) -> None:
+    """Patch Inductor's config by `patch` for the duration of each call of `module`.
+
+    `module` is a compiled wrapper, whose hooks run outside the graph, so the
+    patch covers its compiles and nothing else compiled.
+    """
+    import torch._inductor.config as inductor_config
+
+    patches = []
+
+    def enter(_module, _args):
+        patches.append(inductor_config.patch(**patch))
+        patches[-1].__enter__()
+
+    def leave(_module, _args, _output):
+        patches.pop().__exit__(None, None, None)
+
+    module.register_forward_pre_hook(enter)
+    module.register_forward_hook(leave, always_call=True)
+
+
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
     """Replace every torch GroupNorm in `model` by `group_norm_cls` (torch's constructor) holding the same parameters.
 
@@ -404,9 +425,16 @@ class VAEManager:
         purpose: under CUDA Graphs the decoded image would live in the graph's
         buffer pool and be valid only until the next replay, and the transformer
         replays many times between one decode and the next.
+
+        On ROCm a decoder compiles with Inductor's ``inplace_buffers`` off, for
+        its own calls alone.
         """
         for vae, decoder in self._compilable_decoders(vaes):
             vae.decoder = torch.compile(decoder, mode=mode)
+            if torch.version.hip:
+                # https://github.com/pytorch/pytorch/issues/210212: an in-place buffer
+                # that also feeds a reduction can sum a value already overwritten.
+                _patch_inductor_config_while_running(vae.decoder, inplace_buffers=False)
 
     def _requested_vae_tile_shape(self) -> Optional[Tuple[int, int]]:
         height = getattr(self.config, "vae_tile_size_height", None)

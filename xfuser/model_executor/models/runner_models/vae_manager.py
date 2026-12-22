@@ -481,14 +481,16 @@ class VAEManager:
         """
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
         for vae, decoder in self._compilable_decoders(vaes, distvae=distvae):
-            sharded = self.config.use_parallel_vae
-            nhwc = nhwc_convs and torch.version.hip and not sharded and user_value in (None, "1")
+            distvae_decoder = getattr(vae, "_xfuser_distvae_decoder", False)
+            nhwc = nhwc_convs and torch.version.hip and not distvae_decoder and user_value in (None, "1")
             if nhwc:
                 convert_model_convs_to_channels_last(decoder)
             vae.decoder = torch.compile(decoder, mode=mode)
             if nhwc and user_value is None:
                 _suggest_nhwc_while_running(vae.decoder)
-            dynamo = {"enable_p2p_compilation": True, "recompile_limit": _DISTVAE_RECOMPILE_LIMIT} if sharded else {}
+            dynamo = (
+                {"enable_p2p_compilation": True, "recompile_limit": _DISTVAE_RECOMPILE_LIMIT} if distvae_decoder else {}
+            )
             # https://github.com/pytorch/pytorch/issues/210212: an in-place buffer
             # that also feeds a reduction can sum a value already overwritten.
             inductor = {"inplace_buffers": False} if torch.version.hip else {}

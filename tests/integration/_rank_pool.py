@@ -51,6 +51,23 @@ _PR_SET_PDEATHSIG = 1
 _DEVICE_VISIBILITY = ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")
 # The variables that set_rank_environment sets for one test.
 _RANK_ENVIRONMENT = ("RANK", "LOCAL_RANK", "WORLD_SIZE", "MASTER_ADDR")
+# New variables with these prefixes or names belong to a test or runtime option and
+# must not persist across pooled rank bodies. Library-init variables such as
+# AITER_ASM_DIR and TRITON_CACHE_DIR stay intact.
+_CONTROLLED_ENV_PREFIXES = (
+    "XDIT_",
+    "XFUSER_",
+    "TORCH",
+    "TRITON",
+    "CUDA_",
+    "HIP_",
+    "ROCR_",
+    "NCCL_",
+    "RCCL_",
+    "CUBLAS_",
+    "MASTER_",
+)
+_LAZY_LIBRARY_ENV_NAMES = frozenset({"TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR"})
 
 
 def fresh_ranks_requested(fresh_ranks):
@@ -123,12 +140,18 @@ def reset_rank_state():
     # The registrations keep the model layers of the test body.
     get_cache_manager().cache.clear()
     gc.collect()
+    if "xfuser.core.distributed.attention_a2a" in sys.modules:
+        sys.modules["xfuser.core.distributed.attention_a2a"].shutdown_attention_a2a()
     parallel_state.destroy_model_parallel()
     # This also destroys the process groups of a test body that used torch.distributed
     # directly. Then it evicts the L2 caches (ROCm), also when the test body destroyed its
     # communicators itself: RCCL frees buffers whose stale lines can stay in the L2.
     parallel_state.destroy_distributed_environment()
     runtime_state._RUNTIME = None
+    if "yunchang.globals" in sys.modules and hasattr(sys.modules["yunchang.globals"], "PROCESS_GROUP"):
+        pg = sys.modules["yunchang.globals"].PROCESS_GROUP
+        pg.ULYSSES_PG = None
+        pg.RING_PG = None
     # xfuser.envs.bind_group_norm can replace the class for the modules built later.
     torch.nn.GroupNorm = torch.nn.modules.normalization.GroupNorm
     if torch.cuda.is_initialized():
@@ -383,12 +406,18 @@ def _restore_environment(saved):
     """Restore the variables that existed before the test, and keep most new ones.
 
     Libraries set variables when the test imports them and read them again later:
-    AITER sets AITER_ASM_DIR, and its C++ kernels abort without it. Thus a new
-    variable can stay. Only a test sets an ``XDIT_`` variable, for example
-    XDIT_SDMA_WAIT_S, and xDiT reads it at each use. Thus remove the new ones.
+    AITER sets AITER_ASM_DIR, and its C++ kernels abort without it; TorchInductor
+    sets TRITON_CACHE_DIR on first compile. Thus those new variables stay. Remove
+    new test and runtime variables such as ``XDIT_*`` and ``XFUSER_*``.
     """
-    new_xdit = [name for name in os.environ if name.startswith("XDIT_") and name not in saved]
-    for name in (*_RANK_ENVIRONMENT, *new_xdit, *saved):
+    new_controlled = [
+        name
+        for name in os.environ
+        if name not in saved
+        and name not in _LAZY_LIBRARY_ENV_NAMES
+        and (name in _RANK_ENVIRONMENT or name.startswith(_CONTROLLED_ENV_PREFIXES))
+    ]
+    for name in (*_RANK_ENVIRONMENT, *new_controlled, *saved):
         if name not in saved:
             os.environ.pop(name, None)
         elif os.environ.get(name) != saved[name]:

@@ -116,7 +116,7 @@ def test_call_number_has_no_decimal_conversion_limit():
 def check_diagnostic(message, text, requirements, position, normalized):
     """Check the parts of ``message`` that component_paths_2.md: 2.3.2, defines, and not its other text."""
     # No quote can come before the path, so the match cannot be a second path in the reason.
-    match = re.match(rf"(CP[0-9]+): [^'\"]*{re.escape(repr(text))} at position ([0-9]+): (\S.*)", message, re.DOTALL)
+    match = re.match(rf"(CP[0-9]+): [^'\"]*[^'\"\s][^'\"]* {re.escape(repr(text))} at position ([0-9]+): (.*\S.*)", message, re.DOTALL)
     assert match is not None
     requirement, number, reason = match.groups()
     assert requirement in requirements
@@ -176,6 +176,9 @@ def test_parse_errors_report_requirement_path_and_position(text, requirements, p
         "CP60: path 'pipe.bad-name' at position 8: see CP30",
         "CP300: path 'pipe.bad-name' at position 8: reason",
         "CP30: path 'pipe.bad-name' at position 8: ",
+        "CP30: path'pipe.bad-name' at position 8: reason",
+        "CP30: 'pipe.bad-name' at position 8: reason",
+        "CP30:   'pipe.bad-name' at position 8: reason",
         "CP30: path 'wrong' at position 7: not 'pipe.bad-name' at position 8: reason",
         *(f"CP30: path 'pipe.bad-name' at position {number}: reason" for number in ("7", "08", "-8", ".8", "8.4", "8e1", "8x")),
     ],
@@ -186,7 +189,7 @@ def test_check_diagnostic_rejects_a_wrong_or_missing_value(message):
 
 
 def test_check_diagnostic_accepts_another_reason():
-    check_diagnostic("CP30: 'pipe.bad-name' at position 8: see CP140", "pipe.bad-name", ("CP30",), 8, None)
+    check_diagnostic("CP30: wrong path 'pipe.bad-name' at position 8: see CP140", "pipe.bad-name", ("CP30",), 8, None)
 
 
 def test_import_component_paths_is_isolated_in_fresh_interpreter():

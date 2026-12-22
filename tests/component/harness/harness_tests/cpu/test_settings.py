@@ -1,7 +1,10 @@
 from collections import OrderedDict
 import datetime
+import enum
 import math
 import os
+import subprocess
+import sys
 import types
 
 import pytest
@@ -44,6 +47,12 @@ def yaml_file(tmp_path):
 
 def merge(overrides=None, entry=None):
     return merge_settings(ENTRY if entry is None else entry, overrides)
+
+
+def assert_message_has(caught, *parts):
+    """Check the parts that test_definition_3_1.md: 3.1.4.8, requires in the message, in any order."""
+    message = str(caught.value)
+    assert [part for part in parts if part not in message] == []
 
 
 def minimal(**fields):
@@ -281,8 +290,9 @@ def test_args_key_that_is_not_str_is_type_error():
 
 
 def test_empty_args_key_is_value_error():
-    with pytest.raises(ValueError, match="args"):
+    with pytest.raises(ValueError) as caught:
         merge({"args": {"": "x"}})
+    assert_message_has(caught, "`args`", "''", "(TD30)")
 
 
 def test_permitted_args_values():
@@ -298,159 +308,188 @@ def test_args_value_of_wrong_type_is_type_error(value, wrap):
         merge_settings(minimal(args={"key": wrap(value)}), None)
 
 
-class CopyRuns(AssertionError):
+class Text(str):
     pass
 
 
-class OwnCode:
-    """A mixin for a permitted type: its own methods for a copy and for the text raise."""
-
-    def fail(self, *args):
-        raise CopyRuns
-
-    __copy__ = __deepcopy__ = __reduce_ex__ = __str__ = __repr__ = __format__ = fail
-
-
-class Text(OwnCode, str):
+class Whole(int):
     pass
 
 
-class Whole(OwnCode, int):
+class Number(float):
     pass
 
 
-class Number(OwnCode, float):
-    pass
+class EmptiedByIteration(list):
+    def __iter__(self):
+        while self:
+            yield self.pop()
 
 
-class Items(OwnCode, list):
-    pass
+class Name(str, enum.Enum):
+    HEIGHT = "height"
+    TAGS = "tags"
 
 
-class Table(OwnCode, dict):
-    pass
-
-
-def types_in(value):
-    """The set of the types of ``value`` and of all keys and values in it."""
-    items = [*value, *value.values()] if type(value) is dict else value if type(value) is list else ()
-    return {type(value)}.union(*map(types_in, items))
-
-
-def test_objects_of_subclasses_become_plain_values():
-    # test_definition_3_1.md: 3.1.4.7. Strict JSON gives the plain values too.
-    items = Items([Table({Text("k"): Number(1.5)}), True, None])
-    overrides = {
-        Text("model"): Text("m"),
-        "runner": Text("xdit"),
-        "num_gpus": Whole(8),
-        "args": Table({Text("x"): items}),
-        Text("tags"): items,
-    }
-
-    merged = merge_settings(minimal(), overrides)
-
-    plain = [{"k": 1.5}, True, None]
-    assert merged == {
-        "name": "config",
-        "model": "m",
-        "runner": "xdit",
-        "num_gpus": 8,
-        "args": {"x": plain},
-        "tags": plain,
-    }
-    assert types_in(merged) == {dict, list, str, int, float, bool, type(None)}
-    # Two fields share no container, and the caller has none of them.
-    merged["args"]["x"][0]["k"] = 2
-    assert merged["tags"] == plain
-    assert items[0]["k"] == 1.5
-
-
-def test_wrong_value_in_a_field_of_a_str_subclass_names_the_field():
-    with pytest.raises(TypeError) as caught:
-        merge({Text("tags"): [object()]})
-    assert "`tags[0]`" in str(caught.value)
-
-
-class Unequal(str):
-    """A key that is equal only to itself."""
-
-    __hash__ = str.__hash__
-
-    def __eq__(self, other):
-        return self is other
-
-
-def test_override_finds_keys_by_their_text():
-    entry = {Unequal("name"): "n", Unequal("model"): "m", "args": {Unequal("x"): 1, "y": 2}}
-
-    merged = merge_settings(entry, {Unequal("model"): "other", "args": {Unequal("x"): 3, Unequal("y"): None}})
-
-    assert merged == {"name": "n", "model": "other", "args": {"x": 3}}
-
-
-@pytest.mark.parametrize("source", ["entry", "overrides"])
 @pytest.mark.parametrize(
-    ("fields", "location", "rule"),
+    ("fields", "parts"),
     [
-        ({Unequal("tags"): 1, Unequal("tags"): 2}, "", "TD30"),
-        ({"args": {Unequal("k"): 1, Unequal("k"): 2}}, "`args`", "HL160"),
-        ({"tags": [{Unequal("k"): 1, Unequal("k"): 2}]}, "`tags[0]`", "HL160"),
+        ({"name": Text("n")}, ["`name`", "(TD30)"]),
+        ({"model": Text("m")}, ["`model`", "(TD30)"]),
+        ({"runner": Text("xdit")}, ["`runner`", "(HL20)"]),
+        ({"num_gpus": Whole(8)}, ["`num_gpus`", "(HL120)"]),
+        ({"args": {"x": Whole(8)}}, ["`args['x']`", "(HL160)"]),
+        ({"args": {"x": Number(0.5)}}, ["`args['x']`", "(HL160)"]),
+        ({"args": {"x": Text("v")}}, ["`args['x']`", "(HL160)"]),
+        ({"args": {Name.HEIGHT: 1}}, ["`args`", repr(Name.HEIGHT), "(TD30)"]),
+        ({"tags": [1, OrderedDict(k=1)]}, ["`tags[1]`", "(HL160)"]),
+        ({"tags": {"k": [{Name.TAGS: 1}]}}, ["`tags['k'][0]`", repr(Name.TAGS), "(HL160)"]),
     ],
 )
-def test_two_keys_with_one_text_are_value_error(source, fields, location, rule):
+@pytest.mark.parametrize("source", ["entry", "overrides"])
+def test_object_of_a_subclass_is_an_error(source, fields, parts):
+    # test_definition_3_1.md: 3.1.4.7.
+    entry, overrides = ({**minimal(), **fields}, None) if source == "entry" else (minimal(), fields)
+
+    with pytest.raises(TypeError) as caught:
+        merge_settings(entry, overrides)
+    assert_message_has(caught, *parts)
+
+
+def test_rejected_list_of_a_subclass_stays_unchanged():
+    value = EmptiedByIteration([1, 2])
+
+    with pytest.raises(TypeError) as caught:
+        merge({"tags": value})
+    assert_message_has(caught, "`tags`", "(HL160)")
+    # The comparison of two lists does not call __iter__().
+    assert value == [1, 2]
+
+
+@pytest.mark.parametrize("value", [1, None])
+@pytest.mark.parametrize("source", ["entry", "overrides"])
+def test_field_name_of_a_subclass_is_value_error(source, value):
+    fields = {Name.TAGS: value}
     entry, overrides = ({**minimal(), **fields}, None) if source == "entry" else (minimal(), fields)
 
     with pytest.raises(ValueError) as caught:
         merge_settings(entry, overrides)
-    message = str(caught.value)
-    assert location in message
-    assert repr("tags" if not location else "k") in message
-    assert f"({rule})" in message
+    assert_message_has(caught, source, repr(Name.TAGS), "(TD30)")
 
 
-def test_field_that_only_equals_a_permitted_field_is_value_error():
-    class Tags(Unequal):
-        __hash__ = lambda self: hash("tags")
-        __eq__ = lambda self, other: other == "tags"
+class RaisingText(str):
+    """A key whose equality must not run."""
 
-    with pytest.raises(ValueError) as caught:
-        merge_settings(minimal(tags=1), {Tags("other"): [1]})
-    assert "other" in str(caught.value)
+    __hash__ = str.__hash__
 
-
-def test_merge_does_not_change_a_value_whose_iteration_empties_it():
-    class Emptying(list):
-        def __iter__(self):
-            while self:
-                yield self.pop()
-
-    value = Emptying([1, 2])
-
-    assert merge({"tags": value})["tags"] == [1, 2]
-    assert len(value) == 2
+    def __eq__(self, other):
+        raise AssertionError("compared")
 
 
-def test_order_of_an_ordered_dict_is_kept():
+@pytest.mark.parametrize("value", [1, None])
+@pytest.mark.parametrize("key", [Text("height"), Text("other"), RaisingText("height"), Name.HEIGHT, 1])
+def test_args_key_of_another_type_in_overrides_is_type_error_before_its_use(key, value):
+    # ENTRY has the key "height".
+    with pytest.raises(TypeError) as caught:
+        merge({"args": {key: value}})
+    assert_message_has(caught, "`args`", repr(key), "(TD30)")
+
+
+@pytest.mark.parametrize("key", [Name.HEIGHT, RaisingText("height")])
+@pytest.mark.parametrize("override", [{}, {"height": 1}, {"height": None}])
+def test_args_key_of_another_type_in_the_entry_is_type_error_before_its_use(key, override):
+    with pytest.raises(TypeError) as caught:
+        merge_settings(minimal(args={key: 720}), {"args": override})
+    assert_message_has(caught, "`args`", repr(key), "(TD30)")
+
+
+class UnreadableDict(dict):
+    """A mapping whose contents must not be read."""
+
+    def _raise(self, *args):
+        raise AssertionError("read")
+
+    __iter__ = __getitem__ = keys = values = items = get = _raise
+
+
+@pytest.mark.parametrize("args", [OrderedDict(height=720), UnreadableDict(height=720)], ids=["ordered", "unreadable"])
+@pytest.mark.parametrize("overrides", [None, {"args": {}}, {"args": {"height": None}}])
+def test_args_of_the_entry_that_is_a_subclass_of_dict_is_type_error_before_a_read(args, overrides):
+    with pytest.raises(TypeError) as caught:
+        merge_settings(minimal(args=args), overrides)
+    assert_message_has(caught, "`args`", "(TD30)")
+
+
+class ClearedByIteration(dict):
+    """A mapping whose iteration gives no keys and removes them, while dict() reads them through keys()."""
+
+    def __iter__(self):
+        self.clear()
+        return iter(())
+
+
+@pytest.mark.parametrize("value", [1, None])
+@pytest.mark.parametrize(
+    ("in_args", "key", "error"), [(False, "unknown_field", ValueError), (True, Text("height"), TypeError)]
+)
+def test_checked_keys_are_the_merged_keys(in_args, key, error, value):
+    mapping = ClearedByIteration({key: value})
+
+    with pytest.raises(error) as caught:
+        merge({"args": mapping} if in_args else mapping)
+    assert_message_has(caught, repr(key), "(TD30)")
+    assert len(mapping) == 1
+
+
+def test_merge_does_not_iterate_over_the_mappings_of_the_caller():
+    args = ClearedByIteration(x=1)
+    overrides = ClearedByIteration(args=args, tags=["t"])
+
+    assert merge_settings(minimal(), overrides) == minimal(args={"x": 1}, tags=["t"])
+    assert (len(args), len(overrides)) == (1, 2)
+
+
+def test_two_fields_and_the_caller_share_no_container():
+    shared = [{"k": 1}]
+
+    merged = merge({"args": {"x": shared}, "tags": shared})
+
+    lists = [shared, merged["args"]["x"], merged["tags"]]
+    assert lists == [[{"k": 1}]] * 3
+    assert len({id(item) for item in lists}) == len({id(item[0]) for item in lists}) == 3
+
+
+def test_args_overrides_keep_the_order_of_their_mapping():
+    # The insertion order of the dict below an OrderedDict stays "x", "y".
     args = OrderedDict(x=1, y=2)
     args.move_to_end("x")
 
-    assert list(merge_settings(minimal(), {"args": args, "tags": args})["tags"]) == ["y", "x"]
     assert list(merge_settings(minimal(), {"args": args})["args"]) == ["y", "x"]
 
 
 def test_aliases_in_one_field_are_not_expanded():
-    # Each level holds the level before it two times, so a copy for each place would need 2**20 lists.
-    value = []
-    for _ in range(20):
-        value = [value, value]
-
-    copied = merge({"tags": value})["tags"]
-
-    for _ in range(20):
-        assert copied[0] is copied[1]
-        copied = copied[0]
-    assert copied == []
+    # Each level holds the level before it two times, so a visit or a copy of each place needs 2**60 steps. The limits of
+    # the child process stop such an implementation. A lower inherited limit stays. The child uses no `assert`, because
+    # PYTHONOPTIMIZE removes it.
+    code = """
+import resource, sys
+soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+if soft == resource.RLIM_INFINITY or soft > 2**30:
+    resource.setrlimit(resource.RLIMIT_AS, (2**30, hard))
+from harness.settings import merge_settings
+value = []
+for _ in range(60):
+    value = [value, value]
+copied = merge_settings({"name": "n", "model": "m"}, {"tags": value})["tags"]
+for level in range(60):
+    if len(copied) != 2 or copied[0] is not copied[1]:
+        sys.exit(f"level {level} does not hold one list two times")
+    copied = copied[0]
+if copied != []:
+    sys.exit(f"the innermost list is {copied!r}")
+"""
+    root = os.path.dirname(os.path.dirname(SETTINGS_PATH))
+    subprocess.run([sys.executable, "-B", "-c", code], cwd=root, timeout=10, check=True)
 
 
 class RaisingCopy:
@@ -487,9 +526,7 @@ def test_wrong_type_that_cannot_be_copied_names_field_and_rule(source, value, fi
 
     with pytest.raises(TypeError) as caught:
         merge_settings(entry, overrides)
-    # test_definition_3_1.md: 3.1.4.8, defines the form of both.
-    assert f"`{location}`" in str(caught.value)
-    assert f"({rule})" in str(caught.value)
+    assert_message_has(caught, f"`{location}`", f"({rule})")
 
 
 @pytest.mark.parametrize("value", UNCOPYABLE_VALUES, ids=UNCOPYABLE_IDS)

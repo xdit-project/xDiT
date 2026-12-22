@@ -108,4 +108,4 @@ A generator or an object with a raising copy method can fail during settings mer
 
 1. A check before the copy does not describe the result.
 2. An entry can disappear without an error, or a result can stay shared with the caller.
-3. Convert values and keys to the exact built-in types instead of a deep copy.
+3. Permit only the exact built-in types, also for keys, before a deep copy.

@@ -39,12 +39,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       entry, changed by `overrides`, then checked and copied. A value that the merge replaces or removes is not checked or copied.
       1. `overrides` is a mapping; `None` has the effect of an empty mapping (test_definition_2_2.md: 2.2.3 and test_definition_3_1.md: 3.1.3.1).
       2. This step makes the copies of `overrides` that test_definition_2_2.md: 2.2.8 defines: `dict()` for `overrides` and for
-         `overrides["args"]` if it is a mapping, and the copy of test_definition_3_1.md: 3.1.4.7 for their values.
+         `overrides["args"]` if it is a mapping, before the checks of their keys, and `copy.deepcopy` for their values after the checks.
       3. Each field of `overrides` other than `args` replaces the field of the entry. The value `None` removes
          the field (test_definition_3_1.md: 3.1.3.2).
       4. `overrides["args"]` with the value `None` removes `args`. A mapping is merged key by key into the `args`
          of the entry, or into an empty mapping if the entry has no `args`; the `args` of the entry must then be
-         absent or a mapping, and another value, also `None`, is a `TypeError`. A key with the value `None` is
+         absent or an exact `dict`, and another value, also `None`, is a `TypeError`. A key with the value `None` is
          removed. Any other value replaces the value of the key as a whole, also a nested mapping. Another type
          of `overrides["args"]` is an error (test_definition_3_1.md: 3.1.3.3).
       5. The merge keeps the key order of a `dict` update: a replaced key keeps its position, and a key that the
@@ -63,7 +63,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          answers that a `bool` is a `TypeError`.
       6. `tags`, `entrypoint` and `revision`: no check of their meaning. A present value follows the rules of item:
          6.4.3 for a value of `args` (test_definition_3_1.md: 3.1.4.6).
-      7. The checks give a copy that holds only the exact built-in types and in which no two fields share a `list` or a `dict`
+      7. The checks compare exact types, and the merge then copies each field, so that no two fields share a `list` or a `dict`
          (test_definition_3_1.md: 3.1.4.7).
    5. **Error classes.** A value of a wrong type raises `TypeError`, and every other error raises `ValueError`.
       The code checks the type of a value before it uses the value
@@ -109,9 +109,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       nested and also a `datetime.date` from an unquoted YAML date (`TypeError`), and a non-finite `float`
       (`ValueError`); a value that contains itself through a YAML alias, in `args` and in each of these three
       fields (`ValueError`), and a list that appears twice without a cycle (valid);
-      objects of subclasses, whose own copy and text methods do not run, become values of the exact types; two keys with
-      the same text (`ValueError`), and an override key that finds the entry key by its text; the order of an
-      `OrderedDict`; nested aliases in one field, which the copy does not expand; a value of a wrong type that cannot be copied gives the `TypeError` with its
+      an object of a subclass of a permitted type as a value and as a key (`TypeError`), and as a field name
+      (`ValueError`); such a key in `overrides["args"]` or in the `args` of the entry that equals a key of the other, also with the value `None`; an `OrderedDict` and a `dict` subclass that must not be read as the `args` of the entry, with and without an override; a mapping whose iteration changes it and gives other keys than `dict()`; the
+      order of an `OrderedDict` as `overrides["args"]`; nested aliases in one field, which need no visit or copy for each place; a value of a wrong type that cannot be copied gives the `TypeError` with its
       location and rule, and no error if the merge replaces or removes it.
    3. Layer 2: it replaces existing values of the three settings; it adds `args` when the settings have none; the
       key order of Q08.1; `expected_flags` (it starts with `--model` and the model, and `use_torch_compile` gives

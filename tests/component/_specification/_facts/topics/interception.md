@@ -65,7 +65,7 @@ An override that always passes the object breaks a `__call__` that is not a plai
 
 1. Such tracked objects fail after the installation, also with counting off, unless the override binds as Python does.
 2. The override needs one function per object for the tracking identity, also when the bound target is shared.
-3. With the descriptor override, a raising binding is not counted, and a later replaced `__call__` is not seen.
+3. A raising binding is not counted. An override that keeps the first `__call__` does not see a later replacement.
 
 ## hooked-module-breaks-pickle.md
 
@@ -241,6 +241,6 @@ A key with its own `__eq__` in the instance dictionary runs during `dict.get()` 
 
 `inspect.signature(obj)` can bind `__call__` in another way than a call does when a metaclass hides `__get__`.
 
-1. A usual override descriptor then keeps only one of `inspect.signature(obj)` and `inspect.signature(obj.__call__)`.
+1. An override that gives both reads the same `__wrapped__` can lose `inspect.signature(obj)` or `inspect.signature(obj.__call__)`.
 2. Callers that read the signature can pass other keyword arguments than without the harness.
-3. `functools.wraps` of a function with `__signature__ = None` loses the signature.
+3. `functools.wraps` of a function with `__signature__ = None` can lose the signature.

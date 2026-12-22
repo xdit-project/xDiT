@@ -479,11 +479,11 @@ Backlinks:
 No xDiT or diffusers object with these limits is known; a search found no `__call__` that is not a plain function ([_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md): fact 6), and no code that replaces the `__call__` of a class.
 
 1. The override binds the original `__call__` (component_paths_5.md: 5.3.3) before the call starts. If this binding raises, for example in the `__get__` of a descriptor, the caller gets the exception as without the class swap, but the call has no start: no counter counts it, with the consequences that item: 48 gives for a module call whose pre-hook raises.
-2. The original `__call__` is a plain function, and code later replaces it on the class with one that has another signature: the object of the class swap calls the new one, but `inspect.signature` still gives the old signature.
-3. The original `__call__` is not a plain function, and `inspect.signature(obj)` binds it in another way than Python does. Examples: a metaclass hides the `__get__` of its type, or the `__call__` is a class whose metaclass has a `__get__`. Without the class swap, `inspect.signature(obj)` and `inspect.signature(obj.__call__)` then differ. After it, both give the signature of `obj.__call__` ([_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)).
-4. The original `__call__` is a plain function with `__signature__ = None`: after the class swap, `inspect.signature(obj.__call__)` gives `(*args, **kwargs)` and not the signature of the function. `inspect.signature(obj)` gives the same, if the object has no `__signature__` or `__wrapped__` of its own.
+2. The original `__call__` is a plain function, and code later replaces it on the class with one that has another signature: the object of the class swap calls the new one but keeps the metadata of the old one, so `inspect.signature` can give the old signature.
+3. The original `__call__` is not a plain function, and `inspect.signature(obj)` binds it in another way than Python does. Examples: a metaclass hides the `__get__` of its type, or the `__call__` is a class whose metaclass has a `__get__`. Without the class swap, `inspect.signature(obj)` and `inspect.signature(obj.__call__)` can then differ. After it, `inspect.signature(obj)` can give the signature of `obj.__call__` ([_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)).
+4. The original `__call__` is a plain function with `__signature__ = None`: after the class swap, `inspect.signature(obj.__call__)` can give `(*args, **kwargs)` and not the signature of the function. The same applies to `inspect.signature(obj)`.
 
-In items 2-4, code that passes a keyword argument only if the signature names it can make another call than without the harness, in A and in B alike.
+In the cases of item: 49.2-49.4, code that passes a keyword argument only if the signature names it can make another call than without the harness, in A and in B alike.
 
 Backlinks:
 1. component_paths_5.md: 5.3.2.4, 5.3.3
@@ -548,13 +548,15 @@ Backlinks:
 1. component_paths_5.md: 5.4.2
 2. [_facts/attr-wrapper-own-attributes.md](_facts/attr-wrapper-own-attributes.md)
 
-## 54 The text of a wrong setting cannot be made
+## 54 The text of a wrong setting cannot be made, or making it changes data
 
 The messages of the checks of the merged xDiT settings (test_definition_3_1.md: 3.1.4) use the text of a wrong key and the name of a wrong type. If Python cannot make this text, the caller gets the exception of this step and not the `TypeError` or `ValueError` that names the rule. No configuration with this limit is known. Examples:
 
 1. an `args` key of a wrong type whose `__repr__` raises;
 2. a wrong value whose metaclass raises at a read of `__name__`;
 3. an `args` key that is an `int` with more digits than the limit of Python for the conversion of an `int` to text (4300 by default): the exception is a `ValueError` about this limit.
+
+The text of a wrong key comes from its `__repr__`. If this method changes other data, for example a list that the caller also uses in `overrides`, the caller gets the correct exception, but the data stays changed. No such key type is known.
 
 Backlinks:
 1. test_definition_3_1.md: 3.1.4

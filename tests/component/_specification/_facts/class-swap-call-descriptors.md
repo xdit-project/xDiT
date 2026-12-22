@@ -28,7 +28,7 @@
    2. `_CallOverride` keeps the declaration that `_make_subclass()` found. After `S.__call__ =
       staticmethod(lambda x: x + 10)`, a new object of `S` returns 13 for 3, and an object that got the class swap
       before the replacement returns 3. The function override of a plain function reads `cls.__call__` at each call,
-      so after the same replacement on a class with a plain `__call__`, both objects return 13.
+      so after `F.__call__ = lambda self, x: x + 10` on a class `F` with a plain `__call__`, both objects return 13.
 6. A search of `xfuser/` and `/app/external/diffusers/src/` for `def __call__` directly after `@staticmethod` or
    `@classmethod`, and for a class-level assignment `__call__ = ...`, found nothing.
 
@@ -42,8 +42,9 @@
    `type(value).__get__(value, obj, cls)` if that exists. It still needs one function for each object, also when the
    bound value is the same for all objects, because the call must reach the tracker with the object as the identity of
    the element.
-3. With `_CallOverride`, a call whose binding raises is not counted (item: fact 5.1), and a `__call__` that code replaces on
-   the original class after the installation does not reach the objects of the class swap (item: fact 5.2).
+3. A call whose binding raises before the start is not counted (item: fact 5.1). If the override keeps the declaration, as the
+   probed `_CallOverride` did, a `__call__` that code replaces on the original class after the installation does not
+   reach the objects of the class swap (item: fact 5.2). A lookup of the declaration at each call avoids this.
 
 ## How the facts were established
 

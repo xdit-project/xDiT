@@ -299,7 +299,7 @@ def test_hooks_module_raises_the_handled_exception_again():
         with pytest.raises(KeyError) as caught:
             module(0)
         assert caught.value is handled
-    assert ("m", (0,), {}) in handler.starts()
+    assert handler.starts() == [("m", (0,), {})]
     assert_each_selected_start_has_one_end(handler)
     assert len(open_calls) == 0
 

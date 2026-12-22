@@ -10,8 +10,8 @@
 ## Consequences
 
 1. A check of a value does not guarantee the same for its deep copy if the value can be an object of a subclass with its own copy method.
-2. A conversion of each value and key to its exact built-in type avoids facts 1-4, for values that strict JSON permits.
+2. A check that permits only the exact built-in types, also for keys, excludes item: facts 1-4.
 
 ## Evidence
 
-CPU probes on CPython 3.12.3 with `merge_settings()` of `80b5dcb0:tests/component/harness/settings.py` and with variants that checked the values before the copy or copied only the values of `args`. The conversion is in [settings.py](../../harness/settings.py), and `test_objects_of_subclasses_become_plain_values` of [test_settings.py](../../harness/harness_tests/cpu/test_settings.py) shows that no copy method runs.
+CPU probes on CPython 3.12.3 with `merge_settings()` of `80b5dcb0:tests/component/harness/settings.py` and with variants that checked the values before the copy or copied only the values of `args`. [settings.py](../../harness/settings.py) checks the exact types, and `test_object_of_a_subclass_is_an_error` of [test_settings.py](../../harness/harness_tests/cpu/test_settings.py) holds examples.

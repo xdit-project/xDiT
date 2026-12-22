@@ -17,6 +17,7 @@ from xfuser.core.attention.spec import AttentionBackendType
 
 _DENSE_MX_BACKENDS = (
     "AITER_F8F6",
+    "AITER_F6F8",
     "AITER_MXFP6",
     "AITER_F6F6",
     "AITER_F6F4",

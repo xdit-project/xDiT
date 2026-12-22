@@ -813,6 +813,7 @@ def test_only_the_runners_that_measured_it_compile_their_decoder():
     from xfuser.model_executor.models.runner_models.flux3 import xFuserFlux3KleinBaseModel, xFuserFlux3KleinModel
     from xfuser.model_executor.models.runner_models.hunyuan import xFuserHunyuanvideo15Model, xFuserHunyuanvideoModel
     from xfuser.model_executor.models.runner_models.ideogram4 import xFuserIdeogram4Model
+    from xfuser.model_executor.models.runner_models.qwen import xFuserQwenImageEditModel, xFuserQwenImageModel
     from xfuser.model_executor.models.runner_models.wan import xFuserWan22TI2VModel
     from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel
 
@@ -831,6 +832,8 @@ def test_only_the_runners_that_measured_it_compile_their_decoder():
     assert xFuserWan22TI2VModel._compiles_vae_decoder(object()) is True
     assert xFuserHunyuanvideoModel._compiles_vae_decoder(object()) is True
     assert xFuserHunyuanvideo15Model._compiles_vae_decoder(object()) is True
+    assert xFuserQwenImageModel._compiles_vae_decoder(object()) is True
+    assert xFuserQwenImageEditModel._compiles_vae_decoder(object()) is True
 
 
 class _Decoder3d(nn.Module):

@@ -31,7 +31,7 @@ See [component_paths.md](component_paths.md)
    be valid when it is the only selected path, and have a path error when an earlier path of `components` is also
    selected. The user is responsible for the selection ([requirements_HL.md](requirements_HL.md): HL15).
 5. A path must resolve in A and in B (CP140). A and B check their paths separately, so a path can have a path error in
-   only one of them. The case then cannot pass (HLS17.18, IB10.6).
+   only one of them. The case then cannot pass (HLS17.18, [requirements_IB.md](requirements_IB.md): IB10.6).
 6. An exception in `resolve_paths()` that is not a path error, for example from an undo of item: 4.2.4, ends
    the rank. This is a crash ([requirements_IA.md](requirements_IA.md): IA80).
 

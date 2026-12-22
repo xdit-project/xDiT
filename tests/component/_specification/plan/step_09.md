@@ -142,7 +142,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       modes; two objects of one class share the subclass, and each reaches the handler as its own element;
       the subclass has the `__name__`, `__qualname__` and `__module__` of the original class; two
       objects of one class get the same subclass; a class for which the subclass cannot be made is noted, for
-      example `function`; code replaces a plain `__call__` on the class or on its base class after the class swap: the object calls the new function, as an object without the class swap does; `copy.copy()` of an intercepted object only calls the original; counting off only
+      example `function`; code replaces the `__call__` on the class or on its base class after the class swap, also with another kind of object, for example a class method: the object calls the new one, as an object without the class swap does; `copy.copy()` of an intercepted object only calls the original; counting off only
       calls the original; an exception of the call reaches the end of the call and then the caller; a
       `BaseException` that is not an `Exception` passes without an end of the call.
    3. Attribute wrapper: a bound method, a plain function and a `functools.partial` object as the original

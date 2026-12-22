@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import datetime
 import math
 import os
@@ -343,8 +344,8 @@ def test_objects_of_subclasses_become_plain_values():
         Text("model"): Text("m"),
         "runner": Text("xdit"),
         "num_gpus": Whole(8),
-        "args": Table({Text("x"): items, Text("y"): items}),
-        "tags": items,
+        "args": Table({Text("x"): items}),
+        Text("tags"): items,
     }
 
     merged = merge_settings(minimal(), overrides)
@@ -355,27 +356,101 @@ def test_objects_of_subclasses_become_plain_values():
         "model": "m",
         "runner": "xdit",
         "num_gpus": 8,
-        "args": {"x": plain, "y": plain},
+        "args": {"x": plain},
         "tags": plain,
     }
     assert types_in(merged) == {dict, list, str, int, float, bool, type(None)}
-    # No two places in the result share a value, and the caller has none of them.
+    # Two fields share no container, and the caller has none of them.
     merged["args"]["x"][0]["k"] = 2
-    assert merged["args"]["y"] == merged["tags"] == plain
+    assert merged["tags"] == plain
     assert items[0]["k"] == 1.5
-    assert instance_settings_a(merged).settings["args"]["y"] == plain
 
 
-@pytest.mark.parametrize("field", ["args", "tags"])
-def test_two_keys_with_one_text_are_value_error(field):
-    class Unequal(str):
-        __hash__ = str.__hash__
+def test_wrong_value_in_a_field_of_a_str_subclass_names_the_field():
+    with pytest.raises(TypeError) as caught:
+        merge({Text("tags"): [object()]})
+    assert "`tags[0]`" in str(caught.value)
 
-        def __eq__(self, other):
-            return self is other
 
-    with pytest.raises(ValueError, match="two keys"):
-        merge({field: {Unequal("k"): 1, Unequal("k"): 2}})
+class Unequal(str):
+    """A key that is equal only to itself."""
+
+    __hash__ = str.__hash__
+
+    def __eq__(self, other):
+        return self is other
+
+
+def test_override_finds_keys_by_their_text():
+    entry = {Unequal("name"): "n", Unequal("model"): "m", "args": {Unequal("x"): 1, "y": 2}}
+
+    merged = merge_settings(entry, {Unequal("model"): "other", "args": {Unequal("x"): 3, Unequal("y"): None}})
+
+    assert merged == {"name": "n", "model": "other", "args": {"x": 3}}
+
+
+@pytest.mark.parametrize("source", ["entry", "overrides"])
+@pytest.mark.parametrize(
+    ("fields", "location", "rule"),
+    [
+        ({Unequal("tags"): 1, Unequal("tags"): 2}, "", "TD30"),
+        ({"args": {Unequal("k"): 1, Unequal("k"): 2}}, "`args`", "HL160"),
+        ({"tags": [{Unequal("k"): 1, Unequal("k"): 2}]}, "`tags[0]`", "HL160"),
+    ],
+)
+def test_two_keys_with_one_text_are_value_error(source, fields, location, rule):
+    entry, overrides = ({**minimal(), **fields}, None) if source == "entry" else (minimal(), fields)
+
+    with pytest.raises(ValueError) as caught:
+        merge_settings(entry, overrides)
+    message = str(caught.value)
+    assert location in message
+    assert repr("tags" if not location else "k") in message
+    assert f"({rule})" in message
+
+
+def test_field_that_only_equals_a_permitted_field_is_value_error():
+    class Tags(Unequal):
+        __hash__ = lambda self: hash("tags")
+        __eq__ = lambda self, other: other == "tags"
+
+    with pytest.raises(ValueError) as caught:
+        merge_settings(minimal(tags=1), {Tags("other"): [1]})
+    assert "other" in str(caught.value)
+
+
+def test_merge_does_not_change_a_value_whose_iteration_empties_it():
+    class Emptying(list):
+        def __iter__(self):
+            while self:
+                yield self.pop()
+
+    value = Emptying([1, 2])
+
+    assert merge({"tags": value})["tags"] == [1, 2]
+    assert len(value) == 2
+
+
+def test_order_of_an_ordered_dict_is_kept():
+    args = OrderedDict(x=1, y=2)
+    args.move_to_end("x")
+
+    assert list(merge_settings(minimal(), {"args": args, "tags": args})["tags"]) == ["y", "x"]
+    assert list(merge_settings(minimal(), {"args": args})["args"]) == ["y", "x"]
+
+
+def test_aliases_in_one_field_are_not_expanded():
+    # Each level holds the level before it two times, so a copy for each place would need 2**20 lists.
+    value = []
+    for _ in range(20):
+        value = [value, value]
+
+    copied = merge({"tags": value})["tags"]
+
+    for _ in range(20):
+        assert copied[0] is copied[1]
+        copied = copied[0]
+    assert copied == []
 
 
 class RaisingCopy:

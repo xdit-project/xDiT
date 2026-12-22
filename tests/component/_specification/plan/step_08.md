@@ -63,7 +63,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          answers that a `bool` is a `TypeError`.
       6. `tags`, `entrypoint` and `revision`: no check of their meaning. A present value follows the rules of item:
          6.4.3 for a value of `args` (test_definition_3_1.md: 3.1.4.6).
-      7. The checks give a copy that holds only the exact built-in types and in which no two places share a value
+      7. The checks give a copy that holds only the exact built-in types and in which no two fields share a `list` or a `dict`
          (test_definition_3_1.md: 3.1.4.7).
    5. **Error classes.** A value of a wrong type raises `TypeError`, and every other error raises `ValueError`.
       The code checks the type of a value before it uses the value
@@ -110,7 +110,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       (`ValueError`); a value that contains itself through a YAML alias, in `args` and in each of these three
       fields (`ValueError`), and a list that appears twice without a cycle (valid);
       objects of subclasses, whose own copy and text methods do not run, become values of the exact types; two keys with
-      the same text (`ValueError`); a value of a wrong type that cannot be copied gives the `TypeError` with its
+      the same text (`ValueError`), and an override key that finds the entry key by its text; the order of an
+      `OrderedDict`; nested aliases in one field, which the copy does not expand; a value of a wrong type that cannot be copied gives the `TypeError` with its
       location and rule, and no error if the merge replaces or removes it.
    3. Layer 2: it replaces existing values of the three settings; it adds `args` when the settings have none; the
       key order of Q08.1; `expected_flags` (it starts with `--model` and the model, and `use_torch_compile` gives

@@ -299,7 +299,8 @@ def test_hooks_module_raises_the_handled_exception_again():
         with pytest.raises(KeyError) as caught:
             module(0)
         assert caught.value is handled
-    assert [end[0] for end in handler.ends()] == ["m#1"]
+    assert ("m", (0,), {}) in handler.starts()
+    assert_each_selected_start_has_one_end(handler)
     assert len(open_calls) == 0
 
 
@@ -958,6 +959,24 @@ def test_class_swap_follows_a_later_function_of_the_class(mode):
     Component.__call__ = lambda self, x: x + 100
     assert obj(3) == Component()(3) == 103
     assert [end[1] for end in handler.ends()] == ([4, 13, 103] if mode == "counted" else [])
+
+
+@pytest.mark.parametrize("mode", SWAP_MODES)
+@pytest.mark.parametrize("first", [lambda self, x: x, staticmethod(lambda x: x)], ids=["function", "static method"])
+@pytest.mark.parametrize(
+    "later",
+    [lambda self, x: ("function", x), staticmethod(lambda x: ("static", x)), classmethod(lambda cls, x: (cls, x))],
+    ids=["function", "static method", "class method"],
+)
+def test_class_swap_follows_a_later_call_of_another_kind(first, later, mode):
+    class Component:
+        __call__ = first
+
+    obj, handler = swapped_in_mode(Component, mode)
+    Component.__call__ = later
+    expected = Component()(3)
+    assert obj(3) == expected
+    assert [end[1] for end in handler.ends()] == ([expected] if mode == "counted" else [])
 
 
 def test_class_swap_keeps_the_error_of_a_call_with_get_none():

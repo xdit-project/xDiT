@@ -269,6 +269,20 @@ def _run_swapped_call(table: _SubclassTable, obj: object, call: Callable, args: 
     return _run_call(handler, element, call, args, kwargs)
 
 
+def _bind_call(cls: type, obj: object) -> Any:
+    """The ``__call__`` that Python uses for a call of ``obj``, an object of the class ``cls``, bound as Python binds it: by
+    the ``__get__`` of its type, or, if that type has no ``__get__``, as it is, without ``obj``
+    (_facts/class-swap-call-descriptors.md).
+
+    The interception looks it up again at each call, because code can replace it on the class after the class swap.
+    """
+    # A read of cls.__call__ can give another object, because the metaclass can override it (_facts/swap-call-lookup.md).
+    _, declaration = _find_in_mro(cls, "__call__")
+    # The value of __get__ can be None, and the call then raises, as without the class swap.
+    binder = _find_in_mro(type(declaration), "__get__")
+    return declaration if binder is None else binder[1](declaration, obj, cls)
+
+
 class _CallOverride:
     """The override of a class swap subclass whose original ``__call__`` is not a plain function, for example a static
     method, a class method or a callable object without ``__get__`` (component_paths_5.md: 5.3.2.4).
@@ -278,24 +292,19 @@ class _CallOverride:
     of ``obj.__call__`` without the class swap. Limits: known_limitations.md: 49.
     """
 
-    def __init__(self, cls: type, declaration: object, table: _SubclassTable) -> None:
+    def __init__(self, cls: type, table: _SubclassTable) -> None:
         self._cls = cls
-        self._declaration = declaration
-        # The __get__ that a call uses, as (class, value), or None. The value can be None too, and the call then raises.
-        self._binder = _find_in_mro(type(declaration), "__get__")
         self._table = table
 
     def __get__(self, obj: object, owner: type | None = None) -> Any:
-        # This is how Python calls the first __call__ of the MRO without the swap: bound by the __get__ of its type,
-        # with the type of the object, cls, as the owner, or, if that type has no __get__, as it is, without the
-        # object (_facts/class-swap-call-descriptors.md).
-        bound = self._declaration if self._binder is None else self._binder[1](self._declaration, obj, self._cls)
+        bound = _bind_call(self._cls, obj)
         if obj is None:
             return bound
         table = self._table
 
-        # Each read makes a new function, because the function holds obj as the identity of the element (component_paths_5.md: 5.3.3). This holds also where the bound value is the same for all objects, as for a static method or a
-        # callable object without __get__.
+        # Each read makes a new function, because the function holds obj as the identity of the element
+        # (component_paths_5.md: 5.3.3). This holds also where the bound value is the same for all objects, as for a
+        # static method or a callable object without __get__.
         def call(*args, **kwargs):
             return _run_swapped_call(table, obj, bound, args, kwargs)
 
@@ -312,23 +321,21 @@ def _make_subclass(cls: type, table: _SubclassTable) -> type:
     Raises ``TypeError`` if the made class would not intercept the calls (component_paths_5.md: 5.3.2.6). Another
     exception of the creation passes to the caller.
     """
-    # The declaration that a call of an object of cls uses. A read of cls.__call__ can give another object, because the
-    # metaclass can override it, and isinstance() accepts an object that gives the function type as its __class__
-    # (_facts/swap-call-lookup.md).
+    # The same lookup as in _bind_call(). isinstance() is not used, because it accepts an object that gives the function
+    # type as its __class__ (_facts/swap-call-lookup.md).
     _, declaration = _find_in_mro(cls, "__call__")
     if type(declaration) is types.FunctionType:
         # A plain function gets a function override, because the descriptor makes a new function at each call.
-        # functools.wraps keeps the signature of the original __call__ for inspect.signature (CP85.2.1).
+        # functools.wraps keeps the signature of the original __call__ for inspect.signature (CP85.2.1; exceptions:
+        # known_limitations.md: 49).
         @functools.wraps(declaration)
         # self is positional-only, so that a keyword argument named self still reaches the original __call__.
         def __call__(self, /, *args, **kwargs):
-            # Each call looks up __call__ again, as Python does, because code can replace it on cls after the class swap.
-            _, current = _find_in_mro(cls, "__call__")
-            return _run_swapped_call(table, self, functools.partial(current, self), args, kwargs)
+            return _run_swapped_call(table, self, _bind_call(cls, self), args, kwargs)
 
         override = __call__
     else:
-        override = _CallOverride(cls, declaration, table)
+        override = _CallOverride(cls, table)
 
     # The call of the metaclass of cls makes the subclass as a class statement with the base cls does, except that it
     # does not run __prepare__ (component_paths_5.md: 5.3.2.1). The names of cls keep the lookups of the class by name, and the

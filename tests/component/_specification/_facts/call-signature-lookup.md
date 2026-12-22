@@ -8,7 +8,7 @@
 
 ## Consequences
 
-1. One override cannot keep both signatures of an object of item: fact 1, because both reads get the same function from its `__get__`. Diffusers reads `inspect.signature(self.processor.__call__)`.
+1. An override whose `__get__` is found by both reads, as in the probe, keeps only one of the two signatures of an object of item: fact 1. A metaclass that hides the `__get__` of the override, as the original does, could keep both; the probe did not test it. Diffusers reads `inspect.signature(self.processor.__call__)`.
 2. A caller that passes keyword arguments only if the signature names them can then pass other arguments than without the override, in capture and replay alike.
 
 ## Evidence

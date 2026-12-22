@@ -241,6 +241,6 @@ A key with its own `__eq__` in the instance dictionary runs during `dict.get()` 
 
 `inspect.signature(obj)` can bind `__call__` in another way than a call does when a metaclass hides `__get__`.
 
-1. A class swap can then not keep both `inspect.signature(obj)` and `inspect.signature(obj.__call__)`.
+1. A usual override descriptor then keeps only one of `inspect.signature(obj)` and `inspect.signature(obj.__call__)`.
 2. Callers that read the signature can pass other keyword arguments than without the harness.
 3. `functools.wraps` of a function with `__signature__ = None` loses the signature.

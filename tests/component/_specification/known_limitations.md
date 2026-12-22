@@ -474,19 +474,19 @@ Backlinks:
 4. component_paths_5.md: 5.5.2-5.5.3
 5. [_facts/torch-hook-order-capture.md](_facts/torch-hook-order-capture.md)
 
-## 49 Limits of the class swap: binding errors, a replaced `__call__` and signatures
+## 49 Limits of the class swap: binding errors and signatures
 
-No xDiT or diffusers object with these limits is known; a search found no `__call__` that is not a plain function ([_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md): fact 6). In items 1-3, the original `__call__` is not a plain function (component_paths_5.md: 5.3.2.4):
+No xDiT or diffusers object with these limits is known; a search found no `__call__` that is not a plain function ([_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md): fact 6), and no code that replaces the `__call__` of a class.
 
-1. The override binds the original `__call__` when code reads `__call__` on the object, which a call `obj(...)` also does, before the call starts. If this binding raises, for example in the `__get__` of a descriptor, the caller gets the exception as without the class swap, but the call has no start: no counter counts it, with the consequences that item: 48 gives for a module call whose pre-hook raises.
-2. The override keeps the `__call__` that the original class had when the tracker made the subclass. If code later replaces it on the class, an object of the class swap still calls the old one. The same mistake occurs in the other direction: if code replaces a plain function by another kind of object, the class swap passes the object to it as the first argument. Version 1 assumes that the classes of the tracked objects do not do this during the run (HL70).
-3. `inspect.signature(obj)` finds the function of a call in another way than Python does. Examples: a metaclass hides the `__get__` of the `__call__`, or the `__call__` is a class whose metaclass has a `__get__`. Without the class swap, `inspect.signature(obj)` and `inspect.signature(obj.__call__)` then differ. After the class swap, both give the signature of `obj.__call__`, because one override cannot keep both ([_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)).
-4. The original `__call__` is a plain function with `__signature__ = None`, and `obj` has no `__signature__` of its own: after the class swap, `inspect.signature(obj)` gives `(*args, **kwargs)` and not the signature of the function.
+1. The override binds the original `__call__` (component_paths_5.md: 5.3.3) before the call starts. If this binding raises, for example in the `__get__` of a descriptor, the caller gets the exception as without the class swap, but the call has no start: no counter counts it, with the consequences that item: 48 gives for a module call whose pre-hook raises.
+2. The original `__call__` is a plain function, and code later replaces it on the class with one that has another signature: the object of the class swap calls the new one, but `inspect.signature` still gives the old signature.
+3. The original `__call__` is not a plain function, and `inspect.signature(obj)` binds it in another way than Python does. Examples: a metaclass hides the `__get__` of its type, or the `__call__` is a class whose metaclass has a `__get__`. Without the class swap, `inspect.signature(obj)` and `inspect.signature(obj.__call__)` then differ. After it, both give the signature of `obj.__call__` ([_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)).
+4. The original `__call__` is a plain function with `__signature__ = None`: after the class swap, `inspect.signature(obj.__call__)` gives `(*args, **kwargs)` and not the signature of the function. `inspect.signature(obj)` gives the same, if the object has no `__signature__` or `__wrapped__` of its own.
 
-In items 3 and 4, code that passes a keyword argument only if the signature names it can make another call than without the harness, in A and in B alike.
+In items 2-4, code that passes a keyword argument only if the signature names it can make another call than without the harness, in A and in B alike.
 
 Backlinks:
-1. component_paths_5.md: 5.3.2.4
+1. component_paths_5.md: 5.3.2.4, 5.3.3
 2. [_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)
 3. [_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)
 

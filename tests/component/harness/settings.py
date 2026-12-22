@@ -48,19 +48,19 @@ def merge_settings(entry: Mapping[Any, Any], overrides: Mapping[Any, Any] | None
     """Return the checked merged xDiT settings: a copy of `entry` changed by a copy of `overrides`.
 
     Implements test_definition_3_1.md: 3.1.2-3.1.4 and the copies of test_definition_2_2.md: 2.2.8. The result keeps the key
-    order of a `dict` update. It holds only objects of the exact built-in types and shares no mutable value with the
-    arguments, which stay unchanged, or between two places in it. A value that the merge replaces or removes is not
+    order of a `dict` update. It holds only objects of the exact built-in types and shares no `list` or `dict` with the
+    arguments, which stay unchanged, or between two of its fields. A value that the merge replaces or removes is not
     checked. `entry` is the result of `read_entry()`, so its `args`, if it is a mapping, is a `dict`.
     """
     if overrides is None:
         overrides = {}
     if not issubclass(type(overrides), Mapping):
         raise TypeError(f"`overrides` must be a mapping or None, not {type(overrides).__name__} (TD30)")
-    overrides = dict(overrides)
-    _check_fields(entry, "the entry")
+    merged = _plain_keys(entry, "the entry", "TD30")
+    overrides = _plain_keys(overrides, "overrides", "TD30")
+    _check_fields(merged, "the entry")
     _check_fields(overrides, "`overrides`")
 
-    merged = dict(entry)
     for field, value in overrides.items():
         if field == "args" and value is not None:
             merged["args"] = _merge_args(merged, value)
@@ -120,12 +120,29 @@ def _apply_layers(
 
 
 def _check_fields(mapping: Mapping[Any, Any], source: str) -> None:
-    unknown = [field for field in mapping if field not in EXPERIMENT_FIELDS]
+    unknown = [field for field in mapping if type(field) is not str or field not in EXPERIMENT_FIELDS]
     if unknown:
         raise ValueError(
             f"{source} has fields that are not permitted: {unknown!r}; "
             f"the permitted fields are {sorted(EXPERIMENT_FIELDS)!r} (TD30)"
         )
+
+
+def _plain_keys(mapping: Mapping[Any, Any], where: str, rule: str) -> dict[Any, Any]:
+    """Return a new `dict` with the items of `mapping`, in which each key of a subclass of `str` is an exact `str`.
+
+    The merge and the checks find keys by their text, and a subclass can have its own equality. Two keys with one text
+    raise `ValueError`, because one of them would disappear. Other keys stay, and the caller checks them.
+    """
+    plain = {}
+    # dict() keeps the order of the mapping, also for an OrderedDict, whose dict.items() can give another order.
+    for key, value in dict(mapping).items():
+        if issubclass(type(key), str):
+            key = str.__str__(key)
+        if key in plain:
+            raise ValueError(f"`{where}` has more than one key with the text {key!r} ({rule})")
+        plain[key] = value
+    return plain
 
 
 def _merge_args(merged: Mapping[str, Any], override: Any) -> dict[str, Any]:
@@ -136,14 +153,14 @@ def _merge_args(merged: Mapping[str, Any], override: Any) -> dict[str, Any]:
     if "args" not in merged:
         args = {}
     elif issubclass(type(merged["args"]), Mapping):
-        args = dict(merged["args"])
+        args = _plain_keys(merged["args"], "args", "HL160")
     else:
         raise TypeError(
             f'the `args` of the entry must be absent or a mapping when `overrides["args"]` is a mapping, '
             f"not {type(merged['args']).__name__} (TD30)"
         )
 
-    for key, value in dict(override).items():
+    for key, value in _plain_keys(override, "args", "HL160").items():
         if value is None:
             args.pop(key, None)
         else:
@@ -177,7 +194,7 @@ def _checked_copy(settings: Mapping[str, Any]) -> dict[str, Any]:
 
     # For `tags`, `entrypoint` and `revision`, this is the only check: their meaning is not checked, only their transport
     # as strict JSON (test_definition_3_1.md: 3.1.4.6).
-    copied = {str.__str__(field): _checked_json_copy(value, field) for field, value in settings.items()}
+    copied = {field: _checked_json_copy(value, field, {}) for field, value in settings.items()}
 
     if not copied["model"]:
         raise ValueError("`model` must not be empty (TD30)")
@@ -190,20 +207,21 @@ def _checked_copy(settings: Mapping[str, Any]) -> dict[str, Any]:
     return copied
 
 
-def _checked_json_copy(value: Any, where: str, path: tuple[int, ...] = ()) -> Any:
+def _checked_json_copy(value: Any, where: str, copies: dict[int, Any]) -> Any:
     """Return a copy of `value` that is a strict-JSON value (HL160; test_definition_3_1.md: 3.1.4.3, 3.1.4.6).
 
     Permitted: `None`, `bool`, `int`, finite `float`, `str`, and `list` and `dict` with `str` keys whose items are
     permitted, and objects of their subclasses. The copy holds only the exact types. Another type raises `TypeError`; a
     non-finite `float`, a container that contains itself and a `dict` in which two keys have the same text raise
     `ValueError`. `where` is the location of `value` in the settings, for example `args['k'][0]`, and the messages
-    name it. `path` holds the `id()` of the containers that enclose `value`; only these count for a cycle, so one
-    container that appears twice without a cycle stays valid. Reason: the settings travel as strict JSON to the
+    name it. `copies` maps the `id()` of each container of the field that the copy reached to its copy, or to `None` while
+    the copy is inside it, which shows a cycle. Thus a container that a YAML alias puts in several places of one field is
+    copied once: a copy for each place can need exponential memory. Each field has its own `copies`, so two fields share
+    nothing, and a change of `args` changes no other field (_facts/layer-args-alias.md). Reason for the rules: the settings travel as strict JSON to the
     launcher, and strict JSON keeps only these types and finite floats, and no cycles.
 
     `copy.deepcopy` is not used: it runs the copy method of a subclass, which can raise, give another value or return the
-    object itself (_facts/deepcopy-other-value.md), and it keeps one object that a YAML alias puts in two places
-    (_facts/layer-args-alias.md).
+    object itself (_facts/deepcopy-other-value.md).
     """
     kind = type(value)
     if value is None or kind is bool:
@@ -223,17 +241,18 @@ def _checked_json_copy(value: Any, where: str, path: tuple[int, ...] = ()) -> An
             f"`{where}` has the type {kind.__name__}; a value in the xDiT settings must be None, a bool, an "
             f"int, a finite float, a str, a list or a dict with str keys (HL160)"
         )
-    if id(value) in path:
-        raise ValueError(f"`{where}` contains itself; a value in the xDiT settings must have no cycle (HL160)")
-    path = (*path, id(value))
+    if id(value) in copies:
+        if copies[id(value)] is None:
+            raise ValueError(f"`{where}` contains itself; a value in the xDiT settings must have no cycle (HL160)")
+        return copies[id(value)]
+    copies[id(value)] = None
     if issubclass(kind, list):
-        return [_checked_json_copy(item, f"{where}[{index}]", path) for index, item in enumerate(value)]
-    copied = {}
-    for key, item in value.items():
-        if not issubclass(type(key), str):
-            raise TypeError(f"`{where}` has the key {key!r}; a dict in the xDiT settings must have str keys (HL160)")
-        key = str.__str__(key)
-        if key in copied:
-            raise ValueError(f"`{where}` has two keys with the text {key!r}; strict JSON keeps only one (HL160)")
-        copied[key] = _checked_json_copy(item, f"{where}[{key!r}]", path)
+        copied = [_checked_json_copy(item, f"{where}[{i}]", copies) for i, item in enumerate(list.__iter__(value))]
+    else:
+        copied = {}
+        for key, item in _plain_keys(value, where, "HL160").items():
+            if type(key) is not str:
+                raise TypeError(f"`{where}` has the key {key!r}; a dict in the xDiT settings must have str keys (HL160)")
+            copied[key] = _checked_json_copy(item, f"{where}[{key!r}]", copies)
+    copies[id(value)] = copied
     return copied

@@ -14,8 +14,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), RL30, RL40, RL120, RL125, RL130, TD120,
       TD125, TD140, TD150, HLS15 ([requirements_HLS.md](../requirements_HLS.md)), HLS16, HLS17 rows 16, 17, 21, 22, 24 and 25, HLS30.
-   2. Up-to-date specification: [index.md](../index.md): 4.4.3; [instance_a_2_7.md](../instance_a_2_7.md): 2.7.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.3, [instance_a_8.md](../instance_a_8.md): 8.4-8.5, [instance_a_9.md](../instance_a_9.md): 9.3, [instance_a_10.md](../instance_a_10.md): 10.2.
-   3. Handover notes: [su_processes.md](../../su_processes.md): 6, 10, 13, 14.1, 15; [su_statuses.md](../../su_statuses.md): 9, 12; [su_files.md](../../su_files.md): 16-17; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 14-15.
+   2. Up-to-date specification: [index.md](../index.md): 4.4.3; [instance_a_2_7.md](../instance_a_2_7.md): 2.7.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.3, [instance_a_8.md](../instance_a_8.md): 8.4-8.5, [instance_a_9.md](../instance_a_9.md): 9.3, [instance_a_10.md](../instance_a_10.md): 10.2, [files_new.md](../files_new.md): 2.
+   3. Handover notes: [su_processes.md](../../su_processes.md): 6, 10, 13, 14.1, 15; [su_statuses.md](../../su_statuses.md): 9, 12; [su_files.md](../../su_files.md): 16; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 14-15.
    4. The locations of E52.3, E52.5 and E52.9 in the table of Step 52, of E36.1-E36.5 in the table of Step 36, and
       of E13.1, E13.2 and E13.4 in the table of Step 13.
 5. **Answers to single-step questions.**

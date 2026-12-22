@@ -20,16 +20,23 @@ See [instance_a.md](instance_a.md)
       without the launcher's pre-launch check a pre-existing rank log containing `finished=true` or an instance-level
       `status=UNSUPPORTED` would trigger TD120.3 or TD120.1 instead of TD120.2. The user is responsible for parallel
       sessions ([requirements_FD.md](requirements_FD.md): FD10).
-   2. Every other error of `open()` has the same effect.
+   2. Every other error of `open()` has the same effect. `main()` catches `OSError` and `ValueError`, because `open()` raises
+      `ValueError` for a path with a NUL character ([open-errors-not-oserror.md](_facts/open-errors-not-oserror.md)).
+   3. The constructor is `RankLogWriter(config_dir: str, instance: str, rank: int)`. It makes `path` and opens the file, so a
+      writer always starts with an open file. An error of `open()` goes to the caller. The property `closed` and the method
+      `close()` work as those of a Python file: `close()` of a closed writer does nothing, and `close()` can raise.
+      `end_rank()` (instance_a_2_7.md: 2.7.1) uses both.
 2. **Records.** The writer has two methods that write a record. `start_phase(name)` validates `name` against the six
    phase names (`initialization`, `loading`, `run`, `after_run`, `replay`, `cleanup`), updates the writer's current
    phase **before** writing (so `phase=run` gets `duration_excluded=0.0` and `phase=after_run` omits it), and writes
-   the record `phase=<name>` (RL20). `write(fields)` copies `fields` without mutating the caller's dictionary, rejects
+   the record `phase=<name>` (RL20). For another name, it raises `ValueError` to the caller before it changes the phase, the
+   counter or the file. item: 2.5.6 does not apply to this error. Reason: the top level of the rank then writes `exception=`
+   with the traceback. `write(fields)` copies `fields` without mutating the caller's dictionary, rejects
    caller-supplied reserved keys (`timestamp`, `duration_excluded`) via item: 2.5.6, and writes a record from the fields.
    The writer does not read field values to infer the phase. For each record, the writer:
-   1. adds the timestamp in UTC, in the ISO 8601 format `YYYY-MM-DDThh:mm:ssZ` (RL10; 1-second resolution is kept). [files.md](files.md) names the field;
+   1. adds the timestamp in UTC, in the ISO 8601 format `YYYY-MM-DDThh:mm:ssZ` (RL10; 1-second resolution is kept), under the key `timestamp`;
    2. in phase=run, adds `duration_excluded` (item: 2.5.4);
-   3. encodes the record as one line with strict JSON (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160; files.md), writes the line
+   3. encodes the record as one line with strict JSON (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160; [files_new.md](files_new.md): 1-2), writes the line
       with its `\n`, and calls `flush()` (RL10).
 
    The file stays open until the rank ends. The writer never reads, changes or deletes a line (RL10).

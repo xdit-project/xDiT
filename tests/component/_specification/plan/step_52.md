@@ -30,13 +30,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          6. Not asked here: the value of `ensure_ascii` for the text of the input, and if the decode rejects the
             literals `NaN`, `Infinity` and `-Infinity` and an object that has one key two times. E13.3.1.3
             and E13.5 (Step 13) hold these questions, and the launcher input follows their locations.
+         7. Whether the launcher input uses the encoder of [files_new.md](../files_new.md): 1.4. The check during
+            collection and this encoder accept different values: `_check_settings()` and `_check_json_value()` of
+            `harness/settings.py` use `isinstance()`, so they accept an instance of a subclass of `str`, `int`, `float`, `list` or `dict` (for
+            example a `numpy.float64`), and the encoder accepts only the exact types. With this encoder, a setting
+            with such a value passes the collection and fails only when the configuration fixture starts the launcher.
+            Candidates: a check of the exact types during collection (a change of [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4);
+            a conversion of each value to its exact built-in type before the encoding; or another encoder for this
+            text, with the text form of files_new.md: 1.3.
       2. Fixed by the sources:
          1. The content: the instance, `config_dir`, the xDiT settings of the instance, `expected_flags`,
             `expected_fields`, the selected cases, the deadlines, and in B the field `reference`
             (su_processes.md: 12).
-         2. The xDiT settings go to the launcher as strict JSON (`allow_nan=False`, HL160, no float-string decoding;
+         2. The xDiT settings go to the launcher as strict JSON (`allow_nan=False`, [requirements_HL.md](../requirements_HL.md): HL160, no float-string decoding;
             su_processes.md: 9.1). All fields of the merged xDiT settings hold
-            only JSON types and finite floats ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.4).
+            only JSON types and finite floats (test_definition_3_1.md: 3.1.4).
          3. The launcher gets `num_gpus` absent, `None`, or a positive `int`
             (su_processes.md: 8; test_definition_3_1.md: 3.1.4.5).
          4. The configuration fixture makes `expected_flags`, `expected_fields` and `reference`, and the launcher
@@ -59,7 +67,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             Step 63, if the pytest side replaces `None`; Step 58, if the launcher replaces it. With the first
             answer, the code that the answer of Q61.1 names gives all six values to the launcher in M3.
       2. Fixed by the sources: the six fields `loading`, `run`, `after_run`, `cleanup`, `call` and `since_last_record`
-         with separate defaults for A and B (test_definition_6.md: 6.1; TD100);
+         with separate defaults for A and B (test_definition_6.md: 6.1; [requirements_TD.md](../requirements_TD.md): TD100);
          `harness.Deadlines` is a frozen dataclass whose fields are a positive `datetime.timedelta` or `None`
          (test_definition_6.md: 6.2); `deadlines` gives the deadlines of A and `reference.deadlines` those of B (test_definition_6.md: 6.3); the
          decorator checks the types and positive values during collection (test_definition_6.md: 6.4).
@@ -74,7 +82,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             [terminal.py:208](../../_prototypes/pytest_integration/terminal.py#L208-L208)). Thus the kernel reparents a
             rank whose torchrun parent ended to the supervisor, not to the launcher, and a scan of the descendants of
             the launcher does not find it.
-         2. The owner of this invariant: the processing after the instance (RL10, TD120, TD125, TD150) starts only
+         2. The owner of this invariant: the processing after the instance ([requirements_RL.md](../requirements_RL.md): RL10, TD120, TD125, TD150) starts only
             when no process of the instance is alive. RL10 says that only the rank writes to its rank log during the
             instance execution, and that the launcher owns the rank logs after the instance ends. A rank that lives
             on can write a record while the launcher appends statuses. The append helper of Step 37 has the
@@ -122,7 +130,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             (`grace_period` of `run_in_pty()`).
          3. Where the value lives: the constant `DEFAULT_GRACE_PERIOD` of `terminal.py`, an argument that the
             configuration fixture gives, or a field of the launcher input (E52.1). No field of `harness.Deadlines`
-            (test_definition_6.md: 6.1) and no option of PI20 holds it.
+            (test_definition_6.md: 6.1) and no option of [requirements_PI.md](../requirements_PI.md): PI20 holds it.
          4. The relation to the 30-second shutdown of torchrun (E52.3.1.6).
          5. How the tests of the harness get a short value: the hang scenarios of Steps 58 and 59, and those of
             Step 79 through pytest. A test with a process that ignores SIGTERM waits one full grace period.
@@ -136,7 +144,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    5. **E52.5: the exit codes and the processing after a defect.**
       1. Undefined:
          1. The result of a TD125 defect. TD125 says only "It's a harness bug", and TD140 does not list it. A nonzero
-            exit gives the outcome error to every case of the configuration (PM10).
+            exit gives the outcome error to every case of the configuration ([requirements_PM.md](../requirements_PM.md): PM10).
          2. After a world-size defect of RL10: if the launcher still creates the missing rank logs, appends
             `started=false`, applies TD120 and TD125, and after B deletes the files of TD150, before it exits with a
             nonzero code.

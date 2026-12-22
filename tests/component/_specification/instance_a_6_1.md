@@ -73,8 +73,7 @@ log ([instance_a_2_5.md](instance_a_2_5.md): 2.5), the rank number `int(LOCAL_RA
       ([instance_a_5_2.md](instance_a_5_2.md): 5.2.4, FD30.6) and this phase adds no warning.
    3. `CALL_A_NOT_FOUND` carries no warnings because the call never ran in B and thus collected no warnings.
 
-   For `CASE_CALLS_MISMATCH` and `CALL_A_NOT_FOUND`, [files.md](files.md) gives the form of the field `warnings=` for a
-   call record without warnings.
+   Thus none of these records has the key `warnings` ([files_new.md](files_new.md): 2.4).
 10. **Errors.** An exception of these steps ends the rank as a crash (instance_a_2_4.md: 2.4.2, [instance_a_2_7.md](instance_a_2_7.md): 2.7.2, IA80), for example an
     exception of the gather, of the read of instance_a_6_4.md: 6.4.1 or of `dumped_call_settled()`. A rank that hangs, for
     example in the gather or in the end-of-`after_run` barrier, misses the deadline `after_run`, and the instance ends

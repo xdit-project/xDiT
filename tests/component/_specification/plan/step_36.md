@@ -21,10 +21,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2).
          3. `InstanceB` reads a record with `record.get("status")` and `record["call"]`
             ([instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.1).
-         4. The launcher reads the rank logs periodically while the instance runs (TD110), and it reads all rank
+         4. The launcher reads the rank logs periodically while the instance runs ([requirements_TD.md](../requirements_TD.md): TD110), and it reads all rank
             logs after the instance ends (TD120). It does not read a line without `\n` as a record
             ([su_processes.md](../../su_processes.md): 15).
-         5. Each caller takes the set of the ranks from N and never from the files that exist (HL120, RL10).
+         5. Each caller takes the set of the ranks from N and never from the files that exist ([requirements_HL.md](../requirements_HL.md): HL120, [requirements_RL.md](../requirements_RL.md): RL10).
       2. Undefined:
          1. The names, the signatures and the result types of the read of a whole file and of the offset-based
             tail: the type of a record (the reads of item: 3.1.1.3 fit a `dict`), the unit of the offset (candidate:
@@ -36,8 +36,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             `-Infinity`, and a key that an object has two times).
          3. The exception types for an I/O error and for a corrupt record.
          4. The module or the modules of the reader, the tail, the append helper and the record model.
-      3. Candidate owning file (candidate; the user decides): `files.md` (document map,
-         [index.md](../index.md): 6.3.6).
+      3. Candidate owning file (candidate; the user decides): [files_new.md](../files_new.md).
       4. Used by: Steps 37, 38, 56, 57, 66.
       5. User decisions: none in the sources.
    2. **E36.2: truncated-line rule.**
@@ -61,13 +60,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             reader skip the line, or raise? The sources give the rule for the launcher only. Steps 40 and 41 run B
             on rank logs of A that no launcher processed.
          4. A file with more than one line that is not a valid record.
-      3. Candidate owning file (candidate; the user decides): `files.md`.
+      3. Candidate owning file (candidate; the user decides): `files_new.md`.
       4. Used by: Steps 37, 38, 56, 57, 66. The entity E52.5 (Step 52) refers to this entity.
       5. User decisions: none in the sources.
    3. **E36.3: rule for a rank log that does not exist, for each caller.**
       1. Fixed by the sources:
          1. The pytest part: a rank log that does not exist is a log without records. If the log of rank 0 does
-            not exist or has no `world_size` value, the instance has no records (HL120, PI60.2.2).
+            not exist or has no `world_size` value, the instance has no records (HL120, [requirements_PI.md](../requirements_PI.md): PI60.2.2).
          2. `InstanceB.after_run_shared()`: the read raises, and the rank ends as a crash
             (instance_a_6_4.md: 6.4.1.2).
          3. The launcher while the instance runs: before the rank creates its log, the launcher uses the time of
@@ -81,7 +80,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          2. su_files.md: 16 says that the reader raises on missing files
             also for the pytest part. HL120 says that such a log has no records. The requirements have the
             priority. The gate session reports this conflict, and the user decides the text of the specification.
-      3. Candidate owning file (candidate; the user decides): `files.md`.
+      3. Candidate owning file (candidate; the user decides): `files_new.md`.
       4. Used by: Steps 37, 38, 56, 57, 66, 74, 76. The entity E62.6 (Step 62) builds on this entity.
       5. User decisions: none in the sources.
    4. **E36.4: append helper.**
@@ -93,11 +92,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             each rank log (PI30).
          3. Each record has the UTC timestamp of RL10. The rank and the launcher delete nothing from the file
             (RL10).
-         4. The rank logs use strict JSON (HL160; su_files.md: 14).
+         4. The rank logs use strict JSON (HL160; files_new.md: 1.3).
       2. Undefined:
          1. The name, the signature and the module of the helper.
-         2. Do the appended records use the same encoder as the records of the rank (E13.1-E13.4: key names,
-            booleans, `ensure_ascii`, the form of `warnings=`)?
+         2. Which function makes the line of an appended record (the timestamp, the encoding and the `\n`)? The form
+            of the record and its encoder are fixed (files_new.md: 1-2).
          3. Does each append add `\n` after a last byte that is not `\n`, or only an append of the launcher?
          4. A rank log that does not exist: the launcher creates it (RL10). What does the append of PI30 do?
          5. Does the helper flush and close the file at each call, and does it call `os.fsync()`? The rule "no
@@ -107,13 +106,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             ends the launcher owns the rank logs (RL10). The launcher side of this guarantee is E52.3 (Step 52),
             and only Step 57 depends on it. This entity does not ask it, and Steps 36 and 37 do not wait for
             E52.3. Open question of this entity: who gives this guarantee to the pytest part (Step 72)?
-      3. Candidate owning file (candidate; the user decides): `files.md`.
+      3. Candidate owning file (candidate; the user decides): `files_new.md`.
       4. Used by: Steps 37, 57 and 72. No other step appends a record to a rank log after a rank ended
          (plan.md: 2.5). The entities E52.3 (Step 52) and E65.8 (Step 65) build on this entity.
       5. User decisions: none in the sources.
    5. **E36.5: record model.**
       1. Fixed by the sources:
-         1. The class of a call comes from its last status in a rank log (HLS16): *open* for ABOUT_TO_START,
+         1. The class of a call comes from its last status in a rank log ([requirements_HLS.md](../requirements_HLS.md): HLS16): *open* for ABOUT_TO_START,
             PRE_FIDELITY and PRE_REPLAY; *settled* in A and in B for UNSUPPORTED, CALL_EXCEPTION,
             CASE_CALLS_MISMATCH, CRASHED and HANGED; *settled* in A only for FIDELITY_PASSED, FIDELITY_FAILED,
             FIDELITY_READ_FAILED and FIDELITY_EXCEPTION; *settled* in B only for CALL_A_NOT_FOUND,
@@ -123,7 +122,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             and without `call=` a case, without `case=` the instance (HLS30, HLS15).
          3. The rule for N of the pytest part: N of an instance is the `world_size` value in the log of rank 0 of
             that instance, also in a rerun (HL120). The launcher uses the N that it gave to torchrun (RL10).
-         4. The code is modular, so that no rule exists two times (index.md: 2.1.6).
+         4. The code is modular, so that no rule exists two times ([index.md](../index.md): 2.1.6).
          5. The deadline of a call runs from the record of its starting status (ABOUT_TO_START, PRE_FIDELITY or
             PRE_REPLAY) to the record of its ending status (TD100.3). The launcher (Step 56) thus needs the
             timestamp of the record that opened each open call, and it has no decoder of its own.
@@ -140,8 +139,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             an instance that crashed.
          5. The rule for N when the log of rank 0 has more than one `world_size` value, or a value that is not a
             positive `int`.
-      3. Candidate owning file (candidate; the user decides): `statuses.md` for the status table of item: 3.5.2.1
-         (document map, index.md: 6.3.3), `files.md` for the fold and the rule for N of item: 3.5.2.2-3.5.2.5.
+      3. Candidate owning file (candidate; the user decides): [statuses.md](../statuses.md) for the status table of item: 3.5.2.1
+         (document map, index.md: 6.3.3), `files_new.md` for the fold and the rule for N of item: 3.5.2.2-3.5.2.5.
       4. Used by: Steps 37, 56, 57, 66, 74, 76. The entities E62.6 (Step 62) and E65.7 (Step 65) build on this entity.
       5. User decisions: none in the sources.
 4. **Single-step questions.**
@@ -176,7 +175,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. Step 40:
       1. **Q40.1.** The test needs a fake runner whose component has at least one floating-point parameter and gets
          at least one floating-point input with fewer mantissa bits than the reference dtype. Otherwise the test
-         cannot see the effects of IB20 and of RL100.2. Does Step 40 add this to the fake runner of Step 22, and
+         cannot see the effects of [requirements_IB.md](../requirements_IB.md): IB20 and of RL100.2. Does Step 40 add this to the fake runner of Step 22, and
          how does the test see the two effects? Evidence: su_harness_tests_new_file.md: 4 gives only the topology of the fake runner, and no source says what its
          components compute. Q22.1 (Step 17) gives the components of the fake runner of Step 22, and E32.7 gives
          what the fake runner holds for the discovery; this question asks only what B adds to them. E46.4

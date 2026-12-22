@@ -28,7 +28,7 @@ names the gate steps that hold the shared entities and the single-step questions
 
 | Step | Type | Title | Prerequisites | Gate | Status |
 |---|---|---|---|---|---|
-| [13](step_13.md) | gate | Specification gate: rank-log record format and `RankInput` JSON form | - | - | pending |
+| [13](step_13.md) | gate | Specification gate: rank-log record format and `RankInput` JSON form | - | - | done |
 | [14](step_14.md) | code | Strict JSON helper, `weights_only_env`, and `RankInput` | 01, 02, 13 | 01, 13 | pending |
 | [15](step_15.md) | code | Rank-log writer and process exit helpers | 01, 02, 13, 14 | 01, 13 | pending |
 | [16](step_16.md) | code | Device helpers and CPU mode | 01, 02, 13 | 01, 13 | pending |

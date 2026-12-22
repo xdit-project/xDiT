@@ -33,7 +33,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 1. **Components.** The harness tests the components of xDiT diffusion models that run on all ranks at the same time
    (HL10). It takes each component from the model that the xDiT runner builds (HL20).
 2. **Eager mode only.** In A and in B, the harness forces no warmup calls, one iteration and `use_torch_compile` off
-   (TD90).
+   ([requirements_TD.md](requirements_TD.md): TD90).
 3. **Few configurations must run end to end in version 1.** It is the entry `wan2_2.default.gfx950` in
    [wan2_2.yaml:23-39](../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39) and the entry
    `wan2_2.quantgemm_quantattn.gfx950` in
@@ -273,9 +273,9 @@ PM10 gives the order of the rules that select the outcome of a case.
 ## 5. Conventions in this specification
 
 1. "Must" states a requirement.
-2. A requirement ID refers to the file `requirements_<prefix>.md` of its letter prefix, for example TD120 refers to [requirements_TD.md](requirements_TD.md). "TD120.2.3" refers to
+2. A requirement ID refers to the file `requirements_<prefix>.md` of its letter prefix, for example TD120 refers to requirements_TD.md. "TD120.2.3" refers to
    item 2.3 of TD120.
-3. `name=value` names a field and its value in a rank log record (HLS30). [files.md](files.md) defines how the
+3. `name=value` names a field and its value in a rank log record (HLS30). [files_new.md](files_new.md): 2 defines how the
    records are encoded.
 4. Status names are in capital letters. A suffix `_A` or `_B`, for example DUMPED_A, only names the instance of the
    rank that has the status (HLS20). The A in CALL_A_NOT_FOUND and in CALL_A_NOT_APPROPRIATE is not such a suffix (HLS20).
@@ -308,6 +308,8 @@ These files contain binding statements and other up-to-date information.
 8. [_facts/index.md](_facts/index.md): reports about various experiments clarifying platform and implementation behavior.
 9. [known_limitations.md](known_limitations.md): known limitations that aren't a future work
 10. [future_work/index_new.md](future_work/index_new.md) and files in `future_work/` directory linked from it are future work items.
+11. [files_new.md](files_new.md): the JSON text that the harness writes and reads, and the records of the rank logs: keys,
+    JSON types and absent fields.
 
 ### 6.3. Outdated files
 
@@ -322,7 +324,7 @@ These files contains no binding statements and serves as a hint and design direc
    the processing of the rank logs after an instance ends.
 5. [pytest_integration.md](pytest_integration.md): command-line options, run modes, collection, fixtures, test case
    IDs, selection, live output.
-6. [files.md](files.md): directories, file names, the format of rank log records, the serialization of data files,
+6. [files.md](files.md): directories, file names, the serialization of data files,
     pass records, the metrics file.
 7. [unsupported.md](unsupported.md): what version 1 does not support and how the harness detects it.
 8. [xdit_changes.md](xdit_changes.md): the changes that version 1 needs in xDiT, and the xDiT interfaces that the

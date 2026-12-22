@@ -21,7 +21,7 @@
       5. Wave 5: Steps 20, 22 and 25.
       6. Wave 6: Steps 26 and 27.
       7. Reasons for limits that the prerequisites in tracker.md do not show:
-         1. The gate Steps 13, 17 and 23 are not parallel to each other, because each two of them name a common candidate file for their definitions: `files.md` for Steps 13 and 17 ([step_13.md](step_13.md): 3.1.3, [step_17.md](step_17.md): 3.1.3), `instance_a_2_6.md` for Steps 13 and 23 (step_13.md: 3.1.3, [step_23.md](step_23.md): 3.3.3), and `instance_a_2_3.md` for Steps 17 and 23 (step_17.md: 3.6.3, step_23.md: 3.4.3).
+         1. The gate Steps 13, 17 and 23 are not parallel to each other, because each two of them name a common candidate file for their definitions: [files_new.md](../files_new.md) for Steps 13 and 17 ([step_13.md](step_13.md): 3.1.3, [step_17.md](step_17.md): 3.1.3), [instance_a_2_6.md](../instance_a_2_6.md) for Steps 13 and 23 (step_13.md: 3.1.3, [step_23.md](step_23.md): 3.3.3), and [instance_a_2_3.md](../instance_a_2_3.md) for Steps 17 and 23 (step_17.md: 3.6.3, step_23.md: 3.4.3).
          2. Step 23 comes before Steps 21 and 22, because its definitions can change the interface of `build_runner()` or `load_model()` (step_23.md: 3.1.2.3). Step 21 implements these functions, and the smoke test of Step 22 calls them.
          3. The code of Step 29 does not need Step 28; only a run of the milestone driver does. If the answer to Q29.8 (step_23.md: 4.6.8, open) requires a test that runs the code of the driver with the fake runner, Step 29 comes after Step 28, because such a run needs the rank program of Step 28.
 4. **Key synchronization points:**

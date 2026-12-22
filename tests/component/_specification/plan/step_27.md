@@ -18,9 +18,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: IA20 ([requirements_IA.md](../requirements_IA.md)), IA40, IA50, IA80, IB50 ([requirements_IB.md](../requirements_IB.md)), RL65, RL90, RL100, RL120,
       FD30.4 ([requirements_FD.md](../requirements_FD.md)), FD30.6, HL140 ([requirements_HL.md](../requirements_HL.md)), HLS17 rows 5-15 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_7_5.md](../instance_a_7_5.md): 7.5, [instance_a_7_6.md](../instance_a_7_6.md): 7.6, [instance_a_10.md](../instance_a_10.md): 10;
-      [component_paths_5.md](../component_paths_5.md): 5.7; the locations of E23.4 and E23.5 in the table of Step
+      [component_paths_5.md](../component_paths_5.md): 5.7; [files_new.md](../files_new.md): 2; the locations of E23.4 and E23.5 in the table of Step
       23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
-   3. Handover notes: [su_files.md](../../su_files.md): 21; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 24.2-24.4, 24.6-24.9.
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 24.2-24.4, 24.6-24.9.
    4. Facts: [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md);
       [weights-only-env-override.md](../_facts/weights-only-env-override.md).
    5. Design basis: none.

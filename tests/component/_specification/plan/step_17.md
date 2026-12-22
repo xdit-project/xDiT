@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
 1. **Type and goal.** `gate`. The step contains no coding. It makes sure that the specification defines the format
-   of the data files (FD30, TD75.4) and the permitted types of the inputs before Steps 18-20 write code for them,
+   of the data files ([requirements_FD.md](../requirements_FD.md): FD30, [requirements_TD.md](../requirements_TD.md): TD75.4) and the permitted types of the inputs before Steps 18-20 write code for them,
    and the rendezvous of the harness tests that start ranks (E17.8) before Step 22, which is the first such test.
    It also collects the answers to the single-step questions of Steps 18-22.
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2; E17.8 builds on the import of the ranks and on the location
@@ -24,8 +24,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          than the second, in bytes ([su_files.md](../../su_files.md): 12;
          [instance_a_7_2.md](../instance_a_7_2.md): 7.2.1). `data_files.py` holds them
          ([instance_a_2_3.md](../instance_a_2_3.md): 2.3).
-      3. Candidate owning file (candidate; the user decides): [files.md](../files.md) (the serialization of the data
-         files, [index.md](../index.md): 6.3.6) or [instance_a_5_3.md](../instance_a_5_3.md): 5.3.1, [instance_a_5_4.md](../instance_a_5_4.md): 5.4.2.
+      3. Candidate owning file (candidate; the user decides): [files_new.md](../files_new.md) or [instance_a_5_3.md](../instance_a_5_3.md): 5.3.1, [instance_a_5_4.md](../instance_a_5_4.md): 5.4.2.
       4. Used by: Step 19 (the constants), Steps 25 and 27 (the basenames), Step 84 (the user documentation of
          TD75.4).
       5. User decisions: none.
@@ -43,11 +42,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             the leaves (su_files.md: 9, "Decide between two forms"; the
             recommendation of su_files.md: 9.2 is not a decision for the form on disk).
          4. The checks of the form that each read does. instance_a_7_4.md: 7.4.3 says only
-            "A file that does not have the form of files.md makes the read raise".
+            that a file that does not have the form of [files.md](../files.md) makes the read raise.
       2. Fixed by the sources: the inputs file holds `args`, `kwargs`, the random-number states and the data
          pointers with the names of the inputs (instance_a_5_3.md: 5.3.1, 5.3.6); one
          `torch.save()` call writes each file (instance_a_5_3.md: 5.3.1.1, instance_a_5_4.md: 5.4.2); the fields of `ReadInputs` (instance_a_7_4.md: 7.4.1); the syntax of the input names (instance_a_5_3.md: 5.3.7); the output tensors in the file are plain CPU
-         tensors (instance_a_5_4.md: 5.4.2); `read_outputs()` returns the flat mapping from the output names of TM40 to the
+         tensors (instance_a_5_4.md: 5.4.2); `read_outputs()` returns the flat mapping from the output names of [requirements_TM.md](../requirements_TM.md): TM40 to the
          leaves, whatever the form on disk is (instance_a_7_4.md: 7.4.2; su_files.md: 9, 18).
       3. Candidate owning file (candidate; the user decides): the file of E17.1.
       4. Used by: Steps 19 and 20, Step 44 (the data pointers come before the clones), and Step 50.
@@ -66,7 +65,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md)).
          3. `torch.Generator`: also a generator on a CUDA device? The probe of
             su_files.md: 13.2 used a CPU generator only.
-         4. FD30.3 requires that the cast of IB18 can find each tensor in the permitted types. For each leaf type
+         4. FD30.3 requires that the cast of [requirements_IB.md](../requirements_IB.md): IB18 can find each tensor in the permitted types. For each leaf type
             of the list, the specification must say that the type holds no tensor, or how the walk reaches its
             tensors.
       2. Fixed by the sources: the definition of a tensor of the inputs (FD30.3; `is_supported_tensor()`,
@@ -127,7 +126,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          4. The step that implements the rebuild first. If the function is in `data_files.py`, a step before Step
             39 implements it (candidate: Step 18), and Steps 39 and 44 only call it. If it is in another module,
             the definition names that module and that step, so that no second copy of the container rules exists
-            (index.md: 2.1.6).
+            ([index.md](../index.md): 2.1.6).
       2. Fixed by the sources: `instance_b.py` imports no torch and no xfuser at module level
          (instance_a_2_3.md: 2.3, 2.3.3); the contract of `cast_inputs_of_a()`, whose
          result has one object for each object that the inputs contain several times (instance_a_2_4.md: 2.4.1); the rebuild
@@ -200,7 +199,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          function (plan.md: 3.4.1). Option 2: no function until Step 44. Consequence: Step 27
          holds no call and none of these two tests. Step 44 adds the function, its call in `replay.py` and both
          tests, and has Step 27 as a prerequisite. With each option, a replay gets no alignment warning before
-         Step 44. Evidence: the sources describe only the complete check, and the replay calls it in RL100.2
+         Step 44. Evidence: the sources describe only the complete check, and the replay calls it in [requirements_RL.md](../requirements_RL.md): RL100.2
          (instance_a_7_2.md: 7.2.2.3). Steps 20, 27 and 44 follow the answer and do not decide the option.
       2. **Q20.2.** Which check does `read_inputs()` do on `cuda_state` when `cpu_mode` is `None`? Evidence:
          instance_a_7_4.md: 7.4.1.2 gives the rule for `cuda_state` only "when `cpu_mode`

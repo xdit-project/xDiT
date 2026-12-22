@@ -12,14 +12,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          1. No up-to-date file states the general rule (each line is one JSON object, and the key of a field is its
             name in the `name=value` notation) and holds one list of all record fields with the key and the JSON
             value type of each. [index.md](../index.md): 5.3 and [instance_a_2_6.md](../instance_a_2_6.md): 2.6.2 point to [files.md](../files.md) for the encoding and the names of the fields, and `files.md` has
-            no definition of the rank-log records. [su_files.md](../../su_files.md): 14, 19-21 lists the fields to add.
+            no definition of the rank-log records.
          2. [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2.1 says that `files.md` names the field of the timestamp,
             while instance_a_2_5.md: 2.5.2 names the reserved key `timestamp`.
          3. The definitions of E13.1-E13.4 must cover each record of a rank log: the records that a rank writes,
             and the records that the append helper of Step 37 writes for the launcher
-            (`started=false world_size=<N>`, RL10; the status records of TD120) and for the pytest part
-            (`case=<case_id> pass=true`, PI30). E36.4 (Step 36) asks whether one encoder serves the writer and the
-            helper.
+            (`started=false world_size=<N>`, [requirements_RL.md](../requirements_RL.md): RL10; the status records of [requirements_TD.md](../requirements_TD.md): TD120) and for the pytest part
+            (`case=<case_id> pass=true`, [requirements_PI.md](../requirements_PI.md): PI30). E36.4 (Step 36) asks which function makes the line of a
+            record that the helper appends.
       2. Fixed by the sources:
          1. A record is one line of strict JSON with its `\n`. The writer makes it from a `dict` of fields
             (`write(fields)`), and a reader gets the fields as `record.get("status")`, `record["call"]` and
@@ -33,23 +33,23 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             is `int(LOCAL_WORLD_SIZE)`, instance_a_2_6.md: 2.6.1.2); `runner_factory`
             ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6.4); `phase` with one of six names (instance_a_2_5.md: 2.5.2); `flags`, a list of `str`, and
             `finished` (instance_a_2_6.md: 2.6.2).
-         6. `status`, `reason`, `case` and `call` (HLS30, RL10). `case` and `call` are `str`
+         6. `status`, `reason`, `case` and `call` ([requirements_HLS.md](../requirements_HLS.md): HLS30, RL10). `case` and `call` are `str`
             (instance_a_6_4.md: 6.4.1.1). The reason of the instance-level UNSUPPORTED joins
             the reasons with `; ` ([instance_a_3_4.md](../instance_a_3_4.md): 3.4.4).
          7. `exception` with the text `<type>: <message>`, and `traceback` with the formatted traceback
             ([instance_a_2_7.md](../instance_a_2_7.md): 2.7.2.1).
          8. `files`: a list of two lists of basenames, the inputs file and the outputs file (RL60.1;
-            [instance_a_5_2.md](../instance_a_5_2.md): 5.2.3.2; su_files.md: 19). `file`: one basename ([instance_a_7_2.md](../instance_a_7_2.md): 7.2.1, 7.2.7).
+            [instance_a_5_2.md](../instance_a_5_2.md): 5.2.3.2). `file`: one basename ([instance_a_7_2.md](../instance_a_7_2.md): 7.2.1, 7.2.7).
          9. `call_rule`, `mechanism`, `element` and `cases` of the interception records
             ([component_paths_5.md](../component_paths_5.md): 5.6.1; [instance_a_5_1.md](../instance_a_5_1.md): 5.1.3).
          10. `pass` in the record `case=<case_id> pass=true` (PI30). E13.4 covers `warnings`.
       3. Candidate owning file (candidate; the user decides): instance_a_2_5.md: 2.5.2.1 for the
-         key `timestamp`; [files.md](../files.md) (the format of the rank-log records, index.md: 6.3.6) or instance_a_2_6.md: 2.6.2 for the general rule and the list.
+         key `timestamp`; [files_new.md](../files_new.md) or instance_a_2_6.md: 2.6.2 for the general rule and the list.
       4. Used by: Steps 15, 25, 26, 27 and 28 (records that a rank writes), Step 30 (the form of the records in its
          tests), Step 37 (reader, record model, append helper), and Steps 57 and 72 (the records that they append). The
          entities E36.1, E36.2 and E36.4 (Step 36) build on this entity.
-      5. User decisions: the key of the timestamp is `timestamp`, and `instance_a.md` states it in place of the
-         pointer to `files.md`.
+      5. User decisions: the key of the timestamp is `timestamp`, and instance_a_2_5.md: 2.5.2.1 states it in place of
+         the pointer to `files.md`.
    2. **E13.2: JSON type of `started`, `finished`, `pass` and `world_size`.**
       1. Undefined:
          1. `started`, `finished` and `pass`: the JSON values `true` and `false`, or the strings `"true"` and
@@ -65,25 +65,22 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. **E13.3: `ensure_ascii`.**
       1. Undefined:
          1. `ensure_ascii=True` or `ensure_ascii=False` for the rank-log records, also for the records that the
-            append helper of Step 37 writes
-            (su_files.md: 10, "Say how the records are written").
+            append helper of Step 37 writes.
          2. The same choice for the text of `RankInput.to_json()`, which goes into one command-line argument
             (instance_a_2_2.md: 2.2.2).
          3. Whether one value applies to every JSON text that the harness writes (also the launcher input of E52.1
             and the metrics file of E65.3). If not, the strict JSON helper of Step 14 needs a parameter for it.
       2. Fixed by the sources: the rank creates its rank log with `encoding="utf-8"`
          (instance_a_2_5.md: 2.5.1). These fields can hold characters other than ASCII:
-         `case`, `call`, `element`, `cases`, `flags`, `exception`, `traceback`, `reason` and `runner_factory`
-         (su_files.md: 10).
+         `case`, `call`, `element`, `cases`, `flags`, `exception`, `traceback`, `reason` and `runner_factory`.
       3. Candidate owning file (candidate; the user decides): the file of E13.1.
       4. Used by: Steps 14, 15 and 37, Step 30 (the form of the records in its tests), and through E52.1 and E65.3
          Steps 58 and 70. The entity E36.4 (Step 36) builds on this entity.
       5. User decisions: none.
    4. **E13.4: Form of `warnings=`.**
       1. Undefined:
-         1. A status record of a call without warnings: no key `warnings`, or `"warnings": []`
-            (su_files.md: 17, where the recommendation "no field" is
-            "Not confirmed"). instance_a_5_2.md: 5.2.3.2, 5.2.4, instance_a_7_2.md: 7.2.8 point to `files.md`
+         1. A status record of a call without warnings: no key `warnings`, or `"warnings": []`.
+            instance_a_5_2.md: 5.2.3.2, 5.2.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1.9 and instance_a_7_2.md: 7.2.8 point to `files.md`
             for this form.
          2. The records that have no call (case-level and instance-level statuses, `phase=`, `exception=` and the
             other records of instance_a_2_6.md: 2.6.2): never a key `warnings`, or the form
@@ -93,7 +90,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             `started=false world_size=<N>` (RL10) and the record `case=<case_id> pass=true` (PI30). Do they have
             the form of a call status record without warnings, or never a key `warnings`?
       2. Fixed by the sources: `warnings` is a list of `str` on a status record of a call
-         (su_files.md: 17). The rank writes the list of the call into the
+         ([requirements_FD.md](../requirements_FD.md): FD30.6). The rank writes the list of the call into the
          next status record of the call and then empties the list (FD30.6). The record that ends a call of the
          capture or the procedure of a replay carries the warnings (instance_a_5_2.md: 5.2.4, instance_a_7_2.md: 7.2.8). PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE have the form of a record without
          warnings (instance_a_7_2.md: 7.2.8).
@@ -108,7 +105,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             and `-Infinity`. `json.loads()` of Python accepts them by default.
          2. Whether they reject a JSON object that has one key two times. `json.loads()` keeps the last value
             without an error, so the check of the exact key set of `RankInput.from_json()` does not see it.
-      2. Fixed by the sources: each write uses `allow_nan=False` (HL160). Rank logs and rank inputs have no
+      2. Fixed by the sources: each write uses `allow_nan=False` ([requirements_HL.md](../requirements_HL.md): HL160). Rank logs and rank inputs have no
          float-string decoding (HL160; instance_a_2_2.md: 2.2.2, instance_a_2_5.md: 2.5.6). These are rules
          for the write; no source has a rule for the read.
       3. Candidate owning file (candidate; the user decides): instance_a_2_2.md: 2.2.2 for the
@@ -175,12 +172,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E13.1 Record fields: keys and value types | |
-   | E13.2 JSON type of `started`, `finished`, `pass` and `world_size` | |
-   | E13.3 `ensure_ascii` | |
-   | E13.4 Form of `warnings=` | |
-   | E13.5 Strict decoding | |
-   | E13.6 `RankInput` JSON form | |
+   | E13.1 Record fields: keys and value types | files_new.md: 2, and instance_a_2_5.md: 2.5.2.1 for the key `timestamp` |
+   | E13.2 JSON type of `started`, `finished`, `pass` and `world_size` | files_new.md: 2.5 |
+   | E13.3 `ensure_ascii` | files_new.md: 1.3 |
+   | E13.4 Form of `warnings=` | files_new.md: 2.4 |
+   | E13.5 Strict decoding | files_new.md: 1.5 |
+   | E13.6 `RankInput` JSON form | instance_a_2_2.md: 2.2.2-2.2.4, and files_new.md: 1.3-1.5 for the encoder and the decoder |
 
 7. **Pass criteria.**
    1. Each entity of item: 3 has a location in the table of item: 6, and the text at that location answers each

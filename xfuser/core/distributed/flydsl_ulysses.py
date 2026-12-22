@@ -9,7 +9,6 @@ from typing import Optional
 
 import torch
 import torch.distributed as dist
-import torch.nn.functional as F
 
 from xfuser import envs
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
@@ -297,13 +296,18 @@ def _flydsl_ulysses_out(o: torch.Tensor, group_name: str) -> torch.Tensor:
     _, s, hl, d = o.shape
     block = s // world
     c = -(-block // 3)
-    src = o.reshape(1, world, block, hl, d)
-    if 3 * c != block:
-        src = F.pad(src, (0, 0, 0, 0, 0, 3 * c - block))
-    roles = src.view(1, world, 3, c, hl, d).permute(2, 0, 4, 1, 3, 5).reshape(3, 1, hl, world * c, d)
-    op = _op("out", group, roles.shape[1:], o.device)
+    op = _op("out", group, (1, hl, world * c, d), o.device)
     if op is None:
         return _out_rccl(o, group)
+    # One pass from o into the role layout. The last chunk's padding tail is left unwritten: the
+    # receiver drops it.
+    roles = o.new_empty(3, 1, hl, world * c, d)
+    dst = roles.view(3, hl, world, c, d).permute(2, 0, 3, 1, 4)  # [world, 3, c, hl, d]
+    src = o.reshape(world, block, hl, d)
+    full = block // c
+    dst[:, :full].copy_(src[:, : full * c].view(world, full, c, hl, d))
+    if block > full * c:
+        dst[:, full, : block - full * c].copy_(src[:, full * c :])
     received = _submit(op, roles.unbind(0), o.device)
     chunks = [buf.view(1, c, world * hl, d)[:, : max(0, block - j * c)] for j, buf in enumerate(received)]
     return torch.cat(chunks, dim=1)

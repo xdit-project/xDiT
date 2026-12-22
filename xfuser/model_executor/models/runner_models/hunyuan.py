@@ -36,6 +36,20 @@ from xfuser.model_executor.models.runner_models.loading.contracts import (
 )
 
 
+def _causal_frame_mask(n_frame: int, n_hw: int, dtype, device, batch_size: int = None) -> torch.Tensor:
+    """``HunyuanVideo15AttnBlock.prepare_causal_attention_mask`` without its loop over tokens.
+
+    Each token attends to the tokens of its own frame and of the frames before it.
+    Dynamo unrolls the original loop into one write per token.
+    """
+    frame = torch.arange(n_frame * n_hw, device=device) // n_hw
+    mask = torch.full((frame.numel(), frame.numel()), float("-inf"), dtype=dtype, device=device)
+    mask = mask.masked_fill(frame[None, :] <= frame[:, None], 0)
+    if batch_size is not None:
+        mask = mask.unsqueeze(0).expand(batch_size, -1, -1)
+    return mask
+
+
 @register_model("tencent/HunyuanVideo")
 @register_model("HunyuanVideo")
 class xFuserHunyuanvideoModel(xFuserModel):
@@ -138,6 +152,13 @@ class xFuserHunyuanvideoModel(xFuserModel):
         fix_llama_tokenizer_pretokenizer(pipe, self.settings.model_name, revision=request.revision)
         return pipe
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"static_shapes": True}
+
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         output = self.pipe(
             prompt=input_args["prompt"],
@@ -161,6 +182,8 @@ class xFuserHunyuanvideoModel(xFuserModel):
             # The step cache patches transformer.forward, so compile its blocks instead.
             super()._compile_model(input_args)
             return
+        if self._compiles_vae_decoder():
+            self._compile_vae_decoder()
         super()._enable_compute_comm_overlap()
         self.pipe.transformer.compile()
 
@@ -319,6 +342,29 @@ class xFuserHunyuanvideo15Model(xFuserModel):
         # backends, models without the post-A2A joint cat).
         install_inductor_passes()
         super()._compile_model(input_args)
+
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True, "static_shapes": True}
+
+    def _compile_vae_decoder(self, mode: str = "default") -> None:
+        from diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15 import (
+            HunyuanVideo15AttnBlock,
+            HunyuanVideo15Upsample,
+        )
+
+        for vae in self._decoding_vaes():
+            for module in vae.decoder.modules():
+                if isinstance(module, HunyuanVideo15Upsample):
+                    # A NumPy bool in diffusers: Dynamo traces it as a tensor, and the branch on it
+                    # sends the whole decoder back to eager.
+                    module.add_temporal_upsample = bool(module.add_temporal_upsample)
+                elif isinstance(module, HunyuanVideo15AttnBlock):
+                    module.prepare_causal_attention_mask = _causal_frame_mask
+        super()._compile_vae_decoder(mode)
 
 
 @register_model("hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled")

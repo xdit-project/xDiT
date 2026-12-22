@@ -481,3 +481,25 @@ The override of the class swap for a `__call__` that is not a plain function (co
 Backlinks:
 1. component_paths_5.md: 5.3.2.4
 2. [_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)
+
+## 50 Owners for which `vars()` does not give the instance dictionary
+
+`vars(owner)` can give another dictionary than the instance dictionary into which Python writes the attributes, for example if the class of the owner defines its own `__dict__`, or a `__getattribute__` that forwards the reads to another object. The attribute test (component_paths_4.md: 4.2.4.3) then writes its test wrapper, does not find it in `vars(owner)`, and gives the path a path error. Its undo also sees no change in `vars(owner)`, so the test wrapper stays on the owner. If the attribute of the owner held the object of the element, the test wrapper only calls this object. But if the owner is not the object before the element, for example for `holder.cb = other.method`, the test wrapper calls `other.method`, and it can replace another value that `other.cb` held. This value is then lost, and the behavior of the model can change. The undo does not delete the attribute, because it cannot know if the instance dictionary held a value under this name before the test. A search found no class in `xfuser/` or diffusers that defines `__dict__` or `__getattribute__`.
+
+Backlinks:
+1. component_paths_4.md: 4.2.4.3.5
+2. [_facts/own-class-attribute-swap.md](_facts/own-class-attribute-swap.md): fact 4
+3. [_facts/hidden-dict-owner-writes.md](_facts/hidden-dict-owner-writes.md)
+
+## 51 Paths through a function or through a class
+
+Two kinds of paths pass the path checks, but their attribute wrappers do not work. No xDiT path of these kinds is known.
+
+First, a path that goes on after a function, for example `a.f.g`, where `g` is a function that is stored on the function `f`. The wrapper of `f` gets a copy of the attributes of `f`, also of the original `g`. If the tracker installs the wrapper of `f` before the wrapper of `g`, the calls of `a.f.g` do not reach the wrapper of `g`, and the case can get NOT_REACHED.
+
+Second, a path through a class to a static method or a class method, for example `a.c.s`, where the attribute `c` holds a class. The wrapper of `s` is a plain function on the class, so after the installation a call of `s` on an object of the class raises `TypeError`. If the class does not permit a class swap, for example because its metaclass is `type`, `c` also gets an attribute wrapper, which is a plain function. Then `isinstance(x, a.c)` raises `TypeError`, and a call `a.c.s(...)` does not reach the wrapper of `s` or raises an exception. Thus the run of the model can fail, although it works without the harness, or the case can get NOT_REACHED.
+
+Backlinks:
+1. component_paths_4.md: 4.2.4.3
+2. component_paths_5.md: 5.4.2
+3. [_facts/attr-wrapper-accepted-misses.md](_facts/attr-wrapper-accepted-misses.md): facts 2-3

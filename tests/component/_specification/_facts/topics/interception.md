@@ -82,3 +82,54 @@ While the harness hooks are installed, pickling an `nn.Module` with them fails w
 1. A class swap override that copies names at each call breaks such callables, also with counting off.
 2. Wrappers of bound methods must not keep a copied `__signature__`; `__wrapped__` alone gives the right signature.
 3. Such a `__name__` makes the creation of an attribute wrapper raise, also during the path checks.
+
+## scheduler-setattr-forwarding.md
+
+`setattr` of an attribute wrapper on an xDiT scheduler wrapper writes to the wrapped scheduler, so `step` can recurse, and an undo that checks only `vars(owner)` misses it.
+
+1. A path check of `pipe.scheduler.step` with `setattr` breaks Stable Diffusion 3 and Lumina2 runs without PipeFusion or sequence parallelism.
+2. An installation with `setattr` can break the same schedulers; a compiled module also forwards assignments.
+3. `object.__setattr__`, or `type.__setattr__` for a class, writes into the instance dictionary and can be undone.
+4. The base setter raises for an owner whose C type has its own setter, such as `threading.local`.
+5. `obj.__class__ = sub` can also fail silently or change another object; the base setter avoids this only for a class without an own `__class__` (own-class-attribute-swap.md).
+
+## own-class-attribute-swap.md
+
+The base setter does not swap the class of an object whose class defines `__class__`, and an undo misses the change; an own `__dict__` hides attribute writes.
+
+1. A class swap with the base setter accepts such an object, and its calls do not reach the harness.
+2. The write can change the class of a wrapped object, or leave a key in the instance dictionary.
+3. An undo that checks only `type(obj)` or `vars(owner)` leaves these changes in the model.
+4. The setter of `object.__dict__["__class__"]` swaps and restores such objects, also for `threading.local` subclasses.
+
+## attr-wrapper-accepted-misses.md
+
+An attribute wrapper can pass the path checks and still miss calls behind a forwarding object or a wrapped function, or break static and class methods of a class.
+
+1. A path to a plain function behind `__getattr__` misses the calls that the wrapped object makes on itself.
+2. The installation order decides if a path through a wrapped function reaches the later element.
+3. A wrapper on a class makes calls of its static and class methods through objects raise.
+4. The affected cases miss calls or get NOT_REACHED without a path error.
+
+## module-proxy-misses-hooks.md
+
+A proxy whose class gives a module class as `__class__` passes `isinstance(obj, torch.nn.Module)`, but hooks installed through it never count its calls.
+
+1. With `isinstance()` in the path checks, a case on a module proxy that forwards attribute reads gets NOT_REACHED without a path error.
+2. A fake module class without forwarded attributes makes the hook registration raise, which ends the rank.
+3. A check of `type(obj)` instead of `isinstance()` sends such objects to the class swap.
+
+## hidden-dict-owner-writes.md
+
+If `vars(owner)` is not the real instance dictionary, the attribute test leaves its wrapper on the owner, where it can replace another value.
+
+1. A class with a forwarding `__getattribute__` has this effect without an own `__dict__`.
+2. The path check can change what an attribute of the model calls, although it reports a path error.
+
+## hidden-dict-own-field-lost.md
+
+If `vars(owner)` is not the real instance dictionary, the attribute test can overwrite the field of a forwarding owner, or leave the original value on the owner.
+
+1. The path check can break every read of such an owner, although it reports a path error.
+2. A path without a path error can also leave a new key on the owner.
+3. `object.__getattribute__` and `object.__delattr__` find the real state, so an exact undo is possible.

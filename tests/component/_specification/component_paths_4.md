@@ -56,24 +56,22 @@ model object. For each element:
 3. **Callable.** If the element is the last element, or if it has a call number, `callable(obj)` must be true (CP10,
    CP50). Otherwise the path has a path error.
 4. **Rule.** For a callable element, the rank finds the rule ([component_paths_3.md](component_paths_3.md): 3.2):
-   1. If `isinstance(obj, torch.nn.Module)` is true: the object rule with hooks. The rank does not test the hooks.
-   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (component_paths_5.md: 5.3.2), sets
-      `obj.__class__` to it, and then sets `obj.__class__` back to the original class. If the subclass cannot be made,
+   1. If the class of `obj` is a subclass of `torch.nn.Module` (`issubclass(type(obj), torch.nn.Module)`): the object rule with hooks. The rank does not test the hooks. `isinstance()` is not used, because it also accepts an object whose class only gives a module class as its `__class__`, and the hooks then do not get the calls of this object ([module-proxy-misses-hooks.md](_facts/module-proxy-misses-hooks.md)).
+   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (component_paths_5.md: 5.3.2), sets the class of `obj` to it with the class setter (component_paths_5.md: 5.1.8), and then sets it back to the original class in the same way. If the subclass cannot be made,
       or if the assignment raises an exception, the object rule does not apply (CP85.2.3).
    3. Otherwise, if the element ends with a name, the attribute test (CP15, CP85.3):
       1. The rank finds the owner object (component_paths_3.md: 3.2). The owner refuses the wrapper, and the test ends, if
          `vars(owner)` raises `TypeError`, or if the first class in `type(owner).__mro__` whose `__dict__` has the key
          `name` holds there an object whose type has `__set__` or `__delete__`, for example a property or a slot.
       2. It notes whether `vars(owner)` has the key `name`, and its value.
-      3. It calls `setattr(owner, name, wrapper)` with a test wrapper made as in component_paths_5.md: 5.4. Then it notes whether
+      3. It writes a test wrapper, made as in component_paths_5.md: 5.4, to the attribute `name` of the owner with the base setter. Then it notes whether
          `vars(owner)` holds the wrapper under the key `name`.
       4. It reads `getattr(previous, name)`: through the path, on the object before the element (CP15).
-      5. If `vars(owner)` has another state under the key `name` than noted in item: 4.2.4.3.2, it restores that state: it
-         calls `setattr(owner, name, <noted value>)`, or `delattr(owner, name)` if there was no key. It does not
+      5. If `vars(owner)` has another state under the key `name` than noted in item: 4.2.4.3.2, it restores that state: it writes the noted value with the base setter, or deletes the attribute with the base deleter if there was no key. It does not
          assign to `vars(owner)`, because `vars()` of a class, for example the owner of a classmethod, is read-only.
-         Because item: 4.2.4.3.1 found no such object on the class, both calls change only `vars(owner)`. If `setattr` raised
-         before it changed `vars(owner)`, there is nothing to undo.
-      6. The attribute rule applies if `setattr` did not raise, `vars(owner)` held the wrapper, and the read returned
+         Because item: 4.2.4.3.1 found no such object on the class, and the base setter and the base deleter run no `__setattr__` or `__delattr__` of the class, both calls change only `vars(owner)`. If the write raised
+         before it changed `vars(owner)`, there is nothing to undo. Exception: if `vars(owner)` does not give the instance dictionary of the owner, the wrapper can stay on the owner ([known_limitations.md](known_limitations.md): 50).
+      6. The attribute rule applies if the write did not raise, `vars(owner)` held the wrapper, and the read returned
          the test wrapper itself (`is`).
    4. Otherwise, no rule applies, and the path has a path error (CP15). The reason gives the result of each test.
 5. The object of the element is the previous object for the next element.

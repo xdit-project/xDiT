@@ -18,18 +18,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: CP10 ([requirements_CP.md](../requirements_CP.md)), CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
       IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.1-3.3 and [component_paths_4.md](../component_paths_4.md): 4.1-4.2, 4.5.
+   2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.1-3.3, [component_paths_4.md](../component_paths_4.md): 4.1-4.2, 4.5, and [component_paths_5.md](../component_paths_5.md): 5.1.7-5.1.8.
    3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.2, 9.3).
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q10.1: the path checks of stage 1 handle `Exception`.
       1. Any `Exception` of the first `vars(owner)` means that the owner refuses the wrapper.
-      2. An `Exception` of `setattr` or of `getattr(previous, name)` means that the attribute rule does not apply.
+      2. An `Exception` of the write with the base setter (component_paths_5.md: 5.1.7) or of `getattr(previous, name)` means that the attribute rule does not apply.
          The reason names the step and gives `<type>: <message>` of the exception.
-      3. An exception while the attribute test makes its wrapper ([component_paths_5.md](../component_paths_5.md): 5.4) means that the attribute rule does not apply, and the reason names the step.
-      4. An exception of the check of `vars(owner)` after `setattr` means that the attribute rule does not apply,
+      3. An exception while the attribute test makes its wrapper (component_paths_5.md: 5.4) means that the attribute rule does not apply, and the reason names the step.
+      4. An exception of the check of `vars(owner)` after the write means that the attribute rule does not apply,
          and the undo still runs.
-      5. Once `setattr` was reached, the undo always runs (`try`/`finally`). An exception of the undo, also of a
+      5. Once the write was reached, the undo always runs (`try`/`finally`). An exception of the undo, also of a
          read inside the undo, passes out of `resolve_paths()` (component_paths_4.md: 4.1.6).
       6. The class swap test follows the same rules.
 6. **Scope and key invariants.**
@@ -56,26 +56,25 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       4. For a callable element, the function finds the rule (item: 6.4).
       5. The object of the element is the previous object for the next element.
    4. **Rule of a callable element** (component_paths_4.md: 4.2.4; CP15, CP85), in this order:
-      1. `isinstance(obj, torch.nn.Module)` is true: the object rule with hooks. The function does not test the
+      1. `issubclass(type(obj), torch.nn.Module)` is true: the object rule with hooks. The function does not test the
          hooks.
       2. Otherwise the class swap test: the function gets the subclass of `type(obj)` from the factory of
-         Step 09, sets `obj.__class__` to it, and then sets `obj.__class__` back to the original class. If the
+         Step 09, sets the class of `obj` to it with the class setter, and then sets it back to the original class in the same way. If the
          subclass cannot be made, or if the assignment raises an exception, the object rule does not apply
          (CP85.2.3).
       3. Otherwise, if the element ends with a name and not with an index, the attribute test (component_paths_4.md: 4.2.4.3):
          1. The function finds the owner object: `obj.__self__` if `obj` is a bound method
-            (`isinstance(obj, types.MethodType)`), otherwise the previous object (component_paths_3.md: 3.2). The owner refuses
+            (`type(obj) is types.MethodType`), otherwise the previous object (component_paths_3.md: 3.2). The owner refuses
             the wrapper, and the test ends, if `vars(owner)` raises `TypeError`, or if the first class in
             `type(owner).__mro__` whose `__dict__` has the key `name` holds there an object whose type has
             `__set__` or `__delete__`.
          2. It notes if `vars(owner)` has the key `name`, and its value.
-         3. It calls `setattr(owner, name, wrapper)` with a test wrapper that the code of Step 09 makes. Then it
+         3. It writes a test wrapper that the code of Step 09 makes to the attribute `name` of the owner with the base setter. Then it
             notes if `vars(owner)` holds the wrapper under the key `name`.
          4. It reads `getattr(previous, name)`: through the path.
-         5. If `vars(owner)` has another state under the key `name` than item: 6.4.3.2 noted, it restores that state
-            with `setattr(owner, name, <noted value>)`, or with `delattr(owner, name)` if item: 6.4.3.2 noted no key. It
+         5. If `vars(owner)` has another state under the key `name` than item: 6.4.3.2 noted, it restores that state: it writes the noted value with the base setter, or deletes the attribute with the base deleter if item: 6.4.3.2 noted no key. It
             does not assign to `vars(owner)`.
-         6. The attribute rule applies if `setattr` did not raise, `vars(owner)` held the wrapper, and the read
+         6. The attribute rule applies if the write did not raise, `vars(owner)` held the wrapper, and the read
             returned the test wrapper itself (`is`).
       4. Otherwise no rule applies, and the path has a path error (CP15). The reason gives the result of each
          test.
@@ -109,9 +108,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Rules: a module gets the object rule with hooks; another callable object gets the object rule with the
       class swap; a plain function, a bound method and a `functools.partial` object get the attribute rule; an
       element that ends with an index and holds a function, for example `funcs[0]`, has a path error.
-   4. The attribute test with an owner that has `__slots__`, with a property that has a setter, and with an owner
-      whose `__setattr__` raises ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.2).
-      After each test, the owner has the state that it had before.
+   4. The attribute test with an owner that has `__slots__` and with a property that has a setter (path errors), and with an owner whose `__setattr__` raises and an owner whose `__setattr__` forwards the assignment to another object (the attribute rule applies). After each test, the owner and the other object have the state that they had before.
    5. The read through the path: a classmethod, and a bound method that code stored on another object than its
       `__self__` (`holder.cb = other.method`), have a path error (component_paths_4.md: 4.2."Reason for the read through the path"). After the test, the class and `other` have the state
       that they had before. A bound method that code stored under another name on its `__self__`
@@ -121,12 +118,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       attribute rule applies (component_paths_3.md: 3.2."Examples".3).
    7. The undo of each test ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.3): after
       the class swap test, the object has its original class; after the attribute test, `vars(owner)` has no key
-      that it did not have, and it has the same value object under a key that it had.
+      that it did not have, and it has the same value object under a key that it had; after the class swap test of a callable object that forwards assignments, or whose class defines its own `__class__`, this object and the other object have their original classes and attributes.
    8. An exception of an undo passes out of `resolve_paths()` (component_paths_4.md: 4.1.6).
    9. Identity: two paths that reach the same object, for example with the indexes `[0]` and `[-N]`, give the
       same identity; an object whose class overrides `__hash__` and `__eq__` gives no call of these methods.
    10. The rules of Q10.1: an `Exception` of each step of the attribute test and of the class swap test, with
-       its reason, and the undo after an exception of the check after `setattr`.
+       its reason, and the undo after an exception of the check after the write.
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
       `python -m pytest cpu/test_path_resolution.py` (harness_tests.md: 3.3).
@@ -134,7 +131,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       1. the order of the checks and of the rule tests agrees with component_paths_4.md: 4.2;
       2. the descriptor check reads only the first class of `type(owner).__mro__` whose `__dict__` has the key,
          and the type of the object there;
-      3. each test undoes its change, and the restore uses `setattr` or `delattr`, not `vars(owner)`;
+      3. each test undoes its change, and the restore uses the class setter, the base setter or the base deleter, not `vars(owner)`;
       4. each table entry keeps a strong reference, and no user object is a key;
       5. `PathResolution` needs no change of its interface for Step 11;
       6. no rank log code, no data file code and no pytest.

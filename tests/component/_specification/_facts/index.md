@@ -71,6 +71,12 @@
 - class-swap-call-descriptors.md — non-function `__call__`, binding failures and tracking identity
 - hooked-module-breaks-pickle.md — torch.save(module) fails, owner and class reduction exceptions
 - wraps-metadata-pitfalls.md — bad names, bound signatures and path checks
+- scheduler-setattr-forwarding.md — setattr on forwarding owners, silent class swap failure, leaked undo, scheduler.step recursion, C types refusing base setter
+- own-class-attribute-swap.md — proxies or isinstance tricks defining `__class__` or `__dict__`, silent swap failure, leaked undo, direct class setter
+- attr-wrapper-accepted-misses.md — NOT_REACHED or missed calls behind `__getattr__` forwarders, function attributes and install order, static or class methods of a class raising
+- module-proxy-misses-hooks.md — isinstance() accepts module proxies, NOT_REACHED or crash at hook registration
+- hidden-dict-owner-writes.md — `__getattribute__` or own `__dict__` hides writes from vars(), leaked test wrapper replaces another value
+- hidden-dict-own-field-lost.md — path check overwrites a forwarding owner's own field or leaves a new key, exact undo without vars()
 
 ## [models](topics/models.md) — Capture, budget memory and replay real pipelines
 

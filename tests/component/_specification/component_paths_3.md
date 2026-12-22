@@ -33,7 +33,7 @@ A call of a tracked element follows one of two rules (CP15):
 
 The **owner object** of an element under the attribute rule (CP15):
 
-- If the object of the element is a bound method (`isinstance(obj, types.MethodType)`), the owner is `obj.__self__`.
+- If the object of the element is a bound method (`type(obj) is types.MethodType`), the owner is `obj.__self__`.
 - Otherwise, the owner is the object of the element before it in the path, or the runner model object for the first
   element.
 

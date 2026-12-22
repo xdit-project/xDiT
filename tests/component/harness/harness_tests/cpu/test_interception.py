@@ -13,6 +13,7 @@ import torch
 from torch.nn.modules import module as torch_module
 
 from harness import call_tracking as ct
+from harness.testing import path_fakes
 
 
 # torch turns an exception of an always_call hook in its except path into a warning; it must fail the test.
@@ -865,7 +866,8 @@ def swapped_in_mode(make, mode):
 @pytest.mark.parametrize("mode", SWAP_MODES)
 @pytest.mark.parametrize("make", SPECIAL_CALLS)
 def test_class_swap_special_call_behaves_as_without_swap(make, mode):
-    # The result, the exception and the signatures do not depend on the mode (component_paths_5.md: 5.3.2.4; CP85.2.1).
+    # The result, the exception and the signatures do not depend on the mode
+    # (component_paths_5.md: 5.3.2.4; requirements_CP.md: CP85.2.1).
     plain = make()
     obj, _ = swapped_in_mode(make, mode)
     assert call_signatures(obj) == call_signatures(plain)
@@ -1070,6 +1072,65 @@ def test_attribute_wrapper_token_none_and_not_selected():
     handler.select = False
     owner.f(1)
     assert len(handler.starts()) == 2 and len(handler.ends()) == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Base setter and class setter (component_paths_5.md: 5.1.7-5.1.8)
+
+
+def test_class_swap_of_object_that_forwards_assignments():
+    wrapped = path_fakes.Pipeline()
+    obj, handler, table, original = swapped(path_fakes.SetattrForwarder(wrapped))
+    assert type(obj) is table.subclass_of(original)
+    assert type(wrapped) is path_fakes.Pipeline and vars(wrapped) == {}
+    wrapped.step = function
+    assert obj(3) == 6
+    assert handler.starts() == [("o", (3,), {})]
+    assert handler.ends() == [("o#1", 6, None)]
+
+
+@pytest.mark.parametrize("make", path_fakes.OWN_CLASS_FACTORIES)
+def test_class_swap_of_object_whose_class_defines_its_own_class_attribute(make):
+    obj = make()
+    before = dict(vars(obj))
+    _, handler, table, original = swapped(obj)
+    assert type(obj) is table.subclass_of(original)
+    assert vars(obj) == before
+    for value in before.values():
+        assert type(value) is path_fakes.CallableValue
+    assert obj(3) == 4
+    assert handler.starts() == [("o", (3,), {})]
+    assert handler.ends() == [("o#1", 4, None)]
+
+
+def test_attribute_wrapper_on_owner_that_forwards_assignments():
+    wrapped = path_fakes.Scheduler()
+    owner = path_fakes.SetattrForwarder(wrapped)
+    handler = StubHandler()
+    wrapper = ct._install_attribute_wrapper(owner, "step", owner.step, "a", handler)
+    assert vars(owner) == {"wrapped": wrapped, "step": wrapper}
+    assert vars(wrapped) == {}
+    # step of the owner calls step of the wrapped object, so a wrapper there would call itself.
+    assert owner.step(3) == 4
+    assert handler.starts() == [("a", (3,), {})]
+    assert handler.ends() == [("a#1", 4, None)]
+
+
+def test_attribute_wrapper_on_class_whose_metaclass_refuses_assignments():
+    class Meta(type):
+        def __setattr__(cls, name, value):
+            raise AttributeError("read-only")
+
+    class Holder(metaclass=Meta):
+        @classmethod
+        def make(cls, x):
+            return x
+
+    handler = StubHandler()
+    wrapper = ct._install_attribute_wrapper(Holder, "make", Holder.make, "a", handler)
+    assert Holder.make is wrapper
+    assert Holder.make(3) == 3
+    assert handler.starts() == [("a", (3,), {})]
 
 
 # ---------------------------------------------------------------------------------------------------------------

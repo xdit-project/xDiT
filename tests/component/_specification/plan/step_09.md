@@ -79,14 +79,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `CallTracker` (component_paths_5.md: 5.1.1). Implementation need, which the sources do not state: by Q09.1, a subclass
       exists before a `CallTracker` exists, so the override finds the call handler of an object when the object is
       called, not when the subclass is made. Rationale: no call handler exists when the subclass is made.
-   7. **Class swap** (component_paths_5.md: 5.3). The code sets `obj.__class__` to the subclass. The override only calls the
+   7. **Class swap** (component_paths_5.md: 5.3). The code sets the class of the object to the subclass with the class setter (component_paths_5.md: 5.1.8). The override only calls the
       original `__call__` as component_paths_5.md: 5.3.3 says if counting is off, or if the tracker did not intercept `self`, for
       example after `copy.copy()` of an intercepted object (component_paths_5.md: 5.3.3). Otherwise it starts the call, calls the original `__call__` inside `try: ... except Exception:`, ends the call, and then
       raises the exception of the call again or returns the result (component_paths_5.md: 5.3.4). Modules get no class swap
       (component_paths_5.md: 5.3.5).
    8. **Attribute wrapper** (component_paths_5.md: 5.4; CP85.3). The wrapper is a function made with
       `functools.wraps(<original value>)`, without the `__signature__` that `functools.wraps` copies, and the code
-      sets it with `setattr(owner, name, wrapper)` (component_paths_5.md: 5.4.2). If counting is off, the wrapper only calls the original value. Otherwise it works as the override
+      writes it with the base setter (component_paths_5.md: 5.1.7, 5.4.2). If counting is off, the wrapper only calls the original value. Otherwise it works as the override
       of item: 6.7 (component_paths_5.md: 5.4.3). Step 10 uses the code that makes the wrapper for the attribute test.
    9. **Exceptions.** The mechanisms handle only `Exception`. Another exception, for example
       `KeyboardInterrupt`, passes without an end of the call (component_paths_5.md: 5.5.6). The exception of a call reaches the
@@ -158,6 +158,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       through open selected calls of two elements gives each call its own end with the exception (component_paths_5.md: 5.5.7).
    5. The behavior of Q09.1 and Q09.2: one subclass for each class in one table, and no table at module level; an
       observer that returns `None` as its token gets its `call_ended()` call.
+   6. The base setter and the class setter (component_paths_5.md: 5.1.7-5.1.8): for a callable object and for an owner object whose class forwards assignments to another object, and for a callable object whose class defines its own `__class__`, the installation changes only the callable object or the owner object, and the calls reach the handler.
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
       `python -m pytest cpu/test_interception.py` ([harness_tests.md](../harness_tests.md): 3.3).

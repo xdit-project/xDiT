@@ -26,6 +26,8 @@ See [component_paths.md](component_paths.md)
    prefetch during the loading
    ([meta_load.py:1640](../../../xfuser/model_executor/models/runner_models/loading/meta_load.py#L1640-L1640)) and a
    watchdog of SDMA ([transport.py:419](../../../xfuser/core/distributed/sdma/transport.py#L419-L419)).
+7. **Base setter.** The path checks ([component_paths_4.md](component_paths_4.md): 4.2.4.3) and the tracker write an attribute wrapper with the *base setter*: `object.__setattr__(target, name, value)`, or `type.__setattr__(target, name, value)` if the target is a class. The path checks delete an attribute with the *base deleter*: `object.__delattr__(target, name)`, or `type.__delattr__(target, name)` if the target is a class. Reason: `setattr()` runs a `__setattr__` that the class of the target defines, which can raise or write to another object. The wrapper is then not in the instance dictionary of the owner object (CP85.3), and the undo of the path checks misses it. Example: the scheduler wrappers of xDiT forward an assignment to the wrapped scheduler ([scheduler-setattr-forwarding.md](_facts/scheduler-setattr-forwarding.md)). The base setter raises `TypeError` for an object whose C type has its own setter, for example `threading.local`.
+8. **Class setter.** The path checks (component_paths_4.md: 4.2.4.2) and the tracker change the class of an object for a class swap with the *class setter*: `object.__dict__["__class__"].__set__(obj, cls)`, the setter that `object` defines for `__class__`. It also works if `obj` is a class whose metaclass is not `type`. Reason: an assignment `obj.__class__ = cls` runs a `__setattr__` or a `__class__` that the class of `obj` defines, and the base setter (item: 5.1.7) still runs such a `__class__`. This code can raise, change another object, or leave the class of `obj` unchanged without an exception. The calls of `obj` then do not reach the tracker ([own-class-attribute-swap.md](_facts/own-class-attribute-swap.md)). The class setter raises `TypeError` if Python does not permit the change, for example for a `functools.partial` object.
 
 ### 5.2 Modules: hooks (CP85.1)
 
@@ -73,7 +75,7 @@ See [component_paths.md](component_paths.md)
 
 ### 5.3 Other objects of the object rule: class swap (CP85.2)
 
-1. The tracker sets the class of the object to a subclass of its class: `obj.__class__ = <subclass>`.
+1. The tracker sets the class of the object to a subclass of its class with the class setter (item: 5.1.8).
 2. The subclass:
    1. is made by a call of the metaclass of the original class, `type(cls)(cls.__name__, (cls,), namespace)`, as a
       `class` statement with the base `cls` makes a class: the subclass gets the metaclass of the original class, for
@@ -101,7 +103,7 @@ See [component_paths.md](component_paths.md)
       copies no other attribute of the bound original. Reason: `functools.wraps` would copy names that a function can
       refuse, for example a `__name__` that is not a `str`, and the `__signature__` of the function of a bound method,
       which holds the receiver ([wraps-metadata-pitfalls.md](_facts/wraps-metadata-pitfalls.md));
-   5. is made once for each original class (CP85.2.2). The table of the `PathResolution` ([component_paths_4.md](component_paths_4.md): 4.1.3.3) maps the
+   5. is made once for each original class (CP85.2.2). The table of the `PathResolution` (component_paths_4.md: 4.1.3.3) maps the
       original class to the subclass. It also notes each class for which the subclass cannot be made.
 3. The override calls the original `__call__` as Python calls it without the class swap:
    `cls.__call__(self, *args, **kwargs)` for a plain function, and otherwise the bound original `__call__` of item: 5.3.2.4. It does only this if counting is off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
@@ -118,8 +120,7 @@ See [component_paths.md](component_paths.md)
 2. The wrapper is a function made with `functools.wraps(<original value>)`, so that `inspect.signature` gives the
    signature of the original value (CP85.3). It keeps no `__signature__` that `functools.wraps` copies. Reason: for a
    bound method, this is the `__signature__` of its function, which holds `self`, and `inspect.signature` stops at it
-   before it follows `__wrapped__` (wraps-metadata-pitfalls.md). The tracker sets
-   the wrapper with `setattr(owner, name, wrapper)`.
+   before it follows `__wrapped__` (wraps-metadata-pitfalls.md). The tracker writes the wrapper to the attribute of the owner object with the base setter (item: 5.1.7).
 3. If counting is off, the wrapper only calls the original value. Otherwise, it works as the override of item: 5.3.4.
 4. A call through a reference that code saved before the installation does not count (CP15). Example: the
    initialization of xDiT saves `original_decode = vae.decode`

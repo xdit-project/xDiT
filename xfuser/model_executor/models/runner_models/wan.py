@@ -107,11 +107,11 @@ class xFuserWanModel(xFuserModel):
         return super()._compile_warmup_steps(input_args)
 
     def _compiles_vae_decoder(self) -> bool:
-        """Compile the Wan VAE decoder alongside the transformers."""
+        """Compile the Wan VAE decoder alongside the transformers, also as DistVAE shards it."""
         return True
 
     def _vae_decoder_compile_options(self) -> dict:
-        return {"nhwc_convs": True}
+        return {"nhwc_convs": True, "distvae": True}
 
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:

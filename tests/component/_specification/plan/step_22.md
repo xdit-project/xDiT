@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL140.
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.5-2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_5_1.md](../instance_a_5_1.md): 5.1.4, [instance_a_8.md](../instance_a_8.md): 8.2;
       [index.md](../index.md): 3.1.1.
-   3. [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 4, 5, 11 and 16).
+   3. [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 4-5, 11, 16.
    4. Gate locations: the table of Step 17 for E17.8; the table of Step 01 for E01.1 and E01.2.
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -22,7 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 6. **Scope and key invariants.**
    1. The module has a factory that `XDITTEST_RUNNER_FACTORY=<module>:<qualified name>` names
       (instance_a_2_2.md: 2.2.6). The tests of the harness can build components themselves
-      (HL20; [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 5).
+      (HL20; su_harness_tests_new_file.md: 5).
    2. Contract (instance_a_2_2.md: 2.2.6.1): `factory(args)` gets the `dict` of the parsed
       flags and returns an object with the attributes `config` and `model` and the methods `print_args(args)`,
       `preprocess_args(args) -> dict`, `initialize(input_args)`, `run(input_args)` and `cleanup()`, with the
@@ -33,7 +33,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          test cases start at it. Its components follow Q22.1.
       3. `initialize()` initializes the default process group of `torch.distributed` with the backend `gloo` and
          sets no device (instance_a_2_2.md: 2.2.6.1.3;
-         [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16). The rank number and the world size
+         su_harness_tests_new_file.md: 16). The rank number and the world size
          of the group are those that torchrun gives to the rank (instance_a_2_2.md: 2.2.5), so the check of instance_a_4.md: 4.3
          passes.
       4. `run(input_args)` calls the components of `model` on each rank. The rank program ignores its return
@@ -49,7 +49,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    6. Not in this step:
       1. the fault injection, the control of the faults (E46.1), the content of E46.4 beyond the answer to Q22.1,
          and the replacement of the functions of `device.py` in the rank process
-         ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.6), which are in Step 47;
+         (su_harness_tests_new_file.md: 22.6), which are in Step 47;
       2. what the fake runner holds for the weight cast and the replays of B (E32.7 of Step 32 and Q40.1 of Step
          36), which Step 40 adds;
       3. the runs with several ranks under torchrun (Step 30 has such runs).

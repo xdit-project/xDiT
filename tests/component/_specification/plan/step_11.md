@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: CP80.5 ([requirements_CP.md](../requirements_CP.md)), CP85.4, CP120, CP140.
    2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.3-3.4 and [component_paths_4.md](../component_paths_4.md): 4.1, 4.3-4.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.2).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.2.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**

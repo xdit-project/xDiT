@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. Requirements: IB18, IB20, HL40 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.4, [instance_a_4.md](../instance_a_4.md): 4.3-4.4;
       [test_definition_4.md](../test_definition_4.md): 4.1.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 5, 13.3, 14).
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 5, 13.3, 14.
    4. Gate locations: E32.3, E32.4, E32.7 ([step_32.md](step_32.md): 6); E23.1 (Step 23); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -41,7 +41,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    5. IB20 requires a load in bf16, or in the dtype of A if that dtype is more precise, and no load of a
       checkpoint in the reference dtype, unless this dtype is the one that A uses. B loads the model with the code
       of A, so the weights load in the dtypes that the runner model uses
-      ([spec_update.md](../../spec_update.md) `instance_b.md`: 14). The location of E23.1 says if the load needs
+      (su_instance_b.md: 14). The location of E23.1 says if the load needs
       an extension point:
       1. if it adds a load extension point, this step implements the method of `InstanceB` for it, as the
          location says (Step 24 has the method of the base class, and Step 28 has the call);

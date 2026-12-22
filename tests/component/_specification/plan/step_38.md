@@ -12,8 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: RL80 ([requirements_RL.md](../requirements_RL.md)), RL120, IB10.6 ([requirements_IB.md](../requirements_IB.md)), HLS17 rows 20, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.1.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4; [index.md](../index.md): 3.4.2.2.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 8, 12, 13.5, 13.6, 13.7; `files.md`:
-      16).
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 8, 12, 13.5-13.7; [su_files.md](../../su_files.md): 16.
    4. Gate locations: E36.1-E36.3 ([step_36.md](step_36.md): 6); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -51,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       of Step 37:
       1. DUMPED records of two cases, in file order;
       2. a call with DUMPED and then CASE_CALLS_MISMATCH: the call is in both lists of the first item and in the
-         second item ([spec_update.md](../../spec_update.md) `instance_b.md`: 12.4);
+         second item (su_instance_b.md: 12.4);
       3. a log with a line that the launcher terminated and with records of the launcher;
       4. a log that the launcher created, with `started=false` only: three empty lists;
       5. two DUMPED records with one call identifier, and a `call` that is not a `str`: the exception of Q38.2;

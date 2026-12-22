@@ -34,9 +34,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          4. the failure text lists all independent reasons (PM50); the TM20 text lists, for each call, the outputs
             without a name and the names without an output (TM20);
          5. the error of PM10.1 includes the reason that the launcher prints to stderr (TD140;
-            [spec_update.md](../../spec_update.md) `pytest_integration.md`: 10);
-         6. the texts show the status identifiers (HLS10, PM70; [spec_update.md](../../spec_update.md)
-            `statuses.md`: 3);
+            [su_pytest_integration.md](../../su_pytest_integration.md): 10);
+         6. the texts show the status identifiers (HLS10, PM70; [su_statuses.md](../../su_statuses.md): 3);
          7. these points belong to other entities, and this entity does not ask them again: the channel of the
             warnings is E62.8, and the fixture that raises the error of PM10.1 is E62.10 (Step 62); the
             `reason=` texts of the instance-level HANGED and CRASHED, which the PM85 text shows, are E52.9, and the
@@ -75,14 +74,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1), which is a rule for the rank logs only.
       2. Fixed by the sources: the fields (TM70); the timestamp format `YYYY-MM-DDThh:mm:ssZ` in UTC (TM70.1); one
          record for each run of the test function that computed at least one metric value, and no change of the file
-         otherwise (TM60; [spec_update.md](../../spec_update.md) `checks.md`: 4); the path (PI20.2.2,
+         otherwise (TM60; [su_checks.md](../../su_checks.md): 4); the path (PI20.2.2,
          `metrics_file_path()` of [Appendix A](../requirements_appendix_a.md)); strict JSON, and the strings `"NaN"`,
          `"Infinity"` and `"-Infinity"` only in the float-typed metric value fields (HL160;
-         [spec_update.md](../../spec_update.md) `files.md`: 11); a tolerance value is finite
+         [su_files.md](../../su_files.md): 11); a tolerance value is finite
          (test_definition_5_1.md: 5.1.4). Defined by another entity, and not asked
          again here: `ensure_ascii` of the metrics file follows the location of E13.3 (Step 13); E13.3.1.3 asks
          whether one value applies to every JSON text of the harness. A call identifier and an output name can
-         contain characters other than ASCII ([spec_update.md](../../spec_update.md) `files.md`: 10).
+         contain characters other than ASCII (su_files.md: 10).
       3. Candidate owning file: `files.md` (index.md: 6.3.6: "the metrics file"). Candidate;
          the user decides.
       4. Used by: Steps 70, 71, and Step 78 (its tests assert the records of the metrics file).
@@ -116,7 +115,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       2. Fixed by the sources: the flag says whether the fidelity check passed (TM70.5.2), so it is true for
          FIDELITY_PASSED and false for FIDELITY_FAILED; the fidelity check override flag changes only the outcome
          (IA50).
-      3. Candidate owning file: `checks.md` ([spec_update.md](../../spec_update.md) `checks.md`, coverage line:
+      3. Candidate owning file: `checks.md` (su_checks.md, coverage line:
          "TM60 and TM70 (what the test function writes)"). Candidate; the user decides.
       4. Used by: Steps 67, 70, 71.
       5. User decisions: none.
@@ -130,7 +129,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          3. integer and `bool` tensors: TM10 gives the metrics to tensors, and float64 (TM30) is not exact for
             integers above 2^53;
          4. `float8` tensors: how the test function converts them to float64, and what it does if the conversion
-            fails ([spec_update.md](../../spec_update.md) `checks.md`: 11);
+            fails (su_checks.md: 11);
          5. a leaf that is a subclass of `float`, for example `numpy.float64`
             ([save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md)): compared as a `float` or
             not, also when A has a `float` and B has a `numpy.float64`;
@@ -150,16 +149,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          (test_definition_5_1.md: 5.1.6.1); float64 on the CPU, for each rank and call
          (TM30); a NaN or an Inf in A or in B fails the case (TM35, HL150); a metric passes only if it is strictly
          below its tolerance, a NaN metric fails, and no negated comparison is used
-         (test_definition_5_1.md: 5.1.4; [spec_update.md](../../spec_update.md)
-         `checks.md`: 10); a tolerance of 0 never passes and the harness does not reject it
+         (test_definition_5_1.md: 5.1.4; su_checks.md: 10); a tolerance of 0 never passes and the harness does not reject it
          (test_definition_5_1.md: 5.1.4); the structure of TM35 is the set of the output
-         names ([spec_update.md](../../spec_update.md) `checks.md`: 12); an outputs file holds no quantized, sub-byte
+         names (su_checks.md: 12); an outputs file holds no quantized, sub-byte
          integer, `float4_e2m1fn_x2` or `bits*` tensor (instance_a_5_4.md: 5.4.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.2).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
       4. Used by: Step 69 (the comparison) and Step 71 (what the test function reports and records for such an
          output).
       5. User decisions: the strict comparison (2026-12-01) and the structure as the set of the output
-         names ([spec_update.md](../../spec_update.md) `checks.md`: 10, 12).
+         names (su_checks.md: 10, 12).
    7. **E65.7: interfaces between the aggregate, the outcome resolver, the check runner and the fixtures.**
       1. Undefined:
          1. the type that Step 66 returns for one configuration (for each instance: N or "no records"; for each rank,
@@ -175,9 +173,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          of the mapping (PM10): the case fixture gives the outcomes error and skipped and issues the warnings, and
          the test function gives the outcomes passed and failed
          (index.md: 3.6.3-3.6.4, 4.6-4.7;
-         [spec_update.md](../../spec_update.md) `pytest_integration.md`: 9, 10, 12). The test function gets the
-         results of the configuration fixture and the rank logs ([spec_update.md](../../spec_update.md)
-         `checks.md`: 3). Defined by other entities, and not asked again here: E62.3 (Step 62) defines the result
+         su_pytest_integration.md: 9-10, 12). The test function gets the
+         results of the configuration fixture and the rank logs (su_checks.md: 3). Defined by other entities, and not asked again here: E62.3 (Step 62) defines the result
          object of the configuration fixture and what `xdittest_case` gives to `test_c`; the types of this entity
          must agree with it. Item 1.2 of E62.3 asks whether the configuration fixture reads and aggregates the rank
          logs one time (TD40: "processes results") or each case fixture reads them (PM20: "the case fixture
@@ -211,15 +208,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          and who guarantees that no process of the instance writes the file; this entity does not ask these points
          again.
       3. Candidate owning file: `files.md` for item: 3.8.1.2-3.8.1.3, `pytest_integration.md` for item: 3.8.1.1
-         ([spec_update.md](../../spec_update.md), coverage lines of the sections `files.md` and
-         `pytest_integration.md`). Candidate; the user decides.
+         (coverage lines of su_files.md and su_pytest_integration.md). Candidate; the user decides.
       4. Used by: Steps 72, 77, 78.
       5. User decisions: none.
    9. **E65.9: failed read of an outputs file in the test function.**
       1. Undefined: what the test function does when `read_outputs()` raises for a file of a comparable pair (the
          text of the failure, whether the other pairs still run, and what the metrics file record holds for the pair).
       2. Fixed by the sources: the test function reads both files with `read_outputs()`, and the specification must
-         say what a failed read does ([spec_update.md](../../spec_update.md) `checks.md`: 12); the read validates
+         say what a failed read does (su_checks.md: 12); the read validates
          the file, and its error names `TORCH_FORCE_WEIGHTS_ONLY_LOAD` when that variable caused the failure, also
          for the reads of the pytest part in a rerun (instance_a_7_4.md: 7.4.2-7.4.4); the
          test runs as many checks as possible before it fails (PM60).
@@ -231,7 +227,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    10. **E65.10: report of the metric values.**
        1. Undefined: whether the metrics file alone meets "The test always reports its metric values, also when it
           passes" (TM30), or the test also shows the values in the pytest report; and whether `record_property` stays
-          ([spec_update.md](../../spec_update.md) `checks.md`: 7).
+          (su_checks.md: 7).
        2. Fixed by the sources: TM30; a run without a metric value writes no record (TM60). The design basis
           ([pytest_integration.md](../pytest_integration.md) section 5.3) uses `record_property`, which is not in the
           requirements.
@@ -256,7 +252,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    2. Step 67:
       1. **Q67.1.** What do PM20 and PM40.4 use as the ranks when the logs of rank 0 of A and of B give different
          values of N? Evidence: HL120 requires the same N for A and B and gives the pytest part N for each instance,
-         with no rule for a difference; [spec_update.md](../../spec_update.md) (`processes.md`: 19) only recommends a
+         with no rule for a difference; [su_processes.md](../../su_processes.md): 19 only recommends a
          check in the launcher of B ("Ask the user"). Item 2.2 of E32.5 (Step 32) asks where the equality of N is
          checked; this question does not ask that point again. If the definition at the location of E32.5 also
          answers this question, record that location as the answer.

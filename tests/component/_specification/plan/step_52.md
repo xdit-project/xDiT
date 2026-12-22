@@ -26,28 +26,27 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             a value into the input.
          5. The command line of the launcher. [processes.md](../processes.md) section 1.3 says
             "`python -m harness.launcher` with the instance name, the configuration and the absolute data directory".
-            This list differs from the content list of [spec_update.md](../../spec_update.md) (`processes.md`: 12).
+            This list differs from the content list of [su_processes.md](../../su_processes.md): 12.
          6. Not asked here: the value of `ensure_ascii` for the text of the input, and if the decode rejects the
             literals `NaN`, `Infinity` and `-Infinity` and an object that has one key two times. E13.3.1.3
             and E13.5 (Step 13) hold these questions, and the launcher input follows their locations.
       2. Fixed by the sources:
          1. The content: the instance, `config_dir`, the xDiT settings of the instance, `expected_flags`,
             `expected_fields`, the selected cases, the deadlines, and in B the field `reference`
-            ([spec_update.md](../../spec_update.md) `processes.md`: 12).
+            (su_processes.md: 12).
          2. The xDiT settings go to the launcher as strict JSON (`allow_nan=False`, HL160, no float-string decoding;
-            [spec_update.md](../../spec_update.md) `processes.md`: 9.1). All fields of the merged xDiT settings hold
+            su_processes.md: 9.1). All fields of the merged xDiT settings hold
             only JSON types and finite floats ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.4).
          3. The launcher gets `num_gpus` absent, `None`, or a positive `int`
-            ([spec_update.md](../../spec_update.md) `processes.md`: 8; test_definition_3_1.md: 3.1.4.5).
+            (su_processes.md: 8; test_definition_3_1.md: 3.1.4.5).
          4. The configuration fixture makes `expected_flags`, `expected_fields` and `reference`, and the launcher
             builds the rank input from its own input (instance_a_2_2.md: 2.2.1;
-            [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8).
+            [su_pytest_integration.md](../../su_pytest_integration.md): 8).
          5. `config_dir` is the absolute path of the configuration directory, and the cases are the selected cases in
             the order of `components` (instance_a_2_2.md: 2.2.3).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 55, 58, 59, 60, 61, 76.
-      5. User decisions: strict JSON for the xDiT settings ([spec_update.md](../../spec_update.md) `processes.md`:
-         9.1).
+      5. User decisions: strict JSON for the xDiT settings (su_processes.md: 9.1).
    2. **E52.2: the encoding and the defaults of the deadlines.**
       1. Undefined:
          1. The JSON form of the six deadlines: key names, unit and type. `datetime.timedelta` has no JSON form.
@@ -103,7 +102,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          1. A missed deadline gives a warning message, and the launcher kills the instance and all its descendant
             processes (TD110).
          2. The harness has no weaker guarantees for the child processes and for the visibility of their console
-            output than the prototype (HL130; [spec_update.md](../../spec_update.md) `prototype_changes.md`: 5).
+            output than the prototype (HL130; [su_prototype_changes.md](../../su_prototype_changes.md): 5).
          3. Design basis: the configuration fixture starts each launcher through `run_in_pty()`, and the supervisor
             kills every leftover process at the end ([processes.md](../processes.md) section 1.2). The launcher is
             the parent of torchrun and enforces the deadlines (section 4.1). On a missed deadline, the launcher stops
@@ -111,7 +110,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             (section 4.5). `run_in_pty()` needs no stop handle ([prototype_changes.md](../prototype_changes.md)
             section 2.3.2).
          4. A rank that does not exit after `finished=true` is killed after the deadline of TD100.4
-            ([spec_update.md](../../spec_update.md) `processes.md`: 14.2).
+            (su_processes.md: 14.2).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 54, 57, 58, 59, 61, 76.
       5. User decisions: none.
@@ -150,8 +149,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             The docstring of `parse_rank_log_name()` in
             [requirements_appendix_a.md:211](../requirements_appendix_a.md#L211-L211) says "Also the launcher's
             filter for rank logs (RL10)". RL10 gives the pattern `<instance_id>_rank_*.jsonl`, and so do
-            [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1 and [spec_update.md](../../spec_update.md)
-            (`processes.md`: 11.3, user decision). The function rejects names that the pattern matches, for example
+            [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1 and su_processes.md: 11.3, user decision. The function rejects names that the pattern matches, for example
             `A_rank_01.jsonl` and `A_rank_x.jsonl`. Which text changes? Step 55 uses the pattern.
       2. Fixed by the sources:
          1. The launcher exits with 0 when it worked. A nonzero exit means that the launcher failed, found rank logs
@@ -166,7 +164,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 55, 57, 58, 59, 60.
       5. User decisions: the failures of the checks before torchrun are launcher failures
-         ([spec_update.md](../../spec_update.md) `processes.md`: 11.1, 11.3, 17, 18, 24).
+         (su_processes.md: 11.1, 11.3, 17-18, 24).
    6. **E52.6: the polling interval.**
       1. Undefined:
          1. The time between two reads of the rank logs. The launcher detects a missed deadline at most one interval
@@ -194,9 +192,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             ([terminal.py:215-222](../../_prototypes/pytest_integration/terminal.py#L215-L222)). A separate file
             descriptor thus needs a change in both places. A file in `config_dir` needs none.
       2. Fixed by the sources: the launcher prints the reason of a nonzero exit to stderr, and the message of the pytest
-         error includes the reason (TD140; [spec_update.md](../../spec_update.md) `processes.md`: 22;
-         `pytest_integration.md`: 10). The message of an error of the HL120 steps must reach the user
-         ([spec_update.md](../../spec_update.md) `processes.md`: 9.6).
+         error includes the reason (TD140; su_processes.md: 22;
+         su_pytest_integration.md: 10). The message of an error of the HL120 steps must reach the user
+         (su_processes.md: 9.6).
       3. Candidate owning file: [processes.md](../processes.md), with the reading side in
          [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 54, 55, 58, 60, 76.
@@ -205,20 +203,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       1. Undefined:
          1. If the launcher does more than nothing, for example a note in the `reason=` of CRASHED, or a warning for
             a configured deadline above 10 minutes.
-         2. The document that tells the user about the limitation. [spec_update.md](../../spec_update.md)
-            (`processes.md`: 20) says "Document this as a version-1 limitation".
+         2. The document that tells the user about the limitation. su_processes.md: 20 says "Document this as a version-1 limitation".
          3. What M3 does when B waits longer than 10 minutes in a barrier and ends as CRASHED.
       2. Fixed by the sources: a rank that waits longer than 10 minutes in a barrier or collective of the default NCCL
          process group ends as a crash before a longer deadline ends, so the instance gets CRASHED and not HANGED
-         ([instance_a_6_5.md](../instance_a_6_5.md): 6.5.3; [spec_update.md](../../spec_update.md) `processes.md`:
-         20; [torch-nccl-barrier-timeout.md](../_facts/torch-nccl-barrier-timeout.md), which says that no run
+         ([instance_a_6_5.md](../instance_a_6_5.md): 6.5.3; su_processes.md: 20; [torch-nccl-barrier-timeout.md](../_facts/torch-nccl-barrier-timeout.md), which says that no run
          showed the timeout). The defaults of B are 20 minutes for `run` and 10 minutes for `since_last_record`
          (test_definition_6.md: 6.1). The `gloo` backend of the CPU tests has a
          30-minute default (_facts/torch-nccl-barrier-timeout.md: fact 1), so the CPU tests cannot show this behavior.
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 56, 58, 59, 61, 84.
       5. User decisions: the limitation is documented and not removed in version 1
-         ([spec_update.md](../../spec_update.md) `processes.md`: 20).
+         (su_processes.md: 20).
    9. **E52.9: the texts of the launcher.**
       1. Undefined:
          1. The content of the `reason=` of the instance-level HANGED beyond the name of the missed deadline: the
@@ -229,8 +225,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          3. The text and the stream of the warning message of TD110.
       2. Fixed by the sources: for HANGED the reason names the missed deadline of TD100, and for CRASHED it gives the
          exit code or the signal (TD120.2.1). Each rank log gets the instance-level record (TD120.2). The PM85 warning
-         shows the reason. The launcher sees only the exit code of torchrun ([spec_update.md](../../spec_update.md)
-         `processes.md`: 13).
+         shows the reason. The launcher sees only the exit code of torchrun (su_processes.md: 13).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 56, 57, 58, 59.
       5. User decisions: none.
@@ -239,16 +234,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    2. Step 54: none. Its content follows from E52.3, E52.4 and E52.7.
    3. Step 55:
       1. **Q55.1.** What is the reason of the launcher failure for an exit of the argument parser? Evidence: HL120
-         and [spec_update.md](../../spec_update.md) (`processes.md`: 9.6) say that the exit is a launcher failure
+         and su_processes.md: 9.6 say that the exit is a launcher failure
          and that its message must reach the user. The parser ends with `SystemExit(2)` for an argument that it does
-         not know and with `SystemExit(0)` for `--help` ([spec_update.md](../../spec_update.md)
-         `future_work/index.md`: 12). A probe with Python 3.12.3 and `_launcher_parser()` of `xfuser/cli.py` shows
+         not know and with `SystemExit(0)` for `--help` ([su_future_work_index.md](../../su_future_work_index.md): 12). A probe with Python 3.12.3 and `_launcher_parser()` of `xfuser/cli.py` shows
          that argparse prints its text itself before the exit: the usage of all options and the error to stderr, and
          a help text of about 33 kB to stdout. No source says if the reason on the channel of E52.7 holds the
          argparse text, or what it says for `SystemExit(0)`.
       2. **Q55.2.** Does the `PYTHONOPTIMIZE` check reject a value that `int()` reads as 0 and CPython does not?
-         Evidence: index.md: 4.4.1 and [spec_update.md](../../spec_update.md) (`processes.md`:
-         11.1) permit a value that `int()` reads as 0. With `PYTHONOPTIMIZE=0_0`, `int()` gives 0, but a probe with
+         Evidence: index.md: 4.4.1 and su_processes.md: 11.1 permit a value that `int()` reads as 0. With `PYTHONOPTIMIZE=0_0`, `int()` gives 0, but a probe with
          Python 3.12.3 gives `__debug__ == False`, so the `assert` checks of
          [instance_a_3_3.md](../instance_a_3_3.md): 3.3.3.1 are off.
    4. Step 56:
@@ -257,7 +250,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          the moment and does not define it, and it speaks only of a log file that the rank did not create yet.
       2. **Q56.2.** Does TD100.4 apply to a rank that wrote `finished=true` and exited, while another rank is in
          phase=cleanup? Evidence: TD100 says "After `finished=true`, only item 4 applies", and
-         [spec_update.md](../../spec_update.md) (`processes.md`: 14.2) speaks only of a rank that does not exit. The
+         su_processes.md: 14.2 speaks only of a rank that does not exit. The
          launcher sees only torchrun, not the rank processes. With the defaults, `cleanup` (2 minutes) is shorter
          than `since_last_record` (5 or 10 minutes), so the case needs a configuration with `cleanup` above
          `since_last_record`. test_definition_6.md: 6.4 has a rule of this kind only

@@ -30,8 +30,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       instance_a_5_3.md: 5.3.4-5.3.7), 5.5.1, 7.2.2.3, 7.5; the definitions that the location table of Step 17 names for E17.2, E17.4,
       E17.5 and E17.6.
    3. Facts: [save-nondivisible-storage.md](../_facts/save-nondivisible-storage.md).
-   4. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 13.3, 18; `instance_b.md`: 19.6;
-      `harness_tests.md (new file)`: 21.2, 21.3, 21.5, 21.6, 22.11, and 24.6 only with option 2 of Q20.1).
+   4. Handover notes: [su_files.md](../../su_files.md): 13.3, 18; [su_instance_b.md](../../su_instance_b.md): 19.6;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.2-21.3, 21.5-21.6, 22.11, and su_harness_tests_new_file.md: 24.6 only with option 2 of Q20.1.
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q44.1: not answered (asked in Step 42).
@@ -56,8 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          The tensors of one dtype keep their storage sharing and their storage sizes (FD30.1);
       4. if `t.is_conj()`, the tensor of the save is `.conj()` of the tensor that `set_()` makes. If `type(t)` is
          `torch.nn.Parameter`, it is `torch.nn.Parameter(tensor, requires_grad=t.requires_grad)`. `requires_grad`
-         of a plain `torch.Tensor` and `t.__dict__` are ignored ([spec_update.md](../../spec_update.md)
-         `instance_b.md`: 19.6);
+         of a plain `torch.Tensor` and `t.__dict__` are ignored (su_instance_b.md: 19.6);
       5. `save_inputs()` adds a warning that names the inputs of the kept dtype and the inputs of each dtype with a
          clone;
       6. an exception of a clone leaves `save_inputs()`, so the capture makes the call UNSUPPORTED
@@ -92,11 +91,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          ([instance_a_7_3.md](../instance_a_7_3.md): 7.3.5, instance_a_7_5.md: 7.5.4).
    7. The signature `save_inputs(path, args, kwargs, rng_states) -> list[str]` and the payload of the inputs file
       (E17.2) do not change in this step: the data pointers are in the file from Step 19 on
-      ([spec_update.md](../../spec_update.md) `files.md`: 18). The capture (Step 25) already puts the warnings that
+      (su_files.md: 18). The capture (Step 25) already puts the warnings that
       `save_inputs()` returns into the record of the call (FD30.6). For `alignment_warnings()`, the answer to
       Q20.1 (Step 17; [step_20.md](step_20.md): 5) decides which step holds three things: the call of the function in
       `replay.py`; the test of the warnings in the record that ends the procedure
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.6); and the defect test for an
+      (su_harness_tests_new_file.md: 24.6); and the defect test for an
       exception of the function (instance_a_7_3.md: 7.3.5):
       1. option 1 (Step 20 holds the function with the signature of instance_a_7_5.md: 7.5
          and an empty result): Step 27 holds the call and the two tests ([step_27.md](step_27.md): 6.3.3, 8.7, 8.9).
@@ -121,18 +120,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. Overlap: three storages with the ranges of the form [0, 100), [10, 20) and [30, 40) are one group with one
       warning; storages of 0 bytes are not in a group; storages that do not overlap give no warning; two storages
       that overlap (a slice of an `UntypedStorage`) give a warning and are separate storages after the read
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.2, 21.3).
-   2. Views of one storage with two dtypes ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.2):
+      (su_harness_tests_new_file.md: 21.2-21.3).
+   2. Views of one storage with two dtypes (su_harness_tests_new_file.md: 21.2):
       no exception of `torch.save()`; one warning; after the read, the tensors of each dtype are on their own shared
       storage, with the sizes, the strides, the storage offsets and the values of the run; the dtype with the largest
       total `nbytes` keeps its storages; the tie rule; one clone for each `(dtype, storage)` pair. This test takes the
       place of the test of step_19.md: 8.4 for the state before this step (the `RuntimeError` of `torch.save()`
       leaves `save_inputs()`): this step removes that test from the test file of Step 19 (item: 3.5).
    3. Two storages that start at the same address with different dtypes: the warnings of item: 8.1-8.2, and separate
-      storages after the read ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.2).
+      storages after the read (su_harness_tests_new_file.md: 21.2).
    4. A cloned input with the conj bit: the read gives the conj bit and the values of the input. A cloned input of
       the type `torch.nn.Parameter`: the read gives this type and `requires_grad` of the input
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.11).
+      (su_harness_tests_new_file.md: 22.11).
    5. After `save_inputs()`, the inputs of the call are the same objects on the same storages. The rebuild keeps
       one object for an object that the inputs contain two times, for each container of the closed set, with the
       dataclass cases of E17.5.
@@ -144,19 +143,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       of the read has no check; a tensor object in two places has one check, with the name of its first place; a
       name that is missing in `read.data_ptrs` raises. The test makes the difference of the remainders with a
       `ReadInputs` object whose `data_ptrs` it changes.
-   9. No alignment check for the tensors that the cast makes ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 21.5; instance_a_7_5.md: 7.5.2.2): the test reads an inputs
+   9. No alignment check for the tensors that the cast makes (su_harness_tests_new_file.md: 21.5; instance_a_7_5.md: 7.5.2.2): the test reads an inputs
       file, calls `InstanceB.cast_inputs_of_a()` (Step 39) on the arguments of the read, and changes `data_ptrs` of the
       read so that each remainder differs. `alignment_warnings()` gives a warning for each tensor that the cast did not
       make, and none for a tensor that the cast made.
    10. Inputs with views of one storage with two dtypes and with two storages that overlap: one call of `save_inputs()`
-       returns both warnings ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.6). The test of
+       returns both warnings (su_harness_tests_new_file.md: 21.6). The test of
        the records is in Step 48.
    11. Only with option 2 of Q20.1 (item: 6.7.2), in the test file of Step 27 and with the stand-ins of the tests of
        Step 27:
        1. with a stand-in for `alignment_warnings()` that returns two warnings, both are in the record that ends
           the procedure, PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE have none, and the next record of the
-          call has none ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.6 and 24.6;
+          call has none (su_harness_tests_new_file.md: 21.6, 24.6;
           instance_a_7_2.md: 7.2.8);
        2. an exception of `alignment_warnings()` leaves `replay_phase()`, and the call has no failure status
           (instance_a_7_3.md: 7.3.5).

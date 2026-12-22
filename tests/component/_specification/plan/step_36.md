@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. Fixed by the sources:
          1. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`. Its module imports
             no torch at module level, because `harness/instance_b.py` uses it
-            ([spec_update.md](../../spec_update.md) `files.md`: 16;
+            ([su_files.md](../../su_files.md): 16;
             [instance_a_2_3.md](../instance_a_2_3.md): 2.3, 2.3.3).
          2. A record is one line of strict JSON that ends with `\n`, in a file with the encoding `utf-8`
             ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2).
@@ -23,7 +23,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             ([instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.1).
          4. The launcher reads the rank logs periodically while the instance runs (TD110), and it reads all rank
             logs after the instance ends (TD120). It does not read a line without `\n` as a record
-            ([spec_update.md](../../spec_update.md) `processes.md`: 15).
+            ([su_processes.md](../../su_processes.md): 15).
          5. Each caller takes the set of the ranks from N and never from the files that exist (HL120, RL10).
       2. Undefined:
          1. The names, the signatures and the result types of the read of a whole file and of the offset-based
@@ -44,10 +44,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. Fixed by the sources:
          1. After a kill, the last line of a rank log can have no `\n`. The launcher starts its own records on
             a line of their own. The line of the rank then ends with `\n`, but it is not a valid record
-            ([spec_update.md](../../spec_update.md) `processes.md`: 15; `files.md`: 16).
+            (su_processes.md: 15; su_files.md: 16).
          2. The launcher, the pytest part and `InstanceB.after_run_shared()` skip that line. They still raise
             for an I/O error and for an unexpected corrupt record
-            ([spec_update.md](../../spec_update.md) `files.md`: 16;
+            (su_files.md: 16;
             instance_a_6_4.md: 6.4.1.2). E36.3 gives the rule for a file that does not
             exist.
       2. Undefined:
@@ -78,7 +78,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       2. Undefined:
          1. Where the rule of each caller lives: in a parameter of the reader, in separate functions, or in the
             caller, which then handles the exception of E36.1.2.3.
-         2. [spec_update.md](../../spec_update.md) (`files.md`: 16) says that the reader raises on missing files
+         2. su_files.md: 16 says that the reader raises on missing files
             also for the pytest part. HL120 says that such a log has no records. The requirements have the
             priority. The gate session reports this conflict, and the user decides the text of the specification.
       3. Candidate owning file (candidate; the user decides): `files.md`.
@@ -93,7 +93,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             each rank log (PI30).
          3. Each record has the UTC timestamp of RL10. The rank and the launcher delete nothing from the file
             (RL10).
-         4. The rank logs use strict JSON (HL160; [spec_update.md](../../spec_update.md) `files.md`: 14).
+         4. The rank logs use strict JSON (HL160; su_files.md: 14).
       2. Undefined:
          1. The name, the signature and the module of the helper.
          2. Do the appended records use the same encoder as the records of the rank (E13.1-E13.4: key names,
@@ -148,7 +148,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. Step 37: none. All open points of Step 37 are in E36.1-E36.5.
    2. Step 38:
       1. **Q38.1.** What does `dumped_call_settled()` do when the deletion of a file fails, for a file that does not
-         exist and for another `OSError`? Evidence: [spec_update.md](../../spec_update.md) (`instance_b.md`: 13.5)
+         exist and for another `OSError`? Evidence: [su_instance_b.md](../../su_instance_b.md): 13.5
          says "Decide what a failed deletion does". RL120 gives no rule. An exception of an extension point ends
          the rank ([instance_a_2_4.md](../instance_a_2_4.md): 2.4.2), and the launcher deletes the files that
          remain after B ends (TD150).
@@ -157,18 +157,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          instance_a_6_4.md: 6.4.1.1 says only "validates". Answered by the sources for
          `calls_not_found()` only: that function validates the same list for unique call identifiers with
          `ValueError` (instance_a_6_4.md: 6.4.2.2;
-         [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 10). The question asks only the
+         [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 10). The question asks only the
          types of `after_run_shared()`.
    3. Step 39:
       1. **Q39.1.** A container of the inputs that holds no tensor of the cast: is it the same object in the result,
          or a copy? Evidence: the contract of instance_a_2_4.md: 2.4.1 gives the rule for
          tensors only.
-      2. **Q39.2.** [spec_update.md](../../spec_update.md) (`instance_b.md`: 19.2) gives the algorithm of the cast
+      2. **Q39.2.** su_instance_b.md: 19.2 gives the algorithm of the cast
          (one cast of each whole storage, then `Tensor.set_()` for each view) as a recommendation, without the mark
          of a user decision. Is it the algorithm of version 1? Does the cast find the distinct storages by
          `storage._cdata`, as [instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.1 does for the save? Evidence: no
          source names the identity of a storage for the cast, and `_cdata` is a private attribute of torch.
-      3. **Q39.3.** [spec_update.md](../../spec_update.md) (`instance_b.md`: 19.6) requires the cast to keep the conj
+      3. **Q39.3.** su_instance_b.md: 19.6 requires the cast to keep the conj
          bit of a tensor that it rebuilds. Only a tensor with a complex dtype has the conj bit. If the location of
          E32.4 says that the helper casts no complex dtype, this code never runs. Does the step implement it?
       4. The rebuild of the containers is E17.5 and E17.6 (Step 17), not a question of this step. E17.6 also
@@ -177,8 +177,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. **Q40.1.** The test needs a fake runner whose component has at least one floating-point parameter and gets
          at least one floating-point input with fewer mantissa bits than the reference dtype. Otherwise the test
          cannot see the effects of IB20 and of RL100.2. Does Step 40 add this to the fake runner of Step 22, and
-         how does the test see the two effects? Evidence: [spec_update.md](../../spec_update.md)
-         (`harness_tests.md (new file)`: 4) gives only the topology of the fake runner, and no source says what its
+         how does the test see the two effects? Evidence: su_harness_tests_new_file.md: 4 gives only the topology of the fake runner, and no source says what its
          components compute. Q22.1 (Step 17) gives the components of the fake runner of Step 22, and E32.7 gives
          what the fake runner holds for the discovery; this question asks only what B adds to them. E46.4
          (Step 46) holds the content of the fake runner that the later tests need.

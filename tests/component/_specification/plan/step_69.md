@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2;
       [instance_a_5_4.md](../instance_a_5_4.md): 5.4.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.2, [instance_a_9.md](../instance_a_9.md): 9.
    3. Facts: [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md).
-   4. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 6, 9, 10, 11, 12; `files.md`: 9).
+   4. Handover notes: [su_checks.md](../../su_checks.md): 6, 9-12; [su_files.md](../../su_files.md): 9.
    5. Entities: E65.1, E65.2, E65.6 and E65.7 (Step 65).
 5. **Answers to single-step questions.**
    1. Q69.1: not answered (asked in Step 65).
@@ -26,10 +26,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       step reads no file.
    2. **Names** (TM20). For A and for B: the outputs without a configured name and the configured names without
       an output. The check covers each output, also an output that is not a tensor
-      (test_definition_5_1.md: 5.1.2; [spec_update.md](../../spec_update.md)
-      `checks.md`: 6).
+      (test_definition_5_1.md: 5.1.2; su_checks.md: 6).
    3. **Structure** (TM35). The sets of the output names of A and of B are equal. The structure is the set of the
-      names; the mappings keep no container types ([spec_update.md](../../spec_update.md) `checks.md`: 12).
+      names; the mappings keep no container types (su_checks.md: 12).
    4. **Leaves** (test_definition_5_1.md: 5.1.6). For each name that A, B and the
       configuration have:
       1. a tensor or a `float`: both values go to float64 on the CPU (TM30); the step checks A and B for NaN and
@@ -38,8 +37,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          check (TM10); a `float` is a 0-dimensional floating-point tensor (TM10);
       2. the tolerance checks: a metric passes only if `metric < tolerance`. The code uses this comparison and no
          negated one, so a NaN metric fails. A tolerance of 0 never passes, and the step does not reject it
-         (test_definition_5_1.md: 5.1.4; [spec_update.md](../../spec_update.md)
-         `checks.md`: 10). `abs` is the tolerance of the maximum absolute deviation and `rel` that of the relative L2
+         (test_definition_5_1.md: 5.1.4; su_checks.md: 10). `abs` is the tolerance of the maximum absolute deviation and `rel` that of the relative L2
          deviation (test_definition_5_1.md: 5.1.3);
       3. an `int`, a `bool`, a `str` or `None`: the values must be equal, and the `Tolerance` of the output is not
          used (TM10; test_definition_5_1.md: 5.1.6.2).

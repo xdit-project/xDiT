@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 4. **Authoritative references.**
    1. Requirements: HL90, HL70, IB10.1 ([requirements_IB.md](../requirements_IB.md)).
    2. Up-to-date specification: index.md: 2.1, 2.2.3-2.2.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 9, 15; `xdit_changes.md`: 6).
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 9, 15; [su_xdit_changes.md](../../su_xdit_changes.md): 6.
    4. Repository guidance: [AGENTS.md](../../../../AGENTS.md) of xDiT, with
       `.github/skills/documentation/SKILL.md` for a change of documentation. The testing skill does not apply
       (index.md: 1.4).
@@ -32,11 +32,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. Candidates. The list decides nothing; the user decides each candidate (Q51.1):
       1. xDiT sets the global `torch.backends.cuda.matmul.allow_tf32 = True` during a forward pass of one component
          and restores it afterwards. In B, this breaks the full fp32 matrix precision of IB10.1 for that component
-         ([spec_update.md](../../spec_update.md) `instance_b.md`: 15, an open question for the user). Q34.1
+         (su_instance_b.md: 15, an open question for the user). Q34.1
          (Step 32) asks the user what B does. This step holds the change only if that answer needs a change of
          xDiT;
       2. B keeps `gemm_config` and the advanced precision targets while it sets `gemm_quantization` to `none`
-         ([spec_update.md](../../spec_update.md) `instance_b.md`: 9);
+         (su_instance_b.md: 9);
       3. a fact of Step 03 or of Step 31: the interception, the dump or the replay of a component of the
          configurations needs a change of xDiT;
       4. a fact of Step 04 or of Step 41: B does not build or does not run with the vendor packages blocked and the
@@ -47,7 +47,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       change on the requirements, the specification, the plan and the code that exists. The agent changes xDiT only
       after the user approves that change.
    4. Not a candidate: the steps of `main()` of `xfuser/cli.py` stay in `main()` in version 1, and the launcher
-      copies their order ([spec_update.md](../../spec_update.md) `xdit_changes.md`: 6).
+      copies their order (su_xdit_changes.md: 6).
    5. If the user approves no change, the step is closed with "not needed", and the result names each candidate and
       the decision of the user for it.
    6. A need that shows after this step is closed, for example in Step 61 or in Step 83, follows

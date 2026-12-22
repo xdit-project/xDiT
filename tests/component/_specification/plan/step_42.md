@@ -78,7 +78,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          5. `pre_build_support_facts(actual)` and `support_facts(config)` of `harness/xdit_runner.py` build the
             object. They read only `actual` or `config` and `xfuser.core.attention.registry`, and no private
             attribute of `xFuserModelRunner` (instance_a_3_4.md: 3.4.2.2;
-            [spec_update.md](../../spec_update.md) `unsupported.md`: 10).
+            [su_unsupported.md](../../su_unsupported.md): 10).
          6. xDiT reads a backend name as the member name of `AttentionBackendType`, without regard to case
             ([test_definition_4.md](../test_definition_4.md): 4).
       3. Candidate owning file: instance_a_3_4.md: 3.4.2.2 (candidate; the user decides).
@@ -87,7 +87,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          43.
       5. User decisions: for each backend, `SupportFacts` holds the result of `Spec.unavailable()`, not
          vendor package names. instance_a_3_4.md: 3.4.2.2 says "the tuple of vendor package
-         names its `Spec` requires", and [spec_update.md](../../spec_update.md) (`xdit_changes.md`: 7) says "vendor
+         names its `Spec` requires", and [su_xdit_changes.md](../../su_xdit_changes.md): 7 says "vendor
          packages". E23.2 owns the change of this text.
    2. **E42.2: the conditions of the post-build check.**
       1. Undefined:
@@ -95,32 +95,31 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             instance_a_3_4.md: 3.4.1.2, read from `runner.config` and `facts`, or only the
             conditions that can change after the parse;
          2. for each condition, the field of `runner.config` or of `SupportFacts` that shows it
-            ([spec_update.md](../../spec_update.md) `unsupported.md`: 10 asks for this list).
+            (su_unsupported.md: 10 asks for this list).
       2. Fixed by the sources:
          1. The post-build check reads `runner.config`: the `xFuserArgs` object after `__post_init__()`,
             `create_config()` and the constructor of the model (instance_a_3_4.md: 3.4.2.1).
          2. Three steps of xDiT change settings after the parse: `__post_init__()` sets `cache_method` from
             `use_fbcache` and `use_teacache`; it sets `use_hybrid_gemm_schedule` from the `hybrid_gemm_schedule` of a
             `gemm_config` file; the constructor of the model applies the defaults of the model, for example the
-            default attention backend ([spec_update.md](../../spec_update.md) `unsupported.md`: 7). The text gives
-            these only as examples of what the post-build check finds ([instance_a_3_3.md](../instance_a_3_3.md): 3.3.4.2; [spec_update.md](../../spec_update.md) `unsupported.md`: 2).
+            default attention backend (su_unsupported.md: 7). The text gives
+            these only as examples of what the post-build check finds ([instance_a_3_3.md](../instance_a_3_3.md): 3.3.4.2; su_unsupported.md: 2).
          3. The pre-build check reads these fields of `actual` and `pre_facts`: `profile`; `cache_method`,
             `use_teacache`, `use_fbcache`; `use_hybrid_attn_schedule`, `use_hybrid_gemm_schedule`,
             `solattn_beta_schedule`, `use_sparseattn_head_balance`, `use_spargeattn_head_balance`;
             `enable_group_cpu_offload`, `enable_sequential_cpu_offload`; `pipefusion_parallel_degree > 1`;
             `fully_shard_degree > 1`; and the sparsity `Sparsity.VSA` or `Sparsity.H3` of each attention backend
             that the flags name (instance_a_3_4.md: 3.4.1.2;
-            [spec_update.md](../../spec_update.md) `unsupported.md`: 1, 9).
+            su_unsupported.md: 1, 9).
          4. TD200: the ranks check "after xDiT arguments parser completes and applies all its defaults".
       3. Candidate owning file: instance_a_3_4.md: 3.4.2 (candidate; the user decides).
-         [spec_update.md](../../spec_update.md) (`unsupported.md`: 10) names [unsupported.md](../unsupported.md) as the
+         su_unsupported.md: 10 names [unsupported.md](../unsupported.md) as the
          place of the list.
       4. Used by: Steps 43 and 48 (the test of the post-build stage). The fault of Step 47 that changes `config` in
          the constructor of the runner gets its field and its value from the test that uses it (E46.1). Step 60
          uses the check only through the code of Step 43.
-      5. User decisions: the two-stage check ([spec_update.md](../../spec_update.md) `unsupported.md`:
-         2); the conditions that are UNSUPPORTED only in version 1 are in the specification, not in the
-         requirements ([spec_update.md](../../spec_update.md) `unsupported.md`: 1).
+      5. User decisions: the two-stage check (su_unsupported.md: 2); the conditions that are UNSUPPORTED only in version 1 are in the specification, not in the
+         requirements (su_unsupported.md: 1).
    3. **E42.3: the predicate of each flag condition.**
       1. Undefined:
          1. `cache_method` and `solattn_beta_schedule` have the type `Optional[str]` with the default `None`
@@ -132,8 +131,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       2. Fixed by the sources:
          1. The names of the fields, and the thresholds `> 1` for `pipefusion_parallel_degree` and
             `fully_shard_degree` (instance_a_3_4.md: 3.4.1.2).
-         2. The condition `profile` is `profile` set to true ([spec_update.md](../../spec_update.md)
-            `unsupported.md`: 8).
+         2. The condition `profile` is `profile` set to true (su_unsupported.md: 8).
       3. Candidate owning file: instance_a_3_4.md: 3.4.1.2 (candidate; the user decides).
       4. Used by: Step 43. Steps 48 and 60 use the predicates only through the code of Step 43.
       5. User decisions: none.
@@ -154,8 +152,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          2. The reason of an expected setting names the field and both values
             (instance_a_3_4.md: 3.4.3).
          3. The launcher copies the reason of the record of the lowest rank to the cases (TD120.1;
-            instance_a_3_4.md: 3.4.4; [spec_update.md](../../spec_update.md) `processes.md`:
-            13).
+            instance_a_3_4.md: 3.4.4; [su_processes.md](../../su_processes.md): 13).
       3. Candidate owning file: instance_a_3_4.md: 3.4.4 (candidate; the user decides).
       4. Used by: Steps 43, 48, 49. Step 60 compares the reason of the launcher records with the reason of the rank
          records, and Step 67 copies the reason into its messages: they do not depend on the text.
@@ -184,13 +181,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          2. The checks run in two stages: `pre_build_support_reasons(actual, pre_facts)` for the backends that the
             flags name, before `_validate_config()` runs, and `support_reasons(config, facts)` after
             `build_runner()`, which also covers the defaults that the model applies
-            ([instance_a_2_4.md](../instance_a_2_4.md): 2.4.1, instance_a_3_4.md: 3.4.1.3; [spec_update.md](../../spec_update.md)
-            `instance_b.md`: 13.2, 16).
+            ([instance_a_2_4.md](../instance_a_2_4.md): 2.4.1, instance_a_3_4.md: 3.4.1.3; [su_instance_b.md](../../su_instance_b.md): 13.2, 16).
          3. Both methods read `SupportFacts`. `instance_b.py` makes no lookup in the attention registry
-            ([spec_update.md](../../spec_update.md) `instance_b.md`: 16).
+            (su_instance_b.md: 16).
          4. A fallback inside the implementation of a backend is not a declared fallback: `TRITON_VSA_H3` has no
             `fallback` in its `Spec`. The condition `Sparsity.H3` covers it
-            ([spec_update.md](../../spec_update.md) `instance_b.md`: 16; `unsupported.md`: 9).
+            (su_instance_b.md: 16; su_unsupported.md: 9).
          5. A is not UNSUPPORTED for a backend that cannot run: no condition of TD200 or of
             instance_a_3_4.md: 3.4.1.2 names it.
          6. E32.2 (Step 32) owns the list of the blocked vendor packages and its one place in the code. This
@@ -198,7 +194,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       3. Candidate owning file: [instance_b.md](../instance_b.md) (candidate; the user decides).
       4. Used by: Steps 43, 49. Step 60 uses the checks only through the code of Step 43. A fault of Step 47 that a test
          of IB80 needs gets its values from that test (E46.1, Q49.1). Q49.1 (Step 46) builds on this entity.
-      5. User decisions: the two stages ([spec_update.md](../../spec_update.md) `instance_b.md`: 16).
+      5. User decisions: the two stages (su_instance_b.md: 16).
    6. **E42.6: the rule of the dtype audit (IB30).**
       1. Undefined:
          1. which dtypes of an operation the audit checks: the dtypes of the tensor arguments, of the results, or of
@@ -219,21 +215,20 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       2. Fixed by the sources:
          1. A `TorchDispatchMode` audit checks all dtypes that the model run and the replays use. It warns about
             dtypes with less precision than the reference dtype, and about custom calls. It does not fail. It only
-            prints a warning, and the warnings are not recorded (IB30; [spec_update.md](../../spec_update.md)
-            `instance_b.md`: 6).
+            prints a warning, and the warnings are not recorded (IB30; su_instance_b.md: 6).
          2. `model_execution_context()` enables the audit. The rank enters it only around `runner.run(input_args)`
             and around `target(*args, **kwargs)` of RL100.4. `pause_audit()` is a re-entrant counter inside the
             `TorchDispatchMode`, and the capture enters it around its own work. Thus the saves, clones, reads,
             casts, comparisons, the gather and the barriers of the harness give no warning
             (instance_a_2_4.md: 2.4.1, [instance_a_5_1.md](../instance_a_5_1.md): 5.1.4, [instance_a_5_2.md](../instance_a_5_2.md): 5.2.3-5.2.4, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.4;
-            [spec_update.md](../../spec_update.md) `instance_b.md`: 13.4, 17).
+            su_instance_b.md: 13.4, 17).
          3. A data dtype "offers less precision (less mantissa bits) than the reference dtype" (IB18), and IB30
             uses the same words for the dtypes of the audit. E32.4 (Step 32) owns the helper that holds this rule
             one time in the code.
       3. Candidate owning file: [instance_b.md](../instance_b.md) (candidate; the user decides).
       4. Used by: Steps 45, 49; Step 84 documents the limitation that the warnings are not recorded.
       5. User decisions: the places of the audit and of its pause
-         ([spec_update.md](../../spec_update.md) `instance_b.md`: 17).
+         (su_instance_b.md: 17).
 4. **Single-step questions.**
    1. Step 43:
       1. **Q43.1.** What do `pre_build_support_facts(actual)` and `support_facts(config)` do for a backend name that

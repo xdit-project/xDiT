@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
 4. **Authoritative references.**
    1. Requirements: HL140 ([requirements_HL.md](../requirements_HL.md)), FD30.1, FD30.4.
    2. Up-to-date specification: [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3.7, [instance_a_7_5.md](../instance_a_7_5.md): 7.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 16, 21.3).
-   4. Entities: E46.2 (its table gives the items 16 and 21.3 to this step) and E46.5 (Step 46).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 16, 21.3.
+   4. Entities: E46.2 (its table gives su_harness_tests_new_file.md: 16, 21.3 to this step) and E46.5 (Step 46).
 5. **Answers to single-step questions.**
    1. Q82.1: not answered (asked in Step 80).
 6. **Scope and key invariants.**
@@ -23,7 +23,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       allocator of the device. Its assertions follow the answer of Q82.1.
    2. The test needs one GPU. Reason for the GPU: the alignment is a property of the device allocator, and the
       tests of the harness run on CPU unless the tested behavior needs a GPU (HL140;
-      [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16).
+      su_harness_tests_new_file.md: 16).
    3. The module makes no device tensor during the import or the collection, so that a collection without a GPU
       works.
    4. The selection of this test, and its exclusion from the CPU run of the tests of the harness, follow E46.5.

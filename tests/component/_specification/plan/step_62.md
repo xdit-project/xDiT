@@ -36,11 +36,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          6. The design basis gives the configuration as an indirect parameter with module scope, made by `make_test`
             ([pytest_integration.md](../pytest_integration.md) section 3.1.1). This does not apply: TD10 and TD40
             require the decorator and a class-scoped configuration fixture
-            ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 1). If the value of the parameter is a
+            ([su_pytest_integration.md](../../su_pytest_integration.md): 1). If the value of the parameter is a
             configuration object, the rule "configuration objects compare by identity"
             ([pytest_integration.md](../pytest_integration.md) section 3.1.4) is a part of the question.
          7. `record_property` is not in the requirements, and the decision "keep it or remove it" is open
-            ([spec_update.md](../../spec_update.md) `checks.md`: 7). E65.10 (Step 65) holds that decision, and the
+            ([su_checks.md](../../su_checks.md): 7). E65.10 (Step 65) holds that decision, and the
             answer to item: 3.1.1.5 follows it.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md), which describes what the members of
          the class do (test_definition_1.md: 1.5) (candidate; the user decides).
@@ -65,7 +65,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             `xdittest_case` (function scope) (test_definition_1.md: 1.5.2-1.5.3;
             TD40). The design basis puts both fixtures into `tests/component/conftest.py`
             ([prototype_changes.md](../prototype_changes.md) section 2.6.2). This does not apply (TD10;
-            [spec_update.md](../../spec_update.md) `prototype_changes.md`: 3).
+            [su_prototype_changes.md](../../su_prototype_changes.md): 3).
          2. A session-scoped fixture selects the run mode, sets the flag and, in a fresh run, deletes the
             configuration directories before the first configuration fixture runs (PI60.2, PI60.2.3).
          3. A session-level fixture resolves `--xdit_data_dir` and `--xdit_metrics_dir` and checks them with
@@ -88,9 +88,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          1. The configuration fixture gives its results to the case fixtures through its return value, not through
             `self` and not through class attributes (TD40 and its rationale).
          2. The test function gets the results of the configuration fixture and the rank logs
-            ([spec_update.md](../../spec_update.md) `checks.md`: 3).
+            (su_checks.md: 3).
          3. The reason that a launcher prints to stderr for a nonzero exit goes into the message of the error of
-            PM10.1 (TD140; [spec_update.md](../../spec_update.md) `pytest_integration.md`: 10). E62.10 asks
+            PM10.1 (TD140; su_pytest_integration.md: 10). E62.10 asks
             which fixture raises that error.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 76, 77. The definition of E65.7 (Step 65) must agree with it, and Steps 66, 67, 71 and 72 use
@@ -106,7 +106,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       2. Fixed by the sources:
          1. "The harness plugin empties the registry in `pytest_configure`"
             (test_definition_7.md: 7.4.1;
-            [spec_update.md](../../spec_update.md) `pytest_integration.md`: 6). The plugin also registers the options
+            su_pytest_integration.md: 6). The plugin also registers the options
             of PI20.
          2. `tests/component/conftest.py` exists from Step 02 on with `collect_ignore = ["harness", "_prototypes"]`
             (test_definition_1.md: 1.3.1), and pytest needs a `conftest.py`
@@ -176,7 +176,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          3. One mode applies to the whole session (PI60.2; [index.md](../index.md): 3.6.1).
          4. For the pytest part, N of an instance is the `world_size` value in the log of rank 0 (HL120).
          5. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`
-            ([spec_update.md](../../spec_update.md) `files.md`: 16). E36.3 gives its rule for a file that does not
+            ([su_files.md](../../su_files.md): 16). E36.3 gives its rule for a file that does not
             exist, and E36.5 gives the rule for N.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 74, 78.
@@ -196,7 +196,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             (test_definition_1.md: 1.3).
       2. Fixed by the sources:
          1. The tests for the errors during collection run pytest several times in one process, "for example with
-            `pytester`" ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8).
+            `pytester`" ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 8).
          2. The fake runner reaches the ranks through the environment variable `XDITTEST_RUNNER_FACTORY`, which goes
             through pytest, the launcher and torchrun without a change (instance_a_2_2.md: 2.2.6.3).
          3. E01.2 gives the location of the tests of the harness and of their helpers, and E01.1 gives the import
@@ -218,7 +218,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       2. Fixed by the sources:
          1. The case fixture issues the warnings, one for each unit that PM80, PM85 and PM90 name, whatever the
             outcome of the case is, also in a rerun (PM80, PM85, PM90;
-            [spec_update.md](../../spec_update.md) `pytest_integration.md`: 9 and 12).
+            su_pytest_integration.md: 9, 12).
          2. PM80 gives its message word for word. E65.1 covers the layout of the messages of PM85 and PM90.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 77, 78, 79. E65.1 (Step 65) names this entity for the channel and does not ask it again.
@@ -231,11 +231,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          1. A fresh run deletes the directories of the configurations that have cases to run, with all their
             content, and PI60.2.3 states no condition for the deletion.
          2. There is no lock: no code prevents parallel sessions (FD10;
-            [spec_update.md](../../spec_update.md) `files.md`: 1).
+            su_files.md: 1).
          3. The requirements do not mention a marker file: "Ask the user whether it stays"
-            ([spec_update.md](../../spec_update.md) `files.md`: 2). PI60, TD115 and FD10 take the place of the
+            (su_files.md: 2). PI60, TD115 and FD10 take the place of the
             lock, the marker file, the state ABOUT_TO_START and the instance status CLEAN of the design basis
-            ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 2; `prototype_changes.md`: 2;
+            (su_pytest_integration.md: 2; su_prototype_changes.md: 2;
             [pytest_integration.md](../pytest_integration.md) sections 3.4-3.6;
             [prototype_changes.md](../prototype_changes.md) section 2.8).
       3. Candidate owning file: `files.md` (candidate; the user decides).
@@ -258,7 +258,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
        2. Fixed by the sources:
           1. A nonzero exit of a launcher gives every case of the configuration a pytest error, and the message has
              the reason that the launcher prints to stderr (TD140, PM10.1;
-             [spec_update.md](../../spec_update.md) `pytest_integration.md`: 10; `processes.md`: 22).
+             su_pytest_integration.md: 10; [su_processes.md](../../su_processes.md): 22).
           2. A check of the configuration fixture stops a configuration that starts a second time in one session
              (TD70; test_definition_7.md: 7.4.5).
        3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).

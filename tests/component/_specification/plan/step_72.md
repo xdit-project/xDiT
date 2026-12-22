@@ -12,8 +12,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: UC7 ([requirements_UC.md](../requirements_UC.md)), HL120 ([requirements_HL.md](../requirements_HL.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), TM60 ([requirements_TM.md](../requirements_TM.md)), PI20.1 ([requirements_PI.md](../requirements_PI.md)), PI30, PM30.2 ([requirements_PM.md](../requirements_PM.md)), PM40.3.
    2. Up-to-date specification: [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1, [instance_a_9.md](../instance_a_9.md): 9; [index.md](../index.md): 4.7.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 5; `files.md`: 6;
-      `pytest_integration.md`: 3).
+   3. Handover notes: [su_checks.md](../../su_checks.md): 5; [su_files.md](../../su_files.md): 6;
+      [su_pytest_integration.md](../../su_pytest_integration.md): 3.
    4. Entities: E36.4 (Step 36); E65.7 and E65.8 (Step 65); E13.1 and E13.2 (Step 13).
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**

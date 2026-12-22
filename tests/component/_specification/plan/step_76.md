@@ -23,26 +23,26 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       TD110, TD115, TD140, IB10.6 ([requirements_IB.md](../requirements_IB.md)), PI10, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)), FD20 ([requirements_FD.md](../requirements_FD.md));
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`config_dir()`).
    2. Up-to-date specification: [index.md](../index.md): 4.3; [test_definition_1.md](../test_definition_1.md): 1.5.2, [test_definition_3_2.md](../test_definition_3_2.md): 3.2, [test_definition_6.md](../test_definition_6.md): 6.3 and [test_definition_7.md](../test_definition_7.md): 7.4.5; [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, 2.2.3, 2.2.6.3.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 2, 5, 8 and 10;
-      `processes.md`: 9.1, 12 and 22; `prototype_changes.md`: 1, 4 and 5; `statuses.md`: 5; `files.md`: 16).
+   3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 1-2, 5, 8, 10;
+      [su_processes.md](../../su_processes.md): 9.1, 12, 22; [su_prototype_changes.md](../../su_prototype_changes.md): 1, 4-5; [su_statuses.md](../../su_statuses.md): 5; [su_files.md](../../su_files.md): 16.
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 2.3, 2.4, 3.2, 3.3, 3.7 and 6.1;
       [prototype_changes.md](../prototype_changes.md) sections 1.3-1.5, 2.1, 2.3 and 2.10;
       [processes.md](../processes.md) sections 1.1-1.3 and 2. These parts do not apply:
       1. the indirect parameter with module scope and the rules for `make_test`
          ([pytest_integration.md](../pytest_integration.md) section 3.1;
          [prototype_changes.md](../prototype_changes.md) section 2.6): TD10 and TD40 apply
-         ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 1; `prototype_changes.md`: 3), with the
+         (su_pytest_integration.md: 1; su_prototype_changes.md: 3), with the
          definition of E62.1;
       2. the lock, the marker file and the state ABOUT_TO_START that the fixture writes
          ([pytest_integration.md](../pytest_integration.md) sections 3.4-3.6;
          [prototype_changes.md](../prototype_changes.md) sections 2.2 and 2.8): PI60 and FD10 apply
-         ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 2; `prototype_changes.md`: 2), with
+         (su_pytest_integration.md: 2; su_prototype_changes.md: 2), with
          E62.9 for the marker file;
       3. "B only if the instance status of A is CLEAN" ([pytest_integration.md](../pytest_integration.md) section
          3.5.3; [prototype_changes.md](../prototype_changes.md) section 2.4): TD115 applies
-         ([spec_update.md](../../spec_update.md) `prototype_changes.md`: 1; `statuses.md`: 5);
+         (su_prototype_changes.md: 1; su_statuses.md: 5);
       4. the case IDs of [pytest_integration.md](../pytest_integration.md) section 2.2: PI50 applies
-         ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 4).
+         (su_pytest_integration.md: 4).
 5. **Answers to single-step questions.**
    1. Q76.1: not answered (asked in Step 73).
    2. Q76.2: not answered (asked in Step 73).
@@ -66,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          `config_dir()` of Appendix A). E62.9 says if it writes a marker file.
       2. It makes the xDiT settings of A from the merged xDiT settings and layer 2, with the code of Step 08
          (test_definition_3_2.md: 3.2; TD90), and the fields `expected_flags` and
-         `expected_fields` in the same code ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 8;
+         `expected_fields` in the same code (su_pytest_integration.md: 8;
          instance_a_2_2.md: 2.2.3).
       3. It writes the header line of A with the console writer of Step 75. The line names the configuration, the
          instance and the selected cases ([pytest_integration.md](../pytest_integration.md) section 3.7;
@@ -76,9 +76,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          (HL130; [pytest_integration.md](../pytest_integration.md) section 6.1;
          [processes.md](../processes.md) sections 1.2 and 1.3). The input of the launcher holds the instance,
          `config_dir`, the xDiT settings of the instance, `expected_flags`, `expected_fields`, the selected cases,
-         the deadlines, and in B the field `reference` ([spec_update.md](../../spec_update.md) `processes.md`: 12).
+         the deadlines, and in B the field `reference` (su_processes.md: 12).
          The xDiT settings go to the launcher as strict JSON (`allow_nan=False`, HL160;
-         [spec_update.md](../../spec_update.md) `processes.md`: 9.1). E52.1 gives the schema and the transport, E52.2
+         su_processes.md: 9.1). E52.1 gives the schema and the transport, E52.2
          the deadlines, E52.3 the code that stops the process tree of the instance, and E52.4 the grace period.
       5. The environment of the launcher is the environment of pytest: the launchers and the ranks inherit it
          (design basis: [processes.md](../processes.md) section 3.1). The fixture does not remove
@@ -86,12 +86,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          and the ranks import `harness`.
       6. A nonzero exit status of the launcher: the fixture takes the reason that the launcher printed to stderr
          (TD140; E52.7 gives the channel) for the message of the error of PM10.1
-         ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 10; `processes.md`: 22). E62.10 says which
+         (su_pytest_integration.md: 10; su_processes.md: 22). E62.10 says which
          fixture raises the error and if B still runs.
       7. **TD115.** The fixture reads the rank logs of A through the reader of Step 37 and the aggregator of
          Step 66. N of A is the `world_size` value in the log of rank 0 of A (HL120). If at least one call on any
          rank of A has the status DUMPED, the fixture runs B. Otherwise it does not. The instance status CLEAN of
-         the design basis does not apply ([spec_update.md](../../spec_update.md) `prototype_changes.md`: 1; `statuses.md`: 5).
+         the design basis does not apply (su_prototype_changes.md: 1; su_statuses.md: 5).
       8. For B, it makes the xDiT settings with layers 2 and 3 (Step 33;
          test_definition_3_2.md: 3.2), `expected_flags`, `expected_fields` and the field
          `reference` (E32.3). It gives the fields of `harness.Reference` to the builder of Step 33 in the form that
@@ -104,7 +104,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       section 1.5).
    7. Not in this step: the deadlines, the kill of the instance and the records that the launcher appends (Steps
       55-58); the lock and the state ABOUT_TO_START of the design basis, which do not exist
-      ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 2); the mapping of the statuses to outcomes
+      (su_pytest_integration.md: 2); the mapping of the statuses to outcomes
       (Step 67); the case fixture and `test_c` (Step 77).
 7. **Estimated production code lines.** About 130.
 8. **Required tests.** The implementing agent selects how a test gets the result of a launcher: the launcher of Step

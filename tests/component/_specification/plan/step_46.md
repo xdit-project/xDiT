@@ -32,14 +32,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             phase=replay first while another rank logs its last status of phase=replay last; code of the
             pipeline that catches an exception that is not an `Exception` and leaves a call open; a constructor
             of the runner that changes `config`
-            ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 2, 12, 14, 15, 22, 23, 24;
+            ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2, 12, 14-15, 22-24;
             [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4.2, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_8.md](../instance_a_8.md): 8.4.2);
          4. which functions the module of the fake runner factory can replace in the rank process, besides the
             synchronization of `device.py`. Evidence: no code of the runner runs in phase=after_run and in
             phase=replay outside the component calls, so an exception or a delay in these phases, and an exception
             of `cast_inputs_of_a()`, need a replacement or another mechanism. The sources permit the replacement
             only for the synchronization of `device.py`
-            ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.6);
+            (su_harness_tests_new_file.md: 22.6);
          5. "random rank" (HL140): how a test selects the rank with the fault (for example each rank as a
             parameter of the test, or a random rank with a seed that the test logs), and how a failed test can run
             again with the same rank;
@@ -48,45 +48,39 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       2. Fixed by the sources:
          1. The tests of the harness can build components themselves (HL20). `XDITTEST_RUNNER_FACTORY` names the
             factory, and it reaches the ranks through pytest, the launcher and torchrun without a change
-            ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, 2.2.6.3; [spec_update.md](../../spec_update.md)
-            `processes.md`: 16).
+            ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, 2.2.6.3; [su_processes.md](../../su_processes.md): 16).
          2. The flags of a configuration with a fake runner are flags of the xDiT runner, because the launcher
             parses them with the parser of `xdit` (instance_a_2_2.md: 2.2.6.1.4). Thus a
             flag that the parser of xDiT does not know cannot carry the control.
          3. The tests replace the synchronization of `device.py`, because in CPU mode it does nothing. The replacement
             happens in the rank process, for example in the module of the fake runner factory, which the rank imports in
             phase=initialization. `capture.py` and `replay.py` call the functions of `device.py` through the module, so
-            the replacement works for RL65.1-RL65.4 ([spec_update.md](../../spec_update.md)
-            `harness_tests.md (new file)`: 22.6; [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3).
+            the replacement works for RL65.1-RL65.4 (su_harness_tests_new_file.md: 22.6; [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3).
          4. JSON that the harness owns is strict JSON (HL160).
          5. E17.8 (Step 17) owns the master address, the master port and the environment of the ranks that a test
             starts. This entity does not ask them again.
-      3. Candidate owning file: [harness_tests.md](../harness_tests.md) ([spec_update.md](../../spec_update.md)
-         `harness_tests.md (new file)`: 1 says that it describes the fake runner) (candidate; the user decides).
+      3. Candidate owning file: [harness_tests.md](../harness_tests.md) (su_harness_tests_new_file.md: 1 says that it describes the fake runner) (candidate; the user decides).
       4. Used by: Steps 47, 48, 49, 59, 79. The entity E62.7 (Step 62) names this entity and asks nothing about it.
       5. User decisions: none.
    2. **E46.2: the list of the tests of the harness.**
       1. Undefined:
-         1. the list of the tests in [harness_tests.md](../harness_tests.md). [spec_update.md](../../spec_update.md)
-            (`harness_tests.md (new file)`: 1) says: "The file lists the tests of the harness itself and the fake
+         1. the list of the tests in [harness_tests.md](../harness_tests.md). su_harness_tests_new_file.md: 1 says: "The file lists the tests of the harness itself and the fake
             runner that they need (user decision, 2026-12-01).";
-         2. the step of this plan that holds the test of each item 2-24 of that section. The table below is the
+         2. the step of this plan that holds the test of each item of su_harness_tests_new_file.md: 2-24. The table below is the
             assignment that this plan uses. A row names a step only if the text of that step holds a test of the
             item, or the part of it that the parentheses give. The gate session checks each row against the text
             of the named steps and shows the user each item that no step tests;
          3. the "explicit list of tests for the behavior across ranks"
-            ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 3);
+            (su_harness_tests_new_file.md: 3);
          4. the names of the tests that need a GPU, and the reason for each
-            ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16; see E46.5);
-         5. if a test in the test process, with stand-ins, is enough for the items 22.3, 24.3 and 24.6. The table
+            (su_harness_tests_new_file.md: 16; see E46.5);
+         5. if a test in the test process, with stand-ins, is enough for su_harness_tests_new_file.md: 22.3, 24.3, 24.6. The table
             gives them only to Step 25, to Step 27, and to Step 27 or Step 44, and these tests start no rank.
-            Evidence: item 22.3 says "The test replaces the synchronization as item 22.6 says", and item 22.6
-            says "The replacement must happen in the rank process"; item 24 is headed "Tests of phase=replay with
-            a fake runner, `gloo` and 2 ranks". If the answer asks for a rank process for item 22.3, Step 48 holds
-            that test ([step_48.md](step_48.md): 8.3.4), and Step 47 builds the fault of RL65.1 for it ([step_47.md](step_47.md): 6.4). For
-            the items 24.3 and 24.6, no step of this plan holds a test in a rank process.
+            Evidence: su_harness_tests_new_file.md: 22.3 says "The test replaces the synchronization as item: 22.6 says", and su_harness_tests_new_file.md: 22.6 says "The replacement must happen in the rank process"; su_harness_tests_new_file.md: 24 is headed "Tests of phase=replay with
+            a fake runner, `gloo` and 2 ranks". If the answer asks for a rank process for su_harness_tests_new_file.md: 22.3, Step 48 holds
+            that test ([step_48.md](step_48.md): 8.3.4), and Step 47 builds the fault of RL65.1 for it ([step_47.md](step_47.md): 6.4). For su_harness_tests_new_file.md: 24.3, 24.6, no step of this plan holds a test in a rank process.
 
-         | Item of `harness_tests.md (new file)` | Steps of this stage | Steps of other stages |
+         | Item of su_harness_tests_new_file.md | Steps of this stage | Steps of other stages |
          |---|---|---|
          | 2 | 48, 49 (the records of the ranks) | 59 (the launcher), 68 (the permutations), 79 (the pytest outcomes) |
          | 3 (no test of its own; item: 3.2.1.3) | 48, 49 (2 ranks) | 30, 40 (best case, 2 ranks), 59, 78, 79 |
@@ -130,20 +124,20 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          | 24.9 | 48 | 27, 30 |
 
       2. Fixed by the sources:
-         1. The items 2-24 of [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`) are the pending
+         1. The items of su_harness_tests_new_file.md: 2-24 are the pending
             content of the file.
          2. The harness has a test set (HL140). HL140 names the two most important tests: a random rank fails a
             fidelity check, crashes or hangs, and the pytest outcomes of all cases of the configuration are
             correct; each permutation of logged statuses gives the correct pytest outcomes.
          3. The location of the tests is E01.2.
          4. The file ignores the CI layout check of [AGENTS.md](../../AGENTS.md)
-            ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 6).
+            (su_harness_tests_new_file.md: 6).
          5. How a test selects the rank with the fault is E46.1.1.5, not a point of this entity.
       3. Candidate owning file: [harness_tests.md](../harness_tests.md), which [index.md](../index.md) links in
          index.md: 2.2.9, 6 (candidate; the user decides).
       4. Used by: Steps 47-50, 59, 60, 68, 78, 79, 82, 85.
       5. User decisions: [harness_tests.md](../harness_tests.md) lists the tests of the harness and the fake runner
-         ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 1).
+         (su_harness_tests_new_file.md: 1).
    3. **E46.3: the oracle of the status-permutation tests.**
       1. Undefined:
          1. the space of the permutations and its limits: the statuses for each call and rank, the number of ranks,
@@ -173,18 +167,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             metric checks of Steps 71 and 78 need a difference), and which operation of a component gives a
             warning of IB30 in B (Step 49);
          3. which components use a collective of `torch.distributed`. The rule "a failure on one rank in a call without
-            collectives keeps the lock step" ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`:
-            24.1) needs a component without one;
+            collectives keeps the lock step" (su_harness_tests_new_file.md: 24.1) needs a component without one;
          4. how many cases and calls the test configurations have, so that "all cases of the configuration" (HL140)
             has more than one case.
       2. Fixed by the sources:
          1. The contract of the runner (instance_a_2_2.md: 2.2.6.1), which the fake runner
-            follows ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 11).
+            follows (su_harness_tests_new_file.md: 11).
          2. The fake runner has two pipelines with a shared module, one pipeline that the runner calls two times,
-            and a direct call by the runner ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 4;
+            and a direct call by the runner (su_harness_tests_new_file.md: 4;
             [future_work/index.md](../future_work/index.md) section 2.15.3.5).
          3. It initializes the default process group with `gloo` in `initialize()` and sets no device, so the rank
-            program runs in CPU mode ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16;
+            program runs in CPU mode (su_harness_tests_new_file.md: 16;
             instance_a_2_2.md: 2.2.6.1.3, instance_a_2_8.md: 2.8).
          4. Step 22 holds the content that the answer to Q22.1 gives it, and Step 40 adds the content of the
             answer to Q40.1. Step 47 adds the rest.
@@ -217,14 +210,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. Step 48:
       1. **Q48.1.** Which type does the inputs file of the test of `TORCH_FORCE_WEIGHTS_ONLY_LOAD` hold? Evidence:
          the file must hold a type that the weights-only unpickler rejects, "for example a `torch.Generator`"
-         ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.7;
+         (su_harness_tests_new_file.md: 24.7;
          [weights-only-env-override.md](../_facts/weights-only-env-override.md)). The set of the permitted input
          types is E17.3. If that set has no such type, the capture cannot write such a file, and the test must
          make the file in another way.
       2. **Q48.2.** Does this step test the barrier before `phase=after_run` and the barrier at the end of
          phase=after_run by the order of the timestamps of the records, or does only Step 59 test them? Evidence: the
-         test item uses "the deadlines of the configuration made short" ([spec_update.md](../../spec_update.md)
-         `harness_tests.md (new file)`: 23), which needs the launcher. Without the launcher, a test can only compare
+         test item uses "the deadlines of the configuration made short" (su_harness_tests_new_file.md: 23), which needs the launcher. Without the launcher, a test can only compare
          timestamps, which have a resolution of 1 second ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.2.1), so the
          delay of the slow rank must be several seconds for each test.
    3. Step 49:
@@ -269,8 +261,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    | E46.5 | |
 
 7. **Pass criteria** (plan.md: 3.3.4.5, 3.3.5). Each row of the table of item: 6 has a location,
-   and the specification text at that location answers every question of the entity. For E46.2, each item 2-24 of
-   [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`) has a step that tests it, or a recorded
+   and the specification text at that location answers every question of the entity. For E46.2, each item of su_harness_tests_new_file.md: 2-24 has a step that tests it, or a recorded
    decision of the user. step_48.md: 5, [step_49.md](step_49.md): 5, [step_50.md](step_50.md): 5, step_51.md: 5 holds an answer for each question of item: 4. Blocking by entity: Steps
    47-49 need E46.1, E46.2, E46.4 and E46.5; Step 50 needs E46.2 and E46.5; Step 51 needs only the answer to Q51.1;
    E46.3 blocks Step 68, and Step 78 or Step 79 only if its location gives that step a part of the permutations.

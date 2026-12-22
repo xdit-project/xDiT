@@ -26,7 +26,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          example.
    2. Step 82:
       1. **Q82.1.** What does the test of the alignment of 512 bytes assert? Evidence:
-         [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 21.3) says only "The test of the
+         [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.3 says only "The test of the
          alignment of 512 bytes needs a GPU". Candidates: (a) the data pointers of device tensors of several sizes
          have the remainder 0 modulo `device.alignment()` of their device; (b) inputs with device tensors that go
          through `save_inputs()` and `read_inputs()` give no warning of `alignment_warnings()`, also for a view at a
@@ -69,17 +69,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          documented" and names no place.
       4. **Q84.4.** Who applies the document items of [spec_update.md](../../spec_update.md) that no other step
          owns: Step 84, with the approval of the user for each edit, or the specification sessions of the user? The
-         items: `index.md`: 2-3; `future_work/index.md`: 7 with its two links from
-         [instance_a_6_5.md](../instance_a_6_5.md): 6.5, [instance_a_7_8.md](../instance_a_7_8.md): 7.8; `processes.md`: 21 ("Document it"); and each item of
+         items: [su_index.md](../../su_index.md): 2-3; [su_future_work_index.md](../../su_future_work_index.md): 7 with its two links from
+         [instance_a_6_5.md](../instance_a_6_5.md): 6.5, [instance_a_7_8.md](../instance_a_7_8.md): 7.8; [su_processes.md](../../su_processes.md): 21 ("Document it"); and each item of
          a section whose file the plan uses only as an outdated hint, if no gate step resolved it. The document of
-         `processes.md`: 20 is E52.8.1.2 (Step 52) and is not asked again here. Evidence:
+         su_processes.md: 20 is E52.8.1.2 (Step 52) and is not asked again here. Evidence:
          [AGENTS.md](../../AGENTS.md) requires that documents stay synchronized with the code, and no source names
          the owner of these edits.
    5. Step 85:
       1. **Q85.1.** Where does the closure check record its result: only in the report to the user, in
          [plan.md](../plan.md), or in a file? Evidence: no source defines a record of the closure.
-      2. **Q85.2.** Where is a decision of the user recorded that an item of the section `harness_tests.md (new
-         file)` of [spec_update.md](../../spec_update.md) needs no test? Candidates: [step_85.md](step_85.md): 5, or the
+      2. **Q85.2.** Where is a decision of the user recorded that an item of su_harness_tests_new_file.md needs no test? Candidates: [step_85.md](step_85.md): 5, or the
          harness test list of E46.2. Evidence: the gate rules of plan.md: 3.3.4 define a place
          only for the locations of the entities and for the answers to single-step questions.
 5. **Procedure.** The gate rules of plan.md: 3.3.4 apply:

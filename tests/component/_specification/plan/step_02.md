@@ -26,8 +26,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    2. Up-to-date specification: test_definition_1.md: 1.2-1.3 and [test_definition_7.md](../test_definition_7.md): 7.3;
       [component_paths_8.md](../component_paths_8.md): 8; [instance_a_2_3.md](../instance_a_2_3.md): 2.3.3-2.3.4; harness_tests.md: 2-3;
       prototype_changes_new.md: 1-2, 4.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.5;
-      `pytest_integration.md`: 11).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.5;
+      [su_pytest_integration.md](../../su_pytest_integration.md): 11.
    4. Facts: [pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md),
       [pytest-conftest-scope.md](../_facts/pytest-conftest-scope.md),
       [pytest-package-local-session.md](../_facts/pytest-package-local-session.md),
@@ -75,7 +75,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    2. `check_config_name()`: valid names, the limit of 200 characters, the empty name, `.`, `..`, a first `.` or
       `-`, a character that is not ASCII, and a value that is not a `str`.
    3. `check_basename_length()` and `metrics_file_path()` at the limit of 255 bytes, with ASCII names and with CJK
-      names ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.5).
+      names (su_harness_tests_new_file.md: 9.5).
    4. `check_roots()`: equal paths, one path inside the other, symlinks, and separate directories (FD10).
    5. `rank_log_name()` / `parse_rank_log_name()` and `data_file_name()` / `parse_data_file_name()`: a call part
       that contains `_`, wrong ranks (`bool`, negative, leading zeros), and a wrong content identifier.

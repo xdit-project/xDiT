@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       [prototype_changes_new.md](../prototype_changes_new.md): 3).
 4. **Authoritative references.**
    1. Requirements: HL130, TD110 ([requirements_TD.md](../requirements_TD.md)).
-   2. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 5).
+   2. Handover notes: [su_prototype_changes.md](../../su_prototype_changes.md): 5.
    3. Facts: [pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md).
    4. Design basis: [prototype_changes.md](../prototype_changes.md) sections 1.3, 2.13 and 3;
       [pytest_integration.md](../pytest_integration.md) section 1.5; [processes.md](../processes.md) sections 1.2

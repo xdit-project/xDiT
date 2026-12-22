@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          2. [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1: the table has ten extension points. `after_load(runner)`
             is at the end of phase=loading, and B casts the model there (IB20). No extension point acts in the load of
             [instance_a_4.md](../instance_a_4.md): 4.2.
-         3. [spec_update.md](../../spec_update.md) (`instance_b.md`: 14): B builds and loads the model with the code of
+         3. [su_instance_b.md](../../su_instance_b.md): 14: B builds and loads the model with the code of
             A, so the weights load in the dtypes that the runner model uses. "instance_a.md has no extension point in
             the load. If IB20 needs another load dtype, add one, and write it into the table of
             instance_a_2_4.md: 2.4."
@@ -100,8 +100,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `xdit_runner.py`, IB80 in `InstanceB`). E42.1 (Step 42) builds on this entity and does not ask the class again.
       5. User decisions: for each selected backend, `SupportFacts` holds the result of `Spec.unavailable()` of xDiT
          (`xfuser/core/attention/spec.py`), not vendor package names. instance_a_3_4.md: 3.4.2.2 has the text "the
-         tuple of vendor package names its `Spec` requires", and [spec_update.md](../../spec_update.md)
-         (`xdit_changes.md`: 7) has the text "vendor packages". Both texts differ from the decision. The entity is
+         tuple of vendor package names its `Spec` requires", and [su_xdit_changes.md](../../su_xdit_changes.md): 7 has the text "vendor packages". Both texts differ from the decision. The entity is
          defined only when instance_a_3_4.md: 3.4.2.2 states the decision.
    3. **E23.3: the writer in the `__main__` block, and the place where `main()` makes the extension-point object.**
       1. Fixed by the sources:
@@ -175,16 +174,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    6. **E23.6: the builder of the torchrun command and the printed command.**
       1. Fixed by the sources:
          1. The command is `[sys.executable, "-m", "torch.distributed.run", <the torchrun options as in cli.py:206-210>,
-            "-m", "harness.instance_rank", <the $-escaped rank input>]` ([spec_update.md](../../spec_update.md)
-            `processes.md`: 11). The torchrun options go to torchrun as `main()` of
-            [cli.py:202-213](../../../../xfuser/cli.py#L202-L213) gives them ([spec_update.md](../../spec_update.md)
-            `processes.md`: 9.7).
+            "-m", "harness.instance_rank", <the $-escaped rank input>]` ([su_processes.md](../../su_processes.md): 11). The torchrun options go to torchrun as `main()` of
+            [cli.py:202-213](../../../../xfuser/cli.py#L202-L213) gives them (su_processes.md: 9.7).
          2. The command escapes every `$` of the serialized rank input to `$$`. `RankInput.to_json()` itself stays
-            unescaped (instance_a_2_2.md: 2.2.2; [spec_update.md](../../spec_update.md) `processes.md`: 12;
+            unescaped (instance_a_2_2.md: 2.2.2; su_processes.md: 12;
             [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md)).
-         3. "The launcher prints the command" ([spec_update.md](../../spec_update.md) `processes.md`: 11).
+         3. "The launcher prints the command" (su_processes.md: 11).
          4. The check of the size of the escaped rank input against `MAX_ARG_STRLEN` is a check of the launcher
-            (instance_a_2_2.md: 2.2.2; [spec_update.md](../../spec_update.md) `processes.md`: 18). Step 55 implements
+            (instance_a_2_2.md: 2.2.2; su_processes.md: 18). Step 55 implements
             it.
          5. [processes.md](../processes.md) is the file that describes the command ([instance_a_2_1.md](../instance_a_2_1.md): 2.1.1).
       2. Undefined:
@@ -199,7 +196,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             holds only its command-line interface ([harness_tests.md](../harness_tests.md): 4.1-4.2).
       3. Candidate owning file: `processes.md` (candidate; the user decides).
       4. Used by: Steps 29, 30, 40, 47, 48, 49, 55 and 58.
-      5. User decisions: the `$` escape of item: 3.6.1.2 ([spec_update.md](../../spec_update.md) `processes.md`: 11,
+      5. User decisions: the `$` escape of item: 3.6.1.2 (su_processes.md: 11,
          "User's decision").
 4. **Single-step questions.**
    1. Step 24: none.
@@ -207,7 +204,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       1. **Q25.1.** The form in which rank 0 prints each CP85.6 record to stdout. Evidence:
          component_paths_5.md: 5.6.2 says "Rank 0 also prints the records to the
          console" and refers to `files.md` for the format; `files.md` is an outdated hint.
-         [spec_update.md](../../spec_update.md) (`files.md`: 19) gives only the fields of the record in the rank log.
+         [su_files.md](../../su_files.md): 19 gives only the fields of the record in the rank log.
          instance_a_5_1.md: 5.1.3 says only that the rank "also prints each record to stdout".
       2. **Q25.2.** The text of `reason=` of a CALL_EXCEPTION record when RL60.2 found a problem, and the content of
          `traceback=` in this case. Evidence: instance_a_5_5.md: 5.5.3 says "If step 2 found a problem, the reason
@@ -240,13 +237,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          only as a configuration call of a test module, and the driver runs no pytest. The command line must let
          Step 40 add the instance B and the parameters of B without a change of the interface for A.
       3. **Q29.3.** How the driver gets N, the torchrun options and the runner flags. Evidence: HL120 ([requirements_HL.md](../requirements_HL.md)) and
-         [spec_update.md](../../spec_update.md) (`processes.md`: 9.2-9.5) give these steps to the launcher, and Step 55
+         su_processes.md: 9.2-9.5 give these steps to the launcher, and Step 55
          implements them after this step. The entry `wan2_2.default.gfx950` has no field `num_gpus`
          ([wan2_2.yaml:23-39](../../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39)), so the launcher computes N
          with `get_nproc_per_node()`. Candidate answers: (a) N and the torchrun options are parameters of the driver,
          and all flags of the flag builder go to the ranks, because the entry has no torchrun option in `args`; (b) the
          driver calls the functions of `xfuser/cli.py` in the order of `main()`, with the copy mark of
-         [spec_update.md](../../spec_update.md) (`processes.md`: 9.4); (c) the code of Step 55 for these steps comes
+         su_processes.md: 9.4; (c) the code of Step 55 for these steps comes
          before this step.
       4. **Q29.4.** The configuration directory of the run (`config_dir`, instance_a_2_2.md: 2.2.3). Who creates
          it, and what does the driver do when the directory holds files of an earlier run? Evidence: a rank log that
@@ -255,7 +252,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of TD100 ([requirements_TD.md](../requirements_TD.md)) are values of the launcher; no source gives a value or a stop procedure for a direct start. [step_30.md](step_30.md): 6.3, [step_40.md](step_40.md): 6.6 and [step_48.md](step_48.md): 6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
       6. **Q29.6.** The environment of the ranks. Does the driver set `HSA_DISABLE_COREDUMP_ON_EXCEPTION` (TD130 gives
          this to the launcher)? Does it do the checks of `PYTHONOPTIMIZE`, `PET_VIRTUAL_LOCAL_RANK`, `PET_MAX_RESTARTS`
-         and `TORCH_FORCE_WEIGHTS_ONLY_LOAD` ([spec_update.md](../../spec_update.md) `processes.md`: 11.1, 17 and 24;
+         and `TORCH_FORCE_WEIGHTS_ONLY_LOAD` (su_processes.md: 11.1, 17, 24;
          Step 55)?
       7. **Q29.7.** The output and the exit code of the driver. Does the driver examine the rank logs for the success
          criteria of Step 31, or does the agent of Step 31 examine them? Evidence: the reader of the rank logs comes

@@ -19,7 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    1. Requirements: TD10 ([requirements_TD.md](../requirements_TD.md)), TD100, TM10 ([requirements_TM.md](../requirements_TM.md)), TM50, IA50 ([requirements_IA.md](../requirements_IA.md)), IB10.1 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL150 ([requirements_HL.md](../requirements_HL.md)),
       UC4 ([requirements_UC.md](../requirements_UC.md)), UC10.
    2. Up-to-date specification: test_definition_1.md: 1.3, 1.8, 1.9.1, 1.9.3, [test_definition_2_2.md](../test_definition_2_2.md): 2.2, [test_definition_4.md](../test_definition_4.md): 4, [test_definition_5_1.md](../test_definition_5_1.md): 5.1, [test_definition_6.md](../test_definition_6.md): 6 and [test_definition_8.md](../test_definition_8.md): 8.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 11; `processes.md`: 8).
+   3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 11; [su_processes.md](../../su_processes.md): 8.
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q63.1: not answered (asked in Step 62).
@@ -74,7 +74,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
        1.9.3.2).
    11. The module imports no torch and no xfuser at module level. Reasons: the decorator imports it during
        collection (test_definition_1.md: 1.8 and test_definition_4.md: 4;
-       [spec_update.md](../../spec_update.md) `pytest_integration.md`: 11), and the values of `dtype` are strings for
+       su_pytest_integration.md: 11), and the values of `dtype` are strings for
        this reason (test_definition_4.md: 4.1).
    12. The types of the two parameters that are not mappings and not harness types
        (test_definition_2_2.md: 2.2.1-2.2.2): `yaml_path` is a `str`, an

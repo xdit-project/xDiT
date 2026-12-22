@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: RL80 ([requirements_RL.md](../requirements_RL.md)), RL100, HLS17 rows 20, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)), HL50 ([requirements_HL.md](../requirements_HL.md)), HL120.
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_6_2.md](../instance_a_6_2.md): 6.2, [instance_a_6_3.md](../instance_a_6_3.md): 6.3, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.2-6.4.3, 6.4.6, [instance_a_6_5.md](../instance_a_6_5.md): 6.5.2.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 10, 14).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 10, 14.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -50,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       (Step 26), and it does not implement the read of the rank log of A (Step 38).
 7. **Estimated production code lines.** About 130.
 8. **Required tests.**
-   1. `compare_replay_lists()` ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 10): equal
+   1. `compare_replay_lists()` (su_harness_tests_new_file.md: 10): equal
       lists; one rank (`W == 1`); all lists empty; one rank with an empty list; a call that one rank does not
       have; a call that only one rank has; two calls in different orders on two ranks; items of several cases
       that interleave in one mismatch step (the marks follow the order of `lists[i]`); a matching call that goes
@@ -67,7 +67,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       come back; `ValueError` for a `call_id` that occurs two times.
    4. A call that A dumped and marked with CASE_CALLS_MISMATCH, and that B did not make: `calls_of_a()` does not
       put it into the list of A's calls, and `calls_not_found()` returns it
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 10; RL80).
+      (su_harness_tests_new_file.md: 10; RL80).
    5. In a fresh interpreter: `import harness.replay_lists` loads no `torch`, no `xfuser` and no `pytest` module.
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:

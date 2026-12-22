@@ -19,7 +19,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    2. Up-to-date specification files: [index.md](index.md), [test_definition.md](test_definition.md),
       [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md), [prototype_changes_new.md](prototype_changes_new.md), and all their derived files (starts with the filename prefix).
    3. Evidence and notes: [_facts/index.md](_facts/index.md) specify general established facts about various software behaviors, [future_work/index_new.md](future_work/index_new.md) is a list of new future work items,
-      [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, the handover document [spec_update.md](../spec_update.md) describe future work on the old or outdated specification files (item: 1.2-1.3), and [known_limitations.md](known_limitations.md) describes known harness limitations that don't currently have a future work item.
+      [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, the handover document [spec_update.md](../spec_update.md) (the index of the `su_*.md` files, which hold its sections) describe future work on the old or outdated specification files (item: 1.2-1.3), and [known_limitations.md](known_limitations.md) describes known harness limitations that don't currently have a future work item.
    4. Locations that a gate step recorded in its location table (item: 3.3.4). Such a location is authoritative
       even if its file is in the list of item: 1.3.
 2. **Design basis.** [pytest_integration.md](pytest_integration.md), [prototype_changes.md](prototype_changes.md),
@@ -51,9 +51,6 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    2. **(design basis)**: a design-basis document gives the path.
    3. **(suggested)**: every other path. The implementing agent can change a suggested name if a cleaner layout
       shows, and keeps all mandated paths and public APIs exact.
-6. **Citations of the handover document.** A citation of the form
-   "[spec_update.md](../spec_update.md) (`instance_b.md`: 11)" names item 11 of the section `instance_b.md` of that
-   file. Inside parentheses, the citation has no parentheses of its own.
 
 ## 2. Global engineering invariants
 

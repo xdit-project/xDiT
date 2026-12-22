@@ -19,15 +19,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       PI10 ([requirements_PI.md](../requirements_PI.md)), PI20, PI30, PI40, PI50, PI60, PM30 ([requirements_PM.md](../requirements_PM.md)).
    2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.9.4-1.9.5, [test_definition_5_1.md](../test_definition_5_1.md): 5.1.4 and [test_definition_7.md](../test_definition_7.md): 7.4;
       [index.md](../index.md): 4; [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 5, 8, 9.5 and 16;
-      `pytest_integration.md`: 3, 4, 5 and 6). The test list of E46.2, at the location that Step 46 records.
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 5, 8, 9.5, 16;
+      [su_pytest_integration.md](../../su_pytest_integration.md): 3-6. The test list of E46.2, at the location that Step 46 records.
    4. Design basis: [pytest_integration.md](../pytest_integration.md) section 7.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. **Form of the tests.** Each test writes a test module with configuration classes and runs an inner pytest
       session as E62.7 defines. The configurations use the fake runner through `XDITTEST_RUNNER_FACTORY`, which HL20
       permits for the tests of the harness (instance_a_2_2.md: 2.2.6;
-      [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 5). The tests run on CPU (HL140). An
+      su_harness_tests_new_file.md: 5). The tests run on CPU (HL140). An
       instance has at least 2 ranks. Reason: PI30 and PM30.2 state rules for "all ranks", and one rank cannot show
       them. The master address and the master port of the instances follow E17.8, and the content of the fake runner
       (the difference between the outputs of A and of B, the number of cases) follows E46.4.
@@ -58,13 +58,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          selects all cases of one configuration (PI50). The design basis did not verify a node ID with nested
          brackets ([pytest_integration.md](../pytest_integration.md) section 7.3); this test does;
       3. a path with a character other than ASCII: `-k` selects it by its encoded form, and the raw text does not
-         match (PI50; [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.5;
-         `pytest_integration.md`: 4);
+         match (PI50; su_harness_tests_new_file.md: 9.5;
+         su_pytest_integration.md: 4);
       4. `--lf` after a failure ([pytest_integration.md](../pytest_integration.md) section 7.1);
       5. in each of these sessions, the rank logs have records only of the selected cases, and a configuration
          without a selected case starts no instance (TD110;
          [pytest_integration.md](../pytest_integration.md) section 3.3).
-   6. **Errors during collection** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 8):
+   6. **Errors during collection** (su_harness_tests_new_file.md: 8):
       1. an error of the decorator in one module: pytest runs no test of the session, and no launcher starts
          (test_definition_1.md: 1.9.4-1.9.5; index.md: 4.1);
       2. the same configuration name in two test modules is an error that names both classes and both modules, also

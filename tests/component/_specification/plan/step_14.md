@@ -7,16 +7,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 02
    (package skeleton), Step 13 (gate: E13.3, E13.5, E13.6 and Q14.1).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/json_codec.py` (suggested). [spec_update.md](../../spec_update.md)
-      (`files.md`: 14) requires a module of the encoding that imports no torch, and names no file.
+   1. `xDiT/tests/component/harness/json_codec.py` (suggested). [su_files.md](../../su_files.md): 14 requires a module of the encoding that imports no torch, and names no file.
    2. `xDiT/tests/component/harness/weights_only_env.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5).
    3. `xDiT/tests/component/harness/rank_input.py` (mandated: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, instance_a_2_3.md: 2.3).
    4. `<harness tests>/test_rank_input.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL160 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: instance_a_2_2.md: 2.2, instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.6, instance_a_7_4.md: 7.4.5.
-   3. [spec_update.md](../../spec_update.md) (`files.md`: 10, 11 and 14; `processes.md`: 12;
-      `harness_tests.md (new file)`: 17).
+   3. su_files.md: 10-11, 14; [su_processes.md](../../su_processes.md): 12;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 17.
    4. Facts: [weights-only-env-override.md](../_facts/weights-only-env-override.md).
    5. Gate locations: the table of Step 13 for E13.3, E13.5 and E13.6.
    6. Design basis: none.
@@ -28,7 +27,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          the exact built-in types (`type(v) in (str, int, float, bool, type(None), list, tuple, dict)`), finite
          `float` values (`math.isfinite`) and exact `str` keys on each `dict`, at the top level and nested, and it
          encodes with `json.dumps(..., allow_nan=False)` (HL160; instance_a_2_5.md: 2.5.6;
-         [spec_update.md](../../spec_update.md) `files.md`: 11 and 14). Rationale for the check of the keys in
+         su_files.md: 11, 14). Rationale for the check of the keys in
          the helper: `json.dumps()` writes an `int` key as a string without an error. The sources give the rule
          of the exact types only for the rank logs and the rank input. The gates of the other JSON texts of the
          harness (the launcher input, E52.1; the metrics file, E65.3) say whether those texts use this function.
@@ -38,8 +37,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          an implementation choice, and no source fixes it. Rationale: HL160 defines the float strings together
          with strict JSON, and this module imports no torch and no pytest, so the pytest part can use it.
       4. The module imports no torch, no xfuser and no pytest, because `rank_input.py` and `rank_log.py` import it
-         (instance_a_2_3.md: 2.3.3; [spec_update.md](../../spec_update.md) `files.md`:
-         14).
+         (instance_a_2_3.md: 2.3.3; su_files.md: 14).
    2. `forced_weights_only_value(environ: Mapping[str, str]) -> str | None` of `weights_only_env.py` returns the
       value of `TORCH_FORCE_WEIGHTS_ONLY_LOAD` in `environ` when `value.lower()` is one of `"1"`, `"y"`, `"yes"`
       and `"true"`, and `None` otherwise. A comment marks the rule as a copy of the rule of torch, with the link of
@@ -81,7 +79,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    4. Imports, in a fresh interpreter (a child process): after `import harness.rank_input`,
       `import harness.weights_only_env` and the import of the helper module, `sys.modules` has no `torch` and no
       `xfuser` module, none of their submodules, and no `pytest` module
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 17; instance_a_2_3.md: 2.3.3-2.3.4). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
+      (su_harness_tests_new_file.md: 17; instance_a_2_3.md: 2.3.3-2.3.4). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_rank_input.py`, started as Step 01 defines.
    2. Checklist:

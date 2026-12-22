@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. Requirements: HL120, HL140, HLS15-HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS30, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)),
       TD120 ([requirements_TD.md](../requirements_TD.md)), RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10-PM50 ([requirements_PM.md](../requirements_PM.md)), PM80-PM90.
    2. Up-to-date specification: [instance_a_10.md](../instance_a_10.md): 10.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 20).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2, 20.
    4. Testing skill: it does not apply ([index.md](../index.md): 1.4).
    5. Entities: E46.2 and E46.3 (Step 46, [step_46.md](step_46.md)); E62.10 (Step
       62); E65.1 and E65.7 (Step 65).

@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: TD75.4 ([requirements_TD.md](../requirements_TD.md)), RL60.2 ([requirements_RL.md](../requirements_RL.md)), RL60.4, FD30.1-FD30.3, FD30.5.
    2. Up-to-date specification: [instance_a_5_3.md](../instance_a_5_3.md): 5.3, [instance_a_5_4.md](../instance_a_5_4.md): 5.4, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.2.
-   3. [spec_update.md](../../spec_update.md) (`files.md`: 9, 12 and 18).
+   3. [su_files.md](../../su_files.md): 9, 12, 18.
    4. Facts: [save-nondivisible-storage.md](../_facts/save-nondivisible-storage.md),
       [dtypes-save-and-byte-view.md](../_facts/dtypes-save-and-byte-view.md),
       [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md).

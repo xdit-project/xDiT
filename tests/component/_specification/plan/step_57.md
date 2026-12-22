@@ -15,8 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), RL30, RL40, RL120, RL125, RL130, TD120,
       TD125, TD140, TD150, HLS15 ([requirements_HLS.md](../requirements_HLS.md)), HLS16, HLS17 rows 16, 17, 21, 22, 24 and 25, HLS30.
    2. Up-to-date specification: [index.md](../index.md): 4.4.3; [instance_a_2_7.md](../instance_a_2_7.md): 2.7.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.3, [instance_a_8.md](../instance_a_8.md): 8.4-8.5, [instance_a_9.md](../instance_a_9.md): 9.3, [instance_a_10.md](../instance_a_10.md): 10.2.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 6, 10, 13, 14.1, 15; `statuses.md`: 9,
-      12; `files.md`: 16, 17; `harness_tests.md (new file)`: 14, 15).
+   3. Handover notes: [su_processes.md](../../su_processes.md): 6, 10, 13, 14.1, 15; [su_statuses.md](../../su_statuses.md): 9, 12; [su_files.md](../../su_files.md): 16-17; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 14-15.
    4. The locations of E52.3, E52.5 and E52.9 in the table of Step 52, of E36.1-E36.5 in the table of Step 36, and
       of E13.1, E13.2 and E13.4 in the table of Step 13.
 5. **Answers to single-step questions.**
@@ -37,18 +36,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    5. **Missing rank logs and `started=false` (RL10).** The step creates the rank log of each rank 0 to N-1 that
       does not exist. Then it appends `started=false world_size=<N>` to each rank log without a `started=true`
       record. If the last line of a rank log has no `\n`, the records of the launcher start on a separate line
-      ([spec_update.md](../../spec_update.md) `processes.md`: 15); the append helper of Step 37 does this (E36.4).
+      (su_processes.md: 15); the append helper of Step 37 does this (E36.4).
       TD120 applies to a created log as to a log without case records.
    6. **TD120.** The step never appends a status to a call that is not open. It applies one of these rules:
       1. **Unsupported instance (TD120.1).** At least one rank log has the instance-level `status=UNSUPPORTED`. The
          step appends `status=UNSUPPORTED case=<case_id> reason=<reason>` for each case to each of the N rank logs,
          and nothing else. If the rank logs have different reasons, the reason of the lowest rank number counts
-         (instance_a_3_4.md: 3.4.4; [spec_update.md](../../spec_update.md) `processes.md`:
-         13).
+         (instance_a_3_4.md: 3.4.4; su_processes.md: 13).
       2. **Normal end (TD120.3).** Each of the N rank logs has `finished=true`. The step appends nothing, also when
          torchrun has a nonzero exit status, and also when the launcher killed a rank after `finished=true`
-         (instance_a_8.md: 8.5; [spec_update.md](../../spec_update.md) `processes.md`:
-         14.1).
+         (instance_a_8.md: 8.5; su_processes.md: 14.1).
       3. **Crash or hang (TD120.2).** Every other end. X is HANGED if the launcher stopped the instance for a missed
          deadline, and CRASHED otherwise. To each of the N rank logs the step appends these records. TD120.2 gives
          no order for them; item: 6.12 gives the order of this step:
@@ -59,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             no UNRESOLVABLE_PATH record, (b) has no call with CRASHED or HANGED, with the records of item: 6.6.3.2
             included, and (c) has no call record, or has at least one pending call (HLS16.3). CASE_CALLS_MISMATCH is
             a call-level status and does not count for condition (a)
-            ([spec_update.md](../../spec_update.md) `processes.md`: 10).
+            (su_processes.md: 10).
    7. **Classes depend on the instance.** In A, the statuses of the fidelity check settle a call. In B, they leave
       it pending (HLS16.2, HLS16.3). The step gives the instance to the record model.
    8. **TD125.** After item: 6, each case has at least one record in each of the N rank logs. A case without a record
@@ -72,8 +69,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    10. **Order.** RL10, then TD120, then TD125, then TD150 (index.md: 4.4.3).
    11. **Cleanup phase.** After a crash or a hang in phase=cleanup, the rules of item: 6.3 give only the
        instance-level record, and a call-level record only for a call that an exception that is not an `Exception`
-       left open (instance_a_8.md: 8.4; [spec_update.md](../../spec_update.md)
-       `statuses.md`: 9). The step needs no rule for the phase.
+       left open (instance_a_8.md: 8.4; su_statuses.md: 9). The step needs no rule for the phase.
    12. Implementation need: the step appends the records of item: 6.6.3 in the order 1, 2, 3 of that item, and the
        records of the cases of item: 6 in the order of the cases of the launcher input. Rationale: the tests compare
        complete rank logs, and the instance-level record is the reason for the call-level and case-level records
@@ -93,10 +89,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       CASE_CALLS_MISMATCH and a pending call gets it; a case with NOT_REACHED or UNRESOLVABLE_PATH does not; a case
       with a call that got X does not; a case without a record gets it; settled calls (REPLAYED,
       CALL_A_NOT_APPROPRIATE, CALL_A_NOT_FOUND, CALL_EXCEPTION, the call-level UNSUPPORTED) keep their status.
-   5. [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 14): in B, a crash before the fidelity
+   5. su_harness_tests_new_file.md: 14: in B, a crash before the fidelity
       check of a call that later gets CALL_A_NOT_APPROPRIATE gives FAILED_TO_START to its case when no call of the case
       has CRASHED or HANGED.
-   6. [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 15): a crash and a hang in
+   6. su_harness_tests_new_file.md: 15: a crash and a hang in
       phase=cleanup give only the instance-level record; with an open ABOUT_TO_START call, that call also gets X.
    7. TD125: a case without a record in one rank log is a defect, with the result that the location of E52.5
       defines.

@@ -19,7 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. Requirements: CP10 ([requirements_CP.md](../requirements_CP.md)), CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
       IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.1-3.3, [component_paths_4.md](../component_paths_4.md): 4.1-4.2, 4.5, and [component_paths_5.md](../component_paths_5.md): 5.1.7-5.1.8.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.2, 9.3).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.2-9.3.
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q10.1: the path checks of stage 1 handle `Exception`.
@@ -92,7 +92,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `nn.ModuleList` and in an `nn.ModuleDict`, other callable objects, functions, bound methods, and owners that
       refuse a wrapper.
       The tests of Steps 11 and 12 use the same factories. The tests need no model
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9).
+      (su_harness_tests_new_file.md: 9).
    9. The module does not read or write rank logs or data files, and it does not use pytest
       (component_paths_1.md: 1.4; HL100).
    10. This step does not implement the parents (stage 2) and the overlap (stage 3) (Step 11), and it does not
@@ -116,7 +116,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       method object under the key `cb` as before.
    6. A method that a wrapper object with `__getattr__` forwards: the owner is the wrapped object, and the
       attribute rule applies (component_paths_3.md: 3.2."Examples".3).
-   7. The undo of each test ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.3): after
+   7. The undo of each test (su_harness_tests_new_file.md: 9.3): after
       the class swap test, the object has its original class; after the attribute test, `vars(owner)` has no key
       that it did not have, and it has the same value object under a key that it had; after the class swap test of a callable object that forwards assignments, or whose class defines its own `__class__`, this object and the other object have their original classes and attributes.
    8. An exception of an undo passes out of `resolve_paths()` (component_paths_4.md: 4.1.6).

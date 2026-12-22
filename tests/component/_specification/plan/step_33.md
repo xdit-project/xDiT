@@ -15,8 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. Requirements: IB10 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160.
    2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1.6, [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4;
       [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, 2.2.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.3; [index.md](../index.md): 2.2.3.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 1, 9, 11; `pytest_integration.md`:
-      8; `harness_tests.md (new file)`: 19).
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 1, 9, 11; [su_pytest_integration.md](../../su_pytest_integration.md): 8; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 19.
    4. Gate locations: E32.1, E32.3 ([step_32.md](step_32.md): 6); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.** None.
@@ -29,8 +28,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       backend of B if it is set. If it is `None`, the builder removes the key `cross_attention_backend` from
       `args`, also when the entry sets it (IB80; test_definition_3_2.md: 3.2.3 and test_definition_4.md: 4.3.2).
    3. The builder resets the options of E32.1.1.3 (IB10.5;
-      [spec_update.md](../../spec_update.md) `instance_b.md`: 11) and sets `gemm_quantization` to `none`
-      (IB10.2; [spec_update.md](../../spec_update.md) `instance_b.md`: 9, 11). For each option, the location of
+      su_instance_b.md: 11) and sets `gemm_quantization` to `none`
+      (IB10.2; su_instance_b.md: 9, 11). For each option, the location of
       E32.1 says whether the builder removes the key or sets a value.
    4. The builder applies each other setting that the location of E32.1 lists for IB10.2 (quantization off),
       IB10.3 (dense attention) and IB10.5 (no step cache, no FP8 communication, no hybrid schedules). It applies no

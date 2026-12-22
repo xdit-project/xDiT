@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. Requirements: HL140 ([requirements_HL.md](../requirements_HL.md)), HL100, FD30.1, FD30.2, RL100.6 ([requirements_RL.md](../requirements_RL.md)).
    2. Up-to-date specification: [instance_a_5_4.md](../instance_a_5_4.md): 5.4.2, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.1-7.4.2, [instance_a_7_7.md](../instance_a_7_7.md): 7.7.2.3; the
       definition that the location table of Step 46 names for E46.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 16, 24.5; `files.md`: 18).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 16, 24.5; [su_files.md](../../su_files.md): 18.
    4. Repository guidance: none. The testing skill does not apply ([index.md](../index.md): 1.4).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -25,7 +25,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. The tests call the functions of `data_files.py` in one process. They start no rank and need no fake runner.
       Reason: these functions use no rank log, so a script can call them (HL100;
       [instance_a_2_3.md](../instance_a_2_3.md): 2.3.4).
-   2. The reason that each test needs a GPU ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16):
+   2. The reason that each test needs a GPU (su_harness_tests_new_file.md: 16):
       1. `compare_outputs()` copies a device tensor of `expected` to the CPU for the byte view
          (instance_a_7_7.md: 7.7.2.3);
       2. `read_inputs()` gives no `map_location` to `torch.load()`, so each tensor gets the device that it had in
@@ -42,7 +42,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 8. **Required tests.**
    1. `compare_outputs()` with a `cuda` tensor in `expected` and a `cuda` tensor in `result`, and with a `cuda`
       tensor on one side only: equal values give no difference, a different value gives the difference of the
-      bytes, and no case raises ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.5).
+      bytes, and no case raises (su_harness_tests_new_file.md: 24.5).
    2. `save_inputs()` of `cuda` input tensors (a slice at a storage offset, and two views of one storage), then
       `read_inputs()`: each tensor is on the same `cuda` device, with the dtype, the sizes, the strides, the storage
       offset and the values of the run, and the two views share one storage (FD30.1).

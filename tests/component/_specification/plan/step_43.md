@@ -26,8 +26,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. Requirements: RL40, TD90, TD200, IB80, IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)), HL140.
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.2, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.1, 2.7.3, [instance_a_3_2.md](../instance_a_3_2.md): 3.2.4, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4; [test_definition_3_2.md](../test_definition_3_2.md): 3.2.4 and [test_definition_4.md](../test_definition_4.md): 4; the definitions that
       the location tables name for E42.1-E42.5 (Step 42), E23.2 (Step 23) and E32.2 (Step 32).
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`unsupported.md`: 1, 2, 6-11; `instance_b.md`: 2, 13.2,
-      16; `xdit_changes.md`: 7; `harness_tests.md (new file)`: 12, 17, 19).
+   3. Handover notes: [su_unsupported.md](../../su_unsupported.md): 1-2, 6-11; [su_instance_b.md](../../su_instance_b.md): 2, 13.2, 16; [su_xdit_changes.md](../../su_xdit_changes.md): 7; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 12, 17, 19.
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q43.1: not answered (asked in Step 42).
@@ -84,8 +83,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
        that needs a blocked vendor package. If the definition of E42.5 uses the list of the blocked vendor
        packages, the methods read it from the one place of E32.2 (Step 34), with no second copy. For the xDiT
        metadata, they read `SupportFacts` only
-       (instance_a_2_4.md: 2.4.1; [spec_update.md](../../spec_update.md) `instance_b.md`:
-       13.2, 16). `instance_b.py` still imports no torch and no xfuser at module level
+       (instance_a_2_4.md: 2.4.1; su_instance_b.md: 13.2, 16). `instance_b.py` still imports no torch and no xfuser at module level
        (instance_a_2_3.md: 2.3.3). In A, both extension points return `[]` (Step 24).
    11. An exception of a step of this check ends the rank through the top level, with the record `exception=`
        (instance_a_2_4.md: 2.4.2, instance_a_2_7.md: 2.7.2). Example: the parse of `expected_flags` raises
@@ -93,8 +91,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    12. Limitation that Step 84 documents: a configuration whose unsupported setting comes only from the inside of a
        `gemm_config` file, or that xDiT itself rejects, can fail in `build_runner()`. The instance then ends as a
        crash (IA80), not as UNSUPPORTED, and the user is responsible (TD200;
-       instance_a_3_3.md: 3.3.4.3; [spec_update.md](../../spec_update.md) `unsupported.md`:
-       11).
+       instance_a_3_3.md: 3.3.4.3; su_unsupported.md: 11).
    13. Not in this step: the block of the vendor packages (Step 34); the layer-3 settings of B with
        `expected_flags` and `expected_fields` (Step 33); the case statuses that the launcher appends for an
        UNSUPPORTED instance (TD120.1; Step 57); the pytest outcome (Step 67); the tests on several ranks (Steps 48
@@ -110,8 +107,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       `Sparsity.H3`, for the `self` backend and for the `cross` backend, from `SupportFacts` objects that the test
       makes; several conditions together (all reasons come back); a supported configuration (`[]`); the post-build
       conditions of E42.2.
-   2. The expected settings with the parser of xDiT ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 19; test_definition_3_2.md: 3.2.4). The test makes
+   2. The expected settings with the parser of xDiT (su_harness_tests_new_file.md: 19; test_definition_3_2.md: 3.2.4). The test makes
       `flags` and `expected_flags` with the shared flag builder (Step 05) from `args` mappings, parses both with
       `parse_flags()`, and gives the results to `pre_build_unsupported_reasons()`:
       1. an `args` key with `-` in place of `_`, for example `use-torch-compile: true`: a reason;
@@ -136,7 +132,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       1. a reason of the pre-build stage, for a forced setting with `-` in place of `_` in an `args` key, for
          `profile: true`, and for both together: one record `status=UNSUPPORTED` with all reasons joined by `; `,
          the exit code 1, no record `exception=`, no record `phase=loading`, and no call of the factory of the
-         runner ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12);
+         runner (su_harness_tests_new_file.md: 12);
       2. a reason of the post-build stage only: the same, and the factory ran. The test uses a factory of its own
          test module: a subclass of the fake runner of Step 22 whose constructor changes a field of `config` to a
          value that a condition of E42.2 rejects. `XDITTEST_RUNNER_FACTORY` names this factory, and the rank
@@ -145,7 +141,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       3. a supported configuration: no UNSUPPORTED record, and `finished=true`.
    6. Imports: the tests of Steps 24, 28 and 34 that import `harness.support` (no `torch`, no `xfuser`, no `pytest`),
       `harness.instance_rank` and `harness.instance_b` (no `torch`, no `xfuser`) in a separate interpreter pass with the
-      code of this step ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 17;
+      code of this step (su_harness_tests_new_file.md: 17;
       instance_a_2_3.md: 2.3.3-2.3.4). If one of these tests does not exist, this step adds
       it.
    7. The test files of Steps 21, 24, 28, 30 and 34 pass with the code of this step. Reason: this step changes

@@ -15,16 +15,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2.5, 2.2.6, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, [instance_a_2_6.md](../instance_a_2_6.md): 2.6, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.3, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_5.md](../instance_a_5.md): 5, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7, [instance_a_8.md](../instance_a_8.md): 8, [instance_a_10.md](../instance_a_10.md): 10; [component_paths_5.md](../component_paths_5.md): 5.6; the location of E23.6 in the table of Step
       23; the location of E17.8 in the table of Step 17; the locations of E13.1-E13.4 (the form of the records); the
       locations of E01.1 and E01.2 in the table of Step 01.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 2, 11, 12, 16, 23 and
-      24.9).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2, 11-12, 16, 23, 24.9.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. The test builds a `RankInput` for instance A with cases of the fake runner of Step 22, builds the command with the
       builder of Step 29 for two ranks, and starts it as a subprocess, with `XDITTEST_RUNNER_FACTORY` set to the fake
       runner and the rendezvous of the location of E17.8. The ranks import `harness` and the module of the fake runner
-      as the location of E01.1 says. Two ranks is the number of [spec_update.md](../../spec_update.md)
-      (`harness_tests.md (new file)`: 23 and 24). HL20 permits the fake runner for the tests of the harness.
+      as the location of E01.1 says. Two ranks is the number of su_harness_tests_new_file.md: 23-24. HL20 permits the fake runner for the tests of the harness.
    2. The run uses no launcher and no pytest session inside the test. The fake runner initializes `gloo`, so each rank
       runs in CPU mode (instance_a_2_2.md: 2.2.6.1.3, instance_a_2_8.md: 2.8.1; HL140). The marker of a test that starts `gloo`
       ranks follows the location of E01.2 (E01.2.1.6 in Step 01).
@@ -51,10 +49,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    5. Each call has ABOUT_TO_START and DUMPED with the same `files=`, then PRE_FIDELITY and FIDELITY_PASSED. Each
       sequence of the statuses of a call is permitted by HLS17.
    6. Both ranks have the same call identifiers in the same order in their fidelity checks ([instance_a_6_2.md](../instance_a_6_2.md): 6.2.5.1). No rank log has CASE_CALLS_MISMATCH, NOT_REACHED, UNRESOLVABLE_PATH or UNSUPPORTED.
-   7. No rank log has PRE_REPLAY, CALL_A_NOT_APPROPRIATE or CALL_A_NOT_FOUND ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 24.9; instance_a_10.md: 10.1).
+   7. No rank log has PRE_REPLAY, CALL_A_NOT_APPROPRIATE or CALL_A_NOT_FOUND (su_harness_tests_new_file.md: 24.9; instance_a_10.md: 10.1).
    8. The last record is `finished=true`, and no rank log has a record `exception=`
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12).
+      (su_harness_tests_new_file.md: 12).
    9. The data files of the field `files=` of each DUMPED record exist after the run: A deletes no data file
       ([instance_a_7_2.md](../instance_a_7_2.md): 7.2.2.2; RL120).
    10. After the test, no process of the run stays.

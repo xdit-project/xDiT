@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       PM70.
    2. Up-to-date specification: [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_9.md](../instance_a_9.md): 9;
       [test_definition_5_1.md](../test_definition_5_1.md): 5.1; [index.md](../index.md): 4.7.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`checks.md`: 2-4, 6, 7, 12).
+   3. Handover notes: [su_checks.md](../../su_checks.md): 2-4, 6-7, 12.
    4. Entities: E65.1-E65.7, E65.9 and E65.10 (Step 65).
    5. Design basis: [pytest_integration.md](../pytest_integration.md) section 5 (section 5.3 conflicts with the
       requirements, see E65.10); [prototype_changes.md](../prototype_changes.md) section 2.7.

@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       text before [instance_a_6_1.md](../instance_a_6_1.md): 6.1), 7 (the text before [instance_a_7_1.md](../instance_a_7_1.md): 7.1), 7.2.4, 8.1.3; the definitions that the location
       tables name for E42.6 (Step 42) and E32.4 (Step 32).
    3. Facts: [dispatch-mode-harness-ops.md](../_facts/dispatch-mode-harness-ops.md).
-   4. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 6, 13.4, 17).
+   4. Handover notes: [su_instance_b.md](../../su_instance_b.md): 6, 13.4, 17.
    5. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -27,7 +27,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       rank enters it many times, and each entry must work.
    2. `pause_audit()` returns a re-entrant context manager. `Capture.call_started()` and `Capture.call_ended()`
       enter it around the work of the harness inside `runner.run()` (instance_a_2_4.md: 2.4.1, instance_a_5_2.md: 5.2.3-5.2.4). It is a counter inside the `TorchDispatchMode`: the audit gives no warning while the
-      counter is above 0 ([spec_update.md](../../spec_update.md) `instance_b.md`: 17).
+      counter is above 0 (su_instance_b.md: 17).
    3. The audit checks the dtypes and the custom calls as E42.6 defines them, with the mantissa helper of E32.4. It
       does not fail: it only prints a warning (IB30). An exception of an extension point ends the rank
       (instance_a_2_4.md: 2.4.2), so a finding of the audit must not raise.
@@ -39,7 +39,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    6. The call sites exist: Step 25 (`run_phase()` and the capture) and Step 27 (RL100.4) call the two extension
       points. This step changes no other module.
    7. Limitation that Step 84 documents: the warnings are not recorded, and only B produces them (IB30;
-      [spec_update.md](../../spec_update.md) `instance_b.md`: 6).
+      su_instance_b.md: 6).
    8. Not in this step: the weight cast of IB20 (Step 35); the cast of the inputs of A (Step 39); the test of the
       audit in a rank process with collectives (Step 49).
 7. **Estimated production code lines.** About 60.

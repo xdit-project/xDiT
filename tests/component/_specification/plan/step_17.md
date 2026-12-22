@@ -21,7 +21,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `data_file_name()` of [requirements_appendix_a.md](../requirements_appendix_a.md) rejects each other
          value). There are three, each for one data file: the inputs file, the outputs file of the capture, and in
          B the outputs file of the replay of the inputs of A. The third differs from the second and is not longer
-         than the second, in bytes ([spec_update.md](../../spec_update.md) `files.md`: 12;
+         than the second, in bytes ([su_files.md](../../su_files.md): 12;
          [instance_a_7_2.md](../instance_a_7_2.md): 7.2.1). `data_files.py` holds them
          ([instance_a_2_3.md](../instance_a_2_3.md): 2.3).
       3. Candidate owning file (candidate; the user decides): [files.md](../files.md) (the serialization of the data
@@ -40,40 +40,38 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             produced by walking `args` and `kwargs`", and [instance_a_7_5.md](../instance_a_7_5.md): 7.5.1 uses "the name of its first place in the
             walk".
          3. Outputs file: the form on disk: the output object itself, or the flat mapping from the output names to
-            the leaves ([spec_update.md](../../spec_update.md) `files.md`: 9, "Decide between two forms"; the
-            recommendation of its item 9.2 is not a decision for the form on disk).
+            the leaves (su_files.md: 9, "Decide between two forms"; the
+            recommendation of su_files.md: 9.2 is not a decision for the form on disk).
          4. The checks of the form that each read does. instance_a_7_4.md: 7.4.3 says only
             "A file that does not have the form of files.md makes the read raise".
       2. Fixed by the sources: the inputs file holds `args`, `kwargs`, the random-number states and the data
          pointers with the names of the inputs (instance_a_5_3.md: 5.3.1, 5.3.6); one
          `torch.save()` call writes each file (instance_a_5_3.md: 5.3.1.1, instance_a_5_4.md: 5.4.2); the fields of `ReadInputs` (instance_a_7_4.md: 7.4.1); the syntax of the input names (instance_a_5_3.md: 5.3.7); the output tensors in the file are plain CPU
          tensors (instance_a_5_4.md: 5.4.2); `read_outputs()` returns the flat mapping from the output names of TM40 to the
-         leaves, whatever the form on disk is (instance_a_7_4.md: 7.4.2; [spec_update.md](../../spec_update.md) `files.md`:
-         9 and 18).
+         leaves, whatever the form on disk is (instance_a_7_4.md: 7.4.2; su_files.md: 9, 18).
       3. Candidate owning file (candidate; the user decides): the file of E17.1.
       4. Used by: Steps 19 and 20, Step 44 (the data pointers come before the clones), and Step 50.
       5. User decisions: `read_outputs()` returns the flat mapping, and no check compares the types of the
-         containers ([spec_update.md](../../spec_update.md) `files.md`: 9, decision of 2026-12-09).
+         containers (su_files.md: 9, decision of 2026-12-09).
    3. **E17.3: Permitted leaf types of the inputs (FD30.3).**
       1. Undefined:
          1. The closed list of the leaf types that are not tensors. No up-to-date file has it:
             instance_a_5_3.md: 5.3.2.2 points to `files.md`. The list must decide at
             least: `float`, `int`, `bool`, `str` and `None`; `PIL.Image.Image` and `torch.Generator`
-            ([spec_update.md](../../spec_update.md) `files.md`: 13.2, which says that without them each
+            (su_files.md: 13.2, which says that without them each
             call of the Wan pipeline that a case selects is UNSUPPORTED); and each other type that the facts of
             Step 03 show in the inputs of the components of `wan2_2.default.gfx950`.
          2. For each type of the list: a match by the exact type or by `isinstance()` (examples: `bool` and
             `int`; `numpy.float64`, which is a `float`,
             [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md)).
          3. `torch.Generator`: also a generator on a CUDA device? The probe of
-            [spec_update.md](../../spec_update.md) (`files.md`: 13.2) used a CPU generator only.
+            su_files.md: 13.2 used a CPU generator only.
          4. FD30.3 requires that the cast of IB18 can find each tensor in the permitted types. For each leaf type
             of the list, the specification must say that the type holds no tensor, or how the walk reaches its
             tensors.
       2. Fixed by the sources: the definition of a tensor of the inputs (FD30.3; `is_supported_tensor()`,
-         instance_a_5_4.md: 5.4.1; [spec_update.md](../../spec_update.md) `files.md`:
-         13.1); the permitted dtypes (instance_a_5_3.md: 5.3.3); the neg-bit and storage rules (instance_a_5_3.md: 5.3.2.4-5.3.2.5); `requires_grad` of a plain `torch.Tensor` and `t.__dict__` are ignored
-         ([spec_update.md](../../spec_update.md) `files.md`: 13.1); an `nn.Module`, another tensor subclass, a
+         instance_a_5_4.md: 5.4.1; su_files.md: 13.1); the permitted dtypes (instance_a_5_3.md: 5.3.3); the neg-bit and storage rules (instance_a_5_3.md: 5.3.2.4-5.3.2.5); `requires_grad` of a plain `torch.Tensor` and `t.__dict__` are ignored
+         (su_files.md: 13.1); an `nn.Module`, another tensor subclass, a
          sparse or a nested tensor make the call UNSUPPORTED (FD30.3).
       3. Candidate owning file (candidate; the user decides): the file of E17.1.
       4. Used by: Steps 18, 39 and 44, and Q48.1 of Step 46 (a type of the inputs file that the weights-only
@@ -89,19 +87,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          3. The meaning of "rejecting `BaseOutput` or non-`str` mapping keys if order or naming is not
             deterministic" (instance_a_5_3.md: 5.3.7): is a `BaseOutput` of diffusers (a dataclass and a subclass of
             `OrderedDict`, test_definition_5_2.md: 5.2.2) always rejected as an input,
-            and is a key that is not a `str` always rejected ([spec_update.md](../../spec_update.md) `files.md`:
-            13.4 requires `str` keys without a condition)?
+            and is a key that is not a `str` always rejected (su_files.md: 13.4 requires `str` keys without a condition)?
          4. The order of the checks for a value that matches more than one kind.
          5. instance_a_5_3.md: 5.3.7 excludes "`set`/`frozenset` containing tensors". Is a `set` or a `frozenset` without
             tensors permitted, and as a leaf or as a container?
       2. Fixed by the sources: the closed set of the containers (`tuple`, `list`, `NamedTuple`, `dict`,
          `OrderedDict`, `defaultdict`, non-mapping dataclasses) and the rule of the rebuild of each
-         (instance_a_5_3.md: 5.3.5.3; [spec_update.md](../../spec_update.md) `files.md`:
-         13.3); the rejection of a cyclic container and of a dataclass field that is not initialized (instance_a_5_3.md: 5.3.2.2); the memo keyed by `id()` and the names in the syntax of TM40 (instance_a_5_3.md: 5.3.7).
+         (instance_a_5_3.md: 5.3.5.3; su_files.md: 13.3); the rejection of a cyclic container and of a dataclass field that is not initialized (instance_a_5_3.md: 5.3.2.2); the memo keyed by `id()` and the names in the syntax of TM40 (instance_a_5_3.md: 5.3.7).
       3. Candidate owning file (candidate; the user decides): the file of E17.1.
       4. Used by: Steps 18, 39 and 44.
-      5. User decisions: the closed set of the containers ([spec_update.md](../../spec_update.md) `files.md`:
-         13.3).
+      5. User decisions: the closed set of the containers (su_files.md: 13.3).
    5. **E17.5: Rebuild of a non-mapping dataclass.**
       1. Undefined:
          1. The result for a dataclass with a field of `field(init=False)`. The walk reads each field of
@@ -137,7 +132,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          (instance_a_2_3.md: 2.3, 2.3.3); the contract of `cast_inputs_of_a()`, whose
          result has one object for each object that the inputs contain several times (instance_a_2_4.md: 2.4.1); the rebuild
          memoizes containers and tensors by `id()` and has one rule for each permitted container (instance_a_5_3.md: 5.3.5.3); the cast rebuilds tensors with `Tensor.set_()` (instance_a_5_3.md: 5.3.2.4;
-         [spec_update.md](../../spec_update.md) `instance_b.md`: 19).
+         [su_instance_b.md](../../su_instance_b.md): 19).
       3. Candidate owning file (candidate; the user decides): instance_a_2_3.md: 2.3, instance_a_5_3.md: 5.3.5.3.
       4. Used by: Steps 18, 39 and 44. Steps 39 and 44 refer to this entity and do not decide its points.
       5. User decisions: none.
@@ -170,9 +165,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             (instance_a_2_2.md: 2.2.6.1.3).
          3. Without an argument for `--master_port`, the port is the default 29500 of `xdit`. Two instances on one
             node at the same time collide; for the sessions of the user this is the responsibility of the user
-            ([spec_update.md](../../spec_update.md) `processes.md`: 21; FD10).
+            ([su_processes.md](../../su_processes.md): 21; FD10).
          4. Some tests start a rank directly, without the launcher
-            ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12 and 24.7).
+            ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 12, 24.7).
       3. Candidate owning file (candidate; the user decides): [harness_tests.md](../harness_tests.md).
       4. Used by: Step 22 (the first use), and Steps 28, 30, 34, 40, 43, 47, 48, 49, 59, 60, 76, 77, 78 and 79. The
          entity E46.1 (Step 46) refers to this entity and does not ask it again. The entity E62.7 (Step 62) names this
@@ -200,7 +195,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `alignment_warnings(read, args, kwargs) -> list[str]` of instance_a_7_5.md: 7.5
          that returns an empty list. Consequence: Step 27 holds the call of the function in `replay.py`, the test
          of the warnings in the record that ends the procedure
-         ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.6) with a stand-in for the
+         (su_harness_tests_new_file.md: 24.6) with a stand-in for the
          function, and the defect test for an exception of the function. Step 44 changes only the body of the
          function (plan.md: 3.4.1). Option 2: no function until Step 44. Consequence: Step 27
          holds no call and none of these two tests. Step 44 adds the function, its call in `replay.py` and both
@@ -233,7 +228,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    5. Step 22:
       1. **Q22.1.** Which components does `model` of the minimal fake runner have? Evidence:
          instance_a_2_2.md: 2.2.6.1 fixes only the contract.
-         [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 4) gives the topology of the fake runner
+         su_harness_tests_new_file.md: 4 gives the topology of the fake runner
          of the complete test set: two pipelines with a shared module, a pipeline that the runner calls two times,
          and a direct call by the runner. The best case of Steps 25-30 needs at least one component that each
          rank calls in `run()`, with outputs that depend only on the inputs and the random-number states. Option

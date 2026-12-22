@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    2. `<harness tests>/test_terminal.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL130, TD110 ([requirements_TD.md](../requirements_TD.md)), TD140.
-   2. Handover notes: [spec_update.md](../../spec_update.md) (`prototype_changes.md`: 4, 5; `processes.md`: 22).
+   2. Handover notes: [su_prototype_changes.md](../../su_prototype_changes.md): 4-5; [su_processes.md](../../su_processes.md): 22.
    3. The locations of E52.3, E52.4 and E52.7 in the table of Step 52.
    4. Design basis: [prototype_changes.md](../prototype_changes.md) sections 2.3 and 2.9;
       [processes.md](../processes.md) sections 4.5 and 4.6.
@@ -28,7 +28,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    3. **Failure reason.** The step implements the part of E52.7 that needs a change of `run_in_pty()` or of the
       supervisor, if any.
    4. Each change keeps the guarantees of [step_53.md](step_53.md): 6.2 and the rule of step_53.md: 6.3 (HL130;
-      [spec_update.md](../../spec_update.md) `prototype_changes.md`: 5).
+      su_prototype_changes.md: 5).
    5. If the definitions of E52.3, E52.4 and E52.7 need no change of `terminal.py`, the step has no code. The
       implementing agent tells the user and proposes to close the step as "not needed".
    6. Not in this step: the use of the interfaces by the launcher (Step 58) and by the configuration fixture

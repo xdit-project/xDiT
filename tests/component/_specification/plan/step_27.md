@@ -20,8 +20,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_7_5.md](../instance_a_7_5.md): 7.5, [instance_a_7_6.md](../instance_a_7_6.md): 7.6, [instance_a_10.md](../instance_a_10.md): 10;
       [component_paths_5.md](../component_paths_5.md): 5.7; the locations of E23.4 and E23.5 in the table of Step
       23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 21; `harness_tests.md (new file)`: 21.6,
-      24.2-24.4, 24.6-24.9).
+   3. Handover notes: [su_files.md](../../su_files.md): 21; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 24.2-24.4, 24.6-24.9.
    4. Facts: [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md);
       [weights-only-env-override.md](../_facts/weights-only-env-override.md).
    5. Design basis: none.
@@ -59,7 +58,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          and the rank appends its warnings to the list of the warnings of the call (instance_a_7_2.md: 7.2.2.3). This call is
          not inside the `try` of the read or of the cast (item: 6.6). The answer to Q20.1 in step_20.md: 5
          decides which step holds three things: the call of `alignment_warnings()` in `replay.py`; the test of
-         [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 24.6), which is the test of item: 8.7;
+         su_harness_tests_new_file.md: 24.6, which is the test of item: 8.7;
          and the defect test for `alignment_warnings()`, which is a part of the test of item: 8.9.
          1. With option 1 of Q20.1, the function exists from Step 20 on with the signature of instance_a_7_5.md: 7.5 and
             returns an empty list until Step 44. This step holds the call and the two tests. Step 44 changes only
@@ -135,35 +134,32 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       FIDELITY_READ_FAILED and REPLAY_READ_FAILED (a missing file, and a file that `torch.load()` rejects);
       REPLAY_CAST_FAILED; FIDELITY_EXCEPTION and REPLAY_EXCEPTION, from the call and from the synchronization of RL65.1;
       REPLAY_WRITE_FAILED; REPLAYED; CALL_A_NOT_APPROPRIATE with only the first part, with only the second part, and
-      with both parts. Each failure record has `reason=` and `traceback=` ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 24.2).
+      with both parts. Each failure record has `reason=` and `traceback=` (su_harness_tests_new_file.md: 24.2).
    2. A failure of step 2 does not run step 4, and the barriers of steps 3 and 5 still run; a failure of step 4 runs
-      step 5 ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.2).
+      step 5 (su_harness_tests_new_file.md: 24.2).
    3. The random-number states after the procedure are the states before it, also after an exception of the call
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.3).
+      (su_harness_tests_new_file.md: 24.3).
    4. The order: all fidelity checks come before the first PRE_REPLAY; CALL_A_NOT_APPROPRIATE comes directly after the
       record that ends the fidelity check of its call, also after a failure status; `dumped_call_settled()` runs after
       REPLAYED, after CALL_A_NOT_APPROPRIATE, and after the synchronization of RL65.2 (and the restore of the states) of
       a failure of a replay of the inputs of A, and not after a status of a fidelity check
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.4).
+      (su_harness_tests_new_file.md: 24.4).
    5. The paths: a fidelity check reads the files of `instance`; a replay of the inputs of A reads the inputs file of
       `"A"` and writes the file of the field `file=`.
    6. `model_execution_context()` is active only during `target(*args, **kwargs)`.
    7. Warnings (with option 1 of Q20.1, item: 6.3.3): with a stand-in for `alignment_warnings()` that returns two
       warnings, both are in the record that ends the procedure, and PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE
-      have none; the next record of the call has none ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 21.6 and 24.6).
+      have none; the next record of the call has none (su_harness_tests_new_file.md: 21.6, 24.6).
    8. An exception of the synchronization of step 3 and of step 5: `end_with_exception()` gets the exception with the
       note of item: 6.3.4. An exception of the synchronization of RL65.2, after a failure of step 2 and after a failure
-      of step 4: `end_with_exception()` gets it, and the failure record exists ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 24.8, the part without a rank process).
+      of step 4: `end_with_exception()` gets it, and the failure record exists (su_harness_tests_new_file.md: 24.8, the part without a rank process).
    9. Defects: an exception of `compare_outputs()`, of `replay_target()`, of the barrier and, with option 1 of Q20.1
       (item: 6.3.3), of `alignment_warnings()` leaves `replay_phase()`, and the call has no failure status.
    10. With the empty lists of A, the rank log has no PRE_REPLAY and no CALL_A_NOT_APPROPRIATE
-       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.9).
+       (su_harness_tests_new_file.md: 24.9).
    11. With `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in `os.environ` and an inputs file that the weights-only unpickler
        rejects, the `reason=` of FIDELITY_READ_FAILED names the variable (instance_a_7_4.md: 7.4.4). The test of
-       [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 24.7) with a rank that the test starts
+       su_harness_tests_new_file.md: 24.7 with a rank that the test starts
        directly is in Step 48.
    12. After the procedure of a call, no object of the procedure refers to the inputs or to the result (a `weakref`
        to an input tensor is dead while the garbage collector is disabled).

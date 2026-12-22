@@ -3,13 +3,13 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md](stage_8_wan22_and_closure.md).
 
 1. **Type and goal.** `test`. The step checks that the plan is complete: all gate steps are passed, no deferred
-   part is open, and each harness-test item of [spec_update.md](../../spec_update.md) has a test or a recorded
+   part is open, and each harness-test item of [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md) has a test or a recorded
    decision of the user.
 2. **Prerequisites.** Steps 01-84. Gates: Step 46 (E46.2, E46.5) and Step 80 (Q85.1, Q85.2).
 3. **Target files.** None, unless the answer of Q85.1 names a file.
 4. **Authoritative references.**
    1. Requirements: HL90 ([requirements_HL.md](../requirements_HL.md)), HL140.
-   2. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 1-6 and 8-24).
+   2. Handover notes: su_harness_tests_new_file.md: 1-6, 8-24.
    3. Plan: plan.md: 3.3 (gate rules), [tracker.md](tracker.md) and the step files.
    4. Entities: E46.2 (Step 46, the list of the tests of the harness with its table of items and steps) and E46.5
       (Step 46).
@@ -26,33 +26,32 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       another step does: the named step has the status `done`, and its scope and its tests cover the part. Step 51
       (xDiT changes) is done, or it is closed as not needed with a result that lists each candidate and the decision
       of the user for it ([step_51.md](step_51.md): 6.5). Each stop for an xDiT change (HL90) has a decision of the user.
-   3. **Harness-test items.** For each item and sub-item 2-5 and 8-24 of the section `harness_tests.md (new file)`
-      of [spec_update.md](../../spec_update.md), the check names one of these: the test (file and test name) that
-      covers it; for an item that states a rule for the tests (for example items 5 and 16), the place that meets the
+   3. **Harness-test items.** For each item and sub-item of su_harness_tests_new_file.md: 2-5, 8-24, the check names one of these: the test (file and test name) that
+      covers it; for an item that states a rule for the tests (for example su_harness_tests_new_file.md: 5, 16), the place that meets the
       rule; or the recorded decision of the user (Q85.2). The list of the tests of the harness at the location of
       E46.2, and the table of E46.2 that gives each item to steps, are the start; the check compares them with the
-      test code of the named steps. Items 1 and 7 are document items (item: 6.4); item 6 needs no action. The check
+      test code of the named steps. su_harness_tests_new_file.md: 1, 7 are document items (item: 6.4); su_harness_tests_new_file.md: 6 needs no action. The check
       looks at these parts with special care, because a test of the item as a whole can leave them out:
-      1. 9.3: the limitations of [component_paths_5.md](../component_paths_5.md): 5.2.6; the attribute wrapper
+      1. su_harness_tests_new_file.md: 9.3: the limitations of [component_paths_5.md](../component_paths_5.md): 5.2.6; the attribute wrapper
          for a method that a wrapper with `__getattr__` forwards (the interception, not only the path check); the
          path errors for a classmethod and for a bound method stored on another object than its `__self__`
          (`holder.cb = other.method`), which the path check covers with the test wrapper and its undo, not with a
          permanent wrapper ([component_paths_4.md](../component_paths_4.md): 4.2; [step_10.md](step_10.md): 8.5);
-      2. 10: CALL_A_NOT_FOUND for a call that A dumped and that has CASE_CALLS_MISMATCH in A;
-      3. 12: no record `exception=` for the end after `finished=true`;
-      4. 15: the call-level status for an open call from a caught `BaseException` that is not an `Exception`, after
+      2. su_harness_tests_new_file.md: 10: CALL_A_NOT_FOUND for a call that A dumped and that has CASE_CALLS_MISMATCH in A;
+      3. su_harness_tests_new_file.md: 12: no record `exception=` for the end after `finished=true`;
+      4. su_harness_tests_new_file.md: 15: the call-level status for an open call from a caught `BaseException` that is not an `Exception`, after
          a crash or a hang in phase=cleanup;
-      5. 16: the list of the tests that need a GPU, with the reason for each (Steps 50 and 82);
-      6. 17: in a separate interpreter, `import harness.support` and `import harness.rank_input` load no `pytest`
+      5. su_harness_tests_new_file.md: 16: the list of the tests that need a GPU, with the reason for each (Steps 50 and 82);
+      6. su_harness_tests_new_file.md: 17: in a separate interpreter, `import harness.support` and `import harness.rank_input` load no `pytest`
          module;
-      7. 19: an abbreviation of the flag of a forced setting gives UNSUPPORTED; in B, `gemm_quantization` `none`
+      7. su_harness_tests_new_file.md: 19: an abbreviation of the flag of a forced setting gives UNSUPPORTED; in B, `gemm_quantization` `none`
          and a removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives
          UNSUPPORTED;
-      8. 21.2: two storages that start at the same address with different dtypes;
-      9. 21.4: each kind of value that FD30.3 ([requirements_FD.md](../requirements_FD.md)) does not permit gives UNSUPPORTED;
-      10. 21.6: two warnings of one call in one record, no warning in the next record of the call, and the warnings
+      8. su_harness_tests_new_file.md: 21.2: two storages that start at the same address with different dtypes;
+      9. su_harness_tests_new_file.md: 21.4: each kind of value that FD30.3 ([requirements_FD.md](../requirements_FD.md)) does not permit gives UNSUPPORTED;
+      10. su_harness_tests_new_file.md: 21.6: two warnings of one call in one record, no warning in the next record of the call, and the warnings
           of PM90 ([requirements_PM.md](../requirements_PM.md)) (Steps 66 and 67 hold the parts of the pytest side);
-      11. 24.7: a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in a rank that the test starts directly, without the
+      11. su_harness_tests_new_file.md: 24.7: a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in a rank that the test starts directly, without the
           launcher.
    4. **Document items.** Each item that Q84.4 lists is done or has a recorded decision of the user.
    5. **Temporary scripts.** When the checks of item: 6.1-6.4 pass, the agent deletes `harness/_temp/`, with the

@@ -14,8 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       RL100, RL120, RL125, RL130, TD100-TD150 ([requirements_TD.md](../requirements_TD.md)).
    2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_5_6.md](../instance_a_5_6.md): 5.6, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph
       "Deadlines"), 7.3, 8.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 10, 13-15, 20, 23, 25; `statuses.md`:
-      9; `harness_tests.md (new file)`: 2, 3, 14, 15, 16, 23, 24.1).
+   3. Handover notes: [su_processes.md](../../su_processes.md): 10, 13-15, 20, 23, 25; [su_statuses.md](../../su_statuses.md): 9; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2-3, 14-16, 23, 24.1.
    4. The locations of E46.1, E46.2, E46.4 and E46.5 in the table of Step 46, of E52.1-E52.6, E52.8 and E52.9 in
       the table of Step 52, of E17.8 in the table of Step 17, and of E01.2 in the table of Step 01. E46.4 gives the
       number of the cases and the calls of the test configurations (item: 6.2) and the components without a
@@ -42,17 +41,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       fidelity check and in B inside a replay of the inputs of A, and phase=cleanup. A hang gives HANGED, and its
       reason names the deadline of the phase or `call` or `since_last_record` (instance_a_2_1.md: 2.1.2). Rationale for the list of the phases: the reason of HANGED names a different deadline in each
       of them (TD120.2.1), and the open calls differ. The location of E46.2 can change the list.
-   6. **Barriers** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 23): a rank that ends
+   6. **Barriers** (su_harness_tests_new_file.md: 23): a rank that ends
       `runner.run()` later than the deadline `after_run` after the other rank does not end the instance as a hang
       (RL80); a rank that ends phase=after_run early waits in the barrier before `phase=replay` and misses no
       deadline (RL80, RL90).
-   7. **Cleanup** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 15): a crash and a hang in
+   7. **Cleanup** (su_harness_tests_new_file.md: 15): a crash and a hang in
       phase=cleanup give only the instance-level record, also when the rank that crashes is the first to pass the
       barrier at the end of phase=replay and another rank is the last to log its last status of phase=replay. With
       the fault of Step 47 that leaves a call open with ABOUT_TO_START as its last status (code of the pipeline
       catches an exception that is not an `Exception`; [instance_a_8.md](../instance_a_8.md): 8.4.2), the
       crash and the hang in phase=cleanup also give the call-level CRASHED or HANGED to that call (TD120.2.2).
-   8. **CALL_A_NOT_APPROPRIATE** ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 14): with a call
+   8. **CALL_A_NOT_APPROPRIATE** (su_harness_tests_new_file.md: 14): with a call
       that a rank of A did not dump, and with a call that has CASE_CALLS_MISMATCH in A, a crash in phase=replay of B
       before the fidelity check of that call gives FAILED_TO_START to its case when no call of the case has CRASHED or
       HANGED; a call that already has CALL_A_NOT_APPROPRIATE stays settled.
@@ -62,8 +61,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
        HANGED, and the cases with pending calls get FAILED_TO_START (RL100, limitation of version 1).
    11. No test expects HANGED for a wait above 10 minutes in an NCCL collective (E52.8). The tests use `gloo`.
    12. The master address and the master port of each test follow the location of E17.8. Without an `args` key
-       `master_port`, torchrun gets the default port 29500 ([spec_update.md](../../spec_update.md) `processes.md`:
-       21).
+       `master_port`, torchrun gets the default port 29500 (su_processes.md: 21).
    13. The tests start `gloo` ranks. If they get the marker `gloo` follows the location of E01.2 (E01.2.1.6), and how a
        run of the CPU tests of the harness selects them follows the location of E46.5. The list of
        the tests of this step follows the location of E46.2.

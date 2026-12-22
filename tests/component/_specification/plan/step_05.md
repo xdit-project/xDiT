@@ -14,8 +14,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. Requirements: TD20 ([requirements_TD.md](../requirements_TD.md)), TD30, TD50, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160.
    2. Up-to-date specification: [test_definition_3_1.md](../test_definition_3_1.md): 3.1.1-3.1.2, 3.1.5.5, 3.1.6.
    3. Notes: future_work/ci_refactoring.md: 1-2.
-   4. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 8, 9.2;
-      `pytest_integration.md`: 11).
+   4. Handover notes: [su_processes.md](../../su_processes.md): 8, 9.2;
+      [su_pytest_integration.md](../../su_pytest_integration.md): 11.
    5. CI code: [run.py:84-93](../../../../../.ci/run.py#L84-L93),
       [run.py:201-208](../../../../../.ci/run.py#L201-L208), [run.py:543-545](../../../../../.ci/run.py#L543-L545),
       [run.py:581-606](../../../../../.ci/run.py#L581-L606), [run.py:617-623](../../../../../.ci/run.py#L617-L623).
@@ -67,7 +67,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       future_work/ci_refactoring.md: 2 (future_work/ci_refactoring.md: 1.3).
    7. The module does not import `run.py` (future_work/ci_refactoring.md: 1.1).
       It imports no torch and no xfuser at module level, because the decorator uses it during collection
-      ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11).
+      (su_pytest_integration.md: 11).
    8. The sources fix no function names for this module.
    9. This step does not implement the merge, the checks of the merged xDiT settings and the forced settings
       (Step 08), and it does not implement the steps of the launcher that take the torchrun options out of the

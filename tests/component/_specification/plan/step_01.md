@@ -32,8 +32,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          2. A test module is `xDiT/tests/component/test_c_<model>.py`. `tests/` and `tests/component/` have no
             `__init__.py`, so pytest imports a test module by its basename
             (test_definition_1.md: 1.2).
-         3. The command of the ranks runs `-m harness.instance_rank` ([spec_update.md](../../spec_update.md)
-            `processes.md`: 11), and the ranks import `harness` through the `PYTHONPATH` that they inherit
+         3. The command of the ranks runs `-m harness.instance_rank` ([su_processes.md](../../su_processes.md): 11), and the ranks import `harness` through the `PYTHONPATH` that they inherit
             (test_definition_1.md: 1.3.3).
          4. A rank imports the module that `XDITTEST_RUNNER_FACTORY` names
             (instance_a_2_2.md: 2.2.6.2).
@@ -80,10 +79,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       2. Fixed by the sources:
          1. The harness has a test set. Its tests run on CPU only, unless the tested behavior needs a GPU (HL140).
          2. The file [harness_tests.md](../harness_tests.md) gives the location of the tests (harness_tests.md: 2). It lists
-            the tests of the harness and the fake runner ([spec_update.md](../../spec_update.md)
-            `harness_tests.md (new file)`: 1).
+            the tests of the harness and the fake runner ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 1).
          3. The file names the tests that need a GPU and the reason for each
-            ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 16).
+            (su_harness_tests_new_file.md: 16).
       3. Candidate owning file (candidate; the user decides): `harness_tests.md`. [index.md](../index.md) links it in
          index.md: 2.2.9, 6.
       4. Used by: every `code` and `test` step (target files and verification commands); Steps 22 and 47 (the fake
@@ -92,7 +90,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          code that Steps 78 and 79 share). The entities E17.8 (Step 17), E46.2 and E46.5 (Step 46), and E62.7
          (Step 62) build on this entity.
       5. User decisions: the file [harness_tests.md](../harness_tests.md) lists the tests of the harness and the fake
-         runner (user decision, 2026-12-01; [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 1).
+         runner (user decision, 2026-12-01; su_harness_tests_new_file.md: 1).
    3. **E01.3: names of harness modules that pytest must not collect.**
       1. Undefined:
          1. The name of the module of the decorator `harness.configuration()`. The plan writes it as
@@ -108,8 +106,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             (_facts/pytest-sibling-package-import.md: fact 3, consequence 2).
          2. [pytest.ini](../../../../pytest.ini) sets no `python_files`, so the patterns are `test_*.py` and
             `*_test.py` ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), facts).
-         3. No source names the module of the decorator. [spec_update.md](../../spec_update.md)
-            (`pytest_integration.md`: 11) calls it "The module of the decorator".
+         3. No source names the module of the decorator. [su_pytest_integration.md](../../su_pytest_integration.md): 11 calls it "The module of the decorator".
          4. The module names that the sources fix do not match the patterns: `harness/component_paths.py` and
             `harness/call_tracking.py` ([component_paths_1.md](../component_paths_1.md): 1.4), the modules of
             the table of [instance_a_2_3.md](../instance_a_2_3.md): 2.3, and `harness/ci_shared.py`
@@ -212,7 +209,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          TD90 applies to the instances of the harness. No source says if it applies to a spike.
       3. **Q03.3.** How does the script start the ranks, and how does it build and run the runner? Evidence: the
          sources describe these steps only for the rank program (test_definition_3_1.md: 3.1.7; instance_a_2_2.md: 2.2.6.1) and for the launcher
-         ([spec_update.md](../../spec_update.md) `processes.md`: 11). No source describes them for a spike.
+         (su_processes.md: 11). No source describes them for a spike.
       4. **Q03.4.** Which time limit does the plain `timeout` of one run have? Evidence:
          [test_definition_6.md](../test_definition_6.md): 6.1 gives the deadlines that the launcher enforces
          for A. A spike has no launcher, and no source gives a limit for it.
@@ -231,7 +228,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       2. **Q04.2.** Which xDiT settings does the spike use for B? Evidence: the sources fix the self-attention
          backend `sdpa_efficient` and the removal of `cross_attention_backend`
          (test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2, 4.3.2; IB80) and the list of the
-         settings that B resets ([spec_update.md](../../spec_update.md) `instance_b.md`: 11). IB10.2, IB10.3 and
+         settings that B resets ([su_instance_b.md](../../su_instance_b.md): 11). IB10.2, IB10.3 and
          IB10.5 name the other changes without setting names. The complete list is the shared entity E32.1
          (Step 32).
       3. **Q04.3.** How does the spike get the fp32 weights? Evidence: IB20 fixes the rule (B loads in bf16, or

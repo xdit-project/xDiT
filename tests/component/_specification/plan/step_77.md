@@ -19,15 +19,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       PM20, PM30, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [index.md](../index.md): 3.6.3-3.6.4, 4.6-4.7;
       test_definition_1.md: 1.5, 1.8 and [test_definition_8.md](../test_definition_8.md): 8.5; [instance_a_9.md](../instance_a_9.md): 9.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 9, 10, 11 and 12;
-      `statuses.md`: 2 and 10; `checks.md`: 3).
+   3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 1, 9-12;
+      [su_statuses.md](../../su_statuses.md): 2, 10; [su_checks.md](../../su_checks.md): 3.
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 4 and 5;
       [prototype_changes.md](../prototype_changes.md) section 2.7. These parts do not apply:
       1. the outcomes of the outdated `statuses.md`, to which [pytest_integration.md](../pytest_integration.md)
          sections 4.2 and 4.3 refer: PM10, PM20 and PM30 apply
-         ([spec_update.md](../../spec_update.md) `statuses.md`: 2);
+         (su_statuses.md: 2);
       2. `record_property` ([pytest_integration.md](../pytest_integration.md) section 5.3): the decision is open
-         ([spec_update.md](../../spec_update.md) `checks.md`: 7), and E65.10 holds it.
+         (su_checks.md: 7), and E65.10 holds it.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. `xdittest_case` has function scope and runs before the test function of each selected case (TD40;
@@ -42,21 +42,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          instance and the fidelity check override flag of the instance is set, with the message of PM80 word for
          word (PM80, IA50; test_definition_8.md: 8.5);
       2. one warning for each instance of the configuration whose rank logs have the instance-level status CRASHED or
-         HANGED (PM85; [spec_update.md](../../spec_update.md) `pytest_integration.md`: 9);
+         HANGED (PM85; su_pytest_integration.md: 9);
       3. one warning for each call, instance and warning text in the `warnings=` fields of the records of the call
-         (PM90; [spec_update.md](../../spec_update.md) `pytest_integration.md`: 12).
+         (PM90; su_pytest_integration.md: 12).
 
       E62.8 gives the channel. The fixture issues the warnings before it skips the case or raises an exception.
       Reason: a skip and an exception end the fixture, and the warnings do not depend on the outcome.
    4. **Order of the rules** (PM10). The first rule that applies gives the outcome:
       1. a launcher exited with a nonzero code: error, with the reason of the launcher in the message (TD140;
-         [spec_update.md](../../spec_update.md) `pytest_integration.md`: 10). E62.10 says which fixture raises it;
+         su_pytest_integration.md: 10). E62.10 says which fixture raises it;
       2. PM30: in a rerun, when all ranks of the case have the record `case=<case_id> pass=true`, the fixture skips
          the case with the message "Passed in previous run" (PI30, PM30.2). PM30.1 does not occur in version 1;
       3. PM20: when no pair of ranks has DUMPED in A and REPLAYED in B for the case, the fixture raises an
          exception, which pytest shows as "error". The message lists every rank with its status and the other data
          of PM70 (HLS40). An instance-level problem thus shows as an error of each case (PM20), and an UNSUPPORTED
-         case gets the outcome error, not skipped ([spec_update.md](../../spec_update.md) `statuses.md`: 2);
+         case gets the outcome error, not skipped (su_statuses.md: 2);
       4. otherwise the test function runs (PM40, PM50). This also applies when only some ranks have the pass record
          (PM30.2) or only some pairs of ranks have the data (PM20): the test function then fails.
    5. `test_c` calls the check runner of Step 71 with the data of the case, the run mode and the metrics root
@@ -66,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    6. **Wiring.** The members that the decorator adds call this runtime code. The decorator module still imports no
       torch and no xfuser at module level: the bodies of the members import the runtime modules. The modules of the
       fixtures and of `test_c` can import pytest and torch at module level
-      ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11;
+      (su_pytest_integration.md: 11;
       test_definition_1.md: 1.8).
    7. The node ID of a case is `<module path>::<class name>::test_c[<test case ID>]`
       (test_definition_1.md: 1.5; PI50).

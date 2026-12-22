@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: TM10, TM40, RL60 ([requirements_RL.md](../requirements_RL.md)), FD30.1, FD30.3, HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [test_definition_5_2.md](../test_definition_5_2.md): 5.2;
       instance_a_2_3.md: 2.3, [instance_a_5_3.md](../instance_a_5_3.md): 5.3.2-5.3.3, 5.3.7, [instance_a_5_4.md](../instance_a_5_4.md): 5.4.1, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.1, [instance_a_7_7.md](../instance_a_7_7.md): 7.7.1.
-   3. [spec_update.md](../../spec_update.md) (`files.md`: 13.1, 13.3 and 13.4; `harness_tests.md (new file)`: 21.4).
+   3. [su_files.md](../../su_files.md): 13.1, 13.3-13.4; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.4.
    4. Facts: [non-strided-tensors-compare.md](../_facts/non-strided-tensors-compare.md),
       [dtypes-save-and-byte-view.md](../_facts/dtypes-save-and-byte-view.md),
       [quantized-byte-view-crash.md](../_facts/quantized-byte-view-crash.md),
@@ -62,10 +62,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          permitted containers (E17.4): `tuple`, `list`, `NamedTuple`, `dict`, `OrderedDict`, `defaultdict` and
          non-mapping dataclasses (instance_a_5_3.md: 5.3.5.3).
       2. Each tensor must satisfy `is_supported_tensor()` (instance_a_5_4.md: 5.4.1;
-         [spec_update.md](../../spec_update.md) `files.md`: 13.1) and have a dtype of item: 6.3
-         ([spec_update.md](../../spec_update.md) `files.md`: 13.4).
+         su_files.md: 13.1) and have a dtype of item: 6.3
+         (su_files.md: 13.4).
       3. The walk rejects a cyclic container and a dataclass field whose read raises `AttributeError` (instance_a_5_3.md: 5.3.2.2). It handles a mapping key that is not a `str` as the location of E17.4 says: instance_a_5_3.md: 5.3.7
-         rejects such a key with a condition, and [spec_update.md](../../spec_update.md) (`files.md`: 13.4)
+         rejects such a key with a condition, and su_files.md: 13.4
          requires `str` keys without a condition. Each rejection raises `UnsupportedData` with a reason that names
          the input (instance_a_5_5.md: 5.5.1).
       4. It keeps one object for an object that the inputs contain several times, with a memo keyed by `id()`
@@ -107,7 +107,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       object (for example a `set`).
    3. Walk over the inputs: each of the 15 dtypes of item: 6.3 passes; `torch.float8_e4m3fn`, `torch.complex32`,
       `torch.bits8`, `torch.qint8` and `torch.int4` are rejected; each kind of value that FD30.3 does not permit
-      is rejected ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.4): an `nn.Module`, a tensor
+      is rejected (su_harness_tests_new_file.md: 21.4): an `nn.Module`, a tensor
       subclass other than `torch.nn.Parameter`, a sparse tensor, a nested tensor, a tensor on the device `meta`,
       a leaf type outside E17.3 and a container outside E17.4; a cyclic container; a dataclass field that is not
       initialized; a mapping key that is not a `str`, with the result that the location of E17.4 defines; each

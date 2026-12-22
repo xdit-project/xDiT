@@ -18,13 +18,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.3).
          2. `attention_backend` is the self-attention backend of B. `cross_attention_backend` is the cross-attention
             backend of B if the user set it. Otherwise layer 3 removes the key `cross_attention_backend` from `args`,
-            also when the entry sets it for A (IB80; test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2-4.3; [spec_update.md](../../spec_update.md) `instance_b.md`: 1).
+            also when the entry sets it for A (IB80; test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2-4.3; [su_instance_b.md](../../su_instance_b.md): 1).
          3. Layer 3 resets `solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`, `sparseattn_block_size`,
             `mha_v4_kv_splits`, `use_sparseattn_head_balance`, `use_spargeattn_head_balance`, `attention_a2a`,
             `attention_a2a_hadamard`, `attention_a2a_output`, `ulysses_a2a` and `ulysses_sdma_*` (IB10.5;
-            [spec_update.md](../../spec_update.md) `instance_b.md`: 11, User's decision).
-         4. `gemm_quantization` is `none` in B (IB10.2; [spec_update.md](../../spec_update.md) `instance_b.md`: 9,
-            11; `harness_tests.md (new file)`: 19).
+            su_instance_b.md: 11, User's decision).
+         4. `gemm_quantization` is `none` in B (IB10.2; su_instance_b.md: 9, 11; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 19).
          5. "No compile" of IB10.5 comes from layer 2, which sets `use_torch_compile` to `False`
             (test_definition_3_2.md: 3.2.2).
          6. `expected_flags` holds the flags of only the settings that layers 2 and 3 set, made with the flag
@@ -41,7 +40,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          3. IB10.2 (quantization off): which keys does layer 3 set or remove besides `gemm_quantization`? The parser
             has, for example, `gemm_config`, `use_fp8_gemms`, `use_fp4_gemms`, `use_int8_gemms`,
             `use_fp8_text_encoder`, `fp8_precision_override_prefix_patterns` and
-            `fp8_precision_override_suffix_patterns`. [spec_update.md](../../spec_update.md) (`instance_b.md`: 9)
+            `fp8_precision_override_suffix_patterns`. su_instance_b.md: 9
             says that B keeps `gemm_config` and the advanced precision targets while `gemm_quantization` is `none`.
             It does not say what layer 3 does with them.
          4. IB10.3 (dense attention): which keys does layer 3 set or remove besides the two backend keys?
@@ -67,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          index.md: 6.3.1).
       4. Used by: Steps 33, 40, 49, 76.
       5. User decisions: the reset list of item: 3.1.1.3
-         ([spec_update.md](../../spec_update.md) `instance_b.md`: 11).
+         (su_instance_b.md: 11).
    2. **E32.2: blocked vendor packages.**
       1. Fixed by the sources:
          1. B blocks the vendor packages (IB10.4) in `process_setup()`, the first step of phase=initialization
@@ -77,7 +76,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             the group `torch.backends`, so torch can import other packages
             ([instance_a_2_3.md](../instance_a_2_3.md): 2.3.3, 2.3.3.1).
          3. An attention backend that needs a blocked vendor package makes B UNSUPPORTED (IB80).
-            [spec_update.md](../../spec_update.md) (`instance_b.md`: 16) names `aiter` as a blocked vendor
+            su_instance_b.md: 16 names `aiter` as a blocked vendor
             package.
       2. Undefined:
          1. The complete list of the blocked package names. No source of plan.md: 1.1.1-1.1.3 gives it. The list in
@@ -96,9 +95,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. The field is `dict[str, object] | None`. It exists in B only and holds only the parameters of B that
             the rank uses. They include the reference dtype. `InstanceB.__init__()` validates its inner fields
             (instance_a_2_2.md: 2.2.3;
-            [spec_update.md](../../spec_update.md) `instance_b.md`: 11).
+            su_instance_b.md: 11).
          2. The configuration fixture makes the field (instance_a_2_2.md: 2.2.1;
-            [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8).
+            [su_pytest_integration.md](../../su_pytest_integration.md): 8).
          3. The reference dtype is one of the strings `"float32"`, `"bfloat16"` and `"float16"`
             (test_definition_4.md: 4.1).
          4. `RankInput` checks only that the field is a `dict` in B and `None` in A
@@ -138,7 +137,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          with this helper. E42.6 (Step 42) asks what the audit does with the boolean, integer and complex dtypes,
          and it does not ask the rule of the helper again.
       5. User decisions: `torch.complex32` is not a permitted input dtype
-         ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.6).
+         (su_instance_b.md: 19.6).
    5. **E32.5: same N and parallel layout in A and B.**
       1. Fixed by the sources:
          1. B uses the same configuration, the same world size and the same parallel layout as A, with the
@@ -151,12 +150,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             world size and the parallel layout of A with only the changes of IB10.1-IB10.6 (IB10). Step 33 holds
             this invariant and its test.
          2. Where is the equality of N checked: in the launcher of B, as
-            [spec_update.md](../../spec_update.md) (`processes.md`: 19) recommends ("Ask the user"), in the
+            [su_processes.md](../../su_processes.md): 19 recommends ("Ask the user"), in the
             configuration fixture, or nowhere?
          3. Who gives the equality in Steps 40 and 41, which run without a launcher?
       3. Candidate owning file (candidate; the user decides): `processes.md` for item: 3.5.2.2-3.5.2.3.
       4. Used by: Steps 40, 41, 55, 76.
-      5. User decisions: none. [spec_update.md](../../spec_update.md) (`processes.md`: 19) is a
+      5. User decisions: none. su_processes.md: 19 is a
          recommendation.
    6. **E32.6: the cases of B are the cases of A.**
       1. Fixed by the sources: the fixture runs B for the same test cases that A used (TD115). B gets the same
@@ -191,7 +190,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. Step 34:
       1. **Q34.1.** xDiT sets the global `torch.backends.cuda.matmul.allow_tf32 = True` during a forward pass of one
          component and restores it afterwards, which breaks the full fp32 matrix precision of IB10.1 in B for
-         that component. What does B do? Evidence: [spec_update.md](../../spec_update.md) (`instance_b.md`: 15)
+         that component. What does B do? Evidence: su_instance_b.md: 15
          states this as an open question for the user. An answer that needs an xDiT change goes to Step 51
          (HL90). An answer that accepts the effect is a limitation for Step 84.
       2. **Q34.2.** Which exception type does `InstanceB.__init__()` raise for a `reference` that breaks the rules

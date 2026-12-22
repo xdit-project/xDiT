@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. Requirements: CP50 ([requirements_CP.md](../requirements_CP.md)), CP60, CP70, CP80, CP85, CP90, CP100, CP110,
       CP130, IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.4, [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.7, [component_paths_6.md](../component_paths_6.md): 6, and [component_paths_7.md](../component_paths_7.md): 7.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.3, 9.4).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.3-9.4.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -81,7 +81,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 7. **Estimated production code lines.** About 135-150.
 8. **Required tests.** The tests use the fake objects of Step 10, real `resolve_paths()` results, and a test
    observer that records its calls.
-   1. Counters and selection ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.4): the
+   1. Counters and selection (su_harness_tests_new_file.md: 9.4): the
       resets of the children over several levels; `:0` on an element that the run never calls
       (`pipe.vae:0.decode`); calls from outside the call of the parent; a call during an open call of the same
       element; several cases that share elements; a path without call numbers selects every call of its last
@@ -92,7 +92,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       used as a path selects exactly its call (component_paths_6.md: 6.3.4).
    3. `counting()`: before the context and after it, a call changes no counter and gives no call of the observer;
       a call of `replay_target(case_id)` outside the context does not count (CP80.1;
-      [spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.3); after an `Exception` leaves
+      su_harness_tests_new_file.md: 9.3); after an `Exception` leaves
       `with tracker.counting():` through an open selected call, the call has its `call_ended()` with the exception,
       and a later call changes no counter and gives no call of the observer.
    4. The observer contract with the real tracker: `args` and `kwargs` as the caller passed them for each

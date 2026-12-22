@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HL120 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6;
       [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2, 2.5.4, [instance_a_5_6.md](../instance_a_5_6.md): 5.6.5, [instance_a_5_7.md](../instance_a_5_7.md): 5.7, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph "Deadlines"), 8.1, 8.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 3, 14, 15, 20, 23, 25).
+   3. Handover notes: [su_processes.md](../../su_processes.md): 3, 14-15, 20, 23, 25.
    4. The locations of E52.2, E52.8 and E52.9 in the table of Step 52, and of E36.1, E36.2, E36.3 and E36.5 in the
       table of Step 36.
    5. Design basis: [processes.md](../processes.md) section 4.1.
@@ -27,7 +27,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       `duration_excluded`, the open calls (HLS16.1) with the timestamp of the record that opened each, the timestamp
       of the last record, and `finished=true`. The step has no parser, no list of statuses and no list of classes of
       its own (plan.md: 2.5; [index.md](../index.md): 2.1.6). The tail gives only lines
-      that end with `\n` ([spec_update.md](../../spec_update.md) `processes.md`: 15).
+      that end with `\n` (su_processes.md: 15).
    2. **Ranks.** The monitor checks the ranks 0 to N-1, with N from the launcher. It does not infer the ranks from
       the files that exist (HL120).
    3. **Deadlines of a rank.** instance_a_2_1.md: 2.1.2 gives the deadline of each phase:
@@ -36,21 +36,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       3. phase=run: `run`, and `call` for each open call;
       4. phase=replay: `call` for each open call, and `since_last_record` while the rank has no open call. The
          phase has no phase deadline (instance_a_7.md: 7, paragraph "Deadlines");
-      5. after `finished=true`: `since_last_record` only (TD100; [spec_update.md](../../spec_update.md)
-         `processes.md`: 14.4). Q56.2 can limit this rule.
+      5. after `finished=true`: `since_last_record` only (TD100; su_processes.md: 14.4). Q56.2 can limit this rule.
    4. **Phase deadline.** It runs from the timestamp of the `phase=` record to the next `phase=` record or to
       `finished=true` (TD100). In phase=run, the duration is the current time minus the timestamp of the record
       `phase=run` minus the latest `duration_excluded` (RL70).
    5. **Call deadline.** It runs from the timestamp of ABOUT_TO_START, PRE_FIDELITY or PRE_REPLAY while the call is
       open (TD100.3, HLS16.1). Several calls of a rank can be open, because listed components can be nested
       (TD120.2.2); each has its own deadline. The monitor does not subtract `duration_excluded` from it (TD100.3:
-      the deadline includes file operations; [spec_update.md](../../spec_update.md) `processes.md`: 23).
+      the deadline includes file operations; su_processes.md: 23).
    6. **`since_last_record`.** It runs from the timestamp of the last record of the rank log. Before the rank
       creates its log, the instance start moment is that timestamp (TD100.4; Q56.1). It applies to the barrier at
       the end of phase=replay, because that barrier comes before the record `phase=cleanup`
-      ([instance_a_8.md](../instance_a_8.md): 8.1; [spec_update.md](../../spec_update.md) `processes.md`: 14.5),
-      and to the steps of phase=replay outside an open call ([spec_update.md](../../spec_update.md) `processes.md`:
-      25).
+      ([instance_a_8.md](../instance_a_8.md): 8.1; su_processes.md: 14.5),
+      and to the steps of phase=replay outside an open call (su_processes.md: 25).
    7. **Barriers under a phase deadline.** A rank that waits in the barrier before `phase=after_run` is in
       phase=run, and a rank that waits in the barrier before `phase=replay` is in phase=after_run (RL80;
       instance_a_6.md: 6). The monitor needs no rule for them: the rules of item: 6.3-6.4 give this result.

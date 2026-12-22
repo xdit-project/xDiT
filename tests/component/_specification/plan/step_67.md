@@ -14,8 +14,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       TD140, RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10, PM20, PM30, PM40, PM50, PM70, PM80, PM85, PM90.
    2. Up-to-date specification: [instance_a_9.md](../instance_a_9.md): 9;
       [test_definition_8.md](../test_definition_8.md): 8; [index.md](../index.md): 4.6-4.7.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`statuses.md`: 2, 3, 6, 9-11; `checks.md`: 2;
-      `pytest_integration.md`: 9, 10, 12; `processes.md`: 22).
+   3. Handover notes: [su_statuses.md](../../su_statuses.md): 2-3, 6, 9-11; [su_checks.md](../../su_checks.md): 2;
+      [su_pytest_integration.md](../../su_pytest_integration.md): 9-10, 12; [su_processes.md](../../su_processes.md): 22.
    4. Entities: E65.1, E65.5 and E65.7 (Step 65); E62.10 (Step 62).
    5. Design basis: [prototype_changes.md](../prototype_changes.md) section 2.7.
 5. **Answers to single-step questions.**
@@ -30,7 +30,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       the configuration fixture (E62.3).
    2. **Warnings.** The resolver returns the warning texts for every decision and every run mode, because the case
       fixture issues them "whatever the pytest outcome is" (PM80, PM85, PM90;
-      [spec_update.md](../../spec_update.md) `pytest_integration.md`: 9, 12):
+      su_pytest_integration.md: 9, 12):
       1. PM80: one text for each call and instance where the call has FIDELITY_FAILED on at least one rank of the
          instance and the flag of the instance is set. The text is that of PM80;
       2. PM85: one text for each instance whose rank logs have the instance-level CRASHED or HANGED. A crash or a
@@ -46,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          function runs and fails (PM30.2, PM40.3).
       3. PM20: no rank r has a call of the case with DUMPED in the log of rank r of A and REPLAYED in the log of rank
          r of B (instance_a_9.md: 9): error, with the PM70 text. This rule also gives the
-         error to each case of an UNSUPPORTED instance ([spec_update.md](../../spec_update.md) `statuses.md`: 2), of a
+         error to each case of an UNSUPPORTED instance (su_statuses.md: 2), of a
          configuration whose B did not start (TD115), and of an instance without records (HL120). An error of the
          configuration or of an instance is reported as the error of each case (PM20).
       4. Otherwise the test function runs.
@@ -85,10 +85,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    5. An UNSUPPORTED instance gives the error of PM20 to each case, and no skip.
    6. A crash in phase=cleanup with all calls settled: the PM85 text for each case and no reason from the crash,
       also in rerun mode and also when the case fails
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 15, 20).
+      ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 15, 20).
    7. PM80: the text of the requirement; one text for each call and instance; no text when the flag is not set.
    8. PM90: one text for each call, instance and warning text, with the ranks; two texts in one record give two
-      warnings ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.6, the part of PM90).
+      warnings (su_harness_tests_new_file.md: 21.6, the part of PM90).
    9. A case with a violation of PM40.1, a case-level status and a failed condition of PM40.4 gives three reasons.
    10. One test for each case of the answers of Q67.1 and Q67.2, and the texts of E65.1.
 9. **Verification command and reviewer checklist.**

@@ -17,8 +17,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. Requirements: HL20, HL140, HL160, RL65 ([requirements_RL.md](../requirements_RL.md)), IA80 ([requirements_IA.md](../requirements_IA.md)).
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4.2, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.5, [instance_a_5_6.md](../instance_a_5_6.md): 5.6, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_8.md](../instance_a_8.md): 8.4; [component_paths_5.md](../component_paths_5.md): 5.5.6; the definitions that the location
       tables name for E46.1 and E46.4 (Step 46), E17.8 (Step 17) and E32.7 (Step 32).
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 4, 5, 11, 15, 16, 22.6;
-      `processes.md`: 16).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 4-5, 11, 15-16, 22.6;
+      [su_processes.md](../../su_processes.md): 16.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -31,7 +31,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    3. The step implements the channel, the addresses and the faults that the definition of E46.1 lists, and the content
       of E46.4. If the answer to Q22.1 ([step_22.md](step_22.md): 5) gives Step 22 only the minimum, this step also adds the two
       pipelines with a shared module, the pipeline that the runner calls two times, and the direct call by the runner
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 4). Otherwise Step 22 holds them. The fake
+      (su_harness_tests_new_file.md: 4). Otherwise Step 22 holds them. The fake
       runner keeps what the weight cast of B needs to find its components (E32.7) and the content that Step 40 added for
       B. The step builds a fault only if a test of Step 48, 49, 59 or 79 uses it. If the definition of E46.1 lists
       a fault that no test of these steps uses, the agent tells the user before it writes that fault.
@@ -41,13 +41,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       (step_48.md: 8.3.4); otherwise only the tests of Steps 25 and 27, which start no rank, test RL65.1. The
       replacement happens in the rank process, when the rank imports the module in phase=initialization, and it
       replaces the attribute of the module `device`, because `capture.py` and `replay.py` call the function through
-      the module ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.6;
+      the module (su_harness_tests_new_file.md: 22.6;
       instance_a_2_8.md: 2.8.3). It replaces another function only if the definition of
       E46.1 permits it.
    5. A fault applies only at its address. A rank, a call or an instance that the control does not name runs
       without the fault.
-   6. The fake runner makes no CUDA call (HL140; [spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 16). It imports no vendor package. Reason: the fake runner also runs in B,
+   6. The fake runner makes no CUDA call (HL140; su_harness_tests_new_file.md: 16). It imports no vendor package. Reason: the fake runner also runs in B,
       and B blocks the vendor packages (IB10.4 ([requirements_IB.md](../requirements_IB.md))).
    7. The fault "code of the pipeline catches an exception that is not an `Exception`" leaves a call open, with
       ABOUT_TO_START as its last status (component_paths_5.md: 5.5.6;

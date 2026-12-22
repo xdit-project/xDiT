@@ -15,8 +15,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: IA10 ([requirements_IA.md](../requirements_IA.md)), IB10 ([requirements_IB.md](../requirements_IB.md)), RL80 ([requirements_RL.md](../requirements_RL.md)), RL100, RL120, HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.6; [index.md](../index.md): 3.2.8; the
       locations of E23.1 and E23.2 in the table of Step 23.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 13 and 14;
-      `harness_tests.md (new file)`: 17).
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 13-14;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 17.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -60,8 +60,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. In a fresh interpreter, `import harness.extension_points` leaves `sys.modules` without `torch`, without `xfuser`
       and without their submodules (instance_a_2_3.md: 2.3.3). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
    3. If this step creates `support.py` (item: 3.2): in a fresh interpreter, `import harness.support` leaves
-      `sys.modules` without `torch`, `xfuser` and `pytest` ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 17; instance_a_2_3.md: 2.3, 2.3.4). The test uses `probe_imports()` of `harness/testing/import_probe.py` (harness_tests.md: 2.5).
+      `sys.modules` without `torch`, `xfuser` and `pytest` (su_harness_tests_new_file.md: 17; instance_a_2_3.md: 2.3, 2.3.4). The test uses `probe_imports()` of `harness/testing/import_probe.py` (harness_tests.md: 2.5).
    4. If this step creates `support.py` (item: 3.2): `SupportFacts` is frozen, and it has the fields of the location of
       E23.2. Otherwise, the test of the class is in the step that the location of E23.2 names for the class.
 9. **Verification command and reviewer checklist.**

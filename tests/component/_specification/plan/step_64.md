@@ -20,12 +20,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       (`check_config_name()`, `tstcase_id()`, `metrics_file_path()`).
    2. Up-to-date specification: test_definition_1.md: 1.3-1.9, [test_definition_2_2.md](../test_definition_2_2.md): 2.2 and [test_definition_7.md](../test_definition_7.md): 7;
       [component_paths_1.md](../component_paths_1.md): 1.4 and [component_paths_2.md](../component_paths_2.md): 2; [instance_a_2_3.md](../instance_a_2_3.md): 2.3.3-2.3.4.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 1, 6 and 11;
-      `harness_tests.md (new file)`: 8). Of item 8, this step holds the errors of the decorator, and Step 78 holds the
+   3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 1, 6, 11;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 8. Of su_harness_tests_new_file.md: 8, this step holds the errors of the decorator, and Step 78 holds the
       tests in a pytest session.
    4. Facts: [pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md).
    5. Design basis: none. `make_test` of [pytest_integration.md](../pytest_integration.md) sections 2 and 3 does not
-      apply (TD10; [spec_update.md](../../spec_update.md) `pytest_integration.md`: 1).
+      apply (TD10; su_pytest_integration.md: 1).
 5. **Answers to single-step questions.**
    1. Q64.1: not answered (asked in Step 62).
 6. **Scope and key invariants.**
@@ -81,7 +81,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       no GPU work (test_definition_1.md: 1.8). The decorator module, and the modules
       that it imports at module level, import no torch and no xfuser. The decorator attaches the fixtures and `test_c`
       without an import of torch at collection time, for example with functions that import the runtime modules
-      inside their bodies ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11). Steps 76 and 77 give
+      inside their bodies (su_pytest_integration.md: 11). Steps 76 and 77 give
       the runtime code of the bodies, and Step 77 completes the wiring. Until Step 77, the tests of this step stop at
       collection or call the decorator and the hook directly.
    10. This step adds no module-level function whose name pytest reads as a test or as a hook to the decorator

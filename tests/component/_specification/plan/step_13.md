@@ -12,8 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          1. No up-to-date file states the general rule (each line is one JSON object, and the key of a field is its
             name in the `name=value` notation) and holds one list of all record fields with the key and the JSON
             value type of each. [index.md](../index.md): 5.3 and [instance_a_2_6.md](../instance_a_2_6.md): 2.6.2 point to [files.md](../files.md) for the encoding and the names of the fields, and `files.md` has
-            no definition of the rank-log records. [spec_update.md](../../spec_update.md) (`files.md`: 14, 19, 20
-            and 21) lists the fields to add.
+            no definition of the rank-log records. [su_files.md](../../su_files.md): 14, 19-21 lists the fields to add.
          2. [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2.1 says that `files.md` names the field of the timestamp,
             while instance_a_2_5.md: 2.5.2 names the reserved key `timestamp`.
          3. The definitions of E13.1-E13.4 must cover each record of a rank log: the records that a rank writes,
@@ -40,8 +39,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          7. `exception` with the text `<type>: <message>`, and `traceback` with the formatted traceback
             ([instance_a_2_7.md](../instance_a_2_7.md): 2.7.2.1).
          8. `files`: a list of two lists of basenames, the inputs file and the outputs file (RL60.1;
-            [instance_a_5_2.md](../instance_a_5_2.md): 5.2.3.2; [spec_update.md](../../spec_update.md) `files.md`:
-            19). `file`: one basename ([instance_a_7_2.md](../instance_a_7_2.md): 7.2.1, 7.2.7).
+            [instance_a_5_2.md](../instance_a_5_2.md): 5.2.3.2; su_files.md: 19). `file`: one basename ([instance_a_7_2.md](../instance_a_7_2.md): 7.2.1, 7.2.7).
          9. `call_rule`, `mechanism`, `element` and `cases` of the interception records
             ([component_paths_5.md](../component_paths_5.md): 5.6.1; [instance_a_5_1.md](../instance_a_5_1.md): 5.1.3).
          10. `pass` in the record `case=<case_id> pass=true` (PI30). E13.4 covers `warnings`.
@@ -68,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       1. Undefined:
          1. `ensure_ascii=True` or `ensure_ascii=False` for the rank-log records, also for the records that the
             append helper of Step 37 writes
-            ([spec_update.md](../../spec_update.md) `files.md`: 10, "Say how the records are written").
+            (su_files.md: 10, "Say how the records are written").
          2. The same choice for the text of `RankInput.to_json()`, which goes into one command-line argument
             (instance_a_2_2.md: 2.2.2).
          3. Whether one value applies to every JSON text that the harness writes (also the launcher input of E52.1
@@ -76,7 +74,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2. Fixed by the sources: the rank creates its rank log with `encoding="utf-8"`
          (instance_a_2_5.md: 2.5.1). These fields can hold characters other than ASCII:
          `case`, `call`, `element`, `cases`, `flags`, `exception`, `traceback`, `reason` and `runner_factory`
-         ([spec_update.md](../../spec_update.md) `files.md`: 10).
+         (su_files.md: 10).
       3. Candidate owning file (candidate; the user decides): the file of E13.1.
       4. Used by: Steps 14, 15 and 37, Step 30 (the form of the records in its tests), and through E52.1 and E65.3
          Steps 58 and 70. The entity E36.4 (Step 36) builds on this entity.
@@ -84,7 +82,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    4. **E13.4: Form of `warnings=`.**
       1. Undefined:
          1. A status record of a call without warnings: no key `warnings`, or `"warnings": []`
-            ([spec_update.md](../../spec_update.md) `files.md`: 17, where the recommendation "no field" is
+            (su_files.md: 17, where the recommendation "no field" is
             "Not confirmed"). instance_a_5_2.md: 5.2.3.2, 5.2.4, instance_a_7_2.md: 7.2.8 point to `files.md`
             for this form.
          2. The records that have no call (case-level and instance-level statuses, `phase=`, `exception=` and the
@@ -95,7 +93,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             `started=false world_size=<N>` (RL10) and the record `case=<case_id> pass=true` (PI30). Do they have
             the form of a call status record without warnings, or never a key `warnings`?
       2. Fixed by the sources: `warnings` is a list of `str` on a status record of a call
-         ([spec_update.md](../../spec_update.md) `files.md`: 17). The rank writes the list of the call into the
+         (su_files.md: 17). The rank writes the list of the call into the
          next status record of the call and then empties the list (FD30.6). The record that ends a call of the
          capture or the procedure of a replay carries the warnings (instance_a_5_2.md: 5.2.4, instance_a_7_2.md: 7.2.8). PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE have the form of a record without
          warnings (instance_a_7_2.md: 7.2.8).
@@ -124,11 +122,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          1. The text form of `to_json()` besides strict JSON: `ensure_ascii` (E13.3), the separators and the order
             of the keys. The launcher limits the length of the `$`-escaped text
             (instance_a_2_2.md: 2.2.2), and the command builder prints the command
-            ([spec_update.md](../../spec_update.md) `processes.md`: 11).
+            ([su_processes.md](../../su_processes.md): 11).
          2. The exception types that `from_json()`, `__post_init__()` and `to_json()` raise for a check that fails.
             `main()` of the rank (Step 28) turns each such error into a reason on stderr and the return value `1`
             (instance_a_2_2.md: 2.2.4), and the launcher builds the rank input with
-            `to_json()` ([spec_update.md](../../spec_update.md) `processes.md`: 12).
+            `to_json()` (su_processes.md: 12).
          3. The strictness of the decoding (E13.5).
       2. Fixed by the sources: one JSON object, strict JSON, one command-line argument, and no `$` escaping in
          `to_json()` (instance_a_2_2.md: 2.2.2); the fields and their types (instance_a_2_2.md: 2.2.3);

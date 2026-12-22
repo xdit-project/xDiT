@@ -17,8 +17,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: IB18 ([requirements_IB.md](../requirements_IB.md)), RL90, RL100 step 2, FD30.1, FD30.3, FD30.4.
    2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.4, [instance_a_5_3.md](../instance_a_5_3.md): 5.3.2.4, 5.3.3, 5.3.4.1, 5.3.5, 5.3.7, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3.1, [instance_a_7_5.md](../instance_a_7_5.md): 7.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`instance_b.md`: 13.8, 19;
-      `harness_tests.md (new file)`: 21.1, 21.5).
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 13.8, 19;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.1, 21.5.
    4. Gate locations: E32.3, E32.4 (Step 32); E17.3, E17.4, E17.5, E17.6 (Step 17); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -27,7 +27,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    3. Q39.3: not answered (asked in Step 36).
 6. **Scope and key invariants.**
    1. Contract (instance_a_2_4.md: 2.4.1;
-      [spec_update.md](../../spec_update.md) `instance_b.md`: 13.8):
+      su_instance_b.md: 13.8):
       1. the method does not mutate `args`, `kwargs` or the objects in them;
       2. the result has the structure of `args` and `kwargs`, with one object for each object that they contain
          several times (FD30.1);
@@ -37,10 +37,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       RL100 step 2). The reference dtype comes from `reference` (location of E32.3).
    3. The cast keeps the sizes, the strides, the storage offsets and the storage sharing of the inputs, counted in
       elements (RL100 step 2, FD30.1). A `Tensor.to()` call for each tensor does not keep them
-      ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.1), so the method does not use it for each
+      (su_instance_b.md: 19.1), so the method does not use it for each
       tensor.
    4. Algorithm, if the answer to Q39.2 confirms it
-      ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.2): for each storage of the inputs whose dtype
+      (su_instance_b.md: 19.2): for each storage of the inputs whose dtype
       the rule casts, the method casts the whole storage one time (a 1-D view of `nbytes // element_size`
       elements, then `.to(reference_dtype)`), and it makes each view of that storage on the result with
       `Tensor.set_()`, with the same storage offset, sizes and strides
@@ -49,14 +49,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    5. A tensor that the method makes with `Tensor.set_()` gets `torch.nn.Parameter(new,
       requires_grad=t.requires_grad)` if `type(t)` is `torch.nn.Parameter`. The method ignores `requires_grad` of a
       plain `torch.Tensor` and `t.__dict__`. The method never gets a `torch.complex32` tensor or a tensor with the
-      neg bit ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.6, User's decision;
+      neg bit (su_instance_b.md: 19.6, User's decision;
       instance_a_5_3.md: 5.3.2.4, 5.3.3). The answer to Q39.3 says if the method has
       code for the conj bit. A tensor whose dtype the helper selects but `Tensor.to()` cannot convert (for example
       `float4_e2m1fn_x2`) does not reach the method, because instance_a_5_3.md: 5.3.3 makes
       such an input UNSUPPORTED before the save; if one reached it, item: 6.8 applies. A complex tensor stays complex
       and keeps its imaginary part ([step_35.md](step_35.md): 6.4).
    6. The walk keeps one object for an object that the inputs contain several times, with a memo keyed by `id()`
-      ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.3). The method walks the containers with the
+      (su_instance_b.md: 19.3). The method walks the containers with the
       input walk of Step 18 and makes the containers of the result with the rules of the location of E17.5. The
       rebuild of the containers has one implementation in the harness: this method and the clones of FD30.5
       (Step 44) use the same function. The location of E17.6 names its module, its interface and the step that
@@ -68,7 +68,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    8. The cast of a storage that has only a small view uses the device memory of the whole storage and of its
       cast copy. The method does not catch an exception, also not an out-of-memory error: the replay of Step 27
       gives REPLAY_CAST_FAILED for an `Exception` of the method
-      ([spec_update.md](../../spec_update.md) `instance_b.md`: 19.4;
+      (su_instance_b.md: 19.4;
       instance_a_2_4.md: 2.4.2, instance_a_7_3.md: 7.3.1).
    9. The method runs inside `torch.inference_mode()` (instance_a_2_6.md: 2.6.1.4; RL90).
    10. `instance_b.py` still imports no torch and no xfuser at module level.
@@ -84,7 +84,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    and rebuild of the containers: about 70). About 95 if the location of E17.6 gives the rebuild function of an
    earlier step. The answer to E17.5 can change the second number.
 8. **Required tests.** All tests run inside `torch.inference_mode()`.
-   1. The layouts of [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 21.1, 21.5), with
+   1. The layouts of su_harness_tests_new_file.md: 21.1, 21.5, with
       bf16 inputs and the reference dtype fp32: a slice at a storage offset, a transpose, an expanded tensor
       (stride 0), and a flat view of the same storage. Each result tensor has the reference dtype, the device, the
       sizes, the strides and the storage offset of the input, a storage with the same number of elements, and the
@@ -95,7 +95,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. Tensors that the rule does not cast (fp32, fp64, integer and boolean tensors with the reference dtype fp32;
       fp32 tensors with the reference dtype bf16) are the same objects (`is`) in the result. Each tensor that the
       cast makes is another object than each tensor of the inputs. This is the part of
-      [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 21.5) "no alignment check for the
+      su_harness_tests_new_file.md: 21.5 "no alignment check for the
       tensors that the cast makes" that this step can test. Step 44 holds the test that runs
       `InstanceB.cast_inputs_of_a()` and `alignment_warnings()` together, so this step is a prerequisite of Step
       44.

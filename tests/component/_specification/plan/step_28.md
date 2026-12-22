@@ -21,8 +21,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       of E23.1, E23.3 and E23.5 in the table of Step 23; the locations of E13.2 (the form of `started=true` and
       `finished=true`) and E13.6 (the exception types of `RankInput`) in the table of Step 13; the location of E17.8
       in the table of Step 17; the answers to Q15.1 ([step_15.md](step_15.md): 5) and to Q21.1 ([step_21.md](step_21.md): 5).
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 14; `harness_tests.md (new file)`: 11, 12, 16
-      and 17).
+   3. Handover notes: [su_files.md](../../su_files.md): 14; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 11-12, 16-17.
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q28.1: not answered (asked in Step 23).
@@ -107,24 +106,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    runner as the location of E01.1 says. They run on CPU. The marker of the tests that start `gloo` ranks follows the
    location of E01.2 (E01.2.1.6 in Step 01).
    1. In a fresh interpreter, `import harness.instance_rank` leaves `sys.modules` without `torch`, without `xfuser` and
-      without their submodules, and does not run `main()` ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 17). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
+      without their submodules, and does not run `main()` (su_harness_tests_new_file.md: 17). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
    2. Errors before the rank log: a wrong number of arguments; a rank input that `RankInput.from_json()` rejects;
       `LOCAL_RANK` and `LOCAL_WORLD_SIZE` that are absent, not canonical (`01`, `+1`, `1.0`) or out of range. Each
       gives exit code 1, a reason on stderr, and no rank log.
    3. A rank log that exists before the start: exit code 1, a reason on stderr, and the file is unchanged
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12).
+      (su_harness_tests_new_file.md: 12).
    4. The best case: exit code 0; the first record is `started=true world_size=1`; `runner_factory=<value>` follows it;
       the six `phase=` records are in order; `flags=` is in phase=initialization; the last record is `finished=true`;
-      the log has no record `exception=` ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 12).
+      the log has no record `exception=` (su_harness_tests_new_file.md: 12).
       Rank 0 prints the warning to stderr.
    5. `XDITTEST_RUNNER_FACTORY=""`: the records `runner_factory=""` and `exception=`, and exit code 1 (instance_a_2_2.md: 2.2.6).
    6. `--help` in the runner flags: the record `exception=` with `SystemExit`, and exit code 1. A flag that the parser
-      rejects: the same, and `flags=` is in the rank log before it ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 12; instance_a_2_7.md: 2.7.3.2, instance_a_3_2.md: 3.2).
+      rejects: the same, and `flags=` is in the rank log before it (su_harness_tests_new_file.md: 12; instance_a_2_7.md: 2.7.3.2, instance_a_3_2.md: 3.2).
    7. Not in this step: an exception in each phase, a runner that does not initialize `torch.distributed` or initializes
-      it with other rank numbers or another world size, and the UNSUPPORTED ends ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 12; Steps 43 and 48).
+      it with other rank numbers or another world size, and the UNSUPPORTED ends (su_harness_tests_new_file.md: 12; Steps 43 and 48).
 9. **Verification command and reviewer checklist.**
    1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_instance_rank.py`.
    2. Checklist:

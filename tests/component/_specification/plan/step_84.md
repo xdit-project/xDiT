@@ -12,9 +12,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
 4. **Authoritative references.**
    1. Requirements: HL70, TD75.4.
    2. Up-to-date specification: [index.md](../index.md): 2.1.3, 2.3; [instance_a_2_3.md](../instance_a_2_3.md): 2.3, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4, [instance_a_6_5.md](../instance_a_6_5.md): 6.5, [instance_a_7_8.md](../instance_a_7_8.md): 7.8; [component_paths_5.md](../component_paths_5.md): 5.2.6.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`index.md`: 2-3; `instance_b.md`: 6, 15;
-      `processes.md`: 20, 21; `files.md`: 12; `unsupported.md`: 11; `future_work/index.md`: 7;
-      `harness_tests.md (new file)`: 1).
+   3. Handover notes: [su_index.md](../../su_index.md): 2-3; [su_instance_b.md](../../su_instance_b.md): 6, 15;
+      [su_processes.md](../../su_processes.md): 20-21; [su_files.md](../../su_files.md): 12; [su_unsupported.md](../../su_unsupported.md): 11; [su_future_work_index.md](../../su_future_work_index.md): 7;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 1.
    4. Design basis: [prototype_changes.md](../prototype_changes.md) section 3.
    5. Entities: E17.1 (Step 17), E32.4 (Step 32), E42.6 (Step 42), E52.8 (Step 52).
    6. Rules for documents: [AGENTS.md](../../AGENTS.md), [_specification/AGENTS.md](../AGENTS.md).
@@ -34,22 +34,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          RL65, and pytest 7.0 or later (PI50 ([requirements_PI.md](../requirements_PI.md)));
       3. the limitations sections of the up-to-date specification: instance_a_6_5.md: 6.5, instance_a_7_8.md: 7.8, and component_paths_5.md: 5.2.6;
       4. the limitations that [spec_update.md](../../spec_update.md) asks to document: the 10-minute timeout of the
-         NCCL process group (`processes.md`: 20), in the document that the location of E52.8 names, and the default
-         port 29500 of torchrun, with which two instances on one node at the same time collide (`processes.md`: 21);
+         NCCL process group (su_processes.md: 20), in the document that the location of E52.8 names, and the default
+         port 29500 of torchrun, with which two instances on one node at the same time collide (su_processes.md: 21);
       5. the limitations of the prototype that stay ([prototype_changes.md](../prototype_changes.md) section 3);
       6. each limitation that item 6 of a step of this plan names as a limitation that Step 84 documents. The step
          texts name these: a configuration whose unsupported setting comes only from the inside of a `gemm_config`
          file, or that xDiT itself rejects, can end as a crash and not as UNSUPPORTED (Step 43;
-         instance_a_3_3.md: 3.3.4.3; [spec_update.md](../../spec_update.md) `unsupported.md`:
-         11); in the replay, tensors of different dtypes or of different storages do not share memory (Step 44;
+         instance_a_3_3.md: 3.3.4.3; su_unsupported.md: 11); in the replay, tensors of different dtypes or of different storages do not share memory (Step 44;
          FD30.5); the warnings of the dtype audit are not recorded, and only B produces them (Step 45; IB30;
-         [spec_update.md](../../spec_update.md) `instance_b.md`: 6). The entry for the audit refers to the rule at
+         su_instance_b.md: 6). The entry for the audit refers to the rule at
          the location of E42.6;
       7. each wrong report and each deviation from a requirement that a step, a spike or a milestone found and that
          the user accepted: the facts that Steps 03, 04, 31, 41, 61 and 83 recorded; each candidate of Step 51 that
          the user closed as a limitation (Q51.1); and each answer of the user to a gate step that accepts a
          limitation. The step texts name these points: Q34.1 (`allow_tf32` during a forward pass of one component;
-         [spec_update.md](../../spec_update.md) `instance_b.md`: 15), E32.4.2.4 (IB18 with the reference
+         su_instance_b.md: 15), E32.4.2.4 (IB18 with the reference
          dtype `float16`), Q56.2 (if its answer makes a point a responsibility of the user) and Q74.1 (if its answer
          gives the pytest version only documentation);
       8. the responsibilities of the user, if the answer of Q84.2 includes them.
@@ -58,7 +57,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    3. **Content identifiers** (TD75.4: "consistent and documented"). The content identifiers are in
       `harness/data_files.py` (instance_a_2_3.md: 2.3). The step compares them with the
       definition at the location that the table of Step 17 records for E17.1: the same strings, and for each
-      identifier the content of its file ([spec_update.md](../../spec_update.md) `files.md`: 12). A second place of
+      identifier the content of its file (su_files.md: 12). A second place of
       documentation follows the answer of Q84.3.
    4. **Document items without another owner.** The items of Q84.4, if its answer gives them to this step.
    5. **Limits of the step.** The step changes no code. If the code and a document disagree, the agent tells the

@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: TD20, TD30, TD40, TD60, TD80, TD90, HL120, HL160.
    2. Up-to-date specification: [test_definition_1.md](../test_definition_1.md): 1.9.3, [test_definition_2_2.md](../test_definition_2_2.md): 2.2.1-2.2.3, 2.2.8, [test_definition_3_1.md](../test_definition_3_1.md): 3.1, [test_definition_3_2.md](../test_definition_3_2.md): 3.2.1-3.2.2 and [test_definition_7.md](../test_definition_7.md): 7.1; [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.3.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`pytest_integration.md`: 8, 11;
-      `processes.md`: 9.1).
+   3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 8, 11;
+      [su_processes.md](../../su_processes.md): 9.1.
    4. [step_01.md](step_01.md): 6: the definitions of E01.6 and E01.7. Notes: future_work/ci_refactoring.md: 1.4 (the rules of the entry helper).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -73,7 +73,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       function does not change the merged xDiT settings that it gets.
    7. **`expected_flags` and `expected_fields`** (instance_a_2_2.md: 2.2.3). The code
       that makes a layer also makes these two values (instance_a_3_4.md: 3.4.3.1.4;
-      [spec_update.md](../../spec_update.md) `pytest_integration.md`: 8). `expected_flags` holds the flags of
+      su_pytest_integration.md: 8). `expected_flags` holds the flags of
       only the settings that the layers set, built with the flag function of Step 05 from the model and these
       settings, so its first two items are `--model` and the model. `expected_fields` holds the names of the
       settings that the layers set or remove, as the parser of the xDiT runner names them: for layer 2,
@@ -83,7 +83,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       B. The interface of the code of item: 6.6-6.7 lets Step 33 add layer 3 without a change for the callers
       that use A (plan.md: 3.4.1).
    9. The module imports no torch and no xfuser at module level, because the decorator uses it during collection
-      ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11).
+      (su_pytest_integration.md: 11).
    10. This step does not implement the type checks of the other parameters of the configuration call and the
        copies of the other mapping parameters (Step 63), the order of the checks of test_definition_1.md: 1.9.1 (Step 64), and
        the JSON transport of the settings to the launcher (E52.1 of Step 52 defines it).

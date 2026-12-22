@@ -14,8 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: FD30.1, FD30.2, FD30.4, RL100.6 ([requirements_RL.md](../requirements_RL.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: [instance_a_7_3.md](../instance_a_7_3.md): 7.3.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_7_5.md](../instance_a_7_5.md): 7.5, [instance_a_7_7.md](../instance_a_7_7.md): 7.7;
       [test_definition_5_2.md](../test_definition_5_2.md): 5.2.
-   3. [spec_update.md](../../spec_update.md) (`files.md`: 9 and 18; `harness_tests.md (new file)`: 21.1, 24.5 and
-      24.7).
+   3. [su_files.md](../../su_files.md): 9, 18; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.1, 24.5, 24.7.
    4. Facts: [torch-bitwise-equality.md](../_facts/torch-bitwise-equality.md),
       [torch-byte-view-edge-cases.md](../_facts/torch-byte-view-edge-cases.md),
       [weights-only-env-override.md](../_facts/weights-only-env-override.md),
@@ -92,7 +91,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 7. **Estimated production code lines.** About 125.
 8. **Required tests.** All on CPU.
    1. Round trips with the saves of Step 19
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.1):
+      (su_harness_tests_new_file.md: 21.1):
       a slice at a storage offset, a transpose, an expanded tensor (stride 0), a flat view of the same storage, a
       conj view, a `torch.nn.Parameter`, and one object at two places. After the read: the same dtype, device,
       sizes, strides, storage offset, storage size and storage bytes; one shared storage; one object for the
@@ -109,9 +108,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `torch.load()`, and has that error as its cause. Without the variable, the error of `torch.load()` for a
       corrupt file leaves the helper unchanged (the file with the `torch.Generator` loads without the variable, so
       it cannot show this). The test of a rank that reads with the variable set
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.7) is in Step 48, and Step 27 has a test
+      (su_harness_tests_new_file.md: 24.7) is in Step 48, and Step 27 has a test
       of the failure status inside the test process.
-   4. `compare_outputs()` ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 24.5): the same NaN
+   4. `compare_outputs()` (su_harness_tests_new_file.md: 24.5): the same NaN
       payload is equal; distinct NaN payloads differ, and for `float` leaves the text has their bytes in
       hexadecimal; 0.0 and -0.0 differ; each of these as a tensor, a Python `float` and a `numpy.float64`; other
       strides, a conj view, `torch.nn.Parameter` against a plain tensor and another `requires_grad` are equal; a

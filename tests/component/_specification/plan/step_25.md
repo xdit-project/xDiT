@@ -19,8 +19,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, instance_a_5.md: 5, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.3.1;
       [component_paths_4.md](../component_paths_4.md): 4.1 and [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.6; the locations of E23.4 and E23.5 in
       the table of Step 23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`files.md`: 17 and 19;
-      `harness_tests.md (new file)`: 21.6, 22.1-22.4 and 22.6-22.10).
+   3. Handover notes: [su_files.md](../../su_files.md): 17, 19;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 22.1-22.4, 22.6-22.10.
    4. Facts: [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -124,41 +124,36 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    `end_rank()` and `os._exit()` and does not return (instance_a_2_7.md: 2.7.1-2.7.2), so the code after its
    call must not run in the test, and the capture does not catch a `BaseException` that is not an `Exception` (item: 6.5). `resolve_paths()`, `CallTracker`, the writer and the saves are the code of the earlier steps.
    1. A call of a selected case: ABOUT_TO_START and DUMPED with the same `files=`; both files exist; the replay list,
-      the call-to-case map and `dumped_paths()` have the call ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 22.7).
+      the call-to-case map and `dumped_paths()` have the call (su_harness_tests_new_file.md: 22.7).
    2. The UNRESOLVABLE_PATH records are in the order of `cases`; the returned set has their cases; then the CP85.6
       records come in the order of `interception_records()`, without `case=`; only rank 0 prints them; a call that no
-      case selects has no record ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.9).
+      case selects has no record (su_harness_tests_new_file.md: 22.9).
    3. `runner.run()` runs once also when each case has a path error. `model_execution_context()` is entered once,
       around `runner.run()` only. `pause_audit()` is entered around the bodies of `call_started()` and `call_ended()`.
    4. The call-to-case map has the call when the writer gets the ABOUT_TO_START record (item: 6.3.2).
    5. Nested calls with an exception: one CALL_EXCEPTION for each open call, each with its synchronization of RL65.2,
-      and the caller of the outer call gets the exception ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 22.1).
+      and the caller of the outer call gets the exception (su_harness_tests_new_file.md: 22.1).
    6. A problem of RL60.2 and then an exception of the call: one CALL_EXCEPTION whose reason names both, and no
-      UNSUPPORTED ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.2).
+      UNSUPPORTED (su_harness_tests_new_file.md: 22.2).
    7. An exception of the synchronization of RL65.1: CALL_EXCEPTION, no outputs file, the synchronization of RL65.2 runs
-      after the record, and the caller of the component gets the exception ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 22.3).
+      after the record, and the caller of the component gets the exception (su_harness_tests_new_file.md: 22.3).
    8. An exception of the synchronization of RL65.2: `end_with_exception()` gets it. An exception of the synchronization
       of RL65.3: no ABOUT_TO_START, and `end_with_exception()` gets the exception with the note of item: 6.3.1
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.6, the part without a rank process).
+      (su_harness_tests_new_file.md: 22.6, the part without a rank process).
    9. UNSUPPORTED: a basename longer than 255 bytes (the reason is the message of the `ValueError`, no `traceback=`, the
       component still runs, no outputs file); an `UnsupportedData` of `save_inputs()` (no `traceback=`); an inputs file
       that exists already (`traceback=` present); outputs with a mapping key that is not a `str`, and with an object
-      that TM40 ([requirements_TM.md](../requirements_TM.md)) does not permit; an outputs file that exists already ([spec_update.md](../../spec_update.md)
-      `harness_tests.md (new file)`: 22.4 and 22.8, and 21.4 for the record of one value that FD30.3 does not permit;
+      that TM40 ([requirements_TM.md](../requirements_TM.md)) does not permit; an outputs file that exists already (su_harness_tests_new_file.md: 22.4, 22.8, and su_harness_tests_new_file.md: 21.4 for the record of one value that FD30.3 does not permit;
       the tests of each condition of the data are in Steps 18, 19 and 44).
    10. `duration_excluded` grows by the time of the saves and not by the time of the synchronizations
-       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.10).
+       (su_harness_tests_new_file.md: 22.10).
    11. Warnings: with a stand-in for `save_inputs()` that returns two warnings, both are in the record that ends the
-       call, and ABOUT_TO_START has none ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.6 and
-       22.7).
+       call, and ABOUT_TO_START has none (su_harness_tests_new_file.md: 21.6, 22.7).
    12. Defects: an exception of `data_file_name()` and an exception of `device.get_rng_states()` reach
        `end_with_exception()`; the exception of RL65.1 does not.
    13. The token holds only texts for a problem of RL60.2, and no exception object.
    14. An exception that the stand-in pipeline does not handle leaves `run_phase()` after the CALL_EXCEPTION record
-       ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 22.5, the part without a rank process).
+       (su_harness_tests_new_file.md: 22.5, the part without a rank process).
 9. **Verification command and reviewer checklist.**
    1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_capture.py`.
    2. Checklist:

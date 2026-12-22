@@ -19,8 +19,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL140, IB10 ([requirements_IB.md](../requirements_IB.md)), IB18, IB20, IB40, IB50, RL80 ([requirements_RL.md](../requirements_RL.md)), RL90,
       RL100, RL120, RL130, TD115 ([requirements_TD.md](../requirements_TD.md)), HLS17 rows 2, 5, 6, 10 and 15 ([requirements_HLS.md](../requirements_HLS.md)).
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_9.md](../instance_a_9.md): 9.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 11;
-      `harness_tests.md (new file)`: 4, 5, 11, 16).
+   3. Handover notes: [su_processes.md](../../su_processes.md): 11;
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 4-5, 11, 16.
    4. Gate locations: E32.1, E32.3, E32.5, E32.6, E32.7 (Step 32); E17.8 (Step 17); E01.1, E01.2, E01.4
       (Step 01). The command of torchrun comes from the builder of Step 29 (E23.6, Step 23). The answers to
       Q29.1-Q29.8 are in [step_29.md](step_29.md): 5.

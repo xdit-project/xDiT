@@ -17,8 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       TD150, RL10 ([requirements_RL.md](../requirements_RL.md)), RL130.
    2. Up-to-date specification: [index.md](../index.md): 3.2.4, 4.4;
       [instance_a_2_1.md](../instance_a_2_1.md): 2.1.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.4, [instance_a_8.md](../instance_a_8.md): 8.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 11-14, 22; `pytest_integration.md`:
-      10; `prototype_changes.md`: 4, 5).
+   3. Handover notes: [su_processes.md](../../su_processes.md): 11-14, 22; [su_pytest_integration.md](../../su_pytest_integration.md): 10; [su_prototype_changes.md](../../su_prototype_changes.md): 4-5.
    4. The locations of E52.1-E52.9 in the table of Step 52, of E01.1 in the table of Step 01, of E13.3 and E13.5 in
       the table of Step 13, and of E23.6 in the table of Step 23.
    5. Design basis: [processes.md](../processes.md) sections 1.2-1.4, 2, 3.2 and 4;
@@ -29,7 +28,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       1. decode the launcher input (E52.1, E52.2; the strictness of the decode follows E13.5, and `ensure_ascii`
          follows E13.3);
       2. run the checks and steps of Step 55;
-      3. print the torchrun command ([spec_update.md](../../spec_update.md) `processes.md`: 11; the text comes from
+      3. print the torchrun command (su_processes.md: 11; the text comes from
          Step 29, in the form of E23.6);
       4. start torchrun with N ranks as a child process ([processes.md](../processes.md) section 4.1), with
          `/dev/null` as stdin of the ranks (section 3.2) and with the import path that E01.1 defines for the ranks;
@@ -45,7 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       (TD120.3) or an UNSUPPORTED instance (TD120.1).
    3. **After `finished=true`.** The loop of item: 6.1.5 runs until torchrun ends. Thus a rank that does not exit
       after `finished=true` is stopped after the deadline of TD100.4, and the end is still a normal end when all N
-      rank logs have `finished=true` ([spec_update.md](../../spec_update.md) `processes.md`: 14.1, 14.2).
+      rank logs have `finished=true` (su_processes.md: 14.1-14.2).
    4. **Exit code (TD140).** The launcher exits with 0 when it worked, also after a crash, a hang or an UNSUPPORTED
       instance. It exits with a nonzero code for an error of Step 55 and for a world-size defect of RL10. The
       location of E52.5 gives the other cases.
@@ -57,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       (HL130).
    8. Implementation need: the tests replace the start of torchrun with a script that writes rank logs as ranks do.
       The code has a seam for this that the command line of the launcher does not offer. Rationale: the command of
-      [spec_update.md](../../spec_update.md) (`processes.md`: 11) stays the only command that the launcher process
+      su_processes.md: 11 stays the only command that the launcher process
       starts for a user.
    9. Not in this step: the rank program; the call of the launcher by the configuration fixture and the header line
       (Step 76); the tests with the real torchrun and the fake runner (Steps 59 and 60).

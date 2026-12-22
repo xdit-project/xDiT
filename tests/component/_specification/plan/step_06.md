@@ -12,8 +12,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: CP20 ([requirements_CP.md](../requirements_CP.md)), CP30, CP50, CP60, CP140, HL100 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: component_paths_1.md: 1.4 and [component_paths_2.md](../component_paths_2.md): 2.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.1;
-      `pytest_integration.md`: 11).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.1;
+      [su_pytest_integration.md](../../su_pytest_integration.md): 11.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
@@ -38,7 +38,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    5. An error raises `ValueError`. The message gives the requirement ID of the rule, the path, and the position that component_paths_2.md: 2.3.2, defines. For a name that is not in NFKC form, the message also gives the NFKC form.
    6. The parser does not change the text (component_paths_2.md: 2.2.4; CP20).
    7. The module imports no torch (component_paths_1.md: 1.4.1) and no xfuser
-      ([spec_update.md](../../spec_update.md) `pytest_integration.md`: 11). It does not read or write rank logs
+      (su_pytest_integration.md: 11). It does not read or write rank logs
       or data files, and it does not use pytest (component_paths_1.md: 1.4; HL100).
    8. This step does not implement the error of the decorator that names the module and the class
       (component_paths_2.md: 2.3.3; Step 64), and it does not implement the path
@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       not in NFKC form (the message gives the NFKC form), an empty bracket text, a bracket that is not closed, a
       wrong character in a bracket text, a digit that is not ASCII in a call number (`٣`), a negative call number,
       and `:0` on the last element. Each message gives the requirement ID and the position
-      ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 9.1).
+      (su_harness_tests_new_file.md: 9.1).
    3. In a fresh interpreter: `import harness.component_paths` loads no `torch`, no `xfuser` and no `pytest`
       module.
 9. **Verification command and reviewer checklist.**

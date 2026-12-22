@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       TD120 ([requirements_TD.md](../requirements_TD.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM40.1 ([requirements_PM.md](../requirements_PM.md)), PM40.2, PM85, PM90, FD30.6 ([requirements_FD.md](../requirements_FD.md)).
    2. Up-to-date specification: [instance_a_2_5.md](../instance_a_2_5.md): 2.5.5, [instance_a_9.md](../instance_a_9.md): 9, [instance_a_10.md](../instance_a_10.md): 10;
       [index.md](../index.md): 3.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`statuses.md`: 1, 7-12; `files.md`: 16).
+   3. Handover notes: [su_statuses.md](../../su_statuses.md): 1, 7-12; [su_files.md](../../su_files.md): 16.
    4. Entities: E36.1-E36.3 and E36.5 (Step 36), E65.7 (Step 65).
 5. **Answers to single-step questions.**
    1. Q66.1: not answered (asked in Step 65).
@@ -24,7 +24,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       the interface that the location table of Step 36 records. It adds no second parser, no second table of the
       HLS16 classes, no second rule for a truncated line or a missing file, and no second rule for N. Reason: one
       reader of the rank logs serves the launcher, the pytest part and `InstanceB`
-      ([spec_update.md](../../spec_update.md) `files.md`: 16).
+      (su_files.md: 16).
    2. **Ranks.** For each instance, N and the set of ranks come from the rule of Step 37: N is the `world_size`
       value in the log of rank 0; without that log or that value the instance has no records for the pytest part; a
       rank log of the ranks 0 to N-1 that does not exist is a log without records; the set of ranks never comes from
@@ -77,7 +77,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    4. The rules of item: 6.3.4 for the case-level records, one accepted and one rejected sequence for each row.
    5. The aggregate: the two basenames, the reasons, `pass=true`, the last `phase=` record, the instance-level
       statuses, and the warnings: two texts in one record and no text in the next record of the call give two texts
-      for the first record only ([spec_update.md](../../spec_update.md) `harness_tests.md (new file)`: 21.6, the
+      for the first record only ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, the
       part of the rank log).
    6. A rank log with a truncated line that the launcher ended gives no violation; the rule is that of Step 37.
    7. One test for each case of the answers of Q66.1 and Q66.2.

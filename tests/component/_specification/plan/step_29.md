@@ -22,8 +22,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5;
       [test_definition_2_1.md](../test_definition_2_1.md): 2.1, [test_definition_3_1.md](../test_definition_3_1.md): 3.1.5.5, 3.1.6 and [test_definition_3_2.md](../test_definition_3_2.md): 3.2; [index.md](../index.md): 2.2.3; the location of E23.6 in the table of Step 23; the locations of E01.1 and E01.4 in the table of
       Step 01; the location of E13.6 in the table of Step 13.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`processes.md`: 9.4, 9.7, 11, 12, 16 and 21;
-      `xdit_changes.md`: 6); [future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 1.3-1.4, 2.4-2.5.
+   3. Handover notes: [su_processes.md](../../su_processes.md): 9.4, 9.7, 11-12, 16, 21;
+      [su_xdit_changes.md](../../su_xdit_changes.md): 6; [future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 1.3-1.4, 2.4-2.5.
    4. Facts: [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md).
    5. Design basis: [processes.md](../processes.md) sections 1.4 and 1.5 (torchrun with the options of the xDiT CLI
       and a module of the harness in place of `xfuser.runner`). The module name `harness.worker` of its section 1.5
@@ -41,15 +41,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. **The command.** The builder has the interface of the location of E23.6 and returns `[sys.executable, "-m",
       "torch.distributed.run", "--nproc_per_node=<value>", "--nnodes=<value>", "--node_rank=<value>",
       "--master_addr=<value>", "--master_port=<value>", "-m", "harness.instance_rank", <the escaped rank input>]`
-      ([spec_update.md](../../spec_update.md) `processes.md`: 11). The five options have the order and the form of
-      [cli.py:206-210](../../../../xfuser/cli.py#L206-L210) ([spec_update.md](../../spec_update.md)
-      `processes.md`: 9.7).
+      (su_processes.md: 11). The five options have the order and the form of
+      [cli.py:206-210](../../../../xfuser/cli.py#L206-L210) (su_processes.md: 9.7).
    2. **The escape.** The last argument is the text of `RankInput.to_json()` with each `$` replaced by `$$`.
-      `RankInput.to_json()` itself stays unescaped (instance_a_2_2.md: 2.2.2; [spec_update.md](../../spec_update.md)
-      `processes.md`: 12). Reason: torchrun runs `string.Template.safe_substitute()` on each argument of a rank (the
+      `RankInput.to_json()` itself stays unescaped (instance_a_2_2.md: 2.2.2; su_processes.md: 12). Reason: torchrun runs `string.Template.safe_substitute()` on each argument of a rank (the
       fact file of item: 4.4).
    3. **The printed command.** A function gives the text of the command in the form of the location of E23.6
-      ([spec_update.md](../../spec_update.md) `processes.md`: 11, "The launcher prints the command").
+      (su_processes.md: 11, "The launcher prints the command").
    4. **Pure code.** The builder reads no environment variable and no file, and it starts no process. Its module
       imports no torch. Reason: the command needs no function of torch, because torchrun runs as a subprocess. No
       source requires a launcher without torch: instance_a_7_4.md: 7.4.5 says only that the launcher can use
@@ -57,11 +55,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       that builds the command.
    5. **Source of the options.** A comment at the lines of item: 6.1 names the command of `main()` of
       [cli.py:202-213](../../../../xfuser/cli.py#L202-L213) as the source of the form of the five options
-      ([spec_update.md](../../spec_update.md) `processes.md`: 9.7 and 11). Reason: the two commands must stay equal when
+      (su_processes.md: 9.7, 11). Reason: the two commands must stay equal when
       `cli.py` changes, and a reader finds the counterpart only through this comment. The command has no counterpart in
       [run.py](../../../../../.ci/run.py), so it gets no mark "Shared with CI"
       (future_work/ci_refactoring.md: 2 lists the shared code). The copy mark of
-      [spec_update.md](../../spec_update.md) (`processes.md`: 9.4) is for the order of the steps of `main()`
+      su_processes.md: 9.4 is for the order of the steps of `main()`
       ([cli.py:181-197](../../../../xfuser/cli.py#L181-L197)), which Step 55 holds.
    6. **The driver.** The driver builds one `RankInput` for instance A of one configuration, builds the command with the
       builder, prints it, and starts it as a subprocess with a plain timeout. It uses no launcher and no pytest. Reason:
@@ -78,7 +76,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       of N, of the torchrun options and of the runner flags, the configuration directory, the timeout and the stop of
       the processes, the environment, the output and the exit code, and its tests.
    9. If an answer puts the order of the steps of `main()` of `xfuser/cli.py` into the driver, a comment marks these
-      lines as a copy ([spec_update.md](../../spec_update.md) `processes.md`: 9.4). If an answer needs code of `run.py`
+      lines as a copy (su_processes.md: 9.4). If an answer needs code of `run.py`
       that `harness/ci_shared.py` does not have, the code goes into `harness/ci_shared.py` with the mark of
       future_work/ci_refactoring.md: 1.3, and it gives the same result as its counterpart in `run.py` (future_work/ci_refactoring.md: 1.5).
    10. This step does not implement: the launcher steps of HL120 (the parse with `_launcher_parser()`, the extraction
@@ -106,7 +104,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_torchrun_command.py
       <harness tests>/test_milestone_driver.py`.
    2. Checklist:
-      1. The argument list agrees with [spec_update.md](../../spec_update.md) (`processes.md`: 11) and with
+      1. The argument list agrees with su_processes.md: 11 and with
          `cli.py:206-210`.
       2. Only the argument of the command is escaped.
       3. The comment of item: 6.5 is present, and the driver has no copy of code of `run.py`.

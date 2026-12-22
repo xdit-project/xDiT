@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, HLS30 ([requirements_HLS.md](../requirements_HLS.md)), HL80 ([requirements_HL.md](../requirements_HL.md)), HL160;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`rank_log_name()`).
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.
-   3. [spec_update.md](../../spec_update.md) (`files.md`: 10 and 14).
+   3. [su_files.md](../../su_files.md): 10, 14.
    4. Gate locations: the table of Step 13 for E13.1 and E13.3.
    5. Design basis: none.
 5. **Answers to single-step questions.**

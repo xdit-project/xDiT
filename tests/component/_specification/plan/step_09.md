@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: CP15 ([requirements_CP.md](../requirements_CP.md)), CP80.1, CP85.1-CP85.3, HL70 ([requirements_HL.md](../requirements_HL.md)), HL100.
    2. Up-to-date specification: component_paths_1.md: 1.4, [component_paths_3.md](../component_paths_3.md): 3.2, and [component_paths_5.md](../component_paths_5.md): 5.1-5.5.
-   3. Handover notes: [spec_update.md](../../spec_update.md) (`harness_tests.md (new file)`: 9.3).
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.3.
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q09.1: the subclass table is a private object of `call_tracking.py`. `resolve_paths()` creates it and keeps

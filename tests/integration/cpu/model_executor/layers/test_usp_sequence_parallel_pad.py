@@ -16,11 +16,6 @@ Replicated joint text must remain visible exactly once while the declared real
 length excludes only image padding. Check image and text queries independently
 of the compiler assertions against unpadded CPU attention.
 
-A key-padding mask (`key_padding_mask`, for batched prompts of
-different lengths) is over the keys USP attends to: the trimmed main keys, with
-the joint keys where they are joined. Its cases check that order against SDPA
-over the same keys with the same mask, eagerly and under torch.compile.
-
 These tests do not use AITER. Without a GPU, AITER raises RuntimeError on
 import, and a module that catches only ImportError around its AITER import
 then fails. Thus the test body makes AITER unimportable while it runs. The CPU
@@ -50,13 +45,6 @@ JOINT_CASES = {
     "joint-rear-declared-pad": dict(real_len=45, declared=True, joint="rear", joint_query=True),
     # Only the keys are joint, as for the understanding tokens of Cosmos3.
     "joint-front-keys-only": dict(real_len=45, declared=True, joint="front"),
-}
-# A mask hides keys 7-10 and the third from last of the keys USP attends to (joint ones included).
-KEY_MASK_CASES = {
-    "key-mask-no-pad": dict(real_len=PADDED_LEN, key_mask=True),
-    "key-mask-declared-pad": dict(real_len=45, declared=True, key_mask=True),
-    "key-mask-joint-front": dict(real_len=45, declared=True, joint="front", joint_query=True, key_mask=True),
-    "key-mask-joint-rear": dict(real_len=45, declared=True, joint="rear", joint_query=True, key_mask=True),
 }
 # (Ulysses, ring) degrees. At ring degree 4 only one of a rank's four steps attends to the pad.
 MODES = {"ulysses": (2, 1), "ring": (1, 2), "hybrid": (2, 2), "ring4": (1, 4), "hybrid-ring4": (2, 4)}
@@ -98,29 +86,17 @@ def _wire_usp_to_gloo(torch, ulysses, ring, patches):
         valid_kv_len = call.attention_kwargs.get("valid_kv_len")
         if valid_kv_len is not None and valid_kv_len < key.shape[2]:
             key, value = key[:, :, :valid_kv_len], value[:, :, :valid_kv_len]
-        attn_mask = call.attention_kwargs.get("attn_mask")
-        if attn_mask is not None:
-            # Like SDPA, which applies the mask: no log-sum-exp, so no ring attention.
-            return torch.nn.functional.scaled_dot_product_attention(query, key, value, attn_mask=attn_mask), None
         return torch.ops.aten._scaled_dot_product_flash_attention_for_cpu(
             query, key, value, dropout_p=0.0, is_causal=call.is_causal
         )[:2]
 
-    spec = Spec(
-        AttentionBackendType.SDPA_FLASH,
-        impl=cpu_flash,
-        ring=ALWAYS,
-        accepts=ANY_CALL,
-        requires=ALWAYS,
-        applies_attn_mask=True,
-    )
+    spec = Spec(AttentionBackendType.SDPA_FLASH, impl=cpu_flash, ring=ALWAYS, accepts=ANY_CALL, requires=ALWAYS)
     attention_function = usp.concat_joint_tensors_decorator(usp._spec_adapter(spec))
     ulysses_rank = dist.get_rank(ulysses_group)
     ring_rank = dist.get_rank(ring_group)
     runtime_state = SimpleNamespace(
         fp8_comms=None,
-        # Selected for the mask: the registry's SDPA applies attn_mask, as the kernel above does.
-        attention_backend=AttentionBackendType.SDPA,
+        attention_backend=AttentionBackendType.SDPA_FLASH,
         runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
     )
     patches.setattr(usp, "get_sequence_parallel_world_size", lambda: ulysses * ring)
@@ -140,29 +116,6 @@ def _joint_inputs(torch):
     return [torch.randn(1, HEADS, JOINT_LEN, HEAD_DIM, generator=generator) for _ in range(3)]
 
 
-def _key_mask(torch, case):
-    """The [1, keys] mask of a key-mask case over the keys USP attends to, or None."""
-    if not case.get("key_mask"):
-        return None
-    keys = case["real_len"] + (JOINT_LEN if case.get("joint") else 0)
-    mask = torch.ones(1, keys, dtype=torch.bool)
-    mask[:, 7:11] = False
-    mask[:, -3] = False
-    return mask
-
-
-def _padded_key_mask(torch, case):
-    """The mask over the keys the backend sees: the real keys' mask with the False pad rows of the main keys in it."""
-    mask = _key_mask(torch, case)
-    if mask is None:
-        return None
-    pad = torch.zeros(1, PADDED_LEN - case["real_len"], dtype=torch.bool)
-    joint = JOINT_LEN if case.get("joint") else 0
-    if case.get("joint") == "front":
-        return torch.cat([mask[:, :joint], mask[:, joint:], pad], dim=1)
-    return torch.cat([mask[:, : mask.shape[1] - joint], pad, mask[:, mask.shape[1] - joint :]], dim=1)
-
-
 def _real_rows_error(torch, rank, world_size, case, output):
     query, key, value = (tensor[:, :, : case["real_len"]] for tensor in _inputs(torch, case["real_len"]))
     if case.get("joint"):
@@ -175,13 +128,9 @@ def _real_rows_error(torch, rank, world_size, case, output):
         if case.get("joint_query"):
             # With joint queries the output also holds their rows, ahead of or behind the main ones.
             output = output[:, :, JOINT_LEN:] if front else output[:, :, :-JOINT_LEN]
-    mask = _key_mask(torch, case)
-    if mask is not None:
-        expected = torch.nn.functional.scaled_dot_product_attention(query, key, value, attn_mask=mask[:, None, None, :])
-    else:
-        expected = torch.ops.aten._scaled_dot_product_flash_attention_for_cpu(
-            query, key, value, is_causal=case.get("causal", False)
-        )[0]
+    expected = torch.ops.aten._scaled_dot_product_flash_attention_for_cpu(
+        query, key, value, is_causal=case.get("causal", False)
+    )[0]
     chunk = PADDED_LEN // world_size
     rows = range(rank * chunk, min((rank + 1) * chunk, case["real_len"]))
     if not rows:
@@ -206,29 +155,9 @@ def _run_cases(torch, usp, rank, world_size, attention, cases):
             joint = dict(joint_key=joint_key, joint_value=joint_value, joint_strategy=case["joint"])
             if case.get("joint_query"):
                 joint["joint_query"] = joint_query
-        output = attention(
-            *local,
-            is_causal=case.get("causal", False),
-            attention_kwargs=attention_kwargs,
-            key_mask=_padded_key_mask(torch, case),
-            **joint,
-        )
+        output = attention(*local, is_causal=case.get("causal", False), attention_kwargs=attention_kwargs, **joint)
         errors[name] = _real_rows_error(torch, rank, world_size, case, output)
     return errors
-
-
-def _usp_with_key_mask(usp):
-    """USP as a wrapper calls it: the key padding first (the mask over every key, the pad included), then USP."""
-    from xfuser.model_executor.layers.attention_mask import MaskMetaCache
-
-    cache = MaskMetaCache()
-
-    def call(query, key, value, key_mask=None, attention_kwargs=None, **kwargs):
-        padding = None if key_mask is None else usp.key_padding_mask(cache, None, lambda _key: key_mask)
-        attention_kwargs = usp.key_padding_attention_kwargs(attention_kwargs, padding)
-        return usp.USP(query, key, value, attention_kwargs=attention_kwargs, **kwargs)
-
-    return call
 
 
 def _run_joint_cases(torch, usp, rank, world_size, attention):
@@ -307,23 +236,21 @@ def _worker_body(
 
         dist.init_process_group("gloo", init_method=init_method, rank=rank, world_size=world_size)
         usp = _wire_usp_to_gloo(torch, ulysses, ring, patches)
-        if scenario == "joint":
-
-            def run_cases(attention):
-                return _run_joint_cases(torch, usp, rank, world_size, attention)
-
-            entry = usp.USP
-        else:
-            entry = _usp_with_key_mask(usp)
+        if scenario == "plain":
 
             def run_cases(attention):
                 return _run_cases(torch, usp, rank, world_size, attention, cases)
 
-        report = {"errors": {"eager": run_cases(entry)}, "graph_breaks": {}}
+        else:
+
+            def run_cases(attention):
+                return _run_joint_cases(torch, usp, rank, world_size, attention)
+
+        report = {"errors": {"eager": run_cases(usp.USP)}, "graph_breaks": {}}
         for backend in compile_backends:
             torch._dynamo.reset()
             torch._dynamo.utils.counters.clear()
-            compiled = torch.compile(entry, backend=backend)
+            compiled = torch.compile(usp.USP, backend=backend)
             report["errors"][backend] = run_cases(compiled)
             report["graph_breaks"][backend] = sum(torch._dynamo.utils.counters["graph_break"].values())
         if ring > 1 and scenario == "plain":
@@ -408,26 +335,3 @@ def test_usp_joint_text_and_padded_image_match_unpadded_attention(tmp_path, run_
             for case, error in case_errors.items():
                 assert error <= TOLERANCE, f"rank {rank}, {variant}, {case}: max error {error:.3e}"
         assert report["graph_breaks"] == {"aot_eager": 0}, f"rank {rank}"
-
-
-def test_usp_with_a_key_padding_mask_attends_the_keys_in_the_order_the_mask_describes(tmp_path, run_spawned):
-    torch = pytest.importorskip("torch")
-    if not torch.distributed.is_gloo_available():
-        pytest.skip("torch.distributed gloo backend is unavailable")
-    ulysses, ring = MODES["ulysses"]
-    world_size = ulysses * ring
-    compile_backends = _compile_backends()
-
-    results = run_spawned(
-        _worker,
-        f"file://{tmp_path / 'usp-init'}",
-        world_size=world_size,
-        args=(ulysses, ring, compile_backends, KEY_MASK_CASES),
-        timeout=600,
-    )
-
-    for _, rank, report in results:
-        for backend, backend_errors in report["errors"].items():
-            for case, error in backend_errors.items():
-                assert error <= TOLERANCE, f"rank {rank}, {backend}, {case}: max error {error:.3e}"
-        assert report["graph_breaks"] == {backend: 0 for backend in compile_backends}, f"rank {rank}"

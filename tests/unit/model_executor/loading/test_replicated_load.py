@@ -1676,3 +1676,47 @@ def test_meta_fsdp_rejects_text_encoder_post_load_fallback(monkeypatch):
     _attach_backends(runner)
     with pytest.raises(RuntimeError, match="before allocation"):
         text_encoder_plan.plan_text_encoders(loader_for(runner))
+
+
+def test_text_encoders_plan_torchao_fp8_where_the_transformer_runs_per_token(monkeypatch):
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.models.runner_models.loading import fp8_backends
+    from xfuser.model_executor.models.runner_models.loading.contracts import (
+        LoadContract,
+        MaterializationMode,
+        QuantizationBackend,
+        QuantizationFormat,
+    )
+
+    capabilities = fp8_backends.Fp8BackendCapabilities(aiter_per_token=True, torchao_fp8=True)
+    monkeypatch.setattr(fp8_backends, "probe_fp8_backend_capabilities", lambda: capabilities)
+    monkeypatch.setattr(runner_utils, "prefers_fp8_row_scales", lambda: False)
+    contract = LoadContract(QuantizationFormat.FP8, QuantizationBackend.AITER, MaterializationMode.EAGER)
+    per_token = fp8_backends.select_fp8_backend(contract, capabilities=capabilities)
+    runner = SimpleNamespace(
+        load_contract=contract,
+        _replicated_broadcast_load=lambda: False,
+        _memory_efficient_fsdp_load=lambda: False,
+        fp8_backend=per_token,
+        fp8=SimpleNamespace(targets_for=lambda name: ["encoder.block"]),
+        config=SimpleNamespace(fully_shard_degree=1),
+        settings=SimpleNamespace(fp8_text_encoder_module_list=["text_encoder.encoder.block"]),
+        _loader=SimpleNamespace(build_meta_component=lambda name, fp8=False: object()),
+    )
+    planned = []
+
+    def prepare(adapter, **kwargs):
+        planned.append(adapter)
+        return SimpleNamespace(
+            descriptor=SimpleNamespace(materialization_mode="post_load", log_message=lambda: "post-load"),
+            quantization_config=None,
+        )
+
+    monkeypatch.setattr(fp8_backends, "prepare_text_encoder_fp8_load", prepare)
+    monkeypatch.setattr(text_encoder_plan, "log", lambda message: None)
+
+    _attach_backends(runner)
+    text_encoder_plan.plan_text_encoders(loader_for(runner))
+
+    assert type(per_token) is fp8_backends.AiterPerTokenFp8BackendAdapter
+    assert [type(adapter) for adapter in planned] == [fp8_backends.TorchaoFp8BackendAdapter]

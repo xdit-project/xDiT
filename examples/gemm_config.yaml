@@ -30,3 +30,9 @@ gemm_high_precision_suffix_patterns: []
 # CUDA graphs.
 #
 # fp8_gemm_backend: torchao
+
+# With --use_fp8_text_encoder, "per_token" quantizes the text encoders with
+# AITER's per-token FP8 where the transformer runs it (gfx950 under CUDA
+# graphs). The default, "auto", gives them torchao's FP8 there.
+#
+# fp8_text_encoder_backend: per_token

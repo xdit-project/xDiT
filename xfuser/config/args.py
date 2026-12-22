@@ -390,6 +390,9 @@ class xFuserArgs:
     gemm_high_precision_suffix_patterns: Optional[str] = None
     # --gemm_config only: "torchao" keeps TorchAO FP8 where AITER FP8 is the default (RDNA 4, gfx950).
     fp8_gemm_backend: str = "auto"
+    # --gemm_config only: "per_token" quantizes FP8 text encoders with AITER's per-token GEMM where the transformer
+    # runs it (gfx950 under CUDA graphs); "auto" gives them TorchAO's FP8 there.
+    fp8_text_encoder_backend: str = "auto"
     # Model runner specific
     num_iterations: int = 1
     determinism_check: int = 0
@@ -2129,6 +2132,8 @@ class xFuserArgs:
             )
         if self.use_fp8_text_encoder and "fp8" not in spec.formats:
             raise ValueError("--use_fp8_text_encoder requires a gemm_quantization profile containing FP8.")
+        if self.fp8_text_encoder_backend != "auto" and not self.use_fp8_text_encoder:
+            raise ValueError("fp8_text_encoder_backend applies only with --use_fp8_text_encoder.")
         has_advanced_targets = (
             self.gemm_high_precision_targets != "model"
             or self.gemm_high_precision_module_patterns is not None

@@ -475,6 +475,9 @@ class VAEManager:
         (``batch_isend_irecv``) only with P2P compilation, enabled for the
         decoder's calls alone, and recompiles it past the default limit as the
         causal cache fills.
+
+        On ROCm a decoder compiles with Inductor's ``inplace_buffers`` off, for
+        its own calls alone.
         """
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
         for vae, decoder in self._compilable_decoders(vaes, distvae=distvae):

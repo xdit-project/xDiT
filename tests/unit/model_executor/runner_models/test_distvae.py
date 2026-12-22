@@ -771,6 +771,43 @@ def test_distvae_decoder_compiles_under_p2p_compilation_for_its_calls_alone(monk
     ) == before
 
 
+class _InplaceProbe(nn.Module):
+    """Records Inductor's ``inplace_buffers`` at each call."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(8, 8, 1)
+        self.seen = []
+
+    def forward(self, x):
+        import torch._inductor.config as inductor_config
+
+        self.seen.append(inductor_config.inplace_buffers)
+        return self.conv(x)
+
+
+@pytest.mark.parametrize("hip", ["7.1.0", None])
+def test_compiled_decoder_runs_without_inplace_buffers_on_rocm(monkeypatch, hip):
+    import torch._inductor.config as inductor_config
+
+    monkeypatch.setattr(torch.version, "hip", hip)
+    runner = _runner()
+    decoder = _InplaceProbe()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    before = inductor_config.inplace_buffers
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._compile_vae_decoder()
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 2, 2))
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 2, 2))
+
+    # ROCm only: the in-place reduction race of pytorch/pytorch#210212.
+    assert decoder.seen == [before if hip is None else False] * 2
+    # Restored after each call, a failed one too, so nothing else compiles under it.
+    assert inductor_config.inplace_buffers == before
+
+
 @pytest.mark.parametrize(
     "use_parallel_vae, use_torch_compile, compiles_decoder, uses_aiter",
     [

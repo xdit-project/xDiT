@@ -121,6 +121,14 @@ class xFuserSanaVideo25Model(xFuserModel):
             log(f"SANA-Video 2.5 was trained on 5, 10 and 15 s clips; generating {duration} s.")
         return args
 
+    def _compiles_vae_decoder(self) -> bool:
+        """--use_torch_compile also compiles the LTX-2 video VAE's decoder."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        # One clip shape per request; NHWC convolutions spare MIOpen a transpose around every convolution on ROCm.
+        return {"nhwc_convs": True, "static_shapes": True}
+
     def _checkpoint_root(self) -> str:
         from huggingface_hub import snapshot_download
 

@@ -410,14 +410,51 @@ class BlockAttentionResidual(nn.Module):
         self.final_proj = nn.Linear(hidden_size, 1, bias=False)
         self.key_norm = DepthRMSNorm(eps=1e-6)
 
-    def attend(self, projection, sources, partial_block=None):
-        sources = list(sources) + ([partial_block] if partial_block is not None else [])
-        if len(sources) == 1:
-            return sources[0]
-        values = torch.stack(sources, dim=0)
-        keys = self.key_norm(values)
-        logits = torch.einsum("d,nbtd->nbt", projection.weight.squeeze(0), keys)
-        return torch.einsum("nbt,nbtd->btd", F.softmax(logits, dim=0), values)
+    def sources(self, first: torch.Tensor) -> "DepthSources":
+        """The block outputs one forward mixes, starting with the embedded input."""
+        return DepthSources(self, first)
+
+
+class DepthSources:
+    """The block outputs a forward has produced so far, with each one's normalized-key logits computed once.
+
+    Upstream re-stacks and re-normalizes every source at every sublayer and mixes them with einsums that lower to a
+    batched GEMM of (1 x n) @ (n x hidden) per token. Here a source's logit under each of the three projections is
+    computed when the source is added, and the mixture is a weighted sum accumulated in fp32 and rounded once. The
+    dtypes follow upstream's under autocast: logits in the compute dtype, softmax in fp32, weights and output in the
+    compute dtype.
+    """
+
+    PROJECTIONS = ("attn_proj", "mlp_proj", "final_proj")
+
+    def __init__(self, attn_res: BlockAttentionResidual, first: torch.Tensor):
+        self.attn_res = attn_res
+        self.values = []
+        self.logits = {name: [] for name in self.PROJECTIONS}
+        self.add(first)
+
+    def _logit(self, name: str, key: torch.Tensor) -> torch.Tensor:
+        return torch.einsum("d,btd->bt", getattr(self.attn_res, name).weight.squeeze(0), key)
+
+    def add(self, value: torch.Tensor) -> None:
+        key = self.attn_res.key_norm(value)
+        self.values.append(value)
+        for name in self.PROJECTIONS:
+            self.logits[name].append(self._logit(name, key))
+
+    def attend(self, name: str, partial_block: Optional[torch.Tensor] = None) -> torch.Tensor:
+        values, logits = self.values, self.logits[name]
+        if partial_block is not None:
+            values = values + [partial_block]
+            logits = logits + [self._logit(name, self.attn_res.key_norm(partial_block))]
+        if len(values) == 1:
+            return values[0]
+        dtype = _compute_dtype(values[0])
+        weights = F.softmax(torch.stack(logits, dim=0), dim=0).to(dtype)
+        mixed = weights[0, ..., None].float() * values[0].float()
+        for weight, value in zip(weights[1:], values[1:]):
+            mixed = mixed + weight[..., None].float() * value.float()
+        return mixed.to(dtype)
 
 
 class FinalLayer(nn.Module):
@@ -624,6 +661,9 @@ class AVCrossAttention(nn.Module):
         # Audio queries (replicated) over the video keys: gather this rank's keys and values from the group.
         q = self.to_audio.query(audio_query, audio_seconds)
         k, v = self.to_audio.key_value(video_key, video_seconds)
+        # Cast before the gather, not after: the attention runs in the compute dtype either way, and the keys come out
+        # of the fp32 RMS norm and time RoPE, so this halves what the group exchanges.
+        k, v = _attention_inputs(k, v)
         k, v = shard.gather(k, dim=2), shard.gather(v, dim=2)
         audio_update = self.to_audio.output(audio_query, _local_attention(q, k, v))
 
@@ -813,10 +853,10 @@ class SanaVideo25Transformer(nn.Module):
         video_seconds = shard.split(video_token_seconds(thw, fps.float().to(x.device), self.temporal_stride), dim=1)
 
         x = shard.split(x, dim=1)
-        sources, partial_sum = [x], None
+        sources, partial_sum = v.attn_res.sources(x), None
         for index, (block, audio_block) in enumerate(zip(v.blocks, s.blocks)):
             rope = rope_softmax if v.block_attention_types[index] == "softmax" else rope_linear
-            h = v.attn_res.attend(v.attn_res.attn_proj, sources, partial_sum)
+            h = sources.attend("attn_proj", partial_sum)
             delta, a = audio_block(
                 a,
                 modulation,
@@ -830,14 +870,14 @@ class SanaVideo25Transformer(nn.Module):
                 rope,
                 shard,
             )
-            h = v.attn_res.attend(v.attn_res.mlp_proj, sources, delta if partial_sum is None else partial_sum + delta)
+            h = sources.attend("mlp_proj", delta if partial_sum is None else partial_sum + delta)
             mlp = block.forward_mlp_sublayer(h, t0)
             partial_sum = delta + mlp if partial_sum is None else partial_sum + delta + mlp
             if (index + 1) % v.attn_res_block_size == 0 or index == len(v.blocks) - 1:
-                sources.append(partial_sum)
+                sources.add(partial_sum)
                 partial_sum = None
 
-        x = v.attn_res.attend(v.attn_res.final_proj, sources)
+        x = sources.attend("final_proj")
         x = shard.gather(v.final_layer(x, t), dim=1)
         video_out = x.reshape(batch, *thw, v.in_channels).permute(0, 4, 1, 2, 3)
         audio_out = s.proj_out(s.norm_out(a))

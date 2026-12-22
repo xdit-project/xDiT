@@ -30,7 +30,7 @@ names the gate steps that hold the shared entities and the single-step questions
 |---|---|---|---|---|---|
 | [13](step_13.md) | gate | Specification gate: rank-log record format and `RankInput` JSON form | - | - | done |
 | [14](step_14.md) | code | Strict JSON helper, `weights_only_env`, and `RankInput` | 01, 02, 13 | 01, 13 | done |
-| [15](step_15.md) | code | Rank-log writer and process exit helpers | 01, 02, 13, 14 | 01, 13 | pending |
+| [15](step_15.md) | code | Rank-log writer and process exit helpers | 01, 02, 13, 14 | 01, 13 | done |
 | [16](step_16.md) | code | Device helpers and CPU mode | 01, 02, 13 | 01, 13 | pending |
 | [17](step_17.md) | gate | Specification gate: data-file format, and rank start in harness tests | 01, 03 | - | pending |
 | [18](step_18.md) | code | `data_files.py`: tensor filter and walks | 01, 02, 17 | 01, 17 | pending |

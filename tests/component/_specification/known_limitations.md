@@ -560,3 +560,10 @@ The text of a wrong key comes from its `__repr__`. If this method changes other 
 
 Backlinks:
 1. test_definition_3_1.md: 3.1.4
+
+## 55 A failed rank-log write at the recursion limit may not end the rank
+
+If a write of a rank-log record fails when the stack is at the recursion limit of Python, the call of `end_rank()` can raise `RecursionError` ([finally-exit-recursion-limit.md](_facts/finally-exit-recursion-limit.md)). If a caller catches it, the rank continues without the record. No xDiT code with this behavior is known.
+
+Backlinks:
+1. instance_a_2_5.md: 2.5.6

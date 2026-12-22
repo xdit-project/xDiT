@@ -2,7 +2,7 @@
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
-1. **Type and goal.** `code`. Implement `harness/rank_log.py`: `RankLogWriter`, `end_rank()` and
+1. **Type and goal.** `code`. Implement `harness/rank_log.py`: `RankLogWriter`, `record_line()`, `end_rank()` and
    `end_with_exception()`.
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 02
    (`rank_log_name()` of `names.py`), Step 13 (gate: E13.1, E13.3, Q15.1-Q15.3), Step 14 (strict JSON helper).
@@ -40,8 +40,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `timestamp` (instance_a_2_5.md: 2.5.2; user decision of E13.1), adds `duration_excluded` in phase=run, encodes the
          record as one line with the helper of Step 14, writes the line with its `\n`, and calls `flush()`
          (instance_a_2_5.md: 2.5.2.1-2.5.2.3; RL10). It does not call `os.fsync()` (instance_a_2_5.md: 2.5.3). The step makes the line
-         of a record (the timestamp, the encoding and the `\n`) in one function of the module. This is an
-         implementation choice. Rationale: if the location of E36.4 (Step 36) says that this function also makes
+         of a record (the timestamp, the encoding and the `\n`) in the public function `record_line()` (instance_a_2_5.md: 2.5.2).
+         Rationale: if the location of E36.4 (Step 36) says that this function also makes
          the lines of the append helper of Step 37, Step 37 calls it, and this module needs no change
          (plan.md: 3.4.1).
       5. The writer does not read field values to find the phase. The file stays open until the rank ends. The
@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `excluded()` adds nothing.
       7. The writer does not check the rules of HLS30 (instance_a_2_5.md: 2.5.5).
       8. Errors (instance_a_2_5.md: 2.5.6): if the validation, the encoding (also a circular reference or a reserved key),
-         `write()` or `flush()` raises an `Exception`, the writer tries to print the reason to stderr, ignores an
+         `write()` or `flush()` raises an `Exception`, the writer tries to print the reason and then the call stack to stderr, ignores an
          error of stderr (for example `BrokenPipeError`), and calls `end_rank(1, self)` in a `finally` clause,
          without a further record.
    2. `end_rank(code: int, writer: RankLogWriter | None = None)` closes `writer` if it is not `None` and open,

@@ -50,6 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          of Step 15. The agent reports
          it to the user with its effects (plan.md: 3.4.2), and `rank_log.py` is then a target
          file of this step. The step copies no encoding rule and no timestamp format.
+      4. An appended record never has the key `duration_excluded` (files_new.md: 2.5). `record_line()` of `rank_log.py` (instance_a_2_5.md: 2.5.2) does not reject this key, because the writer of the rank passes it in phase=run. Thus, if the location of E36.4 makes the helper use `record_line()`, the code of this step makes sure that no appended record has the key.
    5. The status table holds, for each call status and for each of A and B, the HLS16 class. The location of E36.5
       gives its other content. No other step has a list of open, settled or pending statuses.
    6. The fold of one rank log gives the data that the requirements make the consumers read, in the form of the
@@ -90,7 +91,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       the location of E36.4 defines for each caller; the timestamp has the format of RL10; the lines before the
       append are byte-equal after it; a record with a non-finite `float` is rejected; the read of item: 8.1 returns
       each appended record; a file that does not exist, as the location of E36.4 says; the form of an appended
-      record (key names, booleans, characters outside ASCII), as files_new.md: 1-2 says.
+      record (key names, booleans, characters outside ASCII), as files_new.md: 1-2 says; no appended record has
+      the key `duration_excluded` (item: 6.4.4), also after a record of the rank in phase=run.
    4. Status table: the class of each call status for A and for B. The expected values are literal lists in the
       test, copied from HLS16.
    5. Fold: logs with nested open calls; a call with DUMPED in A and in B; a call with a status of the fidelity
@@ -112,3 +114,4 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          modules hold no copy of an encoding rule or of the timestamp format of `rank_log.py`.
       4. No `os.listdir()`, `glob` or other directory listing in the rule for N.
       5. No module-level import of torch, xfuser or pytest.
+      6. No appended record has the key `duration_excluded` (item: 6.4.4).

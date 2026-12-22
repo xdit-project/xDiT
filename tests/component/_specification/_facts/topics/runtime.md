@@ -21,6 +21,13 @@ A failed `flush()` can leave part of a line in the file, and `close()` then trie
 2. A record whose write raised can still be complete in the file after `close()`.
 3. Code that ends a process after a failed write ignores errors of `close()`.
 
+## finally-exit-recursion-limit.md
+
+At the recursion limit, a `finally` clause that calls a Python exit helper raises `RecursionError` instead, and the process can continue.
+
+1. An exit helper cannot promise that it always ends the process.
+2. A direct `os._exit()` in the `finally` clause still ends the process.
+
 ## cuda-rng-set-state-host-only.md
 
 Restoring a CUDA RNG state touches only host-side state: it neither runs device work nor synchronizes the device.

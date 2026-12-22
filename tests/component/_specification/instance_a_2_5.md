@@ -39,6 +39,8 @@ See [instance_a.md](instance_a.md)
    3. encodes the record as one line with strict JSON (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160; [files_new.md](files_new.md): 1-2), writes the line
       with its `\n`, and calls `flush()` (RL10).
 
+   The public function `record_line(fields: dict[str, object]) -> str` of `rank_log.py` makes the line of a record: it adds the timestamp, encodes the record and adds the `\n`. It raises `ValueError` if `fields` has the key `timestamp`, and it does not change `fields`. For a caller of `write()`, this error follows item: 2.5.6.
+
    The file stays open until the rank ends. The writer never reads, changes or deletes a line (RL10).
 3. **No `os.fsync()`.** Reason: the launcher and the pytest part read the file through the same kernel, which shows
    them the flushed data at once. `fsync()` helps only when the machine crashes, and the harness does not handle a
@@ -57,9 +59,9 @@ See [instance_a.md](instance_a.md)
    accepts only exact built-in field value types (`type(v) in (str, int, float, bool, type(None), list, tuple, dict)`)
    with finite `float` values (`math.isfinite`) and exact `str` keys on all `dict` objects (top-level and nested). If
    validation, encoding (including circular references or reserved keys), `write()`, or `flush()` raises any
-   `Exception`, the writer attempts to print the reason to stderr (ignoring any stderr error such as
+   `Exception`, the writer attempts to print the reason and then the call stack to stderr (ignoring any stderr error such as
    `BrokenPipeError`) and unconditionally calls `end_rank(1, self)` (instance_a_2_7.md: 2.7) in a `finally` clause, without a
    further record. The top level of instance_a_2_7.md: 2.7 prints the traceback of an exception before it writes the record
    `exception=`, so this end does not lose the traceback. The instance ends as a crash (TD120.2). Reasons: a rank log
    that lost a record misleads the launcher and the pytest part, and the writer runs inside `call_started()`, which
-   must not raise (component_paths_5.md: 5.5).
+   must not raise (component_paths_5.md: 5.5). Reason for the call stack: `os._exit()` ends the process without a traceback, so only the stack shows which code called the writer.

@@ -56,6 +56,7 @@
 - stored-exception-keeps-locals.md — keeping exceptions retains device tensors
 - format-exception-failures.md — broken `__str__`, notes or `__cause__` while formatting a traceback, testing the fallback
 - failed-flush-partial-line.md — full disk leaves a truncated log line, close() after a failed write
+- finally-exit-recursion-limit.md — RecursionError near the limit, exit helper in `finally` does not end the process, direct `os._exit()`
 - cuda-rng-set-state-host-only.md — RNG restore cannot confirm device health
 - torchrun-macros-substitute.md — escape dollar signs in worker arguments
 - torch-nccl-barrier-timeout.md — barrier timeout cannot extend group deadline, watchdog crashes ranks

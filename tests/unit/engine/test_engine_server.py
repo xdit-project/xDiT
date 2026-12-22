@@ -264,7 +264,7 @@ def test_idle_sessions_close_while_other_calls_keep_coming():
     with client:
         session_id = client.post("/v1/sessions", json={}).json()["session_id"]
         deadline = time.monotonic() + 5
-        while session_id in client.engine.sessions and time.monotonic() < deadline:
+        while dispatcher.has_session(session_id) and time.monotonic() < deadline:
             assert client.post("/v1/infer", json={"state": [1.0, 2.0]}).status_code == 200
         assert session_id not in client.engine.sessions
         assert client.post(f"/v1/sessions/{session_id}/step", json={"state": [0.0, 0.0]}).status_code == 404

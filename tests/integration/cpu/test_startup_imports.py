@@ -130,3 +130,32 @@ def test_fast_attention_core_loads_without_model_executor():
     )
 
     assert "xfuser.model_executor" not in report["runtime_modules"]
+
+
+def test_runner_import_does_not_populate_distributed_environment():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import json, os
+                keys = ("RANK", "WORLD_SIZE", "MASTER_ADDR", "MASTER_PORT")
+                for key in keys:
+                    os.environ.pop(key, None)
+                import xfuser.runner
+                print(json.dumps({key: os.environ.get(key) for key in keys}))
+                """
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.splitlines()[-1]) == {
+        "RANK": None,
+        "WORLD_SIZE": None,
+        "MASTER_ADDR": None,
+        "MASTER_PORT": None,
+    }

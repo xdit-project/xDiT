@@ -18,7 +18,7 @@ from xfuser.core.attention.constraints import (
     NO_VARLEN,
     SELF_ATTENTION,
 )
-from xfuser.core.attention.requirements import ALWAYS, ARCH, NEVER, PARAM, SYMBOL
+from xfuser.core.attention.requirements import ALWAYS, ARCH, NEVER, PARAM, PLATFORM, SYMBOL
 from xfuser.core.attention.spec import AttentionBackendType, Impl, Sparsity, Spec
 from xfuser.envs import environment_variables
 
@@ -43,7 +43,10 @@ def _block_r() -> int:
 
 BLOCK_R = _block_r()
 
-V1 = SYMBOL(_SAGE_V1)
+# v1 has no arch gate of its own (unlike v2's ARCH("gfx950")): the Triton
+# kernels are CUDA/ROCm-only, so a machine where aiter imports but is neither --
+# an NPU, say -- must be refused at selection, not at a later call.
+V1 = SYMBOL(_SAGE_V1) & (PLATFORM("cuda") | PLATFORM("rocm"))
 # The v2 kernel is MXFP4. AITER's wrapper serves only gfx950 (its _MXFP4_ARCH) and
 # raises "MXFP4 is not supported on <arch>" on any other device.
 V2 = SYMBOL(_SAGE_V2) & hadamard.CREATE_HADAMARD & ARCH("gfx950")

@@ -92,6 +92,7 @@ def _ranks(rank, world_size, init_method, cfg=1, compiled=False):
     try:
         yield _setup(rank, world_size, init_method, world_size // cfg, cfg)
     finally:
+        _OPTIONS.clear()
         if compiled:
             # Graphs that captured RCCL kernels keep destroying their communicator from returning.
             torch.compiler.reset()
@@ -634,8 +635,7 @@ def _compiled_worker(rank, world_size, init_method):
     import torch
     import torch.distributed as dist
 
-    with _ranks(rank, world_size, init_method) as device:
-        torch._dynamo.config.recompile_limit = 64
+    with _ranks(rank, world_size, init_method) as device, torch._dynamo.config.patch(recompile_limit=64):
 
         @torch.compile
         def layer(x, w):
@@ -675,8 +675,11 @@ def _cuda_graph_worker(rank, world_size, init_method):
 
     from xfuser.model_executor.layers.usp import USP
 
-    with _ranks(rank, world_size, init_method, compiled=True) as device, _counted_begins() as calls:
-        torch._dynamo.config.recompile_limit = 64
+    with (
+        _ranks(rank, world_size, init_method, compiled=True) as device,
+        _counted_begins() as calls,
+        torch._dynamo.config.patch(recompile_limit=64),
+    ):
 
         def layer(x, w):
             q, k, v = (torch.nn.functional.linear(x, w) * (i + 1) for i in range(3))
@@ -712,8 +715,11 @@ def _captured_worker(rank, world_size, init_method):
 
     from xfuser.model_executor.layers.usp import USP
 
-    with _ranks(rank, world_size, init_method, compiled=True) as device, _counted_begins() as calls:
-        torch._dynamo.config.recompile_limit = 64
+    with (
+        _ranks(rank, world_size, init_method, compiled=True) as device,
+        _counted_begins() as calls,
+        torch._dynamo.config.patch(recompile_limit=64),
+    ):
         _OPTIONS["kernel_issue"] = True
 
         def layer(x, w):
@@ -966,8 +972,11 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
         )
 
     # The FlyDSL pack serves inference only; the grad mode is restored for the pool rank's next test.
-    with _ranks(rank, world_size, init_method) as device, torch.set_grad_enabled(not fused):
-        torch._dynamo.config.recompile_limit = 64
+    with (
+        _ranks(rank, world_size, init_method) as device,
+        torch.set_grad_enabled(not fused),
+        torch._dynamo.config.patch(recompile_limit=64),
+    ):
         _OPTIONS["kernel_issue"] = kernel_issue
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
@@ -1080,8 +1089,11 @@ def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
             quant_pack=quant_pack(attn, rotary) if fused else None,
         )
 
-    with _ranks(rank, world_size, init_method) as device, torch.set_grad_enabled(False):
-        torch._dynamo.config.recompile_limit = 64
+    with (
+        _ranks(rank, world_size, init_method) as device,
+        torch.set_grad_enabled(False),
+        torch._dynamo.config.patch(recompile_limit=64),
+    ):
         _OPTIONS["kernel_issue"] = kernel_issue
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
@@ -1151,8 +1163,11 @@ def _captured_grouped_worker(rank, world_size, init_method, fused):
         return x
 
     # The FlyDSL pack serves inference only; the grad mode is restored for the pool rank's next test.
-    with _ranks(rank, world_size, init_method, compiled=True) as device, torch.set_grad_enabled(not fused):
-        torch._dynamo.config.recompile_limit = 64
+    with (
+        _ranks(rank, world_size, init_method, compiled=True) as device,
+        torch.set_grad_enabled(not fused),
+        torch._dynamo.config.patch(recompile_limit=64),
+    ):
         _OPTIONS["kernel_issue"] = True
         torch.manual_seed(0)  # the same weights on every rank
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)

@@ -1,4 +1,5 @@
 import tempfile
+import sys
 import torch
 import unittest
 import pytest
@@ -14,6 +15,7 @@ from xfuser.core.distributed import (
     get_runtime_state,
     initialize_runtime_state,
 )
+from xfuser.core.distributed import runtime_state
 from xfuser.core.distributed.parallel_state import destroy_model_parallel, destroy_distributed_environment
 
 pytestmark = pytest.mark.accelerator
@@ -35,6 +37,11 @@ def _shutdown_distributed():
     if torch.distributed.is_initialized():
         destroy_model_parallel()
         destroy_distributed_environment()
+    runtime_state._RUNTIME = None
+    if "yunchang.globals" in sys.modules and hasattr(sys.modules["yunchang.globals"], "PROCESS_GROUP"):
+        pg = sys.modules["yunchang.globals"].PROCESS_GROUP
+        pg.ULYSSES_PG = None
+        pg.RING_PG = None
 
 
 def _backend_unavailable(backend_name):

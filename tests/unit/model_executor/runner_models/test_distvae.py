@@ -722,7 +722,12 @@ def test_which_group_norm_the_run_builds_its_model_with(
 
 
 def test_only_the_runners_that_measured_it_compile_their_decoder():
-    from xfuser.model_executor.models.runner_models.flux import xFuserFlux2Klein9BModel
+    from xfuser.model_executor.models.runner_models.flux import (
+        xFuserFlux2Klein9BModel,
+        xFuserFlux2Model,
+        xFuserFluxModel,
+    )
+    from xfuser.model_executor.models.runner_models.flux3 import xFuserFlux3KleinBaseModel, xFuserFlux3KleinModel
     from xfuser.model_executor.models.runner_models.ideogram4 import xFuserIdeogram4Model
     from xfuser.model_executor.models.runner_models.wan import xFuserWan22TI2VModel
     from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel
@@ -730,6 +735,14 @@ def test_only_the_runners_that_measured_it_compile_their_decoder():
     assert base_model.xFuserModel._compiles_vae_decoder(object()) is False
     assert xFuserZImageModel._compiles_vae_decoder(object()) is True
     assert xFuserFlux2Klein9BModel._compiles_vae_decoder(object()) is True
+    diffusers_pipeline = SimpleNamespace(config=SimpleNamespace(pipefusion_parallel_degree=1))
+    pipefusion = SimpleNamespace(config=SimpleNamespace(pipefusion_parallel_degree=2))
+    assert xFuserFluxModel._compiles_vae_decoder(diffusers_pipeline) is True
+    assert xFuserFluxModel._compiles_vae_decoder(pipefusion) is False
+    assert xFuserFlux2Model._compiles_vae_decoder(diffusers_pipeline) is True
+    assert xFuserFlux2Model._compiles_vae_decoder(pipefusion) is False
+    assert xFuserFlux3KleinModel._compiles_vae_decoder(object()) is True
+    assert xFuserFlux3KleinBaseModel._compiles_vae_decoder(object()) is True
     assert xFuserIdeogram4Model._compiles_vae_decoder(object()) is True
     assert xFuserWan22TI2VModel._compiles_vae_decoder(object()) is True
 
@@ -792,6 +805,24 @@ def test_nhwc_decoder_clears_the_variable_when_the_call_fails(monkeypatch):
         runner.pipe.vae.decoder(torch.zeros(1, 4, 3, 3, 3))
 
     assert "PYTORCH_MIOPEN_SUGGEST_NHWC" not in os.environ
+
+
+def test_decoder_compilation_moves_the_eager_encoder_to_aiter_group_norm(monkeypatch):
+    class AiterLike(envs._TORCH_GROUPNORM):
+        pass
+
+    runner = _runner()
+    vae = _two_d_vae()
+    runner.pipe = SimpleNamespace(vae=vae)
+    monkeypatch.setattr(vae_manager, "aiter_group_norm", lambda: AiterLike)
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._vae_manager.compile_decoders(runner._decoding_vaes())
+
+    encoder_norms = [type(m) for m in vae.encoder.modules() if isinstance(m, envs._TORCH_GROUPNORM)]
+    decoder_norms = [type(m) for m in vae.decoder.modules() if isinstance(m, envs._TORCH_GROUPNORM)]
+    assert encoder_norms and set(encoder_norms) == {AiterLike}
+    assert decoder_norms and set(decoder_norms) == {envs._TORCH_GROUPNORM}
 
 
 class _AlreadyCompiled(nn.Module):

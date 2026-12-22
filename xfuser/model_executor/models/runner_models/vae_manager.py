@@ -434,6 +434,11 @@ class VAEManager:
         on NCDHW tensors MIOpen transposes every input and output around them. A
         value the user set stands: PyTorch takes only ``1`` as on, and with any
         other value the weights stay contiguous, the layout of the outputs.
+
+        The encoder stays eager, so its GroupNorms go back to AITER's, the faster
+        kernel there (`xFuserModel._uses_aiter_group_norm`): on one MI325X, a
+        1024x1024 image through the FLUX.2 encoder takes 23 ms with it, 44 ms with
+        torch's.
         """
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
         for vae, decoder in self._compilable_decoders(vaes):
@@ -443,6 +448,10 @@ class VAEManager:
             vae.decoder = torch.compile(decoder, mode=mode)
             if nhwc and user_value is None:
                 _suggest_nhwc_while_running(vae.decoder)
+            encoder = getattr(vae, "encoder", None)
+            swapped = _swap_group_norms(encoder, aiter_group_norm()) if encoder is not None else 0
+            if swapped:
+                log(f"{type(vae).__name__} encoder stays eager, {swapped} GroupNorms on AITER.")
 
     def _requested_vae_tile_shape(self) -> Optional[Tuple[int, int]]:
         height = getattr(self.config, "vae_tile_size_height", None)

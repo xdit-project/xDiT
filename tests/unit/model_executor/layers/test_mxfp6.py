@@ -438,3 +438,36 @@ def test_fp6_conversion_packs_the_post_attention_projections_for_the_host(monkey
     host += [block.ffn.net[0].proj, block.ffn.net[2]]
     assert all(layer.host_layout for layer in host)
     assert not block.attn2.to_k.host_layout and not block.attn2.to_v.host_layout
+
+
+@pytest.mark.parametrize("hybrid", [False, True])
+def test_fp4_conversion_packs_the_post_attention_projections_for_the_host(monkeypatch, hybrid):
+    """The same projections run on the A4W4 host, and the hybrid schedule's MXFP6 linears of
+    them on the A6W6 host; the cross-attention's K and V keep the plain GEMMs."""
+    from diffusers.models.attention import FeedForward
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.layers import mxfp4_linear, mxfp6_linear
+
+    monkeypatch.setattr(mxfp4_linear, "xFuserMXFP4Linear", _StubMXFP4Linear)
+    monkeypatch.setattr(mxfp6_linear, "xFuserMXFP6Linear", _StubMXFP6Linear)
+    block = torch.nn.Module()
+    block.attn1 = WanAttention(dim=128, heads=1, dim_head=128)
+    block.attn2 = WanAttention(dim=128, heads=1, dim_head=128, cross_attention_dim_head=128)
+    block.ffn = FeedForward(128, inner_dim=256, activation_fn="gelu-approximate")
+
+    runner_utils.quantize_linear_layers_to_fp4(
+        block, use_hybrid_schedule=hybrid, use_fp6_for_overrides=True, fuse_qkv=True, post_attention=True
+    )
+
+    def linears(projection):
+        if isinstance(projection, mxfp4_linear.xFuserHybridMXFP4Linear):
+            return projection.high_precision_linear, projection.low_precision_linear
+        return (projection,)
+
+    host = [block.attn1.to_qkv, block.attn1.to_out[0], block.attn2.to_q, block.attn2.to_out[0]]
+    host += [block.ffn.net[0].proj, block.ffn.net[2]]
+    assert all(linear.host_layout for layer in host for linear in linears(layer))
+    assert len(linears(block.ffn.net[2])) == (2 if hybrid else 1)
+    assert not any(linear.host_layout for layer in (block.attn2.to_k, block.attn2.to_v) for linear in linears(layer))

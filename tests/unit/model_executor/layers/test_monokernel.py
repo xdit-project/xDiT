@@ -314,6 +314,44 @@ def test_post_attention_monokernel_requirements(change, message):
         xFuserArgs(post_attention_monokernel=True, **{**_FP6_MONOKERNEL, **change})
 
 
+@pytest.mark.parametrize("gemm_quantization", ["fp4", "low=fp4,high=fp6"])
+def test_post_attention_monokernel_takes_mxfp4_gemms(gemm_quantization):
+    """Their MXFP4 projections run on the A4W4 host, the MXFP6 ones on the A6W6 host."""
+    from xfuser.config.args import xFuserArgs
+
+    config = {**_FP6_MONOKERNEL, "gemm_quantization": gemm_quantization}
+    runtime = xFuserArgs(post_attention_monokernel=True, **config)._build_runtime_config()
+
+    assert runtime.post_attention_monokernel
+
+
+def test_post_attention_monokernel_requires_aiters_stack_on_each_host_gemm(monkeypatch):
+    flydsl = "aiter.ops.flydsl"
+    monkeypatch.setitem(sys.modules, f"{flydsl}.post_attention_monokernel", SimpleNamespace(GEMMS=("a6w6",)))
+    monkeypatch.setitem(sys.modules, f"{flydsl}.a6w6_host_ops", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, f"{flydsl}.a4w4_host_ops", SimpleNamespace())
+    monokernel.require_post_attention_monokernel(("a6w6",))
+
+    with pytest.raises(RuntimeError, match="on a4w4; the installed AITER's runs a6w6"):
+        monokernel.require_post_attention_monokernel(("a4w4", "a6w6"))
+
+    monkeypatch.setitem(sys.modules, f"{flydsl}.a4w4_host_ops", None)
+    with pytest.raises(RuntimeError, match=r"post-attention monokernel \(.*aiter\.ops\.flydsl\.a4w4_host_ops\)"):
+        monokernel.require_post_attention_monokernel(("a4w4",))
+
+
+def test_post_attention_monokernel_runs_mxfp6_on_an_aiter_without_the_a4w4_host(monkeypatch):
+    """AITER's session before the A4W4 host has no GEMMS: MXFP6 runs on it, MXFP4 is refused with the reason."""
+    flydsl = "aiter.ops.flydsl"
+    monkeypatch.setitem(sys.modules, f"{flydsl}.post_attention_monokernel", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, f"{flydsl}.a6w6_host_ops", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, f"{flydsl}.a4w4_host_ops", SimpleNamespace())
+    monokernel.require_post_attention_monokernel()
+
+    with pytest.raises(RuntimeError, match="on a4w4; the installed AITER's runs a6w6$"):
+        monokernel.require_post_attention_monokernel(("a4w4", "a6w6"))
+
+
 def test_text_kv_cache_requires_the_post_attention_monokernel():
     from xfuser.config.args import xFuserArgs
 
@@ -397,9 +435,11 @@ def test_session_runs_on_xdits_ulysses_group(monkeypatch):
     assert monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6") is not session
 
 
-def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
-    """AITER's session gets xDiT's Ulysses group and this rank's place in it, once per shape, and each call gets
-    the attention output, the projection's packed weight, its bias in FP32, and the residual and gate."""
+@pytest.mark.parametrize("out_gemm", ["a6w6", "a4w4"])
+def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch, out_gemm):
+    """AITER's session gets xDiT's Ulysses group and this rank's place in it, once per shape and host GEMM, and
+    each call gets the attention output, the projection's packed weight, its bias in FP32, and the residual and
+    gate."""
     from xfuser.core import distributed
     from xfuser.core.distributed import attention_a2a
 
@@ -449,13 +489,23 @@ def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
             out_scale,
             out_bias,
             **epilogue,
+            out_gemm=out_gemm,
         )
 
     assert project().shape == (1, rows, n)
     project(out_residual=residual, out_gate=gate)
 
     (kwargs,) = made
-    assert kwargs == dict(rank=3, world_size=world, rows=rows, heads_local=heads // world, out_features=n, group=group)
+    # The A6W6 session gets no gemm, which an AITER that predates the A4W4 host does not take.
+    assert kwargs == dict(
+        rank=3,
+        world_size=world,
+        rows=rows,
+        heads_local=heads // world,
+        out_features=n,
+        group=group,
+        **({} if out_gemm == "a6w6" else {"gemm": out_gemm}),
+    )
     (got, weight, weight_scale, bias, no_residual, no_gate), (_, _, _, bias2, got_residual, got_gate) = calls
     assert torch.equal(got, attention) and weight is out_weight and weight_scale is out_scale
     assert bias.dtype == torch.float32 and torch.equal(bias, out_bias.float()) and bias2 is bias

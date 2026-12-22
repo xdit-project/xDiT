@@ -158,7 +158,17 @@ def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, tex
         assert not block.attn1.processor.text_kv_cache
     assert wrapper._text_kv_cache == text_kv_cache
     # The ops the fused block calls are registered.
-    assert hasattr(torch.ops.xfuser, "adaln_modulation") and hasattr(torch.ops.xfuser, "norm_quant")
+    assert all(hasattr(torch.ops.xfuser, op) for op in ("adaln_modulation", "norm_quant", "norm_quant_mxfp4"))
+
+
+def test_fused_block_quantizes_each_norm_site_for_its_consumers_host():
+    from xfuser.model_executor.layers import fused_norms  # noqa: F401 - registers the norm_quant ops
+
+    assert transformer_wan._norm_quant("a6w6", "FFN up") is torch.ops.xfuser.norm_quant
+    assert transformer_wan._norm_quant("a4w4", "FFN up") is torch.ops.xfuser.norm_quant_mxfp4
+    for gemm in (None, "int8"):
+        with pytest.raises(RuntimeError, match=f"and FFN up has no host layout this step \\(host GEMM {gemm}\\)"):
+            transformer_wan._norm_quant(gemm, "FFN up")
 
 
 def test_sdma_processor_passes_the_fused_blocks_inputs_on():

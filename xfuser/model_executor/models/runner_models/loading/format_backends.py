@@ -669,6 +669,8 @@ class AiterMxfp4BackendAdapter(FormatBackendAdapter):
     supports_precision_overrides = True
     # Fuse Wan's self-attention Q/K/V projections for the pre-attention monokernel.
     fuse_qkv = False
+    # Pack the Wan block's other host-run projections for --post_attention_monokernel.
+    post_attention = False
 
     def __init__(
         self,
@@ -712,6 +714,7 @@ class AiterMxfp4BackendAdapter(FormatBackendAdapter):
             use_fp6_for_overrides=self.use_fp6_for_overrides,
             use_a6w4_for_overrides=self.use_a6w4_for_overrides,
             fuse_qkv=self.fuse_qkv,
+            post_attention=self.post_attention,
         )
 
 

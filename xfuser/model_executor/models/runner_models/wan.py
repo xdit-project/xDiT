@@ -968,6 +968,13 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
 
             for name in self.settings.transformer_attr_names:
                 require_monokernel_qkv(getattr(self.pipe, name), name)
+        if self.config.post_attention_monokernel:
+            from xfuser.model_executor.layers.monokernel import require_post_attention_monokernel
+
+            # Each GEMM format's host: MXFP6 runs on the A6W6 host, MXFP4 on the A4W4 host.
+            hosts = {"fp6": "a6w6", "fp4": "a4w4"}
+            formats = sorted(self.config.gemm_quantization_spec.formats)
+            require_post_attention_monokernel(tuple(hosts[f] for f in formats))
 
     def _get_compiled_pipe_components(self):
         return ["transformer", "transformer_2"]

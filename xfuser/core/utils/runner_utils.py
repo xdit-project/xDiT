@@ -644,9 +644,9 @@ def _layer_uses_fp8_override(
     return False
 
 
-# The Wan block's projections --post_attention_monokernel runs on the A6W6 host: the self-attention's
-# output projection (the post-attention monokernel), the cross-attention's Q and output projections,
-# and the FFN's two.
+# The Wan block's projections --post_attention_monokernel runs on the A6W6 or A4W4 host: the
+# self-attention's output projection (the post-attention monokernel), the cross-attention's Q and
+# output projections, and the FFN's two.
 _POST_ATTENTION_HOST_PROJECTIONS = ("attn1.to_out.0", "attn2.to_q", "attn2.to_out.0", "ffn.net.0.proj", "ffn.net.2")
 
 
@@ -765,12 +765,15 @@ def quantize_linear_layers_to_fp4(
     use_fp6_for_overrides: bool = False,
     use_a6w4_for_overrides: bool = False,
     fuse_qkv: bool = False,
+    post_attention: bool = False,
 ):
     """Replace selected ``nn.Linear`` leaves with AITER MXFP4 linears.
 
     ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, and also packs each
     fused projection, in MXFP4 and in MXFP6 where it takes that format, for the
-    pre-attention monokernel's A4W4 and A6W6 hosts.
+    pre-attention monokernel's A4W4 and A6W6 hosts. ``post_attention`` packs the Wan
+    block's other projections that ``--post_attention_monokernel`` runs on those hosts
+    the same way.
     """
     from xfuser.model_executor.layers.mxfp4_linear import xFuserMXFP4Linear, xFuserHybridMXFP4Linear
 
@@ -831,7 +834,9 @@ def quantize_linear_layers_to_fp4(
                 continue
             if filter_fn is not None and not filter_fn(module, full_name):
                 continue
-            host_layout = fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0
+            host_layout = (fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0) or (
+                post_attention and full_name.endswith(_POST_ATTENTION_HOST_PROJECTIONS)
+            )
             if _layer_uses_fp8_override(full_name, fp8_layers, fp8_suffix_layers):
                 if fp6_linear_cls is not None:
                     setattr(model, name, make_fp6_layer(module, host_layout))
@@ -909,6 +914,7 @@ def quantize_linear_layers_to_fp4(
                 use_fp6_for_overrides=use_fp6_for_overrides,
                 use_a6w4_for_overrides=use_a6w4_for_overrides,
                 fuse_qkv=fuse_qkv,
+                post_attention=post_attention,
             )
 
 

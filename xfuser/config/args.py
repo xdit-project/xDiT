@@ -250,11 +250,12 @@ def _add_attention_a2a_args(parser) -> None:
         "--post_attention_monokernel",
         action="store_true",
         help=(
-            "With --pre_attention_monokernel and --gemm_quantization fp6, also run the rest of each "
-            "Wan2.2 T2V block on AITER's A6W6 host GEMM: the attention output's exchange "
+            "With --pre_attention_monokernel and --gemm_quantization fp6, fp4 or low=fp4,high=fp6, "
+            "also run the rest of each Wan2.2 T2V block on AITER's host GEMM, A6W6 where its GEMMs "
+            "are MXFP6 and A4W4 where they are MXFP4: the attention output's exchange "
             "and the output projection as one GEMM that starts once every peer's part has landed, "
             "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
-            "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
+            "LayerNorm and modulation straight into the next GEMM's MXFP6 or MXFP4 input, with "
             "the residuals in the GEMM epilogues. The transformers compile block by block."
         ),
     )
@@ -821,9 +822,10 @@ class xFuserArgs:
             return
         if not self.pre_attention_monokernel:
             raise ValueError("--post_attention_monokernel requires --pre_attention_monokernel")
-        if not self.gemm_quantization_spec.is_pure("fp6"):
+        if not self.gemm_quantization_spec.formats <= {"fp4", "fp6"}:
             raise ValueError(
-                f"--post_attention_monokernel requires --gemm_quantization fp6; got {self.gemm_quantization_spec}"
+                "--post_attention_monokernel requires --gemm_quantization fp6, fp4 or low=fp4,high=fp6; "
+                f"got {self.gemm_quantization_spec}"
             )
         if self.attention_a2a_output != "none":
             raise ValueError(

@@ -55,6 +55,28 @@ def _(a_quant: torch.Tensor, a_scale: torch.Tensor, w_quant: torch.Tensor, w_sca
     return torch.empty(a_quant.shape[0], w_quant.shape[0], dtype=torch.bfloat16, device=a_quant.device)
 
 
+def mxfp4_scale_shape(rows: int, cols: int) -> tuple[int, int]:
+    """The shuffled E8M0 scales of an MXFP4 [rows, cols]: rows padded to 256, groups of 32 to 8."""
+    return (rows + 255) // 256 * 256, (cols // 32 + 7) // 8 * 8
+
+
+@torch.library.custom_op("xfuser::mxfp4_quantize", mutates_args=())
+def mxfp4_quantize(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """``input_2d`` as the A4W4 GEMMs take their A: codes and shuffled E8M0 scales, as bytes."""
+    aiter = require_aiter()
+    codes, scales = aiter.get_hip_quant(aiter.QuantType.per_1x32)(input_2d, shuffle=True)
+    return codes.view(torch.uint8), scales.view(torch.uint8)
+
+
+@mxfp4_quantize.register_fake
+def _(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    rows, cols = input_2d.shape
+    return (
+        input_2d.new_empty((rows, cols // 2), dtype=torch.uint8),
+        input_2d.new_empty(mxfp4_scale_shape(rows, cols), dtype=torch.uint8),
+    )
+
+
 class xFuserMXFP4Linear(nn.Module):
     """
     Custom Linear layer using MXFP4 GEMM operation

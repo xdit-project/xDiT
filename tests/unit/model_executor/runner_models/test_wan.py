@@ -217,6 +217,38 @@ def test_post_attention_monokernel_is_enabled_for_wan22_t2v(text_kv_cache):
     assert runner._prefer_blockwise_compile()
 
 
+@pytest.mark.parametrize(
+    ("gemm_quantization", "hosts"),
+    [("fp6", ("a6w6",)), ("fp4", ("a4w4",)), ("low=fp4,high=fp6", ("a4w4", "a6w6"))],
+)
+def test_wan22_t2v_checks_aiters_post_attention_stack_on_its_gemms_hosts(monkeypatch, gemm_quantization, hosts):
+    """With low=fp4,high=fp6 the high-noise expert's blocks run on the A4W4 host, the low-noise expert's on the
+    A6W6 host."""
+    from types import SimpleNamespace
+
+    from xfuser.model_executor.layers import monokernel
+    from xfuser.model_executor.models.runner_models import wan
+    from xfuser.model_executor.models.transformers import transformer_wan
+
+    runner = _build(
+        "Wan2.2-T2V",
+        ulysses_degree=8,
+        attention_backend="aiter_fp8",
+        gemm_quantization=gemm_quantization,
+        pre_attention_monokernel=True,
+        post_attention_monokernel=True,
+    )
+    checked = []
+    monkeypatch.setattr(wan.xFuserWan21T2VModel, "_post_load_and_state_initialization", lambda self, input_args: None)
+    monkeypatch.setattr(transformer_wan, "require_monokernel_qkv", lambda transformer, name: None)
+    monkeypatch.setattr(monokernel, "require_post_attention_monokernel", checked.append)
+    runner.pipe = SimpleNamespace(transformer=None, transformer_2=None)
+
+    runner._post_load_and_state_initialization({})
+
+    assert checked == [hosts]
+
+
 def test_wan22_t2v_compiles_whole_transformers_without_the_post_attention_monokernel(monkeypatch):
     monkeypatch.delenv("XDIT_BLOCKWISE_COMPILE", raising=False)
     runner = _build(

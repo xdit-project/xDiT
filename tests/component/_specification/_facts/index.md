@@ -77,6 +77,9 @@
 - module-proxy-misses-hooks.md — isinstance() accepts module proxies, NOT_REACHED or crash at hook registration
 - hidden-dict-owner-writes.md — `__getattribute__` or own `__dict__` hides writes from vars(), leaked test wrapper replaces another value
 - hidden-dict-own-field-lost.md — path check overwrites a forwarding owner's own field or leaves a new key, exact undo without vars()
+- owner-probe-hidden-writes.md — real vars(owner), overridden dict.get or hidden descriptor __set__, leaked wrapper or overwritten field despite base setter
+- moduledict-proxy-index.md — isinstance reads __class__ during indexing, wrong ModuleDict key type, invalid string keys accepted or rank crash
+- swap-missing-override.md — metaclass reuse or __init_subclass__ removes __call__, successful class swap misses calls despite type check
 
 ## [models](topics/models.md) — Capture, budget memory and replay real pipelines
 

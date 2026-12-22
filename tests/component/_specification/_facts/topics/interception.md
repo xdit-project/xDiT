@@ -133,3 +133,27 @@ If `vars(owner)` is not the real instance dictionary, the attribute test can ove
 1. The path check can break every read of such an owner, although it reports a path error.
 2. A path without a path error can also leave a new key on the owner.
 3. `object.__getattribute__` and `object.__delattr__` find the real state, so an exact undo is possible.
+
+## owner-probe-hidden-writes.md
+
+A dictionary subclass or a descriptor's metaclass can hide an attribute write from the checks even when `vars(owner)` returns the real dictionary.
+
+1. An overridden `dict.get` can conceal an existing key and its replacement from undo.
+2. A hidden `__set__` can redirect the base setter to another field.
+3. A rejected path can leave the test wrapper in either field.
+
+## moduledict-proxy-index.md
+
+A container's `__class__` can make `isinstance` report an unrelated `nn.ModuleDict` or raise before indexing.
+
+1. Numeric indexes can silently select the string key instead of the integer key.
+2. Other mappings can pass the check for named keys.
+3. A raising `__class__` can end the rank before a valid integer lookup.
+
+## swap-missing-override.md
+
+A class swap can succeed without the supplied `__call__` when a metaclass returns the original class or `__init_subclass__` replaces the override.
+
+1. Checking the assigned type alone cannot establish interception.
+2. The factory can cache an unusable class for every object of the same type.
+3. Calls can bypass the tracker without a path error.

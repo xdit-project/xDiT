@@ -59,6 +59,14 @@ YAML anchors and aliases can give self-containing lists and mappings, which surv
 1. A finite check in `parse_float` does not reject such an integer.
 2. A finite check of a value tests for `float` before it calls `math.isfinite()`.
 
+## json-depth-limits.md
+
+`json.loads()` accepts almost 10000 nested levels, but a recursive check written in Python raises `RecursionError` at about 1000 levels.
+
+1. A decoded value can be too deep for an encoder that checks values in Python first.
+2. Error handling of such an encoder covers `RecursionError`, not only `TypeError` and `ValueError`.
+3. `json.dumps()` raises `ValueError` for an integer with more than 4300 digits.
+
 ## json-surrogate-writes.md
 
 Undecodable bytes in arguments, variables or paths become lone surrogates, which `ensure_ascii=False` output cannot write to a UTF-8 file.
@@ -80,3 +88,16 @@ Undecodable bytes in arguments, variables or paths become lone surrogates, which
 
 1. Error handling of `open()` catches `OSError` and `ValueError`.
 2. An `os.path.isabs()` check accepts such paths, so the error shows only at `open()`.
+
+## layer-args-alias.md
+
+When YAML tags share the args mapping, applying forced settings can change tags. An empty args override changes the result.
+
+1. Isolate the mapping updated by a layer from aliases in unrelated fields.
+2. Compare instance settings with and without an empty override.
+
+## override-copy-errors.md
+
+A generator or an object with a raising copy method can fail during settings merge before validation identifies the wrong type.
+
+1. Validate the effective values before copying them to preserve the error class and field location.

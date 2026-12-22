@@ -10,7 +10,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/json_codec.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `xDiT/tests/component/harness/weights_only_env.py` (mandated: instance_a_2_3.md: 2.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5).
    3. `xDiT/tests/component/harness/rank_input.py` (mandated: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, instance_a_2_3.md: 2.3).
-   4. `<harness tests>/test_rank_input.py` (suggested; location from Step 01).
+   4. `<harness tests>/test_json_codec.py` (suggested; location from Step 01).
+   5. `<harness tests>/test_weights_only_env.py` (suggested; location from Step 01).
+   6. `<harness tests>/test_rank_input.py` (suggested; location from Step 01).
+
+   Each module has its own test file. Reason: other modules also use `json_codec.py`, and `rank_input.py` does not use `weights_only_env.py`, so the tests of these two modules do not belong to the tests of the rank input.
 4. **Authoritative references.**
    1. Requirements: HL160 ([requirements_HL.md](../requirements_HL.md)).
    2. Up-to-date specification: instance_a_2_2.md: 2.2, instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.6, instance_a_7_4.md: 7.4.5, [files_new.md](../files_new.md): 1.
@@ -35,7 +39,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2. `ensure_ascii` follows E13.3. The decoding follows E13.5. The exception type follows Q14.1.
       3. Rank logs and rank inputs have no float-string coding (HL160; instance_a_2_2.md: 2.2.2). The module also holds `encode_float()` and `decode_float()` with the code of HL160. They serve
          only the metric value fields of TM70 ([requirements_TM.md](../requirements_TM.md)), in the metrics file code of Step 70. Their place in this module is
-         an implementation choice, and no source fixes it. Rationale: HL160 defines the float strings together
+         that of files_new.md: 1.2. Rationale: HL160 defines the float strings together
          with strict JSON, and this module imports no torch and no pytest, so the pytest part can use it.
       4. The module imports no torch, no xfuser and no pytest, because `rank_input.py` and `rank_log.py` import it
          (instance_a_2_3.md: 2.3.3).
@@ -82,7 +86,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `xfuser` module, none of their submodules, and no `pytest` module
       (su_harness_tests_new_file.md: 17; instance_a_2_3.md: 2.3.3-2.3.4). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest <harness tests>/test_rank_input.py`, started as Step 01 defines.
+   1. Command: `python -m pytest <harness tests>/test_json_codec.py <harness tests>/test_weights_only_env.py <harness tests>/test_rank_input.py`, started as Step 01 defines.
    2. Checklist:
       1. the checks of `from_json()` are those of instance_a_2_2.md: 2.2.4, and
          `__post_init__()` has only the `reference` rule;

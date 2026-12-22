@@ -13,6 +13,9 @@ See [instance_a.md](instance_a.md)
    `expected_fields` and `reference` ([pytest_integration.md](pytest_integration.md)). `RankInput` of
    `harness/rank_input.py` is the code of this interface ([instance_a_2_3.md](instance_a_2_3.md): 2.3). The launcher, the rank and the tests of the
    harness use it, so the field names and the check of item: 2.2.4 exist once.
+   `RankInput` is a dataclass that is not frozen. Thus a field can change after the construction, and `to_json()`
+   repeats the check of `reference` (item: 2.2.4). Its fields are keyword-only, because a positional call that swaps two of the lists of `str` would pass each check. `reference` has
+   the default `None`.
 2. **Transport.** The rank input is one JSON object encoded with strict JSON (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160, no float-string
    decoding), in one command-line argument. The encoder, the decoder and `ensure_ascii` are those of [files_new.md](files_new.md): 1.
    `to_json()` uses the default separators of `json.dumps()` and writes the keys in the order of the table of item: 2.2.3. A

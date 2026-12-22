@@ -103,6 +103,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          4. `RankInput` checks only that the field is a `dict` in B and `None` in A
             (instance_a_2_2.md: 2.2.4). The JSON form of the rank input is E13.6, and
             Step 14 needs only E13.6.
+         5. The JSON transport does not keep a `tuple`: the encoder accepts it ([files_new.md](../files_new.md): 1.4), and `RankInput.from_json()` gives a `list`. Thus the value types of the inner fields and their validation in `InstanceB.__init__()` must not rely on a `tuple`, at any level.
       2. Undefined:
          1. The key names and the value types of the inner fields.
          2. The rules of the validation: required keys, unknown keys, values.

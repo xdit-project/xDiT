@@ -215,3 +215,17 @@ An attribute wrapper replaces the original's `__wrapped__` with the original its
 1. Model code that calls `__wrapped__` of a tracked function silently runs another function; for a method, it raises or silently shifts the arguments.
 2. A path that ends with `__wrapped__` passes the path checks, but its calls miss the wrapper.
 3. No installation order avoids this.
+
+## dict-type-equality.md
+
+A custom descriptor named `__dict__` can pass a tuple membership test for built-in types when its metaclass overrides equality.
+
+1. A failed path check can leave its test wrapper on another object even after the name check passes.
+2. Compare descriptor types by identity before trusting the dictionary for undo.
+
+## swap-call-lookup.md
+
+After a class swap, metaclass lookup of `__call__` can select a different function, and a callable posing as a function can get an extra argument.
+
+1. A successful path check and a matching replay can both hide the change in result.
+2. Compare the original call with calls under the tracker, including calls with counting off.

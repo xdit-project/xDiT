@@ -43,9 +43,12 @@
 - yaml-cyclic-alias-values.md — deepcopy preserves cycles, distinguish shared aliases
 - json-loads-not-strict.md — NaN literals, 1e999 overflow, duplicate keys, errors outside JSONDecodeError
 - json-big-int-stays-int.md — integer above the float range passes a strict decoder, math.isfinite() raises OverflowError
+- json-depth-limits.md — nested value decodes but a Python check before encoding raises RecursionError, int digit limit in dumps
 - json-surrogate-writes.md — ensure_ascii choice, log write fails on undecodable bytes, splitlines, grep
 - open-int-path-is-fd.md — bool or int paths can close stdout
 - open-errors-not-oserror.md — open() raises ValueError for NUL or surrogate paths that isabs() accepts
+- layer-args-alias.md — forced arguments change aliased YAML tags unless an empty args override breaks sharing
+- override-copy-errors.md — deepcopy before validating overrides leaks RuntimeError or a generator pickle error without the field
 
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 
@@ -93,6 +96,8 @@
 - class-new-undo-breaks-init.md — path to `__new__` of a class, constructor raises TypeError after an undo that restored the namespace
 - class-owner-dispatch-binding.md — wrapper on a class, `singledispatchmethod` silently wrong, `partialmethod` of a static or class method raises, calls through objects or subclasses counted
 - attr-wrapper-own-attributes.md — `__wrapped__` of a tracked function runs another function, raises or shifts arguments, path to `__wrapped__` misses calls in any install order, `functools.partial` loses `args`
+- dict-type-equality.md — metaclass equality accepts a fake `__dict__` descriptor, rejected path changes another owner's method despite undo
+- swap-call-lookup.md — metaclass redirects `__call__` or proxy reports function type, wrong class swap output with counting off, capture and replay
 
 ## [models](topics/models.md) — Capture, budget memory and replay real pipelines
 

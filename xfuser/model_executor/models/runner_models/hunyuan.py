@@ -374,6 +374,9 @@ class xFuserHunyuanvideo15DistilledModel(xFuserHunyuanvideo15Model):
         self.settings.model_name = "hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled"
         self.settings.output_name = "hunyuan_video_1_5_distilled"
         self.settings.valid_tasks = ["i2v"]
+        # One transformer call per step: counted as (cond, uncond) pairs, the cache would see half the steps.
+        dbcache = self.settings.step_cache_config["dbcache"]
+        dbcache.adapter = dataclasses.replace(dbcache.adapter, enable_separate_cfg=False)
 
 
 HUNYUANVIDEO_15_SPARSE_BLOCK_KEY_MAP = {

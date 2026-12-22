@@ -254,3 +254,11 @@ def test_hunyuanvideo15_refuses_a_step_cache_when_guidance_scale_is_one(build):
         _hv15_args(model, guidance_scale=1)
     _hv15_args(model, guidance_scale=6)
     _hv15_args(model)
+
+
+def test_hunyuanvideo15_step_cache_pairs_transformer_calls_only_with_guidance(build):
+    def separate_cfg(name, task):
+        return build(name, task).settings.step_cache_config["dbcache"].adapter.enable_separate_cfg
+
+    assert separate_cfg("Hunyuanvideo-1.5-Distilled", "i2v") is False
+    assert separate_cfg(f"{COMMUNITY}-720p_t2v", "t2v") is True

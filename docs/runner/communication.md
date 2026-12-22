@@ -97,10 +97,11 @@ architectures, `on` needs `XDIT_SDMA_ALLOW_UNTESTED=1`. `on` fails where the lib
 has no thunk or the architecture is not validated. `auto` selects kernel-issued sends
 where every rank has a library with the thunk and a validated GPU. Elsewhere it selects
 host-issued sends, and each rank logs a warning that gives the reason.
-The transport issues the sends of one set of ranks in one way only. Thus `auto` also
-selects host-issued sends at `--ulysses_degree 2` with `--parallel_vae_impl sharded` and
-`--parallel_vae_halo sdma`: the halo's host-issued pairs of ranks can match the Ulysses
-groups.
+The transport issues the sends of one set of ranks in one way only. At
+`--ulysses_degree 2`, the pairs of neighboring ranks of the sharded VAE decode's halo
+exchange (`--parallel_vae_impl sharded`) can match the Ulysses groups. There an SDMA
+halo issues its sends the way the Ulysses sends are issued, whichever SDMA transport
+`--parallel_vae_halo` selects.
 
 These options require `--ulysses_a2a sdma`, except `--ulysses_sdma_kernel_issue auto`
 and `off`. Unsupported calls fall back to regular

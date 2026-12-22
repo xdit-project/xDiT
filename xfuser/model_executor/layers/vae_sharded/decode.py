@@ -40,7 +40,9 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
+from xfuser.core.distributed import get_ulysses_parallel_world_size
 from xfuser.logger import init_logger
+from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.vae_sharded import kernels as K
 from xfuser.model_executor.layers.vae_sharded.halo import HaloNccl, HaloSdma, auto_halo, exchange
 from xfuser.model_executor.layers.vae_sharded.layout import bands
@@ -59,11 +61,18 @@ class _Ctx:
         self.rank, self.world = dist.get_rank(group), dist.get_world_size(group)
         if halo == "auto":
             halo = auto_halo() if self.world == dist.get_world_size() else "nccl"
-        self.halo_kind = halo
         if halo.startswith("sdma"):
-            self.halo = HaloSdma(group, self.rank, self.world, kernel_issue=halo == "sdma_kernel")
+            kernel_issue = halo == "sdma_kernel"
+            # The transport keeps one peer group per set of ranks, which issues its sends one way
+            # (transport.group_for). At Ulysses degree 2 a pair of neighbouring ranks can be a Ulysses group: every
+            # pair then issues its sends as Ulysses does.
+            if usp_sdma.uses_sdma() and get_ulysses_parallel_world_size() == 2:
+                kernel_issue = usp_sdma.kernel_issued()
+            halo = "sdma_kernel" if kernel_issue else "sdma"
+            self.halo = HaloSdma(group, self.rank, self.world, kernel_issue=kernel_issue)
         else:
             self.halo = HaloNccl(group, self.rank, self.world)
+        self.halo_kind = halo
         # replicate padding (HunyuanVideo-1.5): conv buffers carry their W padding, edges copy the edge pixels
         self.replicate = self.halo.replicate = replicate
         self.cols = slice(1, -1) if replicate else slice(None)  # the image columns of a conv buffer

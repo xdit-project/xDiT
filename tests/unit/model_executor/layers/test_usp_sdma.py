@@ -222,38 +222,120 @@ def test_kernel_issue_setting_reaches_the_runtime_config(monkeypatch, given, set
     assert UlyssesA2AConfig("sdma", **given).kernel_issue == setting
 
 
+@pytest.fixture
+def vae_decode(monkeypatch):
+    """The sharded VAE's decode module, with `auto` halos picking `sdma_kernel` (gfx942, gfx950). Without Triton
+    (the CPU CI) it is imported beside an empty stand-in for its kernels, which nothing here launches, and dropped
+    after the test with the halo module it imports."""
+    import importlib
+    import importlib.util
+    import sys
+    import types
+
+    import xfuser.model_executor.layers.vae_sharded as package
+
+    stand_in = importlib.util.find_spec("triton") is None
+    if stand_in:
+        kernels = f"{package.__name__}.kernels"
+        monkeypatch.setitem(sys.modules, kernels, types.ModuleType(kernels))
+    try:
+        decode = importlib.import_module(f"{package.__name__}.decode")
+        monkeypatch.setattr(decode, "auto_halo", lambda: "sdma_kernel")
+        yield decode
+    finally:
+        if stand_in:
+            for name in ("halo", "decode"):
+                sys.modules.pop(f"{package.__name__}.{name}", None)
+                vars(package).pop(name, None)
+
+
+class _Group:
+    """A process group of these global ranks."""
+
+    def __init__(self, *ranks):
+        self.ranks = ranks
+
+
+def _ranks(monkeypatch, rank, world):
+    """torch.distributed as rank `rank` of the process group `world` (a _Group), the default group."""
+    dist = torch.distributed
+    monkeypatch.setattr(dist, "get_rank", lambda group=None: (group or world).ranks.index(rank))
+    monkeypatch.setattr(dist, "get_world_size", lambda group=None: len((group or world).ranks))
+    monkeypatch.setattr(dist, "get_process_group_ranks", lambda group: list(group.ranks))
+    monkeypatch.setattr(dist, "new_group", lambda ranks: _Group(*ranks))
+
+
 @pytest.mark.parametrize(
-    ("changed", "expected"),
+    ("mode", "degree", "setting", "halo", "kernel"),
     [
-        ({}, "off"),
-        # Each row changes one condition, and nothing is shared: no SDMA Ulysses, no 2-rank Ulysses
-        # group, no sharded VAE, or a halo whose sends a kernel may issue too or that uses no SDMA.
-        ({"ulysses_a2a": "default"}, "auto"),
-        ({"ulysses_degree": 4}, "auto"),
-        ({"use_parallel_vae": False}, "auto"),
-        ({"parallel_vae_impl": "distvae"}, "auto"),
-        ({"parallel_vae_halo": "auto"}, "auto"),
-        ({"parallel_vae_halo": "nccl"}, "auto"),
-        # Asked for: the transport raises when the second user of those ranks asks the other way.
-        ({"ulysses_sdma_kernel_issue": "on"}, "on"),
+        # Over SDMA at Ulysses degree 2 the halo issues its sends as Ulysses does, whatever it asks for.
+        ("sdma", 2, "off", "auto", False),
+        ("sdma", 2, "off", "sdma", False),
+        ("sdma", 2, "off", "sdma_kernel", False),
+        ("sdma", 2, "on", "auto", True),
+        ("sdma", 2, "on", "sdma", True),
+        ("sdma", 2, "on", "sdma_kernel", True),
+        # auto as resolved for the process (usp_sdma.kernel_issued), not the setting
+        ("sdma", 2, True, "sdma", True),
+        ("sdma", 2, False, "sdma_kernel", False),
+        # No 2-rank Ulysses group sends over SDMA: the halo keeps what it asks for.
+        ("default", 2, "off", "sdma_kernel", True),
+        ("packed", 2, "off", "sdma_kernel", True),
+        ("sdma", 4, "off", "sdma_kernel", True),
+        ("sdma", 1, "on", "sdma", False),
+        # Installed outside a runner: no runtime state, and no sequence-parallel group to ask.
+        (None, None, None, "sdma_kernel", True),
     ],
 )
-def test_auto_takes_the_host_beside_a_host_issued_vae_halo_on_the_same_ranks(monkeypatch, changed, expected):
-    """The transport keeps one peer group, which issues its sends one way, per set of ranks. The sharded
-    VAE's halo has one per pair of neighbouring ranks, which a 2-rank Ulysses group can match."""
-    import xfuser.envs as envs
-    from xfuser.config.args import xFuserArgs
+def test_at_ulysses_degree_2_over_sdma_the_vae_halo_issues_its_sends_as_ulysses_does(
+    monkeypatch, vae_decode, mode, degree, setting, halo, kernel
+):
+    """The transport keeps one peer group per set of ranks, which issues its sends one way. The sharded VAE's
+    SDMA halo has one per pair of neighbouring ranks, which a 2-rank Ulysses group can match."""
+    from xfuser.core.distributed import parallel_state, runtime_state
 
-    monkeypatch.setattr(envs, "_is_npu", lambda: False)
-    shared = dict(
-        ulysses_degree=2,
-        ulysses_a2a="sdma",
-        use_parallel_vae=True,
-        parallel_vae_impl="sharded",
-        parallel_vae_halo="sdma",
-        ulysses_sdma_kernel_issue="auto",
+    if mode is None:
+        # get_ulysses_parallel_world_size raises without a sequence-parallel group
+        monkeypatch.setattr(runtime_state, "_RUNTIME", None)
+        monkeypatch.setattr(parallel_state, "_SP", None)
+    else:
+        resolved = isinstance(setting, bool)
+        _ulysses_a2a(monkeypatch, mode, 2, world=degree, kernel_issue="auto" if resolved else setting)
+        monkeypatch.setattr(usp_sdma, "_kernel_issue_available", setting if resolved else None)
+        monkeypatch.setattr(parallel_state, "_SP", SimpleNamespace(ulysses_world_size=degree))
+    world = _Group(0, 1)
+    _ranks(monkeypatch, 0, world)
+    monkeypatch.setattr(
+        vae_decode, "HaloSdma", lambda group, rank, size, kernel_issue: SimpleNamespace(kernel=kernel_issue)
     )
-    assert xFuserArgs(model="test", **{**shared, **changed}).ulysses_sdma_kernel_issue == expected
+    ctx = vae_decode._Ctx(world, halo)
+    assert ctx.halo.kernel is kernel
+    assert ctx.halo_kind == ("sdma_kernel" if kernel else "sdma")
+
+
+@pytest.mark.parametrize(("setting", "halo"), [("off", "auto"), ("on", "sdma")])
+def test_the_vae_halo_and_ulysses_issue_the_sends_of_a_pair_of_ranks_one_way(monkeypatch, vae_decode, setting, halo):
+    """Ulysses at degree 2 beside the halo of the sharded VAE, on rank 1 of 4 (as with CFG parallel): the halo's
+    peer groups (ranks 0 and 1, 1 and 2) issue their sends as Ulysses does, so its call on ranks 0 and 1 gets the
+    same group. A halo asking the other way would make transport.group_for raise on that call."""
+    from xfuser.core.distributed import parallel_state
+    from xfuser.core.distributed.sdma import transport
+
+    world = _Group(0, 1, 2, 3)
+    _ranks(monkeypatch, 1, world)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(transport, "_groups", {})
+    monkeypatch.setattr(transport, "_by_process_group", {})
+    monkeypatch.setattr(
+        transport, "PeerGroup", lambda group, kernel_issue: SimpleNamespace(host_issued=not kernel_issue)
+    )
+    _ulysses_a2a(monkeypatch, "sdma", 2, world=2, kernel_issue=setting)
+    monkeypatch.setattr(parallel_state, "_SP", SimpleNamespace(ulysses_world_size=2))
+    vae_decode._Ctx(world, halo)
+    # As ulysses.begin opens a call on this rank's Ulysses group.
+    transport.group_for(_Group(0, 1), usp_sdma.kernel_issued())
+    assert sorted(transport._groups) == [(0, 1), (1, 2)]
+    assert {g.host_issued for g in transport._groups.values()} == {setting == "off"}
 
 
 def test_kernel_issue_setting_refuses_other_values(monkeypatch):

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import diffusers
+import numpy as np
 import pytest
 import torch
 import torch.nn as nn
@@ -687,6 +688,71 @@ def test_decoder_compilation_covers_every_decoding_vae():
     assert runner.second_pipe.vae.decoder == ("compiled", second, "default")
 
 
+@pytest.mark.parametrize(
+    "kwargs, compile_kwargs",
+    [
+        ({}, {"mode": "default"}),
+        ({"static_shapes": True}, {"mode": "default", "dynamic": False}),
+    ],
+)
+def test_decoder_compile_arguments(kwargs, compile_kwargs):
+    runner = _runner()
+    tree = _DecoderTree()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
+
+    with mock.patch.object(torch, "compile") as compiled:
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), **kwargs)
+
+    compiled.assert_called_once_with(tree, **compile_kwargs)
+
+
+def test_hunyuanvideo_compiles_its_decoder_with_static_shapes_in_its_own_layout():
+    from xfuser.model_executor.models.runner_models.hunyuan import xFuserHunyuanvideoModel
+
+    runner = object.__new__(xFuserHunyuanvideoModel)
+    runner._vae_manager = manager = mock.Mock()
+    runner._decoding_vaes = lambda: ["vae"]
+
+    runner._compile_vae_decoder()
+
+    manager.compile_decoders.assert_called_once_with(["vae"], mode="default", static_shapes=True)
+
+
+def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
+    hunyuanvideo15_vae = pytest.importorskip("diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15")
+    from xfuser.model_executor.models.runner_models.hunyuan import _causal_frame_mask, xFuserHunyuanvideo15Model
+
+    upsample = hunyuanvideo15_vae.HunyuanVideo15Upsample(8, 8, add_temporal_upsample=np.bool_(True))
+    attention = hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8)
+    vae = SimpleNamespace(decoder=nn.Sequential(upsample, attention))
+    runner = object.__new__(xFuserHunyuanvideo15Model)
+    runner._vae_manager = manager = mock.Mock()
+    runner._decoding_vaes = lambda: [vae]
+
+    runner._compile_vae_decoder()
+
+    # Dynamo traces a NumPy bool as a tensor, and the branch on it as data-dependent.
+    assert upsample.add_temporal_upsample is True
+    assert attention.prepare_causal_attention_mask is _causal_frame_mask
+    assert hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8).prepare_causal_attention_mask is not _causal_frame_mask
+    manager.compile_decoders.assert_called_once_with([vae], mode="default", nhwc_convs=True, static_shapes=True)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("n_frame, n_hw, batch_size", [(1, 1, None), (3, 4, None), (5, 6, 2), (31, 9, 1)])
+def test_hunyuanvideo_15_causal_frame_mask_matches_diffusers(n_frame, n_hw, batch_size, dtype):
+    hunyuanvideo15_vae = pytest.importorskip("diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15")
+    from xfuser.model_executor.models.runner_models.hunyuan import _causal_frame_mask
+
+    expected = hunyuanvideo15_vae.HunyuanVideo15AttnBlock.prepare_causal_attention_mask(
+        n_frame, n_hw, dtype, "cpu", batch_size=batch_size
+    )
+    mask = _causal_frame_mask(n_frame, n_hw, dtype, "cpu", batch_size=batch_size)
+
+    assert mask.dtype == expected.dtype
+    assert torch.equal(mask, expected)
+
+
 def test_decoder_compilation_defers_to_parallel_vae():
     runner = _runner(use_parallel_vae=True)
     tree = _DecoderTree()
@@ -728,6 +794,7 @@ def test_only_the_runners_that_measured_it_compile_their_decoder():
         xFuserFluxModel,
     )
     from xfuser.model_executor.models.runner_models.flux3 import xFuserFlux3KleinBaseModel, xFuserFlux3KleinModel
+    from xfuser.model_executor.models.runner_models.hunyuan import xFuserHunyuanvideo15Model, xFuserHunyuanvideoModel
     from xfuser.model_executor.models.runner_models.ideogram4 import xFuserIdeogram4Model
     from xfuser.model_executor.models.runner_models.qwen import xFuserQwenImageEditModel, xFuserQwenImageModel
     from xfuser.model_executor.models.runner_models.wan import xFuserWan22TI2VModel
@@ -746,6 +813,8 @@ def test_only_the_runners_that_measured_it_compile_their_decoder():
     assert xFuserFlux3KleinBaseModel._compiles_vae_decoder(object()) is True
     assert xFuserIdeogram4Model._compiles_vae_decoder(object()) is True
     assert xFuserWan22TI2VModel._compiles_vae_decoder(object()) is True
+    assert xFuserHunyuanvideoModel._compiles_vae_decoder(object()) is True
+    assert xFuserHunyuanvideo15Model._compiles_vae_decoder(object()) is True
     assert xFuserQwenImageModel._compiles_vae_decoder(object()) is True
     assert xFuserQwenImageEditModel._compiles_vae_decoder(object()) is True
 

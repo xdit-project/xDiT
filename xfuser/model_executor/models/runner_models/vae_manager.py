@@ -1,6 +1,7 @@
 """VAE discovery, configuration, and runtime orchestration for runner models."""
 
 import functools
+import os
 from typing import List, Optional, Tuple
 
 import torch
@@ -137,6 +138,28 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
         module.forward = functools.partial(_padded_head_forward, module)
         padded += 1
     return padded
+
+
+_MIOPEN_SUGGEST_NHWC = "PYTORCH_MIOPEN_SUGGEST_NHWC"
+
+
+def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
+    """Set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` for the duration of each call of `module`.
+
+    PyTorch reads the variable at each convolution (`miopen_conv_suggest_memory_format`
+    in ATen's ``native/ConvUtils.h``). Set for the whole process, it
+    would also move convolutions with a channels-last input to NHWC elsewhere, such
+    as a VAE encoder fed by diffusers' image processor.
+    """
+
+    def set_variable(_module, _args):
+        os.environ[_MIOPEN_SUGGEST_NHWC] = "1"
+
+    def clear_variable(_module, _args, _output):
+        os.environ.pop(_MIOPEN_SUGGEST_NHWC, None)
+
+    module.register_forward_pre_hook(set_variable)
+    module.register_forward_hook(clear_variable, always_call=True)
 
 
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
@@ -397,16 +420,29 @@ class VAEManager:
                 continue
             yield vae, decoder
 
-    def compile_decoders(self, vaes, mode: str = "default") -> None:
+    def compile_decoders(self, vaes, mode: str = "default", nhwc_convs: bool = False) -> None:
         """Compile each VAE's decoder.
 
         ``mode`` defaults to "default" rather than the caller's compile mode on
         purpose: under CUDA Graphs the decoded image would live in the graph's
         buffer pool and be valid only until the next replay, and the transformer
         replays many times between one decode and the next.
+
+        ``nhwc_convs`` (ROCm): store the decoder's convolution weights
+        channels-last, and set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` while the decoder
+        runs, so MIOpen runs its convolutions in NHWC. Its CK kernels are NHWC, and
+        on NCDHW tensors MIOpen transposes every input and output around them. A
+        value the user set stands: PyTorch takes only ``1`` as on, and with any
+        other value the weights stay contiguous, the layout of the outputs.
         """
+        user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
         for vae, decoder in self._compilable_decoders(vaes):
+            nhwc = nhwc_convs and torch.version.hip and user_value in (None, "1")
+            if nhwc:
+                convert_model_convs_to_channels_last(decoder)
             vae.decoder = torch.compile(decoder, mode=mode)
+            if nhwc and user_value is None:
+                _suggest_nhwc_while_running(vae.decoder)
 
     def _requested_vae_tile_shape(self) -> Optional[Tuple[int, int]]:
         height = getattr(self.config, "vae_tile_size_height", None)

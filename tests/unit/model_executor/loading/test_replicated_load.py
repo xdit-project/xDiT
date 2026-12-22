@@ -1102,7 +1102,7 @@ def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
             pytest.fail("local blockwise plan must bypass eager from_pretrained")
 
     loader = SimpleNamespace(
-        plan_eager_blockwise_fallback=lambda prepared, targets, wrap_attrs: SimpleNamespace(enabled=True),
+        plan_eager_blockwise_fallback=lambda prepared, targets, wrap_attrs, **kwargs: SimpleNamespace(enabled=True),
         build_meta_transformer=lambda *args, **kwargs: meta_component,
         mark_local_blockwise=marked.append,
     )
@@ -1133,6 +1133,107 @@ def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
     assert result is meta_component
     assert marked == [meta_component]
     assert runner.quantization_ledger.streaming_targets == {"transformer.blocks"}
+
+
+@pytest.mark.parametrize(
+    ("keeps_bf16_off_host", "world_size", "routes", "enabled"),
+    [
+        (True, 8, STANDARD_LOAD_ROUTES, True),
+        (False, 8, STANDARD_LOAD_ROUTES, False),
+        (True, 1, LoadRoute.LOCAL_BLOCKWISE, True),
+    ],
+)
+def test_per_token_fp8_fills_the_transformer_per_block_on_every_rank(
+    monkeypatch, keeps_bf16_off_host, world_size, routes, enabled
+):
+    """Per-token FP8 has no quantize-on-load: a multi-rank load would otherwise hold each rank's BF16
+    transformer in host memory until the post-load walk converts it."""
+    monkeypatch.setattr(meta_load, "get_world_group", lambda: SimpleNamespace(world_size=world_size))
+    model = SimpleNamespace(
+        settings=SimpleNamespace(
+            model_name="stand-in/checkpoint",
+            fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
+        ),
+        capabilities=SimpleNamespace(),
+        load_support=LoadSupport(meta_transformers=("transformer",), routes=routes),
+        config=SimpleNamespace(
+            enable_model_cpu_offload=False,
+            enable_sequential_cpu_offload=False,
+            enable_group_cpu_offload=False,
+        ),
+    )
+    prepared = SimpleNamespace(
+        descriptor=SimpleNamespace(
+            component_name="transformer", materialization_mode="post_load", requested_format="fp8"
+        )
+    )
+
+    plan = ModelLoader(model).plan_eager_blockwise_fallback(
+        prepared, ("blocks",), ("blocks",), keeps_bf16_off_host=keeps_bf16_off_host
+    )
+
+    assert plan.enabled is enabled
+
+
+@pytest.mark.parametrize(
+    ("backend", "offload", "device_map"),
+    [
+        ("AITER", False, {"": 3}),
+        # CPU offload keeps the weights on the host for its hooks.
+        ("AITER", True, None),
+        # TorchAO without its quantize-on-load keeps its post-load path.
+        ("TORCHAO", False, None),
+    ],
+)
+def test_per_token_fp8_the_block_fill_refuses_loads_its_bf16_weights_onto_the_gpu(
+    monkeypatch, backend, offload, device_map
+):
+    from xfuser.model_executor.models.runner_models.loading.contracts import (
+        QuantizationBackend,
+        QuantizationFormat,
+    )
+    from xfuser.model_executor.models.runner_models.loading.fp8_backends import (
+        Fp8BackendCapabilities,
+        select_fp8_backend,
+    )
+
+    loads, plans = [], []
+
+    class Wrapper:
+        @classmethod
+        def from_pretrained(cls, model_name, **kwargs):
+            loads.append(kwargs)
+            return "loaded"
+
+    adapter = select_fp8_backend(
+        SimpleNamespace(requested_format=QuantizationFormat.FP8, selected_backend=QuantizationBackend[backend]),
+        capabilities=Fp8BackendCapabilities(aiter_per_token=True, torchao_fp8=True),
+    )
+    runner = SimpleNamespace(
+        _memory_efficient_fsdp_load=lambda: False,
+        _replicated_broadcast_load=lambda: False,
+        fp8=SimpleNamespace(targets_for=lambda name: ["blocks"]),
+        fp8_backend=adapter,
+        settings=SimpleNamespace(fsdp_strategy={}),
+        config=SimpleNamespace(
+            enable_model_cpu_offload=offload,
+            enable_sequential_cpu_offload=False,
+            enable_group_cpu_offload=False,
+        ),
+        _loader=SimpleNamespace(
+            plan_eager_blockwise_fallback=lambda prepared, targets, wrap_attrs, **kwargs: (
+                plans.append(kwargs) or SimpleNamespace(enabled=False, reason="targets outside the wrapped blocks")
+            ),
+        ),
+        _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
+    )
+    monkeypatch.setattr(transformer_load, "get_world_group", lambda: SimpleNamespace(local_rank=3))
+    monkeypatch.setattr(transformer_load, "log", lambda message: None)
+
+    assert transformer_load.load_transformer(loader_for(runner), Wrapper) == "loaded"
+    assert plans == [{"keeps_bf16_off_host": backend == "AITER"}]
+    assert loads[0]["quantization_config"] is None
+    assert loads[0].get("device_map") == device_map
 
 
 def test_build_transformer_preserves_aiter_native_streaming(monkeypatch):

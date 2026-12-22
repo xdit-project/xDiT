@@ -493,8 +493,12 @@ class ModelLoader:
         """
         return component in self._blockwise_sources
 
-    def plan_eager_blockwise_fallback(self, prepared, targets, wrap_attrs):
-        """Return the component-level local fallback decision."""
+    def plan_eager_blockwise_fallback(self, prepared, targets, wrap_attrs, *, keeps_bf16_off_host):
+        """Return the component-level local fallback decision.
+
+        keeps_bf16_off_host (the adapter's) lets every rank of a multi-rank run fill its own
+        transformer.
+        """
 
         from .format_backends import plan_eager_blockwise_fallback
 
@@ -519,6 +523,7 @@ class ModelLoader:
                 and component_name in declaration.local_meta_transformers
             ),
             offload_requested=offload_requested,
+            keeps_bf16_off_host=keeps_bf16_off_host,
         )
 
     def mark_local_blockwise(self, component) -> None:

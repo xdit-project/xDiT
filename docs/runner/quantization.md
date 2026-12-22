@@ -23,7 +23,10 @@ On `gfx950`, `--gemm_quantization fp8` selects per-token FP8 only where
 host, each per-token linear takes more host time than a torchao one. Host-issued
 `--ulysses_a2a sdma` sends compile the transformer without graphs;
 `--ulysses_sdma_kernel_issue` keeps them. Torchao stays for FP8 weights under
-FSDP2 and with `--attention_a2a_output mori`.
+FSDP2 and with `--attention_a2a_output mori`. Where the runner loads its
+transformer through `loader.load_transformer`, the load fills it block by block
+if the model supports that, on any number of ranks. Otherwise each rank loads
+the BF16 weights onto its GPU and converts them there, unless CPU offload is on.
 
 To quantize a supported text encoder, set `--use_fp8_text_encoder` and a GEMM
 profile containing FP8. For AITER streaming text-encoder FP8

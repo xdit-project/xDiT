@@ -89,9 +89,9 @@ def blockwise_transformer_descriptor(
 ):
     """How one component's blockwise load will be performed, for logging and ownership.
 
-    local marks a single-rank fill, which reaches the same per-block conversion without the
-    collective; the fp8 planner describes that as streaming, so it is relabelled to match what the
-    ownership rules above key off.
+    local marks a fill in which each rank fills its own transformer, which reaches the same per-block
+    conversion without the collective; the fp8 planner describes that as streaming, so it is
+    relabelled to match what the ownership rules above key off.
     """
     if adapter.format.value == "fp8":
         from .fp8_backends import plan_blockwise_transformer_fp8_load

@@ -380,6 +380,10 @@ class Fp8BackendAdapter:
     storage_semantics = ""
     converts_before_device_move = False
     supports_text_encoder_post_load = True
+    # Set by a backend without quantize-on-load, whose transformer would otherwise reach the post-load walk
+    # as a whole BF16 copy in each rank's host memory: its loads fill per block on any rank count, and
+    # where that fill is refused, load the BF16 weights onto the GPU (transformer_load).
+    keeps_bf16_off_host = False
 
     def __init__(
         self,
@@ -450,6 +454,7 @@ class AiterPerTokenFp8BackendAdapter(Fp8BackendAdapter):
 
     storage_semantics = "rowwise_dynamic"
     converts_before_device_move = True
+    keeps_bf16_off_host = True
 
     def transformer_stream_config(self, targets, *, model_factory=None):
         raise TargetMappingUnavailable(AITER_PER_TOKEN_STREAMING_FALLBACK)

@@ -15,5 +15,3 @@ When referencing items in files starting with `requirements_` prefix, only the f
 When referencing another element of the same file, instead of the form `<file>: <ID>` use the form `item: <ID>`. The rules about several identifiers or a range of identifiers still apply.
 
 Use a longer form of the `<ID>` (such as `RL100 step 1`) only if the short form matches more than one element; then use the shortest form that matches exactly one.
-
-A long-form reference when a shorter unambiguous form exists is a defect. When you see one in a file that you read or edit, report it to the user as a problem to fix before you continue the task.

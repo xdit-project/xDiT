@@ -160,7 +160,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    share a storage in that run share one storage, except in the cases of FD30.5 (FD30.1). The data pointer can have
    another alignment (FD30.4), and the sharing with objects that are not inputs is lost (FD30.7). In B, the cast of
    the inputs of A keeps the sizes, the strides, the storage offsets and the storage sharing, counted in elements
-   (RL100 step 2).
+   (RL100.2).
 4. **Fidelity check.** A bitwise comparison of the output of a replay with the captured output of the same call in
    the same instance (IA40, RL100.6).
 5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in

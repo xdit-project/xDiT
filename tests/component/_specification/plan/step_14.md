@@ -7,27 +7,28 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 02
    (package skeleton), Step 13 (gate: E13.3, E13.5, E13.6 and Q14.1).
 3. **Target files.**
-   1. `xDiT/tests/component/harness/json_codec.py` (suggested). [su_files.md](../../su_files.md): 14 requires a module of the encoding that imports no torch, and names no file.
-   2. `xDiT/tests/component/harness/weights_only_env.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5).
+   1. `xDiT/tests/component/harness/json_codec.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
+   2. `xDiT/tests/component/harness/weights_only_env.py` (mandated: instance_a_2_3.md: 2.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5).
    3. `xDiT/tests/component/harness/rank_input.py` (mandated: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, instance_a_2_3.md: 2.3).
    4. `<harness tests>/test_rank_input.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL160 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: instance_a_2_2.md: 2.2, instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.6, instance_a_7_4.md: 7.4.5.
-   3. su_files.md: 10-11, 14; [su_processes.md](../../su_processes.md): 12;
+   2. Up-to-date specification: instance_a_2_2.md: 2.2, instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.6, instance_a_7_4.md: 7.4.5, [files_new.md](../files_new.md): 1.
+   3. [su_processes.md](../../su_processes.md): 12;
       [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 17.
-   4. Facts: [weights-only-env-override.md](../_facts/weights-only-env-override.md).
+   4. Facts: [weights-only-env-override.md](../_facts/weights-only-env-override.md), [json-loads-not-strict.md](../_facts/json-loads-not-strict.md) (the hooks of the decoder), [json-surrogate-writes.md](../_facts/json-surrogate-writes.md).
    5. Gate locations: the table of Step 13 for E13.3, E13.5 and E13.6.
    6. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q14.1: not answered (asked in Step 13).
+   1. Q14.1: The encoder raises `TypeError` for a value of a type outside the permitted set and for a `dict` key that is
+      not an exact `str`, and `ValueError` for a non-finite `float` and for a circular reference (files_new.md: 1.4).
 6. **Scope and key invariants.**
    1. Strict JSON helper:
       1. One function validates and encodes a value for the rank-log records and the rank input. It accepts only
          the exact built-in types (`type(v) in (str, int, float, bool, type(None), list, tuple, dict)`), finite
          `float` values (`math.isfinite`) and exact `str` keys on each `dict`, at the top level and nested, and it
          encodes with `json.dumps(..., allow_nan=False)` (HL160; instance_a_2_5.md: 2.5.6;
-         su_files.md: 11, 14). Rationale for the check of the keys in
+         files_new.md: 1.3-1.4). Rationale for the check of the keys in
          the helper: `json.dumps()` writes an `int` key as a string without an error. The sources give the rule
          of the exact types only for the rank logs and the rank input. The gates of the other JSON texts of the
          harness (the launcher input, E52.1; the metrics file, E65.3) say whether those texts use this function.
@@ -37,7 +38,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          an implementation choice, and no source fixes it. Rationale: HL160 defines the float strings together
          with strict JSON, and this module imports no torch and no pytest, so the pytest part can use it.
       4. The module imports no torch, no xfuser and no pytest, because `rank_input.py` and `rank_log.py` import it
-         (instance_a_2_3.md: 2.3.3; su_files.md: 14).
+         (instance_a_2_3.md: 2.3.3).
    2. `forced_weights_only_value(environ: Mapping[str, str]) -> str | None` of `weights_only_env.py` returns the
       value of `TORCH_FORCE_WEIGHTS_ONLY_LOAD` in `environ` when `value.lower()` is one of `"1"`, `"y"`, `"yes"`
       and `"true"`, and `None` otherwise. A comment marks the rule as a copy of the rule of torch, with the link of

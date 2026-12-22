@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: UC6 ([requirements_UC.md](../requirements_UC.md)), HL160, TM60 ([requirements_TM.md](../requirements_TM.md)), TM70, PI20.2.2 ([requirements_PI.md](../requirements_PI.md)), FD20 ([requirements_FD.md](../requirements_FD.md)), FD40;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`metrics_file_path()`).
-   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1.4 and [test_definition_7.md](../test_definition_7.md): 7.2.
-   3. Handover notes: [su_checks.md](../../su_checks.md): 4; [su_files.md](../../su_files.md): 7, 10-11.
+   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1.4 and [test_definition_7.md](../test_definition_7.md): 7.2, [files_new.md](../files_new.md): 1.
+   3. Handover notes: [su_checks.md](../../su_checks.md): 4; [su_files.md](../../su_files.md): 7.
    4. Entities: E65.2, E65.3, E65.4 and E65.5 (Step 65); E13.3 and E13.5 (Step 13).
 5. **Answers to single-step questions.**
    1. Q70.1: not answered (asked in Step 65).
@@ -27,8 +27,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    3. **When.** The caller (Step 71) calls the writer only for a run of the test function that computed at least
       one metric value (TM60). The writer holds no second copy of this condition.
    4. **Encoding.** Strict JSON with `allow_nan=False`. `encode_float()` of Step 14 applies to the float-typed
-      metric value fields only, and never to a string field (HL160; su_files.md: 11). The step adds no second copy of `encode_float()`. `ensure_ascii` follows the location of
-      E13.3, and the encoding of the file follows E65.3.
+      metric value fields only, and never to a string field (HL160; files_new.md: 1.6). The step adds no second copy of `encode_float()`. `ensure_ascii` and the encoding
+      of the file follow files_new.md: 1.3.
    5. **Record.** The fields of TM70.1-TM70.5, with the schema of E65.3, the metric names of E65.2 and the values of
       E65.5. The timestamp is in UTC in the format `YYYY-MM-DDThh:mm:ssZ` (TM70.1).
    6. **Commit and GPU architecture** (TM70.2, TM70.3). The step adds the functions that E65.4 defines, with the

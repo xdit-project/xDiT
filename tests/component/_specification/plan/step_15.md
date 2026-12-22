@@ -12,14 +12,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, HLS30 ([requirements_HLS.md](../requirements_HLS.md)), HL80 ([requirements_HL.md](../requirements_HL.md)), HL160;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`rank_log_name()`).
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.
-   3. [su_files.md](../../su_files.md): 10, 14.
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [files_new.md](../files_new.md): 1-2.
+   3. Facts: [format-exception-failures.md](../_facts/format-exception-failures.md) (a test for Q15.3), [failed-flush-partial-line.md](../_facts/failed-flush-partial-line.md), [open-errors-not-oserror.md](../_facts/open-errors-not-oserror.md).
    4. Gate locations: the table of Step 13 for E13.1 and E13.3.
    5. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q15.1: not answered (asked in Step 13).
-   2. Q15.2: not answered (asked in Step 13).
-   3. Q15.3: not answered (asked in Step 13).
+   1. Q15.1: The constructor is `RankLogWriter(config_dir: str, instance: str, rank: int)`. It makes the path and opens
+      the file. `end_rank()` uses the property `closed` and the method `close()`, which work as those of a Python file
+      (instance_a_2_5.md: 2.5.1.3). `main()` (Step 28) catches `OSError` and `ValueError` of the constructor
+      (instance_a_2_5.md: 2.5.1.2).
+   2. Q15.2: For a name that is not one of the six phase names, `start_phase()` raises `ValueError` to the caller before
+      it changes the phase, the counter or the file. The error path of item: 6.1.8 does not apply (instance_a_2_5.md: 2.5.2).
+   3. Q15.3: If the format of the traceback raises, `end_with_exception()` writes the record `exception=<type>: <message>` without the key `traceback`, and prints
+      `<type>: <message>` to stderr (instance_a_2_7.md: 2.7.2.1).
 6. **Scope and key invariants.**
    1. `RankLogWriter` (instance_a_2_5.md: 2.5):
       1. Creation: `open(path, "x", encoding="utf-8")`, where `path` is `config_dir` joined with
@@ -36,8 +41,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          record as one line with the helper of Step 14, writes the line with its `\n`, and calls `flush()`
          (instance_a_2_5.md: 2.5.2.1-2.5.2.3; RL10). It does not call `os.fsync()` (instance_a_2_5.md: 2.5.3). The step makes the line
          of a record (the timestamp, the encoding and the `\n`) in one function of the module. This is an
-         implementation choice. Rationale: if the location of E36.4 (Step 36) gives the append helper of Step 37
-         the encoder of the writer, Step 37 calls this function, and this module needs no change
+         implementation choice. Rationale: if the location of E36.4 (Step 36) says that this function also makes
+         the lines of the append helper of Step 37, Step 37 calls it, and this module needs no change
          (plan.md: 3.4.1).
       5. The writer does not read field values to find the phase. The file stays open until the rank ends. The
          writer never reads, changes or deletes a line (instance_a_2_5.md: 2.5.2; RL10).

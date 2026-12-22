@@ -25,7 +25,7 @@ See [instance_a.md](instance_a.md)
       the mode around a call, and the rank does not restore such a change in the replay.
    5. It runs phase=loading, phase=run, phase=after_run, phase=replay and phase=cleanup ([instance_a_4.md](instance_a_4.md): 4, [instance_a_5.md](instance_a_5.md): 5, [instance_a_6.md](instance_a_6.md): 6, [instance_a_7.md](instance_a_7.md): 7, [instance_a_8.md](instance_a_8.md): 8).
    6. It writes `finished=true` (RL130), and `main()` returns 0 ([instance_a_2_7.md](instance_a_2_7.md): 2.7, instance_a_8.md: 8).
-2. **Records of instance_a.md: 2, instance_a_3.md: 3, instance_a_4.md: 4, instance_a_8.md: 8.** [files.md](files.md) defines the encoding and the names of the fields.
+2. **Records of instance_a.md: 2, instance_a_3.md: 3, instance_a_4.md: 4, instance_a_8.md: 8.** [files_new.md](files_new.md): 2 defines the encoding, the keys and the JSON types of the fields.
 
    | Record | When | Requirement |
    |---|---|---|
@@ -34,5 +34,5 @@ See [instance_a.md](instance_a.md)
    | `phase=<name>` | The start of each phase, written by `start_phase()` (instance_a_2_5.md: 2.5). | RL20 |
    | `flags=<list of str>` | Before the parse ([instance_a_3_2.md](instance_a_3_2.md): 3.2). | HL80 |
    | `status=UNSUPPORTED reason=<reasons>` | After the pre-build or post-build support check, if it found a reason ([instance_a_3_4.md](instance_a_3_4.md): 3.4). | RL40, [requirements_TD.md](requirements_TD.md): TD200, [requirements_IB.md](requirements_IB.md): IB80 |
-   | `exception=<type>: <message> traceback=<text>` | An exception ends the rank (instance_a_2_7.md: 2.7). | HL80, [requirements_IA.md](requirements_IA.md): IA80 |
+   | `exception=<type>: <message> traceback=<text>` | An exception ends the rank (instance_a_2_7.md: 2.7). The value is only `<type>` if `str()` of the exception raises, and `traceback=` is absent if its format failed (instance_a_2_7.md: 2.7.2.1). | HL80, [requirements_IA.md](requirements_IA.md): IA80 |
    | `finished=true` | After phase=cleanup (instance_a_8.md: 8). | RL130 |

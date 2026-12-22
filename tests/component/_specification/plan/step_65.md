@@ -11,15 +11,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 3. **Shared entities.**
    1. **E65.1: texts of the outcomes and of the warnings.**
       1. Undefined:
-         1. the layout of the PM70 text (order and form of the ranks, the statuses, the call identifiers and the
+         1. the layout of the [requirements_PM.md](../requirements_PM.md): PM70 text (order and form of the ranks, the statuses, the call identifiers and the
             reasons) for the error of PM20 and for the failure of PM50;
-         2. how the rank lists are written: `<ranks>` in the PM80 text and the two `<..>` in the PI30 text (separator,
+         2. how the rank lists are written: `<ranks>` in the PM80 text and the two `<..>` in the [requirements_PI.md](../requirements_PI.md): PI30 text (separator,
             order, and how a rank of A is told apart from a rank of B, because PM30.2 and PM40.3 count the rank logs of
             both instances); and whether the backquotes that PI30 puts around `pass=true` are part of the text;
          3. the layout of the PM85 text, and what it shows for a rank without a `phase=` record;
          4. the layout of the PM90 text;
-         5. the text of each failure reason of PM40: a record sequence that HLS17 does not permit (PM40.1), a
-            case-level status (PM40.2), a call that does not meet PM40.4, the names of TM20, a structure difference of
+         5. the text of each failure reason of PM40: a record sequence that [requirements_HLS.md](../requirements_HLS.md): HLS17 does not permit (PM40.1), a
+            case-level status (PM40.2), a call that does not meet PM40.4, the names of [requirements_TM.md](../requirements_TM.md): TM20, a structure difference of
             TM35, a NaN or an Inf (TM35; whether the text for B differs from the text for A), a value outside its
             tolerance and a value that is not equal (PM40.6);
          6. the text of the error of PM10.1 around the reason of the launcher (which instance the launcher ran).
@@ -33,7 +33,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             the text, and the text);
          4. the failure text lists all independent reasons (PM50); the TM20 text lists, for each call, the outputs
             without a name and the names without an output (TM20);
-         5. the error of PM10.1 includes the reason that the launcher prints to stderr (TD140;
+         5. the error of PM10.1 includes the reason that the launcher prints to stderr ([requirements_TD.md](../requirements_TD.md): TD140;
             [su_pytest_integration.md](../../su_pytest_integration.md): 10);
          6. the texts show the status identifiers (HLS10, PM70; [su_statuses.md](../../su_statuses.md): 3);
          7. these points belong to other entities, and this entity does not ask them again: the channel of the
@@ -42,7 +42,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             channel of the stderr reason of the launcher is E52.7 (Step 52); the reason texts of the instance-level
             UNSUPPORTED are E42.4 (Step 42). The steps that use this entity copy these reasons and do not depend on
             their content.
-      3. Candidate owning file: `statuses.md` for item: 3.1.1.1-3.1.1.4, 3.1.1.6, `checks.md` for item: 3.1.1.5
+      3. Candidate owning file: [statuses.md](../statuses.md) for item: 3.1.1.1-3.1.1.4, 3.1.1.6, [checks.md](../checks.md) for item: 3.1.1.5
          ([index.md](../index.md): 6.3.2-6.3.3). Candidate; the user decides.
       4. Used by: Steps 67, 68, 69, 71, 77, 78, 79.
       5. User decisions: none besides the texts of item: 3.1.2.
@@ -70,19 +70,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          7. how an output without a metric value appears (a leaf that TM10 compares exactly, or an output whose
             metrics cannot be computed); TM60 requires the comparison results, and TM70.5.3.2 has only a metrics
             dictionary;
-         8. the encoding of the file. No source gives it. The rank creates its rank log with `encoding="utf-8"`
-            ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1), which is a rule for the rank logs only.
+         8. whether the record uses the encoder of [files_new.md](../files_new.md): 1.4, which accepts only the exact
+            built-in types. Not asked here: the encoding of the file is `utf-8` (files_new.md: 1.3).
       2. Fixed by the sources: the fields (TM70); the timestamp format `YYYY-MM-DDThh:mm:ssZ` in UTC (TM70.1); one
          record for each run of the test function that computed at least one metric value, and no change of the file
          otherwise (TM60; [su_checks.md](../../su_checks.md): 4); the path (PI20.2.2,
          `metrics_file_path()` of [Appendix A](../requirements_appendix_a.md)); strict JSON, and the strings `"NaN"`,
-         `"Infinity"` and `"-Infinity"` only in the float-typed metric value fields (HL160;
-         [su_files.md](../../su_files.md): 11); a tolerance value is finite
+         `"Infinity"` and `"-Infinity"` only in the float-typed metric value fields ([requirements_HL.md](../requirements_HL.md): HL160;
+         files_new.md: 1.6); a tolerance value is finite
          (test_definition_5_1.md: 5.1.4). Defined by another entity, and not asked
          again here: `ensure_ascii` of the metrics file follows the location of E13.3 (Step 13); E13.3.1.3 asks
          whether one value applies to every JSON text of the harness. A call identifier and an output name can
-         contain characters other than ASCII (su_files.md: 10).
-      3. Candidate owning file: `files.md` (index.md: 6.3.6: "the metrics file"). Candidate;
+         contain characters other than ASCII ([requirements_CP.md](../requirements_CP.md): CP30).
+      3. Candidate owning file: `files_new.md`. Candidate;
          the user decides.
       4. Used by: Steps 70, 71, and Step 78 (its tests assert the records of the metrics file).
       5. User decisions: the scope of the float strings (HL160).
@@ -99,7 +99,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       2. Fixed by the sources: the record holds the xDiT commit, whether the working tree has uncommitted changes,
          and the GPU architecture (TM70.2, TM70.3). In a rerun the harness records the commit of the rerun, and the
          user is responsible for its relation to the data (TM70.2).
-      3. Candidate owning file: `files.md`. Candidate; the user decides.
+      3. Candidate owning file: `files_new.md`. Candidate; the user decides.
       4. Used by: Steps 70, 71, and the step of Stage 7 that item: 3.4.1.4 names.
       5. User decisions: none.
    5. **E65.5: fidelity flags and list of calls of a metrics file record.**
@@ -114,7 +114,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          4. the order of the calls and of the outputs in the record.
       2. Fixed by the sources: the flag says whether the fidelity check passed (TM70.5.2), so it is true for
          FIDELITY_PASSED and false for FIDELITY_FAILED; the fidelity check override flag changes only the outcome
-         (IA50).
+         ([requirements_IA.md](../requirements_IA.md): IA50).
       3. Candidate owning file: `checks.md` (su_checks.md, coverage line:
          "TM60 and TM70 (what the test function writes)"). Candidate; the user decides.
       4. Used by: Steps 67, 70, 71.
@@ -182,7 +182,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          needs the result of the outcome resolver and the inputs of the check runner of this entity, and this
          entity needs the result object of E62.3, so one specification session defines E62.3 and this entity
          together. The fold of one rank log is that of E36.5.
-      3. Candidate owning file: `pytest_integration.md` (index.md: 6.3.5: "fixtures").
+      3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (index.md: 6.3.5: "fixtures").
          Candidate; the user decides.
       4. Used by: Steps 66, 67, 68, 69, 71, 72, 76, 77.
       5. User decisions: none.
@@ -197,18 +197,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             `files=` of the DUMPED records of A, and `file=` of the REPLAYED records of B), or each data file of the
             calls of the case in the configuration directory.
       2. Fixed by the sources: the rule and its two texts (PI30, PM30.2, PM40.3); the harness appends the record to
-         each rank log (PI30), and each record has the timestamp and `case=` (RL10). RL10 states "only appends" for
+         each rank log (PI30), and each record has the timestamp and `case=` ([requirements_RL.md](../requirements_RL.md): RL10). RL10 states "only appends" for
          the rank and the launcher; that the pytest part changes and deletes no line of a rank log is derived from
          PI30, which names only the append. The set of ranks comes from N (HL120); the harness never deletes a
          metrics file (TM60); the outputs file of the replay of the inputs of A is not a file of a DUMPED record, so
          RL120 and TD150 do not delete it ([instance_a_9.md](../instance_a_9.md): 9); the writer of the rank
-         creates its file with the mode `"x"` (instance_a_2_5.md: 2.5.1), so the append uses
-         the helper of E36.4; the record format is that of gate Step 13 (E13.1, E13.2). E36.4
-         (Step 36) defines the helper, its encoder, what the append of PI30 does with a rank log that does not exist,
+         creates its file with the mode `"x"` ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1), so the append uses
+         the helper of E36.4; the record format and the encoder are those of files_new.md: 1-2. E36.4
+         (Step 36) defines the helper, what the append of PI30 does with a rank log that does not exist,
          and who guarantees that no process of the instance writes the file; this entity does not ask these points
          again.
-      3. Candidate owning file: `files.md` for item: 3.8.1.2-3.8.1.3, `pytest_integration.md` for item: 3.8.1.1
-         (coverage lines of su_files.md and su_pytest_integration.md). Candidate; the user decides.
+      3. Candidate owning file: `files_new.md` for item: 3.8.1.2-3.8.1.3, `pytest_integration.md` for item: 3.8.1.1
+         (coverage lines of [su_files.md](../../su_files.md) and su_pytest_integration.md). Candidate; the user decides.
       4. Used by: Steps 72, 77, 78.
       5. User decisions: none.
    9. **E65.9: failed read of an outputs file in the test function.**
@@ -229,7 +229,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
           passes" (TM30), or the test also shows the values in the pytest report; and whether `record_property` stays
           (su_checks.md: 7).
        2. Fixed by the sources: TM30; a run without a metric value writes no record (TM60). The design basis
-          ([pytest_integration.md](../pytest_integration.md) section 5.3) uses `record_property`, which is not in the
+          (pytest_integration.md section 5.3) uses `record_property`, which is not in the
           requirements.
        3. Candidate owning file: `checks.md`. Candidate; the user decides.
        4. Used by: Steps 71, 77, 78.
@@ -274,7 +274,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          PM60 require as many checks as possible; no source gives the tolerance of an output without a name.
    5. Step 70:
       1. **Q70.1.** Does the harness have a function that reads a metrics file and decodes the float strings?
-         Evidence: HL160 describes the decoding "on read", and no source names a reader of the metrics file (UC6
+         Evidence: HL160 describes the decoding "on read", and no source names a reader of the metrics file ([requirements_UC.md](../requirements_UC.md): UC6
          only says that the history shows the changes). If the harness has such a function, its strictness for the
          literals `NaN`, `Infinity` and `-Infinity` and for a JSON object with one key two times follows the location
          of E13.5 (Step 13), and this question does not ask it again.

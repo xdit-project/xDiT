@@ -17,7 +17,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    1. Requirements: [requirements.md](requirements.md) index, `requirements_<ID>.md` files and
       [requirements_appendix_a.md](requirements_appendix_a.md).
    2. Up-to-date specification files: [index.md](index.md), [test_definition.md](test_definition.md),
-      [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md), [prototype_changes_new.md](prototype_changes_new.md), and all their derived files (starts with the filename prefix).
+      [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md), [prototype_changes_new.md](prototype_changes_new.md), [files_new.md](files_new.md), and all their derived files (starts with the filename prefix).
    3. Evidence and notes: [_facts/index.md](_facts/index.md) specify general established facts about various software behaviors, [future_work/index_new.md](future_work/index_new.md) is a list of new future work items,
       [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, the handover document [spec_update.md](../spec_update.md) (the index of the `su_*.md` files, which hold its sections) describe future work on the old or outdated specification files (item: 1.2-1.3), and [known_limitations.md](known_limitations.md) describes known harness limitations that don't currently have a future work item.
    4. Locations that a gate step recorded in its location table (item: 3.3.4). Such a location is authoritative

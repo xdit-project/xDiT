@@ -18,9 +18,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HL160, HLS15, HLS16, HLS30, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30,
       RL70, RL130, TD100.3 ([requirements_TD.md](../requirements_TD.md)), TD100.4, TD110, TD120, TD150, PI30 ([requirements_PI.md](../requirements_PI.md)), PI60.2.2, PM90 ([requirements_PM.md](../requirements_PM.md)).
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1;
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1, [files_new.md](../files_new.md): 1-2;
       [index.md](../index.md): 2.1.6.
-   3. Handover notes: [su_files.md](../../su_files.md): 14, 16-17; [su_processes.md](../../su_processes.md): 15.
+   3. Handover notes: [su_files.md](../../su_files.md): 16; [su_processes.md](../../su_processes.md): 15.
    4. Gate locations: E36.1-E36.5 ([step_36.md](step_36.md): 6); E13.1-E13.5 (Step 13); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.** None.
@@ -40,12 +40,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. The append helper appends records to a rank log, with the API of the location of E36.4:
       1. Each appended record has the UTC timestamp of RL10 with the key of E13.1, and it is strict JSON (HL160).
          The helper never changes and never deletes a line that exists (RL10).
-      2. The location of E36.4 says which encoder the helper uses, when it starts its records on a line of their
-         own after a last byte that is not `\n` (su_processes.md: 15 gives
+      2. The form of an appended record and its encoder are those of files_new.md: 1-2. The location of E36.4
+         says which function makes the line of a record (the timestamp, the encoding and the `\n`), when the helper
+         starts its records on a line of their own after a last byte that is not `\n` (su_processes.md: 15 gives
          this rule for the launcher), what it does for a file that does not exist, and how it flushes. This step
          decides none of these points.
-      3. If that location requires the encoder of the writer of the rank, and `rank_log.py` of Step 15 gives no
-         function for it that other code can call, the needed function is a change of Step 15. The agent reports
+      3. If that location requires the function of `rank_log.py` that makes the line of a record
+         ([step_15.md](step_15.md): 6.1.4), and other code cannot call this function, the needed change is a change
+         of Step 15. The agent reports
          it to the user with its effects (plan.md: 3.4.2), and `rank_log.py` is then a target
          file of this step. The step copies no encoding rule and no timestamp format.
    5. The status table holds, for each call status and for each of A and B, the HLS16 class. The location of E36.5
@@ -88,7 +90,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       the location of E36.4 defines for each caller; the timestamp has the format of RL10; the lines before the
       append are byte-equal after it; a record with a non-finite `float` is rejected; the read of item: 8.1 returns
       each appended record; a file that does not exist, as the location of E36.4 says; the form of an appended
-      record (key names, booleans, characters outside ASCII), as the location of E36.4 says.
+      record (key names, booleans, characters outside ASCII), as files_new.md: 1-2 says.
    4. Status table: the class of each call status for A and for B. The expected values are literal lists in the
       test, copied from HLS16.
    5. Fold: logs with nested open calls; a call with DUMPED in A and in B; a call with a status of the fidelity
@@ -105,7 +107,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. Checklist:
       1. Each name and signature is in the location of E36.1, E36.4 or E36.5.
       2. One decoder of a line; one status table.
-      3. The encoder of the append helper, its `\n` rule and its flush are those of the location of E36.4. The
+      3. The form of an appended record and its encoder are those of files_new.md: 1-2. The function that makes its
+         line, the `\n` rule and the flush are those of the location of E36.4. The
          modules hold no copy of an encoding rule or of the timestamp format of `rank_log.py`.
       4. No `os.listdir()`, `glob` or other directory listing in the rule for N.
       5. No module-level import of torch, xfuser or pytest.

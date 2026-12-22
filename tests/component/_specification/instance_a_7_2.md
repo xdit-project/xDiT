@@ -83,8 +83,8 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
 8. **The record that ends the procedure** is the status of item: 7.2.6 or 7.2.7, or the failure status of instance_a_7_3.md: 7.3. It
    carries the warnings of the call in the field `warnings=`, and then the list of the warnings is empty (FD30.6). The
    list is empty at item: 7.2.1, because the DUMPED record of the call, or the record that ended its fidelity check, carried
-   the earlier warnings. Thus PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE have the form of files.md
-   for a record without warnings.
+   the earlier warnings. Thus PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE have no key `warnings`
+   ([files_new.md](files_new.md): 2.4), and the record that ends the procedure has it only if the call has warnings.
 9. **Memory.** After the alignment check of item: 7.2.2, the procedure keeps of the result of `read_inputs()` only the
    arguments of the replay and `read.rng_states`. Thus, in a replay of the inputs of A, the tensors that the cast
    replaced are free before the call. On a failure in item: 7.2.2, the procedure clears `read`, `expected`, `args`, and

@@ -41,7 +41,8 @@ See [instance_a.md](instance_a.md)
    5. `get_rng_states() -> RngStates`: returns `(torch.get_rng_state(), None)` in CPU mode, or
       `(torch.get_rng_state(), torch.cuda.get_rng_state(_cuda_device))` in GPU mode ([requirements_IA.md](requirements_IA.md): IA20, RL100.4).
    6. `set_rng_states(states: RngStates) -> None`: validates that `states` matches the configured mode (`cuda_state is
-      None` in CPU mode, `isinstance(cuda_state, torch.Tensor)` in GPU mode), calls `torch.set_rng_state(cpu_state)`,
+      None` in CPU mode, `isinstance(cuda_state, torch.Tensor)` in GPU mode) and raises `ValueError` before it sets a state if it does not match,
+      then calls `torch.set_rng_state(cpu_state)`,
       and in GPU mode calls `torch.cuda.set_rng_state(cuda_state, _cuda_device)`.
    7. `alignment(device: torch.device) -> int`: returns the allocator alignment guarantee ([requirements_FD.md](requirements_FD.md): FD30.4): `64` bytes for
       `device.type == "cpu"` (`gAlignment` in `c10/core/alignment.h`), `512` bytes for `device.type == "cuda"` (the

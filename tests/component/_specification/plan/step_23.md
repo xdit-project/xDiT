@@ -19,7 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             is at the end of phase=loading, and B casts the model there (IB20). No extension point acts in the load of
             [instance_a_4.md](../instance_a_4.md): 4.2.
          3. [su_instance_b.md](../../su_instance_b.md): 14: B builds and loads the model with the code of
-            A, so the weights load in the dtypes that the runner model uses. "instance_a.md has no extension point in
+            A, so the weights load in the dtypes that the runner model uses. "[instance_a.md](../instance_a.md) has no extension point in
             the load. If IB20 needs another load dtype, add one, and write it into the table of
             instance_a_2_4.md: 2.4."
          4. Facts of Step 04 ([_facts/wan22-spike-b-results.md](../_facts/wan22-spike-b-results.md),
@@ -35,7 +35,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          3. If the added extension point needs another argument or result of `build_runner()` or `load_model()` of
             `xdit_runner.py` (Step 21): the changed interface. This is a change of an earlier decision, so
             plan.md: 3.4.2 applies.
-      3. Candidate owning file: instance_a_2_4.md: 2.4.1 for the extension point, and `instance_b.md` for the load
+      3. Candidate owning file: instance_a_2_4.md: 2.4.1 for the extension point, and [instance_b.md](../instance_b.md) for the load
          dtype of B (candidate; the user decides).
       4. Used by: Steps 24, 28 and 35. If the definition adds an extension point, Step 24 has its method in
          `ExtensionPoints`, Step 28 has its call, and Step 35 has its method in `InstanceB`. Step 21 only in the case of
@@ -142,8 +142,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2. Undefined:
          1. Does one function give both texts to `rank_log.py`, `capture.py` and `replay.py`? If yes: its module, its
             name and its signature.
-         2. Does the rule of item: 3.4.1.1 for a `str(e)` that raises apply to the `reason=` texts of [instance_a_5.md](../instance_a_5.md): 5, [instance_a_7.md](../instance_a_7.md): 7?
-      3. Candidate owning file: instance_a_2_3.md: 2.3, instance_a_2_7.md: 2.7.2 (candidate; the user decides).
+         2. Do the rules of instance_a_2_7.md: 2.7.2.1 for a `str(e)` that raises, and for a format of the traceback that
+            raises (no `traceback=`), apply to the `reason=` and `traceback=` texts of [instance_a_5.md](../instance_a_5.md): 5, [instance_a_7.md](../instance_a_7.md): 7?
+      3. Candidate owning file: instance_a_2_3.md: 2.3, instance_a_2_7.md: 2.7.2, and [files_new.md](../files_new.md): 2.7 if the rule
+         for the traceback applies to the records of a call (candidate; the user decides).
       4. Used by: Steps 25 and 27. If the definition puts the function into `rank_log.py`, Step 25 adds it there and
          makes `end_with_exception()` call it; the interface of `end_with_exception()` (Step 15) stays.
       5. User decisions: none.
@@ -203,8 +205,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. Step 25:
       1. **Q25.1.** The form in which rank 0 prints each CP85.6 record to stdout. Evidence:
          component_paths_5.md: 5.6.2 says "Rank 0 also prints the records to the
-         console" and refers to `files.md` for the format; `files.md` is an outdated hint.
-         [su_files.md](../../su_files.md): 19 gives only the fields of the record in the rank log.
+         console" and refers to instance_a_5_1.md: 5.1.3 for the format.
+         files_new.md: 2.5 gives only the fields of the record in the rank log.
          instance_a_5_1.md: 5.1.3 says only that the rank "also prints each record to stdout".
       2. **Q25.2.** The text of `reason=` of a CALL_EXCEPTION record when RL60.2 found a problem, and the content of
          `traceback=` in this case. Evidence: instance_a_5_5.md: 5.5.3 says "If step 2 found a problem, the reason

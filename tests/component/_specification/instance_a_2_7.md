@@ -30,7 +30,9 @@ See [instance_a.md](instance_a.md)
       (falling back to `type(e).__name__` if `str(e)` raises) and `"".join(traceback.format_exception(e))` (which
       preserves Python 3.11+ `__notes__`, [instance_a_5_6.md](instance_a_5_6.md): 5.6.2.1, [instance_a_7_3.md](instance_a_7_3.md): 7.3.4), prints the traceback to stderr (ignoring stderr
       errors such as `BrokenPipeError`), and, if `writer` is not `None` and open, writes the record
-      `exception=<type>: <message> traceback=<text>`, without `case=` and without `status=` ([requirements_HL.md](requirements_HL.md): HL80, [requirements_HLS.md](requirements_HLS.md): HLS30);
+      `exception=<type>: <message> traceback=<text>`, without `case=` and without `status=` ([requirements_HL.md](requirements_HL.md): HL80, [requirements_HLS.md](requirements_HLS.md): HLS30). If the format of the traceback raises
+      ([format-exception-failures.md](_facts/format-exception-failures.md)), the record has no `traceback=`, and stderr gets
+      `<type>: <message>`. Reason: a replacement text in `traceback=` is not a traceback;
    2. in a `finally:` block, it unconditionally calls `end_rank(1, writer)`.
 
    The ends at once of RL65.2 ([instance_a_5.md](instance_a_5.md): 5, [instance_a_7.md](instance_a_7.md): 7), RL65.3 (instance_a_5.md: 5), RL65.4 (instance_a_7.md: 7), and capture defects ([instance_a_5_2.md](instance_a_5_2.md): 5.2.5) all call `end_with_exception(exc, writer)` with the rank's `writer`. Reason: one exception-safe

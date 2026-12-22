@@ -17,11 +17,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30, RL40, RL50, RL80, RL90, RL125, RL130,
       IA80 ([requirements_IA.md](../requirements_IA.md)), HL20 ([requirements_HL.md](../requirements_HL.md)), HL80, HL120, HL140.
-   2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2, instance_a_2_3.md: 2.3, [instance_a_2_6.md](../instance_a_2_6.md): 2.6, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [instance_a_3_1.md](../instance_a_3_1.md): 3.1, [instance_a_3_2.md](../instance_a_3_2.md): 3.2, [instance_a_3_3.md](../instance_a_3_3.md): 3.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_4.md](../instance_a_4.md): 4, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_8.md](../instance_a_8.md): 8; the locations
+   2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2, instance_a_2_3.md: 2.3, [instance_a_2_6.md](../instance_a_2_6.md): 2.6, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [instance_a_3_1.md](../instance_a_3_1.md): 3.1, [instance_a_3_2.md](../instance_a_3_2.md): 3.2, [instance_a_3_3.md](../instance_a_3_3.md): 3.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_4.md](../instance_a_4.md): 4, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_8.md](../instance_a_8.md): 8, [files_new.md](../files_new.md): 2; the locations
       of E23.1, E23.3 and E23.5 in the table of Step 23; the locations of E13.2 (the form of `started=true` and
       `finished=true`) and E13.6 (the exception types of `RankInput`) in the table of Step 13; the location of E17.8
       in the table of Step 17; the answers to Q15.1 ([step_15.md](step_15.md): 5) and to Q21.1 ([step_21.md](step_21.md): 5).
-   3. Handover notes: [su_files.md](../../su_files.md): 14; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 11-12, 16-17.
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 11-12, 16-17.
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q28.1: not answered (asked in Step 23).

@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. Facts: [cuda-rng-set-state-host-only.md](../_facts/cuda-rng-set-state-host-only.md).
    4. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q16.1: not answered (asked in Step 13).
+   1. Q16.1: For a `states` value that does not match the configured mode, `set_rng_states()` raises `ValueError` before it sets a state (instance_a_2_8.md: 2.8.3.6).
 6. **Scope and key invariants.** All items come from instance_a_2_8.md: 2.8.3.
    1. Module state, unconfigured at the start: `_cpu_mode: bool | None = None` and
       `_cuda_device: torch.device | None = None`. `is_cpu_mode()`, `synchronize()`, `get_rng_states()` and

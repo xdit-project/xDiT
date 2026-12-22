@@ -22,14 +22,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             parameter, from `request.node`, or from the test case ID with `parse_tstcase_id()`.
       2. Fixed by the sources:
          1. The hook gives `test_c` one case for each component path, and it does not parametrize the other test
-            functions of the class ([test_definition_1.md](../test_definition_1.md): 1.5.4; PI60.1).
+            functions of the class ([test_definition_1.md](../test_definition_1.md): 1.5.4; [requirements_PI.md](../requirements_PI.md): PI60.1).
          2. `test_c` has exactly one parametrization. Its ID is `<configuration_name>/<case_part>`, which
             `tstcase_id()` of [Appendix A](../requirements_appendix_a.md) makes (PI50).
          3. "The decorator defines the arguments of `test_c`", but the text does not list them. A direct
             parametrization of the name of a fixture replaces that fixture
             (test_definition_1.md: 1.6.1).
          4. pytest groups the tests by the values of parameters with module, package or session scope, and it sets up
-            the configuration fixture once for each value of a class-scoped parameter that the fixture uses (TD85).
+            the configuration fixture once for each value of a class-scoped parameter that the fixture uses ([requirements_TD.md](../requirements_TD.md): TD85).
             The definition must keep one set-up of the configuration fixture for each configuration class (TD40).
          5. The reserved member names are `test_c`, `pytest_generate_tests` and the names that start with `xdittest_`
             (test_definition_1.md: 1.4.3).
@@ -48,7 +48,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       5. User decisions: none.
    2. **E62.2: the session fixture, `run_mode` and the state of a session.**
       1. Undefined:
-         1. the name of the session-scoped fixture of FD10 and of PI60.2, if these are one fixture or two, and if a
+         1. the name of the session-scoped fixture of [requirements_FD.md](../requirements_FD.md): FD10 and of PI60.2, if these are one fixture or two, and if a
             fixture is `autouse`;
          2. how the "global `run_mode` flag" of PI60.2 is exposed to "other test code": its name, its type and its
             values;
@@ -70,7 +70,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             configuration directories before the first configuration fixture runs (PI60.2, PI60.2.3).
          3. A session-level fixture resolves `--xdit_data_dir` and `--xdit_metrics_dir` and checks them with
             `check_roots()` (FD10; [Appendix A](../requirements_appendix_a.md)).
-         4. The two modes are the fresh run and the rerun (PI10). The metrics record holds the run mode (TM70.4).
+         4. The two modes are the fresh run and the rerun (PI10). The metrics record holds the run mode ([requirements_TM.md](../requirements_TM.md): TM70.4).
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 64, 74, 76, 77. The definition of E65.3 (Step 65) uses the values of `run_mode`. Q74.2 and Q76.2
          (Step 73) build on this entity.
@@ -79,7 +79,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       1. Undefined:
          1. the fields of the object that `xdittest_configuration` returns, and if the object is immutable;
          2. if the configuration fixture reads and aggregates the rank logs one time ("processes results", TD40), or
-            if each case fixture reads them ("the case fixture inspects all rank log files", PM20). E65.7 (Step 65)
+            if each case fixture reads them ("the case fixture inspects all rank log files", [requirements_PM.md](../requirements_PM.md): PM20). E65.7 (Step 65)
             refers to this item and does not ask it again; one definition answers the point for both entities;
          3. what `xdittest_case` gives to `test_c`. E65.7 defines the result of the outcome resolver (Step 67) and
             the inputs of the check runner (Step 71), and the value must carry them. This item and E65.7 depend on
@@ -157,7 +157,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 74, 75, 76.
       5. User decisions: none.
-   6. **E62.6: the rule "none of these files exists" of PI60.2.2 against HL120.**
+   6. **E62.6: the rule "none of these files exists" of PI60.2.2 against [requirements_HL.md](../requirements_HL.md): HL120.**
       1. Undefined:
          1. which files the test "If none of these files exists, it's a fresh run" reads for a selected
             configuration: only the log of rank 0 of A and of B, the logs of the ranks 0 to N-1, every file that
@@ -238,7 +238,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             (su_pytest_integration.md: 2; su_prototype_changes.md: 2;
             [pytest_integration.md](../pytest_integration.md) sections 3.4-3.6;
             [prototype_changes.md](../prototype_changes.md) section 2.8).
-      3. Candidate owning file: `files.md` (candidate; the user decides).
+      3. Candidate owning file: [files_new.md](../files_new.md) (candidate; the user decides).
       4. Used by: Steps 74, 76. Q74.2 and Q76.2 (Step 73) build on this entity.
       5. User decisions: none.
    10. **E62.10: the fixture that raises the error of PM10.1, and B after a failed launcher of A.**

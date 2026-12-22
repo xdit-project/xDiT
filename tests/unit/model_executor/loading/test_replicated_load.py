@@ -519,6 +519,79 @@ def test_base_runner_selects_aiter_fp8_where_its_per_token_gemm_is_selected(monk
     assert loader.load_contract.selected_backend.name == backend
 
 
+@pytest.mark.parametrize(
+    (
+        "use_torch_compile",
+        "compile_mode",
+        "ulysses_a2a",
+        "kernel_issue",
+        "ulysses_degree",
+        "fp8_gemm_backend",
+        "backend",
+    ),
+    [
+        (True, "reduce-overhead", "default", False, 4, "auto", "AITER"),
+        (True, "max-autotune", "default", False, 4, "auto", "AITER"),
+        (True, "default", "default", False, 4, "auto", "TORCHAO"),
+        (False, "reduce-overhead", "default", False, 4, "auto", "TORCHAO"),
+        # Host-issued SDMA sends compile the transformer without CUDA graphs; kernel-issued ones keep
+        # them, and one Ulysses rank sends nothing.
+        (True, "reduce-overhead", "sdma", False, 4, "auto", "TORCHAO"),
+        (True, "reduce-overhead", "sdma", True, 4, "auto", "AITER"),
+        (True, "reduce-overhead", "sdma", False, 1, "auto", "AITER"),
+        (True, "reduce-overhead", "default", False, 4, "torchao", "TORCHAO"),
+    ],
+)
+def test_aiter_fp8_per_token_only_where_the_compiled_transformer_replays_cuda_graphs(
+    monkeypatch, use_torch_compile, compile_mode, ulysses_a2a, kernel_issue, ulysses_degree, fp8_gemm_backend, backend
+):
+    """Decided at preflight, before the runtime state the compile reads exists, from the config alone."""
+    import types
+
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.models.runner_models import base_model
+
+    monkeypatch.setattr(meta_load, "_use_aiter_fp8_rdna4", lambda: False)
+    monkeypatch.setattr(meta_load, "_is_cuda", lambda: False)
+    monkeypatch.setattr(runner_utils, "aiter_fp8_per_token_reason", lambda: None)
+    runner = SimpleNamespace(
+        CUDAGRAPH_COMPILE_MODES=base_model.xFuserModel.CUDAGRAPH_COMPILE_MODES,
+        _get_compile_mode=lambda: compile_mode,
+        config=SimpleNamespace(
+            fully_shard_degree=1,
+            pipefusion_parallel_degree=1,
+            tensor_parallel_degree=1,
+            memory_efficient_sharding=False,
+            memory_efficient_replicated_load=False,
+            use_fp8_gemms=True,
+            use_fp4_gemms=False,
+            use_int8_gemms=False,
+            attention_a2a_output="none",
+            fp8_gemm_backend=fp8_gemm_backend,
+            use_torch_compile=use_torch_compile,
+            ulysses_a2a=ulysses_a2a,
+            ulysses_sdma_kernel_issue=kernel_issue,
+            ulysses_degree=ulysses_degree,
+        ),
+        settings=SimpleNamespace(fsdp_strategy={}),
+        load_declaration=LoadDeclaration.for_runner(
+            base_model.ModelCapabilities(use_fp8_gemms=True),
+            load_support=LoadSupport(routes=STANDARD_LOAD_ROUTES),
+            fsdp_strategy={},
+        ),
+    )
+    runner._transformer_records_cudagraphs = types.MethodType(
+        base_model.xFuserModel._transformer_records_cudagraphs, runner
+    )
+
+    loader = preflight_loader(runner)
+    loader.backends = QuantizationBackends(loader)
+    loader.backends.preflight = lambda: None
+    loader.preflight(world_size=ulysses_degree)
+
+    assert loader.load_contract.selected_backend.name == backend
+
+
 def test_base_runner_rejects_unsupported_meta_mode_before_loading(monkeypatch):
     from xfuser.model_executor.models.runner_models import base_model
 

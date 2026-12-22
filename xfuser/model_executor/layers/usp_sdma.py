@@ -117,13 +117,22 @@ def kernel_issued() -> bool:
     return uses_sdma() and _config().kernel_issue
 
 
+def issues_from_host(a2a: Optional[UlyssesA2AConfig] = None, ulysses_degree: Optional[int] = None) -> bool:
+    """Whether the transport issues its copies from the host, across more than one Ulysses rank:
+    SDMA without --ulysses_sdma_kernel_issue. The runtime config's options by default; the runner
+    passes its own config's before the runtime state exists, to know whether the transformer will
+    compile with CUDA graphs (xFuserModel._transformer_records_cudagraphs)."""
+    a2a = a2a or _config()
+    if a2a.mode != "sdma" or a2a.kernel_issue:
+        return False
+    return (get_ulysses_parallel_world_size() if ulysses_degree is None else ulysses_degree) > 1
+
+
 def compile_mode(mode: str) -> str:
     """The torch.compile mode for a component whose Ulysses attention takes this path: without
     CUDA graphs when the transport issues its copies from the host. With graphs, Inductor runs
     the ops between graph partitions, which costs a step more than the graphs save."""
-    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or kernel_issued():
-        return mode
-    if get_ulysses_parallel_world_size() <= 1:
+    if mode not in _WITHOUT_CUDAGRAPHS or not issues_from_host():
         return mode
     warn_once(logger, f"--ulysses_a2a sdma: compiling the transformer with mode {_WITHOUT_CUDAGRAPHS[mode]!r}.")
     return _WITHOUT_CUDAGRAPHS[mode]

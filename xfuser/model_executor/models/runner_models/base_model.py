@@ -15,6 +15,7 @@ from diffusers.utils import load_image
 import numpy as np
 from xfuser.compat import is_diffusers_import_error
 from xfuser.config import xFuserArgs
+from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 from xfuser.envs import (
     PACKAGES_CHECKER,
     _is_hip,
@@ -1687,6 +1688,22 @@ class xFuserModel(abc.ABC):
     def _records_cudagraphs(self) -> bool:
         """Whether a compiled component records CUDA graphs; override when one component's mode differs."""
         return self._get_compile_mode() in self.CUDAGRAPH_COMPILE_MODES
+
+    def _transformer_records_cudagraphs(self) -> bool:
+        """Whether the compiled transformer replays CUDA graphs, as _compile_model will compile it.
+
+        Asked from the config alone: the loader asks it to choose the FP8 backend before the runtime
+        state, which usp_sdma.compile_mode reads, exists. No graphs without --use_torch_compile, in a
+        mode that records none, or where the transport issues its SDMA copies from the host. Override
+        where _compile_model compiles the transformer in a mode other than _get_compile_mode's. Two
+        runners do and keep this answer, so TorchAO FP8: MiniMax-H3, whose transformer takes graphs from
+        _transformer_compile_mode, and LTX, which keeps them under host-issued SDMA copies.
+        """
+        config = self.config
+        if not config.use_torch_compile or self._get_compile_mode() not in self.CUDAGRAPH_COMPILE_MODES:
+            return False
+        a2a = UlyssesA2AConfig(mode=config.ulysses_a2a, kernel_issue=config.ulysses_sdma_kernel_issue)
+        return not usp_sdma.issues_from_host(a2a, config.ulysses_degree or 1)
 
     def _cudagraph_capture_steps(self, input_args: dict) -> Optional[int]:
         """Steps of the untimed call that records CUDA graphs, or None for the full call.

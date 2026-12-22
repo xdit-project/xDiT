@@ -722,16 +722,17 @@ def test_fp8_row_scales_where_preferred_and_not_under_fsdp2(monkeypatch, prefers
 
 
 @pytest.mark.parametrize(
-    ("reason", "fully_shard_degree", "attention_a2a_output", "expected"),
+    ("reason", "fully_shard_degree", "attention_a2a_output", "cudagraphs", "expected"),
     [
-        (None, 1, "none", True),
-        (None, 2, "none", False),
-        (None, 1, "mori", False),
-        ("AITER is not available", 1, "none", False),
+        (None, 1, "none", True, True),
+        (None, 2, "none", True, False),
+        (None, 1, "mori", True, False),
+        (None, 1, "none", False, False),
+        ("AITER is not available", 1, "none", True, False),
     ],
 )
 def test_aiter_fp8_per_token_where_available_outside_fsdp2_and_the_output_hop(
-    monkeypatch, reason, fully_shard_degree, attention_a2a_output, expected
+    monkeypatch, reason, fully_shard_degree, attention_a2a_output, cudagraphs, expected
 ):
     from xfuser.core.utils import runner_utils
 
@@ -741,6 +742,7 @@ def test_aiter_fp8_per_token_where_available_outside_fsdp2_and_the_output_hop(
         fully_shard_degree=fully_shard_degree,
     )
     model.config.attention_a2a_output = attention_a2a_output
+    model._transformer_records_cudagraphs = lambda: cudagraphs
 
     assert backends(model).aiter_fp8_per_token() is expected
 

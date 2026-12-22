@@ -8,7 +8,8 @@ files, and it does not use pytest (component_paths_1.md: 1.4).
 """
 
 from collections import ChainMap
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
+import contextlib
 from dataclasses import dataclass, field
 import enum
 import functools
@@ -371,13 +372,33 @@ def _make_attribute_wrapper(original: Callable, element: object, handler: _CallH
     return wrapper
 
 
+def _ignores_the_reading_object(owner: object, name: str) -> bool:
+    """Whether ``owner`` is a class that defines its attribute ``name`` so that a read through an object of the class
+    does not pass this object to the call (component_paths_5.md: 5.4.2).
+
+    A plain function there gets the object as one more argument, so the wrapper of such an attribute must be a static
+    method. The limits of this rule are in known_limitations.md: 51.
+    """
+    if not issubclass(type(owner), type):
+        return False
+    found = _find_in_mro(owner, name)
+    if found is None:
+        # For example a method of the metaclass, which objects of the class do not have.
+        return False
+    kind = type(found[1])
+    # A class method that a C type defines, for example dict.fromkeys, is no classmethod object
+    # (_facts/class-owner-c-classmethod.md).
+    binds_no_object = issubclass(kind, (staticmethod, classmethod, types.ClassMethodDescriptorType))
+    return binds_no_object or _find_in_mro(kind, "__get__") is None
+
+
 def _install_attribute_wrapper(
     owner: object, name: str, original: Callable, element: object, handler: _CallHandler
 ) -> Callable:
     """Write the attribute wrapper of ``original`` to the attribute ``name`` of ``owner``, and return the wrapper
     (component_paths_5.md: 5.4.2)."""
     wrapper = _make_attribute_wrapper(original, element, handler)
-    _base_set(owner, name, wrapper)
+    _base_set(owner, name, staticmethod(wrapper) if _ignores_the_reading_object(owner, name) else wrapper)
     return wrapper
 
 
@@ -732,3 +753,224 @@ def resolve_paths(root: object, case_ids: Sequence[str]) -> PathResolution:
     errors.update(overlap_errors)
     paths = {case_id: elements for case_id, elements in with_parents.items() if case_id not in overlap_errors}
     return PathResolution(errors, paths, table)
+
+
+class CallObserver(Protocol):
+    """What gets the selected calls of a ``CallTracker`` (component_paths_5.md: 5.5)."""
+
+    def call_started(self, case_id: str, call_id: str, args: tuple, kwargs: dict) -> object:
+        """A call that the case ``case_id`` selects starts, with the arguments ``args`` and ``kwargs``.
+
+        Returns a token for ``call_ended()``, which can be ``None``. It must not raise.
+        """
+
+    def call_ended(self, token: object, result: object, exception: Exception | None) -> None:
+        """The call for which ``call_started()`` returned ``token`` returned ``result``, or raised ``exception``.
+
+        It must not raise when the call raised. When the call returned, an exception of this method becomes the
+        exception of the call. There is no ``call_ended()`` for a call that ends with a ``BaseException`` that is not
+        an ``Exception`` (component_paths_5.md: 5.5.6).
+        """
+
+
+@dataclass(frozen=True)
+class InterceptionRecord:
+    """How the tracker intercepts one element (component_paths_5.md: 5.6). The fields hold the texts of the rank log."""
+
+    call_rule: str
+    mechanism: str
+    element: str
+    cases: tuple[str, ...]
+
+
+@dataclass(eq=False)
+class _Counter:
+    """The call counter of one tracked element (component_paths_6.md: 6.1)."""
+
+    value: int = 0
+    # The counters of the children of the element (component_paths_3.md: 3.4.3).
+    children: list["_Counter"] = field(default_factory=list)
+    # The cases whose last element this is, the only ones that can select its calls (component_paths_6.md: 6.2.2).
+    cases: list["_Case"] = field(default_factory=list)
+
+    def count_call(self) -> None:
+        self.value += 1
+        self._reset_descendants()
+
+    def _reset_descendants(self) -> None:
+        # The recursion ends, because the parents form no cycle (component_paths_4.md: 4.3.7).
+        for child in self.children:
+            child.value = 0
+            child._reset_descendants()
+
+
+@dataclass(frozen=True, eq=False)
+class _Case:
+    """One case, with each element of its path and the counter of the element, or ``None`` if it is not callable."""
+
+    case_id: str
+    elements: tuple[tuple[PathElement, _Counter | None], ...]
+
+    def selects_call(self) -> bool:
+        """Whether the case selects the current call of its last element (component_paths_6.md: 6.2.1)."""
+        # An element that is not callable has no call number (CP50).
+        return all(
+            element.call_number is None or element.call_number == counter.value for element, counter in self.elements
+        )
+
+    def call_id(self) -> str:
+        """The call identifier of the current call of the last element (component_paths_6.md: 6.3.1)."""
+        return ".".join(
+            element.text if counter is None else f"{element.text}:{counter.value}" for element, counter in self.elements
+        )
+
+
+class _CountingHandler:
+    """The ``_CallHandler`` of a ``CallTracker``. The element that the mechanisms pass on is its ``_Counter``.
+
+    It is not a part of ``CallTracker``, so that the users of the tracker do not see the operations of the mechanisms.
+    """
+
+    def __init__(self, observer: CallObserver) -> None:
+        self.counting = False
+        self._observer = observer
+        # id(obj) -> (obj, counter). The entry keeps obj alive, so that Python cannot give its id to another object
+        # (component_paths_3.md: 3.3.3).
+        self._swapped_objects: dict[int, tuple[object, _Counter]] = {}
+
+    def add_swapped_object(self, obj: object, counter: _Counter) -> None:
+        """Make ``element_of()`` find ``obj``. The other mechanisms hold their counter and need no entry."""
+        self._swapped_objects[id(obj)] = (obj, counter)
+
+    def counting_on(self) -> bool:
+        return self.counting
+
+    def element_of(self, obj: object) -> _Counter | None:
+        entry = self._swapped_objects.get(id(obj))
+        return None if entry is None else entry[1]
+
+    def start_call(self, element: _Counter, args: tuple, kwargs: dict) -> object:
+        element.count_call()
+        selecting = [case for case in element.cases if case.selects_call()]
+        if not selecting:
+            return _NOT_SELECTED
+        if len(selecting) > 1:
+            # The path checks exclude this (component_paths_4.md: 4.4.6).
+            case_ids = ", ".join(repr(case.case_id) for case in selecting)
+            raise RuntimeError(f"defect of the call tracker: several cases select one call: {case_ids}")
+        case = selecting[0]
+        return self._observer.call_started(case.case_id, case.call_id(), args, kwargs)
+
+    def end_call(self, token: object, result: object, exception: Exception | None) -> None:
+        self._observer.call_ended(token, result, exception)
+
+
+def _installation_order(elements: Iterable[TrackedElement]) -> list[TrackedElement]:
+    """``elements`` in an order in which an attribute wrapper on an original value, for example on a function, comes
+    before the wrapper of this original value, because the latter gets a copy of the attributes
+    (component_paths_5.md: 5.1.1).
+
+    Wrappers of original values that hold each other have no such order; they come in any order among themselves.
+    """
+    elements = list(elements)
+    by_owner: dict[int, list[TrackedElement]] = {}
+    for element in elements:
+        if element.mechanism is Mechanism.ATTRIBUTE_WRAPPER:
+            by_owner.setdefault(id(element.owner), []).append(element)
+
+    ordered = []
+    visited = set()
+
+    # A depth-first walk and not a sort by the position in the paths, because one object can be the original value of
+    # several elements at different positions.
+    def visit(element: TrackedElement) -> None:
+        if element in visited:
+            return
+        visited.add(element)
+        if element.mechanism is Mechanism.ATTRIBUTE_WRAPPER:
+            for attribute in by_owner.get(id(element.obj), ()):
+                visit(attribute)
+        ordered.append(element)
+
+    for element in elements:
+        visit(element)
+    return ordered
+
+
+class CallTracker:
+    """Intercepts the calls of the tracked elements of ``resolution``, counts them, and reports the calls that a case
+    selects to ``observer`` (component_paths_5.md: 5 and component_paths_6.md: 6).
+
+    The constructor installs the interceptions, and they stay until the process ends (component_paths_5.md: 5.1.4). A
+    ``PathResolution`` serves one tracker only. All calls must come from one thread (component_paths_5.md: 5.1.6). An
+    exception of torch during the registration of a hook passes to the caller.
+    """
+
+    def __init__(self, resolution: PathResolution, observer: CallObserver) -> None:
+        self._paths = resolution.paths
+        # In the order in which the elements first appear in the paths, so a parent comes before its children.
+        counters: dict[TrackedElement, _Counter] = {}
+        for case_id, elements in self._paths.items():
+            for element in elements:
+                tracked = element.tracked
+                if tracked is None or tracked in counters:
+                    continue
+                counters[tracked] = _Counter()
+                if tracked.parent is not None:
+                    counters[tracked.parent].children.append(counters[tracked])
+            # None is no key of counters, so an element that is not callable gets no counter.
+            case = _Case(case_id, tuple((element.parsed, counters.get(element.tracked)) for element in elements))
+            counters[elements[-1].tracked].cases.append(case)
+
+        self._handler = _CountingHandler(observer)
+        for tracked in _installation_order(counters):
+            self._install(tracked, counters[tracked], resolution._subclass_table)
+
+    def _install(self, tracked: TrackedElement, counter: _Counter, table: _SubclassTable) -> None:
+        match tracked.mechanism:
+            case Mechanism.HOOKS:
+                _install_hooks(tracked.obj, counter, self._handler)
+            case Mechanism.CLASS_SWAP:
+                self._handler.add_swapped_object(tracked.obj, counter)
+                _install_class_swap(tracked.obj, table, self._handler)
+            case Mechanism.ATTRIBUTE_WRAPPER:
+                _install_attribute_wrapper(tracked.owner, tracked.name, tracked.obj, counter, self._handler)
+
+    @contextlib.contextmanager
+    def counting(self) -> Iterator[None]:
+        """Count and report the calls inside this context only (component_paths_5.md: 5.1.3).
+
+        Use it only around the run of the runner. It must not start or end during a call of a tracked element, because
+        the mechanisms need the same counting state at the start and at the end of each call. It must not be nested,
+        because the end of the inner context turns counting off.
+        """
+        self._handler.counting = True
+        try:
+            yield
+        finally:
+            self._handler.counting = False
+
+    def interception_records(self) -> list[InterceptionRecord]:
+        """One record for each intercepted element, in the order in which the elements first appear in the paths
+        (component_paths_5.md: 5.6)."""
+        # The path up to the element, as the first path with the element writes it, and the cases of the element.
+        found: dict[TrackedElement, tuple[str, list[str]]] = {}
+        for case_id, elements in self._paths.items():
+            for position, element in enumerate(elements):
+                if element.tracked is not None:
+                    path = ".".join(before.parsed.text for before in elements[: position + 1])
+                    found.setdefault(element.tracked, (path, []))[1].append(case_id)
+        return [
+            InterceptionRecord(
+                call_rule="attribute" if tracked.mechanism is Mechanism.ATTRIBUTE_WRAPPER else "object",
+                mechanism=tracked.mechanism.value,
+                element=path,
+                cases=tuple(case_ids),
+            )
+            for tracked, (path, case_ids) in found.items()
+        ]
+
+    def replay_target(self, case_id: str) -> Callable:
+        """What a replay of the case ``case_id`` calls with the saved arguments (component_paths_5.md: 5.7): the module,
+        the object of the class swap, or the original value of the attribute. The case has no path error."""
+        return self._paths[case_id][-1].tracked.obj

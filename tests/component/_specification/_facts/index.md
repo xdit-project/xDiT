@@ -92,6 +92,7 @@
 - class-owner-c-classmethod.md — wrapper on a class, `dict.fromkeys` or other C class methods wrong through objects, `super()` or metaclass methods get wrong `cls`, form of the test wrapper decides the path check
 - class-new-undo-breaks-init.md — path to `__new__` of a class, constructor raises TypeError after an undo that restored the namespace
 - class-owner-dispatch-binding.md — wrapper on a class, `singledispatchmethod` silently wrong, `partialmethod` of a static or class method raises, calls through objects or subclasses counted
+- attr-wrapper-own-attributes.md — `__wrapped__` of a tracked function runs another function, raises or shifts arguments, path to `__wrapped__` misses calls in any install order, `functools.partial` loses `args`
 
 ## [models](topics/models.md) — Capture, budget memory and replay real pipelines
 

@@ -524,3 +524,15 @@ Two paths with the same owner object and attribute name reach the same tracked e
 Backlinks:
 1. component_paths_4.md: 4.2
 2. component_paths_5.md: 5.4.1
+
+## 53 An attribute wrapper does not have all attributes of the original value
+
+An attribute wrapper is a function made with `functools.wraps(<original value>)` (component_paths_5.md: 5.4.2). It has the `__dict__` of the original value, and its `__wrapped__` is the original value. No xDiT or diffusers code that reads `__wrapped__` of a component is known:
+
+1. The original value `f` is a decorated function around `inner`: `a.f.__wrapped__(x)` calls `f` and not `inner`, without an exception. For a decorated method, `obj.f.__wrapped__(obj, x)` passes `obj` two times: it raises `TypeError`, or, if the method accepts one more argument, for example `decode(self, z, return_dict=True)`, it runs with shifted arguments, without an exception.
+2. The path `a.f.__wrapped__` has no path error, but if `a.f` gets an attribute wrapper, calls through the path do not reach the wrapper of the last element. The case misses calls or gets NOT_REACHED.
+3. Attributes that are not in the `__dict__` of the original value are missing, for example `__self__` of a bound method or `args` of a `functools.partial` object: a read raises `AttributeError`.
+
+Backlinks:
+1. component_paths_5.md: 5.4.2
+2. [_facts/attr-wrapper-own-attributes.md](_facts/attr-wrapper-own-attributes.md)

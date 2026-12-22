@@ -207,3 +207,11 @@ On a class, a plain wrapper makes a `functools.singledispatchmethod` select the 
 1. A rule or a limitation for descriptors that ignore the object does not cover such a method.
 2. A `functools.partialmethod` object around a static or class method needs `staticmethod(wrapper)`.
 3. The counters include calls that the attribute rule of CP15.2 excludes.
+
+## attr-wrapper-own-attributes.md
+
+An attribute wrapper replaces the original's `__wrapped__` with the original itself, and lacks attributes outside the original's `__dict__`, for example `args` of a `functools.partial` object.
+
+1. Model code that calls `__wrapped__` of a tracked function silently runs another function; for a method, it raises or silently shifts the arguments.
+2. A path that ends with `__wrapped__` passes the path checks, but its calls miss the wrapper.
+3. No installation order avoids this.

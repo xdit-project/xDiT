@@ -96,12 +96,11 @@ Wan2.1 decode at 1280x720 with 81 frames takes 0.91 s instead of 3.34 s, and pea
 decode memory increases from 10 GiB to 29 GiB.
 A Qwen-Image-2.1 decode at 2048x2048 takes the same time as the compiled decoder
 and uses 10 GiB instead of 23 GiB. The first decode in each process compiles the
-kernels. On one MI350X, the first Wan2.1 decode at 1280x720 with 81 frames takes
-30.8 s with empty kernel caches and 16.7 s with the caches of an earlier process,
-against 7.5 s eager. AITER's FlyDSL convolutions compile again in every process.
-Set [`--warmup_calls 1`](../runner/cli.md#--warmup_calls) to keep this compilation
-out of the timed calls. Set `XDIT_VAE_SHARDED_SINGLE_RANK=0` to use the VAE's own
-decoder.
+kernels. The runner keeps this out of its average: with `--use_torch_compile`, its
+compile warmup runs a decode, and otherwise it drops the first of several timed
+iterations. With a single timed iteration and no compile, set
+[`--warmup_calls 1`](../runner/cli.md#--warmup_calls). Set
+`XDIT_VAE_SHARDED_SINGLE_RANK=0` to use the VAE's own decoder.
 
 ## Set an exact tile window
 

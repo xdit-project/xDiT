@@ -6,6 +6,21 @@ Keeping a caught exception after its `except` clause keeps the locals of the fun
 
 1. Code that must free device tensors at once keeps exception texts, not exception objects.
 
+## format-exception-failures.md
+
+`traceback.format_exception()` replaces a failing `__str__()` or note with a marker text, but it raises when reading `__cause__` raises.
+
+1. Only the `<type>: <message>` text needs a fallback for a failing `__str__()`.
+2. A test triggers a failing traceback format with a raising `__cause__` property.
+
+## failed-flush-partial-line.md
+
+A failed `flush()` can leave part of a line in the file, and `close()` then tries to write the rest.
+
+1. A log line without `\n` can come from a full disk, not only from a kill.
+2. A record whose write raised can still be complete in the file after `close()`.
+3. Code that ends a process after a failed write ignores errors of `close()`.
+
 ## cuda-rng-set-state-host-only.md
 
 Restoring a CUDA RNG state touches only host-side state: it neither runs device work nor synchronizes the device.

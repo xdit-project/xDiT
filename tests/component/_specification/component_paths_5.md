@@ -9,6 +9,7 @@ See [component_paths.md](component_paths.md)
 1. After the rank writes the UNRESOLVABLE_PATH records, it creates `CallTracker(resolution, observer)`. The tracker
    installs one interception for each tracked element of the paths without a path error ([requirements_CP.md](requirements_CP.md): CP85), with the mechanism of
    the rule of the element (item: 5.2-5.4). It also makes the tables of [component_paths_6.md](component_paths_6.md): 6.
+   **Order of the attribute wrappers.** If the owner object of an attribute wrapper is itself the original value of another attribute wrapper, for example for `a.f.g`, where `g` is a function that is stored on the function `f`, the tracker installs the wrapper on this owner object first. Reason: the wrapper of `f` gets a copy of the attributes of `f` (item: 5.4.2), and only this order makes the copy hold the wrapper of `g` ([attr-wrapper-accepted-misses.md](_facts/attr-wrapper-accepted-misses.md): fact 2). If functions hold each other, so that no such order exists for them, any order of the wrappers of these functions among themselves is permitted ([known_limitations.md](known_limitations.md): 51.5).
 2. The rank intercepts after the loading, because xDiT sets the classes of some pipelines and installs some wrappers
    during the loading (CP85). The `decode` wrappers of [component_paths_3.md](component_paths_3.md): 3.2 are an example: the harness wrapper is installed
    after them, so the xDiT wrappers run inside the captured call.
@@ -104,7 +105,8 @@ See [component_paths.md](component_paths.md)
       refuse, for example a `__name__` that is not a `str`, and the `__signature__` of the function of a bound method,
       which holds the receiver ([wraps-metadata-pitfalls.md](_facts/wraps-metadata-pitfalls.md));
    5. is made once for each original class (CP85.2.2). The table of the `PathResolution` (component_paths_4.md: 4.1.3.3) maps the
-      original class to the subclass. It also notes each class for which the subclass cannot be made.
+      original class to the subclass. It also notes each class for which the subclass cannot be made;
+   6. is used only if it can intercept the calls: it is another class than the original class, the original class is in its MRO, and the first `__call__` in its MRO is the override. The check reads the MRO and the namespaces as component_paths_4.md: 4.2.4.3.1 does. Otherwise the subclass counts as one that cannot be made. Reason: a metaclass can return the original class or another class, and an `__init_subclass__` can replace the override. The class setter then raises nothing, but the calls do not reach the tracker ([swap-missing-override.md](_facts/swap-missing-override.md)).
 3. The override calls the original `__call__` as Python calls it without the class swap:
    `cls.__call__(self, *args, **kwargs)` for a plain function, and otherwise the bound original `__call__` of item: 5.3.2.4. It does only this if counting is off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
    gives a new object with the subclass.
@@ -120,7 +122,7 @@ See [component_paths.md](component_paths.md)
 2. The wrapper is a function made with `functools.wraps(<original value>)`, so that `inspect.signature` gives the
    signature of the original value (CP85.3). It keeps no `__signature__` that `functools.wraps` copies. Reason: for a
    bound method, this is the `__signature__` of its function, which holds `self`, and `inspect.signature` stops at it
-   before it follows `__wrapped__` (wraps-metadata-pitfalls.md). The tracker writes the wrapper to the attribute of the owner object with the base setter (item: 5.1.7).
+   before it follows `__wrapped__` (wraps-metadata-pitfalls.md). The tracker writes the wrapper to the attribute of the owner object with the base setter (item: 5.1.7). If the owner object is a class, and the first definition of the attribute in its MRO is a `staticmethod` object, a `classmethod` object, a `types.ClassMethodDescriptorType` object, for example `dict.fromkeys`, or an object whose type has no `__get__`, for example a builtin function, the tracker writes `staticmethod(<wrapper>)`. Otherwise, for example for a plain function or a `functools.partialmethod` object around a plain function, it writes the wrapper itself. Reason: Python binds a plain function on a class to the object that reads it, so a call through an object of the class passes this object as one more argument. These two need this argument, and the definitions of the first kind do not ([class-owner-wrapper-binding.md](_facts/class-owner-wrapper-binding.md), [class-owner-c-classmethod.md](_facts/class-owner-c-classmethod.md)). The remaining limitations are in known_limitations.md: 51.1-51.4.
 3. If counting is off, the wrapper only calls the original value. Otherwise, it works as the override of item: 5.3.4.
 4. A call through a reference that code saved before the installation does not count (CP15). Example: the
    initialization of xDiT saves `original_decode = vae.decode`

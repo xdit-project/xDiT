@@ -41,11 +41,16 @@
 - identifier-per-char-check.md — first invalid character, whitespace and error order
 - yaml-values-strict-json.md — dates, bytes, sets, keys and tuples fail or change
 - yaml-cyclic-alias-values.md — deepcopy preserves cycles, distinguish shared aliases
+- json-loads-not-strict.md — NaN literals, 1e999 overflow, duplicate keys, errors outside JSONDecodeError
+- json-surrogate-writes.md — ensure_ascii choice, log write fails on undecodable bytes, splitlines, grep
 - open-int-path-is-fd.md — bool or int paths can close stdout
+- open-errors-not-oserror.md — open() raises ValueError for NUL or surrogate paths that isabs() accepts
 
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 
 - stored-exception-keeps-locals.md — keeping exceptions retains device tensors
+- format-exception-failures.md — broken `__str__`, notes or `__cause__` while formatting a traceback, testing the fallback
+- failed-flush-partial-line.md — full disk leaves a truncated log line, close() after a failed write
 - cuda-rng-set-state-host-only.md — RNG restore cannot confirm device health
 - torchrun-macros-substitute.md — escape dollar signs in worker arguments
 - torch-nccl-barrier-timeout.md — barrier timeout cannot extend group deadline, watchdog crashes ranks
@@ -76,10 +81,16 @@
 - attr-wrapper-accepted-misses.md — NOT_REACHED or missed calls behind `__getattr__` forwarders, function attributes and install order, static or class methods of a class raising
 - module-proxy-misses-hooks.md — isinstance() accepts module proxies, NOT_REACHED or crash at hook registration
 - hidden-dict-owner-writes.md — `__getattribute__` or own `__dict__` hides writes from vars(), leaked test wrapper replaces another value
-- hidden-dict-own-field-lost.md — path check overwrites a forwarding owner's own field or leaves a new key, exact undo without vars()
+- hidden-dict-own-field-lost.md — path check with vars() overwrites a forwarding owner's own field or leaves a new key, exact undo without vars()
 - owner-probe-hidden-writes.md — real vars(owner), overridden dict.get or hidden descriptor __set__, leaked wrapper or overwritten field despite base setter
 - moduledict-proxy-index.md — isinstance reads __class__ during indexing, wrong ModuleDict key type, invalid string keys accepted or rank crash
 - swap-missing-override.md — metaclass reuse or __init_subclass__ removes __call__, successful class swap misses calls despite type check
+- instance-dict-without-vars.md — read or undo attribute writes despite overridden `__dict__`, `__getattribute__`, `dict.get` or metaclass, getset vs member descriptors
+- class-owner-wrapper-binding.md — wrapper on a class, wrong `cls` for subclasses, extra argument for builtin, partial or nested class, partialmethod, install order
+- dict-slot-alias-hides-writes.md — slot descriptor as `__dict__` passes a type check, leaked test wrapper outside C extensions, write that the dictionary does not show
+- class-owner-c-classmethod.md — wrapper on a class, `dict.fromkeys` or other C class methods wrong through objects, `super()` or metaclass methods get wrong `cls`, form of the test wrapper decides the path check
+- class-new-undo-breaks-init.md — path to `__new__` of a class, constructor raises TypeError after an undo that restored the namespace
+- class-owner-dispatch-binding.md — wrapper on a class, `singledispatchmethod` silently wrong, `partialmethod` of a static or class method raises, calls through objects or subclasses counted
 
 ## [models](topics/models.md) — Capture, budget memory and replay real pipelines
 

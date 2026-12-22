@@ -10,7 +10,7 @@ Limits. The isolated experiment uses synthetic Python classes. It tests class cr
 
 ## Consequences
 
-[call_tracking.py](../../harness/call_tracking.py#L242-L266) returns the metaclass result directly. Its [table](../../harness/call_tracking.py#L185-L194) shares that result for the original class. The [path check](../../harness/call_tracking.py#L385-L398) can accept the swap even though calls bypass the handler. Verifying the candidate requires checking both the class relationship and the effective override before caching success.
+`9625f9ed:tests/component/harness/call_tracking.py#L242-L266` returns the metaclass result directly. Its table (`9625f9ed:tests/component/harness/call_tracking.py#L185-L194`) shares that result for the original class. The path check (`9625f9ed:tests/component/harness/call_tracking.py#L385-L398`) can accept the swap even though calls bypass the handler. Verifying the candidate requires checking both the class relationship and the effective override before caching success.
 
 ## Evidence
 

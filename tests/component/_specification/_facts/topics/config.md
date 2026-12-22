@@ -44,9 +44,32 @@ YAML anchors and aliases can give self-containing lists and mappings, which surv
 2. A strict-JSON check that mirrors the encoder rejects a cycle with `ValueError`.
 3. Cycle checks track only enclosing containers, because aliases also share values without a cycle.
 
+## json-loads-not-strict.md
+
+`json.loads()` accepts `NaN` literals, turns `1e999` into `inf`, and silently keeps the last value of a duplicate key.
+
+1. A strict reader needs `parse_constant`, a finite check in `parse_float`, and a duplicate check in `object_pairs_hook`.
+2. A check of the key set after decoding misses duplicate keys.
+3. Error handling covers `ValueError` and `RecursionError`, not only `json.JSONDecodeError`.
+
+## json-surrogate-writes.md
+
+Undecodable bytes in arguments, variables or paths become lone surrogates, which `ensure_ascii=False` output cannot write to a UTF-8 file.
+
+1. With `ensure_ascii=False`, a log write can fail for the very record that describes an error.
+2. With `ensure_ascii=False`, `str.splitlines()` splits one JSON line at U+2028 or U+0085.
+3. With `ensure_ascii=True`, a `grep` for non-ASCII text finds nothing.
+
 ## open-int-path-is-fd.md
 
 `open()` reads a `bool` or `int` path as a file descriptor, and closing the file closes that descriptor.
 
 1. A path parameter needs a type check that rejects `bool` and `int` before `open()`.
 2. Otherwise `True` or `1` reads and closes the standard output of the process.
+
+## open-errors-not-oserror.md
+
+`open()` raises `ValueError` or its subclass `UnicodeEncodeError`, not `OSError`, for paths with a NUL character or some lone surrogates.
+
+1. Error handling of `open()` catches `OSError` and `ValueError`.
+2. An `os.path.isabs()` check accepts such paths, so the error shows only at `open()`.

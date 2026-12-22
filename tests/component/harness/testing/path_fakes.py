@@ -88,7 +88,7 @@ def runner_model() -> types.SimpleNamespace:
         partial=functools.partial(function, 2),
         builtin=len,
         block_list=[Block(), Block()],
-        block_tuple=(Block(), Block()),
+        block_tuple=(Block(), Block(), Block()),
         block_mapping={"first": Block()},
         block_mapping_list=[{"first": Block()}],
         functions=[function],
@@ -197,34 +197,140 @@ class SetattrForwarder:
         return self.wrapped.step(x)
 
 
-def dict_failing_owner(value: Callable, *, fail_at: int, error: Exception) -> tuple[object, Callable[[], dict]]:
-    """An owner with the attribute ``fn`` whose read of ``__dict__``, for example by ``vars()``, can raise ``error``,
-    and a function that returns its instance dictionary without such a read.
+class StoredAttributes:
+    """A base class that keeps a view of the real instance dictionary, whatever its subclasses override."""
 
-    ``fail_at`` 0: each read raises while ``fn`` holds ``value``. ``fail_at`` N: the read number N raises, counted
-    from the time at which ``fn`` holds another value.
-    """
 
-    class Base:
-        pass
+_read_stored_attributes = StoredAttributes.__dict__["__dict__"].__get__
 
-    read_dict = Base.__dict__["__dict__"].__get__
-    reads = 0
 
-    class DictFailingOwner(Base):
-        @property
-        def __dict__(self):
-            nonlocal reads
-            attributes = read_dict(self)
-            if attributes["fn"] is not value:
-                reads += 1
-            if reads == fail_at:
-                raise error
-            return attributes
+def stored_attributes(obj: StoredAttributes) -> dict:
+    """The real instance dictionary of ``obj``, read without code of its class."""
+    return _read_stored_attributes(obj)
 
-    owner = DictFailingOwner()
-    owner.fn = value
-    return owner, lambda: read_dict(owner)
+
+class ReadForwarder(StoredAttributes):
+    """An object that forwards every read to the object in its own field ``wrapped``, so ``vars()`` of it gives the
+    instance dictionary of that object."""
+
+    def __init__(self, wrapped: object) -> None:
+        object.__setattr__(self, "wrapped", wrapped)
+
+    def __getattribute__(self, name):
+        return getattr(object.__getattribute__(self, "wrapped"), name)
+
+
+class MergedDictForwarder(StoredAttributes):
+    """An object that forwards the reads of unknown attributes to ``wrapped``, and whose own ``__dict__`` is a new
+    dictionary with the attributes of both objects."""
+
+    def __init__(self, wrapped: object) -> None:
+        self.wrapped = wrapped
+
+    @property
+    def __dict__(self):
+        return {**vars(self.wrapped), **stored_attributes(self)}
+
+    def __getattr__(self, name):
+        return getattr(self.wrapped, name)
+
+
+class EmptyDictOwner(StoredAttributes):
+    """An owner with a method whose own ``__dict__`` is always a new empty dictionary."""
+
+    @property
+    def __dict__(self):
+        return {}
+
+    def method(self):
+        return "method"
+
+
+class _KeyHidingDict(dict):
+    """A dictionary whose ``get()`` finds no key."""
+
+    def get(self, key, default=None):
+        return default
+
+
+class KeyHidingOwner(StoredAttributes):
+    """An owner with a method whose real instance dictionary is a ``_KeyHidingDict`` with ``attributes``."""
+
+    def __init__(self, **attributes: Any) -> None:
+        self.__dict__ = _KeyHidingDict(attributes)
+
+    def method(self):
+        return "method"
+
+
+class _SlotsWithDict:
+    """A base class with the slot ``state`` and an instance dictionary."""
+
+    __slots__ = ("state", "__dict__")
+
+
+class SlotAsDictOwner(_SlotsWithDict):
+    """An owner with a method whose own ``__dict__`` is the descriptor of the slot ``state``, which holds another
+    dictionary."""
+
+    __dict__ = _SlotsWithDict.__dict__["state"]
+
+    def __init__(self) -> None:
+        self.state = {}
+
+    def method(self):
+        return "method"
+
+
+class HidingMeta(type):
+    """A metaclass that hides the special attributes that a check of a class reads."""
+
+    def __getattribute__(cls, name):
+        if name in ("__set__", "__delete__", "__mro__", "__dict__"):
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+
+def hidden_deleter_owner(value: Callable) -> object:
+    """An owner whose class defines the attribute ``fn`` with an object that has a ``__delete__``, which ``hasattr()``
+    does not find, and no ``__set__``."""
+
+    class Field(metaclass=HidingMeta):
+        def __get__(self, obj, owner=None):
+            return value
+
+        def __delete__(self, obj):
+            raise AssertionError("__delete__ called")
+
+    return type("HiddenDeleterOwner", (), {"fn": Field()})()
+
+
+class NamelessMeta(type):
+    """A metaclass that refuses the reads of the names of its classes."""
+
+    def __getattribute__(cls, name):
+        if name in ("__name__", "__qualname__"):
+            raise RuntimeError("no name")
+        return super().__getattribute__(name)
+
+
+def hidden_setter_owner(value: Callable) -> StoredAttributes:
+    """An owner whose attribute ``fn`` is an object with a ``__set__`` that ``hasattr()`` does not find. It keeps the
+    value under ``stored``."""
+
+    class Field(metaclass=HidingMeta):
+        def __get__(self, obj, owner=None):
+            return obj.stored
+
+        def __set__(self, obj, new_value):
+            obj.stored = new_value
+
+    class HiddenSetterOwner(StoredAttributes):
+        fn = Field()
+
+    owner = HiddenSetterOwner()
+    owner.stored = value
+    return owner
 
 
 class CallableValue:
@@ -288,3 +394,65 @@ def forwarded_class_callable() -> ClassForwarder:
 OWN_CLASS_FACTORIES = (forwarded_class_callable, ClassAttributeCallable, ReadOnlyClassCallable)
 """One factory for each kind of callable object whose class defines its own ``__class__``. A call of such an object
 returns its argument plus 1."""
+
+
+class _ReusingMeta(type):
+    """A metaclass that returns the base class if the requested subclass has the same name."""
+
+    def __new__(mcs, name, bases, namespace):
+        if bases and bases[0].__name__ == name:
+            return bases[0]
+        return super().__new__(mcs, name, bases, namespace)
+
+
+class _BaseFirstMeta(type):
+    """A metaclass that puts the first base class before the class itself in the method resolution order."""
+
+    def mro(cls):
+        first, second, *others = super().mro()
+        return [first, second] if not others else [second, first, *others]
+
+
+class _DetachingMeta(type):
+    """A metaclass that leaves out the base classes of a requested subclass."""
+
+    def __new__(mcs, name, bases, namespace):
+        return super().__new__(mcs, name, (), namespace)
+
+
+class ReusedClassCallable(metaclass=_ReusingMeta):
+    """A callable object for whose class Python makes no new subclass of the same name."""
+
+    def __call__(self, x):
+        return x + 1
+
+
+class RestoredCallCallable:
+    """A callable object whose subclasses get the original ``__call__`` again."""
+
+    def __call__(self, x):
+        return x + 1
+
+    def __init_subclass__(cls):
+        cls.__call__ = RestoredCallCallable.__call__
+
+
+class BaseFirstCallable(metaclass=_BaseFirstMeta):
+    """A callable object for whose subclasses Python finds the ``__call__`` of this class first."""
+
+    def __call__(self, x):
+        return x + 1
+
+
+class DetachedCallable(metaclass=_DetachingMeta):
+    """A callable object for whose class Python makes only classes that do not derive from it."""
+
+    __slots__ = ()
+
+    def __call__(self, x):
+        return x + 1
+
+
+UNUSABLE_SUBCLASS_CLASSES = (ReusedClassCallable, RestoredCallCallable, BaseFirstCallable, DetachedCallable)
+"""Classes of callable objects for which the call of the metaclass gives no subclass whose own ``__call__`` gets the
+calls. A call of such an object returns its argument plus 1."""

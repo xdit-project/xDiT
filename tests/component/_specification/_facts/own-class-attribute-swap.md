@@ -16,7 +16,7 @@ Limits: a search of the Python files of the installed packages, of `xfuser/` and
 ## Consequences
 
 1. A class swap with the base setter accepts the objects of item: facts 1.1-1.3 without an interception, and it leaves the change of item: facts 1.1-1.2 in the model. A check of `type(obj) is sub` after the write finds these objects; it does not undo the change.
-2. The undo of [component_paths_4.md](../component_paths_4.md): 4.2.4.3.5, which acts only if `vars(owner)` changed, leaves the test wrapper on the owner of item: fact 4.
+2. The undo of [component_paths_4.md](../component_paths_4.md): 4.2.4.3.5 at commit `9625f9ed`, which acts only if `vars(owner)` changed, leaves the test wrapper on the owner of item: fact 4.
 3. The write of item: fact 3 avoids item: facts 1.1-1.4 for the class swap.
 
 ## How the facts were established

@@ -12,7 +12,7 @@ Limits: the experiment used small fake classes. A search of `xfuser/` for assign
 
 1. The limitation of [future_work/index_new.md](../future_work/index_new.md): 3 is not specific to compiled modules and not to compiled mode (item: fact 1).
 2. The read through the path of [component_paths_4.md](../component_paths_4.md): 4.2.4.3.4 runs before any wrapper is installed, so it does not find item: fact 2. An installation that handles the last elements before the elements on the way to them avoids the miss, because the copy of `vars(f)` then holds the wrapper of `g`.
-3. An attribute wrapper on a static method of a class needs the declaration `staticmethod(wrapper)` to keep the calls through the objects of the class. A class method probably needs the same treatment (not run).
+3. An attribute wrapper on a static method of a class needs the declaration `staticmethod(wrapper)` to keep the calls through the objects of the class. For a class method, this declaration gives a subclass the wrong `cls` ([class-owner-wrapper-binding.md](class-owner-wrapper-binding.md): fact 1).
 
 ## How the facts were established
 

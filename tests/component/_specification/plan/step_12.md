@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
 4. **Authoritative references.**
    1. Requirements: CP50 ([requirements_CP.md](../requirements_CP.md)), CP60, CP70, CP80, CP85, CP90, CP100, CP110,
       CP130, IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.4, [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.7, [component_paths_6.md](../component_paths_6.md): 6, and [component_paths_7.md](../component_paths_7.md): 7.
+   2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.4, [component_paths_5.md](../component_paths_5.md): 5.1, 5.4.2, 5.5-5.7, [component_paths_6.md](../component_paths_6.md): 6, and [component_paths_7.md](../component_paths_7.md): 7.
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.3-9.4.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
@@ -31,6 +31,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       without a path error, with the mechanism of the rule of the element, and it makes the tables of the
       counters (component_paths_5.md: 5.1.1). It uses the mechanisms of Step 09 and provides their call
       handler. An exception of torch during the registration of a hook passes to the caller (component_paths_5.md: 5.1.5).
+      The tracker installs the attribute wrappers in the order of component_paths_5.md: 5.1.1, and if the owner object is a class, it writes the wrapper itself or `staticmethod(<wrapper>)` as component_paths_5.md: 5.4.2 says. The code of Step 09 that writes the wrapper gets this second rule in this step.
    3. **Counting** (component_paths_5.md: 5.1.3). The interceptions update the counters and report calls only inside `with
       tracker.counting():`. Outside this context, the counters do not change, and the observer gets no call.
       Counting changes only when a context starts or ends, and each call of a tracked element ends with the
@@ -112,6 +113,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    9. A bound method that code stored under another name on its `__self__`, `holder.cb = holder.method`, with only
       the path to `holder.cb` listed: the calls through `holder.cb` reach the observer, and the calls through
       `holder.method` do not (CP15; [component_paths_4.md](../component_paths_4.md): 4.2."Reason for the read through the path").
+   10. The order of the attribute wrappers: for the paths `a.f` and `a.f.g`, where `g` is a function that is stored on the function `f`, in both orders of the paths, the calls of `a.f` and of `a.f.g` reach the observer (component_paths_5.md: 5.1.1).
+   11. The owner object is the class `C`: for a static method, a class method, a class method of a C type (`fromkeys` of a `dict` subclass), a plain function, a `functools.partialmethod` object around a plain function, a builtin function, a `functools.partial` object and a nested class, a call through `C`, through an object of `C` and through an object of a subclass returns what it returns without the installation (component_paths_5.md: 5.4.2), and the call through `C` reaches the observer (CP15.2). The tests do not specify whether the other calls reach the observer, and not the result of a class method called through a subclass ([known_limitations.md](../known_limitations.md): 51.1-51.2).
 9. **Verification command and reviewer checklist.**
    1. Command, started in `xDiT/tests/component/harness/harness_tests/`:
       `python -m pytest cpu/test_call_tracker.py cpu/test_interception.py cpu/test_path_resolution.py`

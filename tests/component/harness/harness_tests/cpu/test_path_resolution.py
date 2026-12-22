@@ -42,24 +42,26 @@ def assert_same_state(attributes, before):
         assert attributes[name] is value
 
 
-def fail_class_setter(monkeypatch, error, *, fail_at, after_change):
-    """Make the call number ``fail_at`` of the class setter raise ``error``, before the change of the class or after it.
+def fail_helper(monkeypatch, name, error, *, fail_at, after_change=False):
+    """Make the call number ``fail_at`` of the helper ``name`` of ``call_tracking`` raise ``error``, before the action
+    of the helper or after it.
 
-    The class setter runs no code of the object, so a fake object cannot make it fail in this way.
+    The helpers run no code of the model objects, so a fake object cannot make them fail in this way.
     """
-    set_class = ct._set_class
+    original = getattr(ct, name)
     calls = 0
 
-    def failing(obj, cls):
+    def failing(*args):
         nonlocal calls
         calls += 1
         if calls == fail_at and not after_change:
             raise error
-        set_class(obj, cls)
+        result = original(*args)
         if calls == fail_at:
             raise error
+        return result
 
-    monkeypatch.setattr(ct, "_set_class", failing)
+    monkeypatch.setattr(ct, name, failing)
 
 
 class Holder:
@@ -135,7 +137,8 @@ def test_invalid_case_identifier_raises():
         ("pipe.block_list[1]", lambda pipe: pipe.block_list[1]),
         ("pipe.block_list[-2]", lambda pipe: pipe.block_list[0]),
         ("pipe.block_tuple[0]", lambda pipe: pipe.block_tuple[0]),
-        ("pipe.block_tuple[-1]", lambda pipe: pipe.block_tuple[1]),
+        ("pipe.block_tuple[1]", lambda pipe: pipe.block_tuple[1]),
+        ("pipe.block_tuple[-1]", lambda pipe: pipe.block_tuple[2]),
     ],
 )
 def test_indexes(path, get):
@@ -148,6 +151,53 @@ def test_several_indexes_on_one_element():
     root = types.SimpleNamespace(grid=[torch.nn.ModuleDict({"7": block})])
     (element,) = resolved(root, "grid[0][7]")
     assert element.tracked.obj is block
+
+
+class ModuleDictLike(dict):
+    """A dictionary that ``isinstance()`` accepts as an ``nn.ModuleDict``."""
+
+    __class__ = torch.nn.ModuleDict
+
+
+def test_index_of_a_mapping_that_isinstance_accepts_as_a_module_dict():
+    by_number, by_text = path_fakes.Block(), path_fakes.Block()
+    root = types.SimpleNamespace(blocks=ModuleDictLike({0: by_number, "0": by_text, "last": by_text}))
+    assert last_tracked(root, "blocks[0]").obj is by_number
+    assert path_error(root, "blocks[last]").startswith("CP30: element blocks[last]: ")
+
+
+def test_index_of_a_container_whose_class_attribute_raises():
+    class Container(list):
+        @property
+        def __class__(self):
+            raise RuntimeError("no class")
+
+    block, other = path_fakes.Block(), path_fakes.Block()
+    root = types.SimpleNamespace(blocks=Container([block]), other=other)
+    paths = resolve_paths(root, ["blocks[0]", "other"]).paths
+    assert paths["blocks[0]"][0].tracked.obj is block
+    assert paths["other"][0].tracked.obj is other
+
+
+def test_index_of_a_subclass_of_module_dict():
+    class Blocks(torch.nn.ModuleDict):
+        pass
+
+    block = path_fakes.Block()
+    root = types.SimpleNamespace(blocks=Blocks({"0": block, "last": path_fakes.Block()}))
+    assert last_tracked(root, "blocks[0]").obj is block
+    assert last_tracked(root, "blocks[last]").obj is root.blocks["last"]
+
+
+def test_elements_hold_the_objects_of_the_path():
+    # component_paths_4.md: 4.1.3.2: also the objects that are not callable.
+    model = path_fakes.runner_model()
+    model.stages = [{"first": 1}, types.SimpleNamespace(pipe=model.pipe)]
+    stage, pipe, scheduler, step = resolved(model, "stages[1].pipe.scheduler.step")
+    assert stage.obj is model.stages[1] and stage.tracked is None
+    assert pipe.obj is model.pipe
+    assert scheduler.obj is model.pipe.scheduler and scheduler.tracked is None
+    assert step.obj == model.pipe.scheduler.step
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -169,7 +219,7 @@ def test_several_indexes_on_one_element():
         ("pipe.block_list[\u0661]", "CP30", "block_list[\u0661]", ["[\u0661]", "list"]),  # int("\u0661") is 1
         ("pipe.block_mapping[first]", "CP30", "block_mapping[first]", ["[first]", "dict"]),
         ("pipe.block_list[2]", "CP140", "block_list[2]", ["[2]", "IndexError"]),
-        ("pipe.block_tuple[-3]", "CP140", "block_tuple[-3]", ["[-3]", "IndexError"]),
+        ("pipe.block_tuple[-4]", "CP140", "block_tuple[-4]", ["[-4]", "IndexError"]),
         ("pipe.transformer.keyed_blocks[5]", "CP140", "keyed_blocks[5]", ["[5]", "KeyError"]),
         ("pipe.scheduler[0]", "CP140", "scheduler[0]", ["[0]", "TypeError"]),
         (f"pipe.block_list[{'9' * 5000}]", "CP140", f"block_list[{'9' * 5000}]", ["raised"]),
@@ -223,9 +273,71 @@ def test_exception_without_a_message_is_a_path_error():
     assert reason.startswith("CP140: element fn: ") and "NoMessage" in reason
 
 
+class NamelessError(Exception, metaclass=path_fakes.NamelessMeta):
+    pass
+
+
+class Nameless(metaclass=path_fakes.NamelessMeta):
+    """An object that is not callable. The names of its class cannot be read, and its attribute ``error`` raises."""
+
+    fn = property(lambda self: path_fakes.function, lambda self, value: None)
+
+    @property
+    def error(self):
+        raise NamelessError("no value")
+
+
+@pytest.mark.parametrize(
+    ("path", "requirement"),
+    [("x", "CP50"), ("x[key]", "CP30"), ("x[1]", "CP140"), ("x.fn", "CP15"), ("x.error", "CP140"), ("c[0]", "CP15")],
+)
+def test_class_whose_name_cannot_be_read_does_not_stop_the_other_paths(path, requirement):
+    class NamelessCallable(metaclass=path_fakes.NamelessMeta):
+        def __init_subclass__(cls):
+            raise ValueError("refused")
+
+        def __call__(self):
+            return 1
+
+    root = types.SimpleNamespace(x=Nameless(), c=[NamelessCallable()], good=path_fakes.Block())
+    resolution = None
+    try:
+        resolution = resolve_paths(root, [path, "good"])
+    except Exception:
+        pass  # pytest cannot show an exception whose class has no readable name, so the next line fails instead.
+    assert resolution is not None
+    assert list(resolution.paths) == ["good"]
+    assert resolution.errors[path].startswith(f"{requirement}: element ")
+
+
 def test_none_after_the_first_element_is_an_object_that_is_not_callable():
     root = types.SimpleNamespace(pipe=types.SimpleNamespace(vae=None))
     assert path_error(root, "pipe.vae").startswith("CP50: element vae: ")
+
+
+@pytest.mark.parametrize(
+    "case_ids", [["target.step"], ["view.step.missing", "target.step"], ["target.step", "view.step.missing"]]
+)
+def test_path_with_a_path_error_does_not_change_another_path(case_ids):
+    class Target:
+        def step(self):
+            return "requested"
+
+        def alternate(self):
+            return "wrong"
+
+    target = Target()
+
+    class View:
+        # The first read gives another method of target. During the attribute test, the read gives the wrapper.
+        @property
+        def step(self):
+            return vars(target).get("step", target.alternate)
+
+    resolution = resolve_paths(types.SimpleNamespace(view=View(), target=target), case_ids)
+    assert list(resolution.paths) == ["target.step"]
+    tracked = resolution.paths["target.step"][-1].tracked
+    assert tracked.owner is target and tracked.obj() == "requested"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -320,6 +432,7 @@ def test_attribute_rule_for_method_that_a_getattr_wrapper_forwards():
         (path_fakes.property_owner, "property"),
         (functools.partial(path_fakes.descriptor_owner, method="__set__"), "Descriptor"),
         (functools.partial(path_fakes.descriptor_owner, method="__delete__"), "Descriptor"),
+        (path_fakes.hidden_deleter_owner, "Field"),
     ],
 )
 def test_owner_refuses_the_wrapper(make_owner, part):
@@ -400,6 +513,34 @@ def test_attribute_rule_for_owner_whose_setattr_forwards():
     assert_same_state(vars(owner), {"wrapped": scheduler})
     assert vars(scheduler) == {}
     assert owner.step(1) == 2
+
+
+def test_attribute_rule_for_owner_whose_dictionary_hides_its_keys():
+    owner = path_fakes.KeyHidingOwner(fn=path_fakes.function)
+    tracked = last_tracked(types.SimpleNamespace(owner=owner), "owner.fn")
+    assert tracked.owner is owner and tracked.mechanism is Mechanism.ATTRIBUTE_WRAPPER
+    assert_same_state(path_fakes.stored_attributes(owner), {"fn": path_fakes.function})
+
+
+@pytest.mark.parametrize("metaclass", [type, path_fakes.HidingMeta])
+@pytest.mark.parametrize("name", ["own", "inherited"])
+def test_attribute_rule_for_a_class_as_the_owner(metaclass, name):
+    class Base:
+        def inherited(self):
+            return 1
+
+    class Owner(Base, metaclass=metaclass):
+        def own(self):
+            return 2
+
+    # Python 3.12 adds the key __annotations__ to a class at the first read, for example by functools.wraps. This read
+    # adds it before the comparison.
+    Owner.__annotations__
+    namespace = type.__dict__["__dict__"].__get__(Owner)
+    before = dict(namespace)
+    tracked = last_tracked(types.SimpleNamespace(owner=Owner), f"owner.{name}")
+    assert tracked.owner is Owner and tracked.mechanism is Mechanism.ATTRIBUTE_WRAPPER
+    assert_same_state(namespace, before)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -554,69 +695,142 @@ def test_attribute_test_restores_the_owner(path):
     assert_same_state(vars(owner), before)
 
 
+def forwarded_field():
+    owner = path_fakes.ReadForwarder(types.SimpleNamespace(wrapped=path_fakes.function, fn=lambda: "original"))
+    return owner, owner, "owner.wrapped", lambda: owner.fn()
+
+
+def forwarded_function():
+    owner = path_fakes.ReadForwarder(types.SimpleNamespace(fn=lambda: "original"))
+    return owner, owner, "owner.fn", lambda: owner.fn()
+
+
+def merged_dictionary():
+    owner = path_fakes.MergedDictForwarder(types.SimpleNamespace(fn=lambda: "original"))
+    return owner, owner, "owner.fn", lambda: owner.fn()
+
+
+def hidden_setter():
+    owner = path_fakes.hidden_setter_owner(lambda: "original")
+    return owner, owner, "owner.fn", lambda: owner.fn()
+
+
+def other_owner_with_empty_dictionary():
+    other = path_fakes.EmptyDictOwner()
+    other.fn = lambda: "original"
+    return other, types.SimpleNamespace(fn=other.method), "owner.fn", lambda: other.fn()
+
+
+def other_owner_with_key_hiding_dictionary():
+    other = path_fakes.KeyHidingOwner(fn=lambda: "original")
+    return other, types.SimpleNamespace(fn=other.method), "owner.fn", lambda: other.fn()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        forwarded_field,
+        forwarded_function,
+        merged_dictionary,
+        hidden_setter,
+        other_owner_with_empty_dictionary,
+        other_owner_with_key_hiding_dictionary,
+    ],
+)
+def test_path_checks_keep_the_state_of_an_owner_that_hides_writes(make):
+    # Only the state is required here, not whether the path has a path error.
+    owner, holder, path, call = make()
+    before = dict(path_fakes.stored_attributes(owner))
+    assert call() == "original"
+    resolve_paths(types.SimpleNamespace(owner=holder), [path])
+    assert_same_state(path_fakes.stored_attributes(owner), before)
+    assert call() == "original"
+
+
+def test_attribute_test_reads_through_the_path_between_the_write_and_the_undo():
+    other = Holder()
+    wrapper_there = []
+
+    class Recording:
+        @property
+        def cb(self):
+            wrapper_there.append("cb" in vars(other))
+            return other.method
+
+    path_error(types.SimpleNamespace(holder=Recording()), "holder.cb")
+    assert wrapper_there == [False, True]
+    assert vars(other) == {}
+
+
 def test_exception_of_the_undo_of_the_class_swap_test_passes(monkeypatch):
     error = RuntimeError("no way back")
-    fail_class_setter(monkeypatch, error, fail_at=2, after_change=False)
+    fail_helper(monkeypatch, "_set_class", error, fail_at=2, after_change=False)
     root = types.SimpleNamespace(pipe=path_fakes.CallableValue())
     with pytest.raises(RuntimeError) as caught:
         resolve_paths(root, ["pipe"])
     assert caught.value is error
 
 
-def test_exception_of_the_undo_of_the_attribute_test_passes():
-    # After the write, the first read of vars(owner) is the check, and the second read is the undo.
-    error = RuntimeError("no second read")
-    owner, _ = path_fakes.dict_failing_owner(path_fakes.function, fail_at=2, error=error)
-    with pytest.raises(RuntimeError) as caught:
-        resolve_paths(types.SimpleNamespace(owner=owner), ["owner.fn"])
-    assert caught.value is error
-
-
 @pytest.mark.parametrize(
     ("path", "helper", "fail_at"),
     [
-        ("pipe.scheduler.step", "_base_delete", 1),  # vars(owner) had no key, so the undo deletes
-        ("pipe.callback", "_base_set", 2),  # vars(owner) had the key; the first call writes the wrapper
+        ("pipe.callback", "_own_value", 3),  # the first two reads note the state and check the write
+        ("pipe.scheduler.step", "_base_delete", 1),  # the owner had no such key, so the undo deletes
+        ("pipe.callback", "_base_set", 2),  # the owner had the key; the first call writes the wrapper
     ],
 )
-def test_exception_of_the_restore_of_the_attribute_test_passes(monkeypatch, path, helper, fail_at):
-    error = RuntimeError("no restore")
-    original = getattr(ct, helper)
-    calls = 0
-
-    def failing(*args):
-        nonlocal calls
-        calls += 1
-        if calls == fail_at:
-            raise error
-        original(*args)
-
-    model = path_fakes.runner_model()
-    monkeypatch.setattr(ct, helper, failing)
+def test_exception_of_the_undo_of_the_attribute_test_passes(monkeypatch, path, helper, fail_at):
+    error = RuntimeError("no undo")
+    fail_helper(monkeypatch, helper, error, fail_at=fail_at)
     with pytest.raises(RuntimeError) as caught:
-        resolve_paths(model, [path])
+        resolve_paths(path_fakes.runner_model(), [path])
     assert caught.value is error
+
+
+def test_path_checks_keep_the_state_of_an_owner_whose_dictionary_is_a_slot():
+    other = path_fakes.SlotAsDictOwner()
+    other.cb = lambda: "original"
+    resolve_paths(types.SimpleNamespace(holder=types.SimpleNamespace(cb=other.method)), ["holder.cb"])
+    assert other.cb() == "original"
+    assert other.state == {}
+
+
+def test_undo_that_leaves_a_value_equal_to_the_original_raises(monkeypatch):
+    # The first call writes the wrapper. The undo does nothing, and the noted value is equal to the wrapper.
+    holder, other = Holder(), Holder()
+    holder.cb = other.method
+    other.cb = EqualToAll()
+    base_set, calls = ct._base_set, []
+
+    def first_only(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            base_set(*args)
+
+    monkeypatch.setattr(ct, "_base_set", first_only)
+    with pytest.raises(RuntimeError):
+        resolve_paths(types.SimpleNamespace(holder=holder), ["holder.cb"])
+
+
+def test_undo_without_effect_raises(monkeypatch):
+    # The model holds the test wrapper then, so the rank must not go on.
+    monkeypatch.setattr(ct, "_base_delete", lambda target, name: None)
+    with pytest.raises(RuntimeError):
+        resolve_paths(path_fakes.runner_model(), ["pipe.scheduler.step"])
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Exceptions of the steps of the tests (plan/step_10.md: 5.1)
 
 
-@pytest.mark.parametrize(
-    ("fail_at", "step"),
-    [
-        (0, "the owner object refuses the wrapper: the read of vars(owner)"),
-        (1, "the check of vars(owner) after the write"),
-    ],
-)
-def test_exception_of_a_read_of_the_instance_dictionary(fail_at, step):
-    owner, attributes = path_fakes.dict_failing_owner(
-        path_fakes.function, fail_at=fail_at, error=LookupError("no dictionary")
-    )
+@pytest.mark.parametrize(("fail_at", "step"), [(1, "refuses the wrapper"), (2, "after the write")])
+def test_exception_of_a_read_of_the_instance_dictionary(monkeypatch, fail_at, step):
+    fail_helper(monkeypatch, "_own_value", LookupError("no dictionary"), fail_at=fail_at)
+    owner = types.SimpleNamespace(fn=path_fakes.function)
     reason = path_error(types.SimpleNamespace(owner=owner), "owner.fn")
     assert reason.startswith("CP15: element fn: ")
-    assert f"attribute test: {step} raised LookupError: no dictionary" in reason
-    assert_same_state(attributes(), {"fn": path_fakes.function})
+    assert step in reason and "LookupError: no dictionary" in reason
+    assert_same_state(vars(owner), {"fn": path_fakes.function})
 
 
 def test_exception_of_the_creation_of_the_wrapper(monkeypatch):
@@ -639,11 +853,36 @@ def test_exception_of_the_write_of_the_wrapper(owner):
     assert "attribute test: the write of the wrapper raised TypeError: " in reason
 
 
+@pytest.mark.parametrize("path", ["pipe.scheduler.step", "pipe.callback"])
+def test_exception_after_the_change_of_the_attribute(monkeypatch, path):
+    # The owner has no key step and a key callback.
+    model = path_fakes.runner_model()
+    owner = functools.reduce(getattr, path.split(".")[:-1], model)
+    before = dict(vars(owner))
+    fail_helper(monkeypatch, "_base_set", ValueError("late"), fail_at=1, after_change=True)
+    reason = path_error(model, path)
+    assert reason.startswith("CP15: element ")
+    assert "attribute test: the write of the wrapper raised ValueError: late" in reason
+    assert_same_state(vars(owner), before)
+
+
+NOT_HELD = "after the write, the instance dictionary of the owner object does not hold the wrapper"
+
+
 def test_instance_dictionary_without_the_wrapper_after_the_write(monkeypatch):
     # CP85.3 permits the wrapper only in the instance dictionary of the owner.
     monkeypatch.setattr(ct, "_base_set", lambda target, name, value: None)
     reason = path_error(types.SimpleNamespace(owner=types.SimpleNamespace(fn=path_fakes.function)), "owner.fn")
-    assert "attribute test: after the write, vars(owner) does not hold the wrapper" in reason
+    assert NOT_HELD in reason
+    assert "the read through the path does not return the wrapper" in reason
+
+
+def test_exception_of_the_read_through_the_path_after_a_failed_check(monkeypatch):
+    monkeypatch.setattr(ct, "_base_set", lambda target, name, value: None)
+    root = types.SimpleNamespace(holder=SecondReadFails(Holder().method, LookupError("second read")))
+    reason = path_error(root, "holder.cb")
+    assert NOT_HELD in reason
+    assert "the read through the path raised LookupError: second read" in reason
 
 
 def test_instance_dictionary_with_a_value_equal_to_the_wrapper_after_the_write(monkeypatch):
@@ -651,8 +890,7 @@ def test_instance_dictionary_with_a_value_equal_to_the_wrapper_after_the_write(m
     holder, other = Holder(), Holder()
     holder.cb = other.method
     other.cb = EqualToAll()
-    reason = path_error(types.SimpleNamespace(holder=holder), "holder.cb")
-    assert "attribute test: after the write, vars(owner) does not hold the wrapper" in reason
+    assert NOT_HELD in path_error(types.SimpleNamespace(holder=holder), "holder.cb")
 
 
 class SecondReadFails:
@@ -685,23 +923,20 @@ def test_base_exception_passes_after_the_undo():
     assert vars(other) == {}
 
 
-@pytest.mark.parametrize(
-    ("value", "failure"),
-    [
-        (path_fakes.function, "cannot make the class swap subclass of function: TypeError: "),
-        (functools.partial(path_fakes.function), "the change of the class raised TypeError: "),
-    ],
-)
-def test_exception_of_the_class_swap_test(value, failure):
+def test_exception_of_the_creation_of_the_subclass():
+    class Refusing(path_fakes.CallableValue):
+        def __init_subclass__(cls):
+            raise ValueError("refused")
+
     # The element ends with an index, so the class swap test alone decides.
-    reason = path_error(types.SimpleNamespace(fns=[value]), "fns[0]")
-    assert reason.startswith("CP15: element fns[0]: ")
-    assert f"class swap test: {failure}" in reason
+    reason = path_error(types.SimpleNamespace(objs=[Refusing()]), "objs[0]")
+    assert reason.startswith("CP15: element objs[0]: ")
+    assert "class swap test: cannot make the class swap subclass" in reason and "ValueError: refused" in reason
 
 
 @pytest.mark.parametrize("after_change", [False, True])
 def test_any_exception_of_the_change_of_the_class(monkeypatch, after_change):
-    fail_class_setter(monkeypatch, ValueError("no swap"), fail_at=1, after_change=after_change)
+    fail_helper(monkeypatch, "_set_class", ValueError("no swap"), fail_at=1, after_change=after_change)
     obj = path_fakes.CallableValue()
     reason = path_error(types.SimpleNamespace(objs=[obj]), "objs[0]")
     assert "class swap test: the change of the class raised ValueError: no swap" in reason
@@ -721,12 +956,14 @@ def test_caught_exceptions_do_not_keep_objects_alive():
             references.append(weakref.ref(local))
             raise ValueError("no attribute")
 
+    was_enabled = gc.isenabled()
     gc.disable()
     try:
         resolution = resolve_paths(types.SimpleNamespace(pipe=Raising()), ["pipe.fn"])
         assert resolution.errors and references[0]() is None
     finally:
-        gc.enable()
+        if was_enabled:
+            gc.enable()
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -752,11 +989,38 @@ def test_paths_to_one_attribute_share_the_tracked_element():
     assert paths[case_ids[0]][-1].tracked is paths[case_ids[1]][-1].tracked
 
 
+def test_elements_with_one_identity_hold_the_object_of_their_own_path():
+    # Each read of a method gives a new bound method.
+    model = path_fakes.runner_model()
+    seen = []
+
+    class Recording:
+        @property
+        def step(self):
+            seen.append(vars(model.pipe.scheduler).get("step", model.pipe.scheduler.step))
+            return seen[-1]
+
+    model.recording = Recording()
+    case_ids = ["pipe.scheduler.step:1", "recording.step:2"]
+    paths = resolve_paths(model, case_ids).paths
+    first, second = (paths[case_id][-1] for case_id in case_ids)
+    assert first.tracked is second.tracked
+    assert second.obj is seen[0] and second.obj is not first.obj
+
+
 def test_one_function_under_two_names_gives_two_tracked_elements():
     owner = types.SimpleNamespace(first=path_fakes.function, second=path_fakes.function)
     case_ids = ["owner.first", "owner.second"]
     paths = resolve_paths(types.SimpleNamespace(owner=owner), case_ids).paths
     assert paths[case_ids[0]][-1].tracked is not paths[case_ids[1]][-1].tracked
+
+
+def test_one_function_on_two_owners_gives_two_tracked_elements():
+    first, second = (types.SimpleNamespace(fn=path_fakes.function) for _ in range(2))
+    case_ids = ["first.fn", "second.fn"]
+    paths = resolve_paths(types.SimpleNamespace(first=first, second=second), case_ids).paths
+    assert paths["first.fn"][-1].tracked.owner is first
+    assert paths["second.fn"][-1].tracked.owner is second
 
 
 def test_no_hash_and_no_eq_of_model_objects():
@@ -782,16 +1046,20 @@ def test_no_hash_and_no_eq_of_model_objects():
     assert method.tracked.owner is obj
     assert first.tracked != method.tracked
     assert len({first.tracked, second.tracked, method.tracked}) == 2
+    assert first != second and len({first, second, method}) == 3  # the resolved elements, which also hold the objects
 
 
-def test_resolution_keeps_the_objects_alive():
-    # Without a strong reference, Python could give the id() of an object to another object.
-    root = types.SimpleNamespace(pipe=path_fakes.Pipeline(callback=path_fakes.function))
-    reference = weakref.ref(root.pipe)
-    resolution = resolve_paths(root, ["pipe.callback"])
-    del root.pipe
+def test_tracked_element_keeps_its_owner_alive():
+    # Without a strong reference, Python could give the id() of the owner to another object. Only the tracked element is
+    # left here, because the other elements of the path also hold the owner. The function does not refer to the owner.
+    root = types.SimpleNamespace(owner=Holder())
+    root.owner.fn = path_fakes.function
+    reference = weakref.ref(root.owner)
+    tracked = last_tracked(root, "owner.fn")
+    del root
     gc.collect()
-    assert reference() is resolution.paths["pipe.callback"][1].tracked.owner
+    assert reference() is not None
+    assert tracked.owner is reference()
 
 
 def test_objects_that_a_path_makes_at_each_read_get_their_own_tracked_elements():
@@ -811,4 +1079,5 @@ def test_repr_of_the_resolution_does_not_contain_the_model_objects():
             raise AssertionError("__repr__ called")
 
     root = types.SimpleNamespace(pipe=NoRepr(callback=path_fakes.function))
-    assert "ATTRIBUTE_WRAPPER" in repr(resolve_paths(root, ["pipe.callback"]))
+    root.pipe.stage = types.SimpleNamespace(pipe=root.pipe)
+    repr(resolve_paths(root, ["pipe.callback", "pipe.stage.pipe"]))

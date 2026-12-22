@@ -7,6 +7,7 @@ Benchmark scripts can reuse this module (requirements_HL.md: HL100): it reads an
 files, and it does not use pytest (component_paths_1.md: 1.4).
 """
 
+from collections import ChainMap
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 import enum
@@ -29,6 +30,12 @@ It is a private object and not ``None``, because an observer can return ``None``
 """
 
 
+def _class_name(cls: type) -> str:
+    """The ``__qualname__`` of ``cls``, for the text of a reason. It runs no code of the metaclass, which could raise and
+    so end the checks of all paths."""
+    return type.__dict__["__qualname__"].__get__(cls)
+
+
 def _exception_text(exception: Exception) -> str:
     """The text ``<type>: <message>`` of ``exception``.
 
@@ -40,7 +47,9 @@ def _exception_text(exception: Exception) -> str:
     except Exception:
         # The exception comes from code of the model. Its __str__ must not hide the failure that the text describes.
         message = "(no message, because str() of the exception raised)"
-    return f"{type(exception).__name__}: {message}"
+    # The short name, read as in _class_name().
+    name = type.__dict__["__name__"].__get__(type(exception))
+    return f"{name}: {message}"
 
 
 def _base_set(target: object, name: str, value: object) -> None:
@@ -57,6 +66,55 @@ def _base_delete(target: object, name: str) -> None:
     """Delete the attribute ``name`` of ``target`` with the base deleter (component_paths_5.md: 5.1.7)."""
     base = type if issubclass(type(target), type) else object
     base.__delattr__(target, name)
+
+
+_NO_KEY = object()
+"""Marks that the instance dictionary of an owner object has no key for the attribute."""
+
+
+def _mro(cls: type) -> tuple[type, ...]:
+    """The real method resolution order of ``cls``, also if its metaclass overrides the read of ``__mro__``."""
+    return type.__dict__["__mro__"].__get__(cls)
+
+
+def _namespace(cls: type) -> types.MappingProxyType:
+    """The real ``__dict__`` of the class ``cls``, also if its metaclass overrides the read of ``__dict__``."""
+    return type.__dict__["__dict__"].__get__(cls)
+
+
+def _find_in_mro(cls: type, name: str) -> tuple[type, object] | None:
+    """The first class in the MRO of ``cls`` that defines ``name``, and the object that it defines there.
+
+    This is the definition that Python itself uses. ``hasattr()`` and ``getattr()`` are not used, because a metaclass
+    can hide a definition from them (_facts/owner-probe-hidden-writes.md).
+    """
+    for base in _mro(cls):
+        namespace = _namespace(base)
+        if name in namespace:
+            return base, namespace[name]
+    return None
+
+
+def _own_value(owner: object, name: str) -> object:
+    """The value under the key ``name`` in the instance dictionary of ``owner``, or ``_NO_KEY``.
+
+    It runs no code of ``owner``, so it sees each write of ``_base_set()``. ``vars(owner)`` is not used, because a
+    ``__getattribute__`` or a ``__dict__`` of the class can make it give another dictionary
+    (_facts/instance-dict-without-vars.md). Raises ``TypeError`` if it cannot find the instance dictionary.
+    """
+    if issubclass(type(owner), type):
+        return _namespace(owner).get(name, _NO_KEY)
+    found = _find_in_mro(type(owner), "__dict__")
+    if found is None:
+        raise TypeError(f"an object of the type {_class_name(type(owner))} has no instance dictionary")
+    cls, descriptor = found
+    built_in = type(descriptor) in (types.GetSetDescriptorType, types.MemberDescriptorType)
+    # The descriptor of a slot is also a member descriptor, and a class can define its __dict__ with it. Its name differs
+    # (_facts/dict-slot-alias-hides-writes.md).
+    if not built_in or descriptor.__name__ != "__dict__":
+        raise TypeError(f"the class {_class_name(cls)} defines its own __dict__, which hides the instance dictionary")
+    # dict.get, because the instance dictionary can be an object of a dict subclass that overrides get().
+    return dict.get(descriptor.__get__(owner), name, _NO_KEY)
 
 
 def _set_class(obj: object, cls: type) -> None:
@@ -190,7 +248,7 @@ class _SubclassTable:
                 entry = (cls, None, _exception_text(exception))
             self._entries[id(cls)] = entry
         if entry[1] is None:
-            raise TypeError(f"cannot make the class swap subclass of {cls.__qualname__}: {entry[2]}")
+            raise TypeError(f"cannot make the class swap subclass of {_class_name(cls)}: {entry[2]}")
         return entry[1]
 
 
@@ -240,7 +298,11 @@ class _CallOverride:
 
 
 def _make_subclass(cls: type, table: _SubclassTable) -> type:
-    """Make the class swap subclass of ``cls`` whose override finds the call handler in ``table``."""
+    """Make the class swap subclass of ``cls`` whose override finds the call handler in ``table``.
+
+    Raises ``TypeError`` if the made class would not intercept the calls (component_paths_5.md: 5.3.2.6). Another
+    exception of the creation passes to the caller.
+    """
     declaration = inspect.getattr_static(cls, "__call__")
     if isinstance(declaration, types.FunctionType):
         # A plain function gets a function override, because the descriptor makes a new function at each call.
@@ -263,7 +325,15 @@ def _make_subclass(cls: type, table: _SubclassTable) -> type:
         "__slots__": (),
         "__call__": override,
     }
-    return type(cls)(cls.__name__, (cls,), namespace)
+    subclass = type(cls)(cls.__name__, (cls,), namespace)
+    # The metaclass or __init_subclass__ of cls can give another result than the requested class
+    # (_facts/swap-missing-override.md). The comparison uses `is`, because a metaclass can override __eq__.
+    if subclass is cls or not any(base is cls for base in _mro(subclass)):
+        raise TypeError("the metaclass did not return a new subclass")
+    found = _find_in_mro(subclass, "__call__")
+    if found is None or found[1] is not override:
+        raise TypeError("the calls of the new subclass do not reach its override of __call__")
+    return subclass
 
 
 def _install_class_swap(obj: object, table: _SubclassTable, handler: _CallHandler) -> None:
@@ -347,10 +417,17 @@ class TrackedElement:
 
 @dataclass(frozen=True)
 class ResolvedElement:
-    """One element of one resolved path: ``parsed`` as the path writes it, and ``tracked``, which is ``None`` if the
-    object of the element is not callable (component_paths_3.md: 3.1.4)."""
+    """One element of one resolved path: ``parsed`` as the path writes it, ``obj``, the object that this path reached,
+    and ``tracked``, which is ``None`` if ``obj`` is not callable (component_paths_3.md: 3.1.4).
+
+    For the attribute rule, ``obj`` can be another object than ``tracked.obj``: each read of a method gives a new bound
+    method, and paths with the same identity share ``tracked``. The original value is ``tracked.obj``.
+    """
 
     parsed: PathElement
+    # Not in the repr, as the model objects of TrackedElement, and not in the comparison and the hash, which would run
+    # __eq__ and __hash__ of a model object (CP85.4).
+    obj: Any = field(repr=False, compare=False)
     tracked: TrackedElement | None
 
 
@@ -370,10 +447,6 @@ class PathResolution:
 
 class _PathError(Exception):
     """A path error of one path. The message is the reason (component_paths_4.md: 4.5)."""
-
-
-_NO_KEY = object()
-"""Marks that the instance dictionary of an owner object has no key for the attribute."""
 
 
 def _class_swap_refusal(obj: object, table: _SubclassTable) -> str | None:
@@ -402,55 +475,60 @@ def _attribute_wrapper_refusal(previous: object, owner: object, name: str, obj: 
     """Make the attribute test (component_paths_4.md: 4.2.4.3) of the object ``obj``, which the path reads as the
     attribute ``name`` of ``previous`` and whose owner object is ``owner``.
 
-    Returns ``None`` if the attribute rule applies, and otherwise why not. ``vars(owner)`` has its original state
-    under the key ``name`` afterwards. If ``vars(owner)`` does not give the instance dictionary of ``owner``, the test
-    wrapper can stay on ``owner`` (known_limitations.md: 50). An exception of the undo passes to the caller.
+    Returns ``None`` if the attribute rule applies, and otherwise why not. The instance dictionary of ``owner`` has its
+    original state under the key ``name`` afterwards (exceptions: known_limitations.md: 50). An exception of the undo
+    passes to the caller.
     """
     try:
-        noted = vars(owner).get(name, _NO_KEY)
+        noted = _own_value(owner, name)
     except Exception as exception:
-        return f"the owner object refuses the wrapper: the read of vars(owner) raised {_exception_text(exception)}"
+        return (
+            f"the owner object refuses the wrapper: the read of its instance dictionary raised "
+            f"{_exception_text(exception)}"
+        )
     # The first class that defines the name decides, as in the attribute lookup of Python. A write to a property, a
-    # slot or a similar object would run its code and not go into vars(owner) (CP85.3).
-    for cls in type(owner).__mro__:
-        if name in cls.__dict__:
-            kind = type(cls.__dict__[name])
-            if hasattr(kind, "__set__") or hasattr(kind, "__delete__"):
-                return (
-                    f"the owner object refuses the wrapper: its class {cls.__qualname__} defines the attribute with "
-                    f"an object of the type {kind.__qualname__}, which has __set__ or __delete__"
-                )
-            break
+    # slot or a similar object would run its code and not go into the instance dictionary (CP85.3).
+    found = _find_in_mro(type(owner), name)
+    if found is not None:
+        cls, kind = found[0], type(found[1])
+        if _find_in_mro(kind, "__set__") is not None or _find_in_mro(kind, "__delete__") is not None:
+            return (
+                f"the owner object refuses the wrapper: its class {_class_name(cls)} defines the attribute with an "
+                f"object of the type {_class_name(kind)}, which has __set__ or __delete__"
+            )
     try:
         wrapper = _make_attribute_wrapper(obj, None)
     except Exception as exception:
         return f"the creation of the wrapper raised {_exception_text(exception)}"
 
+    failures = []
     step = "the write of the wrapper"
     try:
         _base_set(owner, name, wrapper)
-        step = "the check of vars(owner) after the write"
-        if vars(owner).get(name) is not wrapper:
-            # vars(owner) does not give the instance dictionary, for example because the class of the owner defines its
-            # own __dict__. The undo below then sees no change, so the wrapper stays on the owner
-            # (known_limitations.md: 50).
-            return "after the write, vars(owner) does not hold the wrapper"
+        step = "the check of the instance dictionary after the write"
+        if _own_value(owner, name) is not wrapper:
+            failures.append("after the write, the instance dictionary of the owner object does not hold the wrapper")
         # On previous and not on owner: only this read shows that the path leads to the wrapper
         # (component_paths_4.md: 4.2."Reason for the read through the path").
         step = "the read through the path"
         if getattr(previous, name) is not wrapper:
-            return "the read through the path does not return the wrapper"
+            failures.append("the read through the path does not return the wrapper")
     except Exception as exception:
-        return f"{step} raised {_exception_text(exception)}"
+        failures.append(f"{step} raised {_exception_text(exception)}")
     finally:
-        # Also after an exception of the write, which can come after the change. The undo does not write into
-        # vars(owner), because vars() of a class is read-only.
-        if vars(owner).get(name, _NO_KEY) is not noted:
+        # Also after an exception of the write, which can come after the change. The undo does not write into the
+        # dictionary itself, because the dictionary of a class is read-only.
+        if _own_value(owner, name) is not noted:
             if noted is _NO_KEY:
                 _base_delete(owner, name)
             else:
                 _base_set(owner, name, noted)
-    return None
+            if _own_value(owner, name) is not noted:
+                raise RuntimeError(
+                    f"the undo of the attribute test did not restore the attribute {name} of an object of the type "
+                    f"{_class_name(type(owner))}"
+                )
+    return ", and ".join(failures) or None
 
 
 def _object_of(element: PathElement, previous: object, *, first: bool) -> Any:
@@ -471,11 +549,13 @@ def _object_of(element: PathElement, previous: object, *, first: bool) -> Any:
             f"CP40: element {element.text}: the attribute {element.name} of the runner model object holds None"
         )
     for index in element.indexes:
-        is_module_dict = isinstance(obj, torch.nn.ModuleDict)
+        # type(obj), because isinstance() also reads the __class__ that the object gives, which can name another class
+        # or raise (_facts/moduledict-proxy-index.md).
+        is_module_dict = issubclass(type(obj), torch.nn.ModuleDict)
         if not is_module_dict and not re.fullmatch("-?[0-9]+", index):
             raise _PathError(
                 f"CP30: element {element.text}: [{index}] is not an integer, and it indexes an object of the type "
-                f"{type(obj).__qualname__}, which is not an nn.ModuleDict"
+                f"{_class_name(type(obj))}, which is not an nn.ModuleDict"
             )
         try:
             # int() is inside the try, because it refuses a text with more digits than a limit of Python.
@@ -507,7 +587,7 @@ def _track(element: PathElement, previous: object, obj: Any, table: _SubclassTab
         if attribute_refusal is None:
             return TrackedElement(obj, Mechanism.ATTRIBUTE_WRAPPER, owner, element.name)
     raise _PathError(
-        f"CP15: element {element.text}: no rule applies to its object of the type {type(obj).__qualname__}; "
+        f"CP15: element {element.text}: no rule applies to its object of the type {_class_name(type(obj))}; "
         f"class swap test: {class_swap_refusal}; attribute test: {attribute_refusal}"
     )
 
@@ -520,9 +600,13 @@ def _resolve_elements(
 ) -> tuple[ResolvedElement, ...]:
     """Go through the elements of one path from left to right (component_paths_4.md: 4.2).
 
-    ``tracked_elements`` holds the tracked elements of all paths by their identity; the function adds the new ones.
-    Raises ``_PathError`` at the first path error.
+    ``tracked_elements`` holds the tracked elements of the paths without a path error by their identity; the function
+    adds the new ones. Raises ``_PathError`` at the first path error, and then adds none: an element of a wrong path can
+    hold another original value than a valid path with the same identity reaches.
     """
+    new_elements: dict[tuple[int, str | None], TrackedElement] = {}
+    # ChainMap writes only into its first mapping.
+    known_elements = ChainMap(new_elements, tracked_elements)
     resolved = []
     previous = root
     for position, element in enumerate(elements):
@@ -534,15 +618,16 @@ def _resolve_elements(
             # so a key of the object rule never equals a key of the attribute rule.
             interception_object = tracked.owner if tracked.mechanism is Mechanism.ATTRIBUTE_WRAPPER else obj
             key = (id(interception_object), tracked.name)
-            tracked = tracked_elements.setdefault(key, tracked)
+            tracked = known_elements.setdefault(key, tracked)
         elif element.call_number is not None or position == len(elements) - 1:
             role = "it has a call number" if element.call_number is not None else "it is the last element"
             raise _PathError(
-                f"CP50: element {element.text}: {role}, but its object of the type {type(obj).__qualname__} is not "
+                f"CP50: element {element.text}: {role}, but its object of the type {_class_name(type(obj))} is not "
                 f"callable"
             )
-        resolved.append(ResolvedElement(element, tracked))
+        resolved.append(ResolvedElement(element, obj, tracked))
         previous = obj
+    tracked_elements.update(new_elements)
     return tuple(resolved)
 
 
@@ -551,7 +636,7 @@ def resolve_paths(root: object, case_ids: Sequence[str]) -> PathResolution:
     element (component_paths_4.md: 4.2).
 
     ``case_ids`` are in the order of ``components``. The function changes objects of the model to test the rules, and
-    undoes each change at once, except in the case of known_limitations.md: 50. An exception that is not a path error
+    undoes each change at once (exceptions: known_limitations.md: 50). An exception that is not a path error
     passes to the caller: the ``ValueError`` of ``parse_component_path()`` for a wrong case identifier, and an
     exception of an undo (component_paths_4.md: 4.1.6).
     """

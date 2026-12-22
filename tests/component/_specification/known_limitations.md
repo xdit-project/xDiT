@@ -482,24 +482,45 @@ Backlinks:
 1. component_paths_5.md: 5.3.2.4
 2. [_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)
 
-## 50 Owners for which `vars()` does not give the instance dictionary
+## 50 Owners whose instance dictionary the path checks cannot find or verify
 
-`vars(owner)` can give another dictionary than the instance dictionary into which Python writes the attributes, for example if the class of the owner defines its own `__dict__`, or a `__getattribute__` that forwards the reads to another object. The attribute test (component_paths_4.md: 4.2.4.3) then writes its test wrapper, does not find it in `vars(owner)`, and gives the path a path error. Its undo also sees no change in `vars(owner)`, so the test wrapper stays on the owner. If the attribute of the owner held the object of the element, the test wrapper only calls this object. But if the owner is not the object before the element, for example for `holder.cb = other.method`, the test wrapper calls `other.method`, and it can replace another value that `other.cb` held. This value is then lost, and the behavior of the model can change. The undo does not delete the attribute, because it cannot know if the instance dictionary held a value under this name before the test. A search found no class in `xfuser/` or diffusers that defines `__dict__` or `__getattribute__`.
+The attribute test (component_paths_4.md: 4.2.4.3) writes a test wrapper into the instance dictionary of the owner object and undoes this write. No xDiT path with these limits is known:
+
+1. The class of the owner defines its own `__dict__`: the path gets a path error, although a wrapper could work.
+2. A C extension type has a `__dict__` descriptor that gives another dictionary than the one into which Python writes: the path gets a path error, and the test wrapper can stay on the owner.
+3. The read through the path runs a property or a `__getattr__` of the model: the undo does not restore other changes that this code makes.
+4. The object of an element is a class: Python 3.12 can add the key `__annotations__` to it, and the undo does not remove this key.
+5. The path ends with `__new__` of a class that inherits `__new__` from `object`: after the undo, calls of the class or of its subclasses with arguments can raise `TypeError`.
 
 Backlinks:
 1. component_paths_4.md: 4.2.4.3.5
 2. [_facts/own-class-attribute-swap.md](_facts/own-class-attribute-swap.md): fact 4
-3. [_facts/hidden-dict-owner-writes.md](_facts/hidden-dict-owner-writes.md)
+3. [_facts/instance-dict-without-vars.md](_facts/instance-dict-without-vars.md)
+4. [_facts/class-new-undo-breaks-init.md](_facts/class-new-undo-breaks-init.md)
 
-## 51 Paths through a function or through a class
+## 51 Paths through a class, and functions that hold each other
 
-Two kinds of paths pass the path checks, but their attribute wrappers do not work. No xDiT path of these kinds is known.
+No xDiT path of these kinds is known. In items 1-4, the path is `a.c.s`, where `c` holds the class `C`:
 
-First, a path that goes on after a function, for example `a.f.g`, where `g` is a function that is stored on the function `f`. The wrapper of `f` gets a copy of the attributes of `f`, also of the original `g`. If the tracker installs the wrapper of `f` before the wrapper of `g`, the calls of `a.f.g` do not reach the wrapper of `g`, and the case can get NOT_REACHED.
-
-Second, a path through a class to a static method or a class method, for example `a.c.s`, where the attribute `c` holds a class. The wrapper of `s` is a plain function on the class, so after the installation a call of `s` on an object of the class raises `TypeError`. If the class does not permit a class swap, for example because its metaclass is `type`, `c` also gets an attribute wrapper, which is a plain function. Then `isinstance(x, a.c)` raises `TypeError`, and a call `a.c.s(...)` does not reach the wrapper of `s` or raises an exception. Thus the run of the model can fail, although it works without the harness, or the case can get NOT_REACHED.
+1. Calls of `s` through objects of `C` and through subclasses of `C` also count, although CP15.2 counts only the reads on `C`.
+2. `s` is a class method: a call through a subclass, also with `super()`, gets `C` as `cls`, without an exception. The same applies to a method that the metaclass of `C` defines.
+3. `C.s(obj, x)` and `obj.s(x)` can differ, for example for `functools.singledispatchmethod`: a call through an object can raise or give another result.
+4. `C` does not permit a class swap, so `c` also gets an attribute wrapper: `isinstance(x, a.c)` raises `TypeError`, and class methods and inherited attributes without their own wrapper fail through `a.c`.
+5. Two functions hold each other (`f.g = g`, `g.f = f`): some calls miss their wrapper in every installation order.
 
 Backlinks:
 1. component_paths_4.md: 4.2.4.3
 2. component_paths_5.md: 5.4.2
-3. [_facts/attr-wrapper-accepted-misses.md](_facts/attr-wrapper-accepted-misses.md): facts 2-3
+3. [_facts/attr-wrapper-accepted-misses.md](_facts/attr-wrapper-accepted-misses.md): fact 3
+4. [_facts/class-owner-wrapper-binding.md](_facts/class-owner-wrapper-binding.md)
+5. [_facts/class-owner-c-classmethod.md](_facts/class-owner-c-classmethod.md)
+6. component_paths_5.md: 5.1.1
+7. [_facts/class-owner-dispatch-binding.md](_facts/class-owner-dispatch-binding.md)
+
+## 52 Valid paths with one identity share the first original value
+
+Two paths with the same owner object and attribute name reach the same tracked element (component_paths_3.md: 3.3.2). Its original value is the object that the first of these paths without a path error of stage 1 gave. If a later path gives another object, for example because a property returns different methods of one object, the wrapper and the replay (component_paths_5.md: 5.7.3) still use the first object. The calls of the later path then run another function than without the harness. The first path has this effect also if stage 2 or 3 gives it a path error. No xDiT class with such a property is known.
+
+Backlinks:
+1. component_paths_4.md: 4.2
+2. component_paths_5.md: 5.4.1

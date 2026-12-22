@@ -169,7 +169,7 @@ for how in SET:
     print("registered component=partial ", r, "config same:", cfg(q) == k0)
     m = Mod()
     for n in ("forward", "helper", "act"): print("module." + n.ljust(22), test(m, n, how))
-    h = types.SimpleNamespace(); 
+    h = types.SimpleNamespace();
     class Holder(torch.nn.Module):
         pass
     x = Mod(); y = Mod(); object.__setattr__(y, "child", y.helper) # name clash with a child module

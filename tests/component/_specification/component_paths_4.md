@@ -21,7 +21,7 @@ See [component_paths.md](component_paths.md)
       `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` for each of them (CP140, [requirements_HLS.md](requirements_HLS.md): HLS17.18). Such a case
       gets no interception and no NOT_REACHED (RL60).
    2. The resolved paths without a path error, with the objects, the rules, the owner objects and the parents of
-      their elements. `CallTracker` uses them ([component_paths_5.md](component_paths_5.md): 5).
+      their elements. An element that is not callable has only its object. `CallTracker` uses them ([component_paths_5.md](component_paths_5.md): 5).
    3. The subclass table of component_paths_5.md: 5.3.2.5: a private object of `harness/call_tracking.py` that `resolve_paths()`
       creates. Its keys are `id(cls)` of the original classes, and it keeps a strong reference to each class, so that
       Python cannot give the `id` of a class to another object while the table lives. `CallTracker` takes the table
@@ -45,9 +45,9 @@ model object. For each element:
    `--task refine`
    ([lingbot_video.py:192-195](../../../xfuser/model_executor/models/runner_models/lingbot_video.py#L192-L195)).
 2. **Each text in brackets.**
-   1. If `obj` is an `nn.ModuleDict`, `obj = obj[text]`: the text is the key, also when it has only digits. Example:
+   1. If the class of `obj` is a subclass of `nn.ModuleDict` (`issubclass(type(obj), torch.nn.ModuleDict)`), `obj = obj[text]`: the text is the key, also when it has only digits. Example:
       the keys `str(i)` in
-      [bridge.py:176-190](../../../xfuser/model_executor/models/customized/prism/bridge.py#L176-L190).
+      [bridge.py:176-190](../../../xfuser/model_executor/models/customized/prism/bridge.py#L176-L190). `isinstance()` is not used, because it also reads the `__class__` that the object gives, which can name another class or raise ([moduledict-proxy-index.md](_facts/moduledict-proxy-index.md)).
    2. Otherwise, the text must match `-?[0-9]+`, and `obj = obj[int(text)]`. This is Python indexing, so a negative
       number counts from the end.
    3. A text that is not an integer on another object, or an exception of the indexing, is a path error. Other
@@ -57,24 +57,25 @@ model object. For each element:
    CP50). Otherwise the path has a path error.
 4. **Rule.** For a callable element, the rank finds the rule ([component_paths_3.md](component_paths_3.md): 3.2):
    1. If the class of `obj` is a subclass of `torch.nn.Module` (`issubclass(type(obj), torch.nn.Module)`): the object rule with hooks. The rank does not test the hooks. `isinstance()` is not used, because it also accepts an object whose class only gives a module class as its `__class__`, and the hooks then do not get the calls of this object ([module-proxy-misses-hooks.md](_facts/module-proxy-misses-hooks.md)).
-   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (component_paths_5.md: 5.3.2), sets the class of `obj` to it with the class setter (component_paths_5.md: 5.1.8), and then sets it back to the original class in the same way. If the subclass cannot be made,
+   2. Otherwise, the class swap test: the rank gets the subclass of `type(obj)` (component_paths_5.md: 5.3.2), sets the class of `obj` to it with the class setter (component_paths_5.md: 5.1.8), and then sets it back to the original class in the same way. If the subclass cannot be made (component_paths_5.md: 5.3.2.6),
       or if the assignment raises an exception, the object rule does not apply (CP85.2.3).
    3. Otherwise, if the element ends with a name, the attribute test (CP15, CP85.3):
-      1. The rank finds the owner object (component_paths_3.md: 3.2). The owner refuses the wrapper, and the test ends, if
-         `vars(owner)` raises `TypeError`, or if the first class in `type(owner).__mro__` whose `__dict__` has the key
-         `name` holds there an object whose type has `__set__` or `__delete__`, for example a property or a slot.
-      2. It notes whether `vars(owner)` has the key `name`, and its value.
-      3. It writes a test wrapper, made as in component_paths_5.md: 5.4, to the attribute `name` of the owner with the base setter. Then it notes whether
-         `vars(owner)` holds the wrapper under the key `name`.
-      4. It reads `getattr(previous, name)`: through the path, on the object before the element (CP15).
-      5. If `vars(owner)` has another state under the key `name` than noted in item: 4.2.4.3.2, it restores that state: it writes the noted value with the base setter, or deletes the attribute with the base deleter if there was no key. It does not
-         assign to `vars(owner)`, because `vars()` of a class, for example the owner of a classmethod, is read-only.
-         Because item: 4.2.4.3.1 found no such object on the class, and the base setter and the base deleter run no `__setattr__` or `__delattr__` of the class, both calls change only `vars(owner)`. If the write raised
-         before it changed `vars(owner)`, there is nothing to undo. Exception: if `vars(owner)` does not give the instance dictionary of the owner, the wrapper can stay on the owner ([known_limitations.md](known_limitations.md): 50).
-      6. The attribute rule applies if the write did not raise, `vars(owner)` held the wrapper, and the read returned
-         the test wrapper itself (`is`).
+      1. The rank finds the owner object (component_paths_3.md: 3.2) and its *instance dictionary*, the dictionary into which the base setter writes. For a class, this is the namespace of the class. For another object, it is the dictionary that the built-in descriptor `__dict__` gives: the first class in the method resolution order (MRO) of `type(owner)` that defines `__dict__` must define it with an object of the type `types.GetSetDescriptorType` or `types.MemberDescriptorType` whose `__name__` is `__dict__`. The descriptor of a slot has the same type but another name, and a class can define its `__dict__` with it ([dict-slot-alias-hides-writes.md](_facts/dict-slot-alias-hides-writes.md)). The rank reads the MRO and the class namespaces with the descriptors of `type`, and it reads the instance dictionary with the methods of `dict`, so no code of the owner or of its classes runs. `vars(owner)` is not used, because it runs a `__getattribute__` or a `__dict__` of the class and can give another dictionary; the undo then misses the write ([instance-dict-without-vars.md](_facts/instance-dict-without-vars.md), [hidden-dict-owner-writes.md](_facts/hidden-dict-owner-writes.md)).
+         The owner refuses the wrapper, and the test ends before a change, if the rank does not find the instance dictionary, or if the first class in the MRO of `type(owner)` that defines `name` holds there an object whose type defines `__set__` or `__delete__` in its MRO, for example a property or a slot. `hasattr()` is not used, because a metaclass can hide these methods from it ([owner-probe-hidden-writes.md](_facts/owner-probe-hidden-writes.md)).
+      2. It notes whether the instance dictionary has the key `name`, and its value.
+      3. It writes a test wrapper, made as in component_paths_5.md: 5.4, to the attribute `name` of the owner with the base setter. It always writes the wrapper itself, also where the tracker writes `staticmethod(<wrapper>)` (component_paths_5.md: 5.4.2). Reason: for a class method that the path reads through an object, the read of `staticmethod(<wrapper>)` returns the wrapper, so item: 4.2.4.3.6 would accept a path that needs a path error (item: 4.2."Reason for the read through the path"). Then it notes whether
+         the instance dictionary holds the wrapper under the key `name`.
+      4. It reads `getattr(previous, name)`: through the path, on the object before the element (CP15), also if the instance dictionary does not hold the wrapper.
+      5. If the instance dictionary has another state under the key `name` than noted in item: 4.2.4.3.2, it restores that state: it writes the noted value with the base setter, or deletes the attribute with the base deleter if there was no key. It does not
+         write into the dictionary itself, because the namespace of a class, for example the owner of a classmethod, is read-only.
+         Because item: 4.2.4.3.1 found no such object on the class, and the base setter and the base deleter run no `__setattr__` or `__delattr__` of the class, both calls change only the instance dictionary. If the write raised
+         before it changed the instance dictionary, there is nothing to undo. After the restore, the rank compares the state with the noted state by identity (`is`). Another state is an exception of the undo (item: 4.1.6). Exceptions: [known_limitations.md](known_limitations.md): 50.
+      6. The attribute rule applies if the write did not raise, the instance dictionary held the wrapper, and the read returned
+         the test wrapper itself (`is`). Otherwise the reason names each of these conditions that failed.
    4. Otherwise, no rule applies, and the path has a path error (CP15). The reason gives the result of each test.
 5. The object of the element is the previous object for the next element.
+
+A path with a path error in this stage adds no tracked element to the elements that the paths share (component_paths_3.md: 3.3.2). Reason: its element can have the same identity as an element of a valid path, but another original value, for example if a property gives different methods. The valid path would then get this value.
 
 **Reason for the read through the path** (CP15). If the read through the path does not return the wrapper, the wrapper
 is not where the path leads, and calls that read the attribute as the path names it do not reach the wrapper. A read

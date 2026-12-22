@@ -9,8 +9,8 @@ Limits. The experiment used synthetic containers and scalar values, with no mode
 
 ## Consequences
 
-1. [call_tracking.py](../../harness/call_tracking.py#L473-L484) chooses the key type with this check. It can select the wrong callable or allow a named key on an ordinary mapping contrary to [component_paths_4.md](../component_paths_4.md): 4.2.2.
-2. The type check runs outside the indexing exception handler. An exception there escapes the path checks and can end the rank.
+1. `9625f9ed:tests/component/harness/call_tracking.py#L473-L484` chooses the key type with this check. It can select the wrong callable or allow a named key on an ordinary mapping contrary to [component_paths_4.md](../component_paths_4.md): 4.2.2.
+2. There, the type check runs outside the indexing exception handler. An exception there escapes the path checks and can end the rank.
 
 ## Evidence
 

@@ -1165,3 +1165,28 @@ def test_exception_through_open_calls_of_several_elements():
         module(0)
     assert caught.value is error
     assert handler.ends() == [("f#3", None, error), ("o#2", None, error), ("m#1", None, error)]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Path checks and installation together
+
+
+@pytest.mark.parametrize("make", [*path_fakes.UNUSABLE_SUBCLASS_CLASSES, *path_fakes.OWN_CLASS_FACTORIES])
+def test_calls_reach_the_handler_with_the_mechanism_of_the_path_checks(make):
+    # The path checks must not accept a mechanism that the calls bypass (requirements_CP.md: CP15).
+    root = types.SimpleNamespace(obj=make())
+    original_class = type(root.obj)
+    resolution = ct.resolve_paths(root, ["obj"])
+    tracked = resolution.paths["obj"][0].tracked
+    handler = StubHandler()
+    if tracked.mechanism is ct.Mechanism.CLASS_SWAP:
+        handler.intercept(tracked.obj, "e")
+        ct._install_class_swap(tracked.obj, resolution._subclass_table, handler)
+    else:
+        assert tracked.mechanism is ct.Mechanism.ATTRIBUTE_WRAPPER
+        ct._install_attribute_wrapper(tracked.owner, tracked.name, tracked.obj, "e", handler)
+    assert root.obj(1) == 2
+    assert handler.starts() == [("e", (1,), {})]
+    assert handler.ends() == [("e#1", 2, None)]
+    # The object keeps the other methods and attributes of its class.
+    assert issubclass(type(tracked.obj), original_class)

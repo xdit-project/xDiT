@@ -91,7 +91,8 @@ While the harness hooks are installed, pickling an `nn.Module` with them fails w
 2. An installation with `setattr` can break the same schedulers; a compiled module also forwards assignments.
 3. `object.__setattr__`, or `type.__setattr__` for a class, writes into the instance dictionary and can be undone.
 4. The base setter raises for an owner whose C type has its own setter, such as `threading.local`.
-5. `obj.__class__ = sub` can also fail silently or change another object; the base setter avoids this only for a class without an own `__class__` (own-class-attribute-swap.md).
+5. `obj.__class__ = sub` can also fail silently or change another object.
+6. The base setter avoids this only for a class without an own `__class__` (own-class-attribute-swap.md).
 
 ## own-class-attribute-swap.md
 
@@ -115,22 +116,22 @@ An attribute wrapper can pass the path checks and still miss calls behind a forw
 
 A proxy whose class gives a module class as `__class__` passes `isinstance(obj, torch.nn.Module)`, but hooks installed through it never count its calls.
 
-1. With `isinstance()` in the path checks, a case on a module proxy that forwards attribute reads gets NOT_REACHED without a path error.
+1. With `isinstance()` in the path checks, a case on a forwarding module proxy gets NOT_REACHED without a path error.
 2. A fake module class without forwarded attributes makes the hook registration raise, which ends the rank.
 3. A check of `type(obj)` instead of `isinstance()` sends such objects to the class swap.
 
 ## hidden-dict-owner-writes.md
 
-If `vars(owner)` is not the real instance dictionary, the attribute test leaves its wrapper on the owner, where it can replace another value.
+If `vars(owner)` is not the real instance dictionary, an attribute test that compares it leaves its wrapper on the owner, where it can replace another value.
 
 1. A class with a forwarding `__getattribute__` has this effect without an own `__dict__`.
-2. The path check can change what an attribute of the model calls, although it reports a path error.
+2. Such a path check can change what an attribute of the model calls, although it reports a path error.
 
 ## hidden-dict-own-field-lost.md
 
-If `vars(owner)` is not the real instance dictionary, the attribute test can overwrite the field of a forwarding owner, or leave the original value on the owner.
+If `vars(owner)` is not the real instance dictionary, an attribute test that compares it can overwrite the field of a forwarding owner, or leave the original value on the owner.
 
-1. The path check can break every read of such an owner, although it reports a path error.
+1. Such a path check can break every read of the owner, although it reports a path error.
 2. A path without a path error can also leave a new key on the owner.
 3. `object.__getattribute__` and `object.__delattr__` find the real state, so an exact undo is possible.
 
@@ -157,3 +158,52 @@ A class swap can succeed without the supplied `__call__` when a metaclass return
 1. Checking the assigned type alone cannot establish interception.
 2. The factory can cache an unusable class for every object of the same type.
 3. Calls can bypass the tracker without a path error.
+
+## instance-dict-without-vars.md
+
+The built-in `__dict__` descriptor in the real MRO gives the dictionary that attribute writes change, also when the class or its metaclass overrides attribute reads.
+
+1. An attribute test can note and undo its write without `vars(owner)`.
+2. A class with its own `__dict__` can be refused before the write.
+3. The check must accept getset and member descriptors, or it refuses module objects and `SimpleNamespace`.
+4. `dict.get(attributes, name)` avoids an overridden `get` of a dictionary subclass.
+
+## class-owner-wrapper-binding.md
+
+On a class, `staticmethod(wrapper)` binds class methods to the wrong class for subclasses, and a plain wrapper breaks builtin functions, `functools.partial` objects and classes called through an object.
+
+1. A class method that a subclass calls silently gets the listed class as `cls`.
+2. A rule that names only static and class methods is not complete.
+3. A `functools.partialmethod` object needs the plain wrapper, as a plain function does.
+4. Installing the wrapper on the class before the wrapper of the class lets path calls reach it.
+
+## dict-slot-alias-hides-writes.md
+
+A pure Python class can define `__dict__` with the descriptor of a slot, which passes a check of the descriptor type but gives another dictionary.
+
+1. The attribute test then leaves its wrapper on the owner, where it can replace another value.
+2. The `__name__` of the descriptor shows such an alias before the write.
+3. A write without an exception that the dictionary does not show has changed another place.
+
+## class-owner-c-classmethod.md
+
+On a class, a plain wrapper of a class method that a C type defines, for example `dict.fromkeys`, breaks calls through objects, with or without an exception.
+
+1. A rule for `classmethod` objects and for definitions without `__get__` misses such a definition.
+2. A subclass that calls `super()` in its override, or that uses a metaclass method, silently gets the wrong `cls`.
+3. A test wrapper written as `staticmethod(wrapper)` makes the path of a class method through an object pass.
+
+## class-new-undo-breaks-init.md
+
+An attribute test of `__new__` on a class that inherits it from `object` leaves the class unable to accept constructor arguments, although its namespace is restored.
+
+1. The path passes the path checks, and later constructions of the class raise `TypeError`.
+2. A comparison of the class namespace after the undo does not find this change.
+
+## class-owner-dispatch-binding.md
+
+On a class, a plain wrapper makes a `functools.singledispatchmethod` select the wrong implementation without an exception, and calls through objects of the class count.
+
+1. A rule or a limitation for descriptors that ignore the object does not cover such a method.
+2. A `functools.partialmethod` object around a static or class method needs `staticmethod(wrapper)`.
+3. The counters include calls that the attribute rule of CP15.2 excludes.

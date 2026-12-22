@@ -9,7 +9,7 @@ Limits. These are isolated Python examples. They use neither the resolver nor a 
 
 ## Consequences
 
-1. In [call_tracking.py](../../harness/call_tracking.py#L409-L452), the initial and final `get` calls can agree on absence after the base setter replaced a value. The path can fail and leave the test wrapper in place.
+1. In `9625f9ed:tests/component/harness/call_tracking.py#L409-L452`, the initial and final `get` calls can agree on absence after the base setter replaced a value. The path can fail and leave the test wrapper in place.
 2. The check for a descriptor needs the actual declarations in the type hierarchy. A dynamic lookup can miss the setter and permit a change outside the key that undo checks.
 
 ## Evidence

@@ -440,6 +440,11 @@ class VAEManager:
         ``static_shapes`` gives each input shape a static graph of its own. A
         tiled decode has smaller tiles at the edges, and from the second shape
         on Dynamo would otherwise trace one dynamic-shape graph for all of them.
+
+        The encoder stays eager, so its GroupNorms go back to AITER's, the faster
+        kernel there (`xFuserModel._uses_aiter_group_norm`): on one MI325X, a
+        1024x1024 image through the FLUX.2 encoder takes 23 ms with it, 44 ms with
+        torch's.
         """
         kwargs = {"dynamic": False} if static_shapes else {}
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
@@ -450,6 +455,10 @@ class VAEManager:
             vae.decoder = torch.compile(decoder, mode=mode, **kwargs)
             if nhwc and user_value is None:
                 _suggest_nhwc_while_running(vae.decoder)
+            encoder = getattr(vae, "encoder", None)
+            swapped = _swap_group_norms(encoder, aiter_group_norm()) if encoder is not None else 0
+            if swapped:
+                log(f"{type(vae).__name__} encoder stays eager, {swapped} GroupNorms on AITER.")
 
     def _requested_vae_tile_shape(self) -> Optional[Tuple[int, int]]:
         height = getattr(self.config, "vae_tile_size_height", None)

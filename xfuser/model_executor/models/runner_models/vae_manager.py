@@ -147,7 +147,8 @@ _MIOPEN_SUGGEST_NHWC = "PYTORCH_MIOPEN_SUGGEST_NHWC"
 def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
     """Set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` for the duration of each call of `module`.
 
-    PyTorch reads the variable at each convolution. Set for the whole process, it
+    PyTorch reads the variable at each convolution (`miopen_conv_suggest_memory_format`
+    in ATen's ``native/ConvUtils.h``). Set for the whole process, it
     would also move convolutions with a channels-last input to NHWC elsewhere, such
     as a VAE encoder fed by diffusers' image processor.
     """
@@ -463,10 +464,11 @@ class VAEManager:
 
         ``nhwc_convs`` (ROCm): store the decoder's convolution weights
         channels-last, and set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` while the decoder
-        runs unless the user set it, so MIOpen runs its convolutions in NHWC. Its CK
-        kernels are NHWC, and on NCDHW tensors MIOpen transposes every input and
-        output around them. Not for a DistVAE decoder, whose convolutions on row
-        bands run slower in NHWC.
+        runs, so MIOpen runs its convolutions in NHWC. Its CK kernels are NHWC, and
+        on NCDHW tensors MIOpen transposes every input and output around them. A
+        value the user set stands: PyTorch takes only ``1`` as on, and with any
+        other value the weights stay contiguous, the layout of the outputs. Not for
+        a DistVAE decoder, whose convolutions on row bands run slower in NHWC.
 
         ``distvae``: also compile a decoder DistVAE sharded under
         ``--use_parallel_vae``. Dynamo traces its halo exchange
@@ -474,13 +476,14 @@ class VAEManager:
         decoder's calls alone, and recompiles it past the default limit as the
         causal cache fills.
         """
+        user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
         for vae, decoder in self._compilable_decoders(vaes, distvae=distvae):
             sharded = self.config.use_parallel_vae
-            nhwc = nhwc_convs and torch.version.hip and not sharded
+            nhwc = nhwc_convs and torch.version.hip and not sharded and user_value in (None, "1")
             if nhwc:
                 convert_model_convs_to_channels_last(decoder)
             vae.decoder = torch.compile(decoder, mode=mode)
-            if nhwc and _MIOPEN_SUGGEST_NHWC not in os.environ:
+            if nhwc and user_value is None:
                 _suggest_nhwc_while_running(vae.decoder)
             dynamo = {"enable_p2p_compilation": True, "recompile_limit": _DISTVAE_RECOMPILE_LIMIT} if sharded else {}
             # https://github.com/pytorch/pytorch/issues/210212: an in-place buffer

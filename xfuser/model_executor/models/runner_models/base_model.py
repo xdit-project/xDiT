@@ -271,6 +271,8 @@ class ModelCapabilities:
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
     pre_attention_monokernel: bool = False
+    post_attention_monokernel: bool = False
+    text_kv_cache: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False
@@ -1154,8 +1156,10 @@ class xFuserModel(abc.ABC):
         return None  # torch default (auto)
 
     def _prefer_blockwise_compile(self) -> bool:
-        """Compile per block even without FSDP or caching, for forwards that sync to host outside the block loop."""
-        return False
+        """Compile per block even without FSDP or caching, for forwards that sync to host outside the block loop.
+
+        XDIT_BLOCKWISE_COMPILE=1 (debug) compiles every model per block."""
+        return os.environ.get("XDIT_BLOCKWISE_COMPILE", "0") == "1"
 
     def _mark_cudagraph_steps(self, component: torch.nn.Module) -> None:
         """Tell CUDA Graphs where one inference step ends, so the next may reuse its buffers.

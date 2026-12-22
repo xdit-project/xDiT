@@ -124,9 +124,12 @@ class QuantizationBackends:
         return self._with_monokernel_qkv(adapter)
 
     def _with_monokernel_qkv(self, adapter):
-        """The INT8, MXFP6 and MXFP4 adapters fuse Wan's Q/K/V projections for the pre-attention monokernel."""
+        """The INT8, MXFP6 and MXFP4 adapters fuse Wan's Q/K/V projections for the pre-attention monokernel;
+        the MXFP6 one also packs the projections the post-attention monokernel's stack runs."""
         if hasattr(adapter, "fuse_qkv"):
             adapter.fuse_qkv = getattr(self.model.config, "pre_attention_monokernel", False)
+        if hasattr(adapter, "post_attention"):
+            adapter.post_attention = getattr(self.model.config, "post_attention_monokernel", False)
         return adapter
 
     @functools.cached_property

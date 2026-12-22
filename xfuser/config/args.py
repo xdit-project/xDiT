@@ -950,7 +950,9 @@ class xFuserArgs:
             choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
             help="Halo-row transport of --parallel_vae_impl sharded: SDMA copy engines (ROCm; sdma_kernel issues the "
-            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL). With "
+            "--ulysses_a2a sdma at --ulysses_degree 2, SDMA copies are issued as the Ulysses ones "
+            "(--ulysses_sdma_kernel_issue).",
         )
         # runtime_group.add_argument("--use_profiler", action="store_true")
         runtime_group.add_argument(
@@ -1366,7 +1368,9 @@ class xFuserArgs:
             choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
             help="Halo-row transport of the sharded VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
-            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL). With "
+            "--ulysses_a2a sdma at --ulysses_degree 2, SDMA copies are issued as the Ulysses ones "
+            "(--ulysses_sdma_kernel_issue).",
         )
         parser.add_argument(
             "--use_torch_compile",

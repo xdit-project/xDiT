@@ -308,9 +308,14 @@ def test_at_ulysses_degree_2_over_sdma_the_vae_halo_issues_its_sends_as_ulysses_
     monkeypatch.setattr(
         vae_decode, "HaloSdma", lambda group, rank, size, kernel_issue: SimpleNamespace(kernel=kernel_issue)
     )
+    warnings = []
+    monkeypatch.setattr(vae_decode.logger, "warning", warnings.append)
     ctx = vae_decode._Ctx(world, halo)
     assert ctx.halo.kernel is kernel
     assert ctx.halo_kind == ("sdma_kernel" if kernel else "sdma")
+    # A halo named on the command line and issued the other way says so.
+    overridden = halo != "auto" and (halo == "sdma_kernel") is not kernel
+    assert [f"--parallel_vae_halo {halo}" in message for message in warnings] == [True] * overridden
 
 
 @pytest.mark.parametrize(("setting", "halo"), [("off", "auto"), ("on", "sdma")])

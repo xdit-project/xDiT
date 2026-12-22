@@ -59,6 +59,7 @@ class _Ctx:
     def __init__(self, group, halo: str, replicate: bool = False):
         self.group = group
         self.rank, self.world = dist.get_rank(group), dist.get_world_size(group)
+        asked = halo
         if halo == "auto":
             halo = auto_halo() if self.world == dist.get_world_size() else "nccl"
         if halo.startswith("sdma"):
@@ -69,6 +70,11 @@ class _Ctx:
             if usp_sdma.uses_sdma() and get_ulysses_parallel_world_size() == 2:
                 kernel_issue = usp_sdma.kernel_issued()
             halo = "sdma_kernel" if kernel_issue else "sdma"
+            if asked != "auto" and halo != asked:
+                logger.warning(
+                    f"--parallel_vae_halo {asked}: the halo's SDMA sends are issued as the Ulysses ones at "
+                    f"--ulysses_degree 2 ({halo})"
+                )
             self.halo = HaloSdma(group, self.rank, self.world, kernel_issue=kernel_issue)
         else:
             self.halo = HaloNccl(group, self.rank, self.world)

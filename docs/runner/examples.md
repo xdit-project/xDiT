@@ -189,6 +189,53 @@ The `stage-dmd-step-250` checkpoint uses eight transformer forward passes.
 The model card expresses the same schedule as Diffusers `num_inference_steps=9`,
 which counts nine sigma points.
 
+## Text-to-video with audio (SANA-Video 2.5)
+
+SANA-Video 2.5 generates 24 fps video with synchronized 32 kHz stereo audio from text.
+The defaults are 1344x768 and 120 frames (5 s). `--num_frames` must be a multiple of
+24; the model is trained on 5, 10 and 15 s clips (120, 240 and 360 frames).
+
+The runner reads the model weights and the Qwen3-VL text encoder from
+`Efficient-Large-Model/SANA-Video_2.5`. It reads the video VAE from
+`Efficient-Large-Model/LTX-2.3-Diffusers` and the audio VAE from `MiniMaxAI/MiniMax-H3`.
+The few-step checkpoint and the audio VAE are also subject to the MiniMax H3 Community License.
+
+The model expects a prompt with three sections: `integrated_multimodal_description`,
+`overall_soundscape` and `non_diegetic_music`. The runner does not rewrite prompts.
+It puts plain text into the description section, and short prompts are out of
+distribution. The model card describes the format.
+
+`SANA-Video-2.5-fewstep` samples in 8 steps (or `--num_inference_steps 4`) without guidance:
+
+```bash
+torchrun --nproc_per_node=8 -m xfuser.runner \
+    --model SANA-Video-2.5-fewstep \
+    --prompt "$(cat prompt.txt)" \
+    --ulysses_degree 8 \
+    --use_torch_compile
+```
+
+`SANA-Video-2.5` runs 30 steps with video and audio classifier-free guidance, as upstream
+samples: video guidance 3 while the video noise level is above 0.85, then `--guidance_scale`
+(default 6), with guidance rescale 0.7 and only for noise levels from 0.5 to 1; audio guidance 7
+for noise levels from 0.3 to 1. `--guidance_scale` replaces only the second video value.
+`--flow_shift` (default 12) sets the video noise schedule; the audio schedule keeps shift 3.
+`--negative_prompt` (default empty) is the unconditional prompt of both streams.
+`--use_cfg_parallel` runs the conditional and unconditional passes on two rank groups:
+
+```bash
+torchrun --nproc_per_node=8 -m xfuser.runner \
+    --model SANA-Video-2.5 \
+    --prompt "$(cat prompt.txt)" \
+    --use_cfg_parallel --ulysses_degree 4 \
+    --use_torch_compile
+```
+
+Ulysses splits the 16 heads of the softmax attention layers, so `--ulysses_degree`
+must divide 16. `--attention_backend` serves these layers. Text, audio and
+audio-video attention run on `--cross_attention_backend`, which defaults to the
+main backend.
+
 ## Text-to-image and editing (MiniMax-H3-Image)
 
 MiniMax-H3-Image is the MiniMax-H3 transformer without audio. The checkpoint

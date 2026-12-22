@@ -43,6 +43,8 @@
   "xFuserQwenImage21TurboModel": {"input": "Text; optional images"},
   "xFuserQwenImageEditModel": {"input": "Text + one image; 2509/2511 require one or more images"},
   "xFuserQwenImageModel": {"input": "Text"},
+  "xFuserSanaVideo25FewStepModel": {"input": "Text (structured audio-video prompt)", "output": "video + audio"},
+  "xFuserSanaVideo25Model": {"input": "Text (structured audio-video prompt)", "output": "video + audio"},
   "xFuserSkyReelsV2I2VModel": {"input": "Text + one image"},
   "xFuserSkyReelsV2T2VModel": {"input": "Text"},
   "xFuserStableDiffusionModel": {"input": "Text"},

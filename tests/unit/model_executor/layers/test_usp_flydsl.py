@@ -95,6 +95,25 @@ def test_nothing_is_selected_without_a_runtime_state(monkeypatch):
     assert not flydsl_ulysses.selected()
 
 
+@pytest.mark.parametrize(
+    ("mode", "transport", "expected"),
+    [
+        ("reduce-overhead", "flydsl", "default"),
+        ("max-autotune", "flydsl", "max-autotune-no-cudagraphs"),
+        ("default", "flydsl", "default"),
+        ("reduce-overhead", "default", "reduce-overhead"),
+        ("max-autotune", "default", "max-autotune"),
+    ],
+)
+def test_the_transport_compiles_without_cuda_graphs(monkeypatch, mode, transport, expected):
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+    from xfuser.core.distributed import runtime_state
+
+    config = UlyssesA2AConfig(transport)
+    monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=SimpleNamespace(ulysses_a2a=config)))
+    assert flydsl_ulysses.compile_mode(mode) == expected
+
+
 def test_runner_option_selects_flydsl():
     from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 

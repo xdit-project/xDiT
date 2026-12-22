@@ -51,6 +51,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    2. **(design basis)**: a design-basis document gives the path.
    3. **(suggested)**: every other path. The implementing agent can change a suggested name if a cleaner layout
       shows, and keeps all mandated paths and public APIs exact.
+6. **The guiding implementation principle.** This harness is an internal tool. Adversarial use is not expected. Build only things that current xDiT repo needs. Instead of chasing every possible edge case none of which matters for the current repo, surface them to the user and suggest to document these cases as future work items or known limitations.
 
 ## 2. Global engineering invariants
 

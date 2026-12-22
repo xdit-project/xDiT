@@ -46,3 +46,10 @@ The NCCL process group of xDiT times out after 10 minutes, and `barrier(timeout=
 
 1. Waits over 10 minutes need a longer process-group timeout, not `barrier(timeout=...)`.
 2. Otherwise the NCCL watchdog crashes the ranks before the deadline of the caller.
+
+## get-backend-string-forms.md
+
+`torch.distributed.get_backend()` returns the string given to `init_process_group()`, so a working CPU group without an explicit `gloo` backend does not compare equal to `gloo`.
+
+1. A fake runner on CPU passes `backend="gloo"`, not `None` or `cpu:gloo`.
+2. Otherwise the harness selects GPU mode and calls CUDA.

@@ -60,6 +60,7 @@
 - cuda-rng-set-state-host-only.md — RNG restore cannot confirm device health
 - torchrun-macros-substitute.md — escape dollar signs in worker arguments
 - torch-nccl-barrier-timeout.md — barrier timeout cannot extend group deadline, watchdog crashes ranks
+- get-backend-string-forms.md — CPU-only group not detected as `gloo`, `undefined` or `cpu:gloo` backend, fake runner lands in GPU mode
 
 ## [precision](topics/precision.md) — Cast weights and audit dtypes
 

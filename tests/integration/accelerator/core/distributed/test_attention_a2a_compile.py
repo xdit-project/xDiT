@@ -32,6 +32,7 @@ def test_compiled_tier2_wait_passes_the_custom_op_aliasing_check():
     with (
         # The FX graph cache key does not cover the custom lowering, so a cached graph could hide it.
         inductor_config.patch(reorder_for_compute_comm_overlap=False, fx_graph_cache=False),
+        torch.compiler.config.patch(cache_key_tag=""),
         mock.patch.object(attention_a2a, "_consume_input_collective_wait", side_effect=consume),
         torch._functorch.config.patch(error_on_custom_op_aliasing=True),
     ):
@@ -75,16 +76,20 @@ def test_compiled_tier2_collective_keeps_inductor_out_of_its_receive_buffers():
     torch._dynamo.reset()
     with (
         inductor_config.patch(reorder_for_compute_comm_overlap=False, fx_graph_cache=False),
+        torch.compiler.config.patch(cache_key_tag=""),
         mock.patch.object(attention_a2a, "_require_active_profile"),
         mock.patch.object(attention_a2a.dist.distributed_c10d, "_resolve_process_group"),
         mock.patch.object(attention_a2a, "_submit_input_role", side_effect=submit_role),
         mock.patch.object(attention_a2a, "fake_packed_raw_outputs", side_effect=fake_outputs),
     ):
         lib = attention_a2a._register_input_collective()
+        # Graphs cached under a lowering that predates this protection must not be reused.
+        cache_key_tag = torch.compiler.config.cache_key_tag
         out = torch.compile(f, fullgraph=True)(x, y)
     torch._dynamo.reset()
     del lib
 
+    assert cache_key_tag.startswith(attention_a2a._LOWERING_CACHE_TAG_PREFIX)
     torch.testing.assert_close(out, ((y * 6.0) @ y).relu(), rtol=1e-4, atol=1e-4)
     assert torch.equal(payload, torch.full_like(payload, 3.0))
     assert torch.equal(scale, torch.full_like(scale, 2.0))

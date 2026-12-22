@@ -36,6 +36,23 @@ def test_tier2_probe_is_not_version_gated():
     assert reason is None
 
 
+def test_lowering_cache_tag_follows_the_lowering_source_and_keeps_user_tags():
+    prefix = fused_a2a_integration._LOWERING_CACHE_TAG_PREFIX
+    with torch.compiler.config.patch(cache_key_tag=f"user,{prefix}0123456789abcdef"):
+        fused_a2a_integration._tag_compile_caches_with_lowering("def lowering(): pass")
+        first = torch.compiler.config.cache_key_tag
+        fused_a2a_integration._tag_compile_caches_with_lowering("def lowering(): pass")
+        repeated = torch.compiler.config.cache_key_tag
+        fused_a2a_integration._tag_compile_caches_with_lowering("def lowering(): return None")
+        changed = torch.compiler.config.cache_key_tag
+
+    user, tag = first.split(",")
+    assert user == "user"
+    assert tag.startswith(prefix) and tag != f"{prefix}0123456789abcdef"
+    assert repeated == first
+    assert changed.split(",")[0] == "user" and changed != first
+
+
 def test_tier2_probe_rejects_incompatible_signature():
     from torch._inductor import ir
 

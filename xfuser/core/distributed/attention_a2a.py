@@ -1,6 +1,7 @@
 """Feature-gated MoRI fused all-to-all integration for Wan USP."""
 
 import ctypes
+import hashlib
 import importlib
 import inspect
 import socket
@@ -215,6 +216,23 @@ def _consume_input_collective_wait(input):
     return input
 
 
+_LOWERING_CACHE_TAG_PREFIX = "xfuser-attention-a2a-lowering-"
+
+
+def _tag_compile_caches_with_lowering(source):
+    """Key Inductor's compile caches on the Tier-2 lowering's source, which they do not cover.
+
+    Without it a graph compiled under an earlier lowering is reused as is. Tags set by the user stay.
+    """
+    tags = [
+        tag
+        for tag in torch.compiler.config.cache_key_tag.split(",")
+        if tag and not tag.startswith(_LOWERING_CACHE_TAG_PREFIX)
+    ]
+    tags.append(_LOWERING_CACHE_TAG_PREFIX + hashlib.sha256(source.encode()).hexdigest()[:16])
+    torch.compiler.config.cache_key_tag = ",".join(tags)
+
+
 def _register_input_collective():
     from torch._inductor import config, ir
     from torch._inductor.lowering import (
@@ -327,6 +345,7 @@ def _register_input_collective():
         ir._WaitKernel.create_wait(wait_kernel_op, input)
         return input
 
+    _tag_compile_caches_with_lowering(inspect.getsource(_register_input_collective))
     return lib
 
 

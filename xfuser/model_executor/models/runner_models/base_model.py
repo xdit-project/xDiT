@@ -1696,8 +1696,9 @@ class xFuserModel(abc.ABC):
         state, which usp_sdma.compile_mode reads, exists. No graphs without --use_torch_compile, in a
         mode that records none, or where the transport issues its SDMA copies from the host. Override
         where _compile_model compiles the transformer in a mode other than _get_compile_mode's. Two
-        runners do and keep this answer, so TorchAO FP8: MiniMax-H3, whose transformer takes graphs from
-        _transformer_compile_mode, and LTX, which keeps them under host-issued SDMA copies.
+        runners do and keep this answer, so TorchAO FP8 when compiled: MiniMax-H3, whose transformer
+        takes graphs from _transformer_compile_mode, and LTX, which keeps them under host-issued SDMA
+        copies.
         """
         config = self.config
         if not config.use_torch_compile or self._get_compile_mode() not in self.CUDAGRAPH_COMPILE_MODES:

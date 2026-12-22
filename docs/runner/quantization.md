@@ -13,22 +13,25 @@ packages and hardware:
 
 | Format | Hardware and backend requirements |
 | --- | --- |
-| FP8 | With AITER installed: block-scale FP8 on RDNA 4 (`gfx1200`/`gfx1201`), and per-token FP8 on hipBLASLt for the transformer on `gfx950` under CUDA graphs (see below). Otherwise torchao, with per-row scales on `gfx942`. CUDA FP8 requires compute capability 8.9 or newer. |
+| FP8 | With AITER installed: block-scale FP8 on RDNA 4 (`gfx1200`/`gfx1201`), and per-token FP8 on hipBLASLt for the transformer on `gfx950` unless it compiles without CUDA graphs (see below). Otherwise torchao, with per-row scales on `gfx942`. CUDA FP8 requires compute capability 8.9 or newer. |
 | FP4 | AITER MXFP4 on ROCm `gfx950`/`gfx1250`, or torchao NVFP4 on CUDA compute capability 10.0 or newer. RDNA 4 does not support this path. |
 | FP6 / A6W4 | Supported Wan runners on ROCm `gfx950` with the corresponding AITER ASM kernels. A6W4 requires eager, GPU-resident loading. |
 | INT8 | torchao on CUDA, declared by Z-Image and Z-Image-Turbo; AITER's 4-wave INT8 GEMM on ROCm `gfx950`, declared by Wan2.2 T2V. A model runs INT8 only on the platform whose backend it declares. Linear layers the backend cannot take remain unquantized. |
 
-On `gfx950`, `--gemm_quantization fp8` selects per-token FP8 only where
-`--use_torch_compile` compiles the transformer with CUDA graphs: issued from the
-host, each per-token linear takes more host time than a torchao one. Host-issued
-`--ulysses_a2a sdma` sends compile the transformer without graphs;
-`--ulysses_sdma_kernel_issue` keeps them. Torchao stays for FP8 weights under
-FSDP2, with `--attention_a2a_output mori`, and for text encoders unless
-`--gemm_config` sets `fp8_text_encoder_backend: per_token`. Where the
-runner loads its transformer through `loader.load_transformer`, the load fills
-it block by block if the model supports that, on any number of ranks. Otherwise
-each rank loads the BF16 weights onto its GPU and converts them there, unless
-CPU offload is on.
+On `gfx950`, `--gemm_quantization fp8` selects per-token FP8 for the
+transformer, except where `--use_torch_compile` compiles it without CUDA graphs:
+there each per-token linear takes more host time than a compiled torchao one.
+Host-issued `--ulysses_a2a sdma` sends compile the transformer without graphs,
+as does the `default` compile mode; `--ulysses_sdma_kernel_issue` keeps them.
+The two backends give different images, so the same FP8 command gives other images when
+the transformer compiles without CUDA graphs; `fp8_gemm_backend: torchao` in
+`--gemm_config` keeps torchao in every mode. Torchao stays for FP8 weights under
+FSDP2, with `--attention_a2a_output mori`, and for text
+encoders unless `--gemm_config` sets `fp8_text_encoder_backend: per_token`.
+Where the runner loads its transformer through `loader.load_transformer`, the
+load fills it block by block if the model supports that, on any number of
+ranks. Otherwise each rank loads the BF16 weights onto its GPU and converts
+them there, unless CPU offload is on.
 
 To quantize a supported text encoder, set `--use_fp8_text_encoder` and a GEMM
 profile containing FP8. For AITER streaming text-encoder FP8
@@ -67,7 +70,7 @@ Explicit `--gemm_quantization` takes precedence over deprecated format selectors
 With `--gemm_quantization fp8`, the YAML key `fp8_gemm_backend: torchao` keeps
 torchao where AITER FP8 is the default. With `--use_fp8_text_encoder`,
 `fp8_text_encoder_backend: per_token` gives the text encoders the transformer's
-per-token FP8 on `gfx950` under CUDA graphs.
+per-token FP8 where the transformer runs it.
 `--gemm_config` takes precedence over the deprecated prefix/suffix overrides;
 an explicit YAML schedule cannot be combined with the simple schedule flags.
 Do not mix INT8 with other formats. Advanced target overrides require a

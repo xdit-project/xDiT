@@ -533,16 +533,19 @@ def test_base_runner_selects_aiter_fp8_where_its_per_token_gemm_is_selected(monk
         (True, "reduce-overhead", "default", False, 4, "auto", "AITER"),
         (True, "max-autotune", "default", False, 4, "auto", "AITER"),
         (True, "default", "default", False, 4, "auto", "TORCHAO"),
-        (False, "reduce-overhead", "default", False, 4, "auto", "TORCHAO"),
+        # Eager, whatever mode the runner would compile in.
+        (False, "reduce-overhead", "default", False, 4, "auto", "AITER"),
+        (False, "default", "sdma", False, 4, "auto", "AITER"),
         # Host-issued SDMA sends compile the transformer without CUDA graphs; kernel-issued ones keep
         # them, and one Ulysses rank sends nothing.
         (True, "reduce-overhead", "sdma", False, 4, "auto", "TORCHAO"),
         (True, "reduce-overhead", "sdma", True, 4, "auto", "AITER"),
         (True, "reduce-overhead", "sdma", False, 1, "auto", "AITER"),
         (True, "reduce-overhead", "default", False, 4, "torchao", "TORCHAO"),
+        (False, "reduce-overhead", "default", False, 4, "torchao", "TORCHAO"),
     ],
 )
-def test_aiter_fp8_per_token_only_where_the_compiled_transformer_replays_cuda_graphs(
+def test_aiter_fp8_per_token_unless_the_transformer_compiles_without_cuda_graphs(
     monkeypatch, use_torch_compile, compile_mode, ulysses_a2a, kernel_issue, ulysses_degree, fp8_gemm_backend, backend
 ):
     """Decided at preflight, before the runtime state the compile reads exists, from the config alone."""

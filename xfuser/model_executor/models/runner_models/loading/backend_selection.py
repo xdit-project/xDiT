@@ -82,15 +82,18 @@ class QuantizationBackends:
         )
 
     def aiter_fp8_per_token(self) -> bool:
-        """AITER's per-token FP8 GEMM where it is faster than TorchAO's FP8: on gfx950, where the compiled
-        transformer replays CUDA graphs. Issued from the host, each call takes more host time than
-        TorchAO's linear, which costs where the host bounds the step; a graph replay issues none. TorchAO
-        stays under --attention_a2a_output mori, whose output hop sends an activation only TorchAO's
-        per-tensor FP8 linear consumes, and for FP8 weights under FSDP2, where the per-token linear has
-        not been run."""
+        """AITER's per-token FP8 GEMM where it is faster than TorchAO's FP8: on gfx950, unless
+        --use_torch_compile compiles the transformer without CUDA graphs. There each per-token call
+        takes more host time than TorchAO's compiled linear, which costs where the host bounds the step.
+        A graph replay issues no per-call host work, and eager the per-token linear is the faster: on
+        8 MI355X, eager FLUX.3 took 40 % less time per image with it. TorchAO also stays under
+        --attention_a2a_output mori, whose output hop sends an activation only TorchAO's per-tensor FP8
+        linear consumes, and for FP8 weights under FSDP2, where the per-token linear has not been run."""
         from xfuser.core.utils.runner_utils import aiter_fp8_per_token_reason
 
-        if self.model.config.attention_a2a_output != "none" or not self.model._transformer_records_cudagraphs():
+        model = self.model
+        compiles_without_graphs = model.config.use_torch_compile and not model._transformer_records_cudagraphs()
+        if model.config.attention_a2a_output != "none" or compiles_without_graphs:
             return False
         if aiter_fp8_per_token_reason() is not None:
             return False

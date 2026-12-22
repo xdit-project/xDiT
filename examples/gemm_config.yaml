@@ -25,14 +25,14 @@ gemm_high_precision_suffix_patterns: []
 #   - fp8
 
 # With --gemm_quantization fp8, "torchao" keeps TorchAO FP8 linears where AITER
-# FP8 is the default (RDNA 4; gfx950 under CUDA graphs). The default, "auto",
-# selects by device and, on gfx950, by whether the compiled transformer replays
-# CUDA graphs.
+# FP8 is the default (RDNA 4; gfx950 unless the transformer compiles without
+# CUDA graphs). The default, "auto", selects by device and, on gfx950, by how
+# --use_torch_compile compiles the transformer.
 #
 # fp8_gemm_backend: torchao
 
 # With --use_fp8_text_encoder, "per_token" quantizes the text encoders with
-# AITER's per-token FP8 where the transformer runs it (gfx950 under CUDA
-# graphs). The default, "auto", gives them torchao's FP8 there.
+# AITER's per-token FP8 where the transformer runs it (gfx950). The default,
+# "auto", gives them torchao's FP8 there.
 #
 # fp8_text_encoder_backend: per_token

@@ -391,7 +391,7 @@ class xFuserArgs:
     # --gemm_config only: "torchao" keeps TorchAO FP8 where AITER FP8 is the default (RDNA 4, gfx950).
     fp8_gemm_backend: str = "auto"
     # --gemm_config only: "per_token" quantizes FP8 text encoders with AITER's per-token GEMM where the transformer
-    # runs it (gfx950 under CUDA graphs); "auto" gives them TorchAO's FP8 there.
+    # runs it (gfx950); "auto" gives them TorchAO's FP8 there.
     fp8_text_encoder_backend: str = "auto"
     # Model runner specific
     num_iterations: int = 1

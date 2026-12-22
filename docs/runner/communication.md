@@ -221,10 +221,12 @@ The output hop requires a `--gemm_quantization` profile built from `fp8`, `fp4`,
 `fp6`, or `a6w4`, including the `low=fp4` pairs and `--use_hybrid_gemm_schedule`.
 The MX formats require `gfx950`. On `gfx942` the output hop serves `fp8`, and
 needs an AITER that transports `e4m3_external_scale` there. Its FP8 projections
-quantize their activations per row, so the output hop, which quantizes each
-destination's activation with one scale, does not reproduce them bit for bit. A
-projection that consumes BF16 is an error rather than a silent fallback to the
-regular collective. Wan2.2 T2V and Wan2.1/2.2 I2V support the output hop.
+quantize their activations per row, except where FSDP2 wraps the TorchAO FP8
+blocks and the loader keeps per-tensor scales. The output hop quantizes each
+destination's activation with one scale either way, so it does not reproduce
+per-row projections bit for bit. A projection that consumes BF16 is an error
+rather than a silent fallback to the regular collective. Wan2.2 T2V and
+Wan2.1/2.2 I2V support the output hop.
 
 The output hop serves any attention backend, because it starts from the attention
 output. Without the input hop, Q/K/V take the regular Ulysses exchange and the

@@ -681,25 +681,6 @@ def key_padding_attention_kwargs(attention_kwargs, key_padding):
     return {**(attention_kwargs or {}), **mask, "valid_kv_len": None}
 
 
-def packed_key_padding_attention_kwargs(packing, batch_size: int, keys: int):
-    """``attention_kwargs`` that keep a batch to the keys ``packing`` selects, on the selected backend.
-
-    ``packing`` holds per-row varlen keys (``indices_k`` into the ``batch_size * keys``
-    keys USP attends to, ``cu_seqlens_k``, ``max_seqlen_k``), as a model that knows its
-    prompt lengths on the host builds them. A backend that applies ``attn_mask`` gets the
-    ``[batch, 1, 1, keys]`` mask of the same keys and no packing; one that attends over
-    packed keys gets the packing. Any other backend raises, as for ``key_padding_mask``.
-    The packing leaves out the sequence-parallel pad, so ``valid_kv_len`` is dropped.
-    """
-    spec = _key_padding_backend()
-    if spec.applies_attn_mask:
-        mask = torch.zeros(batch_size * keys, dtype=torch.bool, device=packing["indices_k"].device)
-        mask[packing["indices_k"]] = True
-        no_packing = dict.fromkeys(("indices_k", "cu_seqlens_k", "max_seqlen_k"))
-        return {**no_packing, "attn_mask": mask.view(batch_size, 1, 1, keys), "valid_kv_len": None}
-    return {**packing, "attn_mask": None, "valid_kv_len": None}
-
-
 def _key_padding_backend():
     """The selected backend's spec when it keeps a key-padding mask's keys out of USP attention, else raise."""
     runtime_state = get_runtime_state()

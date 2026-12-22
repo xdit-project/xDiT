@@ -1,8 +1,12 @@
 """Per-row key packing for a Qwen-Image batch whose prompts are padded to one length."""
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 
+from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.model_executor.layers import usp
 from xfuser.model_executor.models.transformers import transformer_qwen as qwen
 from xfuser.model_executor.models.transformers.transformer_qwen import per_sample_key_packing
 from xfuser.model_executor.models.transformers.transformers_utils import local_sp_pad_rows
@@ -103,8 +107,6 @@ def test_the_wrapper_builds_the_packing_for_its_own_layout_and_keeps_the_last(mo
 
 @pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_forward_hands_the_packing_to_attention_and_drops_the_uniform_pad(monkeypatch):
-    from types import SimpleNamespace
-
     model = _model()
     seen = {}
 
@@ -129,3 +131,47 @@ def test_forward_hands_the_packing_to_attention_and_drops_the_uniform_pad(monkey
     assert seen["max_seqlen_k"] == 15
     assert seen["valid_kv_len"] is None
     assert seen["sharded_padding"] is True
+
+
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
+def test_a_prompt_mask_follows_the_backend_selected_at_each_step(monkeypatch):
+    """A denoising loop passes one mask tensor at every step, and an attention schedule changes the backend."""
+    model = _model()
+    state = SimpleNamespace(fp8_comms=None, attention_backend=None, num_pipeline_patch=1)
+    seen = []
+
+    def block(*args, **kwargs):
+        seen.append(dict(model._self_attn_kwargs))
+        return kwargs["encoder_hidden_states"], kwargs["hidden_states"]
+
+    model.transformer_blocks[0].forward = block
+    monkeypatch.setattr(qwen, "get_sequence_parallel_world_size", lambda: 4)
+    monkeypatch.setattr(qwen, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(qwen, "gather_and_unpad", lambda x, pad_amount, dim: x)
+    monkeypatch.setattr(usp, "get_ring_parallel_world_size", lambda: 1)
+    for module in (qwen, usp):
+        monkeypatch.setattr(module, "get_runtime_state", lambda: state)
+    prompt_mask = torch.arange(7) < torch.tensor([[7], [3]])
+
+    def step(backend):
+        state.attention_backend = backend
+        model(
+            torch.ones(2, 8, 16),
+            encoder_hidden_states=torch.ones(2, 7, 16),
+            encoder_hidden_states_mask=prompt_mask,
+            timestep=torch.tensor([0.5, 0.5]),
+            img_shapes=[[(1, 1, 8)]] * 2,
+        )
+        return seen[-1]
+
+    packing = per_sample_key_packing([7, 3], 7, 8, 4)
+    masked, packed = step(AttentionBackendType.SDPA), step(AttentionBackendType.FLASH_4)
+
+    assert masked["attn_mask"].flatten().nonzero().flatten().tolist() == packing["indices_k"].tolist()
+    assert masked["indices_k"] is None and masked["valid_kv_len"] is None
+    assert packed["indices_k"].tolist() == packing["indices_k"].tolist()
+    assert packed["cu_seqlens_k"].tolist() == packing["cu_seqlens_k"].tolist()
+    # Packing costs a host sync, so the next step on this backend reuses it.
+    assert step(AttentionBackendType.FLASH_4)["indices_k"] is packed["indices_k"]
+    with pytest.raises(NotImplementedError, match="SAGE cannot be combined with batched prompts"):
+        step(AttentionBackendType.SAGE)

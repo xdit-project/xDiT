@@ -19,8 +19,9 @@ from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 from xfuser.model_executor.layers.usp import (
     USP,
     USP_bshd,
+    key_padding_attention_kwargs,
+    key_padding_mask,
     masked_attention_backend,
-    packed_key_padding_attention_kwargs,
     plain_ulysses_exchange,
 )
 from xfuser.model_executor.layers.sharded_modulation import shard_modulation
@@ -125,6 +126,32 @@ def per_sample_key_packing(
         "cu_seqlens_k": torch.tensor(cu_seqlens, dtype=torch.int32, device=device),
         "max_seqlen_k": max_len,
     }
+
+
+def _prompt_key_mask(prompt_mask: torch.Tensor, image_seq_len: int, sp_size: int) -> Optional[torch.Tensor]:
+    """The ``[batch, keys]`` mask of the keys ``per_sample_key_packing`` selects, or None when no prompt is padded.
+
+    diffusers' Qwen-Image pipelines pad each prompt to the longest one and pass the mask only when some prompt
+    is padded. Reading the prompt lengths costs a host sync, so the caller keeps the result per ``prompt_mask``.
+    """
+    text_seq_len = prompt_mask.shape[1]
+    text_lens = prompt_mask.sum(1).tolist()
+    if min(text_lens) == text_seq_len:
+        return None
+    packing = per_sample_key_packing(text_lens, text_seq_len, image_seq_len, sp_size, prompt_mask.device)
+    if packing is None:
+        # The replicated-prompt layout keeps the prompt out of the gathered keys, so no
+        # per-row packing describes it. Delete this guard once one does.
+        raise NotImplementedError(
+            "Batched prompts of different lengths need the prompt sharded across the sequence parallel "
+            f"ranks, but at {image_seq_len} image and {text_seq_len} prompt tokens the padding spans more "
+            f"than one of the {sp_size} ranks. Use equal-length prompts, one prompt per call, or a "
+            "smaller sequence parallel degree."
+        )
+    keys = image_seq_len + (-image_seq_len) % sp_size + text_seq_len + (-text_seq_len) % sp_size
+    mask = torch.zeros(len(text_lens) * keys, dtype=torch.bool, device=prompt_mask.device)
+    mask[packing["indices_k"]] = True
+    return mask.view(len(text_lens), keys)
 
 
 @xFuserAttentionProcessorRegister.register(QwenDoubleStreamAttnProcessor2_0)
@@ -417,30 +444,6 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
             self._key_packing = (key, packing)
         return self._key_packing[1]
 
-    def _prompt_key_padding(self, prompt_mask: torch.Tensor, image_seq_len: int, sp_world_size: int):
-        """``attention_kwargs`` that keep each row off its prompt padding, or None without any.
-
-        diffusers' Qwen-Image pipelines pad each prompt to the longest one and pass the
-        mask only when some prompt is padded. The keys come from per_sample_key_packing,
-        built once per mask: reading the prompt lengths costs a host sync.
-        """
-        text_lens = prompt_mask.sum(1).tolist()
-        text_seq_len = prompt_mask.shape[1]
-        if all(text_len == text_seq_len for text_len in text_lens):
-            return None
-        packing = per_sample_key_packing(text_lens, text_seq_len, image_seq_len, sp_world_size, prompt_mask.device)
-        if packing is None:
-            # The replicated-prompt layout keeps the prompt out of the gathered keys, so no
-            # per-row packing describes it. Delete this guard once one does.
-            raise NotImplementedError(
-                "Batched prompts of different lengths need the prompt sharded across the sequence parallel "
-                f"ranks, but at {image_seq_len} image and {text_seq_len} prompt tokens the padding spans more "
-                f"than one of the {sp_world_size} ranks. Use equal-length prompts, one prompt per call, or a "
-                "smaller sequence parallel degree."
-            )
-        keys = image_seq_len + (-image_seq_len) % sp_world_size + text_seq_len + (-text_seq_len) % sp_world_size
-        return packed_key_padding_attention_kwargs(packing, len(text_lens), keys)
-
     def fuse_projections_for_inference(self) -> dict[str, int]:
         """Compute Q, K and V of each stream of every attention layer with one GEMM, where they are plain linears.
 
@@ -575,11 +578,10 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
         if prompt_mask is not None and key_packing["indices_k"] is None and not uses_pipefusion:
             # Prompts of different lengths, padded to the longest: without a packing or mask from the
             # caller, each row would attend to its padding. PipeFusion masks the prompt itself.
-            prompt_padding = self._key_padding_cache.get(
-                prompt_mask, self._prompt_key_padding, image_seq_len, sp_world_size
-            )
-            if prompt_padding is not None:
-                self._self_attn_kwargs.update(prompt_padding)
+            key_mask = self._key_padding_cache.get(prompt_mask, _prompt_key_mask, image_seq_len, sp_world_size)
+            if key_mask is not None:
+                key_padding = key_padding_mask(self._key_padding_cache, key_mask, torch.Tensor.bool)
+                self._self_attn_kwargs.update(key_padding_attention_kwargs(None, key_padding))
         txt_freqs = image_rotary_emb[1]
         if not replicated_text:
             encoder_hidden_states = chunk_and_pad_sequence(

@@ -728,6 +728,7 @@ def test_only_the_runners_that_measured_it_compile_their_decoder():
         xFuserFluxModel,
     )
     from xfuser.model_executor.models.runner_models.flux3 import xFuserFlux3KleinBaseModel, xFuserFlux3KleinModel
+    from xfuser.model_executor.models.runner_models.ideogram4 import xFuserIdeogram4Model
     from xfuser.model_executor.models.runner_models.wan import xFuserWan22TI2VModel
     from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel
 
@@ -742,6 +743,7 @@ def test_only_the_runners_that_measured_it_compile_their_decoder():
     assert xFuserFlux2Model._compiles_vae_decoder(pipefusion) is False
     assert xFuserFlux3KleinModel._compiles_vae_decoder(object()) is True
     assert xFuserFlux3KleinBaseModel._compiles_vae_decoder(object()) is True
+    assert xFuserIdeogram4Model._compiles_vae_decoder(object()) is True
     assert xFuserWan22TI2VModel._compiles_vae_decoder(object()) is True
 
 

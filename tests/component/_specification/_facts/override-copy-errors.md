@@ -7,7 +7,7 @@
 
 ## Consequences
 
-The [top-level merge](../../harness/settings.py#L64-L74) and the [merge of arguments](../../harness/settings.py#L147-L152) copy values before the merged settings check. A copy failure bypasses the rule-specific error for an invalid value. This applies to Python overrides. The probe did not supply such objects through YAML.
+The top-level merge (`12723f47:tests/component/harness/settings.py#L64-L74`) and the merge of arguments (`12723f47:tests/component/harness/settings.py#L147-L152`) copy values before the merged settings check. A copy failure bypasses the rule-specific error for an invalid value. This applies to Python overrides. The probe did not supply such objects through YAML.
 
 ## Evidence
 

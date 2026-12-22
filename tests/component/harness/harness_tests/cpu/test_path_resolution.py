@@ -2,6 +2,7 @@
 
 import functools
 import gc
+import itertools
 import threading
 import types
 import weakref
@@ -721,6 +722,12 @@ def other_owner_with_empty_dictionary():
     return other, types.SimpleNamespace(fn=other.method), "owner.fn", lambda: other.fn()
 
 
+def other_owner_with_disguised_dictionary():
+    other = path_fakes.DisguisedDictOwner()
+    other.fn = lambda: "original"
+    return other, types.SimpleNamespace(fn=other.method), "owner.fn", lambda: other.fn()
+
+
 def other_owner_with_key_hiding_dictionary():
     other = path_fakes.KeyHidingOwner(fn=lambda: "original")
     return other, types.SimpleNamespace(fn=other.method), "owner.fn", lambda: other.fn()
@@ -734,6 +741,7 @@ def other_owner_with_key_hiding_dictionary():
         merged_dictionary,
         hidden_setter,
         other_owner_with_empty_dictionary,
+        other_owner_with_disguised_dictionary,
         other_owner_with_key_hiding_dictionary,
     ],
 )
@@ -744,6 +752,27 @@ def test_path_checks_keep_the_state_of_an_owner_that_hides_writes(make):
     assert call() == "original"
     resolve_paths(types.SimpleNamespace(owner=holder), [path])
     assert_same_state(path_fakes.stored_attributes(owner), before)
+    assert call() == "original"
+
+
+@pytest.mark.parametrize("case_ids", itertools.permutations(["holder.fn", "reader.fn"]))
+@pytest.mark.parametrize(
+    "make",
+    [
+        other_owner_with_empty_dictionary,
+        other_owner_with_disguised_dictionary,
+        other_owner_with_key_hiding_dictionary,
+    ],
+)
+def test_path_check_of_an_owner_that_hides_writes_does_not_change_another_path(make, case_ids):
+    # holder.fn is a method of the owner, so its attribute test concerns the attribute fn of the owner. reader.fn reads
+    # this attribute through another object.
+    owner, holder, _, call = make()
+    original = path_fakes.stored_attributes(owner)["fn"]
+    root = types.SimpleNamespace(holder=holder, reader=path_fakes.GetattrForwarder(owner))
+    resolution = resolve_paths(root, case_ids)
+    assert resolution.paths["reader.fn"][-1].tracked.obj is original
+    assert path_fakes.stored_attributes(owner)["fn"] is original
     assert call() == "original"
 
 

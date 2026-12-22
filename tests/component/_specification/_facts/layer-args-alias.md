@@ -7,8 +7,8 @@
 
 ## Consequences
 
-1. Copying the whole settings dictionary preserves shared values, as in [yaml-cyclic-alias-values.md](yaml-cyclic-alias-values.md) fact 5. Updating the shared mapping can affect unrelated fields.
-2. The [merge of an args override](../../harness/settings.py#L133-L152) creates a separate dictionary. The [layer update](../../harness/settings.py#L112-L116) does not. The example affects the returned settings. No effect on model execution was measured.
+1. Copying the whole settings dictionary preserves shared values, as in [yaml-cyclic-alias-values.md](yaml-cyclic-alias-values.md): fact 5. Updating the shared mapping can affect unrelated fields.
+2. The merge of an args override (`12723f47:tests/component/harness/settings.py#L133-L152`) creates a separate dictionary. The layer update (`12723f47:tests/component/harness/settings.py#L112-L116`) does not. The example affects the returned settings. No effect on model execution was measured.
 
 ## Evidence
 

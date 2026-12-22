@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    1. `xDiT/tests/component/harness/call_tracking.py` (mandated: [component_paths_1.md](../component_paths_1.md): 1.4.2).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_interception.py` (suggested).
 4. **Authoritative references.**
-   1. Requirements: CP15 ([requirements_CP.md](../requirements_CP.md)), CP80.1, CP85.1-CP85.3, HL70 ([requirements_HL.md](../requirements_HL.md)), HL100.
+   1. Requirements: [requirements_CP.md](../requirements_CP.md): CP15, CP80.1, CP85.1-CP85.3, [requirements_HL.md](../requirements_HL.md): HL70, HL100.
    2. Up-to-date specification: component_paths_1.md: 1.4, [component_paths_3.md](../component_paths_3.md): 3.2, and [component_paths_5.md](../component_paths_5.md): 5.1-5.5.
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.3.
    4. Design basis: none.
@@ -67,8 +67,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       1. is made with the metaclass of the original class: `type(cls)(cls.__name__, (cls,), namespace)`;
       2. has the `__name__`, `__qualname__` and `__module__` of the original class;
       3. defines `__slots__ = ()`;
-      4. overrides only `__call__`: with a function made with `functools.wraps(cls.__call__)` if the first
-         `__call__` in `cls.__mro__` is a plain function, and otherwise with a descriptor that binds the original
+      4. overrides only `__call__`: with a function made with `functools.wraps(<original>)` if the original
+         `__call__` is a plain function, and otherwise with a descriptor that binds the original
          `__call__` as Python does (component_paths_5.md: 5.3.2.4);
       5. is made once for each original class. A table maps the original class to the subclass, and it notes each
          class for which the subclass cannot be made. The table is the object of Q09.1; the factory keeps no table
@@ -133,16 +133,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       of a class with the metaclass `ABCMeta`; `inspect.signature` gives the signature of the original
       `__call__`; a static method, a class method, a class method of a base class, a callable object without
       `__get__`, a callable object whose `__name__` is not a `str`, and a class method whose function has an
-      explicit `__signature__` as the `__call__` of the class, also a `__call__` without parameters, with a
+      explicit `__signature__` as the `__call__` of the class, a class whose metaclass gives another function for a read of `__call__`, and a callable object that gives `types.FunctionType` as its `__class__`, also a `__call__` without parameters, with a
       keyword-only parameter, with a keyword argument named `self`, and one that raises (component_paths_5.md: 5.3.2.4), in each
       mode (the call counts, counting off, `copy.copy()` of an intercepted object, no handler): first the result or
       the same exception object, the signatures of the object, of `obj.__call__` and of `__call__` on the subclass,
-      and `bind()` of the arguments to the signature of the object, as without the class swap; then the events: a
+      as without the class swap; then the events: a
       start with the arguments without the class swap and its end for a call that counts, and no start in the other
       modes; two objects of one class share the subclass, and each reaches the handler as its own element;
       the subclass has the `__name__`, `__qualname__` and `__module__` of the original class; two
       objects of one class get the same subclass; a class for which the subclass cannot be made is noted, for
-      example `function`; `copy.copy()` of an intercepted object only calls the original; counting off only
+      example `function`; code replaces a plain `__call__` on the class or on its base class after the class swap: the object calls the new function, as an object without the class swap does; `copy.copy()` of an intercepted object only calls the original; counting off only
       calls the original; an exception of the call reaches the end of the call and then the caller; a
       `BaseException` that is not an `Exception` passes without an end of the call.
    3. Attribute wrapper: a bound method, a plain function and a `functools.partial` object as the original

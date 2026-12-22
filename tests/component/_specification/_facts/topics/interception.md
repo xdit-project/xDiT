@@ -229,3 +229,18 @@ After a class swap, metaclass lookup of `__call__` can select a different functi
 
 1. A successful path check and a matching replay can both hide the change in result.
 2. Compare the original call with calls under the tracker, including calls with counting off.
+
+## dict-key-equality.md
+
+A key with its own `__eq__` in the instance dictionary runs during `dict.get()` and can make an attribute test leave the owner changed.
+
+1. Built-in descriptors and `dict` methods alone do not keep owner code out of a path check.
+2. The comparison after the undo can miss the change.
+
+## call-signature-lookup.md
+
+`inspect.signature(obj)` can bind `__call__` in another way than a call does when a metaclass hides `__get__`.
+
+1. A class swap can then not keep both `inspect.signature(obj)` and `inspect.signature(obj.__call__)`.
+2. Callers that read the signature can pass other keyword arguments than without the harness.
+3. `functools.wraps` of a function with `__signature__ = None` loses the signature.

@@ -24,20 +24,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             instance_a_2_2.md: 2.2.4 gives only the checks of the rank input.
          4. The fields for the grace period and the polling interval, if E52.4.1.3 or E52.6.1.2 puts
             a value into the input.
-         5. The command line of the launcher. [processes.md](../processes.md) section 1.3 says
+         5. The command line of the launcher. [processes.md](../processes.md): 1.3 says
             "`python -m harness.launcher` with the instance name, the configuration and the absolute data directory".
             This list differs from the content list of [su_processes.md](../../su_processes.md): 12.
          6. Not asked here: the value of `ensure_ascii` for the text of the input, and if the decode rejects the
             literals `NaN`, `Infinity` and `-Infinity` and an object that has one key two times. E13.3.1.3
             and E13.5 (Step 13) hold these questions, and the launcher input follows their locations.
-         7. Whether the launcher input uses the encoder of [files_new.md](../files_new.md): 1.4. The check during
-            collection and this encoder accept different values: `_check_settings()` and `_check_json_value()` of
-            `harness/settings.py` use `isinstance()`, so they accept an instance of a subclass of `str`, `int`, `float`, `list` or `dict` (for
-            example a `numpy.float64`), and the encoder accepts only the exact types. With this encoder, a setting
-            with such a value passes the collection and fails only when the configuration fixture starts the launcher.
-            Candidates: a check of the exact types during collection (a change of [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4);
-            a conversion of each value to its exact built-in type before the encoding; or another encoder for this
-            text, with the text form of files_new.md: 1.3.
+         7. Whether the launcher input uses the encoder of [files_new.md](../files_new.md): 1.4. The merged
+            xDiT settings hold only values of the exact built-in types ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.7), which this encoder
+            accepts.
       2. Fixed by the sources:
          1. The content: the instance, `config_dir`, the xDiT settings of the instance, `expected_flags`,
             `expected_fields`, the selected cases, the deadlines, and in B the field `reference`
@@ -112,11 +107,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          2. The harness has no weaker guarantees for the child processes and for the visibility of their console
             output than the prototype (HL130; [su_prototype_changes.md](../../su_prototype_changes.md): 5).
          3. Design basis: the configuration fixture starts each launcher through `run_in_pty()`, and the supervisor
-            kills every leftover process at the end ([processes.md](../processes.md) section 1.2). The launcher is
-            the parent of torchrun and enforces the deadlines (section 4.1). On a missed deadline, the launcher stops
+            kills every leftover process at the end (processes.md: 1.2). The launcher is
+            the parent of torchrun and enforces the deadlines (processes.md: 4.1). On a missed deadline, the launcher stops
             the process tree of torchrun with SIGTERM, then SIGKILL after the grace period, and then records the hang
-            (section 4.5). `run_in_pty()` needs no stop handle ([prototype_changes.md](../prototype_changes.md)
-            section 2.3.2).
+            (processes.md: 4.5). `run_in_pty()` needs no stop handle ([prototype_changes.md](../prototype_changes.md):
+            2.3.2).
          4. A rank that does not exit after `finished=true` is killed after the deadline of TD100.4
             (su_processes.md: 14.2).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
@@ -124,8 +119,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       5. User decisions: none.
    4. **E52.4: the grace period.**
       1. Undefined:
-         1. The value. "30 seconds" is "Not confirmed" in [processes.md](../processes.md) section 4.6 and in
-            [prototype_changes.md](../prototype_changes.md) section 2.9.2.
+         1. The value. "30 seconds" is "Not confirmed" in processes.md: 4.6 and in
+            prototype_changes.md: 2.9.2.
          2. If one value serves the stop of the instance by the launcher (E52.3) and the cleanup of the supervisor
             (`grace_period` of `run_in_pty()`).
          3. Where the value lives: the constant `DEFAULT_GRACE_PERIOD` of `terminal.py`, an argument that the
@@ -134,8 +129,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          4. The relation to the 30-second shutdown of torchrun (E52.3.1.6).
          5. How the tests of the harness get a short value: the hang scenarios of Steps 58 and 59, and those of
             Step 79 through pytest. A test with a process that ignores SIGTERM waits one full grace period.
-      2. Fixed by the sources: the order SIGTERM, then SIGKILL after the grace period ([processes.md](../processes.md)
-         section 4.5; [terminal.py:252-275](../../_prototypes/pytest_integration/terminal.py#L252-L275)); the default
+      2. Fixed by the sources: the order SIGTERM, then SIGKILL after the grace period (processes.md:
+         4.5; [terminal.py:252-275](../../_prototypes/pytest_integration/terminal.py#L252-L275)); the default
          of the prototype is 5 seconds
          ([terminal.py:39](../../_prototypes/pytest_integration/terminal.py#L39-L39)).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
@@ -168,7 +163,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          3. TD150 applies "no matter if B ended properly, or crashed, or hanged".
          4. The order RL10, TD120, TD125, TD150 ([index.md](../index.md): 4.4.3).
          5. After a crash, a hang or an UNSUPPORTED instance, the launcher exits with 0 when it wrote its records
-            (TD140; [processes.md](../processes.md) section 2.3).
+            (TD140; processes.md: 2.3).
       3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
       4. Used by: Steps 55, 57, 58, 59, 60.
       5. User decisions: the failures of the checks before torchrun are launcher failures
@@ -278,7 +273,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          Step 29 starts torchrun directly. If the answer gives M3 a driver file, the place of the file follows the
          location of E01.4 (Step 01).
       2. **Q61.2.** Does M3 start the launcher through `run_in_pty()`, as the configuration fixture does
-         ([processes.md](../processes.md) section 1.2), or directly? Evidence: the answer depends on E52.3.1.4, and no
+         (processes.md: 1.2), or directly? Evidence: the answer depends on E52.3.1.4, and no
          source describes a run of the launcher without pytest.
       3. **Q61.3.** Which code applies TD115 between A and B in M3? Evidence: TD115 gives this decision to the
          configuration fixture.

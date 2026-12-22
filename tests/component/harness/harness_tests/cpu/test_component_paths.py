@@ -113,6 +113,16 @@ def test_call_number_has_no_decimal_conversion_limit():
     assert parsed.elements[0].call_number == (10 ** len(number_text) - 1) // 3
 
 
+def check_diagnostic(message, text, requirements, position, normalized):
+    """Check the parts of ``message`` that component_paths_2.md: 2.3.2, defines, and not its other text."""
+    match = re.match(rf"(CP[0-9]+): .*?{re.escape(repr(text))} at position ([0-9]+): (.*)", message, re.DOTALL)
+    assert match is not None
+    requirement, number, reason = match.groups()
+    assert requirement in requirements
+    assert number == str(position)
+    assert normalized is None or repr(normalized) in reason
+
+
 # Where a path breaks two rules, component_paths_2.md: 2.3, does not say which rule the message names, so
 # such a case accepts each of their requirement IDs.
 @pytest.mark.parametrize(
@@ -154,14 +164,26 @@ def test_parse_errors_report_requirement_path_and_position(text, requirements, p
     with pytest.raises(ValueError) as exc_info:
         parse_component_path(text)
 
-    message = str(exc_info.value)
-    match = re.fullmatch(r"(CP\d+): .* at position (\d+): .+", message, re.DOTALL)
-    assert match is not None, message
-    assert match[1] in requirements
-    assert int(match[2]) == position
-    assert repr(text) in message
-    if extra is not None:
-        assert repr(extra) in message
+    check_diagnostic(str(exc_info.value), text, requirements, position, extra)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "CP30: error at position 8: reason",
+        "CP30: path 'pipe.bad-names' at position 8: reason",
+        "CP60: path 'pipe.bad-name' at position 8: see CP30",
+        "CP300: path 'pipe.bad-name' at position 8: reason",
+        *(f"CP30: path 'pipe.bad-name' at position {number}: reason" for number in ("7", "-8", ".8", "8.4", "8e1", "8x")),
+    ],
+)
+def test_check_diagnostic_rejects_a_wrong_or_missing_value(message):
+    with pytest.raises(AssertionError):
+        check_diagnostic(message, "pipe.bad-name", ("CP30",), 8, None)
+
+
+def test_check_diagnostic_accepts_another_reason():
+    check_diagnostic("CP30: 'pipe.bad-name' at position 8: see CP140", "pipe.bad-name", ("CP30",), 8, None)
 
 
 def test_import_component_paths_is_isolated_in_fresh_interpreter():

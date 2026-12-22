@@ -5,6 +5,7 @@ fakes hold no weights and need no model.
 """
 
 import functools
+import inspect
 import types
 from typing import Any, Callable
 
@@ -246,6 +247,34 @@ class EmptyDictOwner(StoredAttributes):
         return "method"
 
 
+class _EqualToAllMeta(type):
+    """A metaclass whose classes are equal to each object."""
+
+    def __eq__(cls, other):
+        return True
+
+    __hash__ = type.__hash__
+
+
+class _DisguisedDictDescriptor(metaclass=_EqualToAllMeta):
+    """A descriptor of Python code that has the name of the built-in ``__dict__`` descriptor and, for ``==`` and ``in``,
+    also its type. It gives a new empty dictionary."""
+
+    __name__ = "__dict__"
+
+    def __get__(self, obj, owner=None):
+        return {}
+
+
+class DisguisedDictOwner(StoredAttributes):
+    """An owner with a method whose own ``__dict__`` is a ``_DisguisedDictDescriptor``."""
+
+    __dict__ = _DisguisedDictDescriptor()
+
+    def method(self):
+        return "method"
+
+
 class _KeyHidingDict(dict):
     """A dictionary whose ``get()`` finds no key."""
 
@@ -394,6 +423,116 @@ def forwarded_class_callable() -> ClassForwarder:
 OWN_CLASS_FACTORIES = (forwarded_class_callable, ClassAttributeCallable, ReadOnlyClassCallable)
 """One factory for each kind of callable object whose class defines its own ``__class__``. A call of such an object
 returns its argument plus 1."""
+
+
+def _original_call(x, *, flag=False):
+    if isinstance(x, BaseException):
+        raise x
+    return "original", x, flag
+
+
+def _redirected_call(self, y):
+    """Its signature also differs from the signature of ``_original_call``."""
+    return "redirected", y
+
+
+class _RedirectingMeta(type):
+    """A metaclass that gives another function for a read of ``__call__`` on its classes. A call of an object does not
+    use this read."""
+
+    def __getattribute__(cls, name):
+        return _redirected_call if name == "__call__" else super().__getattribute__(name)
+
+
+class RedirectedCallCallable(metaclass=_RedirectingMeta):
+    """A callable object for which a read of ``__call__`` on the class gives another function than a call uses."""
+
+    def __call__(self, x, *, flag=False):
+        return _original_call(x, flag=flag)
+
+
+class _DisguisedFunction:
+    """A callable object without ``__get__`` that gives the function type as its ``__class__``."""
+
+    __class__ = types.FunctionType
+    # inspect.signature() takes the object for a function and fails without an explicit signature.
+    __signature__ = inspect.signature(_original_call)
+
+    def __call__(self, *args, **kwargs):
+        return _original_call(*args, **kwargs)
+
+
+class DisguisedFunctionCallable:
+    """A callable object whose ``__call__`` only looks like a plain function, so a call does not pass the object."""
+
+    __call__ = _DisguisedFunction()
+
+
+class _GetHidingMeta(type):
+    """A metaclass that hides the ``__get__`` of its classes. Python still uses it to bind their objects."""
+
+    def __getattribute__(cls, name):
+        if name == "__get__":
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+
+class _HiddenBinder(metaclass=_GetHidingMeta):
+    """A descriptor that gives ``_original_call`` for an object. A call of the descriptor itself raises."""
+
+    def __get__(self, obj, owner=None):
+        return self if obj is None else _original_call
+
+    def __call__(self, x):
+        raise AssertionError("not bound")
+
+
+class HiddenBinderCallable:
+    """A callable object whose ``__call__`` is a descriptor whose ``__get__`` a read on its type does not find."""
+
+    __call__ = _HiddenBinder()
+
+
+class _StaticBinder:
+    """A descriptor whose ``__get__`` is a static method, so a read on the type gives another object than the class
+    namespace holds."""
+
+    @staticmethod
+    def __get__(declaration, obj, owner=None):
+        return declaration if obj is None else _original_call
+
+
+class StaticBinderCallable:
+    """A callable object whose ``__call__`` is a descriptor with a static ``__get__``."""
+
+    __call__ = _StaticBinder()
+
+
+class _NamespaceHidingMeta(type):
+    """A metaclass that gives an empty ``__dict__`` for its classes. A call of an object does not use it."""
+
+    @property
+    def __dict__(cls):
+        return {}
+
+
+class HiddenNamespaceCallable(metaclass=_NamespaceHidingMeta):
+    """A callable object whose class does not show the namespace that defines its ``__call__``."""
+
+    def __call__(self, x, *, flag=False):
+        return _original_call(x, flag=flag)
+
+
+MISLEADING_CALL_CLASSES = (
+    RedirectedCallCallable,
+    DisguisedFunctionCallable,
+    HiddenBinderCallable,
+    StaticBinderCallable,
+    HiddenNamespaceCallable,
+)
+"""Classes of callable objects for which a usual read of ``__call__``, of its type or of its ``__get__`` does not show
+what a call does. A call takes ``x`` and the keyword ``flag``, raises ``x`` if it is an exception, and otherwise
+returns ``("original", x, flag)``."""
 
 
 class _ReusingMeta(type):

@@ -48,30 +48,27 @@ def merge_settings(entry: Mapping[Any, Any], overrides: Mapping[Any, Any] | None
     """Return the checked merged xDiT settings: a copy of `entry` changed by a copy of `overrides`.
 
     Implements test_definition_3_1.md: 3.1.2-3.1.4 and the copies of test_definition_2_2.md: 2.2.8. The result keeps the key
-    order of a `dict` update and shares no mutable value with the arguments, which stay unchanged. Copying uses
-    `copy.deepcopy` as test_definition_2_2.md: 2.2.8 requires, so a value that it cannot copy raises the error of `copy.deepcopy`.
-    `entry` is the result of `read_entry()`, so it is a `dict`, and its `args`, if it is a mapping, is a `dict`;
-    the result is then a `dict` whose `args`, if present, is a `dict`.
+    order of a `dict` update. It holds only objects of the exact built-in types and shares no mutable value with the
+    arguments, which stay unchanged, or between two places in it. A value that the merge replaces or removes is not
+    checked. `entry` is the result of `read_entry()`, so its `args`, if it is a mapping, is a `dict`.
     """
     if overrides is None:
         overrides = {}
-    if not isinstance(overrides, Mapping):
+    if not issubclass(type(overrides), Mapping):
         raise TypeError(f"`overrides` must be a mapping or None, not {type(overrides).__name__} (TD30)")
     overrides = dict(overrides)
     _check_fields(entry, "the entry")
     _check_fields(overrides, "`overrides`")
 
-    merged = copy.deepcopy(dict(entry))
+    merged = dict(entry)
     for field, value in overrides.items():
         if field == "args" and value is not None:
             merged["args"] = _merge_args(merged, value)
         elif value is None:
             merged.pop(field, None)
         else:
-            merged[field] = copy.deepcopy(value)
-
-    _check_settings(merged)
-    return merged
+            merged[field] = value
+    return _checked_copy(merged)
 
 
 @dataclass(frozen=True)
@@ -109,6 +106,7 @@ def _apply_layers(
     both set and removed would give a flag that the settings do not have. The values of `set_args` are immutable,
     because the result does not copy them.
     """
+    # No other field shares the `args` of `merged`, so a change of `args` changes no other field of the copy.
     settings = copy.deepcopy(dict(merged))
     args = settings.setdefault("args", {})
     args.update(set_args)
@@ -131,12 +129,13 @@ def _check_fields(mapping: Mapping[Any, Any], source: str) -> None:
 
 
 def _merge_args(merged: Mapping[str, Any], override: Any) -> dict[str, Any]:
-    """Return the `args` of `merged` with the mapping `override` merged key by key (test_definition_3_1.md: 3.1.3.3)."""
-    if not isinstance(override, Mapping):
+    """Return a new `dict`: the `args` of `merged` with the mapping `override` merged key by key
+    (test_definition_3_1.md: 3.1.3.3). The values are not copied."""
+    if not issubclass(type(override), Mapping):
         raise TypeError(f'`overrides["args"]` must be a mapping or None, not {type(override).__name__} (TD30)')
     if "args" not in merged:
         args = {}
-    elif isinstance(merged["args"], Mapping):
+    elif issubclass(type(merged["args"]), Mapping):
         args = dict(merged["args"])
     else:
         raise TypeError(
@@ -148,80 +147,93 @@ def _merge_args(merged: Mapping[str, Any], override: Any) -> dict[str, Any]:
         if value is None:
             args.pop(key, None)
         else:
-            args[key] = copy.deepcopy(value)
+            args[key] = value
     return args
 
 
-def _check_settings(settings: Mapping[str, Any]) -> None:
-    """Check the merged xDiT settings (test_definition_3_1.md: 3.1.4); the type of each value comes first."""
+def _checked_copy(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Check the merged xDiT settings and return a copy of them (test_definition_3_1.md: 3.1.4).
+
+    The checks of the types come first, because the copy converts each value to its exact built-in type. The other checks
+    use the copy, so they describe the values that the caller gets.
+    """
     for field in ("name", "model"):
         if field not in settings:
             raise ValueError(f"the merged xDiT settings have no `{field}` (TD30)")
-        if not isinstance(settings[field], str):
+        if not issubclass(type(settings[field]), str):
             raise TypeError(f"`{field}` must be a str, not {type(settings[field]).__name__} (TD30)")
-    if not settings["model"]:
-        raise ValueError("`model` must not be empty (TD30)")
-
     if "args" in settings:
         args = settings["args"]
-        if not isinstance(args, Mapping):
+        if not issubclass(type(args), dict):
             raise TypeError(f"`args` must be a mapping, not {type(args).__name__} (TD30)")
-        for key, value in args.items():
-            if not isinstance(key, str):
+        for key in args:
+            if not issubclass(type(key), str):
                 raise TypeError(f"the `args` key {key!r} must be a str, not {type(key).__name__} (TD30)")
-            if not key:
-                raise ValueError("an `args` key must not be empty (TD30)")
-            _check_json_value(value, f"args[{key!r}]")
-
-    if "runner" in settings:
-        runner = settings["runner"]
-        if not isinstance(runner, str):
-            raise TypeError(f'`runner` must be absent or "xdit", not {type(runner).__name__} (HL20)')
-        if runner != "xdit":
-            raise ValueError(f'`runner` must be absent or "xdit", not {runner!r} (HL20)')
-
+    if "runner" in settings and not issubclass(type(settings["runner"]), str):
+        raise TypeError(f'`runner` must be absent or "xdit", not {type(settings["runner"]).__name__} (HL20)')
     num_gpus = settings.get("num_gpus")
-    if num_gpus is not None:
-        if isinstance(num_gpus, bool) or not isinstance(num_gpus, int):
-            raise TypeError(f"`num_gpus` must be None or a positive int, not {type(num_gpus).__name__} (HL120)")
-        if num_gpus < 1:
-            raise ValueError(f"`num_gpus` must be None or a positive int, not {num_gpus} (HL120)")
+    if num_gpus is not None and (issubclass(type(num_gpus), bool) or not issubclass(type(num_gpus), int)):
+        raise TypeError(f"`num_gpus` must be None or a positive int, not {type(num_gpus).__name__} (HL120)")
 
-    # The meaning of these fields is not checked, only their transport as strict JSON (test_definition_3_1.md: 3.1.4.6).
-    for field in ("tags", "entrypoint", "revision"):
-        if field in settings:
-            _check_json_value(settings[field], field)
+    # For `tags`, `entrypoint` and `revision`, this is the only check: their meaning is not checked, only their transport
+    # as strict JSON (test_definition_3_1.md: 3.1.4.6).
+    copied = {str.__str__(field): _checked_json_copy(value, field) for field, value in settings.items()}
+
+    if not copied["model"]:
+        raise ValueError("`model` must not be empty (TD30)")
+    if "" in copied.get("args", {}):
+        raise ValueError("an `args` key must not be empty (TD30)")
+    if copied.get("runner", "xdit") != "xdit":
+        raise ValueError(f'`runner` must be absent or "xdit", not {copied["runner"]!r} (HL20)')
+    if copied.get("num_gpus") is not None and copied["num_gpus"] < 1:
+        raise ValueError(f"`num_gpus` must be None or a positive int, not {copied['num_gpus']} (HL120)")
+    return copied
 
 
-def _check_json_value(value: Any, where: str, path: tuple[int, ...] = ()) -> None:
-    """Check that `value` is a strict-JSON value (HL160; test_definition_3_1.md: 3.1.4.3, 3.1.4.6).
+def _checked_json_copy(value: Any, where: str, path: tuple[int, ...] = ()) -> Any:
+    """Return a copy of `value` that is a strict-JSON value (HL160; test_definition_3_1.md: 3.1.4.3, 3.1.4.6).
 
     Permitted: `None`, `bool`, `int`, finite `float`, `str`, and `list` and `dict` with `str` keys whose items are
-    permitted. Another type raises `TypeError`; a non-finite `float` and a container that contains itself raise
+    permitted, and objects of their subclasses. The copy holds only the exact types. Another type raises `TypeError`; a
+    non-finite `float`, a container that contains itself and a `dict` in which two keys have the same text raise
     `ValueError`. `where` is the location of `value` in the settings, for example `args['k'][0]`, and the messages
     name it. `path` holds the `id()` of the containers that enclose `value`; only these count for a cycle, so one
     container that appears twice without a cycle stays valid. Reason: the settings travel as strict JSON to the
     launcher, and strict JSON keeps only these types and finite floats, and no cycles.
+
+    `copy.deepcopy` is not used: it runs the copy method of a subclass, which can raise, give another value or return the
+    object itself (_facts/deepcopy-other-value.md), and it keeps one object that a YAML alias puts in two places
+    (_facts/layer-args-alias.md).
     """
-    if value is None or isinstance(value, (bool, int, str)):
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError(f"`{where}` is {value!r}; a float in the xDiT settings must be finite (HL160)")
-        return
-    if not isinstance(value, (list, dict)):
+    kind = type(value)
+    if value is None or kind is bool:
+        return value
+    # The methods of the built-in types convert an object of a subclass without its own code.
+    if issubclass(kind, int):
+        return int.__int__(value)
+    if issubclass(kind, str):
+        return str.__str__(value)
+    if issubclass(kind, float):
+        number = float.__float__(value)
+        if not math.isfinite(number):
+            raise ValueError(f"`{where}` is {number!r}; a float in the xDiT settings must be finite (HL160)")
+        return number
+    if not issubclass(kind, (list, dict)):
         raise TypeError(
-            f"`{where}` has the type {type(value).__name__}; a value in the xDiT settings must be None, a bool, an "
+            f"`{where}` has the type {kind.__name__}; a value in the xDiT settings must be None, a bool, an "
             f"int, a finite float, a str, a list or a dict with str keys (HL160)"
         )
     if id(value) in path:
         raise ValueError(f"`{where}` contains itself; a value in the xDiT settings must have no cycle (HL160)")
     path = (*path, id(value))
-    if isinstance(value, list):
-        for index, item in enumerate(value):
-            _check_json_value(item, f"{where}[{index}]", path)
-        return
+    if issubclass(kind, list):
+        return [_checked_json_copy(item, f"{where}[{index}]", path) for index, item in enumerate(value)]
+    copied = {}
     for key, item in value.items():
-        if not isinstance(key, str):
+        if not issubclass(type(key), str):
             raise TypeError(f"`{where}` has the key {key!r}; a dict in the xDiT settings must have str keys (HL160)")
-        _check_json_value(item, f"{where}[{key!r}]", path)
+        key = str.__str__(key)
+        if key in copied:
+            raise ValueError(f"`{where}` has two keys with the text {key!r}; strict JSON keeps only one (HL160)")
+        copied[key] = _checked_json_copy(item, f"{where}[{key!r}]", path)
+    return copied

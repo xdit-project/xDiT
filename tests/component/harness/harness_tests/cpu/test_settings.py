@@ -297,6 +297,135 @@ def test_args_value_of_wrong_type_is_type_error(value, wrap):
         merge_settings(minimal(args={"key": wrap(value)}), None)
 
 
+class CopyRuns(AssertionError):
+    pass
+
+
+class OwnCode:
+    """A mixin for a permitted type: its own methods for a copy and for the text raise."""
+
+    def fail(self, *args):
+        raise CopyRuns
+
+    __copy__ = __deepcopy__ = __reduce_ex__ = __str__ = __repr__ = __format__ = fail
+
+
+class Text(OwnCode, str):
+    pass
+
+
+class Whole(OwnCode, int):
+    pass
+
+
+class Number(OwnCode, float):
+    pass
+
+
+class Items(OwnCode, list):
+    pass
+
+
+class Table(OwnCode, dict):
+    pass
+
+
+def types_in(value):
+    """The set of the types of ``value`` and of all keys and values in it."""
+    items = [*value, *value.values()] if type(value) is dict else value if type(value) is list else ()
+    return {type(value)}.union(*map(types_in, items))
+
+
+def test_objects_of_subclasses_become_plain_values():
+    # test_definition_3_1.md: 3.1.4.7. Strict JSON gives the plain values too.
+    items = Items([Table({Text("k"): Number(1.5)}), True, None])
+    overrides = {
+        Text("model"): Text("m"),
+        "runner": Text("xdit"),
+        "num_gpus": Whole(8),
+        "args": Table({Text("x"): items, Text("y"): items}),
+        "tags": items,
+    }
+
+    merged = merge_settings(minimal(), overrides)
+
+    plain = [{"k": 1.5}, True, None]
+    assert merged == {
+        "name": "config",
+        "model": "m",
+        "runner": "xdit",
+        "num_gpus": 8,
+        "args": {"x": plain, "y": plain},
+        "tags": plain,
+    }
+    assert types_in(merged) == {dict, list, str, int, float, bool, type(None)}
+    # No two places in the result share a value, and the caller has none of them.
+    merged["args"]["x"][0]["k"] = 2
+    assert merged["args"]["y"] == merged["tags"] == plain
+    assert items[0]["k"] == 1.5
+    assert instance_settings_a(merged).settings["args"]["y"] == plain
+
+
+@pytest.mark.parametrize("field", ["args", "tags"])
+def test_two_keys_with_one_text_are_value_error(field):
+    class Unequal(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            return self is other
+
+    with pytest.raises(ValueError, match="two keys"):
+        merge({field: {Unequal("k"): 1, Unequal("k"): 2}})
+
+
+class RaisingCopy:
+    def __deepcopy__(self, memo):
+        raise RuntimeError("copied")
+
+
+class DisguisedText(RaisingCopy):
+    __class__ = str
+
+
+UNCOPYABLE_VALUES = [RaisingCopy(), DisguisedText(), (item for item in ())]
+UNCOPYABLE_IDS = ["raising copy", "disguised str", "generator"]
+
+
+@pytest.mark.parametrize("source", ["entry", "overrides"])
+@pytest.mark.parametrize("value", UNCOPYABLE_VALUES, ids=UNCOPYABLE_IDS)
+@pytest.mark.parametrize(
+    ("field", "wrap", "location", "rule"),
+    [
+        ("name", lambda v: v, "name", "TD30"),
+        ("model", lambda v: v, "model", "TD30"),
+        ("args", lambda v: {"x": [v]}, "args['x'][0]", "HL160"),
+        ("runner", lambda v: v, "runner", "HL20"),
+        ("num_gpus", lambda v: v, "num_gpus", "HL120"),
+        ("tags", lambda v: [v], "tags[0]", "HL160"),
+        ("entrypoint", lambda v: {"k": v}, "entrypoint['k']", "HL160"),
+        ("revision", lambda v: v, "revision", "HL160"),
+    ],
+)
+def test_wrong_type_that_cannot_be_copied_names_field_and_rule(source, value, field, wrap, location, rule):
+    fields = {field: wrap(value)}
+    entry, overrides = (minimal(**fields), None) if source == "entry" else (minimal(), fields)
+
+    with pytest.raises(TypeError) as caught:
+        merge_settings(entry, overrides)
+    # test_definition_3_1.md: 3.1.4.8, defines the form of both.
+    assert f"`{location}`" in str(caught.value)
+    assert f"({rule})" in str(caught.value)
+
+
+@pytest.mark.parametrize("value", UNCOPYABLE_VALUES, ids=UNCOPYABLE_IDS)
+def test_override_replaces_or_removes_an_entry_value_that_cannot_be_copied(value):
+    entry = minimal(revision=value, tags=value, args={"x": value, "y": value, "z": 1})
+
+    merged = merge_settings(entry, {"revision": "main", "tags": None, "args": {"x": [2], "y": None}})
+
+    assert merged == minimal(revision="main", args={"x": [2], "z": 1})
+
+
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
 @pytest.mark.parametrize("wrap", [lambda v: v, lambda v: [1, v], lambda v: {"k": v}, lambda v: {"k": [{"j": v}]}])
 def test_non_finite_args_float_is_value_error(value, wrap):
@@ -418,6 +547,22 @@ def test_layer_2_leaves_merged_settings_unchanged_and_unshared():
 
     assert merged == expected
     assert list(merged["args"]) == list(expected["args"])
+
+
+@pytest.mark.parametrize("overrides", [None, {"args": {}}])
+def test_layer_2_changes_only_args_when_an_alias_shares_them(tmp_path, overrides):
+    path = tmp_path / "alias.yaml"
+    path.write_text("- {name: aliased, model: m, args: &a {height: 1, num_iterations: 5}, tags: *a}\n")
+    merged = merge_settings(read_entry(path, "aliased"), overrides)
+    values = {"height": 1, "num_iterations": 5}
+    expected = {"name": "aliased", "model": "m", "args": values, "tags": values}
+    assert merged == expected
+
+    result = instance_settings_a(merged)
+
+    layered = {"height": 1, "num_iterations": 1, "warmup_calls": 0, "use_torch_compile": False}
+    assert result.settings == {**expected, "args": layered}
+    assert merged == expected
 
 
 # Import isolation.

@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_discovery.md](stage_0_foundation_and_discovery.md).
 
 1. **Type and goal.** `code`. Implement the merge of a YAML entry with `overrides`, the checks of the merged
-   xDiT settings (TD20 ([requirements_TD.md](../requirements_TD.md)), TD30, HL120 ([requirements_HL.md](../requirements_HL.md)), HL160), and the forced settings of layer 2 (TD90) with `expected_flags` and
+   xDiT settings ([requirements_TD.md](../requirements_TD.md): TD20, TD30, [requirements_HL.md](../requirements_HL.md): HL120, HL160), and the forced settings of layer 2 (TD90) with `expected_flags` and
    `expected_fields` for A.
 2. **Prerequisites.** Step 01: E01.1, E01.2, E01.3, E01.6 and E01.7 are defined, and Q05.2, Q08.1 and Q08.2 are
    answered. Step 02 (the package `harness`). Step 05.
@@ -35,11 +35,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `ValueError`. If the selector returns several items, the helper may return any of them (test_definition_3_1.md: 3.1.1).
    2. **Fields** (TD30; test_definition_3_1.md: 3.1.2). A field of the entry or of `overrides` that is not in the set of field
       names of Step 05 is an error, also with the value `None`.
-   3. **Merge** (TD30; test_definition_3_1.md: 3.1.3). The merged xDiT settings are `dict` objects: a deep copy of the entry,
-      changed by the copy of `overrides` (test_definition_2_2.md: 2.2.8).
+   3. **Merge** (TD30; test_definition_3_1.md: 3.1.3). The merged xDiT settings are a `dict` with the fields of the
+      entry, changed by `overrides`, then checked and copied. A value that the merge replaces or removes is not checked or copied.
       1. `overrides` is a mapping; `None` has the effect of an empty mapping (test_definition_2_2.md: 2.2.3 and test_definition_3_1.md: 3.1.3.1).
       2. This step makes the copies of `overrides` that test_definition_2_2.md: 2.2.8 defines: `dict()` for `overrides` and for
-         `overrides["args"]` if it is a mapping, and `copy.deepcopy` for their values.
+         `overrides["args"]` if it is a mapping, and the copy of test_definition_3_1.md: 3.1.4.7 for their values.
       3. Each field of `overrides` other than `args` replaces the field of the entry. The value `None` removes
          the field (test_definition_3_1.md: 3.1.3.2).
       4. `overrides["args"]` with the value `None` removes `args`. A mapping is merged key by key into the `args`
@@ -63,9 +63,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          answers that a `bool` is a `TypeError`.
       6. `tags`, `entrypoint` and `revision`: no check of their meaning. A present value follows the rules of item:
          6.4.3 for a value of `args` (test_definition_3_1.md: 3.1.4.6).
+      7. The checks give a copy that holds only the exact built-in types and in which no two places share a value
+         (test_definition_3_1.md: 3.1.4.7).
    5. **Error classes.** A value of a wrong type raises `TypeError`, and every other error raises `ValueError`.
       The code checks the type of a value before it uses the value
-      (test_definition_1.md: 1.9.3, 1.9.3.1). The message names the rule. The
+      (test_definition_1.md: 1.9.3, 1.9.3.1). The message names the location and the rule (test_definition_3_1.md: 3.1.4.8). The
       decorator adds the module and the class (test_definition_1.md: 1.9.3.2; Step 64).
    6. **Layer 2** (TD90; test_definition_3_2.md: 3.2.2). In `args`, `warmup_calls` is `0`, `num_iterations` is `1` and
       `use_torch_compile` is `False`. These values replace the values of the merged xDiT settings. If the
@@ -106,10 +108,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       of `tags`, `entrypoint` and `revision`, and for each of them a value of a type that is not permitted, also
       nested and also a `datetime.date` from an unquoted YAML date (`TypeError`), and a non-finite `float`
       (`ValueError`); a value that contains itself through a YAML alias, in `args` and in each of these three
-      fields (`ValueError`), and a list that appears twice without a cycle (valid).
+      fields (`ValueError`), and a list that appears twice without a cycle (valid);
+      objects of subclasses, whose own copy and text methods do not run, become values of the exact types; two keys with
+      the same text (`ValueError`); a value of a wrong type that cannot be copied gives the `TypeError` with its
+      location and rule, and no error if the merge replaces or removes it.
    3. Layer 2: it replaces existing values of the three settings; it adds `args` when the settings have none; the
       key order of Q08.1; `expected_flags` (it starts with `--model` and the model, and `use_torch_compile` gives
-      no flag) and `expected_fields`; the merged xDiT settings stay unchanged.
+      no flag) and `expected_fields`; the merged xDiT settings stay unchanged; only
+      `args` changes, also if a YAML alias puts `args` into another field.
    4. In a fresh interpreter: the import of the module loads no `torch` and no `xfuser` module. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
    5. The entry helper: `yaml_path=None` with `entry=None` gives an empty mapping; only one of `yaml_path` and
       `entry` set is a `ValueError`; a file without a mapping with the name is a `ValueError`; several items with

@@ -8,12 +8,11 @@ files, and it does not use pytest (component_paths_1.md: 1.4).
 """
 
 from collections import ChainMap
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence, Sized
 import contextlib
 from dataclasses import dataclass, field
 import enum
 import functools
-import inspect
 import re
 import sys
 import types
@@ -99,9 +98,9 @@ def _find_in_mro(cls: type, name: str) -> tuple[type, object] | None:
 def _own_value(owner: object, name: str) -> object:
     """The value under the key ``name`` in the instance dictionary of ``owner``, or ``_NO_KEY``.
 
-    It runs no code of ``owner``, so it sees each write of ``_base_set()``. ``vars(owner)`` is not used, because a
-    ``__getattribute__`` or a ``__dict__`` of the class can make it give another dictionary
-    (_facts/instance-dict-without-vars.md). Raises ``TypeError`` if it cannot find the instance dictionary.
+    It runs no code of the class of ``owner``, so it sees each write of ``_base_set()``, unless a key of the dictionary
+    has its own ``__eq__`` (known_limitations.md: 50.6). ``vars(owner)`` is not used, because a ``__getattribute__`` or
+    a ``__dict__`` of the class can make it give another dictionary (_facts/instance-dict-without-vars.md). Raises ``TypeError`` if it cannot find the instance dictionary.
     """
     if issubclass(type(owner), type):
         return _namespace(owner).get(name, _NO_KEY)
@@ -109,7 +108,10 @@ def _own_value(owner: object, name: str) -> object:
     if found is None:
         raise TypeError(f"an object of the type {_class_name(type(owner))} has no instance dictionary")
     cls, descriptor = found
-    built_in = type(descriptor) in (types.GetSetDescriptorType, types.MemberDescriptorType)
+    # `is`, because `in` runs an __eq__ of the metaclass of the descriptor, which can accept a descriptor of Python
+    # code (_facts/dict-type-equality.md).
+    kind = type(descriptor)
+    built_in = kind is types.GetSetDescriptorType or kind is types.MemberDescriptorType
     # The descriptor of a slot is also a member descriptor, and a class can define its __dict__ with it. Its name differs
     # (_facts/dict-slot-alias-hides-writes.md).
     if not built_in or descriptor.__name__ != "__dict__":
@@ -172,12 +174,15 @@ def _run_call(handler: _CallHandler, element: object, call: Callable, args: tupl
     return result
 
 
-def _install_hooks(module: Any, element: object, handler: _CallHandler) -> None:
+def _install_hooks(module: Any, element: object, handler: _CallHandler) -> Sized:
     """Intercept the calls of the ``nn.Module`` ``module``, the element ``element``, with hooks
     (component_paths_5.md: 5.2; requirements_CP.md: CP85.1).
 
     An exception of torch during the registration passes to the caller (component_paths_5.md: 5.1.5). The hooks stay registered
     until the process ends (component_paths_5.md: 5.1.4).
+
+    Returns the entries of the open calls of ``module``, which is empty when no call is open. Only the harness tests use
+    it, to check that a call leaves no entry.
     """
     # Entries [exception that sys.exc_info() returned in the pre-hook, token]. Calls of one module are properly
     # nested in one thread, so the stack pairs each forward hook with its pre-hook (component_paths_5.md: 5.2.3). A copy of the
@@ -218,6 +223,7 @@ def _install_hooks(module: Any, element: object, handler: _CallHandler) -> None:
 
     module.register_forward_pre_hook(pre_hook, prepend=True, with_kwargs=True)
     module.register_forward_hook(forward_hook, with_kwargs=True, always_call=True)
+    return stack
 
 
 class _SubclassTable:
@@ -267,21 +273,23 @@ class _CallOverride:
     """The override of a class swap subclass whose original ``__call__`` is not a plain function, for example a static
     method, a class method or a callable object without ``__get__`` (component_paths_5.md: 5.3.2.4).
 
-    A read on a class gives what a read of ``__call__`` on the original class gives. A read on an object gives a
-    function that calls the original ``__call__`` bound to the object, with the signature of that bound value.
+    A read on a class gives the original ``__call__`` bound without an object. A read on an object gives a function that
+    calls the original ``__call__`` bound to the object, with the signature of that bound value, which is the signature
+    of ``obj.__call__`` without the class swap. Limits: known_limitations.md: 49.
     """
 
     def __init__(self, cls: type, declaration: object, table: _SubclassTable) -> None:
         self._cls = cls
         self._declaration = declaration
-        self._bind = getattr(type(declaration), "__get__", None)
+        # The __get__ that a call uses, as (class, value), or None. The value can be None too, and the call then raises.
+        self._binder = _find_in_mro(type(declaration), "__get__")
         self._table = table
 
     def __get__(self, obj: object, owner: type | None = None) -> Any:
         # This is how Python calls the first __call__ of the MRO without the swap: bound by the __get__ of its type,
         # with the type of the object, cls, as the owner, or, if that type has no __get__, as it is, without the
         # object (_facts/class-swap-call-descriptors.md).
-        bound = self._declaration if self._bind is None else self._bind(self._declaration, obj, self._cls)
+        bound = self._declaration if self._binder is None else self._binder[1](self._declaration, obj, self._cls)
         if obj is None:
             return bound
         table = self._table
@@ -304,14 +312,19 @@ def _make_subclass(cls: type, table: _SubclassTable) -> type:
     Raises ``TypeError`` if the made class would not intercept the calls (component_paths_5.md: 5.3.2.6). Another
     exception of the creation passes to the caller.
     """
-    declaration = inspect.getattr_static(cls, "__call__")
-    if isinstance(declaration, types.FunctionType):
+    # The declaration that a call of an object of cls uses. A read of cls.__call__ can give another object, because the
+    # metaclass can override it, and isinstance() accepts an object that gives the function type as its __class__
+    # (_facts/swap-call-lookup.md).
+    _, declaration = _find_in_mro(cls, "__call__")
+    if type(declaration) is types.FunctionType:
         # A plain function gets a function override, because the descriptor makes a new function at each call.
         # functools.wraps keeps the signature of the original __call__ for inspect.signature (CP85.2.1).
-        @functools.wraps(cls.__call__)
+        @functools.wraps(declaration)
         # self is positional-only, so that a keyword argument named self still reaches the original __call__.
         def __call__(self, /, *args, **kwargs):
-            return _run_swapped_call(table, self, functools.partial(cls.__call__, self), args, kwargs)
+            # Each call looks up __call__ again, as Python does, because code can replace it on cls after the class swap.
+            _, current = _find_in_mro(cls, "__call__")
+            return _run_swapped_call(table, self, functools.partial(current, self), args, kwargs)
 
         override = __call__
     else:

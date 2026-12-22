@@ -8,7 +8,7 @@
 
 ## Consequences
 
-1. The [function override](../../harness/call_tracking.py#L307-L318) can use a different function from ordinary invocation, or pass the receiver to a non-function. The distinction between functions and other declarations in [class-swap-call-descriptors.md](class-swap-call-descriptors.md) requires the actual declaration and its exact type.
+1. The function override (`12723f47:tests/component/harness/call_tracking.py#L307-L318`) can use a different function from ordinary invocation, or pass the receiver to a non-function. The distinction between functions and other declarations in [class-swap-call-descriptors.md](class-swap-call-descriptors.md) requires the actual declaration and its exact type.
 2. A comparison of capture with replay cannot detect either change in these examples. A control call before installation distinguishes both cases.
 
 ## Evidence

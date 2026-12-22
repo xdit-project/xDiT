@@ -101,3 +101,11 @@ When YAML tags share the args mapping, applying forced settings can change tags.
 A generator or an object with a raising copy method can fail during settings merge before validation identifies the wrong type.
 
 1. Validate the effective values before copying them to preserve the error class and field location.
+
+## deepcopy-other-value.md
+
+`copy.deepcopy()` of an accepted subclass object can give an invalid value or the same object, and it also copies dictionary keys.
+
+1. A check before the copy does not describe the result.
+2. An entry can disappear without an error, or a result can stay shared with the caller.
+3. Convert values and keys to the exact built-in types instead of a deep copy.

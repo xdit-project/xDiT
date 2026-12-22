@@ -17,8 +17,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       `from harness.testing import path_fakes`.
    4. `xDiT/tests/component/harness/harness_tests/cpu/test_interception.py` (suggested): the test of item: 8.12, which needs the call handler of the tests of Step 09.
 4. **Authoritative references.**
-   1. Requirements: CP10 ([requirements_CP.md](../requirements_CP.md)), CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
-      IA80 ([requirements_IA.md](../requirements_IA.md)), HL100 ([requirements_HL.md](../requirements_HL.md)).
+   1. Requirements: [requirements_CP.md](../requirements_CP.md): CP10, CP15, CP30, CP40, CP50, CP85.2-CP85.4, CP140,
+      [requirements_IA.md](../requirements_IA.md): IA80, [requirements_HL.md](../requirements_HL.md): HL100.
    2. Up-to-date specification: [component_paths_3.md](../component_paths_3.md): 3.1-3.3, [component_paths_4.md](../component_paths_4.md): 4.1-4.2, 4.5, and [component_paths_5.md](../component_paths_5.md): 5.1.7-5.1.8, 5.3.2.6.
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 9.2-9.3.
    4. Design basis: none.
@@ -120,7 +120,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       attribute rule applies (component_paths_3.md: 3.2."Examples".3).
    7. The undo of each test (su_harness_tests_new_file.md: 9.3): after
       the class swap test, the object has its original class; after the attribute test, the instance dictionary of the owner has no key
-      that it did not have, and it has the same value object under a key that it had; after the class swap test of a callable object that forwards assignments, or whose class defines its own `__class__`, this object and the other object have their original classes and attributes. The attribute test also keeps the keys, the values and the calls of an owner that hides the write: with a `__getattribute__`, a `__dict__` or a metaclass of its own, or with an instance dictionary of a `dict` subclass. The tests read the state without the overridden code.
+      that it did not have, and it has the same value object under a key that it had; after the class swap test of a callable object that forwards assignments, or whose class defines its own `__class__`, this object and the other object have their original classes and attributes. The attribute test also keeps the keys, the values and the calls of an owner that hides the write: with a `__getattribute__`, a `__dict__` (also one whose descriptor type is equal to each type) or a metaclass of its own, or with an instance dictionary of a `dict` subclass. The tests read the state without the overridden code.
    8. An exception of an undo passes out of `resolve_paths()` (component_paths_4.md: 4.1.6).
    9. Identity: two paths that reach the same object, for example with the indexes `[0]` and `[-N]`, give the
       same identity; an object whose class overrides `__hash__` and `__eq__` gives no call of these methods.

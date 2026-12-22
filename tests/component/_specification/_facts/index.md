@@ -49,6 +49,7 @@
 - open-errors-not-oserror.md — open() raises ValueError for NUL or surrogate paths that isabs() accepts
 - layer-args-alias.md — forced arguments change aliased YAML tags unless an empty args override breaks sharing
 - override-copy-errors.md — deepcopy before validating overrides leaks RuntimeError or a generator pickle error without the field
+- deepcopy-other-value.md — copy after validation returns invalid settings, stays shared with the caller, or loses a key
 
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 
@@ -98,6 +99,8 @@
 - attr-wrapper-own-attributes.md — `__wrapped__` of a tracked function runs another function, raises or shifts arguments, path to `__wrapped__` misses calls in any install order, `functools.partial` loses `args`
 - dict-type-equality.md — metaclass equality accepts a fake `__dict__` descriptor, rejected path changes another owner's method despite undo
 - swap-call-lookup.md — metaclass redirects `__call__` or proxy reports function type, wrong class swap output with counting off, capture and replay
+- dict-key-equality.md — own `__eq__` of a key in the instance dictionary defeats the undo of a path check, `dict.get` runs owner code
+- call-signature-lookup.md — metaclass hides `__get__`, `inspect.signature` differs from the call, wrong keyword arguments under a class swap, `__signature__ = None`
 
 ## [models](topics/models.md) — Capture, budget memory and replay real pipelines
 

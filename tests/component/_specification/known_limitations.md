@@ -9,7 +9,7 @@ The harness computes `cosine` for each tensor output and writes it to the metric
 Backlinks:
 1. [checks.md](checks.md): 5.5
 2. [files.md](files.md): 9.3.2.8
-3. [requirements_TM.md: TM10](requirements_TM.md)
+3. [requirements_TM.md](requirements_TM.md): TM10
 
 ## 2 The output comparison ignores several tensor and container properties
 
@@ -28,8 +28,8 @@ Backlinks:
 2. files.md: 7.3-7.5
 3. [test_definition_5_2.md](test_definition_5_2.md): 5.2.2
 4. TM40
-5. [requirements_RL.md: RL60](requirements_RL.md)
-6. [requirements_FD.md: FD30.3](requirements_FD.md)
+5. [requirements_RL.md](requirements_RL.md): RL60
+6. [requirements_FD.md](requirements_FD.md): FD30.3
 7. [instance_a_5_3.md](instance_a_5_3.md): 5.3.2.2
 8. instance_a_5_3.md: 5.3.7
 9. [instance_a_5_4.md](instance_a_5_4.md): 5.4.1
@@ -57,7 +57,7 @@ Backlinks:
 
 ## 6 Restricted alphabets for configuration names and content identifiers
 
-Configuration names must match the TD80 ([requirements_TD.md](requirements_TD.md)) form (ASCII letters, digits, `_`, `.`, `-`; not starting with `.` or `-`; at most 200 characters), and content identifiers must match `[A-Za-z0-9.-]+`. Other values raise `ValueError`. The appendix does not say how a configuration with such a name is reported, or which layer guarantees the content identifier alphabet for callers. The claim that the encoded case identifier is safe for pytest's `-k` grammar is shown only for pytest 7.0 and later.
+Configuration names must match the form of [requirements_TD.md](requirements_TD.md): TD80 (ASCII letters, digits, `_`, `.`, `-`; not starting with `.` or `-`; at most 200 characters), and content identifiers must match `[A-Za-z0-9.-]+`. Other values raise `ValueError`. The appendix does not say how a configuration with such a name is reported, or which layer guarantees the content identifier alphabet for callers. The claim that the encoded case identifier is safe for pytest's `-k` grammar is shown only for pytest 7.0 and later.
 
 Backlinks:
 1. requirements_appendix_a.md: `CONFIG_NAME_MAX`
@@ -86,7 +86,7 @@ Components that run on only some ranks are not supported in version 1. The user 
 
 Backlinks:
 1. component_paths_1.md: 1.2
-2. [requirements_HL.md: HL10](requirements_HL.md)
+2. [requirements_HL.md](requirements_HL.md): HL10
 3. HL50
 4. RL80
 5. [index.md](index.md): 2.2.1
@@ -107,7 +107,7 @@ An `nn.ModuleList` or `nn.ModuleDict` is callable but has no `forward`, so a pat
 Backlinks:
 1. [component_paths_3.md](component_paths_3.md): 3.1.3.2
 2. [component_paths_4.md](component_paths_4.md): 4.2.2.3
-3. [requirements_CP.md: CP15](requirements_CP.md)
+3. [requirements_CP.md](requirements_CP.md): CP15
 
 ## 12 Path validity depends on the selected cases and can differ between A and B
 
@@ -167,7 +167,7 @@ Backlinks:
 
 ## 19 Hook registration of module components is not tested
 
-A torch error during hook registration ends the rank as a crash (IA80 ([requirements_IA.md](requirements_IA.md))) with no per-case diagnostic, because CP15 has no hook test.
+A torch error during hook registration ends the rank as a crash ([requirements_IA.md](requirements_IA.md): IA80) with no per-case diagnostic, because CP15 has no hook test.
 
 Backlinks:
 1. component_paths_4.md: 4.2.4.1
@@ -179,10 +179,10 @@ When a configuration directory holds unfinished states, the fixture prints a war
 
 Backlinks:
 1. files.md: 5.3-5.5
-2. [requirements_UC.md: UC7](requirements_UC.md)
+2. [requirements_UC.md](requirements_UC.md): UC7
 3. HL15
 4. TM70.2
-5. [requirements_PI.md: PI60.2.2](requirements_PI.md)
+5. [requirements_PI.md](requirements_PI.md): PI60.2.2
 
 ## 21 A fresh run deletes the data of unselected cases
 
@@ -263,7 +263,7 @@ Backlinks:
 
 ## 30 A crash or hang in `phase=cleanup` gives no case outcome
 
-Only a warning (PM85 ([requirements_PM.md](requirements_PM.md))) is issued.
+Only a warning ([requirements_PM.md](requirements_PM.md): PM85) is issued.
 
 Backlinks:
 1. RL125
@@ -336,7 +336,7 @@ Backlinks:
 
 ## 39 Rank log durability and writer checks are weak
 
-The rank log is not `fsync`'d, so a machine crash can lose records, and the harness does not handle a machine crash. The writer does not check the HLS30 ([requirements_HLS.md](requirements_HLS.md)) rules; only harness tests check them. `os._exit()` does not flush C or C++ `stdio` buffers, so native output can be lost. Apple MPS (where xDiT uses `gloo`) is not supported and the specification does not say what happens there.
+The rank log is not `fsync`'d, so a machine crash can lose records, and the harness does not handle a machine crash. The writer does not check the rules of [requirements_HLS.md](requirements_HLS.md): HLS30; only harness tests check them. `os._exit()` does not flush C or C++ `stdio` buffers, so native output can be lost. Apple MPS (where xDiT uses `gloo`) is not supported and the specification does not say what happens there.
 
 Backlinks:
 1. instance_a_2_5.md: 2.5.3
@@ -350,7 +350,7 @@ The audit sees only the inputs and outputs of each `aten` operation, so a kernel
 
 Backlinks:
 1. [instance_b.md](instance_b.md): 2.4.4-2.4.5
-2. [requirements_IB.md: IB30](requirements_IB.md)
+2. [requirements_IB.md](requirements_IB.md): IB30
 3. [plan/step_04.md](plan/step_04.md): 5.5
 4. [_facts/dispatch-mode-composite-ops.md](_facts/dispatch-mode-composite-ops.md)
 5. [_facts/dispatch-mode-thread-local.md](_facts/dispatch-mode-thread-local.md)
@@ -474,13 +474,21 @@ Backlinks:
 4. component_paths_5.md: 5.5.2-5.5.3
 5. [_facts/torch-hook-order-capture.md](_facts/torch-hook-order-capture.md)
 
-## 49 Limits of the class swap: binding errors and a replaced `__call__`
+## 49 Limits of the class swap: binding errors, a replaced `__call__` and signatures
 
-The override of the class swap for a `__call__` that is not a plain function (component_paths_5.md: 5.3.2.4) binds the original `__call__` when code reads `__call__` on the object, which a call `obj(...)` also does, before the call starts. If this binding raises, for example in the `__get__` of a descriptor, the caller gets the exception as without the class swap, but the call has no start: no counter counts it, with the consequences that item: 48 gives for a module call whose pre-hook raises. The class swap also keeps the declaration of `__call__` that the original class had when the tracker made the subclass. If code later replaces `__call__` on the original class, an object of the class swap whose old `__call__` is not a plain function still calls the old declaration, and an object whose old `__call__` is a plain function gets the object as an extra argument if the new `__call__` is not a plain function, so the call usually raises `TypeError`. Version 1 thus assumes that the classes of the tracked objects keep their `__call__` during the run (HL70). A search of xDiT and diffusers found no `__call__` that is not a plain function ([_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md): fact 6).
+No xDiT or diffusers object with these limits is known; a search found no `__call__` that is not a plain function ([_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md): fact 6). In items 1-3, the original `__call__` is not a plain function (component_paths_5.md: 5.3.2.4):
+
+1. The override binds the original `__call__` when code reads `__call__` on the object, which a call `obj(...)` also does, before the call starts. If this binding raises, for example in the `__get__` of a descriptor, the caller gets the exception as without the class swap, but the call has no start: no counter counts it, with the consequences that item: 48 gives for a module call whose pre-hook raises.
+2. The override keeps the `__call__` that the original class had when the tracker made the subclass. If code later replaces it on the class, an object of the class swap still calls the old one. The same mistake occurs in the other direction: if code replaces a plain function by another kind of object, the class swap passes the object to it as the first argument. Version 1 assumes that the classes of the tracked objects do not do this during the run (HL70).
+3. `inspect.signature(obj)` finds the function of a call in another way than Python does. Examples: a metaclass hides the `__get__` of the `__call__`, or the `__call__` is a class whose metaclass has a `__get__`. Without the class swap, `inspect.signature(obj)` and `inspect.signature(obj.__call__)` then differ. After the class swap, both give the signature of `obj.__call__`, because one override cannot keep both ([_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)).
+4. The original `__call__` is a plain function with `__signature__ = None`, and `obj` has no `__signature__` of its own: after the class swap, `inspect.signature(obj)` gives `(*args, **kwargs)` and not the signature of the function.
+
+In items 3 and 4, code that passes a keyword argument only if the signature names it can make another call than without the harness, in A and in B alike.
 
 Backlinks:
 1. component_paths_5.md: 5.3.2.4
 2. [_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)
+3. [_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)
 
 ## 50 Owners whose instance dictionary the path checks cannot find or verify
 
@@ -491,12 +499,15 @@ The attribute test (component_paths_4.md: 4.2.4.3) writes a test wrapper into th
 3. The read through the path runs a property or a `__getattr__` of the model: the undo does not restore other changes that this code makes.
 4. The object of an element is a class: Python 3.12 can add the key `__annotations__` to it, and the undo does not remove this key.
 5. The path ends with `__new__` of a class that inherits `__new__` from `object`: after the undo, calls of the class or of its subclasses with arguments can raise `TypeError`.
+6. The instance dictionary has a key with its own `__eq__` and with the hash of the attribute name, for example an object of a `str` subclass: Python can run this `__eq__` when it looks up or writes the attribute name. The test wrapper can then stay on the owner, or the original value can be lost, and the undo raises an exception only in some of these cases.
 
 Backlinks:
 1. component_paths_4.md: 4.2.4.3.5
 2. [_facts/own-class-attribute-swap.md](_facts/own-class-attribute-swap.md): fact 4
 3. [_facts/instance-dict-without-vars.md](_facts/instance-dict-without-vars.md)
 4. [_facts/class-new-undo-breaks-init.md](_facts/class-new-undo-breaks-init.md)
+5. component_paths_4.md: 4.2.4.3.1
+6. [_facts/dict-key-equality.md](_facts/dict-key-equality.md)
 
 ## 51 Paths through a class, and functions that hold each other
 
@@ -536,3 +547,14 @@ An attribute wrapper is a function made with `functools.wraps(<original value>)`
 Backlinks:
 1. component_paths_5.md: 5.4.2
 2. [_facts/attr-wrapper-own-attributes.md](_facts/attr-wrapper-own-attributes.md)
+
+## 54 The text of a wrong setting cannot be made
+
+The messages of the checks of the merged xDiT settings (test_definition_3_1.md: 3.1.4) use the text of a wrong key and the name of a wrong type. If Python cannot make this text, the caller gets the exception of this step and not the `TypeError` or `ValueError` that names the rule. No configuration with this limit is known. Examples:
+
+1. an `args` key of a wrong type whose `__repr__` raises;
+2. a wrong value whose metaclass raises at a read of `__name__`;
+3. an `args` key that is an `int` with more digits than the limit of Python for the conversion of an `int` to text (4300 by default): the exception is a `ValueError` about this limit.
+
+Backlinks:
+1. test_definition_3_1.md: 3.1.4

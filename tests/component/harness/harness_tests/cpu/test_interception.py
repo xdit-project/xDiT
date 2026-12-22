@@ -1,6 +1,7 @@
 """Tests of the interception mechanisms of component_paths_5.md: 5.2-5.5, with a stub call handler."""
 
 import abc
+import collections
 import copy
 import functools
 import gc
@@ -30,6 +31,7 @@ class StubHandler:
         self.start_error = None  # raised by start_call(); a callable gets the number of the start first
         self.end_error = None  # raised by end_call() when the call returned
         self.events = []
+        self.tokens = []  # of the selected starts
         self._elements = {}
         self._starts = 0
 
@@ -52,7 +54,9 @@ class StubHandler:
             raise error
         if not self.select:
             return ct._NOT_SELECTED
-        return None if self.token_none else f"{element}#{number}"
+        token = None if self.token_none else f"{element}#{number}"
+        self.tokens.append(token)
+        return token
 
     def end_call(self, token, result, exception):
         self.events.append(("end", token, result, exception))
@@ -88,23 +92,21 @@ class Recursive(torch.nn.Module):
         return 10 * scale
 
 
-def hooked(module=None):
+def hooked_with_open_calls(module=None):
+    """A module with the hooks, their handler, and the entries of the open calls (component_paths_5.md: 5.2.3).
+
+    Only the tests for which plan/step_09.md: 8.1, requires a check of the stack use the entries; the other tests check a
+    call after their scenario with ``assert_next_call_counts()``.
+    """
     module = Recursive() if module is None else module
     handler = StubHandler()
     handler.intercept(module, "m")
-    ct._install_hooks(module, "m", handler)
-    return module, handler
+    open_calls = ct._install_hooks(module, "m", handler)
+    return module, handler, open_calls
 
 
-def stack_of(module):
-    """The stack of the hooks that ``_install_hooks()`` registered on ``module`` (component_paths_5.md: 5.2.3).
-
-    It reads a private closure variable, because plan/step_09.md: 8.1, requires checks of the stack, and the hooks give
-    no other view of it. Only the tests of counting off and of component_paths_5.md: 5.2.6 use it; the other tests check a call after
-    their scenario with ``assert_next_call_counts()``.
-    """
-    (hook,) = [h for h in module._forward_hooks.values() if "stack" in inspect.getclosurevars(h).nonlocals]
-    return inspect.getclosurevars(hook).nonlocals["stack"]
+def hooked(module=None):
+    return hooked_with_open_calls(module)[:2]
 
 
 def assert_next_call_counts(module, handler):
@@ -112,7 +114,7 @@ def assert_next_call_counts(module, handler):
     one end with the token of that start and the result of the call.
 
     The check does not see an entry that the scenario left at the bottom of the stack, because a plain call pushes and
-    pops only its own entry; ``stack_of()`` checks the stack where plan/step_09.md: 8.1, requires it.
+    pops only its own entry; the tests with ``hooked_with_open_calls()`` check the stack.
     """
     vars(module).pop("forward", None)
     module.inner = None
@@ -170,12 +172,9 @@ def test_hooks_end_error_after_return_reaches_caller():
     assert handler.ends() == [("m#1", 10, None)]
 
 
-def assert_each_end_has_its_start(handler):
-    """Check that each end has the token of a start of ``handler``, and that no token ends twice; the handler selects
-    each call and gives tokens that are not ``None``."""
-    tokens = [end[0] for end in handler.ends()]
-    issued = {f"{start[0]}#{number}" for number, start in enumerate(handler.starts(), 1)}
-    assert len(set(tokens)) == len(tokens) and set(tokens) <= issued
+def assert_each_selected_start_has_one_end(handler):
+    """Check that ``handler`` got exactly one end for each token that it gave (component_paths_5.md: 5.5.3)."""
+    assert collections.Counter(end[0] for end in handler.ends()) == collections.Counter(handler.tokens)
 
 
 @pytest.mark.parametrize(
@@ -202,7 +201,7 @@ def test_hooks_pre_hook_raises_before_push(register):
     finally:
         removable.remove()
     assert caught.value is error
-    assert_each_end_has_its_start(handler)
+    assert_each_selected_start_has_one_end(handler)
     assert_next_call_counts(module, handler)
 
 
@@ -244,11 +243,23 @@ def test_hooks_get_caller_arguments_when_earlier_pre_hook_replaces_them():
     assert handler.starts() == [("m", (4,), {"scale": 2})]
 
 
+def test_hooks_open_calls_have_one_entry_each():
+    # The other tests only check that no entry stays, so this one shows that the entries follow the calls.
+    module, _, open_calls = hooked_with_open_calls()
+    module.inner = lambda: 100 * len(open_calls)
+    assert module(0) == 100
+    assert module(1) == 201
+    assert len(open_calls) == 0
+
+
 def test_hooks_counting_off():
-    module, handler = hooked()
+    module, handler, open_calls = hooked_with_open_calls()
     handler.counting = False
-    assert module(1) == 11
-    assert handler.events == [] and stack_of(module) == []
+    # An entry that a call pushes and pops again must also not occur, so the check runs inside the call.
+    module.inner = lambda: len(open_calls)
+    assert module(0) == 0
+    assert module(1) == 1
+    assert handler.events == [] and len(open_calls) == 0
 
 
 def test_hooks_inner_call_with_counting_off():
@@ -280,7 +291,7 @@ def test_hooks_call_not_selected():
 def test_hooks_module_raises_the_handled_exception_again():
     # component_paths_5.md: 5.2.6, describes the wrong report of version 1 for this situation. The test asserts
     # only what stays true after any valid fix, not the report (plan/step_09.md: 8.1).
-    module, handler = hooked()
+    module, handler, open_calls = hooked_with_open_calls()
     try:
         raise KeyError("handled")
     except KeyError as handled:
@@ -289,14 +300,14 @@ def test_hooks_module_raises_the_handled_exception_again():
             module(0)
         assert caught.value is handled
     assert [end[0] for end in handler.ends()] == ["m#1"]
-    assert stack_of(module) == []
+    assert len(open_calls) == 0
 
 
 def test_hooks_earlier_pre_hook_fails_in_recursive_call():
     # component_paths_5.md: 5.2.6, describes the wrong report of version 1 for this situation: the forward hook
     # of the failed inner call pops the entry of the outer call. The test asserts only what stays true after any valid
-    # fix, not the report (plan/step_09.md: 8.1).
-    module, handler = hooked()
+    # fix, not the report and not whether the failed inner call has a start (plan/step_09.md: 8.1).
+    module, handler, open_calls = hooked_with_open_calls()
     error = ValueError("inner pre-hook")
 
     def failing(mod, args, kwargs):
@@ -308,14 +319,16 @@ def test_hooks_earlier_pre_hook_fails_in_recursive_call():
     def call_inner():
         try:
             module(0)
-        except ValueError:
+        except ValueError as caught:
+            assert caught is error
             return 7
 
     module.inner = call_inner
     module.forward = lambda depth: module.inner()
     assert module(1) == 7
-    assert [end[0] for end in handler.ends()] == ["m#1"]
-    assert stack_of(module) == []
+    assert ("m", (1,), {}) in handler.starts()
+    assert_each_selected_start_has_one_end(handler)
+    assert len(open_calls) == 0
 
 
 @pytest.mark.parametrize("make_copy", [copy.copy, copy.deepcopy])
@@ -780,8 +793,8 @@ def test_class_swap_token_none_gets_its_end():
     assert handler.ends() == [(None, (1, False, 1), None)]
 
 
-# A __call__ that is not a plain function (component_paths_5.md: 5.3.2.4). Each one takes a keyword-only argument, and raises an
-# exception that it gets as x.
+# A __call__ that is not a plain function, or whose usual reads mislead (component_paths_5.md: 5.3.2.4). Each one takes a
+# keyword-only argument, and raises an exception that it gets as x.
 
 
 class StaticCall:
@@ -839,7 +852,16 @@ class SignedClassCall:
     __call__.__func__.__signature__ = inspect.signature(__call__.__func__)
 
 
-SPECIAL_CALLS = [StaticCall, ClassCall, InheritedClassCall, ValueCall, NamelessValueCall, SignedClassCall]
+SPECIAL_CALLS = [
+    StaticCall,
+    ClassCall,
+    InheritedClassCall,
+    ValueCall,
+    NamelessValueCall,
+    SignedClassCall,
+    path_fakes.RedirectedCallCallable,
+    path_fakes.DisguisedFunctionCallable,
+]
 
 # The modes of a class swap object: its call counts, or it only calls the original __call__ (component_paths_5.md: 5.3.3).
 SWAP_MODES = ["counted", "counting off", "copy", "no handler"]
@@ -871,7 +893,6 @@ def test_class_swap_special_call_behaves_as_without_swap(make, mode):
     plain = make()
     obj, _ = swapped_in_mode(make, mode)
     assert call_signatures(obj) == call_signatures(plain)
-    assert inspect.signature(obj).bind(3, flag=True).arguments == {"x": 3, "flag": True}
     assert type(obj).__call__ == make.__call__
     assert obj(3, flag=True) == plain(3, flag=True)
     error = ValueError("call")
@@ -919,6 +940,40 @@ class SelfKeywordCall:
     @classmethod
     def __call__(cls, **kwargs):
         return kwargs
+
+
+@pytest.mark.parametrize("mode", SWAP_MODES)
+def test_class_swap_follows_a_later_function_of_the_class(mode):
+    class Base:
+        def __call__(self, x):
+            return x + 1
+
+    class Component(Base):
+        pass
+
+    obj, handler = swapped_in_mode(Component, mode)
+    assert obj(3) == 4
+    Base.__call__ = lambda self, x: x + 10
+    assert obj(3) == Component()(3) == 13
+    Component.__call__ = lambda self, x: x + 100
+    assert obj(3) == Component()(3) == 103
+    assert [end[1] for end in handler.ends()] == ([4, 13, 103] if mode == "counted" else [])
+
+
+def test_class_swap_keeps_the_error_of_a_call_with_get_none():
+    # Python then calls None to bind the object. A missing __get__ would give the declaration itself.
+    class Unbindable:
+        __get__ = None
+
+        def __call__(self):
+            return 1
+
+    class Component:
+        __call__ = Unbindable()
+
+    for obj in (Component(), swapped(Component())[0]):
+        with pytest.raises(TypeError, match="NoneType"):
+            obj()
 
 
 @pytest.mark.parametrize("mode", SWAP_MODES)

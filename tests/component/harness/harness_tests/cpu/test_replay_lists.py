@@ -1,4 +1,4 @@
-from dataclasses import FrozenInstanceError
+import copy
 import os
 
 import pytest
@@ -316,20 +316,55 @@ def test_call_that_a_marked_with_mismatch_and_b_did_not_make():
     assert calls_not_found([("c1", "a"), ("c2", "b")], {"c2"}, set()) == [("c1", "a")]
 
 
-# Dataclasses and imports.
+def test_lists_of_a_holds_its_fields():
+    # instance_a_6_4.md: 6.4.6. No function of the module returns it.
+    lists = ListsOfA(calls=["c1"], not_appropriate={"c2": ([0], [1])}, not_found=[("c3", "a")])
+
+    assert (lists.calls, lists.not_appropriate, lists.not_found) == (["c1"], {"c2": ([0], [1])}, [("c3", "a")])
+
+
+# Purity (instance_a_6_2.md: 6.2.6) and imports.
+
+
+def change_containers(value):
+    """Add an item to each list and each dict in ``value``, a result of a function of the module."""
+    if isinstance(value, Comparison):
+        change_containers([value.final, value.marks])
+    elif isinstance(value, (list, tuple, dict)):
+        for item in value.values() if isinstance(value, dict) else value:
+            change_containers(item)
+        if isinstance(value, list):
+            value.append("added")
+        elif isinstance(value, dict):
+            value["added"] = None
 
 
 @pytest.mark.parametrize(
-    ("value", "field"),
+    ("function", "arguments", "expected"),
     [
-        (Mark("c1", "a", None), "reason"),
-        (Comparison([], [[]]), "final"),
-        (ListsOfA([], {}, []), "calls"),
+        (
+            compare_replay_lists,
+            ([[("a1", "a"), ("b1", "b")], [("a1", "a")]],),
+            Comparison(["a1"], [[Mark("b1", "b", reason("b1", "no current call"))], []]),
+        ),
+        (calls_of_a, (["c1", "c2"], [(["c1", "c2"], ["c1"]), (["c2"], [])]), (["c2"], {"c1": ([1], [0])})),
+        (calls_not_found, ([("c1", "a"), ("c2", "b"), ("c3", "c")], {"c1"}, {"b"}), [("c3", "c")]),
     ],
 )
-def test_result_fields_cannot_be_reassigned(value, field):
-    with pytest.raises(FrozenInstanceError):
-        setattr(value, field, None)
+def test_functions_keep_their_inputs_and_give_independent_results(function, arguments, expected):
+    before = copy.deepcopy(arguments)
+
+    first, second = function(*arguments), function(*arguments)
+    assert first == second == expected
+    assert arguments == before
+
+    # A change of one result changes neither the inputs nor the other result. A later call changes no earlier result.
+    change_containers(first)
+    assert arguments == before
+    assert second == expected
+    changed = copy.deepcopy(first)
+    assert function(*arguments) == expected
+    assert (first, second) == (changed, expected)
 
 
 def test_import_replay_lists_is_isolated_in_fresh_interpreter():

@@ -91,16 +91,16 @@ See [component_paths.md](component_paths.md)
       "object layout differs";
    4. overrides only `__call__`, so that `inspect.signature` gives the signature of the original `__call__`
       (CP85.2.1). Reason: diffusers passes some keyword arguments only if the signature names them, for example to an
-      attention processor or to `scheduler.step`. If the first `__call__` in `cls.__mro__` is a plain function, the
-      override is a function made with `functools.wraps(cls.__call__)`. Otherwise, for example for a static method, a
+      attention processor or to `scheduler.step`. The *original `__call__`* is the object that the first class in the MRO of `cls` that defines `__call__` holds in its namespace, read as component_paths_4.md: 4.2.4.3.1 reads them: the object that Python uses for a call `obj(...)`. A read of `cls.__call__` is not used, because a metaclass can give another object for it. If its type is `types.FunctionType` (`is`), it is a plain function, and the
+      override is a function made with `functools.wraps(<original>)`. `isinstance()` is not used, because it also accepts an object that gives `types.FunctionType` as its `__class__` ([swap-call-lookup.md](_facts/swap-call-lookup.md)). Otherwise, for example for a static method, a
       class method or a callable object without `__get__`, the override is a descriptor. Reason: Python then binds the
       original `__call__` with the `__get__` of its type, which can pass the object or not, or calls it without the
       object if its type has no `__get__`, so an override that always passes the object breaks it
-      ([class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)). A read of the descriptor on a class
-      gives what a read of `__call__` on `cls` gives. A read on an object binds the original `__call__` as Python does,
-      with `type(<original>).__get__(<original>, obj, cls)` if that exists, and gives a new function that holds the
+      ([class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)). The `__get__` of the override on a class
+      gives the original `__call__` bound without an object; as on `cls`, a metaclass can give another object for the read `<class>.__call__`. A read on an object binds the original `__call__` as Python does,
+      with `<get>(<original>, obj, cls)`, where `<get>` is the first `__get__` in the MRO of `type(<original>)`, if that exists, and gives a new function that holds the
       object as the identity of the element (item: 5.3.3), also where the bound original is the same for all
-      objects. The function has the bound original as its `__wrapped__`, which `inspect.signature` follows, and it
+      objects. The function has the bound original as its `__wrapped__`, which `inspect.signature` follows. This gives the signature that `obj.__call__` has without the class swap, which diffusers reads for an attention processor. The signature of `obj` is the same, except for the objects of known_limitations.md: 49.3. It
       copies no other attribute of the bound original. Reason: `functools.wraps` would copy names that a function can
       refuse, for example a `__name__` that is not a `str`, and the `__signature__` of the function of a bound method,
       which holds the receiver ([wraps-metadata-pitfalls.md](_facts/wraps-metadata-pitfalls.md));
@@ -108,7 +108,7 @@ See [component_paths.md](component_paths.md)
       original class to the subclass. It also notes each class for which the subclass cannot be made;
    6. is used only if it can intercept the calls: it is another class than the original class, the original class is in its MRO, and the first `__call__` in its MRO is the override. The check reads the MRO and the namespaces as component_paths_4.md: 4.2.4.3.1 does. Otherwise the subclass counts as one that cannot be made. Reason: a metaclass can return the original class or another class, and an `__init_subclass__` can replace the override. The class setter then raises nothing, but the calls do not reach the tracker ([swap-missing-override.md](_facts/swap-missing-override.md)).
 3. The override calls the original `__call__` as Python calls it without the class swap:
-   `cls.__call__(self, *args, **kwargs)` for a plain function, and otherwise the bound original `__call__` of item: 5.3.2.4. It does only this if counting is off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
+   `<current>(self, *args, **kwargs)` for a plain function, where `<current>` is the original `__call__` that each call finds again in the MRO of `cls`, because code can replace it after the class swap, and otherwise the bound original `__call__` of item: 5.3.2.4. It does only this if counting is off, or if the tracker did not intercept `self`. Example of the second case: `copy.copy()` of an intercepted object
    gives a new object with the subclass.
 4. Otherwise, the override starts the call (item: 5.5), calls the original `__call__` inside
    `try: ... except Exception:`, ends the call, and then raises the exception of the call again or returns the result.

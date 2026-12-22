@@ -3,6 +3,7 @@
 import collections
 import copy
 import functools
+import inspect
 import itertools
 import types
 
@@ -451,6 +452,38 @@ def test_replay_target():
     with tracker.counting():
         assert model.pipe.vae.decode(1.0) == 200.0
     assert observer.call_ids() == ["pipe:0.vae:0.decode:1"]
+
+
+@pytest.mark.parametrize("make", path_fakes.MISLEADING_CALL_CLASSES)
+def test_class_swap_keeps_the_calls_of_a_misleading_callable(make):
+    # The control call comes before the installation: a comparison of the capture with the replay cannot show a result
+    # that the interception changes in both. The call through `saved` counts only with the object rule, which CP15
+    # requires, because the calls of these objects can be intercepted.
+    root = namespace(objs=[make()])
+    saved = root.objs[0]
+    expected = saved(1, flag=True)
+    signature = inspect.signature(saved.__call__)
+    tracker, observer = track(root, "objs[0]")
+    assert inspect.signature(saved.__call__) == signature
+    assert saved(1, flag=True) == expected
+    assert observer.started == []
+    with tracker.counting():
+        assert saved(1, flag=True) == expected
+    assert observer.started == [("objs[0]", "objs[0]:1", (1,), {"flag": True})]
+    assert observer.ended == [("objs[0]:1", expected, None)]
+    assert tracker.replay_target("objs[0]")(1, flag=True) == expected
+
+
+def test_path_through_a_class_swap_object_reaches_a_child_of_its_class():
+    # The attribute rule would put a function without the attributes of the class in place of the parent.
+    class Parent(path_fakes.StaticBinderCallable):
+        child = staticmethod(lambda x: x + 1)
+
+    root = namespace(parent=Parent())
+    tracker, observer = track(root, "parent", "parent.child")
+    with tracker.counting():
+        assert root.parent.child(2) == 3
+    assert observer.call_ids() == ["parent:0.child:1"]
 
 
 def test_cases_of_one_method_share_the_replay_target():

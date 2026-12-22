@@ -27,13 +27,13 @@ fidelity_check_override=None, deadlines=None, reference=None)`. All parameters a
 8. **Copies.** A mapping parameter is a `collections.abc.Mapping`. The decorator keeps no reference to a mutable value
    of a parameter. It converts these mappings to `dict` objects with `dict()`: `overrides`, `overrides["args"]` if it
    is a mapping, `components` and each of its values, `fidelity_check_override` and
-   `reference.fidelity_check_override`. It copies the values of `overrides["args"]`, and the other values of
-   `overrides`, with `copy.deepcopy`. The values of the other mappings are immutable (`harness.Tolerance` and `bool`),
+   `reference.fidelity_check_override`. The merge copies the values of `overrides["args"]` and the other values of
+   `overrides` ([test_definition_3_1.md](test_definition_3_1.md): 3.1.4.7). The values of the other mappings are immutable (`harness.Tolerance` and `bool`),
    so they need no copy.
    1. Reason for the copies: configurations share plain Python values ([requirements_UC.md](requirements_UC.md): UC4). A configuration must not change a shared
       value, and a later change of a shared value must not change a configuration. A frozen `harness.Reference` does
       not freeze the mapping in its field.
-   2. Reason for `dict()`: `copy.deepcopy` cannot copy some mappings, for example a `types.MappingProxyType`.
+   2. Reason for `dict()`: it accepts each mapping, for example a `types.MappingProxyType`, which `copy.deepcopy` cannot copy.
 
 The configuration call has no `name` parameter. The configuration name is the `name` field of the merged xDiT settings
 (TD60, [test_definition_7.md](test_definition_7.md): 7).

@@ -30,8 +30,8 @@ See [test_definition.md](test_definition.md)
    also rejects other fields of an entry, because `Experiment(**bench)`
    ([run.py:622](../../../../.ci/run.py#L622-L622)) raises `TypeError`. The harness keeps its own copy of this set of
    field names. **Shared with CI** (future_work/ci_refactoring.md: 2.1).
-3. **Merge** (TD30). The merged xDiT settings are `dict` objects: a deep copy (`copy.deepcopy`) of the entry, changed
-   by the copy of `overrides` ([test_definition_2_2.md](test_definition_2_2.md): 2.2.8):
+3. **Merge** (TD30). The merged xDiT settings are a `dict` with the fields of the entry, changed by `overrides` as
+   below, then checked and copied (item: 3.1.4). A value that the merge replaces or removes is not checked or copied:
    1. `overrides` must be a mapping.
    2. Each field of `overrides` other than `args` replaces the field of the entry. The value `None` removes the field.
    3. `overrides["args"]` with the value `None` removes the field `args`. A mapping is merged key by key into the
@@ -61,6 +61,8 @@ See [test_definition.md](test_definition.md)
       can give values that strict JSON rejects or changes, for example an unquoted date
       ([yaml-values-strict-json.md](_facts/yaml-values-strict-json.md)). All entries of the CI benchmark files follow
       this rule.
+   7. The merged xDiT settings are a copy ([test_definition_2_2.md](test_definition_2_2.md): 2.2.8). An object of a subclass of a permitted type, for example a `numpy.float64`, is permitted, and the copy holds the value of the exact built-in type. No two places in the copy share a `list` or a `dict`, also if a YAML alias makes them one object in the entry. If two keys of a `dict` then have the same text, the merge raises `ValueError`. Reason: strict JSON makes the same conversion, and `copy.deepcopy` keeps shared objects ([layer-args-alias.md](_facts/layer-args-alias.md)) and runs the copy method of a subclass, which can raise or give another value ([deepcopy-other-value.md](_facts/deepcopy-other-value.md)).
+   8. The message of an error names the location of the wrong value in backquotes, and the requirement ID of the rule in parentheses: `TD30`, `HL20`, `HL120` or `HL160`. The location is the field, followed by `[<repr() of the key>]` or `[<index>]` for each level inside it, for example `` `args['x'][0]` ``. Exception: [known_limitations.md](known_limitations.md): 54.
 5. **Use of the fields.**
    1. `name`: the configuration name (test_definition_7.md: 7).
    2. `model`: the flag `--model` (item: 3.1.6).

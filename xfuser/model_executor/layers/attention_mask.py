@@ -1,5 +1,5 @@
 import dataclasses
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import torch
 import torch.nn.functional as F
@@ -21,6 +21,7 @@ class AttentionMaskWithMeta:
     indices_k: torch.Tensor  # [total_valid_k]  int64 flat valid positions
     cu_seqlens_k: torch.Tensor  # [B+1]  int32 cumulative valid-key counts
     max_seqlen_k: int
+    seqlens_k: Optional[torch.Tensor] = None  # [B]  int32 valid-key counts, only when they lead every row
 
 
 def make_attn_mask_with_meta(mask_2d: torch.Tensor) -> AttentionMaskWithMeta:

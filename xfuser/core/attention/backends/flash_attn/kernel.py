@@ -129,6 +129,17 @@ def flash_3_fp8(query, key, value, call: AttnCall):
 
 @torch.compiler.disable  # FAv4 is not traceable
 def flash_4(query, key, value, call: AttnCall):
+    if call.varlen is not None and call.varlen.seqlens_k is not None:
+        # The padded rows and their lengths need no gather. Not contiguous either:
+        # FAv4 reads strided rows in place and copies the layouts it cannot.
+        out, softmax_lse = FA4_VARLEN(
+            *to_bshd(query, key, value),
+            seqused_k=call.varlen.seqlens_k,
+            max_seqlen_k=call.varlen.max_seqlen_k,
+            causal=call.is_causal,
+        )
+        return from_bshd(out), softmax_lse
+
     q, k, v = to_bshd(query, key, value, contiguous=True)
 
     if call.varlen is None:

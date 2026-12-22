@@ -417,6 +417,7 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
             "cu_seqlens_k": None,
             "max_seqlen_k": None,
             "attn_mask": None,
+            "seqlens_k": None,
         }
         self._sp_pad = {"local_rows": 0}
         self._text_sp_pad = {"local_rows": 0}
@@ -573,7 +574,7 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
         if key_packing["indices_k"] is not None:
             # The packing already leaves out the SP pad, row by row.
             self._self_attn_kwargs["valid_kv_len"] = None
-        self._self_attn_kwargs["attn_mask"] = None
+        self._self_attn_kwargs.update(attn_mask=None, seqlens_k=None)
         uses_pipefusion = runtime_state_is_initialized() and get_runtime_state().num_pipeline_patch > 1
         if prompt_mask is not None and key_packing["indices_k"] is None and not uses_pipefusion:
             # Prompts of different lengths, padded to the longest: without a packing or mask from the

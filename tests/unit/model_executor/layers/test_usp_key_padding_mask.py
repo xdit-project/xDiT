@@ -19,6 +19,7 @@ from xfuser.core.attention.requirements import ALWAYS
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.model_executor.layers import usp
 from xfuser.model_executor.layers.attention_mask import AttentionMaskWithMeta, MaskMetaCache
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 from xfuser.model_executor.models.transformers.transformers_utils import prefix_key_mask, text_image_key_mask
 
 MASK_APPLYING = [
@@ -108,12 +109,15 @@ def test_a_backend_that_attends_over_packed_keys_gets_them_packed_once_per_layou
     assert padding.indices_k.tolist() == [0, 1, 2, 6, 7, 8, 9, 10]
     assert padding.cu_seqlens_k.tolist() == [0, 3, 8]
     assert padding.max_seqlen_k == 5
+    # The real keys lead both rows, so their counts describe them too.
+    assert padding.seqlens_k.tolist() == [3, 5]
     assert kwargs == {
         "valid_kv_len": None,
         "attn_mask": padding.attn_mask,
         "indices_k": padding.indices_k,
         "cu_seqlens_k": padding.cu_seqlens_k,
         "max_seqlen_k": 5,
+        "seqlens_k": padding.seqlens_k,
     }
 
 
@@ -190,6 +194,40 @@ def _cpu_flash_attn_2(monkeypatch):
     return packings, [*specs, dataclasses.replace(flash, requires=ALWAYS, _resolved=None)]
 
 
+def test_flash_attention_4_reads_the_padded_rows_of_the_exchange_in_place(runtime, monkeypatch):
+    """Two rows of 3 and 5 real keys out of 6: no copy or gather between the all-to-all and the kernel."""
+    kernel = importlib.import_module("xfuser.core.attention.backends.flash_attn.kernel")
+    received, read = [], []
+
+    def exchange(x):
+        received.append(x.clone())
+        return received[-1]
+
+    def varlen(q, k, v, seqused_k, max_seqlen_k, causal):
+        read.extend(x.data_ptr() for x in (q, k, v))
+        assert max_seqlen_k == 5 and seqused_k.dtype == torch.int32
+        mask = torch.arange(k.shape[1]) < seqused_k[:, None]
+        q, k, v = (x.transpose(1, 2) for x in (q, k, v))
+        return F.scaled_dot_product_attention(q, k, v, attn_mask=mask[:, None, None, :]).transpose(1, 2), None
+
+    monkeypatch.setattr(kernel, "FA4_VARLEN", varlen)
+    monkeypatch.setattr(usp, "_plain_ulysses_exchange", lambda: True)
+    monkeypatch.setattr(usp, "_sdpa_all_to_all_single", exchange)
+    runtime(backend=AttentionBackendType.FLASH_4)
+    flash = dataclasses.replace(attention_registry.get(AttentionBackendType.FLASH_4), requires=ALWAYS, _resolved=None)
+    generator = torch.Generator().manual_seed(0)
+    query, key, value = (torch.randn(2, 6, HEADS, HEAD_DIM, generator=generator) for _ in range(3))
+
+    with attention_registry.using([flash]):
+        kwargs = usp.key_padding_attention_kwargs(None, _padding())
+        output = usp.USP_bshd(*(to_send_layout(x, 1) for x in (query, key, value)), kwargs, batch=2, heads=HEADS)
+
+    mask = prefix_key_mask(None, (3, 5), 6, torch.device("cpu"))[:, None, None, :]
+    expected = F.scaled_dot_product_attention(*(x.transpose(1, 2) for x in (query, key, value)), attn_mask=mask)
+    assert read == [x.data_ptr() for x in received[:3]]
+    torch.testing.assert_close(output, expected.transpose(1, 2).flatten(2))
+
+
 HEADS, HEAD_DIM, TEXT, IMAGE, SP_PAD = 2, 8, 5, 7, 2
 # Two prompts of 5 and 3 tokens beside 7 image tokens, as a sequence-parallel run pads them by 2 rows: the
 # prompt sharded with the image ("sharded", at degree 1 simply ahead of it), or joined as joint keys.
@@ -237,6 +275,8 @@ def test_a_packed_key_backend_gets_the_keys_it_sees_packed_and_matches_masked_at
     (packing,) = packings
     assert packing.indices_k.tolist() == mask.flatten().nonzero().flatten().tolist()
     assert packing.cu_seqlens_k.tolist() == [0, *mask.sum(dim=1).cumsum(0).tolist()]
+    # Masked keys lie between real ones in every layout, which no per-row count describes.
+    assert packing.seqlens_k is None
     torch.testing.assert_close(output, expected)
 
 

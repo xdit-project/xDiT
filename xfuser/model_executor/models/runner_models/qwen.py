@@ -20,9 +20,10 @@ from xfuser.model_executor.models.runner_models.base_model import (
 )
 from xfuser import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
-from xfuser.core.distributed import get_runtime_state
+from xfuser.core.distributed import get_runtime_state, get_ulysses_parallel_world_size
 from xfuser.core.utils.runner_utils import log
 from xfuser.envs import PACKAGES_CHECKER
+from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     STANDARD_LOAD_ROUTES,
@@ -554,6 +555,9 @@ class xFuserQwenImage21Model(xFuserModel):
         for block in blocks:
             block.attn.set_processor(xFuserQwenImage21AttnProcessor())
         log(f"Qwen-Image-2.1: decode attention uses {get_runtime_state().attention_backend.name}.")
+        if usp_sdma.selected() and get_ulysses_parallel_world_size() > 1:
+            # Said here: the exchange is inside the compiled blocks, where Dynamo can drop a logging call.
+            usp_sdma.warn_fallback("Qwen-Image-2.1 does its own Ulysses exchange, which SDMA does not cover")
         if not self.config.use_torch_compile:
             log("Qwen-Image-2.1: block-causal prefill uses per-segment SDPA.")
 

@@ -67,6 +67,7 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
 | [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
 | [MOSS-Image](#model-moss-image) | ✓ | ✓ | ✓ | — | ✓ | — | — | — | D |
+| [Optimist](#model-optimist) | — | — | — | — | — | — | — | — | — |
 | [Prism](#model-prism) | ✓ | — | — | — | — | — | — | — | — |
 | [Qwen-Image](#model-qwen-image) | ✓ | ✓ | — | ✓ | ✓ | — | ✓ | — | D |
 | [Qwen-Image-2.1](#model-qwen-image-2-1) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
@@ -134,6 +135,7 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | ✓ | — | — | — | — | — | — |
 | [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | ✓ | ✓ | — | — | — | — | — | — |
 | [MOSS-Image](#model-moss-image) | — | — | — | — | — | — | ✓ | ✓ |
+| [Optimist](#model-optimist) | — | — | — | — | — | — | — | — |
 | [Prism](#model-prism) | — | — | — | — | — | — | ✓ | — |
 | [Qwen-Image](#model-qwen-image) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
 | [Qwen-Image-2.1](#model-qwen-image-2-1) | ✓ | — | — | — | — | — | ✓ | ✓ |
@@ -206,6 +208,7 @@ scales, schedule, and DBCache settings.
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | — | — | ✓ | — | — | — |
 | [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | — | — | ✓ | — | ✓ | — |
 | [MOSS-Image](#model-moss-image) | — | — | — | — | — | — |
+| [Optimist](#model-optimist) | — | — | — | — | — | — |
 | [Prism](#model-prism) | — | — | ✓ | — | — | — |
 | [Qwen-Image](#model-qwen-image) | ✓ | — | — | `dbcache` | — | — |
 | [Qwen-Image-2.1](#model-qwen-image-2-1) | — | — | — | — | — | — |
@@ -278,6 +281,7 @@ Optional and task-specific inputs are labeled; check the source for image counts
 | <a id="model-minimax-h3-ref2va"></a>[MiniMax-H3-Ref2VA](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `MiniMax-H3-Ref2VA` | Text + one or more reference images | video + audio | `0.40.0` |
 | <a id="model-minimax-h3-turbo"></a>[MiniMax-H3-Turbo](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `MiniMax-H3-Turbo` | Text; t2va: no images; i2va: first frame; l2va: last frame; fl2va: both | video + audio | `0.40.0` |
 | <a id="model-moss-image"></a>[MOSS-Image](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/moss_image.py) | `MOSS-Image`, `MOSS-Image-Base`, `OpenMOSS-Team/MOSS-Image-Base` | Text | image | `0.38.0` |
+| <a id="model-optimist"></a>[Optimist](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/optimist.py) | `Optimist`, `CMU-AIRe/Optimist` | v2 only: observation latents, Gemma text features, and proprioception; sessions take the next observation per chunk | action chunk (90, 20) at 30 Hz | Not declared |
 | <a id="model-prism"></a>[Prism](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/prism.py) | `Prism`, `Prism-preview-alpha`, `FrancisRing/Prism` | Text + one image; optional audio description (text) | video + audio | `0.33.0` |
 | <a id="model-qwen-image"></a>[Qwen-Image](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/qwen.py) | `Qwen-Image`, `Qwen-Image-2512`, `Qwen/Qwen-Image`, `Qwen/Qwen-Image-2512` | Text | image | `0.37.0` |
 | <a id="model-qwen-image-2-1"></a>[Qwen-Image-2.1](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/qwen.py) | `Qwen-Image-2.1`, `Qwen/Qwen-Image-2.1` | Text; optional images | image | `0.41.0` |

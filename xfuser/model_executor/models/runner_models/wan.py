@@ -106,6 +106,16 @@ class xFuserWanModel(xFuserModel):
             return None
         return super()._compile_warmup_steps(input_args)
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the Wan VAE decoder alongside the transformers, also as DistVAE shards it."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True, "distvae": True}
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        return True
+
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:
     """Remap a LightX2V-format state dict key to the diffusers WanTransformer3DModel naming."""

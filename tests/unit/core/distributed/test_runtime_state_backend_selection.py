@@ -40,7 +40,14 @@ def test_selection_checks_the_run_config_against_the_spec_after_the_kernel_resol
     assert events == ["resolved", ("validated", (64, 64))]
 
 
-def test_a_backend_without_ring_support_is_refused_under_ring():
+@pytest.mark.parametrize(
+    "parallel_config, mode",
+    [
+        (SimpleNamespace(ring_degree=2), "ring"),
+        (SimpleNamespace(ring_degree=1, attn2d_row_degree=2, attn2d_col_degree=2), "Attention2D"),
+    ],
+)
+def test_a_backend_without_lse_is_refused_under_context_parallelism(parallel_config, mode):
     spec = Spec(
         AttentionBackendType.SDPA,
         impl=lambda q, k, v, c: (q, None),
@@ -50,9 +57,9 @@ def test_a_backend_without_ring_support_is_refused_under_ring():
     )
     state = runtime_state.DiTRuntimeState.__new__(runtime_state.DiTRuntimeState)
     state.runtime_config = RuntimeConfig()
-    state.parallel_config = SimpleNamespace(ring_degree=2)
+    state.parallel_config = parallel_config
 
-    with registry.using([spec]), pytest.raises(RuntimeError, match="cannot be used with ring parallelism"):
+    with registry.using([spec]), pytest.raises(RuntimeError, match=f"cannot be used with {mode} parallelism"):
         state._check_if_backend_compatible_with_current_configuration(AttentionBackendType.SDPA)
 
 

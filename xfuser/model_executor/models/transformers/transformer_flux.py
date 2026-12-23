@@ -43,7 +43,6 @@ from xfuser.core.attention.spec import Sparsity
 from xfuser.core.distributed.runtime_state import get_runtime_state
 
 from xfuser.logger import init_logger
-from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.models.transformers.register import (
     xFuserTransformerWrappersRegister,
 )
@@ -60,20 +59,17 @@ from xfuser.model_executor.layers.sharded_modulation import shard_modulation
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.model_executor.layers.usp_sdma import plain_linear
 from xfuser.model_executor.models.transformers.transformers_utils import (
-    fuse_plain_qkv_projections,
+    fuse_projections,
     local_sp_pad_rows,
     share_fused_weights,
     zero_sp_pad_rows_hook,
 )
 from xfuser.model_executor.layers.fused_qk_rope_flydsl import (
     flydsl_fused_qk_norm_rope,
-    _HAS_FLYDSL,
+    has_flydsl,
 )
 
 logger = init_logger(__name__)
-
-env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
 
 
 @xFuserLayerWrappersRegister.register(FluxAttention)
@@ -150,11 +146,8 @@ def _sp_padding_attention_kwargs(local_kv_len: int, sp_padding: int):
 class xFuserFluxAttnProcessor(FluxAttnProcessor):
     def __init__(self):
         super().__init__()
-        use_long_ctx_attn_kvcache = True
         self.use_long_ctx_attn_kvcache = (
-            HAS_LONG_CTX_ATTN
-            and use_long_ctx_attn_kvcache
-            and _SP  # required for pipeline parallelism
+            _SP  # required for pipeline parallelism
             and get_sequence_parallel_world_size() > 1
         )
 
@@ -202,7 +195,7 @@ class xFuserFluxAttnProcessor(FluxAttnProcessor):
             num_encoder_hidden_states_tokens = encoder_query.shape[1]
             num_query_tokens = query.shape[1]
 
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 # AITER/FlyDSL present: fuse QK-RMSNorm and RoPE into one kernel
                 # per stream. RoPE is per-token, so applying it before the joint
                 # concat over dim=1 is mathematically identical to applying it
@@ -245,7 +238,7 @@ class xFuserFluxAttnProcessor(FluxAttnProcessor):
         else:
             num_encoder_hidden_states_tokens = get_runtime_state().max_condition_sequence_length
             num_query_tokens = query.shape[1] - num_encoder_hidden_states_tokens
-            if _HAS_FLYDSL:
+            if has_flydsl():
                 query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, image_rotary_emb)
             else:
                 query = attn.norm_q(query)
@@ -495,16 +488,14 @@ class xFuserFlux1Transformer2DWrapper(FluxTransformer2DModel):
         """
         return shard_modulation(self, flux_modulation_linears(self), self.time_text_embed)
 
-    def fuse_qkv_projections(self) -> None:
+    def fuse_projections_for_inference(self) -> dict[str, int]:
         """Compute each layer's projections of one input with one GEMM, where they are plain linears.
 
         Fuses Q, K and V of every attention layer and folds the single blocks' MLP projection into
         theirs. The separate projections become views of the fused weights, so this costs no memory.
+        Returns the number fused by each pass.
         """
-        fuse_plain_qkv_projections(self)
-        # Before folding allocates: the freed Q/K/V copies would otherwise sit cached under it.
-        torch.cuda.empty_cache()
-        fold_mlp_into_qkv_projections(self)
+        return fuse_projections(self, single_mlp=fold_mlp_into_qkv_projections)
 
     def _pad_to_sp_divisible(self, tensor: torch.Tensor, padding_length: int, dim: int) -> torch.Tensor:
         padding = torch.zeros(

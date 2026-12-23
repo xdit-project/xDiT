@@ -1,8 +1,14 @@
 """xFuserLongContextAttention runs, and matches dense attention, without flash-attn."""
 
+import importlib.util
+
 import pytest
 
-pytestmark = pytest.mark.multi_gpu
+pytestmark = [
+    pytest.mark.multi_gpu,
+    # find_spec does not import yunchang, which imports AITER.
+    pytest.mark.skipif(importlib.util.find_spec("yunchang") is None, reason="needs yunchang"),
+]
 
 _SHAPE = (1, 64, 4, 32)  # (batch, sequence, heads, head dim)
 

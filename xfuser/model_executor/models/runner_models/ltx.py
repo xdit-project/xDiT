@@ -8,7 +8,7 @@ from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
-from xfuser.envs import PACKAGES_CHECKER, get_device_name
+from xfuser.envs import PACKAGES_CHECKER, _is_npu, get_device_name
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -20,6 +20,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     LoadRoute,
+    STANDARD_LOAD_ROUTES,
 )
 
 from xfuser.model_executor.cache import (
@@ -477,6 +478,8 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
     )
 
     def _load_model(self) -> DiffusionPipeline:
+        if not self.config.gemm_quantization_spec.is_pure("none") and self.loader.replicated_broadcast_load():
+            raise ValueError("LTX-2.5 distilled replicated loading currently requires unquantized GEMMs.")
         from diffusers import (
             LTX2ImageToVideoPipeline,
             LTX2LatentUpsamplePipeline,
@@ -488,13 +491,16 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
             xFuserLTX2VideoTransformer3DWrapper,
         )
 
-        transformer_cls = xFuserLTX2VideoTransformer3DWrapper
-
-        transformer = transformer_cls.from_pretrained(
-            self.settings.model_name,
-            torch_dtype=torch.bfloat16,
-            **self.loader.checkpoint_request(self._TRANSFORMER_SUBFOLDER).from_pretrained_kwargs(),
-        )
+        if self.loader.replicated_broadcast_load():
+            transformer = self.loader.load_transformer(
+                xFuserLTX2VideoTransformer3DWrapper, subfolder=self._TRANSFORMER_SUBFOLDER
+            )
+        else:
+            transformer = xFuserLTX2VideoTransformer3DWrapper.from_pretrained(
+                self.settings.model_name,
+                torch_dtype=torch.bfloat16,
+                **self.loader.checkpoint_request(self._TRANSFORMER_SUBFOLDER).from_pretrained_kwargs(),
+            )
 
         pipe_cls = LTX2ImageToVideoPipeline if self.config.task == "i2v" else LTX2Pipeline
         pipe = pipe_cls.from_pretrained(
@@ -630,6 +636,12 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
         if self._DISTILLED:
             # Distilled model: no guidance, fixed 8-step sigma schedule.
             shared["guidance_scale"] = 1.0
+            # Both stages run the same prompt without guidance: encode it once.
+            prompt_embeds, prompt_attention_mask, _, _ = self.pipe.encode_prompt(
+                shared.pop("prompt"), do_classifier_free_guidance=False, device=self.pipe._execution_device
+            )
+            embeds = {"prompt_embeds": prompt_embeds, "prompt_attention_mask": prompt_attention_mask}
+            shared.update(embeds)
             video_latent, audio_latent = self.pipe(
                 height=input_args["height"] // 2,
                 width=input_args["width"] // 2,
@@ -644,7 +656,7 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
 
             # Stage-2: guidance disabled.
             stage2_shared = {
-                "prompt": input_args["prompt"],
+                **embeds,
                 "frame_rate": self.settings.fps,
                 "guidance_scale": 1.0,
                 "stg_scale": 0.0,
@@ -687,13 +699,15 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
             )
 
         # Diffusion decode (replaces convolutional VAE decode)
-        video_np = self.decode_pipe(
+        video = self.decode_pipe(
             video_latents,
             generator=generator,
-            output_type="np",
+            output_type="pt",
             denormalize=False,
             return_dict=False,
-        )[0]  # (B, T, H, W, C) float32 in [0, 1]
+        )[0]  # (B, T, C, H, W) in [0, 1]
+        # diffusers' "np" output permutes and widens to float32 on the CPU, which took 2 s for 121 frames at 1024x1536.
+        video_np = video.permute(0, 1, 3, 4, 2).float().contiguous().cpu().numpy()  # (B, T, H, W, C) float32
 
         # Audio: pipeline returned raw audio latents when output_type="latent".
         # Decode via audio_vae -> mel -> vocoder -> waveform.
@@ -721,7 +735,7 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
             # (×8 for distilled stage-1, ×3 for stage-2, ×3× for full model
             # with guidance), so the hook must fire per-invocation.
             # Mirrors diffusers_adapters/flux2.py
-            if hasattr(torch.compiler, "cudagraph_mark_step_begin"):
+            if not _is_npu() and hasattr(torch.compiler, "cudagraph_mark_step_begin"):
 
                 def _mark_cudagraph_step(module, args, kwargs):
                     torch.compiler.cudagraph_mark_step_begin()
@@ -753,9 +767,10 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
+        device = self._local_onload_device() if self.config.enable_model_cpu_offload else self.pipe.device
         if self._DISTILLED:
-            self.upsample_pipe.to(self.pipe.device)
-        self.decode_pipe.diffusion_decoder.to(self.pipe.device)
+            self.upsample_pipe.to(device)
+        self.decode_pipe.diffusion_decoder.to(device)
 
 
 @register_model("Lightricks/LTX-2.5-Diffusers")
@@ -780,12 +795,12 @@ class xFuserLTX25DistilledVideoModel(_xFuserLTX25VideoModelBase):
         guidance_scale=1.0,
         negative_prompt=DEFAULT_NEGATIVE_PROMPT,
     )
-    # The custom diffusion-decoder pipeline is not wired into shared/meta loading.
+    # Only the transformer is filled by the shared loader; decoder, upsampler and text encoder stay eager.
     load_support = LoadSupport(
-        meta_transformers=(),
+        meta_transformers=("transformer",),
         meta_text_encoders=(),
-        replicated_meta=False,
-        routes=LoadRoute.NONE,
+        replicated_meta=True,
+        routes=STANDARD_LOAD_ROUTES,
     )
     settings = ModelSettings(
         model_name="Lightricks/LTX-2.5-Diffusers",
@@ -796,6 +811,12 @@ class xFuserLTX25DistilledVideoModel(_xFuserLTX25VideoModelBase):
         valid_tasks=["t2v", "i2v"],
         fp8_gemm_module_list=["transformer.transformer_blocks"],
         fp4_gemm_module_list=["transformer.transformer_blocks"],
+        fsdp_strategy={
+            "transformer": {
+                "wrap_attrs": ["transformer_blocks"],
+                "dtype": torch.bfloat16,
+            },
+        },
     )
 
 

@@ -13,6 +13,7 @@ and each wrapper's declared length and sharding in the unit tests beside the wra
 """
 
 import functools
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -28,6 +29,7 @@ from xfuser.core.distributed.parallel_state import (
     destroy_distributed_environment,
     destroy_model_parallel,
 )
+from xfuser.model_executor.layers.transposed_linear import transpose_plain_linears
 
 _HEADS = 6
 _HEAD_DIM = 16
@@ -279,6 +281,68 @@ def _cosmos3(device, tokens):
     return reference, parallel, dict(inputs, return_dict=False), dict(inputs, return_dict=False)
 
 
+def _kandinsky6(device, tokens, image=False):
+    from diffusers.models.transformers.transformer_kandinsky6 import (
+        Kandinsky6Transformer3DModel,
+    )
+
+    from xfuser.model_executor.models.transformers.transformer_kandinsky6 import (
+        xFuserKandinsky6Transformer3DWrapper,
+    )
+
+    frames, height, width = tokens
+    # The released fused-block layout (cross-modal RoPE and gates), small: video 6 heads of 16,
+    # audio 3 heads of 16, two text and two fused blocks.
+    config = dict(
+        in_visual_dim=4,
+        out_visual_dim=8,
+        in_text_dim=24,
+        in_text_dim2=12,
+        time_dim=32,
+        model_dim=_HEADS * _HEAD_DIM,
+        ff_dim=64,
+        num_text_blocks=2,
+        num_visual_blocks=2,
+        axes_dims=(4, 6, 6),
+        in_audio_dim=5,
+        out_audio_dim=10,
+        model_dim_a=_HEADS * _HEAD_DIM // 2,
+        ff_dim_a=32,
+        audio_freqs_scaling=0.144,
+        ca_rope=True,
+        cross_gates=True,
+        fix_modulation=True,
+        visual_token_type_num_embeddings=2,
+    )
+    reference = Kandinsky6Transformer3DModel(**config)
+    parallel = xFuserKandinsky6Transformer3DWrapper(**config)
+    generator = torch.Generator().manual_seed(0)
+    text_len = 7
+    # A padded prompt: the last two text tokens are masked out as keys.
+    mask = torch.ones(1, text_len, dtype=torch.bool)
+    mask[:, -2:] = False
+    inputs = dict(
+        hidden_states=_randn(generator, device, 1, frames, 2 * height, 2 * width, 9),
+        audio_hidden_states=_randn(generator, device, 1, 5, 5),
+        encoder_hidden_states=_randn(generator, device, 1, text_len, 24),
+        pooled_projections=_randn(generator, device, 1, 12),
+        timestep=torch.tensor([500.0], device=device),
+        encoder_attention_mask=mask.to(device),
+        return_dict=False,
+    )
+    if image:
+        # Image conditioning: a tail frame that reuses temporal position 0 with token type 1.
+        types = torch.zeros(1, frames, dtype=torch.long)
+        types[:, -1] = 1
+        inputs["visual_token_type_ids"] = types.to(device)
+        inputs["visual_rope_pos"] = (
+            torch.cat([torch.arange(frames - 1), torch.zeros(1, dtype=torch.long)]).to(device),
+            torch.arange(height, device=device),
+            torch.arange(width, device=device),
+        )
+    return reference, parallel, inputs, inputs
+
+
 _MODELS = {
     "hunyuan_video15": _hunyuan_video15,
     "ltx2": _ltx2,
@@ -288,6 +352,8 @@ _MODELS = {
     "flux2": _flux2,
     "z_image": _z_image,
     "cosmos3": _cosmos3,
+    "kandinsky6": _kandinsky6,
+    "kandinsky6_image": functools.partial(_kandinsky6, image=True),
 }
 
 
@@ -339,7 +405,14 @@ def _build(model, tokens, device, engine_config, ring):
         # As the runner does once the weights are placed: an image and a prompt linear per block.
         assert parallel.shard_modulation() == 4
     # The runtime state a pipeline would set up, which the wrappers step.
-    initialize_runtime_state(pipeline=_Pipeline(parallel), engine_config=engine_config)
+    pipeline = _Pipeline(parallel)
+    if model.startswith("kandinsky6"):
+        from xfuser.model_executor.models.runner_models.kandinsky6 import xFuserKandinsky6ProDistillModel
+
+        # Its config names no head count; the runner reports the video stream's.
+        runner = SimpleNamespace(pipe=SimpleNamespace(transformer=parallel, vae_scale_factor_spatial=8))
+        pipeline = xFuserKandinsky6ProDistillModel._get_runtime_state_pipeline(runner)
+    initialize_runtime_state(pipeline=pipeline, engine_config=engine_config)
     # SDPA proper has no ring path (ring=NEVER); its memory-efficient kernel does.
     get_runtime_state().set_attention_backend("SDPA_EFFICIENT" if ring > 1 else "SDPA")
     return reference, parallel, reference_inputs, parallel_inputs
@@ -349,7 +422,11 @@ def _parity_worker(rank, world_size, init_method, model, ulysses, ring, tokens):
     engine_config = _init(rank, world_size, init_method, ulysses, ring)
     try:
         device = torch.device("cuda", rank)
+        model, _, transposed = model.partition("+")
         reference, parallel, reference_inputs, parallel_inputs = _build(model, tokens, device, engine_config, ring)
+        if transposed:
+            # As the runner does on gfx942 once the weights are placed.
+            assert transpose_plain_linears(parallel) > 0
         checked = []
 
         def check_padding(module, args, output):
@@ -360,7 +437,7 @@ def _parity_worker(rank, world_size, init_method, model, ulysses, ring, tokens):
                 ]
             elif model == "cosmos3":
                 tensors = [(output[1], parallel._sp_pad["local_rows"], 0)]
-            elif model.startswith("ltx2"):
+            elif model.startswith(("ltx2", "kandinsky6")):
                 tensors = [(output[0], parallel._sp_pad["local_rows"], 1)]
             else:
                 image = output[1] if isinstance(output, tuple) else output
@@ -370,7 +447,12 @@ def _parity_worker(rank, world_size, init_method, model, ulysses, ring, tokens):
                     assert tensor.narrow(dim, tensor.shape[dim] - rows, rows).eq(0).all()
                 checked.append(rows)
 
-        blocks = parallel.layers if model in ("z_image", "cosmos3") else parallel.transformer_blocks
+        if model in ("z_image", "cosmos3"):
+            blocks = parallel.layers
+        elif model.startswith("kandinsky6"):
+            blocks = parallel.visual_transformer_blocks
+        else:
+            blocks = parallel.transformer_blocks
         for block in blocks:
             block.register_forward_hook(check_padding)
         if model == "flux2":
@@ -423,16 +505,24 @@ _PARITY_CASES = [
     pytest.param("flux2", 3, (16, 9), id="flux2-padded-u3"),
     pytest.param("flux2", 2, (16, 7), id="flux2-replicated-text"),
     pytest.param("flux2", 3, (16, 8), id="flux2-padded-replicated-text-u3"),
+    pytest.param("flux2+transposed", 3, (16, 8), id="flux2-transposed-padded-replicated-text-u3"),
     # Z-Image pads every stream to a multiple of 32 tokens, so only degrees
     # that do not divide 32 need sequence-parallel padding.
     pytest.param("z_image", 2, ((4, 4), 10), id="z_image-divisible"),
     pytest.param("z_image", 3, ((4, 4), 10), id="z_image-padded-u3"),
+    pytest.param("z_image+transposed", 3, ((4, 4), 10), id="z_image-transposed-padded-u3"),
     # Cosmos3: ((frames, height, width) gen tokens, und tokens). The und tokens
     # are replicated on every rank. One KV head per query head: the SDPA kernels
     # here are called without `enable_gqa`.
     pytest.param("cosmos3", 2, ((2, 2, 3), 5), id="cosmos3-divisible"),
     pytest.param("cosmos3", 2, ((3, 1, 3), 5), id="cosmos3-padded"),
     pytest.param("cosmos3", 3, ((2, 2, 2), 5), id="cosmos3-padded-u3"),
+    # Kandinsky 6: video tokens = frames * height * width (after the 2x2 patch); audio and both
+    # text branches replicated, the audio queries gather the video keys.
+    pytest.param("kandinsky6", 2, (2, 3, 4), id="kandinsky6-divisible"),
+    pytest.param("kandinsky6", 2, (3, 3, 3), id="kandinsky6-padded"),
+    pytest.param("kandinsky6", 3, (5, 1, 2), id="kandinsky6-padded-u3"),
+    pytest.param("kandinsky6_image", 2, (3, 3, 3), id="kandinsky6-image-padded"),
 ]
 
 
@@ -456,11 +546,13 @@ _RING_CASES = [
     pytest.param("flux2", 1, 2, (63, 8), id="flux2-padded"),
     pytest.param("flux2", 1, 2, (63, 7), id="flux2-padded-replicated-text"),
     pytest.param("cosmos3", 1, 2, ((7, 3, 3), 5), id="cosmos3-padded-joint-keys"),
+    pytest.param("kandinsky6", 1, 2, (7, 3, 3), id="kandinsky6-padded"),
     # Z-Image's 32-token model alignment needs three SP ranks to require an extra pad.
     pytest.param("z_image", 1, 3, ((4, 4), 10), id="zimage-padded-ring3"),
     pytest.param("hunyuan_video15", 2, 2, ((7, 3, 3), 11), id="hunyuan-hybrid-joint-text"),
     pytest.param("qwen_image", 2, 2, ((7, 9), 7), id="qwen-hybrid-joint-text"),
     pytest.param("cosmos3", 2, 2, ((7, 3, 3), 5), id="cosmos3-hybrid-joint-keys"),
+    pytest.param("kandinsky6", 2, 2, (7, 3, 3), id="kandinsky6-hybrid-padded"),
 ]
 
 

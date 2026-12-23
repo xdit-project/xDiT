@@ -804,3 +804,24 @@ def test_native_diffusers_load_preserves_format_targets(
     assert isinstance(loaded.blocks[0].weight, TorchAOBaseTensor)
     assert not isinstance(loaded.input_proj.weight, TorchAOBaseTensor)
     assert not isinstance(loaded.small.weight, TorchAOBaseTensor)
+
+
+@pytest.mark.parametrize(
+    ("adapter_name", "conversion"),
+    [
+        ("AiterInt8BackendAdapter", "quantize_linear_layers_to_aiter_int8"),
+        ("AiterMxfp6BackendAdapter", "quantize_linear_layers_to_fp6"),
+    ],
+)
+def test_aiter_int8_and_mxfp6_adapters_fuse_qkv_only_when_asked(modules, monkeypatch, adapter_name, conversion):
+    """The runner asks for fused Q/K/V projections with --pre_attention_monokernel."""
+    calls = []
+    runner_utils = SimpleNamespace(**{conversion: lambda module, **kwargs: calls.append(kwargs["fuse_qkv"]) or 1})
+    monkeypatch.setitem(sys.modules, "xfuser.core.utils.runner_utils", runner_utils)
+    adapter = getattr(modules.backends, adapter_name)(backend=None, format_=None)
+
+    adapter.convert_module(object(), device="cuda:0")
+    adapter.fuse_qkv = True
+    adapter.convert_module(object(), device="cuda:0")
+
+    assert calls == [False, True]

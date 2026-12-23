@@ -2,18 +2,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from xfuser.config.config import InputConfig
-from xfuser.core.distributed import runtime_state as runtime_state_module
-from xfuser.core.distributed.runtime_state import DiTRuntimeState
-
 
 @pytest.fixture
 def flux_runtime_state(monkeypatch):
     """Build a fresh DiT runtime state with FLUX.1 geometry (16 pixels per
     token row) on ``sp_degree`` sequence-parallel ranks, without a process
     group, as a runner sees it before its first request."""
+    # Import the runtime only for tests that use this fixture. Importing it
+    # loads xfuser.envs, and that module can initialize the GPU runtime.
+    from xfuser.config.config import InputConfig
+    from xfuser.core.distributed import runtime_state as runtime_state_module
+    from xfuser.core.distributed.runtime_state import DiTRuntimeState
 
-    def make(sp_degree: int) -> DiTRuntimeState:
+    def make(sp_degree: int, vae_scale_factor: int = 16, backbone_patch_size: int = 1):
         monkeypatch.setattr(runtime_state_module, "get_sequence_parallel_world_size", lambda: sp_degree)
         monkeypatch.setattr(runtime_state_module, "get_sequence_parallel_rank", lambda: 0)
         monkeypatch.setattr(
@@ -28,8 +29,8 @@ def flux_runtime_state(monkeypatch):
         state.num_pipeline_patch = 1
         state.ready = False
         state.split_latents_by_rows = True
-        state.vae_scale_factor = 16
-        state.backbone_patch_size = 1
+        state.vae_scale_factor = vae_scale_factor
+        state.backbone_patch_size = backbone_patch_size
         return state
 
     return make

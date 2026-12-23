@@ -4,12 +4,12 @@ from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 
 
 def test_dedicated_vae_ranks_fail_before_distributed_initialization(monkeypatch):
-    from xfuser.config import args as args_module
+    import xfuser.core.distributed as distributed
 
     def unexpected_initialization(*args, **kwargs):
         pytest.fail("Unsupported VAE topology must fail before distributed initialization")
 
-    monkeypatch.setattr(args_module, "init_distributed_environment", unexpected_initialization)
+    monkeypatch.setattr(distributed, "init_distributed_environment", unexpected_initialization)
 
     with pytest.raises(ValueError, match="Dedicated VAE ranks are no longer supported"):
         xFuserArgs(use_parallel_vae=True, vae_parallel_size=1).create_config()
@@ -35,6 +35,9 @@ def test_pipefusion_rejects_non_native_step_cache_methods():
         xFuserArgs(pipefusion_parallel_degree=2, cache_method="fbcache")
 
 
+@pytest.mark.not_npu(
+    reason="--cache_method pipefusion is rejected on an effective NPU (PipeFusion pins pipeline_parallel_degree to 1)"
+)
 def test_pipefusion_accepts_its_patch_aware_cache_method():
     args = xFuserArgs(
         pipefusion_parallel_degree=2,

@@ -11,7 +11,7 @@ import torch
 import torch._inductor.config as inductor_config
 
 from xfuser.config import xFuserArgs
-from xfuser.model_executor.models.runner_models import base_model, hunyuan
+from xfuser.model_executor.models.runner_models import base_model, hunyuan, wan
 
 HUNYUANVIDEO_15 = pytest.param(hunyuan.xFuserHunyuanvideo15Model, "t2v", ("transformer_blocks",), id="hunyuanvideo-1.5")
 HUNYUANVIDEO = pytest.param(
@@ -116,6 +116,19 @@ def test_hunyuanvideo_15_without_a_step_cache_still_compiles_the_transformer(bou
 
 
 @pytest.mark.parametrize("cache_method", [None, "dbcache"])
+@pytest.mark.parametrize("cls, task, block_attrs", [HUNYUANVIDEO_15, HUNYUANVIDEO])
+def test_hunyuanvideo_compiles_its_vae_decoder(boundaries, cls, task, block_attrs, cache_method):
+    decoder = torch.nn.Sequential(torch.nn.Conv3d(4, 4, 1))
+    model = _runner(cls, task, _transformer(*block_attrs), cache_method=cache_method)
+    model.pipe.vae = SimpleNamespace(decoder=decoder)
+
+    model._compile_model({"num_inference_steps": 50})
+
+    assert boundaries.compiled[0] is decoder
+    assert isinstance(model.pipe.vae.decoder, _Compiled)
+
+
+@pytest.mark.parametrize("cache_method", [None, "dbcache"])
 def test_hunyuanvideo_attention_schedule_warms_up_every_step(boundaries, monkeypatch, cache_method):
     monkeypatch.setattr(base_model, "runtime_state_is_initialized", lambda: True)
     monkeypatch.setattr(base_model, "get_runtime_state", _runtime_state(True))
@@ -137,3 +150,13 @@ def test_step_cache_refuses_to_compile_a_transformer_whose_blocks_it_cannot_find
     assert boundaries.compiled == []
     assert model.pipe.transformer is transformer
     assert boundaries.warmups == []
+
+
+def test_spd_requires_a_resettable_context_after_cache_setup(boundaries, monkeypatch):
+    model = wan.xFuserWan22I2VModel(xFuserArgs(model="Wan2.2-I2V", use_spd=True, cache_method="dbcache"))
+    model.pipe = SimpleNamespace(transformer=_transformer("blocks"), transformer_2=_transformer("blocks"))
+    monkeypatch.setattr(base_model, "get_data_parallel_world_size", lambda: 1)
+    monkeypatch.setattr("xfuser.model_executor.cache.adapters.apply_cache", lambda **kwargs: None)
+
+    with pytest.raises(RuntimeError, match="no Cache-DiT context"):
+        model._apply_step_cache()

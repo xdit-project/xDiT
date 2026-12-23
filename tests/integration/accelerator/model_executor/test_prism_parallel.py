@@ -12,6 +12,8 @@ attention pads and masks it. Nothing is downloaded.
 
 import pytest
 
+from _spawn import spawn_accelerator_ranks
+
 pytestmark = pytest.mark.multi_gpu
 
 # Head dim 32: block-sparse attention needs a power of two, and Wan's 3D RoPE splits
@@ -136,11 +138,28 @@ def _prism_worker(rank, world_size, init_method, backend, reference_path):
         destroy_distributed_environment()
 
 
+@pytest.fixture(scope="module")
+def single_rank_output(tmp_path_factory):
+    """The path of the single-rank outputs for a backend, run once per module."""
+    paths = {}
+
+    def get(backend):
+        if backend not in paths:
+            directory = tmp_path_factory.mktemp("single-rank")
+            path = directory / "single_rank.pt"
+            spawn_accelerator_ranks(
+                _prism_worker, directory, world_size=1, init_filename="prism-u1", args=(backend, path)
+            )
+            paths[backend] = path
+        return paths[backend]
+
+    return get
+
+
 @pytest.mark.parametrize("backend", ["SDPA", "TRITON_BSA"])
 @pytest.mark.parametrize("ulysses_degree", [2, 4])
-def test_ulysses_matches_a_single_rank(ulysses_degree, backend, accelerator_ranks, tmp_path):
-    reference_path = tmp_path / "single_rank.pt"
-    accelerator_ranks(_prism_worker, world_size=1, init_filename="prism-u1", args=(backend, reference_path))
+def test_ulysses_matches_a_single_rank(ulysses_degree, backend, accelerator_ranks, single_rank_output):
+    reference_path = single_rank_output(backend)
     accelerator_ranks(
         _prism_worker,
         world_size=ulysses_degree,

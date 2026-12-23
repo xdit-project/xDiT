@@ -30,6 +30,7 @@ def _quantized_linear(**overrides):
     linear = torch.nn.Linear(1024, 1024).to(device="cuda", dtype=torch.bfloat16)
     settings = {
         "granularity": PerTensor(),
+        "set_inductor_config": False,
         "activation_value_lb": FP8_ACTIVATION_SCALE_FLOOR,
         **overrides,
     }
@@ -45,6 +46,21 @@ def test_an_all_zero_activation_gives_the_bias_rather_than_nan():
 
     assert torch.isfinite(output).all()
     assert torch.allclose(output, linear.bias.expand_as(output), atol=1e-2)
+
+
+def test_a_zero_row_under_row_scales_gives_the_bias_rather_than_nan():
+    """With per-row scales, as gfx942 quantizes, a padding-only row is the same hazard on its own."""
+    pytest.importorskip("torchao")
+    from torchao.quantization.granularity import PerRow
+
+    linear = _quantized_linear(granularity=PerRow())
+    rows = torch.randn(4, 1024, device="cuda", dtype=torch.bfloat16)
+    rows[2] = 0
+
+    output = linear(rows)
+
+    assert torch.isfinite(output).all()
+    assert torch.allclose(output[2], linear.bias, atol=1e-2)
 
 
 def test_the_floor_is_what_prevents_it():

@@ -6,10 +6,7 @@ average over all heads, so every rank has to produce the mask that one process
 holding every head produces.
 """
 
-import queue
-import time
 import traceback
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -107,62 +104,31 @@ def _masks(rank, world_size):
 
 
 def _ssta_worker(rank, world_size, init_method, result_queue):
-    import torch.distributed as dist
+    from xfuser.core.distributed import parallel_state
 
     try:
-        dist.init_process_group("gloo", init_method=init_method, rank=rank, world_size=world_size)
-        # xFuser registers its Ulysses group only when yunchang can run (it needs
-        # an accelerator); on CPU the whole world is the Ulysses group.
-        sp_group = SimpleNamespace(ulysses_group=dist.group.WORLD)
-        with patch("xfuser.core.distributed.parallel_state.get_sp_group", return_value=sp_group):
-            result_queue.put(("returned", rank, _masks(rank, world_size)))
+        with patch.object(parallel_state, "set_device"):
+            parallel_state.init_distributed_environment(
+                backend="gloo",
+                distributed_init_method=init_method,
+                local_rank=rank,
+                rank=rank,
+                world_size=world_size,
+            )
+        parallel_state.initialize_model_parallel(backend="gloo", ulysses_degree=world_size)
+        result_queue.put(("returned", rank, _masks(rank, world_size)))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))
-    finally:
-        if dist.is_initialized():
-            dist.destroy_process_group()
-
-
-def _run_spawned(torch, init_method, *, timeout):
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(target=_ssta_worker, args=(rank, _WORLD_SIZE, init_method, result_queue))
-        for rank in range(_WORLD_SIZE)
-    ]
-    for process in processes:
-        process.start()
-
-    results = []
-    deadline = time.monotonic() + timeout
-    while len(results) < _WORLD_SIZE and time.monotonic() < deadline:
-        try:
-            results.append(result_queue.get(timeout=1))
-        except queue.Empty:
-            if not any(process.is_alive() for process in processes):
-                break
-
-    for process in processes:
-        process.join(max(0.0, deadline - time.monotonic()))
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-    return processes, results
 
 
 @pytest.mark.slow
-def test_ssta_masks_under_ulysses_match_single_process(tmp_path):
+def test_ssta_masks_under_ulysses_match_single_process(tmp_path, run_spawned):
     torch = pytest.importorskip("torch", reason="PyTorch is required for distributed process-group tests")
     np = pytest.importorskip("numpy")
     if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
         pytest.skip("torch.distributed gloo backend is unavailable")
 
-    processes, results = _run_spawned(torch, f"file://{tmp_path / 'ssta-ulysses-init'}", timeout=120)
-
-    errors = [result for result in results if result[0] == "error"]
-    assert not errors, errors
-    assert len(results) == _WORLD_SIZE, f"missing worker results: {results}"
-    assert [process.exitcode for process in processes] == [0] * _WORLD_SIZE
+    results = run_spawned(_ssta_worker, f"file://{tmp_path / 'ssta-ulysses-init'}", world_size=_WORLD_SIZE, timeout=120)
 
     mismatches = []
     for _, rank, masks in sorted(results, key=lambda result: result[1]):

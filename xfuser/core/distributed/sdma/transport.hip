@@ -7,28 +7,45 @@
 // Copies are pushes: this rank's SDMA engines write its data into peers' buffers, one engine
 // per peer, all peers at once. Behind a peer's copies, a 4-byte copy on the same engine sets
 // this rank's flag word at that peer (one word per sender, so no two engines write the same
-// word): an engine runs its copies in order, and the flag lands after the data. Every copy
-// first waits for a trigger signal that a one-thread kernel releases on the compute stream,
-// so no copy reads data the stream has not written.
+// word): an engine runs its copies in order, and the flag lands after the data. A send's first
+// copy to each peer waits for a trigger signal that a one-thread kernel releases on the compute
+// stream, and holds the engine's other copies of that send behind it, so no copy reads data
+// the stream has not written.
 //
 // A call's copies are described once, as a plan: for each peer, a list of (source offset,
 // destination address, bytes) and the flag word to set after them. A plan is issued with the
 // source base of that call, so the per-call host work is one loop in C. Each copy takes the next
 // completion signal of the call's slot, so the slot always knows how many its call used.
 //
+// That is a plan issued from the host (sx_plan_issue). A kernel can issue it instead
+// (sx_plan_launch): on the compute stream, one thread per peer, it writes the copy packets,
+// and a fence packet that sets the flag word, into an SDMA queue of this process's own on the
+// peer's engine (sx_rings_create) and rings its doorbell. The host queues nothing, so a
+// captured graph replays the send. Built only where the KFD thunk is at hand as a static
+// library (XDIT_SDMA_THUNK, see build.py): ROCr keeps its own to itself.
+//
 // The compute stream waits for flags with sx_wait_flags, a one-thread kernel whose wait is
 // bounded: a flag that never lands is recorded (sx_peek_error / sx_take_error), and the stream
-// either moves on or stays held for the host to abort the process. The kernel resets the
-// flags it waited for, so the next use of the same words needs no separate clear.
+// either moves on or stays held for the host to abort the process (sx_peek_held). The kernel
+// resets the flags it waited for, so the next use of the same words needs no separate clear.
 //
 // Functions return 0 on success and a negative code otherwise.
 #include <hip/hip_runtime.h>
 #include <hsa/hsa.h>
 #include <hsa/hsa_ext_amd.h>
 
+#ifndef XDIT_SDMA_THUNK
+#define XDIT_SDMA_THUNK 0
+#endif
+#if XDIT_SDMA_THUNK
+#include <hsakmt/hsakmt.h>
+#endif
+
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <vector>
 
 // A bounded flag wait that ran out of time, written by sx_wait_flags into host-visible memory.
@@ -37,13 +54,17 @@ struct SxError {
   unsigned long long missing;  // first one: bit i set if flag word i never read 1
   int tag;                     // first one: caller's tag (which wait) and call id
   int call;
+  unsigned long long held;          // waits that timed out and hold their stream now
+  unsigned long long held_missing;  // as missing, tag and call, for a wait that holds its stream
+  int held_tag;
+  int held_call;
 };
 
 namespace {
 
 struct Gpu {
   hsa_agent_t agent;
-  uint32_t bus;
+  int pci;  // pci_address()
 };
 
 constexpr int kTriggers = 32;  // per slot
@@ -68,22 +89,29 @@ int g_drop_call = -1, g_drop_issue = -1, g_drop_index = -1;
 int g_calls = 0, g_issues = 0;  // calls armed so far; plans issued in the current call
 unsigned long long g_ticks_per_s = 0;
 
+// A GPU's PCI domain, bus and device as one int. The bus alone does not name a GPU: some virtual
+// machines put every GPU on bus 0 of its own domain.
+int pci_address(uint32_t domain, uint32_t bus, uint32_t device) {
+  return (int)((domain & 0xffff) << 13 | (bus & 0xff) << 5 | (device & 0x1f));
+}
+
 hsa_status_t collect(hsa_agent_t agent, void*) {
   hsa_device_type_t type;
   hsa_agent_get_info(agent, HSA_AGENT_INFO_DEVICE, &type);
   if (type == HSA_DEVICE_TYPE_GPU) {
-    uint32_t bdf = 0;
+    uint32_t bdf = 0, domain = 0;
     hsa_agent_get_info(agent, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_BDFID, &bdf);
-    g_gpus.push_back({agent, (bdf >> 8) & 0xff});
+    hsa_agent_get_info(agent, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_DOMAIN, &domain);
+    g_gpus.push_back({agent, pci_address(domain, bdf >> 8, bdf >> 3)});
   }
   return HSA_STATUS_SUCCESS;
 }
 
-// Agents are found by PCI bus: HIP's device numbering depends on the visible-device variables,
-// ROCr's agent list does not.
-int agent_of_bus(int bus, hsa_agent_t* out) {
+// Agents are found by PCI address: HIP's device numbering depends on the visible-device
+// variables, ROCr's agent list does not.
+int agent_of_pci(int pci, hsa_agent_t* out) {
   for (const Gpu& g : g_gpus)
-    if (g.bus == (uint32_t)bus) {
+    if (g.pci == pci) {
       *out = g.agent;
       return 0;
     }
@@ -93,7 +121,7 @@ int agent_of_bus(int bus, hsa_agent_t* out) {
 int agent_of(int hip_dev, hsa_agent_t* out) {
   hipDeviceProp_t prop;
   if (hipGetDeviceProperties(&prop, hip_dev) != hipSuccess) return -1;
-  return agent_of_bus(prop.pciBusID, out);
+  return agent_of_pci(pci_address(prop.pciDomainID, prop.pciBusID, prop.pciDeviceID), out);
 }
 
 // Waits until `s` drops below 1 (its copy finished); false after kWaitSeconds, so a copy
@@ -115,38 +143,68 @@ int lowest(uint32_t mask) {
   return -1;
 }
 
+// The engine of `mask` that the fewest of engines[0..n-1] use, or -1.
+int least_used(uint32_t mask, const int* engines, int n) {
+  int best = -1, best_count = 0;
+  for (int e = 0; e < 32; ++e) {
+    if (!(mask >> e & 1)) continue;
+    int count = 0;
+    for (int i = 0; i < n; ++i) count += engines[i] == e;
+    if (best < 0 || count < best_count) best = e, best_count = count;
+  }
+  return best;
+}
+
+// The engines a kernel may issue on: a doorbell written by a kernel does not reach every
+// queue slot of an odd-numbered engine.
+constexpr uint32_t kKernelEngines = 0x55555555;
+
 __global__ void release_trigger(hsa_signal_value_t* value) {
   __hip_atomic_store(value, (hsa_signal_value_t)0, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
 }
 
 // Waits until all `count` words at `words` but word `skip` (the waiter's own, which no engine
-// writes) read 1 (acquire, system scope), then sets them back to 0. Once `budget` wall-clock
+// writes) read 1 (acquire, system scope), then sets them back to 0; the same for the
+// `more_count` words at `more`, if any, which report as `more_tag`. Once `budget` wall-clock
 // ticks have passed it records which words were missing; then it returns, or with `block` keeps
 // waiting, holding the stream so no work after it runs on data that never came (the host's
-// watchdog aborts the process).
+// watchdog aborts the process). A wait that holds its stream counts in `err->held` until its
+// flags land.
 __global__ void wait_flags(int* words, int count, int skip, unsigned long long budget, SxError* err, int tag,
-                           int call, int block) {
+                           int call, int block, int* more, int more_count, int more_tag) {
   unsigned long long start = wall_clock64();
   bool recorded = false;
   while (true) {
-    unsigned long long missing = 0;
+    unsigned long long missing = 0, more_missing = 0;
     for (int i = 0; i < count; ++i)
       if (i != skip && __hip_atomic_load(words + i, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) != 1)
         missing |= 1ull << i;
-    if (!missing) break;
+    for (int i = 0; i < more_count; ++i)
+      if (__hip_atomic_load(more + i, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) != 1) more_missing |= 1ull << i;
+    if (!missing && !more_missing) break;
     if (!recorded && wall_clock64() - start > budget) {
       if (__hip_atomic_fetch_add(&err->count, 1ull, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) == 0) {
-        err->missing = missing;
-        err->tag = tag;
+        err->missing = missing ? missing : more_missing;
+        err->tag = missing ? tag : more_tag;
         err->call = call;
       }
       __threadfence_system();
       if (!block) break;
       recorded = true;
+      // Details for the report of the watchdog, if no other wait holds its stream now.
+      if (__hip_atomic_load(&err->held, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) == 0) {
+        err->held_missing = missing ? missing : more_missing;
+        err->held_tag = missing ? tag : more_tag;
+        err->held_call = call;
+        __threadfence_system();
+      }
+      __hip_atomic_fetch_add(&err->held, 1ull, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
     }
     __builtin_amdgcn_s_sleep(2);
   }
+  if (recorded) __hip_atomic_fetch_add(&err->held, ~0ull, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
   for (int i = 0; i < count; ++i) __hip_atomic_store(words + i, 0, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  for (int i = 0; i < more_count; ++i) __hip_atomic_store(more + i, 0, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
   __threadfence_system();
 }
 
@@ -162,6 +220,230 @@ bool grow(std::vector<hsa_signal_t>& v, int n) {
   }
   return true;
 }
+
+#if XDIT_SDMA_THUNK
+
+constexpr uint32_t kRingBytes = 1u << 20;    // a power of two
+constexpr uint64_t kPacketBytes = 0x3fffe0;  // the most one linear-copy packet moves
+constexpr uint32_t kOpCopy = 1, kOpFence = 5;
+constexpr int kMaxEngines = 32;
+
+// An SDMA queue of this process's own, as the issuing kernel takes it. Indices count bytes
+// and never wrap. `state` is three uncached device words: the index reserved up to, the
+// index handed to the engine up to, and a lower bound of the engine's read index.
+struct Ring {
+  uint32_t* words;
+  uint64_t* wptr;
+  uint64_t* rptr;
+  uint64_t* doorbell;
+  uint64_t* state;
+};
+
+struct IssueCopy {
+  uint64_t src_offset, dst, bytes;
+};
+
+struct IssuePeer {
+  Ring ring;
+  uint64_t flag;          // the flag word a fence sets behind the copies; 0: none
+  uint32_t first, count;  // its copies in the plan's IssueCopy list
+  uint32_t packets;       // the packets they take: a copy is cut into packets of kPacketBytes
+  uint32_t unused;
+};
+
+Ring g_rings[kMaxEngines] = {};  // by engine; no ring where `words` is null
+bool g_thunk = false;
+uint32_t g_node = 0;
+
+// Plan templates live in GPU memory that the host maps, as the rings do: the host writes one
+// with no HIP call (HIP refuses to allocate or copy while a CUDA graph is being captured),
+// and the issuing kernel reads it without crossing to the host. The memory comes in chunks
+// that are never freed (the first is taken with the rings, outside any capture); a freed
+// template's block serves the next one of its size.
+constexpr size_t kTemplateChunk = 1u << 20;
+char* g_chunk = nullptr;
+size_t g_chunk_left = 0;
+std::multimap<size_t, void*> g_template_free;
+
+bool template_chunk(size_t bytes) {
+  size_t chunk = std::max(kTemplateChunk, (bytes + 4095) & ~(size_t)4095);
+  HsaMemFlags flags;
+  memset(&flags, 0, sizeof(flags));
+  flags.ui32.NonPaged = 1;
+  flags.ui32.HostAccess = 1;
+  flags.ui32.PageSize = HSA_PAGE_SIZE_4KB;
+  flags.ui32.NoNUMABind = 1;
+  flags.ui32.Uncached = 1;
+  void* p = nullptr;
+  if (hsaKmtAllocMemory(g_node, chunk, flags, &p) != HSAKMT_STATUS_SUCCESS) return false;
+  if (hsaKmtMapMemoryToGPU(p, chunk, nullptr) != HSAKMT_STATUS_SUCCESS) {
+    hsaKmtFreeMemory(p, chunk);
+    return false;
+  }
+  g_chunk = (char*)p;
+  g_chunk_left = chunk;
+  return true;
+}
+
+void* template_take(size_t bytes) {
+  bytes = (bytes + 63) & ~(size_t)63;
+  auto reuse = g_template_free.find(bytes);
+  if (reuse != g_template_free.end()) {
+    void* p = reuse->second;
+    g_template_free.erase(reuse);
+    return p;
+  }
+  if (bytes > g_chunk_left && !template_chunk(bytes)) return nullptr;
+  void* p = g_chunk;
+  g_chunk += bytes;
+  g_chunk_left -= bytes;
+  return p;
+}
+
+void template_give(void* p, size_t bytes) { g_template_free.emplace((bytes + 63) & ~(size_t)63, p); }
+
+__device__ inline void ring_put(const Ring& r, uint64_t& at, uint32_t word) {
+  __hip_atomic_store(r.words + ((at & (kRingBytes - 1)) >> 2), word, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  at += 4;
+}
+
+// Issues a plan from the compute stream, a block of one thread per peer, so the peers are
+// issued side by side and no wave holds two threads that wait on different rings. A block
+// reserves room in its peer's ring, writes the copy packets and the fence that sets the
+// peer's flag word, and hands them to the engine once every earlier reservation on that
+// ring has been (blocks of peers that share an engine, and kernels on other streams, issue
+// on the same ring). The stores that hand them over release at system scope, as
+// release_trigger does, so the engine reads what the stream wrote before this kernel.
+// `drop` is the peer index whose flag goes to `scratch` instead (test hook), or -1. With
+// `own`, a block also sets this rank's word own[its peer] behind its commands: the engine
+// gets there once it has read all this rank sent to the peer.
+__global__ void issue_plan(const IssuePeer* peers, const IssueCopy* copies, uint64_t src_base, int drop,
+                           uint64_t scratch, uint64_t own) {
+  const int i = blockIdx.x;
+  const IssuePeer p = peers[i];
+  const uint64_t flag = i == drop ? scratch : p.flag;
+  const uint64_t own_flag = own ? own + 4ull * i : 0;
+  const uint64_t need = 28ull * p.packets + (flag ? 16 : 0) + (own_flag ? 16 : 0);
+  if (need == 0) return;
+  // Packets never straddle the ring's end: zero words, which the engine skips, pad up to it.
+  uint64_t base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  uint64_t pad, end;
+  do {
+    uint64_t offset = base & (kRingBytes - 1);
+    pad = offset + need > kRingBytes ? kRingBytes - offset : 0;
+    end = base + pad + need;
+  } while (!__hip_atomic_compare_exchange_strong(p.ring.state, &base, end, __ATOMIC_RELAXED, __ATOMIC_RELAXED,
+                                                 __HIP_MEMORY_SCOPE_SYSTEM));
+  // The engine must have read what this overwrites, and has unless it is a ring behind.
+  if (end - __hip_atomic_load(p.ring.state + 2, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) >= kRingBytes) {
+    uint64_t read;
+    while (end - (read = __hip_atomic_load(p.ring.rptr, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) >= kRingBytes)
+      __builtin_amdgcn_s_sleep(2);
+    __hip_atomic_store(p.ring.state + 2, read, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  }
+  uint64_t at = base;
+  for (uint64_t b = 0; b < pad; b += 4) ring_put(p.ring, at, 0);
+  for (uint32_t c = 0; c < p.count; ++c) {
+    const IssueCopy copy = copies[p.first + c];
+    for (uint64_t done = 0; done < copy.bytes; done += kPacketBytes) {
+      const uint64_t src = src_base + copy.src_offset + done, dst = copy.dst + done;
+      const uint64_t bytes = copy.bytes - done < kPacketBytes ? copy.bytes - done : kPacketBytes;
+      ring_put(p.ring, at, kOpCopy);  // sub-op 0: linear
+      ring_put(p.ring, at, (uint32_t)(bytes - 1));
+      ring_put(p.ring, at, 0);
+      ring_put(p.ring, at, (uint32_t)src);
+      ring_put(p.ring, at, (uint32_t)(src >> 32));
+      ring_put(p.ring, at, (uint32_t)dst);
+      ring_put(p.ring, at, (uint32_t)(dst >> 32));
+    }
+  }
+  if (flag) {
+    ring_put(p.ring, at, kOpFence);
+    ring_put(p.ring, at, (uint32_t)flag);
+    ring_put(p.ring, at, (uint32_t)(flag >> 32));
+    ring_put(p.ring, at, 1);
+  }
+  if (own_flag) {
+    ring_put(p.ring, at, kOpFence);
+    ring_put(p.ring, at, (uint32_t)own_flag);
+    ring_put(p.ring, at, (uint32_t)(own_flag >> 32));
+    ring_put(p.ring, at, 1);
+  }
+  while (__hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) != base)
+    __builtin_amdgcn_s_sleep(1);
+  __hip_atomic_store(p.ring.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+  __hip_atomic_store(p.ring.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+  __hip_atomic_store(p.ring.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+}
+
+// Opens the KFD thunk linked into this library and finds the local GPU's node in it.
+int thunk_init() {
+  if (g_thunk) return 0;
+  HSAKMT_STATUS st = hsaKmtOpenKFD();
+  if (st != HSAKMT_STATUS_SUCCESS && st != HSAKMT_STATUS_KERNEL_ALREADY_OPENED) return -21;
+  HsaSystemProperties system;
+  memset(&system, 0, sizeof(system));
+  if (hsaKmtAcquireSystemProperties(&system) != HSAKMT_STATUS_SUCCESS) return -22;
+  uint32_t node = 0, bdf = 0, domain = 0;
+  if (hsa_agent_get_info(g_local, HSA_AGENT_INFO_NODE, &node) != HSA_STATUS_SUCCESS) return -23;
+  if (hsa_agent_get_info(g_local, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_BDFID, &bdf) != HSA_STATUS_SUCCESS ||
+      hsa_agent_get_info(g_local, (hsa_agent_info_t)HSA_AMD_AGENT_INFO_DOMAIN, &domain) != HSA_STATUS_SUCCESS) return -23;
+  HsaNodeProperties properties;
+  memset(&properties, 0, sizeof(properties));
+  // This thunk and ROCr's must number the nodes alike.
+  if (hsaKmtGetNodeProperties(node, &properties) != HSAKMT_STATUS_SUCCESS ||
+      properties.LocationId != bdf || properties.Domain != domain) return -23;
+  g_node = node;
+  g_thunk = true;
+  return 0;
+}
+
+// The ring on `engine`, created on first use: GPU memory that the host maps at the same
+// address, as the engine's queue; zero words are commands the engine skips.
+int ring_create(int engine) {
+  if (g_rings[engine].words != nullptr) return 0;
+  HsaMemFlags flags;
+  memset(&flags, 0, sizeof(flags));
+  flags.ui32.NonPaged = 1;
+  flags.ui32.HostAccess = 1;
+  flags.ui32.PageSize = HSA_PAGE_SIZE_4KB;
+  flags.ui32.NoNUMABind = 1;
+  flags.ui32.ExecuteAccess = 1;
+  flags.ui32.Uncached = 1;
+  void* words = nullptr;
+  if (hsaKmtAllocMemory(g_node, kRingBytes, flags, &words) != HSAKMT_STATUS_SUCCESS) return -24;
+  if (hsaKmtMapMemoryToGPU(words, kRingBytes, nullptr) != HSAKMT_STATUS_SUCCESS) {
+    hsaKmtFreeMemory(words, kRingBytes);
+    return -25;
+  }
+  memset(words, 0, kRingBytes);
+  HsaQueueResource queue;
+  memset(&queue, 0, sizeof(queue));
+  uint64_t* state = nullptr;
+  int rc = 0;
+  if (hsaKmtCreateQueueExt(g_node, HSA_QUEUE_SDMA_BY_ENG_ID, 100, HSA_QUEUE_PRIORITY_NORMAL, engine, words,
+                           kRingBytes, nullptr, &queue) != HSAKMT_STATUS_SUCCESS) {
+    rc = -26;
+  } else {
+    uint64_t start[3] = {*queue.Queue_write_ptr_aql, *queue.Queue_write_ptr_aql, *queue.Queue_read_ptr_aql};
+    if (hipExtMallocWithFlags((void**)&state, 4096, hipDeviceMallocUncached) != hipSuccess ||
+        hipMemcpy(state, start, sizeof(start), hipMemcpyHostToDevice) != hipSuccess) {
+      hsaKmtDestroyQueue(queue.QueueId);
+      rc = -27;
+    }
+  }
+  if (rc) {
+    if (state != nullptr) (void)hipFree(state);
+    hsaKmtUnmapMemoryToGPU(words);
+    hsaKmtFreeMemory(words, kRingBytes);
+    return rc;
+  }
+  g_rings[engine] = Ring{(uint32_t*)words, queue.Queue_write_ptr_aql, queue.Queue_read_ptr_aql,
+                         queue.Queue_DoorBell_aql, state};
+  return 0;
+}
+
+#endif  // XDIT_SDMA_THUNK
 
 }  // namespace
 
@@ -199,15 +481,18 @@ int sx_init(int local_dev, int max_copies, int slots) {
 // One SDMA engine (bit index) per peer, in engines[0..n-1]: ROCr's preferred engine for the
 // link the data crosses (from `local_dev` to the peer when pushing, into `local_dev` from the
 // peer when pulling); a peer whose preferred engine is taken gets the lowest available engine
-// no peer prefers (then any free one). Peers are named by PCI bus (sx_bus_of).
-int sx_engine_plan(int local_dev, const int* peer_bus, int n, int push, int* engines) {
+// no peer prefers (then any free one). Peers are named by PCI address (sx_pci_of). With `kernel`,
+// for sends a kernel issues: only the engines it may issue on, and where they run out, peers
+// share an engine, whose copies then run one after the other.
+int sx_engine_plan(int local_dev, const int* peer_pci, int n, int push, int kernel, int* engines) {
   hsa_agent_t local, peer;
   if (agent_of(local_dev, &local)) return -1;
   std::vector<uint32_t> avail(n), preferred(n, 0);
   for (int i = 0; i < n; ++i) {
-    if (agent_of_bus(peer_bus[i], &peer)) return -2;
+    if (agent_of_pci(peer_pci[i], &peer)) return -2;
     hsa_agent_t dst = push ? peer : local, src = push ? local : peer;
     if (hsa_amd_memory_copy_engine_status(dst, src, &avail[i]) != HSA_STATUS_SUCCESS) return -3;
+    if (kernel) avail[i] &= kKernelEngines;
     uint32_t mask = 0;
     if (hsa_amd_memory_get_preferred_copy_engine(dst, src, &mask) == HSA_STATUS_SUCCESS) preferred[i] = mask;
   }
@@ -228,6 +513,7 @@ int sx_engine_plan(int local_dev, const int* peer_bus, int n, int push, int* eng
     if (engines[i] >= 0) continue;
     int e = lowest(avail[i] & ~used & ~wanted);
     if (e < 0) e = lowest(avail[i] & ~used);
+    if (e < 0 && kernel) e = least_used(avail[i], engines, n);
     if (e < 0) return -4;
     engines[i] = e;
     used |= 1u << e;
@@ -235,9 +521,10 @@ int sx_engine_plan(int local_dev, const int* peer_bus, int n, int push, int* eng
   return 0;
 }
 
-int sx_bus_of(int hip_dev) {
+int sx_pci_of(int hip_dev) {
   hipDeviceProp_t prop;
-  return hipGetDeviceProperties(&prop, hip_dev) == hipSuccess ? prop.pciBusID : -1;
+  if (hipGetDeviceProperties(&prop, hip_dev) != hipSuccess) return -1;
+  return pci_address(prop.pciDomainID, prop.pciBusID, prop.pciDeviceID);
 }
 
 // Device memory for peers to write into: hipMalloc, or `uncached` (flag words, which a kernel
@@ -322,10 +609,12 @@ void* flag_target(uint64_t flag, int issue, int i) {
   return (void*)flag;
 }
 
-// Queues `bytes` from `src` to `dst` on `engine` once trigger k of `s` is released.
-hsa_status_t copy_after_trigger(Slot& s, int k, void* dst, const void* src, uint64_t bytes, hsa_signal_t done,
-                                int engine) {
-  return hsa_amd_memory_async_copy_on_engine(dst, g_local, src, g_local, bytes, 1, &s.trigger[k], done,
+// Queues `bytes` from `src` to `dst` on `engine`. A `gated` copy starts once trigger k of `s` is
+// released: ROCr puts a poll of the trigger in front of it, which the engine pays per copy.
+hsa_status_t queue_copy(Slot& s, int k, void* dst, const void* src, uint64_t bytes, hsa_signal_t done, int engine,
+                        bool gated) {
+  return hsa_amd_memory_async_copy_on_engine(dst, g_local, src, g_local, bytes, gated ? 1 : 0,
+                                             gated ? &s.trigger[k] : nullptr, done,
                                              (hsa_amd_sdma_engine_id_t)(1u << engine), true);
 }
 
@@ -339,9 +628,39 @@ struct Plan {
   std::vector<std::vector<PlanCopy>> peers;  // per peer, in issue order
   std::vector<uint64_t> flags;               // per peer: the flag word set behind its copies; none if empty
   int copies = 0;
+  void* issue = nullptr;  // GPU memory: an IssuePeer per peer, then the IssueCopy list; null if host-issued
+  size_t issue_bytes = 0;
 };
 
 std::vector<Plan> g_plans;
+
+#if XDIT_SDMA_THUNK
+// Writes the plan as the issuing kernel reads it, if every engine of the plan has a ring.
+int plan_template(Plan& plan) {
+  std::vector<IssuePeer> peers;
+  std::vector<IssueCopy> copies;
+  for (size_t i = 0; i < plan.peers.size(); ++i) {
+    int engine = plan.engines[i];
+    if (engine < 0 || engine >= kMaxEngines || g_rings[engine].words == nullptr) return 0;
+    uint32_t first = (uint32_t)copies.size(), packets = 0;
+    for (const PlanCopy& copy : plan.peers[i]) {
+      copies.push_back({copy.src_offset, copy.dst, copy.bytes});
+      packets += (uint32_t)((copy.bytes + kPacketBytes - 1) / kPacketBytes);
+    }
+    uint64_t flag = plan.flags.empty() ? 0 : plan.flags[i];
+    peers.push_back({g_rings[engine], flag, first, (uint32_t)copies.size() - first, packets, 0});
+  }
+  size_t head = peers.size() * sizeof(IssuePeer), tail = copies.size() * sizeof(IssueCopy);
+  void* p = template_take(head + tail);
+  if (p == nullptr) return -4;
+  memcpy(p, peers.data(), head);
+  if (tail) memcpy((char*)p + head, copies.data(), tail);
+  __sync_synchronize();  // the host's writes to mapped GPU memory may still be buffered
+  plan.issue = p;
+  plan.issue_bytes = head + tail;
+  return 0;
+}
+#endif
 
 }  // namespace
 
@@ -366,6 +685,9 @@ int sx_plan_create(int n, const int* engines, const int* counts, const uint64_t*
     plan.peers.push_back(std::move(copies));
   }
   plan.copies = c;
+#if XDIT_SDMA_THUNK
+  if (int rc = plan_template(plan)) return rc;
+#endif
   for (size_t id = 0; id < g_plans.size(); ++id)
     if (!g_plans[id].live) {
       g_plans[id] = std::move(plan);
@@ -377,6 +699,9 @@ int sx_plan_create(int n, const int* engines, const int* counts, const uint64_t*
 
 int sx_plan_free(int id) {
   if (id < 0 || id >= (int)g_plans.size()) return -1;
+#if XDIT_SDMA_THUNK
+  if (g_plans[id].issue != nullptr) template_give(g_plans[id].issue, g_plans[id].issue_bytes);
+#endif
   g_plans[id] = Plan{};
   return 0;
 }
@@ -384,6 +709,7 @@ int sx_plan_free(int id) {
 // Issues plan `id` on `slot`, its sources at src_base + their offsets, once trigger `k` is
 // released. Each data copy, and each peer's flag write (the 4 bytes at `flag_src`), takes the
 // slot's next signal, set to 1 here: the slot counts what its call used, for its next sx_arm.
+// Only a peer's first copy waits for the trigger: its engine runs the others behind it.
 int sx_plan_issue(int slot, int k, int id, uint64_t src_base, uint64_t flag_src) {
   if (id < 0 || id >= (int)g_plans.size() || !g_plans[id].live) return -2;
   const Plan& plan = g_plans[id];
@@ -394,33 +720,98 @@ int sx_plan_issue(int slot, int k, int id, uint64_t src_base, uint64_t flag_src)
   if (!grow(s.data, s.used_data + plan.copies) || !grow(s.flag, s.used_flags + n_flags)) return -3;
   int issue = g_issues++;
   for (int i = 0; i < n; ++i) {
+    bool gated = true;
     for (const PlanCopy& copy : plan.peers[i]) {
       hsa_signal_t done = s.data[s.used_data++];
       hsa_signal_store_relaxed(done, 1);
-      hsa_status_t st = copy_after_trigger(s, k, (void*)copy.dst, (const void*)(src_base + copy.src_offset), copy.bytes,
-                                           done, plan.engines[i]);
+      hsa_status_t st = queue_copy(s, k, (void*)copy.dst, (const void*)(src_base + copy.src_offset), copy.bytes, done,
+                                   plan.engines[i], gated);
       if (st != HSA_STATUS_SUCCESS) return -100 - (int)st;
+      gated = false;
     }
     if (n_flags == 0) continue;
     hsa_signal_t done = s.flag[s.used_flags++];
     hsa_signal_store_relaxed(done, 1);
-    hsa_status_t st =
-        copy_after_trigger(s, k, flag_target(plan.flags[i], issue, i), (const void*)flag_src, 4, done, plan.engines[i]);
+    hsa_status_t st = queue_copy(s, k, flag_target(plan.flags[i], issue, i), (const void*)flag_src, 4, done,
+                                 plan.engines[i], gated);
     if (st != HSA_STATUS_SUCCESS) return -200 - (int)st;
   }
   return 0;
 }
 
+// Whether this library can issue sends from a kernel: built with the KFD thunk.
+int sx_kernel_issue() { return XDIT_SDMA_THUNK; }
+
+// A ring on each of `engines` (sx_engine_plan with `kernel`), for sx_plan_launch; plans
+// created afterwards on these engines can be launched. -20 if built without the thunk.
+int sx_rings_create(const int* engines, int n) {
+#if XDIT_SDMA_THUNK
+  if (int rc = thunk_init()) return rc;
+  if (g_chunk == nullptr && !template_chunk(0)) return -29;
+  for (int i = 0; i < n; ++i) {
+    if (engines[i] < 0 || engines[i] >= kMaxEngines || !(kKernelEngines >> engines[i] & 1)) return -28;
+    if (int rc = ring_create(engines[i])) return rc;
+  }
+  return 0;
+#else
+  return -20;
+#endif
+}
+
+// Opens a call whose sends a kernel issues: there is nothing to arm, the call only counts,
+// for sx_debug_drop_flag.
+int sx_call_begin() {
+  ++g_calls;
+  g_issues = 0;
+  return 0;
+}
+
+// Enqueues on `stream` the kernel that issues plan `id`, its sources at src_base + their
+// offsets: the copies start once the stream reaches this point. `own`, if not 0, is an array
+// of a word per peer of the plan: each peer's engine sets its word behind the plan's commands.
+int sx_plan_launch(int id, uint64_t src_base, hipStream_t stream, uint64_t own) {
+#if XDIT_SDMA_THUNK
+  if (id < 0 || id >= (int)g_plans.size() || !g_plans[id].live) return -2;
+  const Plan& plan = g_plans[id];
+  if (plan.issue == nullptr) return -3;
+  int n = (int)plan.peers.size(), drop = -1;
+  if (g_calls - 1 == g_drop_call && g_issues == g_drop_issue) {
+    drop = g_drop_index;
+    g_drop_call = g_drop_issue = g_drop_index = -1;
+  }
+  ++g_issues;
+  if (n == 0) return 0;
+  hipLaunchKernelGGL(issue_plan, dim3(n), dim3(1), 0, stream, (const IssuePeer*)plan.issue,
+                     (const IssueCopy*)((const char*)plan.issue + n * sizeof(IssuePeer)), src_base, drop,
+                     (uint64_t)g_scratch, own);
+  return hipGetLastError() == hipSuccess ? 0 : -1;
+#else
+  return -20;
+#endif
+}
+
+// Test hook: the bytes of commands a kernel has handed to `engine`'s ring so far.
+int sx_debug_ring_issued(int engine, uint64_t* out) {
+#if XDIT_SDMA_THUNK
+  if (engine < 0 || engine >= kMaxEngines || g_rings[engine].words == nullptr) return -1;
+  *out = *g_rings[engine].wptr;
+  return 0;
+#else
+  return -20;
+#endif
+}
+
 // Enqueues on `stream` a wait until the `count` 32-bit flags at `words`, all but word `skip`,
-// read 1, then resets them to 0. After `seconds` a wait that is still missing flags is recorded
-// (sx_peek_error, sx_take_error); then the stream moves on, or with `block` stays held (for the
-// host to abort the process).
+// read 1, then resets them to 0; and the same for the `more_count` flags at `more`, if any,
+// whose timeout reports as `more_tag`. After `seconds` a wait that is still missing flags is
+// recorded (sx_peek_error, sx_take_error); then the stream moves on, or with `block` stays held
+// (for the host to abort the process).
 int sx_wait_flags(hipStream_t stream, uint64_t words, int count, int skip, double seconds, int tag, int call,
-                  int block) {
-  if (count > 64) return -1;
+                  int block, uint64_t more, int more_count, int more_tag) {
+  if (count > 64 || more_count > 64) return -1;
   unsigned long long budget = (unsigned long long)(seconds * (double)g_ticks_per_s);
   hipLaunchKernelGGL(wait_flags, dim3(1), dim3(1), 0, stream, (int*)words, count, skip, budget, g_error, tag, call,
-                     block);
+                     block, (int*)more, more_count, more_tag);
   return hipGetLastError() == hipSuccess ? 0 : -2;
 }
 
@@ -434,6 +825,19 @@ int sx_peek_error(int* tag, int* call, uint64_t* missing) {
   *call = e->call;
   *missing = e->missing;
   return (int)(count > 0x7fffffff ? 0x7fffffff : count);
+}
+
+// Returns how many waits that timed out hold their stream now (0 if none), and the tag, call id
+// and missing-flag mask of one of them. sx_take_error does not clear it: a held stream stays held.
+int sx_peek_held(int* tag, int* call, uint64_t* missing) {
+  volatile SxError* e = g_error;
+  if (e == nullptr) return 0;
+  unsigned long long held = e->held;
+  if (held == 0) return 0;
+  *tag = e->held_tag;
+  *call = e->held_call;
+  *missing = e->held_missing;
+  return (int)(held > 0x7fffffff ? 0x7fffffff : held);
 }
 
 // Returns how many bounded waits ran out since the last call (0 if none) and the first one's

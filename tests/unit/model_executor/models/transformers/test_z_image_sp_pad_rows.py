@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+
 pytest.importorskip("diffusers.models.transformers.transformer_z_image")
 
 from xfuser.model_executor.models.transformers import transformer_z_image as z_image  # noqa: E402
@@ -20,6 +21,7 @@ from xfuser.model_executor.models.transformers import transformers_utils  # noqa
 
 
 @torch.no_grad()
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_all_three_stages_publish_their_own_lengths_and_clear_each_blocks_pad_rows(monkeypatch):
     model = z_image.xFuserZImageTransformer2DWrapper(
         in_channels=2,

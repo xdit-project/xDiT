@@ -43,7 +43,7 @@ from xfuser.core.utils.runner_utils import log
 _MAGI2_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "magi2")
 _HF_REPO = "sand-ai/MAGI-2-preview"
 # Modules the vendored code needs beyond xDiT's own dependencies (pip install "xfuser[magi2]")
-_EXTRA_MODULES = ("pydantic_settings", "unfoldNd", "scipy", "soundfile", "imageio")
+_EXTRA_MODULES = ("pydantic_settings", "unfoldNd", "scipy", "soundfile", "imageio", "imageio_ffmpeg")
 _SECONDS = 10.0  # the only clip length the preview model supports
 
 # Components that stay on the GPU by default: MI355X holds the whole model, the reference
@@ -206,6 +206,8 @@ class xFuserMagi2PreviewModel(xFuserModel):
         return cfg
 
     def _load_model(self):
+        # First: it names a missing xfuser[magi2] dependency before the vendored imports below need it.
+        cfg = self._magi2_config()
         from xfuser.model_executor.models.magi2.infra.distributed import (
             initialize_expert_parallel,
             initialize_model_parallel,
@@ -216,7 +218,6 @@ class xFuserMagi2PreviewModel(xFuserModel):
         from xfuser.core.distributed.parallel_state import initialize_model_parallel as xdit_model_parallel
         from xfuser.core.distributed.parallel_state import model_parallel_is_initialized
 
-        cfg = self._magi2_config()
         torch.cuda.set_device(get_world_group().local_rank)
         if not model_parallel_is_initialized():
             # A diffusers pipeline gets these from DiTRuntimeState; this runner's runtime state is external.

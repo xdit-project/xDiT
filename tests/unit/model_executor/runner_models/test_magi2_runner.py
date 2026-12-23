@@ -114,11 +114,26 @@ def test_runner_engine_and_cli_select_through_the_platform_registry(monkeypatch,
 
 
 def test_missing_extra_is_named_before_loading(monkeypatch):
+    """Through the load entry point: the check runs before any vendored import, whatever the host has installed."""
     import importlib.util
+    import sys
+
+    from xfuser.model_executor.models.runner_models import magi2
 
     real_find_spec = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util, "find_spec", lambda name, *a: None if name == "unfoldNd" else real_find_spec(name, *a)
-    )
-    with pytest.raises(ValueError, match=r"unfoldNd: pip install 'xfuser\[magi2\]'"):
-        _build()._magi2_config()
+
+    def find_spec(name, *args):
+        if name == "unfoldNd":
+            return None
+        if name in magi2._EXTRA_MODULES:
+            return object()  # present, so only unfoldNd is reported
+        return real_find_spec(name, *args)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    # unfoldNd cannot be imported, and the vendored modules are not cached: a vendored import before the check
+    # fails this test even on a host that has the extra
+    monkeypatch.setitem(sys.modules, "unfoldNd", None)
+    for name in [m for m in sys.modules if m.startswith("xfuser.model_executor.models.magi2.")]:
+        monkeypatch.delitem(sys.modules, name)
+    with pytest.raises(ValueError, match=r"^MAGI-2 needs unfoldNd: pip install 'xfuser\[magi2\]'$"):
+        _build()._load_model()

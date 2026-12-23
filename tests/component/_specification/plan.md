@@ -147,14 +147,14 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    1. The agent that runs the gate step compares each shared entity with the documents of item: 1.
    2. It spawns a subagent (Opus, xhigh; pass it the definition of the facts database from inside of `<facts_db>` the user gave you verbatim) to analyze the exact list of undefined things and of unanswered questions as a whole, and for each of them, the subagent reads as much information as it needs, and infers an answer that solves the element and preferably other elements in the most effective way that serves the project purpose, fits all the project requirements and doesn't contradict any of the authoritative documents (item: 1.1). Then the agent shows the user the exact list of what is not defined with its definition suggestions, and the single-step questions with suggested answers. Then it stops to get the user answers.
    3. The user decides the definitions of the shared entities and answers the single-step questions. The agent writes the definitions, and the answers that more than one step uses, into the specification (item: 3.6), unless the user has the specification updated in a specification session.
-   4. The agent spawns a subagent (Opus, xhigh) to perform a deep adversarial review of the changes of
+   4. The agent spawns a fresh subagent (gpt-6.3-astra, high) to perform a deep adversarial review of the changes of
       the gate step, to ensure their coherency with the requirements and the authoritative documents (item: 1.1)
       and the lack of contradictions. Coherency and the lack of contradictions are the main criteria of the review.
       1. Each change that ends up in a file of this project gets such a review: the specification updates, the
          answers, the edits of this plan, of the step files and of the tracker, the resolutions of review issues,
          and each later correction. The changes of the facts database ([_facts/](_facts/)) need no review. A change
          can be written to its file before or after its review.
-      2. While a review runs, the agent makes no modification for the step. A review is clean when it reports no issue. Until the last review of the step is clean, the agent continues the gate step only with the resolutions of item: 3.3.4.4.4.
+      2. While the review runs, the agent makes no modification for the step. A review is clean when it reports no issue. Until the last review of the step is clean, the agent continues the gate step only with the resolutions of item: 3.3.4.4.4.
       3. The user can override a review: skip it, or accept the issues that it reports. The agent then continues as
          after a clean review.
       4. The agent reports all findings of the review to the user, each with a resolution suggestion: the issues and the other findings. All review feedback goes into the files: after the user decides the resolutions, the agent (item: 3.6) or a specification session puts each resolution into the files. A change that the review finds detrimental is dropped completely, and the agent proposes a better alternative to the user. Then the agent runs the review again on the resolutions and on what they affect.
@@ -209,9 +209,9 @@ do, for example in a list of handover items that a step applies, the agent remov
 
 When spawning a reviewer subagent (item: 3.2.6, 3.3.4.2, 3.3.4.4), pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it. The block gives the subagent the same permission for the facts database as the agent that spawns it. The subagent records each reusable fact at once, by the block and by `_rules.md`, also when its task is otherwise read-only. It reports each fact file that it adds or changes. A "read-only" or "do not modify" instruction in a subagent prompt does not cover the facts database, unless the prompt names the facts database explicitly.
 
-### 3.8 When you discover an unknown limitation
+### 3.8 When you discover an unknown limitation or come up with restricting decision
 
-During work you might discover undocumented limitations of technologies mandated by the specification. Follow the following workflow to ensure it's documented:
+During work you might discover undocumented limitations of technologies mandated by the specification, or come up with a limiting decision. Follow the following workflow to ensure it's documented:
 1. if you don't know if the limitation is listed in `./future_work/index.md`, `./future_work/index_new.md` or `./known_limitations.md`, spawn a Haiku, medium subagent to check if the limitation is listed any of these files. If it is there - it is documented and you're done with the workflow.
 2. Surface the limitation to the user and ask them how to document them:
    - if the user say it's not a limitation, stop the workflow.
@@ -219,6 +219,4 @@ During work you might discover undocumented limitations of technologies mandated
    - otherwise you'll add it to `./known_limitations.md`.
 
    The description for both cases is a new section with an ordinal number and the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to files where the limitation surfaced, or was discovered, or is affecting on.
-
-   Refer to a limitation documented in any of 3 files of item: 3.8.1 by its hierarchical number, like "<file>: limitation X.Y".
-
+3. Use the standard reference format to refer to a limitation documented in any of 3 files in another document or code.

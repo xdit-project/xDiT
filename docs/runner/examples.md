@@ -32,9 +32,9 @@ export PYTHONPATH=$PWD/MAGI-1:$PYTHONPATH
 ```
 
 Where flash-attn and FlashInfer are not installed, xDiT supplies PyTorch versions of the
-functions that MAGI-1 imports. FP8 checkpoints are not supported. The weights come from
-`sand-ai/MAGI-1`: the runner reads `ckpt/magi/<variant>`, `ckpt/vae` and
-`ckpt/t5/t5-v1_1-xxl`.
+functions that MAGI-1 imports. The weights come from `sand-ai/MAGI-1`: the runner reads
+`ckpt/magi/<variant>`, `ckpt/vae` and `ckpt/t5/t5-v1_1-xxl`. The MAGI-1.1 checkpoints
+are under `ckpt/magi1.1/<variant>`.
 
 ```yaml
 version: 2
@@ -61,6 +61,23 @@ chunks that have not been returned. The chunks in progress use it for their rema
 steps, so the video changes over the next chunks while the scene continues.
 `window_size` (1 to 4) sets how many chunks are denoised at the same time: a smaller
 window makes a new prompt take effect sooner, and generates more slowly.
+
+MAGI-1.1 uses the same requests, sessions and parallel degree as MAGI-1, and has two
+24B checkpoints. The `MAGI-1.1` model name selects the distilled, quantized checkpoint
+by default; select the base weights with `24B_1.1_base`. The model name `MAGI-1` also
+accepts these variants when `model_options.variant` names one.
+
+```yaml
+version: 2
+model: MAGI-1.1
+model_options:
+  variant: 24B_1.1_distill_quant  # or 24B_1.1_base
+parallel:
+  ulysses_degree: 8
+```
+
+The quantized checkpoint needs an installed FlashInfer with `flashinfer.gemm.bmm_fp8`;
+xDiT's fallback kernels do not replace that FP8 GEMM.
 
 ```json
 {"session": {"prompt": "A red fox walks across a snowy clearing.", "num_frames": 144,

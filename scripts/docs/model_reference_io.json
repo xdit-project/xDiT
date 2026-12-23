@@ -30,6 +30,7 @@
   "xFuserLingBotVideoMoEModel": {"input": "Text; optional image"},
   "xFuserLumina2Model": {"input": "Text"},
   "xFuserMagi1Model": {"input": "v2 requests only: text; optional first frame or prefix video; chunk streams steered by prompt", "output": "video"},
+  "xFuserMagi11Model": {"input": "v2 requests only: text; optional first frame or prefix video; chunk streams steered by prompt", "output": "video"},
   "xFuserMagi2PreviewUSPModel": {"input": "Text; optional image", "output": "video + audio"},
   "xFuserMagi2RefinedModel": {"input": "Text; optional image", "output": "video + audio"},
   "xFuserMOSSImageModel": {"input": "Text"},

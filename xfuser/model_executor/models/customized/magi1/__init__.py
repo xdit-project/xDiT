@@ -22,7 +22,15 @@ from xfuser.model_executor.models.customized.magi1.kernels import stand_in_modul
 REPO_ID = "sand-ai/MAGI-1"
 # Frames per chunk: chunk_width latents at 4x temporal compression.
 FRAMES_PER_CHUNK = 24
-VARIANTS = ("4.5B_distill", "4.5B_base", "24B_distill", "24B_base")
+# variant -> (upstream config name, checkpoint directory under snapshot/ckpt)
+VARIANTS = {
+    "4.5B_distill": ("4.5B_distill", "magi/4.5B_distill"),
+    "4.5B_base": ("4.5B_base", "magi/4.5B_base"),
+    "24B_distill": ("24B_distill", "magi/24B_distill"),
+    "24B_base": ("24B_base", "magi/24B_base"),
+    "24B_1.1_distill_quant": ("24B_distill_quant", "magi1.1/24B_distill_quant"),
+    "24B_1.1_base": ("24B_base", "magi1.1/24B_base"),
+}
 
 
 def _checkout_root() -> Path:
@@ -58,8 +66,9 @@ def _snapshot_dir() -> Path:
 
 
 def _example_config(variant: str) -> Path:
-    size = variant.split("_", 1)[0]
-    path = _checkout_root() / "example" / size / f"{variant}_config.json"
+    config_variant = VARIANTS[variant][0]
+    size = config_variant.split("_", 1)[0]
+    path = _checkout_root() / "example" / size / f"{config_variant}_config.json"
     if not path.is_file():
         raise FileNotFoundError(f"The MAGI-1 checkout has no config for {variant} at {path}")
     return path
@@ -77,7 +86,7 @@ class Magi1Runtime:
         self.config = MagiConfig.from_json(str(_example_config(variant)))
         snapshot = _snapshot_dir()
         runtime = self.config.runtime_config
-        runtime.load = str(snapshot / "ckpt" / "magi" / variant)
+        runtime.load = str(snapshot / "ckpt" / VARIANTS[variant][1])
         runtime.t5_pretrained = str(snapshot / "ckpt" / "t5")
         runtime.vae_pretrained = str(snapshot / "ckpt" / "vae")
         # A bare "cuda" would place T5 on device 0 on every rank; name this rank's device.

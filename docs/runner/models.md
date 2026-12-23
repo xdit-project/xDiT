@@ -59,6 +59,7 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | — |
 | [Lumina2](#model-lumina2) | ✓ | — | ✓ | — | ✓ | — | — | — | — |
 | [MAGI-1](#model-magi-1) | ✓ | — | — | — | — | — | — | — | — |
+| [MAGI-1.1](#model-magi-1-1) | ✓ | — | — | — | — | — | — | — | — |
 | [MAGI-2-preview](#model-magi-2-preview) | ✓ | ✓ | — | — | — | — | — | — | — |
 | [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | ✓ | — | — | — | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
@@ -125,6 +126,7 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — | ✓ | ✓ |
 | [Lumina2](#model-lumina2) | — | — | — | — | — | — | ✓ | ✓ |
 | [MAGI-1](#model-magi-1) | — | — | — | — | — | — | — | — |
+| [MAGI-1.1](#model-magi-1-1) | — | — | — | — | — | — | — | — |
 | [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — | — | — |
 | [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | — | — | — | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | ✓ | ✓ | — | — | — | — | — | — |
@@ -196,6 +198,7 @@ scales, schedule, and DBCache settings.
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — |
 | [Lumina2](#model-lumina2) | — | — | — | — | — | — |
 | [MAGI-1](#model-magi-1) | — | — | — | — | — | — |
+| [MAGI-1.1](#model-magi-1-1) | — | — | — | — | — | — |
 | [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — |
 | [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | — | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | — | — | ✓ | — | — | — |
@@ -267,6 +270,7 @@ Optional and task-specific inputs are labeled; check the source for image counts
 | <a id="model-ltx-video-0-9-7-dev"></a>[LTX-Video-0.9.7-dev](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ltx_video.py) | `LTX-Video-0.9.7-dev`, `Lightricks/LTX-Video-0.9.7-dev` | t2v: text; i2v: text + one image | video | `0.34.0` |
 | <a id="model-lumina2"></a>[Lumina2](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/lumina2.py) | `Lumina2`, `Lumina-Image-2.0`, `Alpha-VLLM/Lumina-Image-2.0` | Text | image | Not declared |
 | <a id="model-magi-1"></a>[MAGI-1](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/magi1.py) | `MAGI-1`, `sand-ai/MAGI-1` | v2 requests only: text; optional first frame or prefix video; chunk streams steered by prompt | video | Not declared |
+| <a id="model-magi-1-1"></a>[MAGI-1.1](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/magi1.py) | `MAGI-1.1`, `sand-ai/MAGI-1.1` | v2 requests only: text; optional first frame or prefix video; chunk streams steered by prompt | video | Not declared |
 | <a id="model-magi-2-preview"></a>[MAGI-2-preview](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/magi2_usp.py) | `MAGI-2-preview`, `sand-ai/MAGI-2-preview` | Text; optional image | video + audio | Not declared |
 | <a id="model-magi-2-preview-1080p"></a>[MAGI-2-preview-1080p](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/magi2_usp.py) | `MAGI-2-preview-1080p` | Text; optional image | video + audio | Not declared |
 | <a id="model-minimax-h3"></a>[MiniMax-H3](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `MiniMax-H3`, `MiniMaxAI/MiniMax-H3` | Text; t2va: no images; i2va: first frame; l2va: last frame; fl2va: both | video + audio | `0.40.0` |

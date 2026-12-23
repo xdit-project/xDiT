@@ -8,6 +8,7 @@ it, and up to four chunks are denoised at the same time at different noise level
   or prefix video, and the sampler; each step then returns the next finished chunk.
 """
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -37,11 +38,28 @@ class Magi1Options(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, protected_namespaces=())
 
-    variant: Literal["4.5B_distill", "4.5B_base", "24B_distill", "24B_base"] = Field(
-        "4.5B_distill", description="Checkpoint under ckpt/magi of sand-ai/MAGI-1."
+    variant: Literal[
+        "4.5B_distill",
+        "4.5B_base",
+        "24B_distill",
+        "24B_base",
+        "24B_1.1_distill_quant",
+        "24B_1.1_base",
+    ] = Field(
+        "4.5B_distill",
+        description="MAGI-1 checkpoint under ckpt/magi; the 24B_1.1 variants use ckpt/magi1.1 of sand-ai/MAGI-1.",
     )
     t5_device: Literal["cuda", "cpu"] = Field("cuda", description="Device of the T5 text encoder.")
     kv_offload: bool = Field(True, description="Keep the key/value cache of finished chunks in CPU memory.")
+
+
+class Magi11Options(Magi1Options):
+    """Deployment settings of MAGI-1.1."""
+
+    variant: Literal["24B_1.1_distill_quant", "24B_1.1_base"] = Field(
+        "24B_1.1_distill_quant",
+        description="MAGI-1.1 checkpoint under ckpt/magi1.1 of sand-ai/MAGI-1.",
+    )
 
 
 class Magi1Request(Request):
@@ -228,3 +246,14 @@ class xFuserMagi1Model(xFuserInterfaceModel):
             "seed": 0,
         }
         return [common, {"session": common, "steps": [{}, {}]}]
+
+
+@register_model("sand-ai/MAGI-1.1")
+@register_model("MAGI-1.1")
+class xFuserMagi11Model(xFuserMagi1Model):
+    """MAGI-1.1: the same chunk interface, with the two released 24B checkpoints."""
+
+    options_type = Magi11Options
+    # The MAGI-1.1 checkpoints keep the 24B MAGI-1 geometry.
+    attention_heads = 48
+    settings = replace(xFuserMagi1Model.settings, model_name="sand-ai/MAGI-1.1")

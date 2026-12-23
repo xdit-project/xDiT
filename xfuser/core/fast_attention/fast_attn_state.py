@@ -1,12 +1,11 @@
-from typing import Optional
-from diffusers import DiffusionPipeline
-from xfuser.config.config import (
-    ParallelConfig,
-    RuntimeConfig,
-    InputConfig,
-    FastAttnConfig,
-    EngineConfig,
-)
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    # The diffusers pipelines load torchao, which queries the device on ROCm
+    # at import (#1043).
+    from diffusers import DiffusionPipeline
+
+from xfuser.config.config import FastAttnConfig
 from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
@@ -23,7 +22,7 @@ class FastAttnState:
     config_file: str
     layer_name: str
 
-    def __init__(self, pipe: DiffusionPipeline, config: FastAttnConfig):
+    def __init__(self, pipe: "DiffusionPipeline", config: FastAttnConfig):
         self.enable = config.use_fast_attn
         if self.enable:
             self.n_step = config.n_step
@@ -35,11 +34,11 @@ class FastAttnState:
             self.config_file = self.config_file_path(pipe, config)
             self.layer_name = self.attn_name_to_wrap(pipe)
 
-    def config_file_path(self, pipe: DiffusionPipeline, config: FastAttnConfig):
+    def config_file_path(self, pipe: "DiffusionPipeline", config: FastAttnConfig):
         """Return the config file path."""
         return f"cache/{pipe.config._name_or_path.replace('/', '_')}_{config.n_step}_{config.n_calib}_{config.threshold}_{config.window_size}.json"
 
-    def attn_name_to_wrap(self, pipe: DiffusionPipeline):
+    def attn_name_to_wrap(self, pipe: "DiffusionPipeline"):
         """Return the attr name of attention layer to wrap."""
         names = ["attn1", "attn"]  # names of self attention layer
         assert hasattr(pipe, "transformer"), "transformer is not found in pipeline."
@@ -108,7 +107,7 @@ def get_fast_attn_layer_name() -> str:
     return get_fast_attn_state().layer_name
 
 
-def initialize_fast_attn_state(pipeline: DiffusionPipeline, single_config: FastAttnConfig):
+def initialize_fast_attn_state(pipeline: "DiffusionPipeline", single_config: FastAttnConfig):
     global _FASTATTN
     if _FASTATTN is not None:
         logger.warning("FastAttn state is already initialized, reinitializing with pipeline...")

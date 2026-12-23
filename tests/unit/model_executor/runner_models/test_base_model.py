@@ -1,10 +1,15 @@
 import json
+import logging
+from dataclasses import replace
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import torch
 
 from xfuser.config import xFuserArgs
 from xfuser.model_executor.models.runner_models import base_model
+from xfuser import logger as xfuser_logger
 
 
 @pytest.fixture(autouse=True)
@@ -54,6 +59,24 @@ def test_too_few_prompts_for_the_data_parallel_groups_are_rejected(monkeypatch):
 
     with pytest.raises(ValueError, match="less than data_parallel_world_size"):
         model._split_prompts_for_dp({"prompt": ["a cat", "a dog"], "negative_prompt": None})
+
+
+@pytest.mark.parametrize(("parallelizes_vae", "prompt_count"), [(True, 3), (False, 3), (True, 4)])
+def test_a_wrapper_parallel_vae_needs_the_same_prompt_count_in_every_data_parallel_group(
+    monkeypatch, parallelizes_vae, prompt_count
+):
+    monkeypatch.setattr(base_model, "get_data_parallel_world_size", lambda: 2)
+    monkeypatch.setattr(base_model, "get_data_parallel_rank", lambda: 0)
+    model = object.__new__(_StubModel)
+    model.config = SimpleNamespace(data_parallel_degree=2)
+    model._legacy_pipe = SimpleNamespace(parallelizes_vae=lambda: parallelizes_vae)
+    input_args = {"prompt": [str(i) for i in range(prompt_count)], "negative_prompt": None}
+
+    if parallelizes_vae and prompt_count % 2:
+        with pytest.raises(ValueError, match="3 prompts must divide evenly across --data_parallel_degree 2"):
+            model._split_prompts_for_dp(input_args)
+    else:
+        assert model._split_prompts_for_dp(input_args)["prompt"] == input_args["prompt"][0::2]
 
 
 def _model_class(**attributes):
@@ -176,3 +199,246 @@ def test_the_head_dim_refusal_names_fallback_or_a_hard_stop():
 
     with pytest.raises(ValueError, match="would be refused"):
         base_model._validate_attention_head_dims(model, _HeadDimConfig("AITER_FP8_SPARGE"))
+
+
+def _block_size_config(**kwargs):
+    return xFuserArgs(model="m", sparseattn_block_size=(64, 64), **kwargs)
+
+
+def _refuse_unread_options(config):
+    from xfuser.core.attention import registry
+
+    registry.refuse_unread_options(config, base_model._selected_attention_backends(config))
+
+
+@pytest.mark.parametrize("scheduled", ["AITER_BF16,AITER_FP8_SPARGE", "AITER_BF16,AITER_F6F4_SOL"])
+def test_a_block_size_is_accepted_when_a_scheduled_backend_reads_it(scheduled):
+    config = _block_size_config(use_hybrid_attn_schedule=True, hybrid_attn_schedule=scheduled)
+
+    _refuse_unread_options(config)
+
+
+@pytest.mark.parametrize("backend", ["AITER_BF16", "FLEX_BLOCK_SPARGE"])
+def test_a_block_size_without_a_backend_that_reads_it_is_refused(backend):
+    with pytest.raises(
+        ValueError, match="--sparseattn_block_size applies only to the sol and sparge attention backends"
+    ):
+        _refuse_unread_options(_block_size_config(attention_backend=backend))
+
+
+def test_a_beta_schedule_is_accepted_when_a_scheduled_backend_is_sol():
+    config = xFuserArgs(
+        model="m",
+        solattn_beta_schedule="1.0:0.0",
+        use_hybrid_attn_schedule=True,
+        hybrid_attn_schedule="AITER_BF16,AITER_F6F4_SOL",
+    )
+
+    _refuse_unread_options(config)
+
+
+@pytest.mark.parametrize("backend", ["AITER_BF16", "AITER_FP8_SPARGE"])
+def test_a_beta_schedule_without_a_sol_backend_is_refused(backend):
+    """No Sol backend would read it, so the run would quietly route nothing by it."""
+    config = xFuserArgs(model="m", solattn_beta_schedule="1.0:0.0", attention_backend=backend)
+
+    with pytest.raises(ValueError, match="--solattn_beta_schedule applies only to the sol attention backends"):
+        _refuse_unread_options(config)
+
+
+def test_a_tilt_rank_without_a_sol_backend_is_refused():
+    config = xFuserArgs(model="m", solattn_tilt_rank=2, attention_backend="AITER_FP8")
+
+    with pytest.raises(ValueError, match="--solattn_tilt_rank applies only to the "):
+        _refuse_unread_options(config)
+
+
+def _gather_dp_outputs(monkeypatch, *, dp_degree, legacy_pipe, rank=0, sp_rank=0):
+    """Run ``_gather_dp_outputs`` on a non-saving rank and return what it sent, or "not gathered"."""
+    sent = []
+    monkeypatch.setattr(base_model, "get_world_group", lambda: SimpleNamespace(world_size=2, rank=rank))
+    monkeypatch.setattr(base_model, "get_sequence_parallel_rank", lambda: sp_rank)
+    monkeypatch.setattr(base_model, "get_classifier_free_guidance_rank", lambda: 0)
+    monkeypatch.setattr(base_model.torch.distributed, "gather_object", lambda obj, *args, **kwargs: sent.append(obj))
+    model = object.__new__(_StubModel)
+    model.config = SimpleNamespace(data_parallel_degree=dp_degree)
+    model._legacy_pipe = legacy_pipe
+
+    model._gather_dp_outputs("output")
+    return sent or "not gathered"
+
+
+def _legacy_pipe(*, parallelizes_vae, is_dp_last_group):
+    return SimpleNamespace(parallelizes_vae=lambda: parallelizes_vae, is_dp_last_group=lambda: is_dp_last_group)
+
+
+def test_legacy_wrapper_without_dp_or_parallel_vae_keeps_its_output(monkeypatch):
+    legacy_pipe = _legacy_pipe(parallelizes_vae=False, is_dp_last_group=True)
+
+    assert _gather_dp_outputs(monkeypatch, dp_degree=1, legacy_pipe=legacy_pipe) == "not gathered"
+
+
+@pytest.mark.parametrize(
+    ("dp_degree", "parallelizes_vae"),
+    [
+        (2, False),
+        (1, True),  # the wrapper's images are on rank 0, the saving rank is the last
+    ],
+)
+def test_legacy_wrapper_sends_from_the_ranks_its_own_decode_selects(monkeypatch, dp_degree, parallelizes_vae):
+    for is_dp_last_group, expected in ((True, ["output"]), (False, [None])):
+        legacy_pipe = _legacy_pipe(parallelizes_vae=parallelizes_vae, is_dp_last_group=is_dp_last_group)
+
+        # The SP rank would pick the opposite sender: it must not matter for a legacy wrapper.
+        sent = _gather_dp_outputs(
+            monkeypatch, dp_degree=dp_degree, legacy_pipe=legacy_pipe, sp_rank=int(is_dp_last_group)
+        )
+
+        assert sent == expected
+
+
+@pytest.mark.parametrize(("sp_rank", "expected"), [(0, ["output"]), (1, [None])])
+def test_other_runners_send_from_the_first_sequence_parallel_rank(monkeypatch, sp_rank, expected):
+    assert _gather_dp_outputs(monkeypatch, dp_degree=2, legacy_pipe=None, sp_rank=sp_rank) == expected
+
+
+def _pipeline(**modules):
+    """Stands in for any pipeline: the eval pass walks attributes, not `components`."""
+    return SimpleNamespace(scheduler=object(), **modules)
+
+
+@pytest.fixture
+def runner_warnings(monkeypatch):
+    """Warnings the runner logged during this test, each exactly once.
+
+    caplog.handler is not used: pytest keeps that handler on the root logger as well, so any
+    unrelated warning reaching root during the test (or a propagated copy) would be counted.
+    """
+    records = []
+    handler = logging.Handler(level=logging.WARNING)
+    handler.emit = records.append
+    # warn_once drops repeats across the whole session.
+    monkeypatch.setattr(xfuser_logger, "_logged_once", set())
+    base_model.logger.addHandler(handler)
+    yield lambda: [record.getMessage() for record in records]
+    base_model.logger.removeHandler(handler)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "use_spd", "tolerance", "expected_warning"),
+    [
+        ("Wan2.2-I2V", True, 0.1, True),
+        ("Wan2.2-I2V", True, 0.01, False),
+        ("Wan2.2-I2V", False, 0.1, False),
+        ("flux-3-image-klein-base", True, 0.04, False),
+    ],
+)
+def test_spd_tolerance_warns_only_when_ignored_by_an_active_schedule(
+    tmp_path, runner_warnings, model_name, use_spd, tolerance, expected_warning
+):
+    config = xFuserArgs(model=model_name, output_directory=str(tmp_path), use_spd=use_spd, spd_tolerance=tolerance)
+    base_model.MODEL_REGISTRY[model_name](config)
+
+    warnings = [message for message in runner_warnings() if "--spd_tolerance" in message]
+    if expected_warning:
+        (warning,) = warnings
+        assert "ignores --spd_tolerance" in warning
+        assert "native schedule" in warning
+    else:
+        assert warnings == []
+
+
+def test_eval_pass_reaches_modules_beside_and_inside_pipelines(runner_warnings):
+    shared_vae = torch.nn.Linear(2, 2).eval()
+    swapped_block = torch.nn.Sequential(torch.nn.Linear(2, 2), torch.nn.Dropout(0.5)).eval()
+    swapped_block[1].train()  # eval-mode parent, training-mode child
+    model = object.__new__(_StubModel)
+    model.pipe = _pipeline(vae=shared_vae, transformer=swapped_block)
+    model.decode_pipe = _pipeline(vae=shared_vae, decoder=torch.nn.Dropout(0.5))
+    model.upsampler = torch.nn.BatchNorm1d(2)
+
+    model._set_eval_mode()
+
+    for module in (shared_vae, swapped_block, model.decode_pipe.decoder, model.upsampler):
+        assert not any(submodule.training for submodule in module.modules())
+        warnings = runner_warnings()
+        assert len(warnings) == 1, warnings
+        (warning,) = warnings
+
+    for name in ("pipe.transformer", "decode_pipe.decoder", "upsampler"):
+        assert name in warning
+    assert "vae" not in warning
+
+
+def test_eval_pass_is_silent_when_everything_is_already_in_eval_mode(runner_warnings):
+    model = object.__new__(_StubModel)
+    model.pipe = _pipeline(transformer=torch.nn.Dropout(0.5).eval())
+
+    model._set_eval_mode()
+
+    assert runner_warnings() == []
+
+
+def test_save_output_encodes_each_video_with_encode_video(monkeypatch, tmp_path):
+    encoded = []
+    monkeypatch.setattr(base_model, "encode_video", lambda video, **kwargs: encoded.append((video, kwargs)))
+    model = _StubModel(xFuserArgs(model="test/model", output_directory=str(tmp_path)))
+    model.settings = replace(model.settings, fps=16, output_name="clip")
+    videos = np.zeros((2, 3, 8, 8, 3), dtype=np.float32)
+
+    model.save_output(base_model.DiffusionOutput(videos=videos, pipe_args={"height": 8, "width": 8}))
+
+    assert [kwargs for _, kwargs in encoded] == [
+        {"fps": 16, "output_path": f"{tmp_path}/clip_u1r1_tc_False_8x8_{index}.mp4"} for index in range(2)
+    ]
+    assert all(video.shape == (3, 8, 8, 3) for video, _ in encoded)
+
+
+def test_fallback_host_to_device_copies_are_kept_out_of_cuda_graphs_once():
+    with torch._inductor.config.patch(custom_should_partition_ops=["aten::other"]):
+        base_model._keep_host_copies_out_of_cuda_graphs()
+        base_model._keep_host_copies_out_of_cuda_graphs()
+
+        assert torch._inductor.config.custom_should_partition_ops == ["aten::other", "prims::device_put"]
+
+
+def test_a_torch_without_custom_partition_ops_is_left_alone(monkeypatch):
+    config = SimpleNamespace()
+    monkeypatch.setattr(torch._inductor, "config", config)
+
+    base_model._keep_host_copies_out_of_cuda_graphs()
+
+    assert vars(config) == {}
+
+
+@pytest.mark.parametrize(
+    ("capture", "warmup_forced"),
+    [(True, [True, False]), (False, [False])],
+    ids=["capture phase profiled", "no capture phase"],
+)
+def test_the_capture_phase_records_every_cuda_graph_under_the_profiler(monkeypatch, tmp_path, capture, warmup_forced):
+    """The unprofiled first call only warms up: a function it runs twice would otherwise record there."""
+    model = object.__new__(_StubModel)
+    model.config = SimpleNamespace(profile_capture_phase=capture, output_directory=str(tmp_path))
+    model.pipe = SimpleNamespace(scheduler=SimpleNamespace(config=SimpleNamespace(shift_terminal=None)))
+    model._get_compile_mode = lambda: "reduce-overhead"
+    forced, profiled = [], []
+    model._run_timed_pipe = lambda args: forced.append(torch._inductor.config.triton.force_cudagraphs_warmup)
+
+    class _Profile:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            profiled.append(len(forced))
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(base_model, "profile", _Profile)
+    monkeypatch.setattr(base_model, "get_world_group", lambda: SimpleNamespace(rank=0))
+
+    model._run_compile_warmup({"num_inference_steps": 4})
+
+    assert forced == warmup_forced
+    assert profiled == ([1] if capture else [])

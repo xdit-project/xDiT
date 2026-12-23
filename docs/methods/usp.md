@@ -1,20 +1,135 @@
-## USP: A Unified Sequence Parallelism Approach for Long Context Generative AI
-[Chinese Blog 1](https://zhuanlan.zhihu.com/p/698031151); [Chinese Blog 2](https://zhuanlan.zhihu.com/p/689067888)
+# Unified sequence parallelism (USP)
 
-DeepSpeed-Ulysses and Ring-Attention are not mutually exclusive options. 
-Both should be used in a mixed manner to jointly split the sequence dimension. 
-By adjusting their parallelism degrees to ensure that ulysses-degree multiplied by ring-degree equals sp-degree, we refer to this as Unified-SP.
-The advantage of Unified-SP is that it encompasses the capabilities of both original methods without any loss, only offering additional benefits.
-Firstly, it eliminates the restriction that Ulysses' sp-degree must be less than the number of attention heads. 
-Moreover, the communication pattern of mixed parallelism is more friendly to heterogeneous networks, providing acceleration over PCIe and in multi-machine multi-GPU environments compared to using Ulysses or Ring alone. Therefore, we recommend using the Unified-SP implementation as the default sequence parallelism solution.
+Use Ulysses, Ring, or both. Their product is the sequence-parallel degree:
+`ulysses_degree × ring_degree`. Set an unused degree to 1.
 
-In xDiT, we utilize the USP implementation from [feifeibear/long-context-attention](https://github.com/feifeibear/long-context-attention). Since DiT does not use Causal Attention, there is no need for load balancing operations on Ring-Attention. For more details, please refer to the following [paper](https://arxiv.org/abs/2405.07719).
+[![Ulysses exchanges token shards for head shards, then restores token order](../assets/usp.svg)](../assets/usp.svg)
 
+| Option | Communication and constraints |
+| --- | --- |
+| `--ulysses_degree` | All-to-all exchanges redistribute attention tokens and heads. The degree must divide query and KV head counts unless the model supports head padding. |
+| `--ring_degree` | Ring ranks exchange KV blocks while accumulating attention. Availability depends on the model and selected attention backend. |
+| `--attention_backend` | Select the attention kernel. Model capabilities, device architecture, head shape, and installed packages restrict the choices. |
+| `--use_fp8_comms` | Quantize supported Ulysses exchanges; it does not quantize model weights or every collective. Requires a supported model/backend combination and can change output. |
+
+With both methods, the sequence-parallel degree can exceed the head count, provided
+the Ulysses degree remains valid. Attention size and interconnect determine whether
+communication costs outweigh the saved compute time. More ranks do not guarantee
+lower latency.
+
+Sequence parallelism divides attention work. For weight memory limits, combine it
+with supported [FSDP or PipeFusion](hybrid.md) layouts.
+
+```bash
+xdit --model FLUX.1-dev \
+    --prompt "A cat running in a garden" \
+    --ulysses_degree 2 --ring_degree 2
 ```
-@article{fang2024unified,
-  title={USP: A Unified Sequence Parallelism Approach for Long Context Generative AI},
-  author={Fang, Jiarui and Zhao, Shangchun},
-  journal={arXiv preprint arXiv:2405.07719},
-  year={2024}
-}
+
+Before running this four-rank example, check that your attention backend supports Ring. xDiT's `USP` implementation integrates attention backends,
+Ulysses exchanges, Ring communication, and the patch-aware KV cache needed by
+[PipeFusion](pipefusion.md). Causal attention and joint text/image
+layouts depend on the model.
+For supported FP8 exchanges, see [communication options](../runner/communication.md).
+See the [runner launch guide](../runner/launching.md)
+and [CLI reference](../runner/cli.md) for current flags and backend choices.
+
+The current implementation is [in-tree USP](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/layers/usp.py).
+For the method, see the [USP paper](https://arxiv.org/abs/2405.07719).
+
+## Combine Ulysses with Attention2D
+
+Attention2D distributes dense attention over a grid of query and key/value
+sequence partitions. Use `--attn2d_row_degree` and `--attn2d_col_degree` to
+set the grid dimensions. The sequence-parallel degree is
+`ulysses_degree × attn2d_row_degree × attn2d_col_degree`.
+Set `--ring_degree 1` with this grid.
+
+The rank order is `[row, column, Ulysses]`. Ulysses first exchanges sequence
+shards for head shards. Attention2D gathers queries within each row and gathers
+key/value tensors within each column. A stable softmax-statistics reduction
+combines the partial attention outputs and restores each rank's query shard.
+The Ulysses output exchange restores the original head layout.
+
+Only the Ulysses degree must divide the attention head counts. The Attention2D
+grid dimensions partition sequences. They can scale beyond that head-count
+limit. Padding consumes memory and computation, and the collective costs depend
+on the interconnect and sequence length.
+
+The initial model integrations cover Wan text-to-video, including
+`Wan2.1-T2V-1.3B` and `Wan2.2-TI2V`. Use an inference-only dense backend that
+returns softmax log-sum-exp, such as `SDPA_FLASH`, `SDPA_EFFICIENT`, or `CUDNN`.
+This path requires noncausal attention and zero attention dropout. Packed
+attention, attention masks, FP8 communication, SDMA, Attention A2A transport,
+sparse attention, and pipeline KV caches require separate integration.
+
+For four ranks, run pure Attention2D on a 2 × 2 grid:
+
+```bash
+xdit --model Wan2.1-T2V-1.3B --attention_backend CUDNN \
+    --ulysses_degree 1 --attn2d_row_degree 2 --attn2d_col_degree 2 \
+    --prompt "A red fox walks through a snowy forest"
 ```
+
+For eight ranks, combine Ulysses degree 2 with the same 2 × 2 grid:
+
+```bash
+xdit --model Wan2.2-TI2V --task t2v --attention_backend CUDNN \
+    --ulysses_degree 2 --attn2d_row_degree 2 --attn2d_col_degree 2 \
+    --prompt "A red fox walks through a snowy forest"
+```
+
+### Compare generated videos and request latency
+
+Install FFmpeg and FFprobe. Use a complete Hugging Face checkpoint cache with
+`refs/main` pointing to the revision under test. Set `HF_HUB_CACHE` to that cache.
+Keep the model revision, backend, prompt, seed, precision, resolution, frame
+count, guidance, and scheduler settings equal between configurations.
+
+The E2E helper runs the ordinary model runner, checks every encoded video's
+dimensions and frame count, and decodes the complete MP4. It saves pre-encoding
+RGB frames from the first timed request. The following command uses a one-step
+warmup and three full 50-step requests for Wan2.1 T2V 1.3B:
+
+```bash
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 TOKENIZERS_PARALLELISM=false
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+PYTHONPATH=. python -m torch.distributed.run --standalone --nproc-per-node=4 \
+    tests/e2e/run_attention2d_requests.py --model wan21 \
+    --checkpoint-revision 0fad780a534b6463e45facd96134c9f345acfa5b \
+    --ulysses 1 --rows 2 --columns 2 --backend CUDNN \
+    --warmup-steps 1 --steps 50 --repeat 3 --save-latents \
+    --output results/wan21-2d
+```
+
+Use `--ulysses 4 --rows 1 --columns 1` and another output directory for the
+four-rank USP reference. For eight ranks, compare U4/R2 for Wan2.1 or U8/R1 for
+Wan2.2 against `--ulysses 2 --ring 1 --rows 2 --columns 2`. Also compare U2/R4
+to hold the Ulysses degree constant. Wan2.2 uses `--model wan22` and checkpoint
+revision `b8fff7315c768468a5333511427288870b2e9635`. The helper selects its
+text-to-video task. Each model uses xDiT's resolution and frame-count presets.
+
+Request latency includes generation and the normal MP4 writer after engine
+initialization. Media checks, raw-frame exports, and optional VAE-input exports
+occur after timing. CUDA-event observers measure transformer and VAE decode
+intervals on every configuration. Their intervals include observer overhead.
+Run configurations sequentially on the same devices without competing work.
+
+Compare the first timed outputs on CPU:
+
+```bash
+CUDA_VISIBLE_DEVICES="" python tests/e2e/compare_attention2d_outputs.py \
+    results/wan21-usp/run1 results/wan21-2d/run1 results/wan21-comparison
+```
+
+This writes raw-frame MAE, PSNR, cosine similarity, optional VAE-input latent
+differences, and a contact sheet. Inspect motion and continuity in the videos
+as well. Small tensor correctness tests and full-video quality comparisons
+measure different properties. Floating-point reduction order can change the
+generated frames without a bitwise match.
+
+The algorithm follows the query and key/value decomposition in
+[Attention2D](https://arxiv.org/abs/2503.15758). NVIDIA describes the
+Ulysses composition in its
+[TensorRT-LLM video generation scaling article](https://github.com/NVIDIA/TensorRT-LLM/blob/main/docs/source/blogs/tech_blog/blog25_Scaling_Video_Generation_Across_NVL72_Rack_with_TensorRT-LLM.md).

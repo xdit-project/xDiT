@@ -1,0 +1,33 @@
+"""The Ulysses all-to-all configuration.
+
+Do not import torch or the runtime at module level. The argument parser
+imports this module and must load without them, for example to show
+``--help``. tests/integration/cpu/test_startup_imports.py checks this.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+# default: the process group's all-to-all (NCCL / RCCL); sdma: the copy engines; packed: the
+# SDMA path's layout and head groups over the default all-to-all (internal: tests and
+# diagnostics, to tell the transport's share of a gain from the layout's).
+ULYSSES_A2A_MODES = ("default", "sdma", "packed")
+
+
+@dataclass(frozen=True)
+class UlyssesA2AConfig:
+    """The Ulysses all-to-all (--ulysses_a2a) and its SDMA options (--ulysses_sdma_*), read by
+    xfuser/model_executor/layers/usp_sdma.py from the runtime config."""
+
+    mode: str = "default"
+    head_groups: Optional[int] = None
+    overlap_qkv: bool = False
+    kernel_issue: bool = False
+
+    def __post_init__(self) -> None:
+        if self.mode not in ULYSSES_A2A_MODES:
+            raise ValueError(f"Ulysses all-to-all mode must be one of {ULYSSES_A2A_MODES}; got {self.mode!r}")
+        if self.head_groups is not None and self.head_groups < 1:
+            raise ValueError(f"head_groups must be at least 1; got {self.head_groups}")

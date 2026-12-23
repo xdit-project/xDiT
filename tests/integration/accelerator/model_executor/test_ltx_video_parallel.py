@@ -5,8 +5,7 @@ gathered output with diffusers' LTXVideoTransformer3DModel run unsplit on the
 same device. The token count is odd, so Ulysses has to pad the sequence and keep
 the padded keys out of attention; prompts of different lengths and an
 image-to-video per-token timestep exercise the CFG slicing of every batch-shaped
-input. Ulysses needs yunchang's long-context attention, which is only enabled
-with an accelerator, so these ranks run on GPUs. Nothing is downloaded.
+input. These ranks run on GPUs. Nothing is downloaded.
 """
 
 from types import SimpleNamespace
@@ -86,7 +85,7 @@ def _ltx_video_worker(rank, world_size, init_method, cfg_degree, ulysses_degree)
 
         runtime = SimpleNamespace(
             attention_backend=AttentionBackendType.SDPA,
-            runtime_config=SimpleNamespace(use_spargeattn_head_balance=False),
+            runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
             fp8_comms=None,
         )
         with patch("xfuser.model_executor.layers.usp.get_runtime_state", return_value=runtime), torch.no_grad():

@@ -128,6 +128,7 @@ def test_runner_declaration_derives_quantization_contracts(contracts):
             "use_fp8_gemms": True,
             "use_fp4_gemms": False,
             "use_int8_gemms": True,
+            "use_aiter_int8_gemms": True,
         },
     )()
 
@@ -160,30 +161,38 @@ def test_runner_declaration_derives_quantization_contracts(contracts):
                 contracts.QuantizationFormat.INT8,
                 contracts.QuantizationBackend.TORCHAO,
             ),
+            (
+                contracts.QuantizationFormat.INT8,
+                contracts.QuantizationBackend.AITER,
+            ),
         }
     )
     assert declaration.meta_text_encoders == ("text_encoder",)
 
 
-def test_runner_declaration_does_not_allow_cross_product_backend_pairs(contracts):
+@pytest.mark.parametrize(
+    ("declared", "requested"),
+    [("use_int8_gemms", "AITER"), ("use_aiter_int8_gemms", "TORCHAO")],
+)
+def test_runner_declaration_does_not_allow_cross_product_backend_pairs(contracts, declared, requested):
     model_capabilities = type(
         "ModelCapabilities",
         (),
         {
             "use_fp8_gemms": False,
             "use_fp4_gemms": False,
-            "use_int8_gemms": True,
+            declared: True,
         },
     )()
     declaration = contracts.LoadDeclaration.for_runner(model_capabilities)
 
     with pytest.raises(
         contracts.UnsupportedLoadContract,
-        match=r"AITER.*INT8.*ExampleRunner",
+        match=rf"{requested}.*INT8.*ExampleRunner",
     ):
         contracts.select_load_contract(
             requested_format=contracts.QuantizationFormat.INT8,
-            selected_backend=contracts.QuantizationBackend.AITER,
+            selected_backend=getattr(contracts.QuantizationBackend, requested),
             materialization_mode=contracts.MaterializationMode.EAGER,
             declaration=declaration,
             fsdp_strategy={},
@@ -274,11 +283,24 @@ def test_fsdp_and_replicated_meta_support_are_derived_separately(contracts):
         fsdp_strategy=strategy,
     )
 
+    only_fsdp = contracts.LoadDeclaration.for_runner(
+        capable,
+        load_support=contracts.LoadSupport(
+            meta_transformers=("transformer",),
+            replicated_meta=False,
+            routes=contracts.STANDARD_LOAD_ROUTES,
+        ),
+        fsdp_strategy=strategy,
+    )
+
     assert both.fsdp_meta_transformers == ("transformer",)
     assert both.replicated_meta_transformers == ("transformer",)
     assert only_replicated.fsdp_meta_transformers == ()
     assert only_replicated.replicated_meta_transformers == ("transformer",)
     assert contracts.MaterializationMode.FSDP_META not in (only_replicated.materialization_modes)
+    assert only_fsdp.fsdp_meta_transformers == ("transformer",)
+    assert only_fsdp.replicated_meta_transformers == ()
+    assert contracts.MaterializationMode.REPLICATED_META not in only_fsdp.materialization_modes
 
 
 @pytest.mark.parametrize(
@@ -315,7 +337,6 @@ def test_effective_replicated_mode_applies_runtime_exclusions(contracts, world_s
     [
         ({"fully_shard_degree": 8}, 8, "--fully_shard_degree"),
         ({"tensor_parallel_degree": 2}, 8, "--tensor_parallel_degree"),
-        ({"pipefusion_parallel_degree": 2}, 8, "--pipefusion_parallel_degree"),
     ],
 )
 def test_a_replicated_request_that_would_be_dropped_is_refused(contracts, degrees, world_size, expected_in_reason):
@@ -337,6 +358,25 @@ def test_a_replicated_request_that_would_be_dropped_is_refused(contracts, degree
         contracts.assert_requested_materialization_is_honoured(config, world_size=world_size)
 
     assert expected_in_reason in str(refusal.value)
+
+
+def test_replicated_load_option_selects_stage_meta_with_pipefusion(contracts):
+    config = type(
+        "Config",
+        (),
+        {
+            "memory_efficient_sharding": False,
+            "memory_efficient_replicated_load": True,
+            "fully_shard_degree": 1,
+            "fully_shard_components": None,
+            "pipefusion_parallel_degree": 2,
+            "tensor_parallel_degree": 1,
+        },
+    )()
+
+    contracts.assert_requested_materialization_is_honoured(config, world_size=2)
+    assert contracts.uses_pipeline_stage_meta(config)
+    assert contracts.select_effective_materialization_mode(config, world_size=2) is contracts.MaterializationMode.EAGER
 
 
 @pytest.mark.parametrize("world_size", [1, 8])
@@ -498,6 +538,12 @@ def test_offload_that_was_measured_working_is_allowed(contracts, flags, shard_de
             False,
             True,
             ("INT8", "TORCHAO"),
+        ),
+        (
+            {"use_int8_gemms": True},
+            False,
+            False,
+            ("INT8", "AITER"),
         ),
     ],
 )

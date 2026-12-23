@@ -2,6 +2,7 @@ import functools
 
 import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
+from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.cache import (
     DBCachePreset,
     CacheDitAdapterConfig,
@@ -13,7 +14,9 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
     ModelCapabilities,
+    ModelFeatures,
     ModelSettings,
+    prefer_mha_v4,
 )
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
@@ -100,13 +103,49 @@ def _set_effective_heads_for_ulysses(transformer, ulysses_degree: int) -> None:
     transformer.config.num_attention_heads = effective_heads
 
 
+class _ZImageCompileMixin:
+    """The compile plan both Z-Image runners share.
+
+    Separate from either class so the two cannot drift: the transformer, the
+    text encoder and the VAE decoder are all the same components here, and the
+    measurements below were taken on the base model and confirmed on Turbo.
+    """
+
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer and the text encoder."""
+        return True
+
+    def _get_compiled_pipe_components(self) -> list[str]:
+        """Compile the text encoder alongside the transformer.
+
+        Run eager it is ~4800 kernel launches per call and ~44 ms of the ~880 ms
+        this model spends on the GPU -- almost none of it arithmetic.  Its
+        RMSNorms alone come out as a mean/pow/rsqrt/mul/mul quintet per norm,
+        each a few microseconds of launch for a couple of MB of data.  Letting
+        Inductor fuse it takes that to ~1700 launches and ~28 ms.
+
+        Safe to compile because the shape is pinned: ``ZImagePipeline`` tokenizes
+        with ``padding="max_length"``, so the encoder sees the same sequence
+        length whatever the prompt is, and nothing here re-triggers compilation
+        between requests.
+        """
+        return ["transformer", "text_encoder"]
+
+    def _fuses_projections(self) -> bool:
+        # One GEMM for Q and K. RDNA4 is not measured.
+        return not PACKAGES_CHECKER._on_rdna4()
+
+
 @register_model("Tongyi-MAI/Z-Image")
 @register_model("Z-Image")
-class xFuserZImageModel(xFuserModel):
+class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 30
     # The attention processor pads heads before the Ulysses exchange.
     supports_ulysses_head_padding = True
+    SHORT_CUDAGRAPH_CAPTURE = True
+
+    features = ModelFeatures(transposes_linears=True)
 
     min_diffusers_version = "0.36.0"
 
@@ -167,11 +206,19 @@ class xFuserZImageModel(xFuserModel):
         after SP chunking each GPU may see M <= 16, which is below the minimum
         M required by the ``torch._int_mm`` kernel used by torch.compile.
         """
+        prefer_mha_v4(self.settings, "auto")
         sp_world_size = (config.ulysses_degree or 1) * (config.ring_degree or 1)
         if sp_world_size > 1 and config.use_int8_gemms:
             self.settings.int8_gemm_module_list = [
                 m for m in self.settings.int8_gemm_module_list if m != "transformer.context_refiner"
             ]
+
+    def _get_compile_mode(self) -> str:
+        # The pipeline batches both CFG branches into one transformer pass per step,
+        # so CUDA graphs replay safely. They re-capture pathologically on RDNA4.
+        if PACKAGES_CHECKER._on_rdna4() or self.config.cache_method:
+            return "default"
+        return "reduce-overhead"
 
     def _load_model(self) -> DiffusionPipeline:
         from diffusers import ZImagePipeline
@@ -207,7 +254,7 @@ class xFuserZImageModel(xFuserModel):
 
 @register_model("Tongyi-MAI/Z-Image-Turbo")
 @register_model("Z-Image-Turbo")
-class xFuserZImageTurboModel(xFuserModel):
+class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 30
     # The attention processor pads heads before the Ulysses exchange.

@@ -10,6 +10,17 @@ from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 from xfuser.model_executor.models.runner_models.loading import meta_load, shard
 
 
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
+
+
 class _Component:
     def __init__(self):
         self.materialized = False
@@ -113,8 +124,8 @@ def test_targeted_fsdp_fills_excluded_meta_components_before_placement(
 
     shard.shard_pipeline_components(loader)
 
-    assert fills == [(transformer, "transformer", {"wrap_attrs": ["blocks"]}, "cuda:0")]
-    assert transformer.moves == ["cuda:0"]
+    assert fills == [(transformer, "transformer", {"wrap_attrs": ["blocks"]}, torch.device("cuda", 0))]
+    assert transformer.moves == [torch.device("cuda", 0)]
     assert len(sharded) == 1
     component, wrap_attrs, kwargs = sharded[0]
     assert component is text_encoder
@@ -123,3 +134,25 @@ def test_targeted_fsdp_fills_excluded_meta_components_before_placement(
     assert kwargs["meta_init"] is True
     assert model.pipe.text_encoder.startswith("fsdp(")
     assert model.pipe.transformer is transformer
+
+
+def test_pipefusion_stage_local_component_cannot_be_fsdp_wrapped(monkeypatch):
+    transformer = _Component()
+    transformer._xfuser_pipeline_stage_partial = True
+    model = SimpleNamespace(
+        config=SimpleNamespace(fully_shard_components=["transformer"]),
+        settings=SimpleNamespace(fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}}),
+        pipe=SimpleNamespace(components={"transformer": transformer}),
+    )
+    loader = object.__new__(meta_load.ModelLoader)
+    loader.model = model
+    loader._local_blockwise_transformers = {}
+    monkeypatch.setattr(shard, "get_world_group", lambda: SimpleNamespace(local_rank=0))
+    monkeypatch.setattr(
+        shard,
+        "get_fs_group",
+        lambda: SimpleNamespace(local_rank=0, device_group=object()),
+    )
+
+    with pytest.raises(ValueError, match="stage-local components cannot also be FSDP-wrapped"):
+        shard.shard_pipeline_components(loader)

@@ -10,9 +10,11 @@ from xfuser.model_executor.models.runner_models.base_model import (
     xFuserModel,
     register_model,
     ModelCapabilities,
+    ModelFeatures,
     DefaultInputValues,
     DiffusionOutput,
     ModelSettings,
+    prefer_mha_v4,
 )
 from xfuser.envs import PACKAGES_CHECKER
 from xfuser.core.utils.runner_utils import (
@@ -55,6 +57,7 @@ class xFuserFluxModel(xFuserModel):
         supports_lora=True,
         profile_capture_phase=True,
     )
+    features = ModelFeatures(shards_modulation=True, transposes_linears=True)
     default_input_values = DefaultInputValues(
         height=1024,
         width=1024,
@@ -92,18 +95,48 @@ class xFuserFluxModel(xFuserModel):
         },
     )
 
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # PipeFusion runs FLUX.1 in FP16, which AITER_BF16 does not serve.
+        if config.pipefusion_parallel_degree <= 1:
+            prefer_mha_v4(self.settings, "auto", gfx942=True)
+
     def _get_compile_mode(self) -> str:
         if PACKAGES_CHECKER._on_rdna4() or self.config.cache_method:
             return "default"
         return "reduce-overhead"
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer.
+
+        Measured on the diffusers pipeline only, not the PipeFusion one.
+        """
+        return self.config.pipefusion_parallel_degree <= 1
+
+    def _fuses_projections(self) -> bool:
+        # A PipeFusion stage holds only its own blocks; RDNA4 is not measured.
+        return self.config.pipefusion_parallel_degree <= 1 and not PACKAGES_CHECKER._on_rdna4()
+
     def _load_model(self) -> DiffusionPipeline:
         if self.config.pipefusion_parallel_degree > 1:
+            dtype = torch.bfloat16 if PACKAGES_CHECKER._on_rdna4() else torch.float16
+            self.engine_config.runtime_config.dtype = dtype
+            from diffusers.models.transformers.transformer_flux import (
+                FluxTransformer2DModel,
+            )
+
+            transformer, pipeline_kwargs = self.loader.plan_pipefusion_components(
+                FluxTransformer2DModel,
+                torch_dtype=dtype,
+            )
             pipe = xFuserFluxPipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
-                torch_dtype=torch.float16,
+                torch_dtype=dtype,
                 engine_config=self.engine_config,
+                **pipeline_kwargs,
             )
+            if transformer is not None:
+                self.loader.mark_pipeline_stage_blockwise(pipe.transformer, transformer)
         else:
             from diffusers import FluxPipeline
             from xfuser.model_executor.models.transformers.transformer_flux import (
@@ -180,6 +213,7 @@ class xFuserFluxKontextModel(xFuserModel):
         use_fp8_comms=True,
         supports_step_caching=True,
     )
+    features = ModelFeatures(shards_modulation=True)
     default_input_values = DefaultInputValues(
         height=1024,
         width=1024,
@@ -216,6 +250,20 @@ class xFuserFluxKontextModel(xFuserModel):
             )
         },
     )
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        prefer_mha_v4(self.settings, "auto", gfx942=True)
+
+    def _get_compile_mode(self) -> str:
+        # One transformer pass per step, so CUDA graphs replay safely; as for FLUX.1.
+        if PACKAGES_CHECKER._on_rdna4() or self.config.cache_method:
+            return "default"
+        return "reduce-overhead"
+
+    def _fuses_projections(self) -> bool:
+        # RDNA4 is not measured.
+        return not PACKAGES_CHECKER._on_rdna4()
 
     def _load_model(self) -> DiffusionPipeline:
         from diffusers import FluxKontextPipeline
@@ -289,6 +337,8 @@ class xFuserFlux2Model(xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 48
 
+    features = ModelFeatures(transposes_linears=True)
+
     # Flux2Pipeline and the transformer symbols the wrapper needs, including the
     # PipeFusion pipeline, all landed in 0.36.
     min_diffusers_version = "0.36.0"
@@ -361,6 +411,12 @@ class xFuserFlux2Model(xFuserModel):
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
 
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # Measured on the diffusers pipeline only, not the PipeFusion one.
+        if config.pipefusion_parallel_degree <= 1:
+            prefer_mha_v4(self.settings, "auto", gfx942=True)
+
     def _get_compile_mode(self) -> str:
         # CUDA graphs incompatible with cross-step caching, and
         # cause pathological re-captures on RDNA4.
@@ -368,20 +424,41 @@ class xFuserFlux2Model(xFuserModel):
             return "default"
         return "reduce-overhead"
 
-    def _get_compile_dynamic(self) -> Optional[bool]:
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer.
+
+        Measured on the diffusers pipeline only, not the PipeFusion one.
+        """
+        return self.config.pipefusion_parallel_degree <= 1
+
+    def _get_compile_dynamic(self, input_args=None) -> Optional[bool]:
+        if self.config.pipefusion_parallel_degree > 1 and input_args and input_args.get("input_images"):
+            return True
         return False
 
     def _load_model(self) -> DiffusionPipeline:
         if self.config.pipefusion_parallel_degree > 1:
+            dtype = torch.bfloat16 if PACKAGES_CHECKER._on_rdna4() else torch.float16
+            self.engine_config.runtime_config.dtype = dtype
+            from diffusers.models.transformers.transformer_flux2 import (
+                Flux2Transformer2DModel,
+            )
             from xfuser.model_executor.pipelines.pipeline_flux2 import (
                 xFuserFlux2Pipeline,
             )
 
+            transformer, pipeline_kwargs = self.loader.plan_pipefusion_components(
+                Flux2Transformer2DModel,
+                torch_dtype=dtype,
+            )
             pipe = xFuserFlux2Pipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
-                torch_dtype=self.engine_config.runtime_config.dtype,
+                torch_dtype=dtype,
                 engine_config=self.engine_config,
+                **pipeline_kwargs,
             )
+            if transformer is not None:
+                self.loader.mark_pipeline_stage_blockwise(pipe.transformer, transformer)
         else:
             from xfuser.model_executor.models.transformers.transformer_flux2 import (
                 xFuserFlux2Transformer2DWrapper,
@@ -493,6 +570,27 @@ class xFuserFlux2Klein9BModel(xFuserModel):
         step_cache_config={"fbcache": None},
     )
 
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # PipeFusion runs FLUX.2-klein in FP16, which AITER_BF16 does not serve.
+        if config.pipefusion_parallel_degree <= 1:
+            prefer_mha_v4(self.settings, "auto")
+
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer and the text encoder."""
+        return True
+
+    def _get_compiled_pipe_components(self) -> list[str]:
+        return ["transformer", "text_encoder"]
+
+    def _block_level_offload_components(self) -> list[str]:
+        """Leave the text encoder on leaf-level offload.
+
+        Its blocks sit at ``model.layers``, one level below the component, where
+        block-level grouping does not reach them.
+        """
+        return ["transformer"]
+
     def _get_compile_mode(self) -> str:
         # CUDA graphs incompatible with cross-step caching, and
         # cause pathological re-captures on RDNA4.
@@ -500,20 +598,34 @@ class xFuserFlux2Klein9BModel(xFuserModel):
             return "default"
         return "reduce-overhead"
 
-    def _get_compile_dynamic(self) -> Optional[bool]:
+    def _get_compile_dynamic(self, input_args=None) -> Optional[bool]:
+        if self.config.pipefusion_parallel_degree > 1 and input_args and input_args.get("input_images"):
+            return True
         return False
 
     def _load_model(self) -> DiffusionPipeline:
         if self.config.pipefusion_parallel_degree > 1:
+            dtype = torch.bfloat16 if PACKAGES_CHECKER._on_rdna4() else torch.float16
+            self.engine_config.runtime_config.dtype = dtype
+            from diffusers.models.transformers.transformer_flux2 import (
+                Flux2Transformer2DModel,
+            )
             from xfuser.model_executor.pipelines.pipeline_flux2_klein import (
                 xFuserFlux2KleinPipeline,
             )
 
+            transformer, pipeline_kwargs = self.loader.plan_pipefusion_components(
+                Flux2Transformer2DModel,
+                torch_dtype=dtype,
+            )
             pipe = xFuserFlux2KleinPipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
-                torch_dtype=self.engine_config.runtime_config.dtype,
+                torch_dtype=dtype,
                 engine_config=self.engine_config,
+                **pipeline_kwargs,
             )
+            if transformer is not None:
+                self.loader.mark_pipeline_stage_blockwise(pipe.transformer, transformer)
         else:
             from xfuser.model_executor.models.transformers.transformer_flux2 import (
                 xFuserFlux2Transformer2DWrapper,

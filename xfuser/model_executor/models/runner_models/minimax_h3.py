@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import functools
 import inspect
+import os
+from dataclasses import dataclass
 from types import MethodType, SimpleNamespace
 
 import numpy as np
 import torch
+from torch.utils._pytree import tree_map_only
 
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.backends.aiter_mha_v4.spec import (
@@ -18,20 +22,26 @@ from xfuser.core.distributed import (
     get_vae_parallel_group,
     get_world_group,
 )
+from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
+from xfuser.envs import PACKAGES_CHECKER, _is_npu, get_device, get_device_name
+from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
     ModelCapabilities,
     ModelSettings,
     _parse_attention_backend,
+    _selected_attention_backends,
+    prefer_mha_v4,
     register_model,
     xFuserModel,
 )
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     LoadRoute,
+    STANDARD_LOAD_ROUTES,
 )
 
 
@@ -59,8 +69,37 @@ _SUPPORTED_ATTN_BACKENDS = frozenset(
     }
 ) | (AITER_MHA_V4_ONLY_BACKEND_SET - _UNSERVED_MHA_V4_BACKENDS)
 _FASTH3_ATTN_BACKENDS = VSA_H3_BACKENDS
+# MiniMax-H3 attends text, video and audio as one long packed sequence, the shape Sol-Attn's
+# routing is for. Its alignment pad is declared through valid_kv_len and valid_q_len, and the
+# text and audio rows are forced exact; see the transformer wrapper.
+_SOL_ATTN_BACKENDS = attention_registry.types_where(sparsity=Sparsity.SOL)
+_LOCAL_TOKEN_ORDER_BACKENDS = attention_registry.types_where(prefers_local_token_order=True)
+_H3_ATTN_BACKENDS = _SUPPORTED_ATTN_BACKENDS | _SOL_ATTN_BACKENDS
+# VDN-H3's window varlen executor only implements these three; it does not use
+# the CUDNN / NVTE_FP8 / MHA-v4 paths the base H3 advertises.
+_VDN_SUPPORTED_ATTN_BACKENDS = frozenset(
+    {
+        AttentionBackendType.SDPA,
+        AttentionBackendType.AITER,
+        AttentionBackendType.AITER_FP8,
+    }
+)
+# --attention_backend -> VDN window kernel. AITER maps to the CK/ASM varlen; the
+# Triton varlen ("aiter") is reachable only via --vdn_window_backend.
+_VDN_WINDOW_BACKEND_FOR_ATTENTION = {
+    AttentionBackendType.SDPA: "sdpa",
+    AttentionBackendType.AITER: "aiter_ck",
+    AttentionBackendType.AITER_FP8: "aiter_fp8",
+}
 _SUPPORTED_ULYSSES_DEGREES = frozenset({1, 2, 4, 8})
 _SUPPORTED_TASKS = frozenset({"t2va", "i2va", "l2va", "fl2va", "ref2va"})
+# Transformer blocks that FP4 runs keep whole at FP8. MXFP4 error is spread over all
+# 50 blocks rather than concentrated in a few, so no small set fixes it; blocks 0 and 1
+# and the back half of the stack carry the most of it. Holding those at FP8 brings the
+# FP4 output close to the FP8 profile's while the rest keeps most of the FP4 speedup.
+# Written for the 50-block transformer and transformer_ref (num_layers in their configs);
+# a deeper variant would leave its extra blocks at FP4, since prefixes match by index.
+_FP4_FP8_BLOCKS = tuple(f"{i}." for i in [0, 1] + list(range(25, 50)))
 FASTH3_V1_DATAFREE_MODEL_ID = "FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-DataFree"
 # Dense-attention ablation of the same 4-step preview: distilled without VSA
 FASTH3_V1_DENSE_DATAFREE_MODEL_ID = "FastVideo/FastVideo-FastH3-4-step-Preview-v1-Dense-DataFree"
@@ -79,6 +118,57 @@ FASTH3_V1_MODEL_IDS = frozenset(
         "FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-Synthetic-Step1900",
     }
 )
+
+TURBO_LORA_REPO = "lightx2v/Minimax-h3-Turbo"
+# The adapter LightX2V Studio serves, at the base model's 768x1344 default resolution.
+TURBO_DEFAULT_WEIGHT_NAME = "minimax_h3_fl2v_turbo_8step_v1.0_768p_bf16.safetensors"
+
+
+@dataclass(frozen=True)
+class TurboAdapterSpec:
+    """Published sampling contract of one lightx2v FL2VA Turbo adapter."""
+
+    steps: tuple[int, ...]  # supported transformer forwards; the first is the default
+    video_shift: float  # the audio shift is 3.0, the checkpoint default, for every adapter
+
+
+# From the Minimax-H3-Turbo model specs (github.com/ModelTC/Minimax-H3-Turbo).
+TURBO_ADAPTERS = {
+    "minimax_h3_fl2v_turbo_4step_v0.1.safetensors": TurboAdapterSpec(steps=(4,), video_shift=12.0),
+    "minimax_h3_fl2v_turbo_8step_v1.0_bf16.safetensors": TurboAdapterSpec(steps=(8, 4), video_shift=12.0),
+    "minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors": TurboAdapterSpec(steps=(4,), video_shift=6.0),
+    "minimax_h3_fl2v_turbo_8step_v1.0_768p_bf16.safetensors": TurboAdapterSpec(steps=(8,), video_shift=6.0),
+}
+
+
+def _load_minimax_h3_components(pipe, model_name: str = "MiniMax-H3") -> None:
+    """Load H3 components without requiring online metadata or a processor model config."""
+    from huggingface_hub.constants import HF_HUB_OFFLINE
+
+    specs = {
+        name: pipe.get_component_spec(name)
+        for name in pipe.pretrained_component_names
+        if getattr(pipe, name, None) is None
+    }
+    specs = {name: spec for name, spec in specs.items() if spec.pretrained_model_name_or_path is not None}
+    pipe.load_components(
+        dtype=torch.bfloat16,
+        # Diffusers' sharded loader checks this argument before model_info;
+        # HF_HUB_OFFLINE alone does not set it on ComponentSpec.load().
+        local_files_only=HF_HUB_OFFLINE,
+        # H3's processor/ has tokenizer_config.json but no model config.json.
+        # Select its tokenizer explicitly so Transformers does not require
+        # AutoConfig before reading H3's vocabulary and added special tokens.
+        tokenizer_type={"processor": "qwen2"},
+    )
+    missing = [name for name in specs if getattr(pipe, name, None) is None]
+    if missing:
+        # ModularPipeline logs component errors and continues with None. Stop
+        # here rather than failing later in prompt encoding or VAE decoding.
+        raise RuntimeError(
+            f"{model_name} failed to load required components: {', '.join(missing)}. "
+            "See the component loading errors above."
+        )
 
 
 def _minimax_h3_parallel_decode_clip(self, z: torch.Tensor) -> torch.Tensor:
@@ -158,26 +248,104 @@ def _minimax_h3_parallel_decode_clip(self, z: torch.Tensor) -> torch.Tensor:
     return self._stitch_tiles(rows, y_overlaps, x_overlaps)
 
 
+def _minimax_h3_parallel_encode_clip(self, x: torch.Tensor) -> torch.Tensor:
+    vae_group = get_vae_parallel_group()
+    if vae_group.world_size == 1 or not self.use_tiling:
+        return self._xfuser_original_encode_clip(x)
+
+    y_indices, y_lengths, y_overlaps = self._split_tiles(
+        x.shape[-2],
+        self.tile_sample_min_height,
+        self.tile_sample_min_overlap_height,
+    )
+    x_indices, x_lengths, x_overlaps = self._split_tiles(
+        x.shape[-1],
+        self.tile_sample_min_width,
+        self.tile_sample_min_overlap_width,
+    )
+    tile_specs = [
+        (y, tile_height, x_start, tile_width)
+        for y, tile_height in zip(y_indices, y_lengths)
+        for x_start, tile_width in zip(x_indices, x_lengths)
+    ]
+    # A rank without a tile of its own would not know the encoded tile shape.
+    if len(tile_specs) < vae_group.world_size:
+        return self._xfuser_original_encode_clip(x)
+
+    world_size, rank = vae_group.world_size, vae_group.rank_in_group
+    local_tiles = {
+        index: self.quant_conv(self.encoder(x[..., y : y + height, x_start : x_start + width])).contiguous()
+        for index, (y, height, x_start, width) in enumerate(tile_specs)
+        if index % world_size == rank
+    }
+    # _split_tiles gives every tile along an axis the same length, so every
+    # encoded tile has the shape of this rank's own.
+    template = next(iter(local_tiles.values()))
+    encoded = [
+        vae_group.broadcast(
+            local_tiles[index] if index % world_size == rank else torch.empty_like(template), src=index % world_size
+        )
+        for index in range(len(tile_specs))
+    ]
+    columns = len(x_lengths)
+    rows = [encoded[start : start + columns] for start in range(0, len(encoded), columns)]
+
+    ratio = self.spatial_compression_ratio
+    return self._stitch_tiles(
+        rows,
+        [overlap // ratio for overlap in y_overlaps],
+        [overlap // ratio for overlap in x_overlaps],
+    )
+
+
+def _record_cudagraph_on_first_call(compiled_forward):
+    """Replay a once-per-request compiled forward as a CUDA graph from its first call on."""
+    recorded = False
+
+    def forward(hidden_states: torch.Tensor) -> torch.Tensor:
+        nonlocal recorded
+        if not recorded:
+            # A graph records on its second call. Make both happen in the first
+            # call, which is the compile warmup, rather than in a timed run.
+            torch.compiler.cudagraph_mark_step_begin()
+            compiled_forward(hidden_states)
+            recorded = True
+        torch.compiler.cudagraph_mark_step_begin()
+        # The result outlives the call, and the next replay reuses its buffer.
+        return compiled_forward(hidden_states).clone()
+
+    return forward
+
+
 def install_minimax_h3_vae_tile_parallel(vae) -> None:
     """Distribute MiniMax-H3 spatial VAE tiles across the existing VAE ranks.
 
-    DistVAE does not reimplement MiniMax-H3's clip/tile/stitch decode loop, so
-    this keeps that native loop and only shards complete spatial tiles.
+    DistVAE does not reimplement MiniMax-H3's clip/tile/stitch loops, so this
+    keeps those native loops and only shards complete spatial tiles, for both
+    encoding and decoding.
     """
     if getattr(vae, "_xfuser_tile_parallel", False):
         return
 
     vae._xfuser_original_decode_clip = vae._decode_clip
     vae._decode_clip = MethodType(_minimax_h3_parallel_decode_clip, vae)
+    vae._xfuser_original_encode_clip = vae._encode_clip
+    vae._encode_clip = MethodType(_minimax_h3_parallel_encode_clip, vae)
     vae._xfuser_tile_parallel = True
     log(
-        "MiniMax-H3 parallel VAE enabled: distributing spatial decode tiles "
+        "MiniMax-H3 parallel VAE enabled: distributing spatial encode and decode tiles "
         f"across {get_vae_parallel_group().world_size} ranks."
     )
 
 
-def _patch_minimax_h3_text_encoder_broadcast() -> None:
-    from diffusers.modular_pipelines.minimax_h3 import encoders
+def _patch_minimax_h3_text_encoder_broadcast(encoders=None) -> None:
+    """Encode prompts on the first rank only and broadcast the embeddings.
+
+    ``encoders`` is the modular pipeline's encoders module, whose
+    ``get_qwen3vl_prompt_embeds`` gets patched; MiniMax-H3's by default.
+    """
+    if encoders is None:
+        from diffusers.modular_pipelines.minimax_h3 import encoders
 
     if getattr(encoders, "_xfuser_broadcast_patched", False):
         return
@@ -245,29 +413,39 @@ def _patch_minimax_h3_text_encoder_broadcast() -> None:
     encoders._xfuser_broadcast_patched = True
 
 
-def _mark_dynamic_timestep(timestep):
-    """Keep the timestep's length out of dynamo's guards.
+# build_row_timesteps gives every packed row one of four timesteps (generated
+# video, generated audio, conditioning video, reference audio) and hands the
+# transformer the distinct ones, so a step carries between one and four.
+_MAX_DISTINCT_TIMESTEPS = 4
 
-    Without this dynamo specializes on timestep shape 1 vs >1 and recompiles
-    when it changes; the timestep is a 1-D tensor whose length varies along the
-    denoising steps. ``mark_unbacked`` is only exposed on
-    ``torch._dynamo.decorators``, not on ``torch._dynamo`` itself, and
-    ``mark_dynamic`` is the weaker fallback: it avoids specializing on the exact
-    size but still splits 1 from >1.
+
+def _pad_timestep(timestep):
+    """Give the timestep the same length on every denoising step.
+
+    Its length is the number of distinct timesteps in the step, which varies
+    along the denoising steps, and dynamo would recompile when it does. Padding
+    to the most a step can carry keeps the shape static. The padding repeats
+    the last timestep: ``timestep_indices`` never address the extra rows, and a
+    repeated row cannot change the per-tensor activation scale of the FP8
+    AdaLN projection that FP4 runs keep, so the real rows come out the same.
+
+    A longer timestep, which build_row_timesteps cannot produce today, passes
+    through unchanged: dynamo then recompiles once and treats the length as a
+    dynamic size it can still guard on.
     """
-    from torch._dynamo import decorators as dynamo_decorators
+    missing = _MAX_DISTINCT_TIMESTEPS - timestep.shape[0]
+    if missing <= 0:
+        return timestep
+    return torch.cat((timestep, timestep[-1:].expand(missing)))
 
-    mark = getattr(dynamo_decorators, "mark_unbacked", dynamo_decorators.mark_dynamic)
-    mark(timestep, 0)
 
-
-def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
+def _wrap_compiled_forward(transformer, original_forward, compiled_forward, cudagraphs=False):
     """Do everything that has to happen outside the compiled region.
 
     Two jobs, both of which would otherwise force a recompile or a graph break:
 
-    * mark the timestep's length dynamic, since marking must happen outside the
-      compiled region to take effect;
+    * give the timestep a fixed length, since a shape the graph sees must be
+      settled before it;
     * prime VSA-H3's tile geometry, which is recovered from ``position_ids``
       *values*. That forces device syncs and cannot be traced, so
       ``fullgraph=True`` would reject it. It is constant for a run, so priming
@@ -276,6 +454,10 @@ def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
 
     One ``signature.bind`` serves both, which is also what lets the timestep be
     found by name whether it arrived positionally or not.
+
+    Under CUDA graphs every call also starts a graph step, so all denoising steps
+    replay one recording rather than each recording its own, and its outputs are
+    copied out of the graph pool that the next replay reuses.
     """
     signature = inspect.signature(original_forward)
     prime_vsa_h3 = getattr(transformer, "use_vsa_h3", False)
@@ -285,7 +467,7 @@ def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
         bound.apply_defaults()
         timestep = bound.arguments.get("timestep")
         if isinstance(timestep, torch.Tensor) and timestep.dim() > 0:
-            _mark_dynamic_timestep(timestep)
+            bound.arguments["timestep"] = _pad_timestep(timestep)
         if prime_vsa_h3:
             transformer.prepare_vsa_h3_metadata(
                 bound.arguments["position_ids"],
@@ -293,7 +475,10 @@ def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
                 bound.arguments["audio_indices"],
                 bound.arguments["text_indices"],
             )
-        return compiled_forward(*args, **kwargs)
+        if not cudagraphs:
+            return compiled_forward(*bound.args, **bound.kwargs)
+        torch.compiler.cudagraph_mark_step_begin()
+        return tree_map_only(torch.Tensor, torch.clone, compiled_forward(*bound.args, **bound.kwargs))
 
     # The denoise block picks which layout fields to pass by inspecting
     # signature(transformer.forward), so the wrapper has to expose the real
@@ -302,12 +487,94 @@ def _wrap_compiled_forward(transformer, original_forward, compiled_forward):
     return forward_outside_the_graph
 
 
+_LORA_A_SUFFIX = ".lora_A.default.weight"
+_LORA_B_SUFFIX = ".lora_B.default.weight"
+# Alpha the lightx2v adapters were trained with when the file does not record it (v0.1).
+_DEFAULT_LORA_ALPHA = 8.0
+
+
+def _resolve_lora_file(lora_path: str, weight_name: str | None) -> str:
+    """Return a local safetensors file for ``--lora_path``/``--lora_weight_name``.
+
+    ``lora_path`` is a file, a directory holding ``weight_name``, or a Hugging
+    Face repository id that ``weight_name`` is downloaded from.
+    """
+    if os.path.isfile(lora_path):
+        return lora_path
+    if not weight_name:
+        raise ValueError(f"--lora_weight_name is required when --lora_path ({lora_path}) is not a file.")
+    if os.path.isdir(lora_path):
+        return os.path.join(lora_path, weight_name)
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(repo_id=lora_path, filename=weight_name)
+
+
+def _merge_lora_into_transformer(transformer, lora_path: str, scale: float) -> None:
+    """Fold a PEFT LoRA checkpoint into the transformer's Linear weights in place.
+
+    Must run before ``fuse_qkv_projections`` (which replaces the ``to_q/k/v`` the
+    adapter targets with a single ``to_qkv``) and before FP8 conversion, so the
+    merged weights are what gets quantized. Each target gets
+    ``W += (alpha / rank) * scale * (B @ A)``, matching PEFT's scaling, with
+    ``alpha`` read from the file's metadata.
+    """
+    from safetensors import safe_open
+    from safetensors.torch import load_file
+
+    with safe_open(lora_path, framework="pt") as handle:
+        alpha = float((handle.metadata() or {}).get("alpha", _DEFAULT_LORA_ALPHA))
+    state_dict = load_file(lora_path)
+    pairs: dict[str, dict[str, torch.Tensor]] = {}
+    for key, tensor in state_dict.items():
+        if key.endswith(_LORA_A_SUFFIX):
+            pairs.setdefault(key[: -len(_LORA_A_SUFFIX)], {})["A"] = tensor
+        elif key.endswith(_LORA_B_SUFFIX):
+            pairs.setdefault(key[: -len(_LORA_B_SUFFIX)], {})["B"] = tensor
+        else:
+            raise ValueError(f"Unexpected LoRA tensor {key!r} in {lora_path}.")
+
+    merged = 0
+    missing_modules, incomplete = [], []
+    for name, ab in sorted(pairs.items()):
+        if "A" not in ab or "B" not in ab:
+            incomplete.append(name)
+            continue
+        try:
+            module = transformer.get_submodule(name)
+        except AttributeError:
+            missing_modules.append(name)
+            continue
+        lora_a, lora_b = ab["A"], ab["B"]
+        rank = lora_a.shape[0]
+        weight = module.weight
+        delta = (lora_b.to(torch.float32) @ lora_a.to(torch.float32)) * (alpha / rank * scale)
+        if delta.shape != tuple(weight.shape):
+            raise ValueError(f"LoRA delta {tuple(delta.shape)} does not match {name} weight {tuple(weight.shape)}.")
+        with torch.no_grad():
+            weight.add_(delta.to(weight.dtype).to(weight.device))
+        merged += 1
+    if incomplete or missing_modules:
+        raise ValueError(
+            f"LoRA {lora_path} did not merge cleanly: "
+            f"incomplete A/B pairs={incomplete[:3]}, unresolved modules={missing_modules[:3]} "
+            f"({len(missing_modules)} total)."
+        )
+    log(f"Merged LoRA {os.path.basename(lora_path)} into {merged} modules (alpha={alpha}, scale={scale}).")
+
+
+def _set_video_shift(scheduler, flow_shift: float | None) -> None:
+    """Sample the video schedule with ``flow_shift``, or the checkpoint's shift when None."""
+    scheduler.set_shift(scheduler.config.shift if flow_shift is None else flow_shift)
+
+
 def _count_steps_as_forwards(scheduler) -> None:
     set_grid_points = scheduler.set_timesteps
 
     def set_timesteps(num_inference_steps, device=None):
         # MiniMaxH3Scheduler runs one step fewer than requested, so ask for one extra.
         set_grid_points(num_inference_steps + 1, device=device)
+        scheduler.set_begin_index(0)
 
     scheduler.set_timesteps = set_timesteps
 
@@ -325,183 +592,34 @@ class MiniMaxH3DiffusionOutput(DiffusionOutput):
         self.audio_sample_rate = audio_sample_rate
 
 
-@register_model("MiniMaxAI/MiniMax-H3")
-@register_model("MiniMax-H3")
-class xFuserMiniMaxH3Model(xFuserModel):
-    # From the registered checkpoint's transformer config.
-    attention_heads = 56
+class MiniMaxH3TextEncoderMixin:
+    """Qwen3-VL text encoder handling shared by the MiniMax-H3 family of runners:
+    TP sharding over every rank, and streaming it from host memory under
+    --enable_model_cpu_offload."""
 
-    # diffusers 0.40.0 is the first release with native MiniMax-H3.
-    min_diffusers_version = "0.40.0"
+    def _offload_resident_components(self) -> tuple[str, ...]:
+        # Model offload moves only the text encoder: the transformer runs every step and is
+        # quantized on the device, and the VAEs are small.
+        names = (self._transformer_component_name, "vae", "audio_vae")
+        return tuple(name for name in names if getattr(self.pipe, name, None) is not None)
 
-    default_input_values = DefaultInputValues(
-        height=768,
-        width=1344,
-        num_frames=124,
-        num_inference_steps=50,
-        num_hybrid_attn_high_precision_steps=5,
-    )
+    def _enable_cpu_offload(self) -> None:
+        """Stream the text encoder from host memory under --enable_model_cpu_offload.
 
-    settings = ModelSettings(
-        model_name="MiniMaxAI/MiniMax-H3",
-        output_name="minimax_h3",
-        model_output_type="video",
-        fps=24,
-        resolution_divisor=32,
-        fp8_gemm_module_list=["transformer.transformer_blocks"],
-        fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
-        fp4_gemm_module_list=["transformer.transformer_blocks"],
-        fp8_precision_override_suffixes=(
-            "attn.to_out.0",
-            "ff.net.2",
-            "adaln_proj.linear",
-        ),
-        fsdp_strategy={
-            "transformer": {
-                "wrap_attrs": ["transformer_blocks"],
-                "dtype": torch.bfloat16,
-            },
-        },
-        valid_tasks=["t2va", "i2va", "l2va", "fl2va"],
-    )
+        ModularPipeline has no enable_model_cpu_offload, and the 63 GB Qwen3-VL encoder is the one
+        component that runs once per request, so it is the one worth leaving on the host. Leaf-level
+        group offload keeps its weights pinned there and streams them in layer by layer, so nothing
+        is copied back after encoding. _validate_config refuses the other offload modes.
+        """
+        if not self.config.enable_model_cpu_offload:
+            return
+        from diffusers.hooks import apply_group_offloading
 
-    # Modular loading and QKV fusion leave no collective-safe checkpoint mapping.
-    load_support = LoadSupport(
-        meta_transformers=(),
-        meta_text_encoders=(),
-        replicated_meta=False,
-        routes=LoadRoute.NONE,
-    )
-    capabilities = ModelCapabilities(
-        ulysses_degree=True,
-        ring_degree=False,
-        data_parallel_degree=False,
-        text_encoder_tp_degree=True,
-        use_cfg_parallel=False,
-        use_parallel_vae=True,
-        fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp4_gemms=True,
-        use_hybrid_attn_schedule=True,
-        enable_slicing=False,
-        enable_tiling=False,
-    )
-    _transformer_component_name = "transformer"
-    _warmup_num_inference_steps = 3
-    _enable_fasth3_vsa = False
-    supported_attn_backends = _SUPPORTED_ATTN_BACKENDS
-
-    def _get_runtime_state_pipeline(self):
-        if self._transformer_component_name == "transformer":
-            return self.pipe
-        return SimpleNamespace(transformer=getattr(self.pipe, self._transformer_component_name))
-
-    def _validate_config(self, config) -> None:
-        if config.task is None:
-            if self.settings.valid_tasks == ["ref2va"]:
-                config.task = "ref2va"
-            elif len(config.input_images) == 0:
-                config.task = "t2va"
-            elif len(config.input_images) == 1:
-                config.task = "i2va"
-            else:
-                config.task = "fl2va"
-        super()._validate_config(config)
-        if config.use_parallel_vae and config.vae_parallel_size > 0:
-            raise ValueError(
-                "MiniMax-H3 parallel VAE distributes spatial tiles across the "
-                "existing model ranks and does not support dedicated VAE-only "
-                "ranks; leave --vae_parallel_size at 0."
-            )
-        if config.use_hybrid_attn_schedule:
-            backend_specs = [
-                (
-                    config.hybrid_attn_high_precision_backend,
-                    "hybrid attention high precision backend",
-                ),
-                (
-                    config.hybrid_attn_low_precision_backend,
-                    "hybrid attention low precision backend",
-                ),
-            ]
-        else:
-            backend_specs = [(config.attention_backend, "attention backend")]
-
-        backends = [
-            backend for value, label in backend_specs if (backend := _parse_attention_backend(value, label)) is not None
-        ]
-        for backend in backends:
-            if backend == AttentionBackendType.AITER_FP8:
-                try:
-                    from aiter import flash_attn_varlen_fp8_pertensor_func  # noqa: F401
-                except ImportError:
-                    raise RuntimeError("MiniMax-H3 FP8 attention requires AITER varlen FP8 flash attention.") from None
-
-        ulysses_degree = config.ulysses_degree or 1
-        if ulysses_degree not in _SUPPORTED_ULYSSES_DEGREES:
-            raise ValueError(
-                "MiniMax-H3 Ulysses degree must divide both 56 attention heads "
-                "and the 64-row packed-sequence alignment. Supported values: "
-                f"{sorted(_SUPPORTED_ULYSSES_DEGREES)}."
-            )
-        text_encoder_tp_degree = config.text_encoder_tp_degree or 1
-        if text_encoder_tp_degree not in (1, ulysses_degree):
-            raise ValueError(
-                "MiniMax-H3 text encoder TP reuses the Ulysses ranks, so "
-                "--text_encoder_tp_degree must be 1 or match --ulysses_degree."
-            )
-        if text_encoder_tp_degree > 1 and (
-            config.enable_model_cpu_offload or config.enable_sequential_cpu_offload or config.enable_group_cpu_offload
-        ):
-            raise ValueError("MiniMax-H3 text encoder TP is incompatible with CPU offloading.")
-        if config.batch_size is not None or config.dataset_path is not None:
-            raise ValueError(
-                "MiniMax-H3 packs one request into one audiovisual sequence and "
-                "does not support runner batching or dataset batching."
-            )
-        if config.task is not None and config.task not in _SUPPORTED_TASKS:
-            raise ValueError(
-                f"Unsupported MiniMax-H3 task {config.task!r}. Supported tasks: {sorted(_SUPPORTED_TASKS)}."
-            )
-
-    def preprocess_args(self, input_args: dict) -> dict:
-        args = super().preprocess_args(input_args)
-        if isinstance(args.get("prompt"), list) and len(args["prompt"]) == 1:
-            args["prompt"] = args["prompt"][0]
-        return args
-
-    def _load_model(self):
-        from diffusers import ModularPipeline
-        from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
-            xFuserMiniMaxH3Transformer3DWrapper,
+        log(
+            f"Enabling {self.settings.model_name} CPU offload: text encoder streamed from host, "
+            "transformer and VAEs on device."
         )
-
-        workflow = "t2va" if self.config.task == "t2va" else "fl2va"
-        log(f"Loading {self.settings.model_name} {workflow.upper()} components")
-        if self.config.text_encoder_tp_degree <= 1:
-            _patch_minimax_h3_text_encoder_broadcast()
-        pipe = ModularPipeline.from_pretrained(
-            self.settings.model_name,
-            workflow=workflow,
-        )
-        transformer = xFuserMiniMaxH3Transformer3DWrapper.from_pretrained(
-            self.settings.model_name,
-            dtype=torch.bfloat16,
-            **self.loader.checkpoint_request("transformer").from_pretrained_kwargs(),
-            enable_fasth3_vsa=self._enable_fasth3_vsa,
-            attention_backend=_parse_attention_backend(
-                getattr(self.config, "attention_backend", None),
-                "attention backend",
-            ),
-        )
-        pipe.update_components(transformer=transformer)
-        pipe.load_components(dtype=torch.bfloat16)
-        pipe.transformer.fuse_qkv_projections()
-        pipe.text_encoder.lm_head = None
-        self._parallelize_text_encoder(pipe.text_encoder)
-        _count_steps_as_forwards(pipe.scheduler)
-        _count_steps_as_forwards(pipe.audio_scheduler)
-        return pipe
+        apply_group_offloading(module=self.pipe.text_encoder, **self._group_offload_kwargs("leaf_level"))
 
     @staticmethod
     def _build_text_encoder_tp_plan(num_layers: int):
@@ -537,13 +655,13 @@ class xFuserMiniMaxH3Model(xFuserModel):
         world_group = get_world_group()
         if degree != world_group.world_size:
             raise ValueError(
-                f"MiniMax-H3 text encoder TP degree {degree} must match world size {world_group.world_size}."
+                f"{self.settings.model_name} text encoder TP degree {degree} must match world size {world_group.world_size}."
             )
 
-        device = torch.device(f"cuda:{world_group.local_rank}")
+        device = get_device(world_group.local_rank)
         language_model = text_encoder.model.language_model
         text_encoder.to(device)
-        mesh = DeviceMesh.from_group(world_group.device_group, "cuda")
+        mesh = DeviceMesh.from_group(world_group.device_group, device.type)
         parallelize_module(
             language_model,
             device_mesh=mesh,
@@ -551,7 +669,225 @@ class xFuserMiniMaxH3Model(xFuserModel):
             src_data_rank=None,
         )
         text_encoder._xfuser_tp_mesh = mesh
-        log(f"Sharded MiniMax-H3 Qwen3-VL text encoder with TP{degree}.")
+        log(f"Sharded {self.settings.model_name} Qwen3-VL text encoder with TP{degree}.")
+
+
+@register_model("MiniMaxAI/MiniMax-H3")
+@register_model("MiniMax-H3")
+class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
+    # From the registered checkpoint's transformer config.
+    attention_heads = 56
+    # Measured on the base checkpoint only; the variants keep the runner's compile mode.
+    transformer_cudagraphs = True
+
+    # diffusers 0.40.0 is the first release with native MiniMax-H3.
+    min_diffusers_version = "0.40.0"
+
+    default_input_values = DefaultInputValues(
+        height=768,
+        width=1344,
+        num_frames=124,
+        num_inference_steps=50,
+        num_hybrid_attn_high_precision_steps=5,
+    )
+
+    settings = ModelSettings(
+        model_name="MiniMaxAI/MiniMax-H3",
+        output_name="minimax_h3",
+        model_output_type="video",
+        fps=24,
+        resolution_divisor=32,
+        fp8_gemm_module_list=["transformer.transformer_blocks"],
+        fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
+        fp4_gemm_module_list=["transformer.transformer_blocks"],
+        fp8_precision_overrides=_FP4_FP8_BLOCKS,
+        fp8_precision_override_suffixes=(
+            "attn.to_out.0",
+            "ff.net.2",
+            "adaln_proj.linear",
+        ),
+        fsdp_strategy={
+            "transformer": {
+                "wrap_attrs": ["transformer_blocks"],
+                "dtype": torch.bfloat16,
+            },
+        },
+        valid_tasks=["t2va", "i2va", "l2va", "fl2va"],
+    )
+
+    load_support = LoadSupport(
+        meta_transformers=("transformer",),
+        replicated_meta=True,
+        routes=STANDARD_LOAD_ROUTES,
+    )
+    capabilities = ModelCapabilities(
+        ulysses_degree=True,
+        ring_degree=False,
+        data_parallel_degree=False,
+        text_encoder_tp_degree=True,
+        use_cfg_parallel=False,
+        use_parallel_vae=True,
+        fully_shard_degree=True,
+        use_fp8_gemms=True,
+        use_fp4_gemms=True,
+        use_hybrid_attn_schedule=True,
+        supports_sol_attention_backends=True,
+        enable_slicing=False,
+        enable_tiling=False,
+    )
+    _transformer_component_name = "transformer"
+    _warmup_num_inference_steps = 3
+    _enable_fasth3_vsa = False
+    supported_attn_backends = _H3_ATTN_BACKENDS
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # Measured on the base checkpoint only; the hybrid schedule refuses a set --attention_backend.
+        if type(self) is xFuserMiniMaxH3Model and not config.use_hybrid_attn_schedule:
+            prefer_mha_v4(self.settings, "auto", gfx942=True)
+
+    def _get_runtime_state_pipeline(self):
+        if self._transformer_component_name == "transformer":
+            return self.pipe
+        return SimpleNamespace(transformer=getattr(self.pipe, self._transformer_component_name))
+
+    def _post_load_and_state_initialization(self, input_args: dict) -> None:
+        super()._post_load_and_state_initialization(input_args)
+        if self.loader.replicated_broadcast_load():
+            self.pipe.transformer.fuse_qkv_projections()
+        # Under a Sol backend the token refiner runs on dense AITER (see the transformer wrapper).
+        # Select it here, outside the compiled forward, which cannot import its kernel.
+        runtime = get_runtime_state()
+        if set(runtime.selected_attention_backends()) & _SOL_ATTN_BACKENDS:
+            from xfuser.model_executor.models.transformers.transformer_minimax_h3 import REFINER_DENSE_BACKEND
+
+            runtime._check_if_backend_compatible_with_current_configuration(REFINER_DENSE_BACKEND)
+        # A backend that pools runs of consecutive tokens gets the video in curve order.
+        if set(runtime.selected_attention_backends()) & _LOCAL_TOKEN_ORDER_BACKENDS:
+            getattr(self.pipe, self._transformer_component_name).curve_order_video = True
+
+    def _validate_config(self, config) -> None:
+        if getattr(config, "memory_efficient_sharding", False) and config.fully_shard_degree > 1:
+            raise ValueError("MiniMax-H3 does not support memory-efficient FSDP loading.")
+        if config.task is None:
+            if self.settings.valid_tasks == ["ref2va"]:
+                config.task = "ref2va"
+            elif len(config.input_images) == 0:
+                config.task = "t2va"
+            elif len(config.input_images) == 1:
+                config.task = "i2va"
+            else:
+                config.task = "fl2va"
+        super()._validate_config(config)
+        if config.use_parallel_vae and config.vae_parallel_size > 0:
+            raise ValueError(
+                "MiniMax-H3 parallel VAE distributes spatial tiles across the "
+                "existing model ranks and does not support dedicated VAE-only "
+                "ranks; leave --vae_parallel_size at 0."
+            )
+        for backend in _selected_attention_backends(config):
+            if backend == AttentionBackendType.AITER_FP8:
+                if getattr(load_aiter(), "flash_attn_varlen_fp8_pertensor_func", None) is None:
+                    reason = import_failure_reason("aiter") or "aiter has no flash_attn_varlen_fp8_pertensor_func"
+                    raise RuntimeError(f"MiniMax-H3 FP8 attention requires AITER varlen FP8 flash attention: {reason}")
+
+        ulysses_degree = config.ulysses_degree or 1
+        if ulysses_degree not in _SUPPORTED_ULYSSES_DEGREES:
+            raise ValueError(
+                "MiniMax-H3 Ulysses degree must divide both 56 attention heads "
+                "and the 64-row packed-sequence alignment. Supported values: "
+                f"{sorted(_SUPPORTED_ULYSSES_DEGREES)}."
+            )
+        text_encoder_tp_degree = config.text_encoder_tp_degree or 1
+        if text_encoder_tp_degree not in (1, ulysses_degree):
+            raise ValueError(
+                "MiniMax-H3 text encoder TP reuses the Ulysses ranks, so "
+                "--text_encoder_tp_degree must be 1 or match --ulysses_degree."
+            )
+        if config.enable_sequential_cpu_offload or config.enable_group_cpu_offload:
+            raise ValueError(
+                "MiniMax-H3 supports CPU offload only through --enable_model_cpu_offload, "
+                "which keeps the transformer and VAEs on the device and streams the text "
+                "encoder from host memory."
+            )
+        # Every rank would pin its own host copy of the text encoder, which only the first rank
+        # runs, and FSDP places the encoder on the device before offload is applied.
+        if config.enable_model_cpu_offload and (ulysses_degree > 1 or config.fully_shard_degree > 1):
+            raise ValueError(
+                "MiniMax-H3 --enable_model_cpu_offload is for single-GPU runs. Multi-GPU runs "
+                "shard the text encoder with --text_encoder_tp_degree instead."
+            )
+        if config.batch_size is not None or config.dataset_path is not None:
+            raise ValueError(
+                "MiniMax-H3 packs one request into one audiovisual sequence and "
+                "does not support runner batching or dataset batching."
+            )
+        if config.task is not None and config.task not in _SUPPORTED_TASKS:
+            raise ValueError(
+                f"Unsupported MiniMax-H3 task {config.task!r}. Supported tasks: {sorted(_SUPPORTED_TASKS)}."
+            )
+
+    def preprocess_args(self, input_args: dict) -> dict:
+        args = super().preprocess_args(input_args)
+        if isinstance(args.get("prompt"), list) and len(args["prompt"]) == 1:
+            args["prompt"] = args["prompt"][0]
+        return args
+
+    def _load_model(self):
+        if (self.config.use_fp8_gemms or self.config.use_fp4_gemms) and self.loader.replicated_broadcast_load():
+            raise ValueError(
+                "MiniMax-H3 --memory_efficient_replicated_load does not support FP8/FP4 GEMMs: "
+                "checkpoint materialization must finish before QKV fusion."
+            )
+        from diffusers import ModularPipeline
+        from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
+            xFuserMiniMaxH3Transformer3DWrapper,
+        )
+
+        workflow = "t2va" if self.config.task == "t2va" else "fl2va"
+        log(f"Loading {self.settings.model_name} {workflow.upper()} components")
+        if self.config.text_encoder_tp_degree <= 1:
+            _patch_minimax_h3_text_encoder_broadcast()
+        pipe = ModularPipeline.from_pretrained(
+            self.settings.model_name,
+            workflow=workflow,
+        )
+        init_kwargs = {
+            "enable_fasth3_vsa": self._enable_fasth3_vsa,
+            "attention_backend": _parse_attention_backend(
+                getattr(self.config, "attention_backend", None),
+                "attention backend",
+            ),
+        }
+        if self.loader.replicated_broadcast_load():
+            transformer = self.loader.load_transformer(
+                xFuserMiniMaxH3Transformer3DWrapper,
+                init_kwargs=init_kwargs,
+            )
+        else:
+            transformer = xFuserMiniMaxH3Transformer3DWrapper.from_pretrained(
+                self.settings.model_name,
+                dtype=torch.bfloat16,
+                **self.loader.checkpoint_request("transformer").from_pretrained_kwargs(),
+                **init_kwargs,
+            )
+        pipe.update_components(transformer=transformer)
+        _load_minimax_h3_components(pipe)
+        if self.config.lora_path:
+            _merge_lora_into_transformer(
+                pipe.transformer,
+                _resolve_lora_file(self.config.lora_path, self.config.lora_weight_name),
+                scale=self.config.lora_scale,
+            )
+        # Keep checkpoint projections unfused until replicated weights are materialized.
+        # _post_load_and_state_initialization performs fusion on that path.
+        if not self.loader.replicated_broadcast_load():
+            pipe.transformer.fuse_qkv_projections()
+        pipe.text_encoder.lm_head = None
+        self._parallelize_text_encoder(pipe.text_encoder)
+        _count_steps_as_forwards(pipe.scheduler)
+        _count_steps_as_forwards(pipe.audio_scheduler)
+        return pipe
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         prompt = input_args["prompt"]
@@ -566,9 +902,10 @@ class xFuserMiniMaxH3Model(xFuserModel):
             "width": input_args["width"],
             "num_frames": input_args["num_frames"],
             "num_inference_steps": input_args["num_inference_steps"],
-            "generator": torch.Generator(device="cuda").manual_seed(input_args["seed"]),
+            "generator": torch.Generator(device=get_device_name()).manual_seed(input_args["seed"]),
             "output_type": "pt",
         }
+        _set_video_shift(self.pipe.scheduler, input_args.get("flow_shift"))
         images = input_args.get("input_images") or []
         task = input_args.get("task")
         if task is None:
@@ -611,12 +948,39 @@ class xFuserMiniMaxH3Model(xFuserModel):
         if input_args.get("negative_prompt") is not None:
             raise ValueError("MiniMax-H3 is guidance-distilled and does not accept a negative prompt.")
 
+    def _get_vae_compile_mode(self) -> str:
+        if PACKAGES_CHECKER._on_rdna4():
+            return "default"
+        return "reduce-overhead"
+
+    def _compile_vae_decoder_blocks(self, vae) -> None:
+        mode = self._get_vae_compile_mode()
+        vae.compile_repeated_blocks(mode=mode, fullgraph=False)
+        if mode in self.CUDAGRAPH_COMPILE_MODES:
+            self._mark_cudagraph_steps(vae.decoder)
+        log("MiniMax-H3 torch.compile enabled for repeated video VAE decoder blocks.")
+
+    def _compile_audio_vae_decoder(self, audio_vae) -> None:
+        mode = self._get_vae_compile_mode()
+        decoder = audio_vae.decoder
+        for module in decoder.modules():
+            if hasattr(module, "weight_g"):
+                torch.nn.utils.remove_weight_norm(module)
+        compiled_forward = torch.compile(decoder.forward, mode=mode, fullgraph=False)
+        if mode in self.CUDAGRAPH_COMPILE_MODES:
+            decoder.forward = _record_cudagraph_on_first_call(compiled_forward)
+        else:
+            decoder.forward = compiled_forward
+        log("MiniMax-H3 torch.compile enabled for the audio VAE decoder.")
+
     def _compile_model(self, input_args: dict) -> None:
         mode = self._get_compile_mode()
         vae = getattr(self.pipe, "vae", None)
         if vae is not None:
-            vae.compile_repeated_blocks(mode=mode, fullgraph=False)
-            log("MiniMax-H3 torch.compile enabled for repeated video VAE decoder blocks.")
+            self._compile_vae_decoder_blocks(vae)
+        audio_vae = getattr(self.pipe, "audio_vae", None)
+        if audio_vae is not None:
+            self._compile_audio_vae_decoder(audio_vae)
 
         if self.config.fully_shard_degree > 1:
             super()._compile_model(input_args)
@@ -627,17 +991,37 @@ class xFuserMiniMaxH3Model(xFuserModel):
         original_forward = transformer.forward
         compiled_forward = torch.compile(
             original_forward,
-            mode=mode,
+            **usp_sdma.compile_kwargs(self._transformer_compile_mode(mode, use_hybrid), transformer),
             fullgraph=not use_hybrid,
         )
 
-        # Marking the timestep dynamic fixes a recompile: it avoids more than
-        # one graph realizing after compile-warmup.
-        transformer.forward = _wrap_compiled_forward(transformer, original_forward, compiled_forward)
+        # Padding the timestep to a fixed length fixes a recompile: it avoids
+        # more than one graph realizing after compile-warmup.
+        transformer.forward = _wrap_compiled_forward(
+            transformer, original_forward, compiled_forward, cudagraphs=self._records_cudagraphs()
+        )
         compile_args = copy.deepcopy(input_args)
         if not get_runtime_state().has_attention_schedule():
             compile_args["num_inference_steps"] = self._warmup_num_inference_steps
         self._run_timed_pipe(compile_args)
+
+    def _cudagraph_capture_steps(self, input_args: dict) -> int | None:
+        # Only _wrap_compiled_forward marks a graph step per call; sharding compiles through the base class.
+        if self.config.fully_shard_degree > 1 or get_runtime_state().has_attention_schedule():
+            return None
+        return self._warmup_num_inference_steps
+
+    def _transformer_compile_mode(self, mode: str, use_hybrid: bool) -> str:
+        """CUDA graphs for the transformer; the video VAE decoder's mode comes from _get_vae_compile_mode."""
+        if not self.transformer_cudagraphs or use_hybrid or PACKAGES_CHECKER._on_rdna4():
+            return mode
+        return usp_sdma.compile_mode("reduce-overhead")
+
+    def _records_cudagraphs(self) -> bool:
+        if self.config.fully_shard_degree > 1:
+            return super()._records_cudagraphs()
+        mode = self._transformer_compile_mode(self._get_compile_mode(), get_runtime_state().has_attention_schedule())
+        return mode in self.CUDAGRAPH_COMPILE_MODES
 
     def _run_warmup_calls(self, input_args: dict) -> None:
         if not self.config.warmup_calls:
@@ -716,6 +1100,10 @@ class xFuserFastH3Model(xFuserMiniMaxH3Model):
     other MiniMax-H3 backends stay dense when selected explicitly.
     """
 
+    load_support = LoadSupport()
+
+    transformer_cudagraphs = False
+
     default_input_values = DefaultInputValues(
         height=768,
         width=1344,
@@ -731,7 +1119,7 @@ class xFuserFastH3Model(xFuserMiniMaxH3Model):
 
     _warmup_num_inference_steps = 4
     _enable_fasth3_vsa = True
-    supported_attn_backends = _SUPPORTED_ATTN_BACKENDS | _FASTH3_ATTN_BACKENDS
+    supported_attn_backends = _H3_ATTN_BACKENDS | _FASTH3_ATTN_BACKENDS
 
     def _customize_settings(self, config) -> None:
         super()._customize_settings(config)
@@ -774,7 +1162,7 @@ class xFuserFastH3DenseModel(xFuserFastH3Model):
     settings.default_attention_backend = None
 
     _enable_fasth3_vsa = False
-    supported_attn_backends = _SUPPORTED_ATTN_BACKENDS
+    supported_attn_backends = _H3_ATTN_BACKENDS
 
     def _validate_config(self, config) -> None:
         # Skip V1's VSA/hybrid-schedule check: no VSA backend is supported here,
@@ -807,8 +1195,265 @@ class xFuserFastH3V2Model(xFuserFastH3Model):
             raise ValueError(f"FastH3 V2 requires 8 transformer forwards, got {input_args['num_inference_steps']}.")
 
 
+@register_model("MiniMax-H3-Turbo")
+class xFuserMiniMaxH3TurboModel(xFuserMiniMaxH3Model):
+    """MiniMax-H3 with a lightx2v Turbo LoRA fused into the base transformer.
+
+    The adapter comes from ``--lora_path``/``--lora_weight_name`` and defaults to
+    the 8-step 768p FL2VA adapter. For the adapters in ``TURBO_ADAPTERS`` the step
+    count and video shift default to their published values and other step counts
+    are refused; any other adapter needs ``--num_inference_steps`` and ``--flow_shift``.
+    """
+
+    load_support = LoadSupport()
+
+    transformer_cudagraphs = False
+
+    default_input_values = DefaultInputValues(
+        height=768,
+        width=1344,
+        num_frames=124,
+        num_inference_steps=8,
+        flow_shift=6.0,
+    )
+
+    settings = copy.deepcopy(xFuserMiniMaxH3Model.settings)
+    settings.output_name = "minimax_h3_turbo"
+    capabilities = dataclasses.replace(
+        xFuserMiniMaxH3Model.capabilities,
+        supports_lora=True,
+        supports_lora_with_quantized_gemms=True,
+    )
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        if not config.lora_path:
+            config.lora_path = TURBO_LORA_REPO
+            config.lora_weight_name = TURBO_DEFAULT_WEIGHT_NAME
+        self._adapter_name = config.lora_weight_name or os.path.basename(config.lora_path)
+        self._adapter_spec = TURBO_ADAPTERS.get(self._adapter_name)
+        spec = self._adapter_spec
+        self.default_input_values = dataclasses.replace(
+            self.default_input_values,
+            num_inference_steps=spec.steps[0] if spec else None,
+            flow_shift=spec.video_shift if spec else None,
+        )
+
+    def _validate_config(self, config) -> None:
+        if not config.lora_weight_name and not os.path.isfile(config.lora_path):
+            raise ValueError(f"--lora_weight_name is required when --lora_path ({config.lora_path}) is not a file.")
+        if self._adapter_name.startswith("minimax_h3_ref2v"):
+            raise ValueError(f"{self._adapter_name} is a Ref2VA adapter; MiniMax-H3-Turbo runs the FL2VA transformer.")
+        super()._validate_config(config)
+
+    def _validate_args(self, input_args: dict) -> None:
+        steps = input_args["num_inference_steps"]
+        if self._adapter_spec is None:
+            if steps is None or input_args.get("flow_shift") is None:
+                raise ValueError(
+                    f"{self._adapter_name} has no published Turbo settings; "
+                    "pass --num_inference_steps and --flow_shift for it."
+                )
+        elif steps not in self._adapter_spec.steps:
+            raise ValueError(
+                f"{self._adapter_name} is distilled for {' or '.join(map(str, self._adapter_spec.steps))} "
+                f"transformer forwards, got {steps}."
+            )
+        super()._validate_args(input_args)
+
+
+VDN_H3_MODEL_ID = "OpenVDN/vdn-minimax-h3"
+# The materialized VDN transformer (base H3 + folded LoRA + linear branch) in
+# diffusers layout. Produced by scripts/vdn/materialize_transformer.py.
+VDN_H3_TRANSFORMER_DIR_ENV = "VDN_H3_TRANSFORMER_DIR"
+
+
+@register_model(VDN_H3_MODEL_ID)
+@register_model("VDN-H3")
+class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
+    """VDN-H3 (Video DeltaNet MiniMax-H3) runner.
+
+    Reuses the base MiniMax-H3 modular pipeline (scheduler, VAEs, Qwen3-VL text
+    encoder), but swaps the transformer for the VDN hybrid-attention wrapper
+    loaded from a materialized VDN transformer dir. Supports Ulysses sequence
+    parallelism (head-sharded attention) and torch.compile of each repeated
+    transformer block (fullgraph=True); the packed-layout geometry is primed from
+    position_ids in an eager forward pre-hook outside the compiled blocks.
+    """
+
+    load_support = LoadSupport()
+
+    # Compiles its blocks in _compile_model below, outside _transformer_compile_mode.
+    transformer_cudagraphs = False
+
+    default_input_values = DefaultInputValues(
+        height=768,
+        width=1344,
+        num_frames=124,
+        # stage-dmd-step-250 is the 8-NFE distill. num_inference_steps counts
+        # transformer forwards (_count_steps_as_forwards), so 8 forwards use the
+        # 9-point sigma grid that the model card's num_inference_steps=9 means.
+        num_inference_steps=8,
+    )
+
+    settings = copy.deepcopy(xFuserMiniMaxH3Model.settings)
+    # Pipeline components (scheduler / VAEs / text encoder) come from the base
+    # H3 repo; only the transformer is VDN-specific.
+    settings.model_name = "MiniMaxAI/MiniMax-H3"
+    settings.output_name = "vdn_minimax_h3"
+    settings.valid_tasks = ["t2va"]
+    # VDN-H3 runs FP8 on all five transformer-block linear types, not the base
+    # H3 two-layer allowlist. The extra three (window/linear-branch outputs and
+    # the FFN down projection) measured -0.44 s on example_2 (345f, 8x MI355X)
+    # with same-seed PSNR/SSIM against bf16 inside the two-layer band.
+    settings.fp8_gemm_include_suffixes = (
+        "attn.to_qkv",  # fused Q/K/V projection
+        "ff.net.0.proj",  # SwiGLU up/gate projection
+        "attn.to_out.0",  # window-attention output projection
+        "attn.to_out_linear",  # linear-attention (Video-Delta) output projection
+        "ff.net.2",  # FFN down projection
+    )
+
+    # FSDP / fp4 / hybrid-attn schedule off. Ulysses is supported via the VDN
+    # processor's head-sharded all-to-all path (per-head FLOP split, correct on
+    # N GPUs). FP8 GEMMs are opt-in via --gemm_quantization fp8.
+    # ModelCapabilities is frozen, so build one via replace().
+    capabilities = dataclasses.replace(
+        xFuserMiniMaxH3Model.capabilities,
+        ulysses_degree=True,
+        fully_shard_degree=False,
+        use_fp8_gemms=True,
+        use_fp4_gemms=False,
+        use_hybrid_attn_schedule=False,
+        # The window executor serves none of the Sol rows; see _VDN_SUPPORTED_ATTN_BACKENDS.
+        supports_sol_attention_backends=False,
+    )
+
+    supported_attn_backends = _VDN_SUPPORTED_ATTN_BACKENDS
+
+    def _resolve_window_backend(self) -> str:
+        """Pick the window varlen kernel: --vdn_window_backend wins, else derive
+        it from --attention_backend (SDPA/AITER/AITER_FP8), defaulting to SDPA."""
+        override = getattr(self.config, "vdn_window_backend", None)
+        if override:
+            resolved = override
+        else:
+            backend = _parse_attention_backend(getattr(self.config, "attention_backend", None), "attention backend")
+            resolved = _VDN_WINDOW_BACKEND_FOR_ATTENTION.get(backend, "sdpa")
+        # The aiter / aiter_ck / aiter_fp8 varlen kernels are CUDA/ROCm-only, and
+        # this resolver runs while loading the model -- before backend selection
+        # refuses an unsupported --attention_backend. Refuse a non-sdpa result
+        # here so every entry point (explicit override, derived, or default) is
+        # constrained at the point the backend is actually resolved.
+        if _is_npu() and resolved.lower() != "sdpa":
+            raise ValueError(
+                f"VDN window backend {resolved!r} is not available on NPU: the aiter / "
+                "aiter_ck / aiter_fp8 varlen kernels are AITER (CUDA/ROCm-only). Use "
+                "--vdn_window_backend sdpa (or --attention_backend sdpa) on NPU."
+            )
+        return resolved
+
+    def _vdn_transformer_dir(self) -> str:
+        import os
+
+        # Prefer the explicit CLI/config argument, then fall back to the env var
+        # for backward compatibility.
+        directory = getattr(self.config, "vdn_transformer_dir", None) or os.environ.get(VDN_H3_TRANSFORMER_DIR_ENV)
+        if not directory:
+            raise RuntimeError(
+                "VDN-H3 needs the materialized transformer dir. Run "
+                "scripts/vdn/materialize_transformer.py, then pass "
+                "--vdn_transformer_dir <dir> (or set "
+                f"${VDN_H3_TRANSFORMER_DIR_ENV})."
+            )
+        if not os.path.isdir(os.path.join(directory, "transformer")):
+            raise RuntimeError(
+                f"${VDN_H3_TRANSFORMER_DIR_ENV}={directory!r} has no transformer/ "
+                "subfolder; point it at the materializer output directory."
+            )
+        return directory
+
+    def _validate_args(self, input_args: dict) -> None:
+        xFuserMiniMaxH3Model._validate_args(self, input_args)
+        if input_args["num_inference_steps"] != 8:
+            raise ValueError(
+                "VDN-H3 stage-dmd-step-250 requires 8 transformer forwards (9 sigma grid "
+                "points; the model card's diffusers num_inference_steps=9 is "
+                f"num_inference_steps=8 here). Got num_inference_steps={input_args['num_inference_steps']}."
+            )
+
+    def _load_model(self):
+        from diffusers import ModularPipeline
+        from xfuser.model_executor.models.transformers.vdn_minimax_h3.transformer import (
+            xFuserMiniMaxH3VDNTransformer3DWrapper,
+        )
+        from xfuser.model_executor.models.transformers.vdn_minimax_h3.window_softmax import (
+            set_window_backend,
+        )
+
+        vdn_dir = self._vdn_transformer_dir()
+        set_window_backend(self._resolve_window_backend())
+        workflow = "t2va" if self.config.task == "t2va" else "fl2va"
+        log(f"Loading VDN-H3 {workflow.upper()} components (transformer: {vdn_dir})")
+        if self.config.text_encoder_tp_degree <= 1:
+            _patch_minimax_h3_text_encoder_broadcast()
+        pipe = ModularPipeline.from_pretrained(
+            self.settings.model_name,
+            workflow=workflow,
+        )
+        transformer = xFuserMiniMaxH3VDNTransformer3DWrapper.from_pretrained(
+            vdn_dir,
+            subfolder="transformer",
+            dtype=torch.bfloat16,
+            attention_backend=_parse_attention_backend(
+                getattr(self.config, "attention_backend", None),
+                "attention backend",
+            ),
+        )
+        pipe.update_components(transformer=transformer)
+        _load_minimax_h3_components(pipe)
+        pipe.transformer.fuse_qkv_projections()
+        # The fused to_qkv projections are new modules, created in training mode.
+        pipe.transformer.eval()
+        pipe.text_encoder.lm_head = None
+        self._parallelize_text_encoder(pipe.text_encoder)
+        # MiniMaxH3Scheduler runs one step fewer than requested, so count
+        # scheduler steps as transformer forwards -- same as the base H3 and
+        # Ref2VA runners.
+        _count_steps_as_forwards(pipe.scheduler)
+        _count_steps_as_forwards(pipe.audio_scheduler)
+        return pipe
+
+    def _compile_model(self, input_args: dict) -> None:
+        # The VDN attention primes its packed-layout geometry from position_ids
+        # *values* in an eager forward pre-hook (device reads), so it stays eager.
+        # The blocks do no device-value reads, so each repeated block compiles as
+        # one full graph. Compiling transformer.forward instead puts all blocks in
+        # one graph, which compiled 2.3x slower and ran slower on 8x MI355X.
+        mode = self._get_compile_mode()
+        vae = getattr(self.pipe, "vae", None)
+        if vae is not None:
+            vae.compile_repeated_blocks(mode=mode, fullgraph=False)
+            log("VDN-H3: compiled video VAE decoder blocks.")
+
+        if self.config.fully_shard_degree > 1:
+            # Sharded compile path not validated for VDN yet; keep transformer
+            # eager rather than risk an FSDP + hybrid-attention interaction.
+            log("VDN-H3: fully_shard_degree>1, keeping transformer eager (sharded compile not validated).")
+            return
+
+        self._enable_compute_comm_overlap()
+        transformer = getattr(self.pipe, self._transformer_component_name)
+        transformer.compile_repeated_blocks(mode=mode, fullgraph=True)
+        compile_args = copy.deepcopy(input_args)
+        compile_args["num_inference_steps"] = self._warmup_num_inference_steps
+        self._run_timed_pipe(compile_args)
+        log("VDN-H3: compiled repeated transformer blocks (fullgraph=True).")
+
+
 @register_model("MiniMax-H3-Ref2VA")
 class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
+    transformer_cudagraphs = False
     # The reference workflow shares the modular loading and QKV-fusion limitation.
     load_support = LoadSupport(
         meta_transformers=(),
@@ -827,6 +1472,7 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
         fp8_gemm_module_list=["transformer_ref.transformer_blocks"],
         fp8_gemm_include_suffixes=("attn.to_qkv", "ff.net.0.proj"),
         fp4_gemm_module_list=["transformer_ref.transformer_blocks"],
+        fp8_precision_overrides=_FP4_FP8_BLOCKS,
         fp8_precision_override_suffixes=(
             "attn.to_out.0",
             "ff.net.2",
@@ -864,7 +1510,7 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
             ),
         )
         pipe.update_components(transformer_ref=transformer)
-        pipe.load_components(dtype=torch.bfloat16)
+        _load_minimax_h3_components(pipe)
         pipe.transformer_ref.fuse_qkv_projections()
         pipe.text_encoder.lm_head = None
         self._parallelize_text_encoder(pipe.text_encoder)
@@ -892,7 +1538,7 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
             width=input_args["width"],
             num_frames=input_args["num_frames"],
             num_inference_steps=input_args["num_inference_steps"],
-            generator=torch.Generator(device="cuda").manual_seed(input_args["seed"]),
+            generator=torch.Generator(device=get_device_name()).manual_seed(input_args["seed"]),
             output_type="pt",
         )
         return MiniMaxH3DiffusionOutput(

@@ -36,16 +36,16 @@ def _quantize(query, key, value):
     # flash_attn_fp8_pertensor_func takes descale vectors, so they are always
     # passed; there is no no-descale branch.
     quant_dtype = aiter.dtypes.fp8
+    fp8_max = torch.finfo(quant_dtype).max
     static = _static_scale()
     scale = None if static is None else torch.tensor(static, dtype=torch.float32, device=query.device)
     out = []
     for tensor in (query, key, value):
-        quantized, descale = aiter.per_tensor_quant(
-            tensor,
-            scale=scale,
-            quant_dtype=quant_dtype,
-            dtypeMax=torch.finfo(quant_dtype).max,
-        )
+        if scale is None:
+            quantized, descale = aiter.per_tensor_quant(tensor, quant_dtype=quant_dtype, dtypeMax=fp8_max)
+        else:
+            # A fixed scale can leave values beyond the range; the cast to float8_e4m3fnuz turns them into NaN.
+            quantized, descale = (tensor.float() / scale).clamp(-fp8_max, fp8_max), scale.view(1)
         out.append((quantized.to(quant_dtype), descale))
     return out
 
@@ -76,6 +76,8 @@ if _USE_MHA_V4:
         mha_v4_packed,
         native_fp8_format,
     )
+
+    from xfuser.core.attention.backends.aiter_mha_v4.kernel import kv_splits_kwargs
 
 
 def _mha_v4_eligible(query, call: AttnCall) -> bool:
@@ -131,7 +133,7 @@ def _mha_v4(query, key, value, call: AttnCall):
     """The raw MHA v4 API owns canonical Q/K rotation and quantisation."""
     q, k, v = to_bshd(query, key, value, contiguous=True)
     fp8 = native_fp8_format()
-    return from_bshd(mha_v4(q, k, v, fp8, fp8, fp8)), None
+    return from_bshd(mha_v4(q, k, v, fp8, fp8, fp8, **kv_splits_kwargs())), None
 
 
 # Quantisation and the kernel sit behind a custom op so Dynamo steps over them

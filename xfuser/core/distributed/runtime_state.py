@@ -1,13 +1,17 @@
 from abc import ABCMeta
 import random
-from typing import List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import numpy as np
 import torch
 from torch.cuda import manual_seed as device_manual_seed
 from torch.cuda import manual_seed_all as device_manual_seed_all
-from diffusers import DiffusionPipeline
 import torch.distributed
+
+if TYPE_CHECKING:
+    # The diffusers pipelines load torchao, which queries the device on ROCm
+    # at import (#1041).
+    from diffusers import DiffusionPipeline
 
 try:
     import torch_musa  # noqa: F401
@@ -25,6 +29,11 @@ if envs._is_npu():
 
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.core.distributed.attention_a2a import (
+    activate_attention_a2a_backend,
+    configure_attention_a2a,
+    shutdown_attention_a2a,
+)
 from xfuser.core.distributed.attention_schedule import AttentionSchedule, GemmPrecisionSchedule
 from xfuser.core.distributed.fp8_comms import Fp8CommsState
 from xfuser.config.config import (
@@ -44,9 +53,13 @@ from .parallel_state import (
     get_pipeline_parallel_world_size,
     get_pp_group,
     get_ring_parallel_world_size,
+    get_attention2d_row_group,
+    get_attention2d_col_group,
+    is_attention2d_enabled,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_tensor_model_parallel_world_size,
+    get_ulysses_parallel_world_size,
     init_distributed_environment,
     initialize_model_parallel,
     model_parallel_is_initialized,
@@ -139,6 +152,14 @@ class RuntimeState(metaclass=ABCMeta):
         self._check_distributed_env(config.parallel_config)
         attention_backend = self._select_attention_backend(config)
         self.set_attention_backend(attention_backend)
+        configure_attention_a2a(
+            self.runtime_config.attention_a2a,
+            self.attention_backend,
+        )
+        if self.runtime_config.pre_attention_monokernel:
+            from xfuser.model_executor.layers.monokernel import require_pre_attention_monokernel
+
+            require_pre_attention_monokernel()
         cross_attention_backend = self._select_cross_attention_backend(config)
         self.set_cross_attention_backend(cross_attention_backend)
         self.fp8_comms = Fp8CommsState.from_config(config)
@@ -160,14 +181,40 @@ class RuntimeState(metaclass=ABCMeta):
                 sequence_parallel_degree=parallel_config.sp_degree,
                 ulysses_degree=parallel_config.ulysses_degree,
                 ring_degree=parallel_config.ring_degree,
+                attn2d_row_degree=getattr(parallel_config, "attn2d_row_degree", 1),
+                attn2d_col_degree=getattr(parallel_config, "attn2d_col_degree", 1),
                 tensor_parallel_degree=parallel_config.tp_degree,
                 pipeline_parallel_degree=parallel_config.pp_degree,
                 fully_shard_degree=parallel_config.fs_degree,
                 vae_parallel_size=parallel_config.vae_parallel_size,
                 use_parallel_vae=parallel_config.use_parallel_vae,
             )
+        configured_mesh = (
+            getattr(parallel_config, "attn2d_row_degree", 1),
+            getattr(parallel_config, "attn2d_col_degree", 1),
+        )
+        attention2d = is_attention2d_enabled()
+        if configured_mesh != (1, 1) or attention2d:
+            actual_mesh = (
+                (
+                    torch.distributed.get_world_size(get_attention2d_col_group()),
+                    torch.distributed.get_world_size(get_attention2d_row_group()),
+                )
+                if attention2d
+                else (1, 1)
+            )
+            if configured_mesh != actual_mesh:
+                raise ValueError(
+                    f"Configured Attention2D mesh {configured_mesh} does not match initialized mesh {actual_mesh}"
+                )
 
     def destroy_distributed_env(self):
+        from xfuser.model_executor.layers.monokernel import shutdown_monokernel
+
+        try:
+            shutdown_monokernel()
+        finally:
+            shutdown_attention_a2a()
         if model_parallel_is_initialized():
             destroy_model_parallel()
         destroy_distributed_environment()
@@ -293,7 +340,12 @@ class RuntimeState(metaclass=ABCMeta):
                 )
             link = link._fallback
 
-        if self.parallel_config.ring_degree > 1:
+        attention2d = (
+            getattr(self.parallel_config, "attn2d_row_degree", 1)
+            * getattr(self.parallel_config, "attn2d_col_degree", 1)
+            > 1
+        )
+        if self.parallel_config.ring_degree > 1 or attention2d:
             # Ring merges per-rank partials on a softmax log-sumexp. Whether a
             # backend has one can depend on the build and the device, so the
             # spec answers with a predicate and its reason is the message.
@@ -309,7 +361,8 @@ class RuntimeState(metaclass=ABCMeta):
                 if no_ring is not None:
                     through = "" if link is spec else f" serves other shapes through {link.type.value}, which"
                     raise RuntimeError(
-                        f"{attention_backend.value}{through} cannot be used with ring parallelism: {no_ring}"
+                        f"{attention_backend.value}{through} cannot be used with "
+                        f"{'Attention2D' if attention2d else 'ring'} parallelism: {no_ring}"
                     )
                 link = link._fallback
 
@@ -319,10 +372,43 @@ class RuntimeState(metaclass=ABCMeta):
         # schedule. Resolving walks the fallback chain, so a call that lands on
         # a fallback mid-graph finds it already imported.
         spec.resolved()
+        # Dense-mask overrides must also be imported before compiled forwards.
+        attention_registry.get(AttentionBackendType.SDPA).resolved()
+        spec.validate(self.runtime_config)
+
+    def current_step(self) -> Optional[torch.Tensor]:
+        """The running forward's index as a 0-d tensor, or None when nothing tracks steps."""
+        return None
+
+    def selected_attention_backends(self) -> list[AttentionBackendType]:
+        """Every backend this run can dispatch to: the attention and cross-attention backends and
+        those of the attention schedule, once it is set. Each once, by name."""
+        selected = {self.attention_backend, self.get_cross_attention_backend()}
+        schedule = getattr(self, "attention_schedule", None)
+        if schedule is not None:
+            selected.update(schedule.backends)
+        return sorted(selected, key=lambda b: b.name)
+
+    def configure_attention_backends(self, denoising_steps: Optional[int], forwards_per_step: int) -> None:
+        """Hand the run's step plan to every selected attention backend that keeps per-step state.
+
+        Runs after any attention schedule is set, so the scheduled backends are configured too, and
+        before the forward is compiled. A hook several backends share runs once. denoising_steps is
+        None for a run without a step count; a backend that needs one raises.
+        """
+        configured = []
+        for backend in self.selected_attention_backends():
+            spec = attention_registry.get(backend)
+            # With the package: an Impl target is relative to it.
+            hook = (spec.package, spec.configures)
+            if spec.configures is None or hook in configured:
+                continue
+            configured.append(hook)
+            spec.configure(self.runtime_config, denoising_steps, forwards_per_step)
 
 
 class UnetRuntimeState(RuntimeState):
-    def __init__(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def __init__(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         super().__init__(config)
         self.sanity_check()
 
@@ -351,14 +437,20 @@ class DiTRuntimeState(RuntimeState):
     # Class-level default so states built without __init__ (as some tests do) can still
     # call set_input_parameters.
     split_latents_by_rows: bool = True
+    # Read by reset_step_counter() at every pipeline-run boundary, so it needs the same default.
+    step_counter: Optional[torch.Tensor] = None
+    # The step the running forward is at. step_counter has already moved past it by the time
+    # attention runs, because the advance happens at the top of the forward.
+    forward_step: Optional[torch.Tensor] = None
 
-    def __init__(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def __init__(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         self.attention_schedule: Optional[AttentionSchedule] = None
         self.schedule_total_steps: Optional[int] = None
         self.gemm_schedule: Optional[GemmPrecisionSchedule] = None
         self.gemm_schedule_total_steps: Optional[int] = None
         self.use_high_precision_gemm: bool = True
-        self.step_counter: Optional[int] = None
+        self.step_counter: Optional[torch.Tensor] = None
+        self.forward_step: Optional[torch.Tensor] = None
         self._vsa_denoising_step = -1
         self._vsa_last_timestep: Optional[float] = None
         self._vsa_num_steps: Optional[int] = None
@@ -372,7 +464,7 @@ class DiTRuntimeState(RuntimeState):
             # Keeps backward compatatability with existing pipeline classes.
             pass
 
-    def _check_pipeline_class_name(self, pipeline: DiffusionPipeline, config: EngineConfig):
+    def _check_pipeline_class_name(self, pipeline: "DiffusionPipeline", config: EngineConfig):
         self.cogvideox = False
         self.consisid = False
         self.hunyuan_video = False
@@ -452,28 +544,61 @@ class DiTRuntimeState(RuntimeState):
             )
         return attn_steps or gemm_steps
 
+    def track_steps(self, device: Optional[torch.device] = None) -> None:
+        """Count transformer forwards from here on, for a consumer that reads the step.
+
+        Opt-in, so a run that reads no step keeps a forward with no counter in it. `device` is
+        where current_step() is read: the counter stays on the host for the schedules, and the
+        forward's step is copied to `device` once per forward rather than once per attention call.
+        """
+        if self.step_counter is None:
+            self.step_counter = torch.tensor(0, dtype=torch.int)
+            self.forward_step = torch.zeros_like(self.step_counter)
+        if device is not None:
+            self.forward_step = self.forward_step.to(device)
+
+    def current_step(self) -> Optional[torch.Tensor]:
+        return self.forward_step
+
     def increment_step_counter(self):
         """
-        Advance the denoising step and set per-step scheduled backends/modes when active.
-        When the entire denoising process is over, the step counter is reset to 0.
+        Advance the step when something tracks it, and set per-step scheduled backends/modes.
+        With an attention or GEMM schedule, the counter is reset to 0 at the end of the schedule.
+
+        In place: this runs inside the compiled transformer forward, and under CUDA graphs a
+        counter rebound there would be a graph output, which the next replay overwrites.
         """
         if self.step_counter is None:
             return
 
+        self._apply_schedules_at(self.step_counter)
+        self.forward_step.copy_(self.step_counter)
+
+        self.step_counter.add_(1)
+
         active_total_steps = self._get_active_total_steps()
-        if active_total_steps is None:
-            return
+        if active_total_steps is not None and self.step_counter >= active_total_steps:
+            self.step_counter.zero_()
 
-        current_step = self.step_counter
+    def _apply_schedules_at(self, step) -> None:
+        """Point every active schedule at `step`."""
         if self.attention_schedule is not None:
-            self.attention_backend = self.attention_schedule.get_backend(current_step)
+            self.attention_backend = self.attention_schedule.get_backend(step)
+            activate_attention_a2a_backend(self.attention_backend)
         if self.gemm_schedule is not None:
-            self.use_high_precision_gemm = self.gemm_schedule.is_high_precision(current_step)
+            self.use_high_precision_gemm = self.gemm_schedule.is_high_precision(step)
 
-        self.step_counter = self.step_counter + 1
+    def reset_step_counter(self) -> None:
+        """Send the per-step schedules back to their first step, at a pipeline-run boundary.
 
-        if self.step_counter >= active_total_steps:
-            self.step_counter = 0
+        Warmup forwards advance the counter too, and a warmup shorter than the schedule would
+        otherwise start the measured run mid-schedule.
+        """
+        if self.step_counter is None:
+            return
+        self.step_counter.zero_()
+        self.forward_step.zero_()
+        self._apply_schedules_at(self.step_counter)
 
     def set_attention_schedule(
         self,
@@ -486,9 +611,11 @@ class DiTRuntimeState(RuntimeState):
         """
         for backend in set(attention_schedule.backends):
             self._check_if_backend_compatible_with_current_configuration(backend)
+            if self.runtime_config.attention_a2a.enabled:
+                self.runtime_config.attention_a2a.resolve_for_backend(backend)
         self.attention_schedule = attention_schedule
         self.schedule_total_steps = torch.tensor(total_steps, dtype=torch.int)
-        self.step_counter = torch.tensor(0, dtype=torch.int)
+        self.track_steps()
         warn_once(
             logger,
             "Per-step attention schedule over %d steps: %s.",
@@ -508,7 +635,7 @@ class DiTRuntimeState(RuntimeState):
         """
         self.gemm_schedule = gemm_schedule
         self.gemm_schedule_total_steps = torch.tensor(total_steps, dtype=torch.int)
-        self.step_counter = torch.tensor(0, dtype=torch.int)
+        self.track_steps()
         warn_once(logger, "Per-step GEMM schedule enabled (total_steps=%d).", total_steps)
 
     def set_input_parameters(
@@ -608,7 +735,7 @@ class DiTRuntimeState(RuntimeState):
 
     def _check_model_and_parallel_config(
         self,
-        pipeline: DiffusionPipeline,
+        pipeline: "DiffusionPipeline",
         parallel_config: ParallelConfig,
     ):
         num_heads = self._get_model_attention_heads(pipeline)
@@ -620,7 +747,7 @@ class DiTRuntimeState(RuntimeState):
                 f"{ulysses_degree}."
             )
 
-    def _get_model_attention_heads(self, pipeline: DiffusionPipeline) -> int:
+    def _get_model_attention_heads(self, pipeline: "DiffusionPipeline") -> int:
         # Allows models to override their number of attention heads, for Ulysses Anything
         if hasattr(pipeline.transformer.config, "num_attention_heads"):
             return pipeline.transformer.config.num_attention_heads
@@ -968,6 +1095,10 @@ class ExternalRuntimeState(RuntimeState):
     def _check_distributed_env(self, parallel_config):
         pass
 
+    def increment_step_counter(self):
+        """Components run outside an xDiT pipeline have no step schedule to advance."""
+        pass
+
 
 def _default_engine_config() -> EngineConfig:
     """An engine config whose parallel degrees describe the processes in place.
@@ -980,10 +1111,11 @@ def _default_engine_config() -> EngineConfig:
     if model_parallel_is_initialized():
         args.data_parallel_degree = get_data_parallel_world_size()
         args.use_cfg_parallel = get_classifier_free_guidance_world_size() > 1
-        # The sequence-parallel group splits into Ulysses and ring subgroups
-        # only where yunchang can build them; its size is the product either way.
         args.ring_degree = get_ring_parallel_world_size()
-        args.ulysses_degree = get_sequence_parallel_world_size() // args.ring_degree
+        args.ulysses_degree = get_ulysses_parallel_world_size()
+        if is_attention2d_enabled():
+            args.attn2d_row_degree = torch.distributed.get_world_size(get_attention2d_col_group())
+            args.attn2d_col_degree = torch.distributed.get_world_size(get_attention2d_row_group())
         args.pipefusion_parallel_degree = get_pipeline_parallel_world_size()
         args.tensor_parallel_degree = get_tensor_model_parallel_world_size()
         args.fully_shard_degree = get_fully_shard_world_size()
@@ -1015,7 +1147,7 @@ def get_runtime_state():
 
 
 def initialize_runtime_state(
-    pipeline: Optional[DiffusionPipeline] = None, engine_config: Optional[EngineConfig] = None
+    pipeline: Optional["DiffusionPipeline"] = None, engine_config: Optional[EngineConfig] = None
 ):
     global _RUNTIME
     if _RUNTIME is not None:

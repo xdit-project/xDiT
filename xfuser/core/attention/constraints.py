@@ -16,6 +16,19 @@ from typing import Optional, Tuple
 import torch
 
 
+def _shown(value) -> str:
+    """``value`` for a reason message, or a placeholder while torch.compile traces.
+
+    Lengths and shapes can be symbolic in a compiled block: a varlen packing's ``max_seqlen_k``
+    changes with the prompt, a sequence length with the resolution. Formatting one would make it
+    concrete, which guards the graph on that exact value (or breaks the graph), so every new
+    length would compile again. Eager calls show the value.
+    """
+    if torch.compiler.is_compiling():
+        return "(not shown under torch.compile)"
+    return str(value)
+
+
 class CallConstraint:
     """``unmet()`` returns a reason, or None when the call is acceptable."""
 
@@ -74,6 +87,26 @@ class HEAD_DIM(CallConstraint):
 
     def head_dims(self) -> Tuple[int, ...]:
         return self.allowed
+
+
+@dataclass(frozen=True)
+class MIN_KEY_LENGTH(CallConstraint):
+    """Refuse calls that attend over fewer than ``minimum`` keys.
+
+    A packed call counts its valid keys (the longest segment), which is what a
+    kernel that shortens K/V to them is launched with; otherwise the key length.
+    A batch of several packed rows is judged by its longest row, since the
+    shortest one is only known on the device; a kernel that reads per-row
+    lengths (seqlens_k) can still see a shorter row.
+    """
+
+    minimum: int
+
+    def unmet(self, query, key, value, call) -> Optional[str]:
+        length = key.shape[2] if call.varlen is None else call.varlen.max_seqlen_k
+        if length >= self.minimum:
+            return None
+        return f"needs at least {self.minimum} keys, got {_shown(length)}"
 
 
 @dataclass(frozen=True)
@@ -136,14 +169,33 @@ class _PackedKeys(CallConstraint):
         if valid_kv_len is None:
             return None
         if not 0 < valid_kv_len <= key.shape[2]:
-            return f"needs valid_kv_len in [1, {key.shape[2]}], got {valid_kv_len}"
+            return f"needs valid_kv_len in [1, {_shown(key.shape[2])}], got {_shown(valid_kv_len)}"
         if call.varlen.max_seqlen_k != valid_kv_len:
             return (
                 "needs a trailing pad, whose longest segment is its valid key "
-                f"count: valid_kv_len={valid_kv_len} but "
-                f"max_seqlen_k={call.varlen.max_seqlen_k}"
+                f"count: valid_kv_len={_shown(valid_kv_len)} but "
+                f"max_seqlen_k={_shown(call.varlen.max_seqlen_k)}"
             )
         return None
+
+
+class _TrailingPadKeys(CallConstraint):
+    """Packed keys only as one sequence's declared trailing pad.
+
+    For a kernel that can drop a pad by length but cannot gather: keys packed
+    any other way -- several segments, a pad that is not a trailing block, or a
+    batch one ``valid_kv_len`` cannot describe -- would be attended across
+    their boundaries.
+    """
+
+    def unmet(self, query, key, value, call) -> Optional[str]:
+        if call.varlen is None:
+            return None
+        if call.attention_kwargs.get("valid_kv_len") is None:
+            return "serves packed keys only as a trailing pad declared through valid_kv_len"
+        if key.shape[0] != 1:
+            return f"serves a trailing key pad on one sequence only, got batch size {key.shape[0]}"
+        return PACKED_KEYS.unmet(query, key, value, call)
 
 
 @dataclass(frozen=True)
@@ -170,8 +222,32 @@ class _SameQKV(CallConstraint):
             return None
         return (
             "supports equal query, key, and value shapes only, "
-            f"got {tuple(query.shape)}, {tuple(key.shape)}, {tuple(value.shape)}"
+            f"got {_shown(tuple(query.shape))}, {_shown(tuple(key.shape))}, {_shown(tuple(value.shape))}"
         )
+
+
+@dataclass(frozen=True)
+class _SameQKVOrTrailingQueryPad(CallConstraint):
+    """Equal Q, K, and V shapes, or K/V already cut to a declared trailing pad.
+
+    USP slices the sequence-parallel pad off K/V by ``valid_kv_len`` but keeps
+    every query row. A kernel that needs equal lengths can still serve that
+    call by attending with the first ``valid_kv_len`` query rows only: the pad
+    rows' output is discarded when the sequence is gathered.
+    """
+
+    def unmet(self, query, key, value, call) -> Optional[str]:
+        if query.shape == key.shape == value.shape:
+            return None
+        valid_kv_len = call.attention_kwargs.get("valid_kv_len")
+        if (
+            key.shape == value.shape
+            and valid_kv_len == key.shape[2] < query.shape[2]
+            and query.shape[:2] == key.shape[:2]
+            and query.shape[3] == key.shape[3]
+        ):
+            return None
+        return SAME_QKV.unmet(query, key, value, call)
 
 
 @dataclass(frozen=True)
@@ -188,7 +264,9 @@ SELF_ATTENTION = _SelfAttention()
 NO_VARLEN = _NoVarlen()
 MASKED_VARLEN = _MaskedVarlen()
 PACKED_KEYS = _PackedKeys()
+TRAILING_PAD_KEYS = _TrailingPadKeys()
 NO_DROPOUT = _NoDropout()
 BF16 = _BFloat16()
 SAME_QKV = _SameQKV()
+SAME_QKV_OR_TRAILING_QUERY_PAD = _SameQKVOrTrailingQueryPad()
 HALF_PRECISION = _HalfPrecision()

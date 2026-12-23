@@ -7,6 +7,7 @@ import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 
 from xfuser.core.utils.runner_utils import log
+from xfuser.envs import get_device_name
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -261,92 +262,27 @@ def _check_load_result(
         )
 
 
+def is_json_prompt(prompt: str) -> bool:
+    """Whether a prompt is already Ideogram's JSON caption, which upsampling would rewrite."""
+    stripped = prompt.strip()
+    return stripped.startswith("{") and stripped.endswith("}")
+
+
 def _default_guidance_schedule(num_inference_steps: int) -> list[float]:
     polish_steps = min(3, num_inference_steps)
     return [7.0] * (num_inference_steps - polish_steps) + [3.0] * polish_steps
 
 
-@register_model("ideogram-ai/ideogram-v4")
-@register_model("ideogram-ai/ideogram-4-fp8")
-@register_model("CalamitousFelicitousness/Ideogram-4-bf16-Diffusers")
-@register_model("Ideogram-4")
-class xFuserIdeogram4Model(xFuserModel):
-    min_diffusers_version = "0.39.0"
+class IdeogramFP8LoadingMixin:
+    """Loading from Ideogram's FP8 checkpoints, shared by the Ideogram 4 and 4.6 runners.
 
-    # The transformer config states this too, and runtime_state re-checks it against the loaded
-    # model. Stated here so a Ulysses degree that cannot work is refused before the download.
-    attention_heads = 18
-    attention_head_dims = frozenset({256})
+    Those checkpoints store FP8 weights with per-row scales, and fuse each attention's
+    q/k/v projections into ``qkv`` and name its output projection ``o``. The paths here
+    convert them to the model's bf16 parameters.
+    """
 
-    load_support = LoadSupport(
-        meta_transformers=("transformer", "unconditional_transformer"),
-        # trust_remote_code hides text-encoder parameter names from manifest discovery.
-        meta_text_encoders=(),
-        replicated_meta=True,
-        routes=STANDARD_LOAD_ROUTES,
-    )
-    capabilities = ModelCapabilities(
-        ulysses_degree=True,
-        ring_degree=True,
-        use_cfg_parallel=True,
-        use_fp8_gemms=True,
-        use_fp4_gemms=True,
-        fully_shard_degree=True,
-        use_parallel_vae=True,
-        enable_tiling=True,
-        enable_slicing=True,
-    )
-    default_input_values = DefaultInputValues(
-        height=2048,
-        width=2048,
-        num_inference_steps=48,
-        max_sequence_length=2048,
-    )
-    settings = ModelSettings(
-        model_name="ideogram-ai/ideogram-4-fp8",
-        output_name="ideogram4",
-        model_output_type="image",
-        mod_value=16,
-        resolution_divisor=16,
-        fp8_gemm_module_list=[
-            "transformer.layers",
-            "unconditional_transformer.layers",
-        ],
-        fp4_gemm_module_list=[
-            "transformer.layers",
-            "unconditional_transformer.layers",
-        ],
-        fsdp_strategy={
-            "transformer": {"wrap_attrs": ["layers"]},
-            "unconditional_transformer": {"wrap_attrs": ["layers"]},
-        },
-    )
-
-    def _validate_args(self, input_args: dict) -> None:
-        super()._validate_args(input_args)
-        height = input_args["height"]
-        width = input_args["width"]
-        if height < 256 or width < 256:
-            raise ValueError(f"Ideogram 4 requires height and width of at least 256, got {height}x{width}.")
-
-    def _customize_settings(self, config) -> None:
-        super()._customize_settings(config)
-        # Ideogram-4 and ideogram-ai/ideogram-v4 are aliases of the default FP8 checkpoint.
-        if config.model not in ("Ideogram-4", "ideogram-ai/ideogram-v4"):
-            self.settings.model_name = config.model
-
-    def _load_fp8_transformer(
-        self,
-        model_id: str,
-        subfolder: str,
-    ):
-        from xfuser.model_executor.models.transformers.transformer_ideogram4 import (
-            get_ideogram4_transformer_wrapper_class,
-        )
-
-        transformer_class = get_ideogram4_transformer_wrapper_class()
+    def _load_fp8_transformer(self, transformer_class, model_id: str, subfolder: str):
         transformer = transformer_class.from_config(transformer_class.load_config(model_id, subfolder=subfolder))
-        transformer._install_xfuser_processors()
 
         state_dict = _load_sharded_safetensors(model_id, subfolder)
         state_dict = _convert_ideogram_fp8_transformer_keys(state_dict)
@@ -401,6 +337,83 @@ class xFuserIdeogram4Model(xFuserModel):
         log(f"Loaded {model_id}/text_encoder through the Ideogram FP8 converter.")
         return text_encoder
 
+
+@register_model("ideogram-ai/ideogram-v4")
+@register_model("ideogram-ai/ideogram-4-fp8")
+@register_model("CalamitousFelicitousness/Ideogram-4-bf16-Diffusers")
+@register_model("Ideogram-4")
+class xFuserIdeogram4Model(IdeogramFP8LoadingMixin, xFuserModel):
+    min_diffusers_version = "0.39.0"
+
+    # The transformer config states this too, and runtime_state re-checks it against the loaded
+    # model. Stated here so a Ulysses degree that cannot work is refused before the download.
+    attention_heads = 18
+    attention_head_dims = frozenset({256})
+
+    load_support = LoadSupport(
+        meta_transformers=("transformer", "unconditional_transformer"),
+        # trust_remote_code hides text-encoder parameter names from manifest discovery.
+        meta_text_encoders=(),
+        replicated_meta=True,
+        routes=STANDARD_LOAD_ROUTES,
+    )
+    capabilities = ModelCapabilities(
+        ulysses_degree=True,
+        ring_degree=True,
+        use_cfg_parallel=True,
+        use_fp8_gemms=True,
+        use_fp4_gemms=True,
+        fully_shard_degree=True,
+        use_parallel_vae=True,
+        enable_tiling=True,
+        enable_slicing=True,
+        # The joint [prompt; image] attention is ~16.4k image tokens at 2048² and ~65.5k at 4096²,
+        # what Sol-Attn's routing is for, on its hd256 rows. The prompt's KV blocks and its own
+        # query rows are computed exactly.
+        supports_sol_attention_backends=True,
+        # The transformers advance the per-step schedules once per forward, and the step multiplier
+        # counts both guidance branches, so a schedule can put the first steps on a dense backend.
+        use_hybrid_attn_schedule=True,
+    )
+    default_input_values = DefaultInputValues(
+        height=2048,
+        width=2048,
+        num_inference_steps=48,
+        max_sequence_length=2048,
+    )
+    settings = ModelSettings(
+        model_name="ideogram-ai/ideogram-4-fp8",
+        output_name="ideogram4",
+        model_output_type="image",
+        mod_value=16,
+        resolution_divisor=16,
+        fp8_gemm_module_list=[
+            "transformer.layers",
+            "unconditional_transformer.layers",
+        ],
+        fp4_gemm_module_list=[
+            "transformer.layers",
+            "unconditional_transformer.layers",
+        ],
+        fsdp_strategy={
+            "transformer": {"wrap_attrs": ["layers"]},
+            "unconditional_transformer": {"wrap_attrs": ["layers"]},
+        },
+    )
+
+    def _validate_args(self, input_args: dict) -> None:
+        super()._validate_args(input_args)
+        height = input_args["height"]
+        width = input_args["width"]
+        if height < 256 or width < 256:
+            raise ValueError(f"Ideogram 4 requires height and width of at least 256, got {height}x{width}.")
+
+    def _customize_settings(self, config) -> None:
+        super()._customize_settings(config)
+        # Ideogram-4 and ideogram-ai/ideogram-v4 are aliases of the default FP8 checkpoint.
+        if config.model not in ("Ideogram-4", "ideogram-ai/ideogram-v4"):
+            self.settings.model_name = config.model
+
     def _load_model(self) -> DiffusionPipeline:
         from xfuser.model_executor.models.transformers.transformer_ideogram4 import (
             get_ideogram4_transformer_wrapper_class,
@@ -417,8 +430,9 @@ class xFuserIdeogram4Model(xFuserModel):
                 transformer = self._meta_fp8_transformer(transformer_class, "transformer")
                 unconditional_transformer = self._meta_fp8_transformer(transformer_class, "unconditional_transformer")
             else:
-                transformer = self._load_fp8_transformer(model_id, "transformer")
+                transformer = self._load_fp8_transformer(transformer_class, model_id, "transformer")
                 unconditional_transformer = self._load_fp8_transformer(
+                    transformer_class,
                     model_id,
                     "unconditional_transformer",
                 )
@@ -464,19 +478,23 @@ class xFuserIdeogram4Model(xFuserModel):
             **pipeline_kwargs,
         )
 
-    @staticmethod
-    def _is_json_prompt(prompt: str) -> bool:
-        stripped = prompt.strip()
-        return stripped.startswith("{") and stripped.endswith("}")
-
     def _should_upsample_prompt(self, prompt: str | list[str]) -> bool:
         if self.pipe.prompt_enhancer_head is None:
             return False
         prompts = [prompt] if isinstance(prompt, str) else prompt
-        return all(not self._is_json_prompt(item) for item in prompts)
+        return all(not is_json_prompt(item) for item in prompts)
 
     def _get_compiled_pipe_components(self) -> list[str]:
         return ["transformer", "unconditional_transformer"]
+
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformers."""
+        return True
+
+    def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
+        # Every step runs the conditional and the unconditional transformer, on one rank unless
+        # CFG parallel puts them on two. Per-step schedules count forwards.
+        return 1 if self.config.use_cfg_parallel else 2
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         guidance_scale = input_args.get("guidance_scale")
@@ -492,7 +510,7 @@ class xFuserIdeogram4Model(xFuserModel):
             guidance_schedule=guidance_schedule,
             prompt_upsampling=self._should_upsample_prompt(input_args["prompt"]),
             max_sequence_length=input_args["max_sequence_length"],
-            generator=torch.Generator(device="cuda").manual_seed(input_args["seed"]),
+            generator=torch.Generator(device=get_device_name()).manual_seed(input_args["seed"]),
             output_type=input_args.get("output_type", "pil"),
         )
         return DiffusionOutput(images=output.images, pipe_args=input_args)

@@ -5,6 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from xfuser.config.attention_a2a import AttentionA2AConfig
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import (
     AttentionBackendType,
@@ -13,6 +14,11 @@ from xfuser.core.attention.spec import (
 )
 
 pytestmark = [pytest.mark.accelerator, pytest.mark.rocm]
+
+# The compiler backend of the tests that check only that Dynamo captures one graph.
+# AOTAutograd traces the custom ops as Inductor does, but generates and compiles no
+# kernels. The tests that compare compiled with eager or SDPA outputs keep Inductor.
+_CAPTURE_BACKEND = "aot_eager"
 
 # Backends whose kernel is an MHA v4 launcher.
 _MHA_V4_BACKENDS = frozenset(
@@ -56,6 +62,56 @@ def _run(backend, query, key, value, **kwargs):
 
 def _as_type(backend):
     return backend if isinstance(backend, AttentionBackendType) else AttentionBackendType[backend]
+
+
+@pytest.mark.parametrize(
+    "profile",
+    (
+        "e4m3-e4m3",
+        "int8-e4m3",
+        "mxfp8-e4m3",
+        "e4m3-mxfp6",
+        "mxfp6-e4m3",
+        "mxfp6-mxfp6",
+        "mxfp6-mxfp4",
+        "mxfp4-mxfp4",
+    ),
+)
+def test_attention_a2a_profile_matches_aiter_mha_v4_contract(profile):
+    from aiter.ops.mha_v4 import (
+        AttentionFormat,
+        AttentionPack,
+        AttentionScaleMode,
+        _resolve_raw_recipe,
+    )
+
+    config = AttentionA2AConfig(profile=profile)
+    native_fp8 = AttentionFormat.FP8_E4M3
+    formats = {
+        "int8": AttentionFormat.INT8,
+        "e4m3": native_fp8,
+        "mxfp8": native_fp8,
+        "mxfp4": AttentionFormat.MXFP4,
+        "mxfp6": AttentionFormat.MXFP6,
+    }
+    scale_modes = {
+        "f32_per_tensor": AttentionScaleMode.F32_PER_TENSOR,
+        "f32_per_channel": AttentionScaleMode.F32_PER_CHANNEL,
+        "e8m0_per_1x32": AttentionScaleMode.E8M0_PER_1X32,
+    }
+    qk_codec, _, v_codec = config.consumer_codecs
+    qk_format, v_format = formats[qk_codec], formats[v_codec]
+    expected_scales = tuple(scale_modes[mode] for mode in config.scale_modes)
+    plan = _resolve_raw_recipe(
+        qk_format,
+        qk_format,
+        v_format,
+        *expected_scales,
+        sparse=False,
+    )
+
+    assert plan.scale_modes == expected_scales
+    assert plan.v_pack == (AttentionPack.V_FOR_FP6_P if config.v_pack == "fp6_p" else AttentionPack.DEFAULT)
 
 
 def test_bf16_rows_route_to_mha_v4_while_aiter_stays_on_mha_v3():
@@ -103,9 +159,17 @@ def _require_mha_v4_aiter(backend_name, supported_arches=("gfx950",)):
 
     kernel_dir = Path(aiter.__file__).resolve().parent.parent / "hsa" / arch / "fmha_v4_fwd"
     kernel_name = backend_name.removeprefix("AITER_").lower()
-    candidates = [kernel_dir / f"fwd_hd128_{kernel_name}.co"]
+    kernel_names = [kernel_name]
+    if backend_name == "AITER_F6F6":
+        # AITER's all-MXFP6 contract shares the generic MXFP6 code object;
+        # the V format selects MXFP6 rather than FP8 at launch.
+        kernel_names.append("mxfp6")
+    if backend_name == "AITER_F4F4":
+        # AITER commented its separate f4f4 row out; F4F4 launches the MXFP4 object.
+        kernel_names.append("mxfp4")
+    candidates = [kernel_dir / f"fwd_hd128_{name}.co" for name in kernel_names]
     if arch == "gfx942":
-        candidates.append(kernel_dir / "MI300" / f"fwd_hd128_{kernel_name}.co")
+        candidates.extend(kernel_dir / "MI300" / f"fwd_hd128_{name}.co" for name in kernel_names)
     if not any(path.exists() for path in candidates):
         pytest.skip(f"AITER does not include the {arch} {kernel_name} FMHA kernel.")
 
@@ -130,38 +194,17 @@ def _require_mha_v4_recipe(backend_name):
         pytest.skip(f"Installed AITER has no kernel row for {backend_name}: {exc}")
 
 
-# Dense MXFP4 V returns garbage at any sequence length that is not a multiple of 128 on AITER
-# main: cosine against SDPA measures 0.040 at S=257 and -0.012 at S=129, while FP8 V and MXFP6 V
-# stay correct. AITER_MXFP4 stores V in MXFP4 and fails the same way. AITER's own
-# unaligned-sequence test asserts only eager==compiled and isfinite, so it does not catch this.
-_MXFP4_V_BACKENDS = ("AITER_F4F4", "AITER_F6F4", "AITER_MXFP4")
-
-
-def _mixed_attention_case(backend_name, sequence_length):
-    if backend_name in _MXFP4_V_BACKENDS and sequence_length % 128:
-        return pytest.param(
-            backend_name,
-            sequence_length,
-            marks=pytest.mark.xfail(
-                reason=(
-                    f"AITER dense MXFP4 V is numerically wrong at S={sequence_length} (S % 128 != 0); tracked upstream"
-                ),
-                strict=True,
-            ),
-        )
-    return pytest.param(backend_name, sequence_length)
-
-
 @pytest.mark.parametrize(
     ("backend_name", "sequence_length"),
     [
-        _mixed_attention_case(backend_name, sequence_length)
+        (backend_name, sequence_length)
         for sequence_length in (128, 257)
         for backend_name in (
             "AITER_BF16",
             "AITER_BF16FP8",
             "AITER_MXFP8",
             "AITER_F8F6",
+            "AITER_F6F6",
             "AITER_F6F4",
             "AITER_MXFP4",
             "AITER_F4F4",
@@ -197,6 +240,7 @@ def test_aiter_mixed_attention_matches_sdpa(backend_name, sequence_length):
         "AITER_BF16FP8",
         "AITER_MXFP8",
         "AITER_F8F6",
+        "AITER_F6F6",
         "AITER_F6F4",
         "AITER_MXFP4",
         "AITER_F4F4",
@@ -215,7 +259,7 @@ def test_aiter_mixed_attention_compiles_fullgraph(backend_name):
     def attention(query, key, value):
         return attention_function(query, key, value, dropout_p=0.0, is_causal=False)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -245,7 +289,7 @@ def test_aiter_mixed_attention_compiles_fullgraph_with_a_trailing_pad():
     def attention(query, key, value):
         return spec.run(query, key, value, call)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -277,6 +321,7 @@ def test_aiter_mxfp8_gqa_compiles_and_matches_sdpa():
         "AITER_BF16FP8",
         "AITER_MXFP8",
         "AITER_F8F6",
+        "AITER_F6F6",
         "AITER_F6F4",
         "AITER_MXFP4",
         "AITER_F4F4",
@@ -286,11 +331,8 @@ def test_aiter_mixed_attention_unequal_sequence_lengths(backend_name):
     _require_mha_v4_aiter(backend_name)
     _require_mha_v4_recipe(backend_name)
 
-    # The MXFP4-V rows require a full V tile. Keep Q and K unequal while
-    # respecting that kernel constraint; the other rows exercise a ragged K.
-    key_length = 256 if backend_name in _MXFP4_V_BACKENDS else 257
     query = torch.randn((2, 5, 128, 128), device="cuda", dtype=torch.bfloat16)
-    key = torch.randn((2, 5, key_length, 128), device="cuda", dtype=torch.bfloat16)
+    key = torch.randn((2, 5, 257, 128), device="cuda", dtype=torch.bfloat16)
     value = torch.randn_like(key)
     output, _ = _run(backend_name, query, key, value, dropout_p=0.0, is_causal=False)
 
@@ -306,6 +348,7 @@ def test_aiter_mixed_attention_unequal_sequence_lengths(backend_name):
         "AITER_MXFP8",
         "AITER_F8F6",
         "AITER_MXFP6",
+        "AITER_F6F6",
         "AITER_MXFP4",
     ],
 )
@@ -321,7 +364,7 @@ def test_aiter_mixed_cross_attention_compiles_fullgraph(backend_name):
     def attention(query, key, value):
         return attention_function(query, key, value, dropout_p=0.0, is_causal=False)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -337,7 +380,7 @@ def test_aiter_i8fp8_attention_compiles_fullgraph():
     def attention(query, key, value):
         return attention_function(query, key, value, dropout_p=0.0, is_causal=False)[0]
 
-    output = torch.compile(attention, fullgraph=True)(query, key, value)
+    output = torch.compile(attention, fullgraph=True, backend=_CAPTURE_BACKEND)(query, key, value)
     assert output.shape == query.shape
     assert torch.isfinite(output).all()
 
@@ -444,6 +487,7 @@ def test_mha_v4_refuses_several_packed_sequences():
         "AITER_BF16FP8",
         "AITER_MXFP8",
         "AITER_F8F6",
+        "AITER_F6F6",
         "AITER_F6F4",
         "AITER_MXFP4",
         "AITER_F4F4",
@@ -662,7 +706,44 @@ def test_mha_v4_serves_several_packed_sequences_on_the_bf16_rows():
         assert cosine > 0.99, f"sequence {b} of {valid}: {cosine}"
 
 
-@pytest.mark.parametrize("head_dim", [64, 256])
+def test_mha_v4_regroups_several_packed_sequences_in_one_graph():
+    """The regrouping must trace under torch.compile. An op whose output shape
+    depends on the lengths' values splits the graph at this call, in every
+    block of a model that batches ragged prompts (Qwen-Image-Edit's true CFG).
+
+    An empty sequence in the middle keeps the row search honest: its boundary
+    repeats, and the rows after it must still land in the last sequence."""
+    kernel = _mha_v4_kernel()
+    if not kernel.HAS_SEQLENS_K:
+        pytest.skip("this AITER cannot express per-batch key lengths")
+    fmt = next(fmt for fmt in kernel.FORMATS if fmt.name == "BF16")
+
+    torch.manual_seed(7)
+    heads, head_dim = 4, 128
+    padded, valid = 384, (300, 0, 137)
+    key = torch.randn((len(valid), padded, heads, head_dim), device="cuda", dtype=torch.bfloat16)
+    value = torch.randn_like(key)
+    call = AttnCall(varlen=VarlenPacking(**_packed_kwargs(valid, padded)))
+
+    # explain rather than fullgraph=True, which lets this break through.
+    explanation = torch._dynamo.explain(kernel._shorten_keys)(key, value, call, fmt)
+    assert explanation.graph_break_count == 0, [str(reason.reason) for reason in explanation.break_reasons]
+
+    # Compiled it scatters, eagerly it gathers: both must regroup the same rows.
+    compiled = torch.compile(kernel._shorten_keys, fullgraph=True)
+    for regroup in (kernel._shorten_keys, compiled):
+        with torch.no_grad():
+            short_key, short_value, lengths = regroup(key, value, call, fmt)
+
+        assert lengths.tolist() == list(valid)
+        assert lengths.dtype == torch.int32
+        assert short_key.shape == (len(valid), max(valid), heads, head_dim)
+        for b, n in enumerate(valid):
+            assert torch.equal(short_key[b, :n], key[b, :n])
+            assert torch.equal(short_value[b, :n], value[b, :n])
+
+
+@pytest.mark.parametrize("head_dim", [64])
 def test_mha_v4_falls_back_to_v3_off_head_dim_128(head_dim):
     """LTX-2 pairs 128-wide video blocks with 64-wide audio ones under one
     backend selection, so refusing the odd widths would make the family
@@ -689,6 +770,68 @@ def test_mha_v4_falls_back_to_v3_off_head_dim_128(head_dim):
 
     torch.testing.assert_close(output, reference, rtol=2e-2, atol=2e-2)
     assert softmax_lse is not None, "the fallback must still produce an LSE"
+
+
+@pytest.mark.parametrize("sequence_length", [256, 300])
+@pytest.mark.parametrize(
+    ("backend_name", "min_cosine"),
+    [
+        ("AITER_BF16", None),
+        ("AITER_MXFP8", 0.99),
+        ("AITER_F6F6", 0.99),
+        ("AITER_MXFP4", 0.95),
+        ("AITER_F4F4", 0.95),
+    ],
+)
+def test_mha_v4_serves_head_dim_256_where_aiter_ships_it(backend_name, min_cosine, sequence_length):
+    """Ideogram's 256-wide heads run on MHA v4 where the installed AITER has the row.
+
+    The row's accepts must admit the width, so the call reaches MHA v4 rather than the
+    v3 fallback, and the output must match SDPA. The LSE must come back too, since ring
+    attention merges on it; BF16's is checked against the reference value.
+    """
+    _require_mha_v4_aiter(backend_name)
+    kernel = _mha_v4_kernel()
+    if 256 not in kernel.SERVED_HEAD_DIMS.get(backend_name, ()):
+        pytest.skip(f"The installed AITER has no head-dim-256 {backend_name} row on this GPU.")
+
+    torch.manual_seed(1234)
+    shape = (1, 6, sequence_length, 256)
+    query = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+    key = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+    value = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+
+    spec = registry.get(_as_type(backend_name))
+    spec.resolved()
+    assert spec.rejects(query, key, value, AttnCall()) is None, "accepts must admit head dim 256 here"
+
+    with torch.no_grad():
+        reference = F.scaled_dot_product_attention(query, key, value)
+        output, lse = spec.run(query, key, value, AttnCall(needs_lse=True))
+
+    assert output.shape == reference.shape
+    assert lse is not None and lse.shape == (1, 6, sequence_length)
+    if min_cosine is None:
+        torch.testing.assert_close(output, reference, rtol=2e-2, atol=2e-2)
+        scores = query.float() @ key.float().transpose(-1, -2) / 256**0.5
+        torch.testing.assert_close(lse.float(), torch.logsumexp(scores, dim=-1), rtol=1e-2, atol=1e-2)
+    else:
+        cosine = F.cosine_similarity(output.float().flatten(), reference.float().flatten(), dim=0).item()
+        assert cosine > min_cosine
+
+
+def test_mha_v4_head_dims_follow_the_installed_aiter():
+    """The served head dims are AITER's own answer, so a row without a 256 kernel keeps refusing it."""
+    _require_mha_v4_aiter("AITER_BF16")
+    from aiter.ops.mha_v4 import _mha_v4_dense_kv_tile
+
+    kernel = _mha_v4_kernel()
+    for fmt in kernel.FORMATS:
+        if not fmt.dense:
+            continue
+        served = kernel.SERVED_HEAD_DIMS[f"AITER_{fmt.name}"]
+        assert 128 in served
+        assert (256 in served) == bool(_mha_v4_dense_kv_tile(kernel._operands(fmt), 256))
 
 
 def test_mha_v4_fallback_lse_keeps_batch_major_layout_under_padding():

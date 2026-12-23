@@ -12,6 +12,9 @@ _FA3 = "flash_attn_interface:flash_attn_func"
 _FA3_VARLEN = "flash_attn_interface:flash_attn_varlen_func"
 _FA4 = "flash_attn.cute.interface:flash_attn_func"
 _FA4_VARLEN = "flash_attn.cute.interface:flash_attn_varlen_func"
+# Only the FP4 fork of FAv4 has this kernel. Upstream FAv4 has _FA4 too, but
+# its flash_attn_func does not accept the FP4 scale factors.
+_FA4_FP4_KERNEL = "flash_attn.cute.flash_fwd_sm100_fp4:FlashAttentionForwardSm100"
 _FP4_QUANT = "xfuser.core.distributed.fp4_quantize:quantize_qk_to_fp4"
 
 SPECS = [
@@ -50,6 +53,10 @@ SPECS = [
         ring=NEVER,
         low_precision=True,
         accepts=NO_VARLEN,
-        requires=PLATFORM("cuda") & CUDA_CAPABILITY((10, 0)) & SYMBOL(_FA4) & SYMBOL(_FP4_QUANT),
+        requires=PLATFORM("cuda")
+        & CUDA_CAPABILITY((10, 0))
+        & SYMBOL(_FA4)
+        & SYMBOL(_FA4_FP4_KERNEL)
+        & SYMBOL(_FP4_QUANT),
     ),
 ]

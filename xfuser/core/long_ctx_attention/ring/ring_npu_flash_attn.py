@@ -19,7 +19,7 @@ if envs._is_npu():
         from yunchang.ring.ring_npu_flash_attn import RingNpuFlashAttnFunc
     except ImportError as e:
         raise ImportError(
-            "xDiT ring attention on NPU requires a yunchang build that provides "
+            "xFuserLongContextAttention on NPU requires a yunchang build that provides "
             "`yunchang.ring.utils.update_npu_out`, which is not in any PyPI "
             "release. Install it with: pip install "
             "'yunchang @ git+https://github.com/feifeibear/long-context-attention.git@56118e0'"

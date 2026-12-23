@@ -1,16 +1,59 @@
 import os
 import torch
-import diffusers
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
-from packaging import version
+
+# Opt-in torch.cuda.* -> torch.npu.* auto-migration: with XDIT_NPU_AUTOMIGRATION=1
+# and torch_npu present, importing torch_npu.contrib.transfer_to_npu aliases the
+# device APIs so the library's torch.cuda.* call sites run on NPU untouched. It is
+# imported before any other device probe, and is off by default so a CUDA host with
+# torch_npu keeps CUDA semantics. Device selection (get_device/get_platform) does
+# not depend on the alias.
+
+
+def _automigration_opt_in() -> bool:
+    """Whether the cuda->npu alias was requested (only the exact value "1")."""
+    return os.environ.get("XDIT_NPU_AUTOMIGRATION", "0") == "1"
+
+
+def _npu_runtime_available() -> bool:
+    """Whether an Ascend NPU runtime is importable and usable; never raises."""
+    try:
+        return bool(hasattr(torch, "npu") and torch.npu.is_available())
+    except Exception:
+        # torch_npu importable but CANN/ACL init raised: treat as no NPU.
+        return False
+
+
+def _install_npu_automigration() -> bool:
+    """Install the cuda->npu alias when opted in on an NPU host; True only if installed."""
+    if not _automigration_opt_in():
+        return False
+    if not _npu_runtime_available():
+        return False
+    try:
+        from torch_npu.contrib import transfer_to_npu  # noqa: F401
+    except Exception as exc:
+        raise RuntimeError(
+            "XDIT_NPU_AUTOMIGRATION=1 was set but torch_npu.contrib.transfer_to_npu "
+            "could not be imported; install a torch_npu build that provides it, or "
+            "unset XDIT_NPU_AUTOMIGRATION."
+        ) from exc
+    return True
+
+
+_cuda_aliased = _install_npu_automigration()
+
+import diffusers  # noqa: E402
+from collections.abc import MutableMapping  # noqa: E402
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional  # noqa: E402
+from packaging import version  # noqa: E402
 
 try:
     import torch_musa
 except ModuleNotFoundError:
     pass
 
-from xfuser.compat import declared_floor, version_at_least
-from xfuser.logger import init_logger
+from xfuser.compat import declared_floor, version_at_least  # noqa: E402
+from xfuser.logger import init_logger  # noqa: E402
 
 logger = init_logger(__name__)
 
@@ -30,7 +73,7 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     # used in distributed environment to determine the master address
     "MASTER_ADDR": lambda: os.getenv("MASTER_ADDR", ""),
     # used in distributed environment to manually set the communication port
-    "MASTER_PORT": lambda: (int(os.getenv("MASTER_PORT", "0")) if "MASTER_PORT" in os.environ else None),
+    "MASTER_PORT": lambda: int(os.getenv("MASTER_PORT", "0")) if "MASTER_PORT" in os.environ else None,
     # path to cudatoolkit home directory, under which should be bin, include,
     # and lib directories.
     "CUDA_HOME": lambda: os.environ.get("CUDA_HOME", None),
@@ -41,6 +84,8 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     "CUDA_VISIBLE_DEVICES": lambda: os.environ.get("CUDA_VISIBLE_DEVICES", None),
     # this is used for configuring the default logging level
     "XDIT_LOGGING_LEVEL": lambda: os.getenv("XDIT_LOGGING_LEVEL", "INFO"),
+    # opt in to the torch.cuda.* -> torch.npu.* auto-migration (off by default)
+    "XDIT_NPU_AUTOMIGRATION": lambda: os.environ.get("XDIT_NPU_AUTOMIGRATION", "0"),
     # this is used to set the static scale for AITER FP8 attention when descale vectors are used
     "AITER_FP8_STATIC_SCALE_WITH_DESCALE": lambda: os.environ.get("XFUSER_AITER_FP8_STATIC_SCALE_WITH_DESCALE", None),
     "AITER_SAGE_V2_BLOCK_R": lambda: os.environ.get("XFUSER_AITER_SAGE_V2_BLOCK_R", "128"),
@@ -58,16 +103,34 @@ environment_variables: Dict[str, Callable[[], Any]] = {
     #       quantise and broadcast work, at the cost of a second shard resident.
     # These are reclaimable file-backed pages that the fill drops as it finishes each shard.
     "XDIT_WARM_SHARDS": lambda: os.environ.get("XDIT_WARM_SHARDS", "2"),
+    # SDMA transport (xfuser/core/distributed/sdma): a prebuilt library to load instead of building
+    # transport.hip on first use; how long a flag wait may take before the process aborts with a log
+    # of what was missing; and whether to run on GPU architectures the transport is not validated on.
+    "XDIT_SDMA_LIB": lambda: os.environ.get("XDIT_SDMA_LIB", ""),
+    "XDIT_SDMA_WAIT_S": lambda: os.environ.get("XDIT_SDMA_WAIT_S", "30"),
+    "XDIT_SDMA_ALLOW_UNTESTED": lambda: os.environ.get("XDIT_SDMA_ALLOW_UNTESTED", "0"),
+    # Convolution of the sharded VAE decode (--parallel_vae_impl sharded): empty uses AITER's FlyDSL
+    # implicit-GEMM conv when available, "triton" forces the built-in Triton kernel, "module:function" names
+    # another conv with flydsl_conv_implicit's signature.
+    "XDIT_VAE_SHARDED_CONV": lambda: os.environ.get("XDIT_VAE_SHARDED_CONV", ""),
+    # "0" keeps the Wan and Qwen-Image-2.1 VAEs on their own decoder where the parallel VAE is off, instead of
+    # the sharded decode's kernels on one rank.
+    "XDIT_VAE_SHARDED_SINGLE_RANK": lambda: os.environ.get("XDIT_VAE_SHARDED_SINGLE_RANK", "1"),
 }
 
 
 def _is_hip():
-    # A ROCm or CUDA build of torch can run with no visible GPU.
-    return torch.version.hip is not None and torch.cuda.is_available()
+    # A ROCm or CUDA build of torch can run with no visible GPU. The transfer_to_npu
+    # alias makes torch.cuda.is_available() report the NPU, so a ROCm-build torch with
+    # torch_npu would look like an AMD GPU; exclude it while aliased, as for _is_cuda().
+    return torch.version.hip is not None and torch.cuda.is_available() and not _cuda_aliased
 
 
 def _is_cuda():
-    return torch.version.cuda is not None and torch.cuda.is_available()
+    # The transfer_to_npu alias makes torch.cuda.is_available() report the NPU, so
+    # a CUDA-build torch with torch_npu would look like an NVIDIA GPU; exclude it
+    # while aliased. Device selection stays truthful without the alias.
+    return torch.version.cuda is not None and torch.cuda.is_available() and not _cuda_aliased
 
 
 def _is_musa():
@@ -82,12 +145,16 @@ def _is_mps():
     return torch.backends.mps.is_available()
 
 
-def _is_npu():
-    try:
-        if hasattr(torch, "npu") and torch.npu.is_available():
-            return True
-    except ModuleNotFoundError:
-        return False
+def _is_npu() -> bool:
+    """Whether NPU is the effective device (runtime available, no GPU preferred)."""
+    return _npu_runtime_available() and not (_is_cuda() or _is_hip() or _is_musa() or _is_mps())
+
+
+def get_timing_module():
+    """The torch submodule whose Event/synchronize/memory_* the effective device uses."""
+    if _is_npu():
+        return torch.npu
+    return torch.cuda
 
 
 def get_device(local_rank: int) -> torch.device:
@@ -190,6 +257,49 @@ except (AttributeError, ModuleNotFoundError):
     pass
 
 
+class _LazyPackagesInfo(MutableMapping):
+    """Map each package key to the result of its check.
+
+    A check runs when a caller first reads its key, and the mapping keeps the
+    result. Thus importing a module that holds this mapping does not run the
+    checks. Some checks query the device, which initializes the GPU runtime,
+    and they must run after the process selects its device.
+    """
+
+    def __init__(self, checks: Dict[str, Callable[[], Any]]):
+        self._checks = dict(checks)
+        self._results: Dict[str, Any] = {}
+
+    def __getitem__(self, key):
+        if key not in self._results:
+            # An unknown key raises KeyError, as in a dict.
+            self._results[key] = self._checks[key]()
+        return self._results[key]
+
+    def __setitem__(self, key, value):
+        self._results[key] = value
+
+    def __delitem__(self, key):
+        if key not in self:
+            raise KeyError(key)
+        self._checks.pop(key, None)
+        self._results.pop(key, None)
+
+    def __contains__(self, key):
+        # Do not run the check: a membership test only asks for the key.
+        return key in self._checks or key in self._results
+
+    def __iter__(self):
+        return iter(dict.fromkeys([*self._checks, *self._results]))
+
+    def __len__(self):
+        return len(self._checks.keys() | self._results.keys())
+
+    def __repr__(self):
+        pending = [key for key in self._checks if key not in self._results]
+        return f"{type(self).__name__}({self._results!r}, pending={pending!r})"
+
+
 class PackagesEnvChecker:
     _instance = None
 
@@ -200,38 +310,38 @@ class PackagesEnvChecker:
         return cls._instance
 
     def initialize(self):
-        packages_info = {}
-        packages_info["has_aiter"] = self.check_aiter()
-        packages_info["has_flash_attn"] = self.check_flash_attn()
-        packages_info["has_flash_attn_3"] = self._check_flash_attn_3()
-        packages_info["has_flash_attn_4"] = self._check_flash_attn_4()
-        packages_info["has_flash_attn_4_fp4"] = self._check_flash_attn_4_fp4()
-        packages_info["has_transformer_engine"] = self.check_transformer_engine()
-        packages_info["has_sage"] = self._check_sage()
-        packages_info["has_flex_block_attn"] = self._check_flex_block_attn()
-        packages_info["has_long_ctx_attn"] = self.check_long_ctx_attn()
-        packages_info["diffusers_version"] = self.check_diffusers_version()
-        packages_info["has_npu_flash_attn"] = self.check_npu_flash_attn()
-        self.packages_info = packages_info
+        # Do not run the checks here. Modules import this checker, and some
+        # checks query the device (see _LazyPackagesInfo).
+        self.packages_info = _LazyPackagesInfo(
+            {
+                "has_aiter": self.check_aiter,
+                "has_flash_attn": self.check_flash_attn,
+                "has_flash_attn_3": self._check_flash_attn_3,
+                "has_flash_attn_4": self._check_flash_attn_4,
+                "has_npu_flash_attn": self.check_npu_flash_attn,
+            }
+        )
 
     def check_aiter(self):
-        """
-        Checks whether ROCm AITER library is installed
-        """
+        """Return True if the device has an AITER architecture and AITER loads."""
+        if _is_npu():
+            # AITER is ROCm/CUDA-only; its arch probes read gcnArchName (None on NPU).
+            return False
         if not torch.cuda.is_available():
             return False
-        if not self._on_mi3xx() and not self._on_rdna4():
+        if not self._on_mi3xx() and not self._on_rdna4() and not self._on_gfx1250():
             return False
-        try:
-            import aiter
+        # Import here: xfuser.core imports this module when it loads.
+        from xfuser.core.utils.aiter_imports import import_failure_reason, load_aiter
 
+        if load_aiter() is not None:
             return True
-        except:
-            if _is_hip():
-                logger.warning(
-                    'Using AMD GPUs, but library "aiter" is not installed, defaulting to other attention mechanisms'
-                )
-            return False
+        if _is_hip():
+            logger.warning(
+                "Using AMD GPUs, but AITER is not available (%s), defaulting to other attention mechanisms",
+                import_failure_reason("aiter"),
+            )
+        return False
 
     def check_flash_attn(self):
         if not torch.cuda.is_available():
@@ -277,87 +387,6 @@ class PackagesEnvChecker:
         except:
             return False
 
-    def _check_flash_attn_4_fp4(self):
-        if not torch.cuda.is_available() or _is_hip():
-            return False
-        try:
-            major, _ = torch.cuda.get_device_capability()
-            if major < 10:
-                return False
-            from flash_attn.cute.flash_fwd_sm100_fp4 import FlashAttentionForwardSm100  # noqa: F401
-
-            # TVM-FFI must be enabled for CUTE tensors (FP4 quantized Q/K)
-            # to be passed through the cutlass-dsl compiled kernel.
-            os.environ.setdefault("CUTE_DSL_ENABLE_TVM_FFI", "1")
-            return True
-        except:
-            return False
-
-    @staticmethod
-    def _install_flash_attn_3_shim_for_transformer_engine() -> None:
-        """TE imports ``flash_attn_3.flash_attn_interface``; wheels often expose only ``flash_attn_interface``."""
-        import sys
-        import types
-
-        if "flash_attn_3.flash_attn_interface" in sys.modules:
-            return
-        try:
-            import flash_attn_interface as _fai
-        except ImportError:
-            return
-        if "flash_attn_3" not in sys.modules:
-            sys.modules["flash_attn_3"] = types.ModuleType("flash_attn_3")
-        sys.modules["flash_attn_3.flash_attn_interface"] = _fai
-
-    def check_transformer_engine(self):
-        import sys
-
-        if not torch.cuda.is_available() or _is_hip():
-            return False
-        self._install_flash_attn_3_shim_for_transformer_engine()
-        if "flash_attn_3.flash_attn_interface" not in sys.modules:
-            return False
-        try:
-            from transformer_engine.pytorch import DotProductAttention, fp8_autocast  # noqa: F401
-            from transformer_engine.common import recipe  # noqa: F401
-
-            return True
-        except ImportError:
-            return False
-
-    def _check_sage(self):
-        try:
-            from sageattention import sageattn
-
-            return True
-        except:
-            return False
-
-    def _check_flex_block_attn(self):
-        try:
-            from flex_block_attn import flex_block_attn_func
-
-            return True
-        except:
-            return False
-
-    def check_long_ctx_attn(self):
-        if not (torch.cuda.is_available() or _is_npu()):
-            return False
-        try:
-            from yunchang import (
-                set_seq_parallel_pg,
-                ring_flash_attn_func,
-                UlyssesAttention,
-                LongContextAttention,
-                LongContextAttentionQKVPacked,
-            )
-
-            return True
-        except ImportError:
-            logger.warning('Ring Flash Attention library "yunchang" not found, using pytorch attention implementation')
-            return False
-
     def check_diffusers_version(self):
         if version.parse(version.parse(diffusers.__version__).base_version) < version.parse("0.30.0"):
             raise RuntimeError(
@@ -380,48 +409,69 @@ class PackagesEnvChecker:
         return self.packages_info
 
     def _on_mi3xx(self):
+        if _is_npu():
+            # NPU has no gcnArchName/ROCm generation.
+            return False
         device = torch.cuda.current_device()
         gcn_arch_name = torch.cuda.get_device_properties(device).gcnArchName
         return any(arch in gcn_arch_name for arch in ["gfx950", "gfx942"])
 
     def _on_rdna4(self):
+        if _is_npu():
+            # NPU has no gcnArchName/ROCm generation.
+            return False
         device = torch.cuda.current_device()
         gcn_arch_name = torch.cuda.get_device_properties(device).gcnArchName
         return any(arch in gcn_arch_name for arch in ["gfx1200", "gfx1201"])
+
+    def _on_gfx1250(self):
+        if _is_npu():
+            # NPU has no gcnArchName/ROCm generation.
+            return False
+        device = torch.cuda.current_device()
+        gcn_arch_name = torch.cuda.get_device_properties(device).gcnArchName
+        return "gfx1250" in gcn_arch_name
 
 
 PACKAGES_CHECKER = PackagesEnvChecker()
 _TORCH_GROUPNORM = torch.nn.GroupNorm
 
 
-def restore_torch_group_norm_for_distvae() -> bool:
-    """Restore torch GroupNorm when xDiT's ROCm setup replaced it with AITER's.
+def bind_group_norm(use_aiter: bool) -> None:
+    """Bind the GroupNorm class that the modules built after this one use.
 
-    DistVAE discovers norms to shard by their torch type. This must run before a VAE intended
-    for sharding is built, while xDiT is still validating its environment.
+    AITER's kernel is the faster of the two run eagerly, so a run takes it
+    unless it needs the torch class: DistVAE identifies the layers to shard by
+    that type, and AITER's is an opaque custom op that Inductor cannot fuse
+    across.  A caller settles this before it builds its model, because rebinding
+    the class leaves the modules that exist already on the implementation they
+    were built with.
+
+    Asking for AITER off ROCm, or without AITER installed, keeps torch's.
     """
-    if torch.nn.GroupNorm.__module__ != "aiter.ops.groupnorm":
-        return False
-    torch.nn.GroupNorm = _TORCH_GROUPNORM
-    return True
+    if not use_aiter:
+        torch.nn.GroupNorm = _TORCH_GROUPNORM
+        return
+    GroupNorm = aiter_group_norm()
+    if GroupNorm is None:
+        return
+    torch.nn.GroupNorm = GroupNorm
+    logger.info("Using AITER GroupNorm as torch.nn.GroupNorm")
 
 
-def _setup_rocm_libraries():
-    if PACKAGES_CHECKER.packages_info.get("has_aiter", False):
-        try:
-            from aiter.ops.groupnorm import GroupNorm
+def aiter_group_norm():
+    """AITER's GroupNorm class (same constructor as torch's) on ROCm with AITER installed, else None."""
+    if not _is_hip() or not PACKAGES_CHECKER.packages_info.get("has_aiter", False):
+        return None
+    from xfuser.core.utils.aiter_imports import load_aiter
 
-            torch.nn.GroupNorm = GroupNorm
-            logger.info("Using AITER GroupNorm as torch.nn.GroupNorm")
-        except ImportError:
-            logger.warning(
-                "Using AITER but AITER GroupNorm is not available, please update AITER. "
-                "Defaulting to torch GroupNorm implementation"
-            )
-
-
-if _is_hip():
-    _setup_rocm_libraries()
+    GroupNorm = getattr(load_aiter("aiter.ops.groupnorm"), "GroupNorm", None)
+    if GroupNorm is None:
+        logger.warning(
+            "Using AITER but AITER GroupNorm is not available, please update AITER. "
+            "Defaulting to torch GroupNorm implementation"
+        )
+    return GroupNorm
 
 
 def __getattr__(name):

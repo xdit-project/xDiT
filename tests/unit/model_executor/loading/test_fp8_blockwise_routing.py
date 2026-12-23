@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+import torch
 
 from xfuser.model_executor.models.runner_models.loading import (
     placement,
@@ -22,6 +23,17 @@ from xfuser.model_executor.models.runner_models.loading.fp8_backends import (
     Fp8BackendCapabilities,
     select_blockwise_fp8_backend,
 )
+
+
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
 
 
 def backends(model):
@@ -156,7 +168,7 @@ def test_wan_fp8_only_second_transformer_uses_blockwise_backend(monkeypatch):
     block = object()
     quantize(block, 0)
 
-    assert adapter.calls == [(block, "cuda:3")]
+    assert adapter.calls == [(block, torch.device("cuda", 3))]
     assert model.format_backend.calls == []
 
 
@@ -262,11 +274,39 @@ def test_fp4_target_keeps_precision_overrides_in_fp4_owner(monkeypatch):
                 "fp8_layers": ("attn.proj",),
                 "fp8_suffix_layers": (".net.0.proj",),
                 "hybrid": False,
-                "device": "cuda:1",
+                "device": torch.device("cuda", 1),
             },
         )
     ]
     assert adapter.calls == []
+
+
+def test_stage_local_block_uses_global_checkpoint_path_and_policy_index():
+    adapter = RecordingAdapter()
+    format_adapter = RecordingFormatAdapter()
+    model = _hybrid_model(
+        adapter=adapter,
+        format_adapter=format_adapter,
+        overrides=("0.wrong", "7.attn.proj"),
+    )
+    block = SimpleNamespace(
+        _xfuser_checkpoint_fqn="blocks.7",
+        _xfuser_checkpoint_block_index=7,
+    )
+    component = SimpleNamespace(blocks=[block])
+
+    quantize = shard.build_block_quantize_fn(
+        runtime(model),
+        "transformer",
+        ["blocks"],
+        local_rank=1,
+        component=component,
+    )
+    quantize(block, 0)
+
+    call_block, call_kwargs = format_adapter.calls[0]
+    assert call_block is block
+    assert call_kwargs["fp8_layers"] == ("attn.proj",)
 
 
 @pytest.mark.parametrize(
@@ -313,7 +353,7 @@ def test_blockwise_fp4_and_int8_route_through_format_adapter(
     block = object()
     quantize(block, 2)
 
-    expected = {"device": "cuda:2"}
+    expected = {"device": torch.device("cuda", 2)}
     if format_name == "fp4":
         expected.update(
             fp8_layers=("attn",),
@@ -353,7 +393,7 @@ def test_blockwise_exact_component_target_routes_wrapped_blocks():
     call_block, call_kwargs = adapter.calls[0]
     filter_fn = call_kwargs.pop("filter_fn")
     assert filter_fn(object(), "anything")
-    assert [(call_block, call_kwargs)] == [(block, {"device": "cuda:1"})]
+    assert [(call_block, call_kwargs)] == [(block, {"device": torch.device("cuda", 1)})]
 
 
 def _targeted_block_model(*, format_adapter, fp4=(), int8=(), fp8=()):
@@ -577,7 +617,7 @@ def test_eager_narrow_fp4_target_converts_broad_fp8_remainder(
     module, kwargs = fp8_calls[0]
     filter_fn = kwargs.pop("filter_fn")
     assert module is broad_module
-    assert kwargs == {"device": "cuda:1"}
+    assert kwargs == {"device": torch.device("cuda", 1)}
     assert not filter_fn(object(), "0.attn.proj")
     assert filter_fn(object(), "0.mlp.proj")
     assert filter_fn(object(), "1.attn.proj")
@@ -663,6 +703,22 @@ def test_fsdp_sharded_fp8_only_torchao_target_needs_patches():
     adapter = SimpleNamespace(backend=QuantizationBackend.TORCHAO)
 
     assert backends(model).places_torchao_tensor_subclass_under_fsdp2(adapter)
+
+
+@pytest.mark.parametrize(
+    ("prefers", "fully_shard_degree", "expected"),
+    [(True, 1, True), (True, 2, False), (False, 1, False)],
+)
+def test_fp8_row_scales_where_preferred_and_not_under_fsdp2(monkeypatch, prefers, fully_shard_degree, expected):
+    from xfuser.core.utils import runner_utils
+
+    monkeypatch.setattr(runner_utils, "prefers_fp8_row_scales", lambda: prefers)
+    model = _fsdp_patch_model(
+        strategy={"transformer_2": {"wrap_attrs": ["blocks"]}},
+        fully_shard_degree=fully_shard_degree,
+    )
+
+    assert backends(model)._fp8_row_scales() is expected
 
 
 @pytest.mark.parametrize(
@@ -784,7 +840,7 @@ def test_backend_preflight_uses_component_target_requirement(monkeypatch):
         lambda: Fp8BackendCapabilities(),
     )
 
-    def select_backend(contract, *, capabilities):
+    def select_backend(contract, *, capabilities, row_scales):
         return adapter
 
     monkeypatch.setattr(
@@ -970,7 +1026,7 @@ def test_eager_fp4_routes_fp8_only_module_by_hardware(
 
     assert adapter.backend is expected_fp8_backend, platform
     assert [call[0] for call in fp4_calls] == [fp4_module]
-    assert fp8_calls == [(fp8_module, {"device": "cuda:2"})]
+    assert fp8_calls == [(fp8_module, {"device": torch.device("cuda", 2)})]
 
 
 def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
@@ -991,6 +1047,7 @@ def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
             encoder=post_load_module,
         )
     )
+    pipe.components = {}
     pipe.to = lambda _device: pipe
     model = SimpleNamespace(
         config=SimpleNamespace(
@@ -1031,4 +1088,4 @@ def test_streamed_fp8_target_does_not_skip_disjoint_target_in_component(
 
     placement.place_pipeline_components(runtime(model))
 
-    assert fp8_calls == [(post_load_module, {"device": "cuda:0"})]
+    assert fp8_calls == [(post_load_module, {"device": torch.device("cuda", 0)})]

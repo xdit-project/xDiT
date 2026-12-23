@@ -1,20 +1,17 @@
-from dataclasses import dataclass, fields
-from typing import List, Optional, Union
+from dataclasses import dataclass, field, fields
+from typing import List, Optional, Tuple, Union
 
 import torch
 from packaging import version
 
 from xfuser.compat import declared_floor, version_at_least
-from xfuser.envs import CUDA_VERSION, PACKAGES_CHECKER, TORCH_VERSION
+from xfuser.config.attention_a2a import AttentionA2AConfig
+from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
+from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+from xfuser.envs import CUDA_VERSION
 from xfuser.logger import init_logger
 
 logger = init_logger(__name__)
-
-env_info = PACKAGES_CHECKER.get_packages_info()
-HAS_LONG_CTX_ATTN = env_info["has_long_ctx_attn"]
-
-DEFAULT_FP8_COMMS_SAFETY_FACTOR = 0.85
-HAS_FLASH_ATTN = env_info["has_flash_attn"]
 
 
 def check_packages():
@@ -29,14 +26,6 @@ def check_env():
     # https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/cudagraph.html
     if CUDA_VERSION < version.parse("11.3"):
         raise RuntimeError("NCCL CUDA Graph support requires CUDA 11.3 or above")
-    if TORCH_VERSION < version.parse("2.2.0"):
-        # https://pytorch.org/blog/accelerating-pytorch-with-cuda-graphs/
-        raise RuntimeError(
-            "CUDAGraph with NCCL support requires PyTorch 2.2.0 or above. "
-            "If it is not released yet, please install nightly built PyTorch "
-            "with `pip3 install --pre torch torchvision torchaudio --index-url "
-            "https://download.pytorch.org/whl/nightly/cu121`"
-        )
 
 
 @dataclass
@@ -53,6 +42,8 @@ class RuntimeConfig:
     use_cuda_graph: bool = False
     use_hybrid_attn_schedule: bool = False
     use_parallel_vae: bool = False
+    runner_managed_parallel_vae: bool = False
+    runner_managed_torch_compile: bool = False
     use_profiler: bool = False
     use_torch_compile: bool = False
     use_onediff: bool = False
@@ -61,13 +52,21 @@ class RuntimeConfig:
     use_fbcache: bool = False
     attention_backend: Optional[str] = None
     cross_attention_backend: Optional[str] = None
+    mha_v4_kv_splits: Union[str, int] = 1
     spargeattn_reorder_sequence: bool = True
     use_spargeattn_static_block_mask: bool = True
     spargeattn_simthreshold: float = 0.3
     spargeattn_cdfthreshold: float = 0.92
-    use_spargeattn_head_balance: bool = False
-    # Sol-Attn. kv_splits "auto" is 4 on SM90 CuTe for sequences of at least
-    # 65536 tokens, and 1 otherwise. sink_start None keeps a sink on the suffix.
+    use_sparseattn_head_balance: bool = False
+    # Block-sparse tile as (q_tile, kv_tile). None takes each recipe's default.
+    sparseattn_block_size: Optional[Tuple[int, int]] = None
+    # AITER MHA v4 Sol-Attn (the AITER_*_SOL backends).
+    solattn_beta: float = 0.5
+    solattn_beta_schedule: Optional[str] = None
+    solattn_tilt_rank: int = 0
+    # NVIDIA Sol-Attn (the SOL_ATTN backend). kv_splits "auto" is 4 on SM90
+    # CuTe for sequences of at least 65536 tokens, and 1 otherwise. sink_start
+    # None keeps a sink on the suffix.
     sol_attn_tau: float = 0.2
     sol_attn_thresh_type: str = "exact"
     sol_attn_kv_splits: str = "auto"
@@ -85,8 +84,13 @@ class RuntimeConfig:
     use_fp8_comms: bool = False
     fp8_comms_scale: Optional[float] = None
     fp8_comms_safety_factor: float = DEFAULT_FP8_COMMS_SAFETY_FACTOR
+    attention_a2a: AttentionA2AConfig = field(default_factory=AttentionA2AConfig)
+    pre_attention_monokernel: bool = False
+    ulysses_a2a: UlyssesA2AConfig = field(default_factory=UlyssesA2AConfig)
 
     def __post_init__(self):
+        if self.warmup_steps < 0:
+            raise ValueError("warmup_steps must be greater than or equal to 0")
         check_packages()
         if self.use_cuda_graph:
             check_env()
@@ -135,6 +139,8 @@ class SequenceParallelConfig:
     ring_degree: Optional[int] = None
     shard_dit: bool = False
     dit_parallel_size: int = 1
+    attn2d_row_degree: int = 1
+    attn2d_col_degree: int = 1
 
     def __post_init__(self):
         if self.ulysses_degree is None:
@@ -143,17 +149,15 @@ class SequenceParallelConfig:
         if self.ring_degree is None:
             self.ring_degree = 1
             logger.info(f"Ring degree not set, using default value {self.ring_degree}")
-        self.sp_degree = self.ulysses_degree * self.ring_degree
+        degrees = (self.ulysses_degree, self.ring_degree, self.attn2d_row_degree, self.attn2d_col_degree)
+        if any(degree < 1 for degree in degrees):
+            raise ValueError("Sequence-parallel degrees must be greater than or equal to 1")
+        if self.ring_degree > 1 and self.attn2d_row_degree * self.attn2d_col_degree > 1:
+            raise ValueError("Attention2D and Ring parallelism cannot be enabled together")
+        self.sp_degree = self.ulysses_degree * self.ring_degree * self.attn2d_row_degree * self.attn2d_col_degree
         if self.sp_degree == 1 and self.shard_dit:
             self.shard_dit = False
             logger.info("Sequence parallelism not set, model sharding disabled")
-
-        if not HAS_LONG_CTX_ATTN and self.sp_degree > 1:
-            raise ImportError(
-                f"Sequence Parallel kit 'yunchang' not found but "
-                f"sp_degree is {self.sp_degree}, please set it "
-                f"to 1 or install 'yunchang' to use it"
-            )
 
 
 @dataclass
@@ -192,24 +196,25 @@ class VaeParallelConfig:
 class PipeFusionParallelConfig:
     pp_degree: int = 1
     num_pipeline_patch: Optional[int] = None
-    attn_layer_num_for_pp: Optional[List[int]] = (None,)
+    attn_layer_num_for_pp: Optional[List[int]] = None
     dit_parallel_size: int = 1
 
     def __post_init__(self):
-        assert self.pp_degree is not None and self.pp_degree >= 1, (
-            "pipefusion_degree must be set and greater than 1 to use pipefusion"
-        )
-        assert self.pp_degree <= self.dit_parallel_size, (
-            "pipefusion_degree must be less than or equal to dit_parallel_size"
-        )
+        if self.pp_degree is None or self.pp_degree < 1:
+            raise ValueError("pipefusion_degree must be greater than or equal to 1")
+        if self.pp_degree > self.dit_parallel_size:
+            raise ValueError("pipefusion_degree must be less than or equal to dit_parallel_size")
         if self.num_pipeline_patch is None:
             self.num_pipeline_patch = self.pp_degree
             logger.info(f"Pipeline patch number not set, using default value {self.pp_degree}")
+        elif self.num_pipeline_patch < 1:
+            raise ValueError("num_pipeline_patch must be greater than 0")
         if self.attn_layer_num_for_pp is not None:
             logger.info(f"attn_layer_num_for_pp set, splitting attention layersto {self.attn_layer_num_for_pp}")
-            assert len(self.attn_layer_num_for_pp) == self.pp_degree, (
-                "attn_layer_num_for_pp must have the same length as pp_degree if not None"
-            )
+            if len(self.attn_layer_num_for_pp) != self.pp_degree:
+                raise ValueError("attn_layer_num_for_pp must have the same length as pp_degree")
+            if any(layer_count < 1 for layer_count in self.attn_layer_num_for_pp):
+                raise ValueError("attn_layer_num_for_pp entries must be greater than 0")
         if self.pp_degree == 1 and self.num_pipeline_patch > 1:
             logger.warning("Pipefusion degree is 1, pipeline will not be used,num_pipeline_patch will be ignored")
             self.num_pipeline_patch = 1
@@ -260,6 +265,8 @@ class ParallelConfig:
         self.fs_degree = self.fs_config.fs_degree
         self.ulysses_degree = self.sp_config.ulysses_degree
         self.ring_degree = self.sp_config.ring_degree
+        self.attn2d_row_degree = self.sp_config.attn2d_row_degree
+        self.attn2d_col_degree = self.sp_config.attn2d_col_degree
         self.use_parallel_vae = self.vae_config.use_parallel_vae
 
 

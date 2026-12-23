@@ -14,6 +14,17 @@ pytest.importorskip(
 )
 
 
+@pytest.fixture(autouse=True)
+def _cuda_device(monkeypatch):
+    """Pin the effective device to CUDA for tests that assert literal device
+    strings: on a CPU-only CI host get_device() would otherwise resolve every
+    rank to "cpu", and the rank-local placement assertion would reduce to
+    "cpu" == "cpu" (R2: the regression the test exists for would go silent)."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
+
+
 def _tiny_config():
     return {
         "num_attention_heads": 2,
@@ -121,6 +132,9 @@ def _patch_minimax_runtime_state(monkeypatch, *, track_steps=False, attention_ba
         def increment_step_counter(self):
             if track_steps:
                 calls.append(True)
+
+        def current_step(self):
+            return None
 
     runtime_state = _RuntimeState()
 
@@ -237,6 +251,275 @@ def test_minimax_h3_publishes_the_trailing_pad_length(monkeypatch):
     assert set(wrapper._usp_attention_kwargs) == aligned_keys
 
 
+def test_minimax_h3_declares_the_query_pad_and_its_exact_rows_for_sol(monkeypatch):
+    """Sol-Attn drops the query pad by valid_q_len and computes the blocks holding text and audio
+    keys exactly. Both keys are present on every forward, like valid_kv_len."""
+    from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.model_executor.models.transformers import transformer_minimax_h3
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
+        xFuserMiniMaxH3Transformer3DWrapper,
+    )
+
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    _patch_minimax_runtime_state(monkeypatch)
+    wrapper = xFuserMiniMaxH3Transformer3DWrapper(
+        **_tiny_config(),
+        attention_backend=AttentionBackendType.SDPA,
+    ).eval()
+    inputs = _tiny_inputs(torch.device("cpu"), text_tokens=5)
+
+    with torch.no_grad():
+        wrapper(**inputs)
+
+    kwargs = wrapper._usp_attention_kwargs
+    assert kwargs["valid_q_len"] == kwargs["valid_kv_len"] == 65
+    exact = kwargs[EXACT_KV_TOKENS_KEY]
+    assert exact.shape == (128,)
+    expected = torch.zeros(128, dtype=torch.bool)
+    expected[inputs["text_indices"]] = True
+    expected[inputs["audio_indices"]] = True
+    assert torch.equal(exact, expected)
+
+
+def test_the_token_refiner_stays_dense_under_sol(monkeypatch):
+    """The refiner attends the text alone, too few KV blocks to route; the packed blocks keep Sol."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.model_executor.models.transformers import transformer_minimax_h3
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
+        xFuserMiniMaxH3Transformer3DWrapper,
+    )
+
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    _patch_minimax_runtime_state(monkeypatch, attention_backend=AttentionBackendType.AITER_FP8_SOL)
+    backends = []
+
+    def attention(query, key, value, *, backend, **kwargs):
+        backends.append(backend)
+        return query
+
+    monkeypatch.setattr(transformer_minimax_h3, "attention", attention)
+    config = _tiny_config()
+    wrapper = xFuserMiniMaxH3Transformer3DWrapper(**config).eval()
+
+    with torch.no_grad():
+        wrapper(**_tiny_inputs(torch.device("cpu")))
+
+    refiner = [AttentionBackendType.AITER] * config["num_refiner_layers"]
+    blocks = [AttentionBackendType.AITER_FP8_SOL] * config["num_layers"]
+    assert backends == refiner + blocks
+
+
+def _with_video_grid(inputs, grid):
+    """Give the video rows raster (t, h, w) coordinates on `grid`, as the pipeline packs them."""
+    axes = torch.meshgrid(*(torch.arange(size) for size in grid), indexing="ij")
+    coordinates = torch.stack(axes, dim=-1).reshape(-1, 3).float()
+    inputs["position_ids"][inputs["video_indices"]] = coordinates
+    return inputs
+
+
+def test_video_rows_follow_the_curve_and_nothing_else_moves():
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import curve_ordered_video_rows
+
+    inputs = _with_video_grid(_tiny_inputs(torch.device("cpu")), (2, 4, 6))
+    position_ids, video_indices = inputs["position_ids"], inputs["video_indices"]
+
+    row_order, curve_video_indices = curve_ordered_video_rows(position_ids, video_indices)
+
+    rows = torch.arange(row_order.numel())
+    others = ~torch.isin(rows, video_indices)
+    assert torch.equal(row_order[others], rows[others]), "text and audio rows keep their places"
+    assert torch.equal(curve_video_indices.sort().values, video_indices), "the video takes the same rows"
+    reordered = position_ids.index_select(0, row_order)
+    assert torch.equal(reordered[curve_video_indices], position_ids[video_indices]), (
+        "each video token sits on a row carrying its own coordinates"
+    )
+    steps = reordered[video_indices].diff(dim=0).abs().sum(dim=-1)
+    assert torch.all(steps == 1), "consecutive video rows are neighbouring cells"
+
+
+def test_video_rows_that_do_not_fill_a_grid_keep_their_order():
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import curve_ordered_video_rows
+
+    inputs = _with_video_grid(_tiny_inputs(torch.device("cpu")), (2, 4, 6))
+    inputs["position_ids"][inputs["video_indices"][-1]] = inputs["position_ids"][inputs["video_indices"][0]]
+
+    assert curve_ordered_video_rows(inputs["position_ids"], inputs["video_indices"]) is None
+
+
+def test_curve_ordered_video_changes_only_what_attention_sees(monkeypatch):
+    """Every op but attention is per token, so the outputs match the packed order's; the blocks see
+    neighbouring video tokens next to each other."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.model_executor.models.transformers import transformer_minimax_h3
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
+        xFuserMiniMaxH3Transformer3DWrapper,
+    )
+
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    _patch_minimax_runtime_state(monkeypatch)
+    wrapper = xFuserMiniMaxH3Transformer3DWrapper(
+        **_tiny_config(),
+        attention_backend=AttentionBackendType.SDPA,
+    ).eval()
+    seen = []
+    wrapper.rope.register_forward_hook(lambda module, args, output: seen.append(args[0]))
+    inputs = _with_video_grid(_tiny_inputs(torch.device("cpu")), (2, 4, 6))
+
+    with torch.no_grad():
+        packed = wrapper(**inputs)
+        wrapper.curve_order_video = True
+        curve = wrapper(**inputs)
+
+    torch.testing.assert_close(curve.sample, packed.sample)
+    torch.testing.assert_close(curve.audio_sample, packed.audio_sample)
+    video_rows = inputs["video_indices"]
+    assert not torch.all(seen[0][video_rows].diff(dim=0).abs().sum(dim=-1) == 1), "raster order jumps rows"
+    assert torch.all(seen[1][video_rows].diff(dim=0).abs().sum(dim=-1) == 1), "the curve does not"
+
+
+def test_the_curve_order_is_built_once_per_layout(monkeypatch):
+    """The pipeline passes the same layout tensors at every step; the order is read from their
+    values, a device sync, only when a new layout arrives."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.model_executor.models.transformers import transformer_minimax_h3
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
+        xFuserMiniMaxH3Transformer3DWrapper,
+    )
+
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_minimax_h3, "get_ulysses_parallel_rank", lambda: 0)
+    _patch_minimax_runtime_state(monkeypatch)
+    built = []
+    build = transformer_minimax_h3.curve_ordered_video_rows
+    monkeypatch.setattr(
+        transformer_minimax_h3, "curve_ordered_video_rows", lambda *args: built.append(True) or build(*args)
+    )
+    wrapper = xFuserMiniMaxH3Transformer3DWrapper(
+        **_tiny_config(),
+        attention_backend=AttentionBackendType.SDPA,
+    ).eval()
+    wrapper.curve_order_video = True
+    inputs = _with_video_grid(_tiny_inputs(torch.device("cpu")), (2, 4, 6))
+
+    with torch.no_grad():
+        wrapper(**inputs)
+        wrapper(**inputs)
+        assert len(built) == 1, "a repeated layout reuses its order"
+        wrapper(**{**inputs, "position_ids": inputs["position_ids"].clone()})
+    assert len(built) == 2, "a new layout gets its own"
+
+
+@pytest.mark.parametrize(
+    "backend,schedule,prepared",
+    [
+        ("AITER_FP8_SOL", None, True),
+        ("AITER_BF16", ["AITER_BF16", "AITER_BF16_SOL"], True),
+        ("AITER_BF16", None, False),
+    ],
+)
+def test_sol_prepares_the_refiner_and_the_video_order_before_compile(monkeypatch, backend, schedule, prepared):
+    """The refiner's AITER is reached only inside the compiled forward, which cannot import it, and
+    the video rows go in curve order for Sol's KV blocks."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.model_executor.models.runner_models import minimax_h3 as minimax_h3_runner
+    from xfuser.model_executor.models.runner_models.base_model import xFuserModel
+
+    checked = []
+    selected = [AttentionBackendType[backend], *(AttentionBackendType[b] for b in schedule or ())]
+    runtime = SimpleNamespace(
+        selected_attention_backends=lambda: selected,
+        _check_if_backend_compatible_with_current_configuration=checked.append,
+    )
+    monkeypatch.setattr(minimax_h3_runner, "get_runtime_state", lambda: runtime)
+    monkeypatch.setattr(xFuserModel, "_post_load_and_state_initialization", lambda self, input_args: None)
+    model = object.__new__(minimax_h3_runner.xFuserMiniMaxH3Model)
+    model.pipe = SimpleNamespace(transformer=SimpleNamespace(curve_order_video=False))
+    model.loader = SimpleNamespace(replicated_broadcast_load=lambda: False)
+
+    model._post_load_and_state_initialization({})
+
+    assert checked == ([AttentionBackendType.AITER] if prepared else [])
+    assert model.pipe.transformer.curve_order_video is prepared
+
+
+@pytest.mark.parametrize("cudagraphs", [False, True])
+def test_compiled_transformer_marks_a_graph_step_per_call_under_cuda_graphs(monkeypatch, cudagraphs):
+    """Under CUDA graphs every denoising step replays one recording, so its output must leave the
+    graph pool before the next replay reuses it."""
+    from xfuser.model_executor.models.runner_models import minimax_h3 as minimax_h3_runner
+
+    marks = []
+    monkeypatch.setattr(torch.compiler, "cudagraph_mark_step_begin", lambda: marks.append(1))
+    pool = torch.zeros(3)
+
+    def original_forward(hidden_states, timestep=None):
+        raise AssertionError("the compiled forward runs instead")
+
+    forward = minimax_h3_runner._wrap_compiled_forward(
+        SimpleNamespace(), original_forward, lambda hidden_states, timestep=None: (pool,), cudagraphs=cudagraphs
+    )
+    (first,) = forward(torch.ones(3))
+    (second,) = forward(torch.ones(3))
+
+    assert len(marks) == (2 if cudagraphs else 0)
+    assert (first.data_ptr() == pool.data_ptr()) is not cudagraphs
+    assert torch.equal(first, second)
+
+
+@pytest.mark.parametrize("fully_shard_degree, schedule, steps", [(1, False, 3), (1, True, None), (2, False, None)])
+def test_graph_recording_call_runs_the_warmup_steps_where_steps_are_marked(
+    monkeypatch, fully_shard_degree, schedule, steps
+):
+    from xfuser.model_executor.models.runner_models import base_model
+    from xfuser.model_executor.models.runner_models import minimax_h3 as minimax_h3_runner
+
+    runtime = SimpleNamespace(has_attention_schedule=lambda: schedule)
+    monkeypatch.setattr(minimax_h3_runner, "get_runtime_state", lambda: runtime)
+    monkeypatch.setattr(base_model, "log", lambda *args, **kwargs: None)
+    model = object.__new__(minimax_h3_runner.xFuserMiniMaxH3Model)
+    model.config = SimpleNamespace(
+        use_torch_compile=True, warmup_calls=0, batch_size=None, fully_shard_degree=fully_shard_degree
+    )
+    model._records_cudagraphs = lambda: True
+    calls = []
+    model._run_timed_pipe = lambda args: (calls.append(args["num_inference_steps"]), 0.0)
+
+    assert model._warmup_cudagraph_capture({"num_inference_steps": 50})
+    assert calls == [50 if steps is None else steps]
+
+
+def test_minimax_h3_accepts_sol_backends_where_h3_image_does_not(monkeypatch):
+    from xfuser import xFuserArgs
+    from xfuser.core.attention import registry as attention_registry
+    from xfuser.core.attention.spec import Sparsity
+    from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserMiniMaxH3Model
+    from xfuser.model_executor.models.runner_models.minimax_h3_image import xFuserMiniMaxH3ImageModel
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    sol = attention_registry.types_where(sparsity=Sparsity.SOL)
+
+    for backend in sol:
+        xFuserMiniMaxH3Model(xFuserArgs(model="MiniMax-H3", task="t2va", attention_backend=backend.name))
+    # H3 attends text, video and audio in one sequence: no separate cross-attention backend.
+    xFuserMiniMaxH3Model(
+        xFuserArgs(
+            model="MiniMax-H3",
+            task="t2va",
+            use_hybrid_attn_schedule=True,
+            hybrid_attn_high_precision_backend="AITER_BF16",
+            hybrid_attn_low_precision_backend="AITER_FP8_SOL",
+            solattn_beta_schedule="0.5:0.0",
+        )
+    )
+    # H3-Image has not been checked with Sol-Attn.
+    assert not (xFuserMiniMaxH3ImageModel.supported_attn_backends & sol)
+
+
 def test_minimax_h3_wrapper_exposes_diffusers_config_signature():
     from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
         xFuserMiniMaxH3Transformer3DWrapper,
@@ -259,6 +542,7 @@ def test_minimax_h3_runner_registration():
     assert "FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-DataFree" in MODEL_REGISTRY
     assert "FastH3-Dense" in MODEL_REGISTRY
     assert "FastVideo/FastVideo-FastH3-4-step-Preview-v1-Dense-DataFree" in MODEL_REGISTRY
+    assert "MiniMax-H3-Turbo" in MODEL_REGISTRY
 
 
 def test_fasth3_defaults_match_inference_contract():
@@ -377,6 +661,30 @@ def test_fasth3_dense_allows_the_hybrid_attention_schedule(monkeypatch):
     xFuserFastH3DenseModel(config)
 
 
+def test_fp8_attention_reports_why_aiter_does_not_load(monkeypatch):
+    """Without a visible GPU, the AITER import raises RuntimeError, not ImportError."""
+    from xfuser import xFuserArgs
+    from xfuser.core.utils import aiter_imports
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        xFuserFastH3DenseModel,
+    )
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    monkeypatch.delitem(sys.modules, "aiter", raising=False)
+    monkeypatch.setattr(aiter_imports, "_import_errors", {"aiter": RuntimeError("No gfx arch found")})
+
+    config = xFuserArgs(
+        model="FastH3-Dense",
+        task="t2va",
+        use_hybrid_attn_schedule=True,
+        hybrid_attn_high_precision_backend="AITER",
+        hybrid_attn_low_precision_backend="AITER_FP8",
+    )
+    with pytest.raises(RuntimeError, match="requires AITER varlen FP8 .*RuntimeError: No gfx arch found"):
+        xFuserFastH3DenseModel(config)
+
+
 def test_fasth3_dense_wrapper_omits_compression_gates(monkeypatch):
     from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
         xFuserMiniMaxH3Transformer3DWrapper,
@@ -396,7 +704,7 @@ def test_fasth3_dense_wrapper_omits_compression_gates(monkeypatch):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA/HIP")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="VSA-H3 needs a GPU; not available on NPU")
 def test_fasth3_wrapper_runs_vsa_attention(monkeypatch):
     from xfuser.model_executor.layers import usp
     from xfuser.model_executor.models.transformers import transformer_minimax_h3
@@ -599,6 +907,223 @@ def test_minimax_h3_fp8_quantization_policy():
     assert xFuserMiniMaxH3Ref2VAModel.settings.fp8_gemm_include_suffixes == expected
 
 
+def _tiny_lora_target():
+    block = torch.nn.Module()
+    block.attn = torch.nn.Module()
+    block.attn.to_q = torch.nn.Linear(4, 6, bias=False)
+    transformer = torch.nn.Module()
+    transformer.transformer_blocks = torch.nn.ModuleList([block])
+    return transformer
+
+
+def _save_lora(tmp_path, tensors, metadata=None, name="turbo.safetensors"):
+    from safetensors.torch import save_file
+
+    path = tmp_path / name
+    save_file(tensors, str(path), metadata=metadata)
+    return str(path)
+
+
+@pytest.mark.parametrize("metadata, alpha", [({"alpha": "16"}, 16.0), (None, 8.0)])
+def test_turbo_lora_merges_with_peft_scaling_and_recorded_alpha(tmp_path, monkeypatch, metadata, alpha):
+    from xfuser.model_executor.models.runner_models.minimax_h3 import _merge_lora_into_transformer
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    transformer = _tiny_lora_target()
+    base = transformer.transformer_blocks[0].attn.to_q.weight.detach().clone()
+    lora_a, lora_b = torch.randn(2, 4), torch.randn(6, 2)
+    path = _save_lora(
+        tmp_path,
+        {
+            "transformer_blocks.0.attn.to_q.lora_A.default.weight": lora_a,
+            "transformer_blocks.0.attn.to_q.lora_B.default.weight": lora_b,
+        },
+        metadata=metadata,
+    )
+
+    _merge_lora_into_transformer(transformer, path, scale=0.5)
+
+    expected = base + (lora_b @ lora_a) * (alpha / 2 * 0.5)
+    torch.testing.assert_close(transformer.transformer_blocks[0].attn.to_q.weight.detach(), expected)
+
+
+@pytest.mark.parametrize(
+    "tensors, match",
+    [
+        ({"transformer_blocks.0.attn.to_q.lora_A.default.weight": torch.randn(2, 4)}, "incomplete"),
+        (
+            {
+                "transformer_blocks.0.attn.to_k.lora_A.default.weight": torch.randn(2, 4),
+                "transformer_blocks.0.attn.to_k.lora_B.default.weight": torch.randn(6, 2),
+            },
+            "unresolved",
+        ),
+        (
+            {
+                "transformer_blocks.0.attn.to_q.lora_A.default.weight": torch.randn(2, 5),
+                "transformer_blocks.0.attn.to_q.lora_B.default.weight": torch.randn(6, 2),
+            },
+            "does not match",
+        ),
+        ({"transformer_blocks.0.attn.to_q.alpha": torch.tensor(8.0)}, "Unexpected"),
+    ],
+)
+def test_turbo_lora_rejects_adapters_that_do_not_fit(tmp_path, tensors, match):
+    from xfuser.model_executor.models.runner_models.minimax_h3 import _merge_lora_into_transformer
+
+    with pytest.raises(ValueError, match=match):
+        _merge_lora_into_transformer(_tiny_lora_target(), _save_lora(tmp_path, tensors), scale=1.0)
+
+
+def test_lora_file_resolves_from_a_file_a_directory_or_a_repository(tmp_path, monkeypatch):
+    import huggingface_hub
+
+    from xfuser.model_executor.models.runner_models.minimax_h3 import _resolve_lora_file
+
+    path = _save_lora(tmp_path, {"x.lora_A.default.weight": torch.zeros(1, 1)}, name="adapter.safetensors")
+    downloads = []
+    monkeypatch.setattr(
+        huggingface_hub,
+        "hf_hub_download",
+        lambda repo_id, filename: downloads.append((repo_id, filename)) or f"/cache/{filename}",
+    )
+
+    assert _resolve_lora_file(path, None) == path
+    assert _resolve_lora_file(str(tmp_path), "adapter.safetensors") == path
+    assert _resolve_lora_file("org/repo", "adapter.safetensors") == "/cache/adapter.safetensors"
+    assert downloads == [("org/repo", "adapter.safetensors")]
+    with pytest.raises(ValueError, match="lora_weight_name is required"):
+        _resolve_lora_file("org/repo", None)
+
+
+@pytest.mark.parametrize(
+    "steps, shift, expected",
+    [
+        # The worked example in the Minimax-H3-Turbo model specs.
+        (4, 12.0, [1.0, 0.9730, 0.9231, 0.8000, 0.0]),
+        (4, None, [1.0, 0.9730, 0.9231, 0.8000, 0.0]),
+        (4, 6.0, [1.0, 0.9474, 0.8571, 0.6667, 0.0]),
+    ],
+)
+def test_turbo_video_schedule_matches_the_published_grid(steps, shift, expected):
+    from diffusers import MiniMaxH3Scheduler
+
+    from xfuser.model_executor.models.runner_models.minimax_h3 import _count_steps_as_forwards, _set_video_shift
+
+    scheduler = MiniMaxH3Scheduler(shift=12.0)
+    _count_steps_as_forwards(scheduler)
+    scheduler.set_shift(1.0)
+    _set_video_shift(scheduler, shift)
+    scheduler.set_timesteps(steps)
+
+    torch.testing.assert_close(scheduler.sigmas.float(), torch.tensor(expected), atol=1e-4, rtol=0)
+
+
+TURBO_TEST_WEIGHT = "minimax_h3_fl2v_turbo_8step_v1.0_768p_bf16.safetensors"
+
+
+def _turbo_model(tmp_path, **options):
+    from xfuser.config import xFuserArgs
+    from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserMiniMaxH3TurboModel
+
+    return xFuserMiniMaxH3TurboModel(
+        xFuserArgs(model="MiniMax-H3-Turbo", input_images=[], output_directory=str(tmp_path), **options)
+    )
+
+
+def _turbo_args(steps, flow_shift):
+    return {
+        "prompt": "a cat",
+        "dataset_path": None,
+        "negative_prompt": None,
+        "height": 768,
+        "width": 1344,
+        "num_inference_steps": steps,
+        "flow_shift": flow_shift,
+    }
+
+
+def test_turbo_defaults_to_the_studio_adapter(tmp_path):
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        TURBO_DEFAULT_WEIGHT_NAME,
+        TURBO_LORA_REPO,
+        xFuserMiniMaxH3Model,
+    )
+
+    model = _turbo_model(tmp_path)
+
+    assert (model.config.lora_path, model.config.lora_weight_name) == (TURBO_LORA_REPO, TURBO_DEFAULT_WEIGHT_NAME)
+    assert model.settings.model_name == xFuserMiniMaxH3Model.settings.model_name
+    assert model.settings.output_name == "minimax_h3_turbo"
+    assert (model.default_input_values.num_inference_steps, model.default_input_values.flow_shift) == (8, 6.0)
+
+
+@pytest.mark.parametrize(
+    "weight_name, steps, shift, refused",
+    [
+        ("minimax_h3_fl2v_turbo_4step_v0.1.safetensors", 4, 12.0, 8),
+        ("minimax_h3_fl2v_turbo_8step_v1.0_bf16.safetensors", 8, 12.0, 6),
+        ("minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors", 4, 6.0, 8),
+        ("minimax_h3_fl2v_turbo_8step_v1.0_768p_bf16.safetensors", 8, 6.0, 4),
+    ],
+)
+def test_turbo_defaults_and_step_counts_follow_the_adapter(tmp_path, weight_name, steps, shift, refused):
+    model = _turbo_model(tmp_path, lora_path="lightx2v/Minimax-h3-Turbo", lora_weight_name=weight_name)
+
+    assert (model.default_input_values.num_inference_steps, model.default_input_values.flow_shift) == (steps, shift)
+    model._validate_args(_turbo_args(steps, shift))
+    with pytest.raises(ValueError, match="distilled for"):
+        model._validate_args(_turbo_args(refused, shift))
+
+
+def test_turbo_8step_544p_adapter_also_samples_in_4_steps(tmp_path):
+    model = _turbo_model(
+        tmp_path,
+        lora_path="lightx2v/Minimax-h3-Turbo",
+        lora_weight_name="minimax_h3_fl2v_turbo_8step_v1.0_bf16.safetensors",
+    )
+
+    model._validate_args(_turbo_args(4, 12.0))
+
+
+def test_turbo_unknown_adapter_needs_explicit_steps_and_shift(tmp_path):
+    path = _save_lora(tmp_path, {"x.lora_A.default.weight": torch.zeros(1, 1)}, name="my_adapter.safetensors")
+    model = _turbo_model(tmp_path, lora_path=path)
+
+    assert model.default_input_values.num_inference_steps is None
+    with pytest.raises(ValueError, match="no published Turbo settings"):
+        model._validate_args(_turbo_args(None, None))
+    model._validate_args(_turbo_args(6, 9.0))
+
+
+@pytest.mark.parametrize(
+    "options, match",
+    [
+        ({"lora_weight_name": "minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors"}, "Ref2VA adapter"),
+        ({"lora_weight_name": None}, "lora_weight_name is required"),
+        ({"lora_weight_name": TURBO_TEST_WEIGHT, "fully_shard_degree": 2}, "without FSDP"),
+    ],
+)
+def test_turbo_refuses_adapters_and_layouts_it_cannot_run(tmp_path, options, match):
+    with pytest.raises(ValueError, match=match):
+        _turbo_model(tmp_path, lora_path="lightx2v/Minimax-h3-Turbo", **options)
+
+
+def test_turbo_accepts_fp8_gemms_but_the_base_runners_refuse_lora(tmp_path, monkeypatch):
+    from xfuser.config import xFuserArgs
+    from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserFastH3V2Model, xFuserMiniMaxH3Model
+
+    # The base runners log their default attention backend, which reads RANK/WORLD_SIZE.
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    model = _turbo_model(tmp_path, gemm_quantization="fp8")
+    assert not model.config.gemm_quantization_spec.is_pure("none")
+    for runner in (xFuserMiniMaxH3Model, xFuserFastH3V2Model):
+        with pytest.raises(ValueError, match="does not support startup LoRA"):
+            runner(xFuserArgs(lora_path="adapter", input_images=[], output_directory=str(tmp_path)))
+
+
 def test_minimax_h3_fp4_quantization_policy():
     from xfuser.model_executor.models.runner_models.minimax_h3 import (
         xFuserMiniMaxH3Model,
@@ -608,6 +1133,124 @@ def test_minimax_h3_fp4_quantization_policy():
     expected = ("attn.to_out.0", "ff.net.2", "adaln_proj.linear")
     assert xFuserMiniMaxH3Model.settings.fp8_precision_override_suffixes == expected
     assert xFuserMiniMaxH3Ref2VAModel.settings.fp8_precision_override_suffixes == expected
+
+
+def test_vdn_supported_attn_backends_exclude_unservable_paths():
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        xFuserMiniMaxH3Model,
+        xFuserVDNMiniMaxH3Model,
+    )
+
+    supported = xFuserVDNMiniMaxH3Model.supported_attn_backends
+    # VDN only serves the three window kernels, a strict subset of base H3's set.
+    assert supported == frozenset(
+        {AttentionBackendType.SDPA, AttentionBackendType.AITER, AttentionBackendType.AITER_FP8}
+    )
+    assert supported < xFuserMiniMaxH3Model.supported_attn_backends
+    assert AttentionBackendType.CUDNN not in supported
+    assert AttentionBackendType.NVTE_FP8 not in supported
+    # Nor does it claim Sol-Attn support, which the model reference advertises from the capability.
+    assert not xFuserVDNMiniMaxH3Model.capabilities.supports_sol_attention_backends
+
+
+def test_vdn_window_backend_derived_from_attention_backend():
+    from types import SimpleNamespace
+
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        xFuserVDNMiniMaxH3Model,
+    )
+
+    resolve = xFuserVDNMiniMaxH3Model._resolve_window_backend
+
+    def model(attention_backend=None, vdn_window_backend=None):
+        return SimpleNamespace(
+            config=SimpleNamespace(attention_backend=attention_backend, vdn_window_backend=vdn_window_backend)
+        )
+
+    assert resolve(model(attention_backend="SDPA")) == "sdpa"
+    assert resolve(model(attention_backend="AITER")) == "aiter_ck"
+    assert resolve(model(attention_backend="AITER_FP8")) == "aiter_fp8"
+    # an explicit --vdn_window_backend wins over the derived default
+    assert resolve(model(attention_backend="SDPA", vdn_window_backend="aiter")) == "aiter"
+    # no backend set -> SDPA default
+    assert resolve(model()) == "sdpa"
+
+
+def test_vdn_step_count_runs_the_distilled_9_point_grid(monkeypatch):
+    from types import SimpleNamespace
+
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        xFuserMiniMaxH3Model,
+        xFuserVDNMiniMaxH3Model,
+        _count_steps_as_forwards,
+    )
+
+    assert xFuserVDNMiniMaxH3Model.default_input_values.num_inference_steps == 8
+
+    monkeypatch.setattr(xFuserMiniMaxH3Model, "_validate_args", lambda self, input_args: None)
+    model = SimpleNamespace()
+    xFuserVDNMiniMaxH3Model._validate_args(model, {"num_inference_steps": 8})
+    with pytest.raises(ValueError, match="8 transformer forwards"):
+        xFuserVDNMiniMaxH3Model._validate_args(model, {"num_inference_steps": 9})
+
+    grid_points = []
+    scheduler = SimpleNamespace(
+        set_timesteps=lambda n, device=None: grid_points.append(n), set_begin_index=lambda index: None
+    )
+    _count_steps_as_forwards(scheduler)
+    scheduler.set_timesteps(xFuserVDNMiniMaxH3Model.default_input_values.num_inference_steps)
+    assert grid_points == [9]
+
+
+def test_vdn_load_leaves_the_fused_transformer_in_eval_mode(monkeypatch):
+    import diffusers
+
+    from xfuser.model_executor.models.runner_models import minimax_h3
+    from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserVDNMiniMaxH3Model
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
+        xFuserMiniMaxH3Transformer3DWrapper,
+    )
+    from xfuser.model_executor.models.transformers.vdn_minimax_h3 import transformer as vdn_transformer
+    from xfuser.model_executor.models.transformers.vdn_minimax_h3 import window_softmax
+
+    class FakePipe:
+        pretrained_component_names = ()
+
+        def __init__(self):
+            self.text_encoder = SimpleNamespace(lm_head=object())
+            self.scheduler = SimpleNamespace(set_timesteps=lambda n, device=None: None)
+            self.audio_scheduler = SimpleNamespace(set_timesteps=lambda n, device=None: None)
+
+        def update_components(self, transformer):
+            self.transformer = transformer
+
+        def load_components(self, dtype, **kwargs):
+            pass
+
+    # from_pretrained returns modules in eval mode; the tiny base wrapper fuses QKV like the VDN one.
+    loaded = xFuserMiniMaxH3Transformer3DWrapper(**_tiny_config()).eval()
+    monkeypatch.setattr(diffusers.ModularPipeline, "from_pretrained", lambda *args, **kwargs: FakePipe())
+    monkeypatch.setattr(
+        vdn_transformer.xFuserMiniMaxH3VDNTransformer3DWrapper,
+        "from_pretrained",
+        lambda *args, **kwargs: loaded,
+    )
+    monkeypatch.setattr(window_softmax, "set_window_backend", lambda name: None)
+    monkeypatch.setattr(minimax_h3, "log", lambda message: None)
+    model = SimpleNamespace(
+        settings=SimpleNamespace(model_name="OpenVDN/vdn-minimax-h3"),
+        config=SimpleNamespace(task="t2va", text_encoder_tp_degree=2, attention_backend="SDPA"),
+        _vdn_transformer_dir=lambda: "/unused",
+        _resolve_window_backend=lambda: "sdpa",
+        _parallelize_text_encoder=lambda text_encoder: None,
+    )
+
+    pipe = xFuserVDNMiniMaxH3Model._load_model(model)
+
+    assert pipe.transformer is loaded
+    assert any(name.endswith("to_qkv") for name, _ in loaded.named_modules())
+    assert [name for name, module in loaded.named_modules() if module.training] == []
 
 
 def test_minimax_h3_text_encoder_tp_plan():
@@ -698,6 +1341,7 @@ def test_minimax_h3_parallel_vae_single_rank_falls_back(monkeypatch):
 
         def __init__(self):
             self._decode_clip = lambda z: z + 1
+            self._encode_clip = lambda x: x - 1
 
     monkeypatch.setattr(
         minimax_h3,
@@ -711,6 +1355,7 @@ def test_minimax_h3_parallel_vae_single_rank_falls_back(monkeypatch):
     actual = vae._decode_clip(torch.zeros(1))
 
     torch.testing.assert_close(actual, torch.ones(1))
+    torch.testing.assert_close(vae._encode_clip(torch.zeros(1)), -torch.ones(1))
     assert vae._xfuser_tile_parallel
 
 
@@ -737,6 +1382,18 @@ class _FakeTileDecoder:
         )
 
 
+class _FakeTileEncoder:
+    """Halves each spatial axis and tags every latent with its tile's first pixel."""
+
+    def __init__(self, calls):
+        self.calls = calls
+
+    def __call__(self, tile):
+        self.calls.append(tile.detach().clone())
+        batch, _, frames, height, width = tile.shape
+        return torch.full((batch, 8, frames, height // 2, width // 2), float(tile.flatten()[0]))
+
+
 class _FakeTiledVae:
     use_tiling = True
     spatial_compression_ratio = 2
@@ -750,6 +1407,10 @@ class _FakeTiledVae:
         self.decoder = _FakeTileDecoder(self.decode_calls)
         self.post_quant_conv = lambda tile: tile
         self._decode_clip = lambda z: z
+        self.encode_calls = []
+        self.encoder = _FakeTileEncoder(self.encode_calls)
+        self.quant_conv = lambda moments: moments
+        self._encode_clip = lambda x: x
 
     def _split_tiles(self, size, min_size, overlap):
         count = size // min_size
@@ -892,30 +1553,144 @@ def test_minimax_h3_parallel_vae_caches_dtype_broadcast(monkeypatch):
     assert group.object_broadcasts == 1
 
 
+def _encoded_tiles(vae, pixels):
+    """The tiles diffusers' own `_encode_clip` would encode, in its row-major order."""
+    y_indices, y_lengths, _ = vae._split_tiles(pixels.shape[-2], vae.tile_sample_min_height, 0)
+    x_indices, x_lengths, _ = vae._split_tiles(pixels.shape[-1], vae.tile_sample_min_width, 0)
+    inputs = [
+        pixels[..., y : y + height, x : x + width]
+        for y, height in zip(y_indices, y_lengths)
+        for x, width in zip(x_indices, x_lengths)
+    ]
+    rows = len(y_indices)
+    return inputs, [vae.quant_conv(vae.encoder(tile)) for tile in inputs], rows
+
+
+def test_minimax_h3_parallel_vae_encodes_each_tile_once_across_ranks(monkeypatch):
+    from xfuser.model_executor.models.runner_models import minimax_h3
+
+    world_size = 2
+    pixels = torch.zeros(1, 3, 1, 8, 8)
+    for y in range(pixels.shape[-2]):
+        for x in range(pixels.shape[-1]):
+            pixels[..., y, x] = y * 10 + x
+    expected_inputs, expected_tiles, rows = _encoded_tiles(_FakeTiledVae(), pixels)
+    per_row = len(expected_tiles) // rows
+    expected = _FakeTiledVae()._stitch_tiles(
+        [expected_tiles[row * per_row : (row + 1) * per_row] for row in range(rows)], [0], [0]
+    )
+    monkeypatch.setattr(minimax_h3, "log", lambda message: None)
+
+    for rank in range(world_size):
+        vae = _FakeTiledVae()
+        group = _FakeVaeGroup(world_size, rank, dict(enumerate(expected_tiles)), expected_tiles[0].dtype)
+        monkeypatch.setattr(minimax_h3, "get_vae_parallel_group", lambda group=group: group)
+        minimax_h3.install_minimax_h3_vae_tile_parallel(vae)
+
+        actual = vae._encode_clip(pixels)
+
+        owned = [index for index in range(len(expected_tiles)) if index % world_size == rank]
+        assert len(vae.encode_calls) == len(owned)
+        for call, index in zip(vae.encode_calls, owned):
+            torch.testing.assert_close(call, expected_inputs[index])
+        torch.testing.assert_close(actual, expected)
+
+
 @pytest.mark.parametrize(
-    "offload_flag",
+    "parallel",
     [
-        "enable_model_cpu_offload",
-        "enable_sequential_cpu_offload",
-        "enable_group_cpu_offload",
+        {"ulysses_degree": 2},
+        {"ulysses_degree": 2, "text_encoder_tp_degree": 2},
+        {"fully_shard_degree": 2},
     ],
 )
-def test_minimax_h3_text_encoder_tp_rejects_cpu_offload(offload_flag):
+def test_minimax_h3_model_offload_is_single_gpu_only(parallel):
+    """Other ranks would pin encoder copies they never run; point them at text encoder TP."""
     from xfuser.config import xFuserArgs
     from xfuser.model_executor.models.runner_models.minimax_h3 import (
         xFuserMiniMaxH3Model,
     )
 
-    config = xFuserArgs(
-        model="MiniMax-H3",
-        task="t2va",
-        ulysses_degree=2,
-        text_encoder_tp_degree=2,
-        **{offload_flag: True},
+    config = xFuserArgs(model="MiniMax-H3", task="t2va", enable_model_cpu_offload=True, **parallel)
+
+    with pytest.raises(ValueError, match="--text_encoder_tp_degree instead"):
+        xFuserMiniMaxH3Model(config)
+
+
+@pytest.mark.parametrize("offload_flag", ["enable_sequential_cpu_offload", "enable_group_cpu_offload"])
+def test_minimax_h3_points_other_offload_modes_at_model_offload(offload_flag):
+    """Group offload trips on the audio VAE mid-run and is refused for FP4; say so before loading."""
+    from xfuser.config import xFuserArgs
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        xFuserMiniMaxH3Model,
     )
 
-    with pytest.raises(ValueError, match="incompatible with CPU offloading"):
+    config = xFuserArgs(model="MiniMax-H3", task="t2va", **{offload_flag: True})
+
+    with pytest.raises(ValueError, match="only through --enable_model_cpu_offload"):
         xFuserMiniMaxH3Model(config)
+
+
+def test_minimax_h3_accepts_model_cpu_offload():
+    """A single-GPU run with model offload passes validation."""
+    from xfuser.config import xFuserArgs
+    from xfuser.model_executor.models.runner_models.minimax_h3 import (
+        xFuserMiniMaxH3Model,
+    )
+
+    xFuserMiniMaxH3Model(xFuserArgs(model="MiniMax-H3", task="t2va", enable_model_cpu_offload=True))
+
+
+@pytest.mark.parametrize(
+    ("model_cls_name", "components", "resident"),
+    [
+        (
+            "xFuserMiniMaxH3Model",
+            ("transformer", "text_encoder", "vae", "audio_vae"),
+            ("transformer", "vae", "audio_vae"),
+        ),
+        (
+            "xFuserMiniMaxH3Ref2VAModel",
+            ("transformer_ref", "text_encoder", "vae", "audio_vae"),
+            ("transformer_ref", "vae", "audio_vae"),
+        ),
+        # A workflow that loaded no audio VAE has none to place.
+        ("xFuserMiniMaxH3Model", ("transformer", "text_encoder", "vae"), ("transformer", "vae")),
+    ],
+)
+def test_minimax_h3_model_offload_keeps_all_but_the_text_encoder_on_device(model_cls_name, components, resident):
+    from xfuser.model_executor.models.runner_models import minimax_h3
+
+    model = object.__new__(getattr(minimax_h3, model_cls_name))
+    model.pipe = SimpleNamespace(**{name: object() for name in components})
+
+    assert model._offload_resident_components() == resident
+
+
+def test_minimax_h3_model_offload_streams_only_the_text_encoder(monkeypatch):
+    from diffusers import hooks
+
+    from xfuser.model_executor.models.runner_models import base_model, minimax_h3
+
+    monkeypatch.setattr(base_model, "get_world_group", lambda: SimpleNamespace(local_rank=2))
+    monkeypatch.setattr(minimax_h3, "log", lambda *args, **kwargs: None)
+    offloaded = []
+    monkeypatch.setattr(
+        hooks,
+        "apply_group_offloading",
+        lambda module, **kwargs: offloaded.append((module, kwargs)),
+    )
+    model = object.__new__(minimax_h3.xFuserMiniMaxH3Model)
+    model.config = SimpleNamespace(enable_model_cpu_offload=True, group_offload_low_cpu_mem=False)
+    text_encoder = object()
+    model.pipe = SimpleNamespace(transformer=object(), text_encoder=text_encoder, vae=object(), audio_vae=object())
+
+    model._enable_cpu_offload()
+
+    assert [module for module, _ in offloaded] == [text_encoder]
+    kwargs = offloaded[0][1]
+    assert kwargs["offload_type"] == "leaf_level"
+    assert str(kwargs["onload_device"]) == "cuda:2"
 
 
 def test_minimax_h3_patches_shared_qwen_encoder_helper(monkeypatch):
@@ -959,9 +1734,15 @@ def _attach_online_loader(model, monkeypatch):
     monkeypatch.setattr("huggingface_hub.constants.HF_HUB_OFFLINE", False)
     model.loader = object.__new__(ModelLoader)
     model.loader.model = model
+    model.loader._replicated_decision = False
+    for field in ("use_fp8_gemms", "use_fp4_gemms"):
+        if not hasattr(model.config, field):
+            setattr(model.config, field, False)
 
 
 class _FakeMiniMaxPipe:
+    pretrained_component_names = ()
+
     def __init__(self):
         self.text_encoder = SimpleNamespace(lm_head=object())
         self.loaded_dtype = None
@@ -972,7 +1753,7 @@ class _FakeMiniMaxPipe:
         for name, component in components.items():
             setattr(self, name, component)
 
-    def load_components(self, dtype):
+    def load_components(self, dtype, **kwargs):
         self.loaded_dtype = dtype
 
 
@@ -988,10 +1769,26 @@ class _FakeTransformer:
     ("task", "expected_workflow"),
     [("t2va", "t2va"), ("i2va", "fl2va"), ("fl2va", "fl2va")],
 )
+@pytest.mark.parametrize(
+    "requested, world_size, quantization",
+    [
+        (False, 1, "none"),
+        (True, 1, "none"),
+        (True, 8, "none"),
+        (False, 1, "fp8"),
+        (True, 1, "fp8"),
+        (False, 1, "fp4"),
+        (True, 1, "fp4"),
+    ],
+)
 def test_minimax_h3_loads_task_workflow(
     monkeypatch,
+    tmp_path,
     task,
     expected_workflow,
+    requested,
+    world_size,
+    quantization,
 ):
     from diffusers import ModularPipeline
 
@@ -1012,10 +1809,11 @@ def test_minimax_h3_loads_task_workflow(
         return pipe
 
     monkeypatch.setattr(ModularPipeline, "from_pretrained", fake_from_pretrained)
+    eager_calls = []
     monkeypatch.setattr(
         xFuserMiniMaxH3Transformer3DWrapper,
         "from_pretrained",
-        lambda *args, **kwargs: transformer,
+        lambda *args, **kwargs: eager_calls.append(kwargs) or transformer,
     )
     monkeypatch.setattr(
         minimax_h3,
@@ -1024,20 +1822,87 @@ def test_minimax_h3_loads_task_workflow(
     )
     monkeypatch.setattr(minimax_h3, "log", lambda message: None)
 
-    model = object.__new__(xFuserMiniMaxH3Model)
-    model.config = SimpleNamespace(task=task, text_encoder_tp_degree=1)
+    from xfuser.config import xFuserArgs
+    from xfuser.model_executor.models.runner_models.loading import meta_load
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    model = xFuserMiniMaxH3Model(
+        xFuserArgs(
+            model="MiniMax-H3",
+            task=task,
+            output_directory=str(tmp_path),
+            attention_backend="SDPA",
+            memory_efficient_replicated_load=requested,
+            gemm_quantization=quantization,
+        )
+    )
     model._parallelize_text_encoder = lambda text_encoder: None
 
-    _attach_online_loader(model, monkeypatch)
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(meta_load, "get_world_group", lambda: SimpleNamespace(world_size=world_size))
+    replicated_load = requested and world_size > 1
+    loader_calls = []
+    model.loader.load_transformer = lambda cls, **kwargs: loader_calls.append((cls, kwargs)) or transformer
 
     actual = model._load_model()
 
     assert actual is pipe
     assert workflows == [(model.settings.model_name, expected_workflow)]
     assert pipe.transformer is transformer
-    assert transformer.qkv_fused
+    assert transformer.qkv_fused is not replicated_load
+    from xfuser.core.attention.spec import AttentionBackendType
+
+    init_kwargs = {"enable_fasth3_vsa": False, "attention_backend": AttentionBackendType.SDPA}
+    if replicated_load:
+        assert eager_calls == []
+        assert loader_calls == [(xFuserMiniMaxH3Transformer3DWrapper, {"init_kwargs": init_kwargs})]
+    else:
+        assert loader_calls == []
+        assert len(eager_calls) == 1
+        assert all(eager_calls[0][key] == value for key, value in init_kwargs.items())
     assert pipe.loaded_dtype == torch.bfloat16
     assert pipe.text_encoder.lm_head is None
+
+
+def test_minimax_h3_turbo_merges_the_lora_before_fusing_qkv(monkeypatch):
+    from diffusers import ModularPipeline
+
+    from xfuser.model_executor.models.runner_models import minimax_h3
+    from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserMiniMaxH3TurboModel
+    from xfuser.model_executor.models.transformers.transformer_minimax_h3 import (
+        xFuserMiniMaxH3Transformer3DWrapper,
+    )
+
+    pipe = _FakeMiniMaxPipe()
+    transformer = _FakeTransformer()
+    merges = []
+    monkeypatch.setattr(ModularPipeline, "from_pretrained", lambda model_name, workflow: pipe)
+    monkeypatch.setattr(xFuserMiniMaxH3Transformer3DWrapper, "from_pretrained", lambda *args, **kwargs: transformer)
+    monkeypatch.setattr(minimax_h3, "_patch_minimax_h3_text_encoder_broadcast", lambda: None)
+    monkeypatch.setattr(minimax_h3, "_resolve_lora_file", lambda path, name: f"/cache/{name}")
+    monkeypatch.setattr(
+        minimax_h3,
+        "_merge_lora_into_transformer",
+        lambda target, path, scale: merges.append((target, path, scale, target.qkv_fused)),
+    )
+    monkeypatch.setattr(minimax_h3, "log", lambda message: None)
+
+    model = object.__new__(xFuserMiniMaxH3TurboModel)
+    model.config = SimpleNamespace(
+        task="i2va",
+        text_encoder_tp_degree=1,
+        lora_path="lightx2v/Minimax-h3-Turbo",
+        lora_weight_name="adapter.safetensors",
+        lora_scale=0.5,
+    )
+    model._parallelize_text_encoder = lambda text_encoder: None
+    _attach_online_loader(model, monkeypatch)
+
+    model._load_model()
+
+    assert merges == [(transformer, "/cache/adapter.safetensors", 0.5, False)]
+    assert transformer.qkv_fused
 
 
 def test_fasth3_loads_published_checkpoint(monkeypatch):
@@ -1083,7 +1948,7 @@ def test_fasth3_loads_published_checkpoint(monkeypatch):
     monkeypatch.setattr(minimax_h3, "log", lambda message: None)
 
     model = object.__new__(xFuserFastH3Model)
-    model.config = SimpleNamespace(task="t2va", text_encoder_tp_degree=1)
+    model.config = SimpleNamespace(task="t2va", text_encoder_tp_degree=1, lora_path=None)
     model._parallelize_text_encoder = lambda text_encoder: None
 
     _attach_online_loader(model, monkeypatch)
@@ -1155,6 +2020,7 @@ def test_fasth3_dense_loads_published_checkpoint(monkeypatch):
         task="t2va",
         text_encoder_tp_degree=1,
         attention_backend="AITER",
+        lora_path=None,
     )
     model._parallelize_text_encoder = lambda text_encoder: None
 
@@ -1242,6 +2108,7 @@ def test_minimax_h3_ref2va_runtime_state_uses_ref_transformer():
 
 
 def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
+    from xfuser.envs import PACKAGES_CHECKER
     from xfuser.model_executor.models.runner_models.minimax_h3 import (
         xFuserMiniMaxH3Model,
     )
@@ -1250,6 +2117,7 @@ def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
     )
 
     _patch_minimax_runtime_state(monkeypatch)
+    monkeypatch.setattr(PACKAGES_CHECKER, "_on_rdna4", lambda: False)
     transformer = xFuserMiniMaxH3Transformer3DWrapper(**_tiny_config()).eval()
     model = object.__new__(xFuserMiniMaxH3Model)
     model.config = SimpleNamespace(fully_shard_degree=1)
@@ -1258,6 +2126,7 @@ def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
     model.pipe = SimpleNamespace(transformer=transformer, vae=vae)
     model._enable_compute_comm_overlap = lambda: None
     model._get_compile_mode = lambda: "default"
+    model._get_vae_compile_mode = lambda: "default"
     model._run_timed_pipe = lambda input_args: None
     monkeypatch.setattr(
         "xfuser.model_executor.models.runner_models.minimax_h3.log",
@@ -1270,6 +2139,70 @@ def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
     assert "token_tags" in parameters
     assert "position_ids" in parameters
     assert compile_calls == [{"mode": "default", "fullgraph": False}]
+
+
+@pytest.mark.parametrize(
+    ("runner", "rdna4", "transformer_mode", "vae_mode"),
+    [
+        ("xFuserMiniMaxH3Model", False, "reduce-overhead", "reduce-overhead"),
+        ("xFuserMiniMaxH3Model", True, "default", "default"),
+        ("xFuserFastH3Model", False, "default", "reduce-overhead"),
+    ],
+)
+def test_minimax_h3_picks_the_transformer_and_vae_decoder_modes_separately(
+    monkeypatch, runner, rdna4, transformer_mode, vae_mode
+):
+    """The video VAE decoder reads graph outputs across calls, so its graphs need a step mark per call."""
+    from xfuser.envs import PACKAGES_CHECKER
+    from xfuser.model_executor.models.runner_models import minimax_h3
+
+    _patch_minimax_runtime_state(monkeypatch)
+    monkeypatch.setattr(PACKAGES_CHECKER, "_on_rdna4", lambda: rdna4)
+    modes = []
+    monkeypatch.setattr(minimax_h3.torch, "compile", lambda fn, **kwargs: modes.append(kwargs["mode"]) or fn)
+    monkeypatch.setattr(minimax_h3, "log", lambda message: None)
+    model = object.__new__(getattr(minimax_h3, runner))
+    model.config = SimpleNamespace(fully_shard_degree=1)
+    vae_calls = []
+    transformer = torch.nn.Linear(2, 2)
+    vae = SimpleNamespace(
+        compile_repeated_blocks=lambda **kwargs: vae_calls.append(kwargs), decoder=torch.nn.Identity()
+    )
+    model.pipe = SimpleNamespace(transformer=transformer, vae=vae)
+    model._enable_compute_comm_overlap = lambda: None
+    model._get_compile_mode = lambda: "default"
+    model._run_timed_pipe = lambda input_args: None
+
+    model._compile_model({"num_inference_steps": 50})
+
+    assert vae_calls == [{"mode": vae_mode, "fullgraph": False}]
+    assert getattr(vae.decoder, "_xfuser_marks_cudagraph_steps", False) == (vae_mode == "reduce-overhead")
+    assert modes == [transformer_mode]
+    # The base runner's capture warmup must see the transformer's graphs.
+    assert model._records_cudagraphs() == (transformer_mode == "reduce-overhead")
+
+
+@pytest.mark.parametrize(
+    ("runner", "records"),
+    [
+        ("xFuserMiniMaxH3Model", True),
+        ("xFuserFastH3Model", False),
+        ("xFuserMiniMaxH3TurboModel", False),
+        ("xFuserVDNMiniMaxH3Model", False),
+        ("xFuserMiniMaxH3Ref2VAModel", False),
+    ],
+)
+def test_minimax_h3_reports_transformer_cuda_graphs(monkeypatch, runner, records):
+    from xfuser.envs import PACKAGES_CHECKER
+    from xfuser.model_executor.models.runner_models import minimax_h3
+
+    _patch_minimax_runtime_state(monkeypatch)
+    monkeypatch.setattr(PACKAGES_CHECKER, "_on_rdna4", lambda: False)
+    model = object.__new__(getattr(minimax_h3, runner))
+    model.config = SimpleNamespace(fully_shard_degree=1)
+    model._get_compile_mode = lambda: "default"
+
+    assert model._records_cudagraphs() is records
 
 
 def test_fasth3_warmup_uses_four_forward_schedule(monkeypatch):
@@ -1449,7 +2382,7 @@ def test_minimax_h3_forward_increments_hybrid_step_counter(monkeypatch):
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="VSA-H3 needs a GPU")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="VSA-H3 needs a GPU; not available on NPU")
 @pytest.mark.parametrize("vsa_backend", ["FLEX_VSA_H3", "TRITON_VSA_H3"])
 def test_fasth3_vsa_transformer_compiles_fullgraph(monkeypatch, vsa_backend):
     """Both VSA-H3 kernels must trace without graph breaks under fullgraph."""
@@ -1644,29 +2577,30 @@ class _WrapperTransformer:
         return hidden_states
 
 
-def test_fasth3_compile_wrapper_primes_geometry_and_marks_the_timestep(
-    monkeypatch,
-):
-    """Both jobs the compiled region cannot do itself, in one wrapper."""
+def _compiled_timesteps(transformer):
+    """Wrap ``transformer`` and record the timestep the compiled forward receives."""
     from xfuser.model_executor.models.runner_models import minimax_h3
 
-    marked = []
-    monkeypatch.setattr(minimax_h3, "_mark_dynamic_timestep", marked.append)
+    received = []
 
+    def compiled_forward(*args, **kwargs):
+        bound = inspect.signature(transformer.forward).bind(*args, **kwargs)
+        received.append(bound.arguments["timestep"])
+
+    forward = minimax_h3._wrap_compiled_forward(transformer, transformer.forward, compiled_forward)
+    return forward, received
+
+
+def test_fasth3_compile_wrapper_primes_geometry_and_pads_the_timestep():
+    """Both jobs the compiled region cannot do itself, in one wrapper."""
     transformer = _WrapperTransformer(use_vsa_h3=True)
-    compiled_calls = []
-    forward = minimax_h3._wrap_compiled_forward(
-        transformer,
-        transformer.forward,
-        lambda *args, **kwargs: compiled_calls.append((args, kwargs)),
-    )
+    forward, received = _compiled_timesteps(transformer)
 
     # Timestep positionally, the rest by keyword: the wrapper binds the
     # signature, so where an argument came from does not matter.
-    timestep = torch.tensor([0.7, 0.3])
     forward(
         1,
-        timestep,
+        torch.tensor([0.3, 0.7]),
         position_ids=2,
         video_indices=3,
         audio_indices=4,
@@ -1674,43 +2608,46 @@ def test_fasth3_compile_wrapper_primes_geometry_and_marks_the_timestep(
     )
 
     assert transformer.primed == [2]
-    assert marked == [timestep]
-    assert len(compiled_calls) == 1
+    assert len(received) == 1
+    assert torch.equal(received[0], torch.tensor([0.3, 0.7, 0.7, 0.7]))
     assert inspect.signature(forward) == inspect.signature(transformer.forward)
 
 
-def test_fasth3_compile_wrapper_marks_the_timestep_for_other_backends(
-    monkeypatch,
-):
-    """Non-VSA-H3 backends skip the priming but keep the timestep marking."""
-    from xfuser.model_executor.models.runner_models import minimax_h3
-
-    marked = []
-    monkeypatch.setattr(minimax_h3, "_mark_dynamic_timestep", marked.append)
-
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_compile_wrapper_gives_every_step_the_same_timestep_length(count):
+    """A fixed length keeps the compiled graph off an unbacked size the FP8 AdaLN cannot guard on."""
     transformer = _WrapperTransformer(use_vsa_h3=False)
-    forward = minimax_h3._wrap_compiled_forward(transformer, transformer.forward, lambda *args, **kwargs: None)
+    forward, received = _compiled_timesteps(transformer)
+    timestep = torch.linspace(0.1, 0.9, count)
 
-    timestep = torch.tensor([0.7])
     forward(1, timestep, 2, 3, 4, 5)
 
     assert transformer.primed == []
-    assert marked == [timestep]
+    assert received[0].shape == (4,)
+    assert torch.equal(received[0][:count], timestep)
+    assert (received[0][count:] == timestep[-1]).all()
 
 
-def test_fasth3_compile_wrapper_ignores_a_scalar_timestep(monkeypatch):
-    """Nothing to mark when the timestep has no length to vary."""
-    from xfuser.model_executor.models.runner_models import minimax_h3
-
-    marked = []
-    monkeypatch.setattr(minimax_h3, "_mark_dynamic_timestep", marked.append)
-
+def test_compile_wrapper_passes_a_longer_timestep_through():
+    """Past what padding covers, dynamo's own dynamic-shape handling takes over."""
     transformer = _WrapperTransformer(use_vsa_h3=False)
-    forward = minimax_h3._wrap_compiled_forward(transformer, transformer.forward, lambda *args, **kwargs: None)
+    forward, received = _compiled_timesteps(transformer)
+    timestep = torch.linspace(0.1, 0.9, 5)
 
-    forward(1, torch.tensor(0.7), 2, 3, 4, 5)
+    forward(1, timestep, 2, 3, 4, 5)
 
-    assert marked == []
+    assert received == [timestep]
+
+
+def test_fasth3_compile_wrapper_ignores_a_scalar_timestep():
+    """Nothing to pad when the timestep has no length to vary."""
+    transformer = _WrapperTransformer(use_vsa_h3=False)
+    forward, received = _compiled_timesteps(transformer)
+    timestep = torch.tensor(0.7)
+
+    forward(1, timestep, 2, 3, 4, 5)
+
+    assert received == [timestep]
 
 
 def test_fasth3_accepts_torch_compile(monkeypatch):
@@ -1726,3 +2663,118 @@ def test_fasth3_accepts_torch_compile(monkeypatch):
     )
     monkeypatch.setattr(xFuserFastH3Model.__mro__[1], "_validate_config", lambda self, config: None)
     xFuserFastH3Model._validate_config(object.__new__(xFuserFastH3Model), config)
+
+
+@pytest.mark.parametrize("replicated", [False, True])
+def test_minimax_h3_replicated_load_fuses_materialized_weights(monkeypatch, replicated):
+    from xfuser.model_executor.models.runner_models import base_model, minimax_h3
+
+    model = object.__new__(minimax_h3.xFuserMiniMaxH3Model)
+    model.config = SimpleNamespace(
+        memory_efficient_replicated_load=True,
+        use_hybrid_attn_schedule=False,
+        use_hybrid_gemm_schedule=False,
+        use_vae_channels_last_format=False,
+    )
+    events = []
+    transformer = _FakeTransformer()
+
+    def materialize():
+        assert not transformer.qkv_fused
+        events.append("materialize")
+
+    def fuse():
+        assert events == ["materialize"]
+        transformer.qkv_fused = True
+        events.append("fuse")
+
+    transformer.fuse_qkv_projections = fuse
+    model.pipe = SimpleNamespace(transformer=transformer)
+    model.loader = SimpleNamespace(materialize_pipeline=materialize, replicated_broadcast_load=lambda: replicated)
+    monkeypatch.setattr(base_model, "runtime_state_is_initialized", lambda: False)
+    monkeypatch.setattr(
+        minimax_h3, "get_runtime_state", lambda: SimpleNamespace(selected_attention_backends=lambda: [])
+    )
+
+    model._post_load_and_state_initialization({})
+
+    assert events == (["materialize", "fuse"] if replicated else ["materialize"])
+    assert transformer.qkv_fused is replicated
+
+
+@pytest.mark.parametrize("quantization", ["use_fp8_gemms", "use_fp4_gemms"])
+def test_minimax_h3_replicated_load_refuses_quantization_before_fusion(quantization, monkeypatch):
+    from xfuser.config import xFuserArgs
+    from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserMiniMaxH3Model
+
+    config = xFuserArgs(model="MiniMax-H3", task="t2va", memory_efficient_replicated_load=True, **{quantization: True})
+    from xfuser.model_executor.models.runner_models.loading import meta_load
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    model = xFuserMiniMaxH3Model(config)
+    monkeypatch.setattr(meta_load, "get_world_group", lambda: SimpleNamespace(world_size=8))
+    with pytest.raises(ValueError, match="does not support FP8/FP4 GEMMs"):
+        model._load_model()
+
+
+def test_minimax_h3_refuses_memory_efficient_fsdp():
+    from xfuser.config import xFuserArgs
+    from xfuser.model_executor.models.runner_models.minimax_h3 import xFuserMiniMaxH3Model
+
+    config = xFuserArgs(model="MiniMax-H3", task="t2va", memory_efficient_sharding=True, fully_shard_degree=2)
+    with pytest.raises(ValueError, match="does not support memory-efficient FSDP"):
+        xFuserMiniMaxH3Model(config)
+
+
+@pytest.mark.parametrize(
+    "runner",
+    [
+        "xFuserFastH3Model",
+        "xFuserFastH3DenseModel",
+        "xFuserFastH3V2Model",
+        "xFuserMiniMaxH3TurboModel",
+        "xFuserVDNMiniMaxH3Model",
+        "xFuserMiniMaxH3Ref2VAModel",
+    ],
+)
+def test_minimax_h3_variants_refuse_replicated_materialization(runner):
+    from xfuser.model_executor.models.runner_models import minimax_h3
+    from xfuser.model_executor.models.runner_models.loading.contracts import (
+        LoadDeclaration,
+        MaterializationMode,
+        UnsupportedLoadContract,
+        validate_materialization_contract,
+    )
+
+    cls = getattr(minimax_h3, runner)
+    declaration = LoadDeclaration.for_runner(
+        cls.capabilities, fsdp_strategy=cls.settings.fsdp_strategy, load_support=cls.load_support
+    )
+    with pytest.raises(UnsupportedLoadContract, match="does not support replicated_meta"):
+        validate_materialization_contract(
+            declaration, MaterializationMode.REPLICATED_META, cls.settings.fsdp_strategy, runner_name=runner
+        )
+
+
+@pytest.mark.parametrize("runner", ["xFuserVDNMiniMaxH3Model", "xFuserMiniMaxH3Ref2VAModel"])
+def test_minimax_h3_eager_variant_does_not_fuse_in_post_load(monkeypatch, runner):
+    from xfuser.model_executor.models.runner_models import base_model, minimax_h3
+
+    cls = getattr(minimax_h3, runner)
+    model = object.__new__(cls)
+    model.config = SimpleNamespace(memory_efficient_replicated_load=True)
+    # Ref2VA owns transformer_ref; VDN already fused during its eager load.
+    transformer = _FakeTransformer()
+    transformer.qkv_fused = True
+    fusion_calls = []
+    transformer.fuse_qkv_projections = lambda: fusion_calls.append("fuse")
+    model.pipe = SimpleNamespace(**{cls._transformer_component_name: transformer})
+    model.loader = SimpleNamespace(replicated_broadcast_load=lambda: False)
+    monkeypatch.setattr(base_model.xFuserModel, "_post_load_and_state_initialization", lambda self, args: None)
+    monkeypatch.setattr(
+        minimax_h3, "get_runtime_state", lambda: SimpleNamespace(selected_attention_backends=lambda: [])
+    )
+    model._post_load_and_state_initialization({})
+    assert fusion_calls == []
+    assert transformer.qkv_fused

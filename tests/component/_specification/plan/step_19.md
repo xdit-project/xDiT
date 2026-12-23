@@ -14,7 +14,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. Up-to-date specification: [files_new.md](../files_new.md): 3.1-3.2, [instance_a_5_3.md](../instance_a_5_3.md): 5.3, [instance_a_5_4.md](../instance_a_5_4.md): 5.4, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.2.
    3. Facts: [save-nondivisible-storage.md](../_facts/save-nondivisible-storage.md),
       [dtypes-save-and-byte-view.md](../_facts/dtypes-save-and-byte-view.md),
-      [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md).
+      [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md),
+      [save-payload-boundaries.md](../_facts/save-payload-boundaries.md).
    4. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q19.1: Yes. The user accepts the state of item: 6.5 for the milestones M1 (Step 31) and M2 (Step 41). The order of
@@ -52,7 +53,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          address with different dtypes, `torch.save()` raises `RuntimeError` (instance_a_5_3.md: 5.3.5.1). item: 6.4 removes the
          file and lets the exception leave. The capture (Step 25) makes each `Exception` of a save the reason of
          UNSUPPORTED, with `traceback=` (instance_a_5_5.md: 5.5.2). Thus such a call is UNSUPPORTED until Step 44.
-         Exception: views with only the dtypes `torch.uint8`, `torch.uint16`, `torch.uint32` and `torch.uint64` stay on one storage, and the call gets no warning until Step 44.
+         Exception: views with only the dtypes `torch.uint8`, `torch.uint16`, `torch.uint32` and `torch.uint64` stay on one storage, and the call gets no warning until Step 44 (save-payload-boundaries.md: fact 1).
       3. Different storages that overlap in memory are saved as separate storages (instance_a_5_3.md: 5.3.4.3). The call
          gets no warning until Step 44, so the loss of this memory sharing in the replay is not reported.
       4. The data pointers of item: 6.2.2 are in the file from this step on, because the inputs file has them for FD30.4 (instance_a_5_3.md: 5.3.6) and `ReadInputs` has the field

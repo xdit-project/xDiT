@@ -81,3 +81,12 @@ A saved dataclass can refer to live data. Rebuilding it can change values. Empty
 2. `object.__setattr__()` can run a field setter again.
 3. Zero-pointer storages can bypass the mixed-dtype error and lose sharing even for equal dtypes.
 4. PIL mode `1` can give true bytes of 255 instead of 1 in a tensor.
+
+## save-error-hides-oserror.md
+
+On a full disk, `torch.save()` to a file object can raise `RuntimeError` "unexpected pos", with the `OSError` only as its context.
+
+1. `except OSError` can miss a failed write, depending on the archive size and the free space.
+2. A useful report of a failed save has the traceback, not only the message.
+3. The process survives, and the partial file can be removed.
+4. The close of the file can raise again and replace the first exception.

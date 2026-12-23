@@ -25,6 +25,7 @@ To add facts, first read and follow `_rules.md`.
 - load-misses-changed-bytes.md — corrupt data file loads silently, exception types of cut or empty files
 - cuda-save-load-cross-process.md — `torch.Generator` or PIL image in saved inputs, device index, replay in another process, fp32 cast that keeps the layout, wrong size of an RNG state
 - save-implicit-state.md — live dataclass defaults, repeated descriptor writes, missing tensor aliases, zero-pointer storage sharing and mixed dtypes, PIL mode 1 boolean bytes
+- save-error-hides-oserror.md — full disk or failed write during `torch.save()`, RuntimeError `unexpected pos`, missing OSError or errno, cleanup of a partial file
 
 ## [pytest](topics/pytest.md) — Configure and collect tests
 

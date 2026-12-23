@@ -1,4 +1,6 @@
-"""The data files of a call (instance_a_2_3.md: 2.3): the filter of the tensors and the walks over the data.
+"""The data files of a call (instance_a_2_3.md: 2.3): the saves, the filter of the tensors and the walks over the data.
+
+`save_inputs()` and `save_outputs()` write the files. files_new.md: 3 gives the names and the content of the files.
 
 `flatten_outputs()` is the walk over the outputs. `input_tensors()` is the walk over the inputs, and `rebuild_inputs()`
 copies the inputs with other tensors. The rules of the containers are only in this module: other code that walks or
@@ -9,14 +11,22 @@ Benchmarks can use this module, so it uses no rank log, no pytest and no xfuser 
 
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Iterator, Mapping
+import contextlib
 import dataclasses
 import json
+import os
 from typing import Any, NamedTuple
 
 import numpy
 import PIL.Image
 import torch
 
+from harness.device import RngStates
+
+
+INPUTS_CONTENT_ID = "inputs.pt"
+OUTPUTS_CONTENT_ID = "outputs.pt"
+REPLAY_CONTENT_ID = "replay.pt"
 
 _SUB_BYTE_DTYPES = frozenset(getattr(torch, f"{sign}int{bits}") for sign in ("", "u") for bits in range(1, 8))
 
@@ -40,6 +50,15 @@ _INPUT_DTYPES = frozenset(
         torch.complex64,
         torch.complex128,
     }
+)
+
+# torch.save() writes these input dtypes as an untyped storage, which loads with any size. All other input dtypes need a
+# storage size that is divisible by the element size (_facts/save-nondivisible-storage.md: facts 3-4).
+_ANY_STORAGE_SIZE_DTYPES = frozenset({torch.uint16, torch.uint32, torch.uint64})
+
+# These dtypes pass is_supported_tensor(), but the metrics cannot convert them to float64 (instance_a_5_4.md: 5.4.1.4).
+_UNSUPPORTED_OUTPUT_DTYPES = frozenset(
+    {torch.float4_e2m1fn_x2, torch.bits8, torch.bits16, torch.bits1x8, torch.bits2x4, torch.bits4x2}
 )
 
 _SCALAR_TYPES = (float, int, bool, str, type(None))
@@ -71,6 +90,86 @@ def is_supported_tensor(t: torch.Tensor) -> bool:
         and not t.is_quantized
         and t.dtype not in _SUB_BYTE_DTYPES
     )
+
+
+def save_inputs(path: str | os.PathLike[str], args: tuple, kwargs: dict[str, Any], rng_states: RngStates) -> list[str]:
+    """Save the inputs of a call and the random-number states before it to the new file `path`.
+
+    Return the warnings about shared memory that the file cannot keep (requirements_FD.md: FD30.5). The check for them
+    is not implemented yet, so the list is always empty. The inputs stay unchanged.
+
+    Raises `UnsupportedData`, without a file, for inputs that the harness cannot save (instance_a_5_3.md: 5.3.2). An
+    exception of the open or of the write leaves the function. After it, `path` does not exist, except when it existed
+    before the call or when the removal of the partial file fails.
+    """
+    tensors = input_tensors(args, kwargs)
+    for name, t in tensors.items():
+        place = _Place("input", name)
+        if t.is_neg():
+            raise place.rejection("the tensor has the neg bit")
+        storage_size = t.untyped_storage().nbytes()
+        if t.dtype not in _ANY_STORAGE_SIZE_DTYPES and storage_size % t.element_size() != 0:
+            raise place.rejection(
+                f"the storage has {storage_size} bytes, which is not divisible by the element size of {t.dtype}"
+            )
+    data_ptrs = {name: t.data_ptr() for name, t in tensors.items()}
+    _write_new_file(path, {"args": args, "kwargs": kwargs, "rng_states": rng_states, "data_ptrs": data_ptrs})
+    return []
+
+
+def save_outputs(path: str | os.PathLike[str], result: object) -> None:
+    """Save the leaves of `result` under their output names to the new file `path`. `result` stays unchanged.
+
+    Each tensor is in the file as a plain CPU tensor that keeps only the dtype, the sizes and the values
+    (FD30.2). Raises `UnsupportedData`, without a file, for an output that the harness cannot save
+    or compare (instance_a_5_4.md: 5.4.1). For an exception of the open or of the write, see `save_inputs()`.
+    """
+    leaves = flatten_outputs(result)
+    tensors = {name: leaf for name, leaf in leaves.items() if isinstance(leaf, torch.Tensor)}
+    for name, t in tensors.items():
+        if not is_supported_tensor(t):
+            raise _Place("output", name).rejection(f"the tensor is not supported: {_tensor_properties(t)}")
+        if t.dtype in _UNSUPPORTED_OUTPUT_DTYPES:
+            raise _Place("output", name).rejection(f"the dtype {t.dtype} is not supported for an output")
+    _write_new_file(path, leaves | _compact(tensors))
+
+
+def _compact(tensors: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Return plain CPU tensors with the same values that one `torch.save()` can write without unused storage."""
+    # detach() also turns a parameter into a plain tensor.
+    on_cpu = {name: t.detach().cpu() for name, t in tensors.items()}
+    # torch.save() raises for two dtypes at one address of a storage. The addresses of the tensors can differ in this
+    # case, because each tensor has its own offset (_facts/save-payload-boundaries.md: fact 1).
+    dtypes_at = defaultdict(set)
+    for t in on_cpu.values():
+        dtypes_at[t.untyped_storage().data_ptr()].add(t.dtype)
+
+    def needs_clone(t: torch.Tensor) -> bool:
+        storage = t.untyped_storage()
+        return (
+            storage.nbytes() > t.numel() * t.element_size()
+            # Such a file can fail to load (_facts/save-nondivisible-storage.md).
+            or storage.nbytes() % t.element_size() != 0
+            or len(dtypes_at[storage.data_ptr()]) > 1
+        )
+
+    return {name: t.clone() if needs_clone(t) else t for name, t in on_cpu.items()}
+
+
+def _write_new_file(path: str | os.PathLike[str], payload: dict[str, Any]) -> None:
+    """Write `payload` with one `torch.save()` call, which keeps the storage sharing, and leave no partial file.
+
+    The mode "xb" protects an existing file: it shows a defect or a parallel session (instance_a_5_3.md: 5.3.8.1).
+    """
+    file = open(path, "xb")
+    try:
+        # The close is inside the `try`, because it can also fail to write.
+        with file:
+            torch.save(payload, file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        raise
 
 
 def flatten_outputs(result: object) -> dict[str, object]:

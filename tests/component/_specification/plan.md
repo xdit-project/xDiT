@@ -88,6 +88,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 7. **Step size.** A step targets about 150 non-blank, non-comment production code lines (docstrings, comments and
    tests excluded). This is not a hard limit: a cohesive procedure stays in one step, and the step shows
    its estimate.
+8. Support for torch >= 2.11
 
 ## 3. Step types and workflow
 

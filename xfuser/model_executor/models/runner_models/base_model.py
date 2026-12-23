@@ -643,6 +643,8 @@ class xFuserModel(abc.ABC):
         self._post_load_and_state_initialization(input_args)
         if self.config.use_parallel_vae and self.config.vae_parallel_size == 0:
             self._vae_manager.setup_parallel_vae(self._decoding_vaes())
+        elif not self.config.use_parallel_vae and self._decodes_vae_sharded_on_one_rank():
+            self._vae_manager.setup_single_rank_decode(self._decoding_vaes())
         self._enable_options()
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.
@@ -1189,6 +1191,18 @@ class xFuserModel(abc.ABC):
         """
         return False
 
+    def _vae_decoder_compile_options(self) -> dict:
+        """Keyword arguments this runner adds to ``VAEManager.compile_decoders``, such as ``nhwc_convs``."""
+        return {}
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        """Whether this runner's VAE decodes with the sharded decode's kernels on each rank alone.
+
+        Off by default: a runner opts in where it has been measured
+        (`VAEManager.setup_single_rank_decode`).
+        """
+        return False
+
     def _uses_aiter_group_norm(self) -> bool:
         """Whether this run builds its model with AITER's GroupNorm.
 
@@ -1202,7 +1216,7 @@ class xFuserModel(abc.ABC):
 
     def _compile_vae_decoder(self, mode: str = "default") -> None:
         """Forward decoder compilation to the VAE manager, which owns the policy."""
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode)
+        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, **self._vae_decoder_compile_options())
 
     def _compile_whole(self, module: torch.nn.Module, kwargs: dict) -> torch.nn.Module:
         """Compile a whole component; under CUDA graphs, copy its outputs out of the graph's pool.

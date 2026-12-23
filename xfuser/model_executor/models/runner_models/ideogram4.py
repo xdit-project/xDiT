@@ -487,6 +487,10 @@ class xFuserIdeogram4Model(IdeogramFP8LoadingMixin, xFuserModel):
     def _get_compiled_pipe_components(self) -> list[str]:
         return ["transformer", "unconditional_transformer"]
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformers."""
+        return True
+
     def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
         # Every step runs the conditional and the unconditional transformer, on one rank unless
         # CFG parallel puts them on two. Per-step schedules count forwards.

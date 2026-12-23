@@ -33,7 +33,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [15](step_15.md) | code | Rank-log writer and process exit helpers | 01, 02, 13, 14 | 01, 13 | done |
 | [16](step_16.md) | code | Device helpers and CPU mode | 01, 02, 13 | 01, 13 | done |
 | [17](step_17.md) | gate | Specification gate: data-file format, and rank start in harness tests | 01, 03 | - | done |
-| [18](step_18.md) | code | `data_files.py`: tensor filter and walks | 01, 02, 17 | 01, 17 | pending |
+| [18](step_18.md) | code | `data_files.py`: tensor filter and walks | 01, 02, 17 | 01, 17 | done |
 | [19](step_19.md) | code | `data_files.py`: save of the inputs and the outputs (best case) | 01, 17, 18 | 01, 17 | pending |
 | [20](step_20.md) | code | `data_files.py`: reads and comparison of the outputs | 01, 14, 16, 17, 18, 19 | 01, 17 | pending |
 | [21](step_21.md) | code | xDiT runner adapter and factory loader | 01, 02, 17 | 01, 17 | pending |

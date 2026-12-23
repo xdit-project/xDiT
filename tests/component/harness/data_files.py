@@ -1,0 +1,300 @@
+"""The data files of a call (instance_a_2_3.md: 2.3): the filter of the tensors and the walks over the data.
+
+`flatten_outputs()` is the walk over the outputs. `input_tensors()` is the walk over the inputs, and `rebuild_inputs()`
+copies the inputs with other tensors. The rules of the containers are only in this module: other code that walks or
+copies the inputs or the outputs calls these functions.
+
+Benchmarks can use this module, so it uses no rank log, no pytest and no xfuser (instance_a_2_3.md: 2.3.4).
+"""
+
+from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Iterator, Mapping
+import dataclasses
+import json
+from typing import Any, NamedTuple
+
+import numpy
+import PIL.Image
+import torch
+
+
+_SUB_BYTE_DTYPES = frozenset(getattr(torch, f"{sign}int{bits}") for sign in ("", "u") for bits in range(1, 8))
+
+# A list of the permitted dtypes, and not of the forbidden ones, so that a new dtype of torch stays rejected until the
+# harness defines how B uses it (instance_a_5_3.md: 5.3.3.1).
+_INPUT_DTYPES = frozenset(
+    {
+        torch.bool,
+        torch.uint8,
+        torch.int8,
+        torch.int16,
+        torch.int32,
+        torch.int64,
+        torch.uint16,
+        torch.uint32,
+        torch.uint64,
+        torch.float16,
+        torch.bfloat16,
+        torch.float32,
+        torch.float64,
+        torch.complex64,
+        torch.complex128,
+    }
+)
+
+_SCALAR_TYPES = (float, int, bool, str, type(None))
+_INPUT_LEAF_TYPES = (torch.Tensor, *_SCALAR_TYPES, torch.Generator, PIL.Image.Image)
+_OUTPUT_LEAF_TYPES = (torch.Tensor, *_SCALAR_TYPES, PIL.Image.Image)
+
+
+class UnsupportedData(Exception):
+    """The harness cannot save or compare the data of a call. The only argument is the reason, a text for a person.
+
+    The wording of a reason is free. If the problem is in one input or output, the reason starts with `input <name>: `
+    or `output <repr of the name>: ` (instance_a_5_5.md: 5.5.1), for example `input kwargs["x"][1]: ` or
+    `output '[0]': `. An output has the `repr()` because its name can be empty.
+    """
+
+
+def is_supported_tensor(t: torch.Tensor) -> bool:
+    """Return whether the harness can save `t` and compare it bitwise (instance_a_5_4.md: 5.4.1).
+
+    This is not the full rule for an input or an output: each of them has more rules for the dtype.
+    """
+    return (
+        # The exact type: subclasses such as DTensor pass the other checks (_facts/tensor-subclass-compare.md).
+        type(t) in (torch.Tensor, torch.nn.Parameter)
+        and t.layout == torch.strided
+        # A nested tensor can have the strided layout (_facts/non-strided-tensors-compare.md).
+        and not t.is_nested
+        and t.device.type in ("cpu", "cuda")
+        and not t.is_quantized
+        and t.dtype not in _SUB_BYTE_DTYPES
+    )
+
+
+def flatten_outputs(result: object) -> dict[str, object]:
+    """Return the leaves of `result` under their output names (requirements_TM.md: TM40), in the order of the walk.
+
+    A NumPy array or a PIL image is in the result as a new tensor with the same values; each other leaf is the object
+    of `result`. Raises `UnsupportedData` for a value of another type, a mapping key that is not a `str`, a container
+    that contains itself, a dataclass field that cannot be read, and an array or an image that torch cannot represent
+    (test_definition_5_2.md: 5.2.2). It does not check the tensors, because `compare_outputs()` makes an unsupported
+    tensor a difference of its own name and still compares the others (instance_a_7_7.md: 7.7.2.2).
+    """
+    leaves = {}
+    for place, leaf in _walk(result, _Place("output", ""), _is_output_leaf, _output_children, set()):
+        if isinstance(leaf, (numpy.ndarray, PIL.Image.Image)):
+            leaf = _to_tensor(leaf, place)
+        leaves[place.name] = leaf
+    return leaves
+
+
+def input_tensors(args: tuple, kwargs: dict[str, Any]) -> dict[str, torch.Tensor]:
+    """Return each distinct tensor object of the inputs under the name of its first place, in the order of the walk.
+
+    A name is relative to the arguments, for example `args[0]` or `kwargs["x"][1].hidden`. Raises `UnsupportedData`
+    for the first value that the inputs must not contain (files_new.md: 3.3-3.4; instance_a_5_3.md: 5.3.3, 5.3.7), and
+    for a tensor that `is_supported_tensor()` rejects. It checks neither the neg bit nor the size of the storage.
+    """
+    tensors = {}
+    seen = set()
+    for root, arguments in (("args", args), ("kwargs", kwargs)):
+        for place, leaf in _walk(arguments, _Place("input", root), _is_input_leaf, _input_children, set()):
+            if not isinstance(leaf, torch.Tensor) or id(leaf) in seen:
+                continue
+            if not is_supported_tensor(leaf):
+                raise place.rejection(f"the tensor is not supported: {_tensor_properties(leaf)}")
+            if leaf.dtype not in _INPUT_DTYPES:
+                raise place.rejection(f"the dtype {leaf.dtype} is not permitted for an input")
+            seen.add(id(leaf))
+            tensors[place.name] = leaf
+    return tensors
+
+
+def rebuild_inputs(
+    args: tuple, kwargs: dict[str, Any], replace: Callable[[torch.Tensor], torch.Tensor]
+) -> tuple[tuple, dict[str, Any]]:
+    """Return a copy of the inputs with `replace(tensor)` in each place of `tensor` (instance_a_5_3.md: 5.3.5.3).
+
+    `replace` gets each distinct tensor object once, and returns its argument for a tensor that stays the same object.
+    Each container is new, except for an empty `tuple`. A tensor or a container at several places is one object in the
+    copy. The leaves that are not tensors stay the same objects. The arguments do not change.
+
+    `input_tensors()` must accept the arguments. Otherwise, a value of a type that is not permitted raises
+    `UnsupportedData`, and a container that contains itself raises `RecursionError`.
+    """
+    # id(original) -> (original, copy). The original is there to keep it alive: a field with a getter can give a
+    # temporary object, and Python could give its id to a later object.
+    copies: dict[int, tuple[object, Any]] = {}
+
+    def copy(value: object, place: _Place) -> Any:
+        is_tensor = isinstance(value, torch.Tensor)
+        if _is_input_leaf(value) and not is_tensor:
+            return value
+        if id(value) not in copies:
+            if is_tensor:
+                new = replace(value)
+            else:
+                container = _input_container(value, place)
+                new = container.make([copy(child, place.child(step)) for step, child in container.children])
+            copies[id(value)] = (value, new)
+        return copies[id(value)][1]
+
+    return copy(args, _Place("input", "args")), copy(kwargs, _Place("input", "kwargs"))
+
+
+@dataclasses.dataclass(frozen=True)
+class _Place:
+    """The place of a value in the inputs or in the outputs. Only this class writes the prefix of a reason."""
+
+    side: str  # "input" or "output"
+    name: str
+
+    def child(self, step: str) -> "_Place":
+        return _Place(self.side, self.name + step)
+
+    def rejection(self, problem: str) -> UnsupportedData:
+        name = repr(self.name) if self.side == "output" else self.name
+        return UnsupportedData(f"{self.side} {name}: {problem}")
+
+
+_Children = list[tuple[str, object]]
+"""The children of a container in their order, each with its step: the part that it adds to the name, such as `[0]`."""
+
+
+class _InputContainer(NamedTuple):
+    children: _Children
+    make: Callable[[list[Any]], Any]
+    """Make a container of the same kind from new children, which have the order of `children`."""
+
+
+def _walk(
+    value: object,
+    place: _Place,
+    is_leaf: Callable[[object], bool],
+    children_of: Callable[[object, _Place], _Children],
+    enclosing: set[int],
+) -> Iterator[tuple[_Place, object]]:
+    """Yield the leaves in `value` with their places, depth first. `children_of` rejects a value that is no container.
+
+    `enclosing` holds the `id()` of the containers around `value`. Only these count for a cycle, so a container that
+    appears several times without a cycle is valid.
+    """
+    if is_leaf(value):
+        yield place, value
+        return
+    if id(value) in enclosing:
+        raise place.rejection("the container contains itself")
+    enclosing.add(id(value))
+    for step, child in children_of(value, place):
+        yield from _walk(child, place.child(step), is_leaf, children_of, enclosing)
+    enclosing.remove(id(value))
+
+
+def _is_output_leaf(value: object) -> bool:
+    # The exact type of an array: the conversion of a masked array would lose the mask without an error.
+    return isinstance(value, _OUTPUT_LEAF_TYPES) or type(value) is numpy.ndarray
+
+
+def _is_input_leaf(value: object) -> bool:
+    return isinstance(value, _INPUT_LEAF_TYPES)
+
+
+def _output_children(value: object, place: _Place) -> _Children:
+    """Return the children of a container of the outputs (test_definition_5_2.md: 5.2.2.2-5.2.2.5)."""
+    if isinstance(value, (tuple, list)):
+        return _item_children(value)
+    # Before the dataclasses: the output classes of diffusers are both, and TM40 names their items as mapping items.
+    if isinstance(value, Mapping):
+        return _mapping_children(value, place)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return _attribute_children(_field_values(value, place))
+    raise _unsupported_type(value, place)
+
+
+def _input_children(value: object, place: _Place) -> _Children:
+    return _input_container(value, place).children
+
+
+def _input_container(value: Any, place: _Place) -> _InputContainer:
+    """Return the children and the copy rule of a container of the inputs.
+
+    files_new.md: 3.4 gives the permitted containers, and instance_a_5_3.md: 5.3.5.3 gives the copy rules. The
+    built-in types must match exactly, because a copy of a subclass could lose its additional state.
+    """
+    kind = type(value)
+    if kind in (tuple, list):
+        return _InputContainer(_item_children(value), kind)
+    if isinstance(value, tuple) and hasattr(kind, "_fields"):
+        return _InputContainer(_item_children(value), lambda items: kind(*items))
+    if kind in (dict, OrderedDict):
+        return _InputContainer(_mapping_children(value, place), lambda items: kind(zip(value, items)))
+    if kind is defaultdict:
+        return _InputContainer(
+            _mapping_children(value, place), lambda items: defaultdict(value.default_factory, zip(value, items))
+        )
+    if dataclasses.is_dataclass(value) and not isinstance(value, (type, tuple, list, set, frozenset, Mapping)):
+        # torch.save() also writes the attributes that are not fields, for example a cached property.
+        attributes = _field_values(value, place) | getattr(value, "__dict__", {})
+
+        def make(items: list[Any]) -> Any:
+            # A call of the class would run __post_init__() again, fail for field(init=False) and lose the attributes
+            # that are not fields. object.__setattr__() also works for a frozen dataclass.
+            new = object.__new__(kind)
+            for name, item in zip(attributes, items):
+                object.__setattr__(new, name, item)
+            return new
+
+        return _InputContainer(_attribute_children(attributes), make)
+    raise _unsupported_type(value, place)
+
+
+def _item_children(value: tuple | list) -> _Children:
+    return [(f"[{index}]", item) for index, item in enumerate(value)]
+
+
+def _mapping_children(value: Mapping[Any, object], place: _Place) -> _Children:
+    children = []
+    for key, item in value.items():
+        if not isinstance(key, str):
+            raise place.rejection(f"the mapping has the key {key!r}, which is not a str")
+        children.append((f"[{json.dumps(key)}]", item))
+    return children
+
+
+def _attribute_children(attributes: dict[str, object]) -> _Children:
+    return [(f".{name}", item) for name, item in attributes.items()]
+
+
+def _field_values(value: Any, place: _Place) -> dict[str, object]:
+    values = {}
+    for field in dataclasses.fields(value):
+        try:
+            values[field.name] = getattr(value, field.name)
+        except AttributeError as e:
+            raise place.child(f".{field.name}").rejection(f"the dataclass field cannot be read: {e}") from e
+    return values
+
+
+def _to_tensor(value: "numpy.ndarray | PIL.Image.Image", place: _Place) -> torch.Tensor:
+    try:
+        # The copy separates the tensor from the array, and torch accepts it for a read-only array and for negative
+        # strides (_facts/component-argument-types.md: fact 10).
+        return torch.from_numpy(numpy.array(value))
+    except (TypeError, ValueError) as e:
+        raise place.rejection(f"torch cannot represent the {_type_name(value)}: {e}") from e
+
+
+def _unsupported_type(value: object, place: _Place) -> UnsupportedData:
+    return place.rejection(f"the type {_type_name(value)} is not supported")
+
+
+def _tensor_properties(t: torch.Tensor) -> str:
+    """Return the properties that explain a rejection by `is_supported_tensor()`."""
+    return f"type {_type_name(t)}, layout {t.layout}, nested {t.is_nested}, device {t.device}, dtype {t.dtype}"
+
+
+def _type_name(value: object) -> str:
+    kind = type(value)
+    return kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"

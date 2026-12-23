@@ -251,3 +251,11 @@ A key with its own `__eq__` in the instance dictionary runs during `dict.get()` 
 1. An override that gives both reads the same `__wrapped__` can lose `inspect.signature(obj)` or `inspect.signature(obj.__call__)`.
 2. Callers that read the signature can pass other keyword arguments than without the harness.
 3. `functools.wraps` of a function with `__signature__ = None` can lose the signature.
+
+## temporary-id-reuse-memo.md
+
+A copy memo keyed by `id()` silently returns the copy of another object when a getter gives temporary objects.
+
+1. The memo keeps a reference to each original object, not only its `id()`.
+2. Sets of visited `id()` values have the same hazard.
+3. A test with a few instances and a getter shows the defect.

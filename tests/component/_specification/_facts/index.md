@@ -118,6 +118,7 @@ To add facts, first read and follow `_rules.md`.
 - swap-call-lookup.md — metaclass redirects `__call__` or proxy reports function type, wrong class swap output with counting off, capture and replay
 - dict-key-equality.md — own `__eq__` of a key in the instance dictionary defeats the undo of a path check, `dict.get` runs owner code
 - call-signature-lookup.md — metaclass hides `__get__`, `inspect.signature` differs from the call, wrong keyword arguments under a class swap, `__signature__ = None`
+- temporary-id-reuse-memo.md — wrong object from a memo or visited set keyed by `id()`, getters with temporary objects, copy of inputs, testing the defect
 
 ## [models](topics/models.md) — Capture, budget memory and replay real pipelines
 

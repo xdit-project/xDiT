@@ -51,7 +51,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    2. **(design basis)**: a design-basis document gives the path.
    3. **(suggested)**: every other path. The implementing agent can change a suggested name if a cleaner layout
       shows, and keeps all mandated paths and public APIs exact.
-6. **The guiding implementation principle.** This harness is an internal tool. Adversarial use is not expected. Build only things that current xDiT repo needs. Instead of chasing every possible edge case none of which matters for the current repo, surface them to the user and suggest to document these cases as future work items or known limitations.
+6. **The guiding implementation principle. IMPORTANT!** This harness is an internal tool. Adversarial use is not expected. Build only things that current xDiT repo needs. Instead of chasing every possible edge case none of which matters for the current repo, surface them to the user and suggest to document these cases as future work items or known limitations.
 
 ## 2. Global engineering invariants
 
@@ -77,7 +77,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
    tests, and the names of the harness modules that pytest must not collect are shared entities of Step 01. A harness
    module, other than a test module of `harness/harness_tests/`, must not match the pytest file patterns `test_*.py` and
    `*_test.py` ([_facts/pytest-sibling-package-import.md](_facts/pytest-sibling-package-import.md)). Harness tests run
-   on CPU unless a behavior needs a GPU. The unit tests of a module are written in the step of the module.
+   on CPU unless a behavior needs a GPU. You can and should use GPU when needed, including for research purposes. The unit tests of a module are written in the step of the module.
 5. **One rank-log model.** Only Step 15 writes rank-log records from a rank, and only Step 37 reads rank logs,
    folds statuses and appends records after a rank ended. No other harness module has its own line decoder,
    HLS16 ([requirements_HLS.md](requirements_HLS.md)) status table, fold or rule for N (index.md: 2.1.6). Test code of a step before

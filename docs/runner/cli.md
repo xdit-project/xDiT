@@ -210,6 +210,8 @@ for supported checkpoint settings and calibration.
 | <a id="-use_spd"></a><a id="--use_spd"></a>`--use_spd` | `False` | Enable Spectral Progressive Diffusion on a supported checkpoint. |
 | <a id="-spd_scales"></a><a id="--spd_scales"></a>`--spd_scales` `FLOAT [FLOAT ...]` | `(0.75, 1.0)` | Increasing spatial scales ending at 1. The model adapter selects supported stage grids. |
 | <a id="-spd_tolerance"></a><a id="--spd_tolerance"></a>`--spd_tolerance` `FLOAT` | `0.01` | Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01. |
+| <a id="-spd_schedule"></a><a id="--spd_schedule"></a>`--spd_schedule` `{spectrum,c2s}` | `'spectrum'` | How SPD plans its stages: the checkpoint's calibrated 'spectrum', or 'c2s' for Coarse-to-Sparse Diffusion, which stays longer on the reduced grids and shrinks the attention window at each step. |
+| <a id="-spd_window"></a><a id="--spd_window"></a>`--spd_window` `FLOAT` | `1.0` | Scale of the c2s attention window; 0 keeps the backend's own attention. Default: 1. |
 
 ## Benchmarking, profiling, and output
 

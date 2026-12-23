@@ -6,6 +6,7 @@ scheduler. ``hooks`` scopes shared pipeline hooks around the caller's pipeline c
 latent layouts, conditioning and measured coefficients.
 """
 
+from .coarse_to_sparse import PowerLaw, plan_c2s
 from .numerics import (
     EmpiricalSpectrum,
     Transition,
@@ -23,6 +24,7 @@ from .request import SpdRequest, check_solver, reset_solver
 
 __all__ = [
     "EmpiricalSpectrum",
+    "PowerLaw",
     "SpdRequest",
     "Transition",
     "align_time",
@@ -31,6 +33,7 @@ __all__ = [
     "dct_resize",
     "expand_state",
     "idct_2d",
+    "plan_c2s",
     "plan_transitions",
     "reset_solver",
     "retained_cutoff",

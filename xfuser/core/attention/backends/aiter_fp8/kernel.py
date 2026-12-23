@@ -19,6 +19,7 @@ from torch.library import custom_op, register_fake
 from xfuser.core.attention.numerics import hadamard
 from xfuser.core.attention.numerics.layout import from_bshd, pack_kv, to_bshd
 from xfuser.core.attention.requirements import ARCH, SYMBOL
+from xfuser.core.attention.sparsity.window import is_windowed, mha_v4_window
 from xfuser.core.attention.spec import AttnCall
 from xfuser.envs import environment_variables
 
@@ -95,7 +96,9 @@ def _pre_quantized(query, key, value, call: AttnCall):
     q, k, v = to_bshd(query, key, value, contiguous=True)
     softmax_scale = q.shape[-1] ** -0.5
 
-    if _mha_v4_eligible(query, call):
+    if _mha_v4_eligible(query, call) and is_windowed(k):
+        out = mha_v4_window(q, k, v, [kwargs["q_descale"], kwargs["k_descale"], kwargs["v_descale"]], "fp8")
+    elif _mha_v4_eligible(query, call):
         # Already fp8 with per-tensor descales, which is exactly what the
         # packed entry point takes -- no quantisation step in between.
         fp8 = native_fp8_format()
@@ -132,6 +135,8 @@ def _pre_quantized(query, key, value, call: AttnCall):
 def _mha_v4(query, key, value, call: AttnCall):
     """The raw MHA v4 API owns canonical Q/K rotation and quantisation."""
     q, k, v = to_bshd(query, key, value, contiguous=True)
+    if is_windowed(k):
+        return from_bshd(mha_v4_window(q, k, v, [], "fp8")), None
     fp8 = native_fp8_format()
     return from_bshd(mha_v4(q, k, v, fp8, fp8, fp8, **kv_splits_kwargs())), None
 

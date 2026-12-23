@@ -19,6 +19,8 @@ spectrum-based schedule, [calibrate a preset](#calibrate-a-spectrum-preset).
 | `--use_spd` | Enable SPD on a supported checkpoint. |
 | `--spd_scales` | Increasing spatial scales ending at `1.0`. The default is `0.75 1.0`. The runner rounds each scale to a supported grid. |
 | `--spd_tolerance` | Error tolerance for spectrum-based scheduling. Use a value strictly between zero and one. |
+| `--spd_schedule` | How the stages are planned: the calibrated `spectrum` (default), or `c2s` for [Coarse-to-Sparse Diffusion](#coarse-to-sparse-diffusion). |
+| `--spd_window` | Scale of the `c2s` attention window. `0` keeps the backend's own attention. |
 
 See the [CLI reference](cli.md#spectral-progressive-diffusion) for defaults.
 Each stage needs a distinct grid and at least one denoising step. Use Ulysses
@@ -62,6 +64,29 @@ discarded frequencies and can move expansion to a later denoising step.
 To add DBCache, use Cache-DiT 1.5.7, `--use_cfg_parallel`, and
 `--ulysses_degree 4` with Ring and PipeFusion disabled. The preset uses two
 probe blocks, threshold `0.16`, and disables TaylorSeer.
+
+## Coarse-to-Sparse Diffusion
+
+[Coarse-to-Sparse Diffusion](https://arxiv.org/abs/2612.10446) (C2S) extends SPD
+on FLUX.3 klein base. It stays longer on the reduced grids and re-spaces the
+remaining steps after each expansion. It also shrinks an attention window at
+every step. Image tokens attend to nearby rows, or columns on every other step.
+Prompt tokens attend everywhere, and every token attends to them.
+
+```bash
+xdit --model FLUX.3-image-klein-base --prompt "A lighthouse on a cliff at dawn" \
+    --height 4096 --width 4096 --use_cfg_parallel --ulysses_degree 4 \
+    --attention_backend aiter_bf16 --use_parallel_vae --use_torch_compile \
+    --use_spd --spd_schedule c2s --spd_scales 0.25 0.5 0.75 1
+```
+
+C2S changes the composition of an image more than the default SPD schedule does.
+Compare outputs on your own prompts before you use it.
+
+The window needs `aiter_bf16` or `aiter_fp8`, and turns CUDA graphs off for the
+transformer. With another backend, such as Sol-Attn, set `--spd_window 0` to use
+the C2S stages alone. C2S does not support step caching. The window does not
+support reference images.
 
 ## Calibrate a spectrum preset
 

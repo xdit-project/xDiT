@@ -23,6 +23,7 @@ from xfuser.core.attention.numerics.layout import (
     to_bshd,
 )
 from xfuser.core.attention.requirements import PARAM, device_arch
+from xfuser.core.attention.sparsity.window import is_windowed, mha_v4_window
 from xfuser.core.attention.sparsity.sparge import (
     SpargeConfig,
     build_block_mask,
@@ -409,6 +410,9 @@ def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
         k, v, seqlens_k = _shorten_keys(k, v, call, fmt)
     else:
         k, v = make_contiguous(k, v)
+
+    if fmt.name == "BF16" and is_windowed(k):
+        return from_bshd(mha_v4_window(q, k, v, [], "bf16")), None
 
     # Ring and Attention2D merges request softmax statistics through the call.
     # Ordinary attention can skip the LSE write.

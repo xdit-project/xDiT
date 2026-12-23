@@ -247,6 +247,9 @@ def _add_attention_a2a_args(parser) -> None:
     )
 
 
+SPD_SCHEDULES = ("spectrum", "c2s")
+
+
 def _add_spd_args(parser) -> None:
     parser.add_argument(
         "--use_spd",
@@ -265,6 +268,21 @@ def _add_spd_args(parser) -> None:
         type=float,
         default=0.01,
         help="Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01.",
+    )
+    parser.add_argument(
+        "--spd_schedule",
+        choices=SPD_SCHEDULES,
+        default=xFuserArgs.spd_schedule,
+        help=(
+            "How SPD plans its stages: the checkpoint's calibrated 'spectrum', or 'c2s' for Coarse-to-Sparse "
+            "Diffusion, which stays longer on the reduced grids and shrinks the attention window at each step."
+        ),
+    )
+    parser.add_argument(
+        "--spd_window",
+        type=float,
+        default=xFuserArgs.spd_window,
+        help="Scale of the c2s attention window; 0 keeps the backend's own attention. Default: 1.",
     )
 
 
@@ -298,6 +316,8 @@ class xFuserArgs:
     use_spd: bool = False
     spd_scales: Tuple[float, ...] = (0.75, 1.0)
     spd_tolerance: float = 0.01
+    spd_schedule: str = "spectrum"
+    spd_window: float = 1.0
     # Parallel arguments
     # data parallel
     data_parallel_degree: int = 1
@@ -469,6 +489,10 @@ class xFuserArgs:
     def __post_init__(self):
         if not math.isfinite(self.spd_tolerance) or not 0 < self.spd_tolerance < 1:
             raise ValueError("--spd_tolerance must be finite and in (0, 1)")
+        if self.spd_schedule not in SPD_SCHEDULES:
+            raise ValueError(f"--spd_schedule must be one of {SPD_SCHEDULES}, got {self.spd_schedule!r}")
+        if not math.isfinite(self.spd_window) or self.spd_window < 0:
+            raise ValueError("--spd_window must be finite and at least 0")
         if not self.spd_scales or any(
             isinstance(scale, bool) or not math.isfinite(scale) or not 0 < scale <= 1 for scale in self.spd_scales
         ):

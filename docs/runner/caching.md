@@ -27,3 +27,6 @@ xdit --model FLUX.1-dev --prompt "An isometric botanical library" \
 Begin with the model's cache preset before tuning the threshold. Compare output
 quality and [timings](benchmarking.md) against a run without caching. For
 supported methods by model, see [model capabilities](models.md).
+
+To combine DBCache with reduced-resolution denoising, see
+[Spectral Progressive Diffusion](spectral_progressive_diffusion.md).

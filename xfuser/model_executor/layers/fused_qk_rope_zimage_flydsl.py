@@ -10,14 +10,18 @@ The RMS reduction over ``D`` is a wave-local ``shuffle_xor`` butterfly (no LDS)
 since ``BLOCK_THREADS`` never exceeds the hardware wave size.  The freqs row is
 loaded once and shared by q and k.
 
-Freqs: zero-copy, no repeat_interleave
---------------------------------------
-``freqs_cis`` is ``[B, S, D/2]`` **complex64**.  ``torch.view_as_real`` on it is
-zero-copy and yields ``[B, S, D/2, 2]`` fp32 whose last dim is ``(cos, sin)``,
-i.e. a contiguous width-``D`` table laid out ``[c0, s0, c1, s1, ...]``.  That is
-*already* the layout a lane wants: the lane owning channels
+Freqs: the real (cos, sin) table, no repeat_interleave
+------------------------------------------------------
+The kernel reads a ``[B, S, D]`` fp32 table laid out ``[c0, s0, c1, s1, ...]``.
+That is *already* the layout a lane wants: the lane owning channels
 ``[lane, lane + VEC)`` loads ``fc[row*D + lane : + VEC]`` in one fp32 buffer op
 and reads its pair ``kk`` as ``cos = cs[2*kk]``, ``sin = cs[2*kk + 1]``.
+
+It is the same memory as diffusers' ``[B, S, D/2]`` **complex64** ``freqs_cis``
+seen through ``torch.view_as_real``, and the wrapper takes either form.  The
+Z-Image transformer gives the real table: Inductor generates no code for complex
+operators, so a complex table makes each op that touches it a fallback call to
+eager ATen in the compiled graph.
 
 Output buffer
 -------------
@@ -49,7 +53,6 @@ autograd formula -- falls back to :func:`_reference`, the unfused diffusers
 path, so selection changes the speed, never the result.
 """
 
-
 import math
 from functools import lru_cache
 from typing import Optional, Tuple
@@ -57,12 +60,13 @@ from typing import Optional, Tuple
 import torch
 
 from xfuser.logger import init_logger
-from xfuser.model_executor.layers.flydsl_utils import get_device_wave_size
+from xfuser.model_executor.layers.flydsl_utils import GTensor, flydsl_check, get_device_wave_size, run_compiled
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
 logger = init_logger(__name__)
 
 # The FlyDSL + aiter stack is optional; importing this module must never hard
-# fail on a box without them (CPU-only CI, non-ROCm).  ``_HAS_FLYDSL`` gates the
+# fail on a box without them (CPU-only CI, non-ROCm).  ``has_flydsl()`` gates the
 # fast path; callers gate on it themselves to skip this wrapper entirely.
 try:
     import flydsl.compiler as flyc
@@ -72,43 +76,73 @@ try:
     from flydsl.expr.arith import FastMathFlags
     from flydsl.expr.typing import Int32, ReductionOp, T
 
-    from aiter.ops.flydsl.kernels.tensor_shim import GTensor, _run_compiled
-
-    _HAS_FLYDSL = True
+    _FLYDSL_IMPORTED = True
 except Exception:  # pragma: no cover - only exercised where flydsl is absent
-    _HAS_FLYDSL = False
+    _FLYDSL_IMPORTED = False
+
+has_flydsl = flydsl_check(_FLYDSL_IMPORTED)
 
 
-# HW grid Y is a 16-bit field on AMD HIP; cap blocks/launch and chunk tokens in
-# Python (a folded launch would run tail blocks past the token count -- flydsl's
-# ``if cond: return`` does not early-exit a kernel body -- and fault).  Z-Image
-# runs a few thousand tokens so this loop is single-trip in practice; it is here
-# so a long-sequence caller degrades in performance rather than faulting.
-MAX_GRID_Y = 65535
+# The grid is 1-D over (token, head) pairs and HW grid X is a 32-bit field on
+# AMD HIP (Y and Z are the 16-bit ones), so the Python chunking loop below is
+# single-trip for anything a diffusion model will run.  It is kept so a caller
+# with an absurd sequence length degrades in performance rather than faulting:
+# a folded launch would run tail blocks past the pair count, and flydsl's
+# ``if cond: return`` does not early-exit a kernel body.
+MAX_GRID_X = 2**31 - 1
 
-# A lane's freqs load is fp32 and buffer ops top out at 128 bits, so VEC <= 4.
+# A single buffer op tops out at 128 bits.  That caps the *freqs* read -- the
+# table is fp32, so it is gathered in <= 4-wide chunks -- but NOT ``VEC``: q, k
+# and the output are bf16, so one lane still moves a full 128-bit (8-element)
+# fragment per op.  Decoupling the two is what lets ``VEC`` reach 8.
 MAX_VEC_F32 = 4
+MAX_VEC_BF16 = 8
+
+# Threads per block for the packed tiling.  Kept a multiple of the wave size so
+# every wave is full, and (via ``wave_size % LANES_PER_HEAD == 0``) a multiple of
+# LANES_PER_HEAD so a head's lane group never straddles a wave boundary -- the
+# sum-of-squares butterfly stays a pure ``shuffle_xor`` with no LDS and no
+# barrier even though the block spans several waves.
+TARGET_BLOCK_THREADS = 256
 
 
-def _pick_block(d: int, wave_size: int) -> Optional[Tuple[int, int]]:
-    """Return ``(BLOCK_THREADS, VEC)`` for head_dim ``d``, or None if unsupported.
+def _pick_tiling(d: int, wave_size: int) -> Optional[Tuple[int, int, int, int]]:
+    """``(BLOCK_THREADS, VEC, LANES_PER_HEAD, PAIRS_PER_BLOCK)`` for head_dim ``d``.
 
-    Prefer the widest wave (few lanes, more work each) while keeping VEC even
-    (GPT-J pairs stay lane-local), VEC <= 4 (128-bit fp32 freqs load) and
-    BLOCK_THREADS no larger than the hardware wave (single wave, so the
-    sum-of-squares reduction is a pure shuffle_xor butterfly with no LDS).
+    One ``(token, head)`` pair is owned by ``LANES_PER_HEAD = d // VEC`` lanes,
+    and a block packs ``PAIRS_PER_BLOCK`` pairs so it can be a full, wide
+    workgroup regardless of how few lanes one head needs.  That is the whole
+    point of the shape: the previous geometry pinned one block to one pair, so
+    ``d = 128`` gave 64 lanes x ``VEC = 2`` -- a 4-byte load per lane, a quarter
+    of a 128-bit buffer op, spread over a very large grid of tiny blocks.  Here
+    ``VEC = 8`` makes every access a full 128-bit op and 16 pairs share a
+    256-thread block, which is ~4x the bytes in flight per wave.
+
+    Constraints:
+      * ``VEC`` even and ``VEC | d`` -- a GPT-J pair ``(2k, 2k+1)`` stays inside
+        one lane, so the rotation is register-local;
+      * ``VEC <= 8`` -- bf16 q/k/out in one 128-bit buffer op;
+      * ``LANES_PER_HEAD`` a power of two and ``<= wave_size`` -- the reduction
+        is a ``shuffle_xor`` butterfly over the head's lane group;
+      * ``wave_size % LANES_PER_HEAD == 0`` -- that group sits inside one wave.
+
+    Returns None when no such tiling exists (head dims that are not a power of
+    two times an even ``VEC``); the caller then runs the unfused reference.
     """
-    bt = wave_size
-    while bt >= 2:
-        if d % bt == 0:
-            vec = d // bt
-            if vec >= 2 and vec % 2 == 0 and vec <= MAX_VEC_F32:
-                return bt, vec
-        bt //= 2
+    for vec in (MAX_VEC_BF16, 4, 2):
+        if vec % 2 or d % vec:
+            continue
+        lph = d // vec
+        if lph < 1 or lph > wave_size or (lph & (lph - 1)):
+            continue  # must be a power of two for the butterfly
+        if wave_size % lph:
+            continue  # a head's lanes would straddle two waves
+        bt = max(wave_size, (TARGET_BLOCK_THREADS // wave_size) * wave_size)
+        return bt, vec, lph, bt // lph
     return None
 
 
-if _HAS_FLYDSL:
+if _FLYDSL_IMPORTED:
 
     @lru_cache(maxsize=32)
     def _build_kernel(
@@ -117,57 +151,90 @@ if _HAS_FLYDSL:
         D: int,
         VEC: int,
         BLOCK_THREADS: int,
+        LANES_PER_HEAD: int,
+        PAIRS_PER_BLOCK: int,
         eps: float,
         NORM_Q: bool,
         NORM_K: bool,
         HAS_WQ: bool,
         HAS_WK: bool,
         ROUND_AFTER_NORM: bool,
+        SEND_WORLD: int = 1,
+        SEND_HEADS: int = 0,
     ):
         """Build + cache the @flyc.jit launcher for one config.
 
         Shape/flag constants are captured by closure (not module globals) so
         launchers for different configs coexist in the lru cache.
         """
-        LOG2_BT = int(math.log2(BLOCK_THREADS))
+        LOG2_LPH = int(math.log2(LANES_PER_HEAD))
         PAIRS = VEC // 2
         INV_D = 1.0 / D
         HD = H * D
 
-        _kname = f"zimage_fused_qk_norm_rope_H{H}_D{D}_v{VEC}_flydsl"
+        # The fp32 freqs row is read in <= 4-wide (<= 128-bit) chunks so it never
+        # throttles the bf16 VEC.  Precompute the chunking as Python constants:
+        # a runtime ``while`` here would be captured as a device scf.while.
+        FREQ_CHUNKS = []
+        _off = 0
+        while _off < VEC:
+            _n = min(MAX_VEC_F32, VEC - _off)
+            FREQ_CHUNKS.append((_off, _n))
+            _off += _n
+
+        _kname = (
+            f"zimage_fused_qk_norm_rope_H{H}_D{D}_v{VEC}_p{PAIRS_PER_BLOCK}"
+            f"{f'_w{SEND_WORLD}x{SEND_HEADS}' if SEND_WORLD > 1 else ''}_flydsl"
+        )
 
         @flyc.kernel(name=_kname)
         def kernel(
-            q_in: fx.Tensor,   # [T, H*D] bf16, rows strided by q_rs, cols stride 1
-            k_in: fx.Tensor,   # [T, H*D] bf16, rows strided by k_rs, cols stride 1
-            out: fx.Tensor,    # [2*T, H*D] bf16: q rows [0,T), k rows [T,2T)
-            wq: fx.Tensor,     # [D] bf16 (dummy when not HAS_WQ)
-            wk: fx.Tensor,     # [D] bf16 (dummy when not HAS_WK)
-            fc: fx.Tensor,     # [fc_rows, D] fp32, interleaved (cos, sin) pairs
+            q_in: fx.Tensor,  # [T, H*D] bf16, rows strided by q_rs, cols stride 1
+            k_in: fx.Tensor,  # [T, H*D] bf16, rows strided by k_rs, cols stride 1
+            out: fx.Tensor,  # [2*T, H*D] bf16: q rows [0,T), k rows [T,2T)
+            wq: fx.Tensor,  # [D] bf16 (dummy when not HAS_WQ)
+            wk: fx.Tensor,  # [D] bf16 (dummy when not HAS_WK)
+            fc: fx.Tensor,  # [fc_rows, D] fp32, interleaved (cos, sin) pairs
             fc_rows: Int32,
-            tok_base: Int32,   # global token index of this chunk's row 0
+            pair_base: Int32,  # global (token, head) pair index of this chunk's slot 0
             k_out_off: Int32,  # = T*H*D, row offset of k's output block
-            q_rs: Int32,       # q_in row stride in elements (H*D if contiguous)
-            k_rs: Int32,       # k_in row stride in elements
+            q_rs: Int32,  # q_in row stride in elements (H*D if contiguous)
+            k_rs: Int32,  # k_in row stride in elements
+            seq_len: Int32,  # tokens per batch entry (SEND_WORLD > 1 only)
+            n_batch: Int32,  # batch entries (SEND_WORLD > 1 only)
         ):
             fm_fast = FastMathFlags.fast
 
-            head = fx.Int32(fx.block_idx.x)
-            tok = fx.Int32(fx.block_idx.y)
             tid = fx.Int32(fx.thread_idx.x)
 
-            # Token index is global (chunk row 0 + block row) so the tensors are
-            # passed whole and chunking only moves ``tok_base`` and grid Y -- no
-            # per-chunk tensor slicing, which would break the flat k_out_off.
-            gtok = fx.Int32(tok_base) + tok
-            lane = tid * VEC          # channel offset within the head
+            # The grid is 1-D over ``(token, head)`` pairs, PAIRS_PER_BLOCK of
+            # them per block.  ``head`` is the fast-varying component, so the
+            # H consecutive blocks-worth of work for one token stay adjacent and
+            # share its freqs row in cache -- the same locality the old
+            # (head, token) 2-D grid had.  Pair index is global (chunk slot 0 +
+            # block offset) so the tensors are passed whole and chunking only
+            # moves ``pair_base``: no per-chunk tensor slicing, which would break
+            # the flat k_out_off.
+            slot = tid // LANES_PER_HEAD  # which pair inside this block
+            lih = tid % LANES_PER_HEAD  # this lane's rank within the head
+            gid = fx.Int32(pair_base) + fx.Int32(fx.block_idx.x) * PAIRS_PER_BLOCK + slot
+            gtok = gid // H
+            head = gid % H
+
+            lane = lih * VEC  # channel offset within the head
             hoff = head * D + lane
 
             q_off = gtok * fx.Int32(q_rs) + hoff
             k_off = gtok * fx.Int32(k_rs) + hoff
             # The freshly-allocated output is always contiguous, so its row
             # stride is HD regardless of the (possibly strided) inputs.
-            oq_off = gtok * HD + hoff
+            if const_expr(SEND_WORLD > 1):
+                # Ulysses send buffer [P, S, B * H'/P, D]: the head's owner first, then token, batch, head.
+                sl = fx.Int32(seq_len)
+                send_row = ((head // SEND_HEADS) * sl + gtok % sl) * fx.Int32(n_batch) + gtok // sl
+                oq_off = (send_row * SEND_HEADS + head % SEND_HEADS) * D + lane
+            else:
+                oq_off = gtok * HD + hoff
             ok_off = fx.Int32(k_out_off) + oq_off
 
             # fc_rows is B*S (Z-Image builds a per-batch table) or S (shared
@@ -182,24 +249,33 @@ if _HAS_FLYDSL:
             wk_ = GTensor(wk, dtype=T.bf16, shape=(-1,))
             fc_ = GTensor(fc, dtype=T.f32, shape=(-1,))
 
-            # One fp32 load of the lane's slice of the interleaved table, shared
+            # The lane's slice of the interleaved table, gathered once and shared
             # by q and k.  Element 2*kk is cos of pair kk, 2*kk+1 is its sin --
             # see the module docstring for why this needs no de-interleave pass.
-            cs = fx.Vector(fc_.load(coff, vec_size=VEC)).to(fx.Float32)
+            # fp32 reads are chunked to <= 128 bits each so the bf16 q/k path
+            # keeps the full VEC width (see FREQ_CHUNKS).
+            cs = []
+            for _ci in range_constexpr(len(FREQ_CHUNKS)):
+                _o, _n = FREQ_CHUNKS[_ci]
+                _part = fx.Vector(fc_.load(coff + _o, vec_size=_n)).to(fx.Float32)
+                for _i in range_constexpr(_n):
+                    cs.append(_part[_i])
 
             def wave_reduce_add(x):
+                # Butterfly over this head's LANES_PER_HEAD lanes only.  The
+                # group is a power of two and sits inside one wave, so the
+                # shuffle width confines the exchange to it and the other pairs
+                # packed into the block reduce independently and concurrently.
                 w = fx.Float32(x)
-                for sh_exp in range_constexpr(LOG2_BT):
-                    off = BLOCK_THREADS // (2 << sh_exp)
-                    w = w.addf(w.shuffle_xor(off, BLOCK_THREADS), fastmath=fm_fast)
+                for sh_exp in range_constexpr(LOG2_LPH):
+                    off = LANES_PER_HEAD // (2 << sh_exp)
+                    w = w.addf(w.shuffle_xor(off, LANES_PER_HEAD), fastmath=fm_fast)
                 return w
 
             def round_bf16(vals):
                 # round-trip fp32 -> bf16 -> fp32 to replay diffusers' RMSNorm
                 # intermediate rounding on the whole VEC-wide fragment.
-                fv = fx.Vector.from_elements(
-                    [v.ir_value() for v in vals], dtype=fx.Float32
-                )
+                fv = fx.Vector.from_elements([v.ir_value() for v in vals], dtype=fx.Float32)
                 bf = fv.truncf(T.vec(VEC, T.bf16))
                 ff = fx.Vector(bf).to(fx.Float32)
                 return [ff[i] for i in range_constexpr(VEC)]
@@ -236,9 +312,7 @@ if _HAS_FLYDSL:
                     outs[2 * kk] = e * c - o * s
                     outs[2 * kk + 1] = o * c + e * s
 
-                out_v = fx.Vector.from_elements(
-                    [o.ir_value() for o in outs], dtype=fx.Float32
-                )
+                out_v = fx.Vector.from_elements([o.ir_value() for o in outs], dtype=fx.Float32)
                 out_.store(out_off, out_v.truncf(T.vec(VEC, T.bf16)))
 
             process(qin_, q_off, oq_off, wq_, NORM_Q, HAS_WQ)
@@ -253,24 +327,24 @@ if _HAS_FLYDSL:
             wk: fx.Tensor,
             fc: fx.Tensor,
             fc_rows: fx.Int32,
-            tok_base: fx.Int32,
+            pair_base: fx.Int32,
             k_out_off: fx.Int32,
             q_rs: fx.Int32,
             k_rs: fx.Int32,
-            n_tokens: fx.Int32,
+            seq_len: fx.Int32,
+            n_batch: fx.Int32,
+            n_blocks: fx.Int32,
             stream: fx.Stream = fx.Stream(None),
         ):
-            k = kernel(
-                q_in, k_in, out, wq, wk, fc, fc_rows, tok_base, k_out_off, q_rs, k_rs
-            )
-            # ``n_tokens`` is a runtime Int32.  Pass it to the grid raw and let
+            k = kernel(q_in, k_in, out, wq, wk, fc, fc_rows, pair_base, k_out_off, q_rs, k_rs, seq_len, n_batch)
+            # ``n_blocks`` is a runtime Int32.  Pass it to the grid raw and let
             # ``KernelLauncher.launch`` cast each dim to index (via
             # ``_to_index_value``) inside its own MLIR location/context.  Doing
-            # ``arith.index_cast(T.index, n_tokens)`` here instead faults under
+            # ``arith.index_cast(T.index, n_blocks)`` here instead faults under
             # torch.compile: on a dynamo-resumed frame no MLIR context is active
             # at launcher-trace time ("An MLIR function requires a Context").
             k.launch(
-                grid=(H, n_tokens, 1),
+                grid=(n_blocks, 1, 1),
                 block=(BLOCK_THREADS, 1, 1),
                 stream=stream,
             )
@@ -283,21 +357,23 @@ if _HAS_FLYDSL:
 
     @torch.library.custom_op("xfuser::zimage_flydsl_qk_norm_rope", mutates_args=())
     def _zimage_flydsl_qk_norm_rope_launch(
-        q: torch.Tensor,             # [T, H*D] bf16, rows may be strided
-        k: torch.Tensor,             # [T, H*D] bf16, rows may be strided
+        q: torch.Tensor,  # [T, H*D] bf16, rows may be strided
+        k: torch.Tensor,  # [T, H*D] bf16, rows may be strided
         wq: Optional[torch.Tensor],  # [D] bf16 or None (weightless RMSNorm)
         wk: Optional[torch.Tensor],
-        fc: torch.Tensor,            # [fc_rows, D] fp32 interleaved (cos, sin)
+        fc: torch.Tensor,  # [fc_rows, D] fp32 interleaved (cos, sin)
         heads: int,
         eps: float,
         norm_q: bool,
         norm_k: bool,
         round_after_norm: bool,
+        send_world: int,
+        seq_len: int,
     ) -> torch.Tensor:
         """Opaque launch boundary for torch.compile.
 
         Everything that touches a real data pointer (``_build_kernel`` ->
-        ``flyc.compile`` and the ``_run_compiled`` launches) lives inside this
+        ``flyc.compile`` and the ``run_compiled`` launches) lives inside this
         custom op so Dynamo treats it as a black box -- calling
         :func:`register_fake` for shape propagation during tracing and this body
         only at runtime with real tensors.  Without it Dynamo traces into
@@ -312,29 +388,53 @@ if _HAS_FLYDSL:
         has_wk = wk is not None
 
         wave_size = get_device_wave_size(q)
-        block = _pick_block(d, wave_size) if wave_size is not None else None
-        if block is None:
+        tiling = _pick_tiling(d, wave_size) if wave_size is not None else None
+        if tiling is None:
             raise RuntimeError("unsupported Z-Image FlyDSL QK norm/RoPE tiling")
-        bt, vec = block
+        bt, vec, lph, ppb = tiling
+
+        # A block covers PAIRS_PER_BLOCK whole pairs, and flydsl's
+        # ``if cond: return`` does not early-exit a kernel body, so a partial
+        # trailing block would read and write past the tensors.  Shrink the pack
+        # factor (and with it the block) to a divisor of the pair count instead
+        # of masking: the pack is a power of two, so this is exact, and for the
+        # shapes Z-Image actually runs (H * B * S, with S padded to a multiple of
+        # 32) the first candidate already divides.
+        n_pairs = t_tok * heads
+        while ppb > 1 and n_pairs % ppb:
+            ppb //= 2
+        bt = ppb * lph
+        send_heads = -(-heads // send_world) if send_world > 1 else 0
 
         launcher = _build_kernel(
             H=heads,
             D=d,
             VEC=vec,
             BLOCK_THREADS=bt,
+            LANES_PER_HEAD=lph,
+            PAIRS_PER_BLOCK=ppb,
             eps=eps,
             NORM_Q=norm_q,
             NORM_K=norm_k,
             HAS_WQ=has_wq,
             HAS_WK=has_wk,
             ROUND_AFTER_NORM=round_after_norm,
+            SEND_WORLD=send_world,
+            SEND_HEADS=send_heads,
         )
 
         # One allocation for both outputs as a single [2, T, H, D] tensor -- the
         # halves are contiguous [T, H, D] views the caller splits AFTER the op
         # (custom_op forbids two returns aliasing one storage).
-        out = torch.empty((2, t_tok, heads, d), dtype=q.dtype, device=q.device)
-        flat = out.view(2 * t_tok, hd)
+        if send_world > 1:
+            # [2, P, S, B * H'/P, D]; heads past H exist only to fill the last owner's chunk and stay zero.
+            shape = (2, send_world, seq_len, (t_tok // seq_len) * send_heads, d)
+            padded = send_world * send_heads != heads
+            out = torch.zeros(shape, dtype=q.dtype, device=q.device) if padded else q.new_empty(shape)
+        else:
+            out = torch.empty((2, t_tok, heads, d), dtype=q.dtype, device=q.device)
+        flat = out.view(-1, d)
+        k_out_off = out[0].numel()
 
         # The kernel always binds wq/wk; pass a 1-elem dummy when unused (the
         # const_expr HAS_W gate DCEs the load, but the binding needs a real
@@ -349,9 +449,14 @@ if _HAS_FLYDSL:
         stream = torch.cuda.current_stream(q.device)
         # q/k rows may be strided; pass the runtime row strides so the kernel
         # reads them in place instead of paying a .contiguous() copy here.
-        for start in range(0, t_tok, MAX_GRID_Y):
-            n = min(MAX_GRID_Y, t_tok - start)
-            _run_compiled(
+        # The grid is 1-D over pair-blocks now, and HW grid X is a 32-bit field
+        # (unlike Y/Z, which are 16-bit), so this loop is single-trip for any
+        # sequence length a diffusion model will ever see.  It stays as the
+        # safety net the old grid-Y chunking provided.
+        n_blocks_total = n_pairs // ppb
+        for start_blk in range(0, n_blocks_total, MAX_GRID_X):
+            n = min(MAX_GRID_X, n_blocks_total - start_blk)
+            run_compiled(
                 launcher,
                 q,
                 k,
@@ -360,10 +465,12 @@ if _HAS_FLYDSL:
                 wk_arg,
                 fc,
                 fc.shape[0],
-                start,
-                t_tok * hd,
+                start_blk * ppb,
+                k_out_off,
                 q.stride(0),
                 k.stride(0),
+                max(seq_len, 1),
+                t_tok // max(seq_len, 1),
                 n,
                 stream,
             )
@@ -372,9 +479,12 @@ if _HAS_FLYDSL:
 
     @_zimage_flydsl_qk_norm_rope_launch.register_fake
     def _zimage_flydsl_qk_norm_rope_launch_fake(
-        q, k, wq, wk, fc, heads, eps, norm_q, norm_k, round_after_norm
+        q, k, wq, wk, fc, heads, eps, norm_q, norm_k, round_after_norm, send_world, seq_len
     ):
         t_tok, hd = q.shape
+        if send_world > 1:
+            send_heads = -(-heads // send_world)
+            return q.new_empty((2, send_world, seq_len, (t_tok // seq_len) * send_heads, hd // heads))
         return q.new_empty((2, t_tok, heads, hd // heads))
 
 
@@ -405,6 +515,9 @@ def _reference(query, key, norm_q, norm_k, freqs_cis):
             x_out = torch.view_as_real(x * fc).flatten(3)
             return x_out.type_as(x_in)
 
+    if freqs_cis is not None and not freqs_cis.is_complex():
+        # The real (cos, sin) table is the complex one's memory, so this view gives the same values.
+        freqs_cis = torch.view_as_complex(freqs_cis.contiguous().unflatten(-1, (-1, 2)))
     if norm_q is not None:
         query = norm_q(query)
     if norm_k is not None:
@@ -440,20 +553,28 @@ def flydsl_fused_qk_norm_rope(
     norm_q: Optional[torch.nn.Module],
     norm_k: Optional[torch.nn.Module],
     freqs_cis: Optional[torch.Tensor],
+    send_world: int = 1,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """RMSNorm(q)/RMSNorm(k) followed by complex/interleaved RoPE, fused.
 
     ``query`` / ``key`` are ``[B, S, H, D]`` (the Z-Image layout right after
-    ``unflatten(-1, (heads, -1))``); ``freqs_cis`` is the ``[B, S, D/2]``
-    complex64 table.  Returns ``(q, k)`` with the same shape and dtype as the
-    unfused path, falling back to :func:`_reference` whenever the fast envelope
-    is not met.
-    """
-    _ref = lambda: _reference(  # noqa: E731 - local fallback shorthand
-        query, key, norm_q, norm_k, freqs_cis
-    )
+    ``unflatten(-1, (heads, -1))``); ``freqs_cis`` is the ``[B, S, D]`` fp32
+    interleaved (cos, sin) table, or the ``[B, S, D/2]`` complex64 table that it
+    views.  Returns ``(q, k)`` with the same shape and dtype as the unfused
+    path, falling back to :func:`_reference` whenever the fast envelope is not
+    met.
 
-    if not _HAS_FLYDSL:
+    ``send_world = P > 1`` returns both as Ulysses send buffers instead
+    (``ulysses_layout.to_send_layout``): the kernel writes them there directly.
+    """
+
+    def _ref():
+        q, k = _reference(query, key, norm_q, norm_k, freqs_cis)
+        if send_world > 1:
+            return to_send_layout(q.to(query.dtype), send_world), to_send_layout(k.to(query.dtype), send_world)
+        return q, k
+
+    if not has_flydsl():
         return _ref()
     # Inference-only fast path: the custom op has no autograd formula, so any
     # grad-enabled call falls back.
@@ -475,14 +596,22 @@ def flydsl_fused_qk_norm_rope(
 
     b, s, h, d = query.shape
     wave_size = get_device_wave_size(query)
-    if wave_size is None or _pick_block(d, wave_size) is None:
+    if wave_size is None or _pick_tiling(d, wave_size) is None:
         return _ref()
 
-    # The reference does complex(x) * freqs_cis, so the table must be complex
-    # with exactly D/2 entries per token.
-    if not isinstance(freqs_cis, torch.Tensor) or not freqs_cis.is_complex():
+    # The reference does complex(x) * freqs_cis, so the table must hold exactly
+    # D/2 rotations per token: D/2 complex64 values or D interleaved fp32 values.
+    if not isinstance(freqs_cis, torch.Tensor):
         return _ref()
-    if freqs_cis.dim() != 3 or freqs_cis.shape[-1] != d // 2:
+    if freqs_cis.is_complex():
+        if freqs_cis.dtype != torch.complex64:  # complex128 -> fp64; not supported
+            return _ref()
+        width = d // 2
+    elif freqs_cis.dtype == torch.float32:
+        width = d
+    else:
+        return _ref()
+    if freqs_cis.dim() != 3 or freqs_cis.shape[-1] != width:
         return _ref()
     if freqs_cis.shape[0] != b or freqs_cis.shape[1] != s:
         return _ref()
@@ -492,12 +621,12 @@ def flydsl_fused_qk_norm_rope(
     if q2 is None or k2 is None:
         return _ref()
 
-    # Zero-copy reinterpretation of the complex table as a contiguous width-D
-    # fp32 (cos, sin) interleaved table.  view_as_real needs last-dim stride 1.
-    fcc = freqs_cis if freqs_cis.is_contiguous() else freqs_cis.contiguous()
-    fc = torch.view_as_real(fcc).reshape(-1, d)
-    if fc.dtype != torch.float32:  # complex128 -> fp64; not supported
-        return _ref()
+    # The kernel reads contiguous width-D rows of fp32 (cos, sin) pairs.  A
+    # complex table is the same memory: view_as_real needs last-dim stride 1.
+    fc = freqs_cis if freqs_cis.is_contiguous() else freqs_cis.contiguous()
+    if fc.is_complex():
+        fc = torch.view_as_real(fc)
+    fc = fc.reshape(-1, d)
     if fc.shape[0] not in (s, b * s):
         return _ref()
 
@@ -534,5 +663,9 @@ def flydsl_fused_qk_norm_rope(
         norm_q is not None,
         norm_k is not None,
         bool(round_after_norm),
+        send_world,
+        s,
     )
+    if send_world > 1:
+        return out[0], out[1]
     return out[0].view(b, s, h, d), out[1].view(b, s, h, d)

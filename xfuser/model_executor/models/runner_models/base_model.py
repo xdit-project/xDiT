@@ -5,12 +5,13 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import Callable, List, Optional, Tuple, Generator
+from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
+from torch.utils._pytree import tree_map_only
 import diffusers
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
-from diffusers.utils import load_image, export_to_video
+from diffusers.utils import load_image
 import numpy as np
 from xfuser.compat import is_diffusers_import_error
 from xfuser.config import xFuserArgs
@@ -18,8 +19,13 @@ from xfuser.envs import (
     PACKAGES_CHECKER,
     _is_hip,
     _is_cuda,
+    _is_npu,
+    bind_group_norm,
+    get_device,
+    get_timing_module,
 )
 from xfuser.core.utils.outputs_equal import outputs_equal
+from xfuser.core.utils.video_utils import encode_video
 from xfuser.logger import warn_once
 from xfuser.core.utils.runner_utils import (
     log,
@@ -30,6 +36,7 @@ from xfuser.core.utils.runner_utils import (
 )
 from xfuser.model_executor.models.runner_models.image_postprocess import enable_fast_pil_postprocess
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.transposed_linear import prefers_untransposed_weights, transpose_plain_linears
 from xfuser.model_executor.pipelines.base_pipeline import xFuserPipelineBaseWrapper
 from xfuser.model_executor.models.runner_models.vae_manager import (
     VAEManager,
@@ -42,12 +49,14 @@ from xfuser.model_executor.cache.presets import (
     ModelCacheConfig,
 )
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
+from xfuser.core.spectral_progressive_diffusion.hooks import spd_request
 from xfuser.core.distributed import (
     get_world_group,
     get_model_replica_group,
     get_data_parallel_rank,
     get_data_parallel_world_size,
     get_sequence_parallel_rank,
+    get_sequence_parallel_world_size,
     get_classifier_free_guidance_rank,
     get_pipeline_parallel_world_size,
     get_pp_group,
@@ -58,8 +67,8 @@ from xfuser.core.distributed import (
     init_distributed_environment,
 )
 from xfuser.core.attention import registry as attention_registry
-from xfuser.core.attention.backends.aiter_mha_v4.spec import SPARGE_FORMATS as MHA_V4_SPARGE_FORMATS
-from xfuser.core.attention.backends.aiter_sol.spec import SOL_RECIPES
+from xfuser.core.attention.backends.aiter_mha_v4.spec import GFX950, GFX950_OR_GFX942
+from xfuser.core.attention.requirements import PARAM, device_arch
 from xfuser.core.attention.spec import AttentionBackendType, Sparsity
 from xfuser.core.distributed.fp8_comms import setup_fp8_comms, validate_fp8_comms_config
 from xfuser.core.distributed.attention_schedule import (
@@ -83,6 +92,22 @@ from xfuser.model_executor.pipefusion import (
 
 packages_info = PACKAGES_CHECKER.get_packages_info()
 
+
+def _profiler_device_activities() -> list:
+    """The profiler activity pair for the effective device (NPU or CUDA)."""
+    if _is_npu():
+        try:
+            import torch_npu.profiler as _npu_profiler
+
+            return [ProfilerActivity.CPU, _npu_profiler.ProfilerActivity.NPU]
+        except Exception:
+            pass
+    return [ProfilerActivity.CPU, ProfilerActivity.CUDA]
+
+
+if TYPE_CHECKING:
+    from xfuser.interface.outputs import ModelOutput
+
 MODEL_REGISTRY = {}
 
 # Value for min_diffusers_version when a model needs diffusers symbols that no release
@@ -102,21 +127,12 @@ def register_model(name: str) -> Callable:
 
 
 # Derived from the backend specs rather than listed here: each backend declares
-# its sparsity strategy, so adding one cannot miss these sets. SPARGE, VSA and
-# SOL are grouped because all three need a separate, dense cross-attention
-# backend. Sol-Attn routes over KV blocks, and a short text KV has too few.
+# its sparsity strategy, so adding one cannot miss these sets.
 _SPARSE_ATTENTION_BACKENDS = attention_registry.types_where(sparsity=Sparsity.SSTA)
-_SPARGE_ATTENTION_BACKENDS = (
-    attention_registry.types_where(sparsity=Sparsity.SPARGE)
-    | attention_registry.types_where(sparsity=Sparsity.VSA)
-    | attention_registry.types_where(sparsity=Sparsity.SOL)
-)
+_NEEDS_DENSE_CROSS_ATTENTION = attention_registry.types_where(needs_dense_cross_attention=True)
 # Prism's block-sparse attention needs a token grid that only models declaring the
 # capability publish; anywhere else it would quietly run dense.
 _BSA_ATTENTION_BACKENDS = attention_registry.types_where(sparsity=Sparsity.BSA)
-
-# A model opts into Sol-Attn separately from Sparge: support for one does not imply the other.
-_SOL_ATTENTION_BACKENDS = attention_registry.types_where(sparsity=Sparsity.SOL)
 
 
 def _parse_attention_backend(name: Optional[str], kind: str) -> Optional[AttentionBackendType]:
@@ -128,26 +144,17 @@ def _parse_attention_backend(name: Optional[str], kind: str) -> Optional[Attenti
         raise ValueError(f"Invalid {kind}: {name}")
 
 
-def _validate_cross_attention_for_sparge(config: xFuserArgs) -> None:
-    """Cross-attention must be set and must not itself be a Sparge, VSA or Sol backend
-    whenever one of those is in play (either as the explicit backend or via the
-    hybrid schedule)."""
-    if config.cross_attention_backend is None:
+def _refuse_block_selecting_cross_attention(config: xFuserArgs) -> None:
+    """--cross_attention_backend must not select blocks itself: a short text KV has too few."""
+    cross = _parse_attention_backend(config.cross_attention_backend, "cross attention backend")
+    if cross in _NEEDS_DENSE_CROSS_ATTENTION:
         raise ValueError(
-            "A Sparge, VSA or Sol attention backend needs --cross_attention_backend set to a dense backend."
-        )
-    cross = _parse_attention_backend(
-        config.cross_attention_backend,
-        "cross attention backend",
-    )
-    if cross in _SPARGE_ATTENTION_BACKENDS:
-        raise ValueError(
-            f"--cross_attention_backend cannot be {cross.name}, a Sparge, VSA or Sol backend. "
-            f"Pick a dense cross attention backend."
+            f"--cross_attention_backend cannot be {cross.name}, a {attention_registry.get(cross).sparsity.value} "
+            f"backend: a short text KV has too few blocks to select from. Pick a dense cross attention backend."
         )
 
 
-def _selected_attention_backends(config: xFuserArgs) -> list[AttentionBackendType]:
+def _selected_attention_backends(config: xFuserArgs, include_cross: bool = True) -> list[AttentionBackendType]:
     """Every backend the run would actually dispatch to, named as the user named them."""
     scheduled: list[AttentionBackendType] = []
     if config.use_hybrid_attn_schedule and config.hybrid_attn_schedule:
@@ -160,32 +167,11 @@ def _selected_attention_backends(config: xFuserArgs) -> list[AttentionBackendTyp
         ]
     else:
         specs = [(config.attention_backend, "attention backend")]
-    specs.append((config.cross_attention_backend, "cross attention backend"))
+    if include_cross:
+        specs.append((config.cross_attention_backend, "cross attention backend"))
     return scheduled + [
         backend for value, kind in specs if (backend := _parse_attention_backend(value, kind)) is not None
     ]
-
-
-def _validate_sparseattn_block_size(config: xFuserArgs) -> None:
-    """Refuse, before loading, a --sparseattn_block_size no selected backend reads.
-
-    Whether the GPU has a kernel at that tile is checked by the backend's spec
-    when it is selected, once the device is set.
-    """
-    if config.sparseattn_block_size is None:
-        return
-    if not any(b in MHA_V4_SPARGE_FORMATS or b in SOL_RECIPES for b in _selected_attention_backends(config)):
-        raise ValueError(
-            "--sparseattn_block_size applies only to the AITER MHA v4 Sparge and AITER Sol attention backends."
-        )
-
-
-def _validate_solattn_beta_schedule(config: xFuserArgs) -> None:
-    """Refuse, before loading, a --solattn_beta_schedule no selected backend reads."""
-    if config.solattn_beta_schedule is None:
-        return
-    if not any(b in SOL_RECIPES for b in _selected_attention_backends(config)):
-        raise ValueError("--solattn_beta_schedule applies only to the AITER Sol attention backends.")
 
 
 def _validate_attention_head_dims(model: "xFuserModel", config: xFuserArgs) -> None:
@@ -251,6 +237,8 @@ class ModelCapabilities:
     # Parallelization
     ulysses_degree: bool = True  # All xDiT models support these
     ring_degree: bool = True
+    attn2d_row_degree: bool = False
+    attn2d_col_degree: bool = False
     pipefusion_parallel_degree: bool = False
     data_parallel_degree: bool = True
     tensor_parallel_degree: bool = False
@@ -263,19 +251,26 @@ class ModelCapabilities:
     enable_slicing: bool = False
     enable_tiling: bool = False
     use_vae_channels_last_format: bool = True
+    vae_dtype: bool = False
     # Other features
     use_int8_gemms: bool = False
+    use_aiter_int8_gemms: bool = False
     use_fp8_gemms: bool = False
     use_fp8_text_encoder: bool = False
     use_fp4_gemms: bool = False
     use_fp6_gemms: bool = False
     use_a6w4_gemms: bool = False
     supports_step_caching: bool = False
+    supports_spd: bool = False
     supports_lora: bool = False
+    # --prompt_upsampling: the runner can rewrite prompts with the model's own upsampler.
+    prompt_upsampling: bool = False
     # The runner fuses the LoRA into bf16 weights before quantized GEMMs are materialized.
     supports_lora_with_quantized_gemms: bool = False
     use_fp8_comms: bool = False
     supports_attention_a2a: bool = False
+    supports_attention_a2a_output: bool = False
+    pre_attention_monokernel: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False
@@ -285,6 +280,16 @@ class ModelCapabilities:
     supports_bsa_attention_backends: bool = False
     supports_distilled_weights: bool = False
     profile_capture_phase: bool = False
+
+
+@dataclass(frozen=True)
+class ModelFeatures:
+    """What a model always runs with where it applies, unlike a capability, which a user asks for."""
+
+    # The transformer wrapper has `shard_modulation()` and gains from it (see `_shard_modulation`).
+    shards_modulation: bool = False
+    # The transformer gains from linear weights stored transposed where the GEMM prefers it (see `_transpose_linears`).
+    transposes_linears: bool = False
 
 
 @dataclass(frozen=True)
@@ -343,8 +348,41 @@ class ModelSettings:
     # Attention backend used when --attention_backend is omitted. Leave None to
     # keep the global default.
     default_attention_backend: Optional[str] = None
+    # --mha_v4_kv_splits that comes with default_attention_backend, unless the CLI sets a split count.
+    default_mha_v4_kv_splits: Optional[Union[str, int]] = None
     resolution_divisor: Optional[int] = None
     transformer_attr_names: List[str] = field(default_factory=lambda: ["transformer"])
+
+
+_MHA_V4_KV_SPLITS = PARAM("aiter.ops.mha_v4:mha_v4", "kv_splits")
+
+
+def prefer_mha_v4(settings: ModelSettings, kv_splits: Union[str, int], *, gfx942: bool = False) -> None:
+    """Default to AITER MHA v4 BF16 with split KV where the installed AITER can run it.
+
+    gfx942 is opt-in per model: there the default replaces AITER v3, which is as fast for some models.
+    """
+    # AITER refuses kv_splits > 1 where it does not export the MHA v4 LSE, which is everywhere but gfx950 and gfx942.
+    if (
+        (GFX950_OR_GFX942 if gfx942 else GFX950).satisfied()
+        and attention_registry.available(AttentionBackendType.AITER_BF16) is None
+        and _MHA_V4_KV_SPLITS.satisfied()
+    ):
+        settings.default_attention_backend = AttentionBackendType.AITER_BF16.name
+        settings.default_mha_v4_kv_splits = kv_splits
+
+
+def _keep_host_copies_out_of_cuda_graphs() -> None:
+    """Make Inductor run host-to-device copies it has no kernel for outside its CUDA graphs.
+
+    A copy of a complex CPU tensor, such as the RoPE tables diffusers keeps on the CPU for Qwen-Image
+    and Z-Image, runs as a fallback ``prims.device_put``. PyTorch 2.13 runs it outside the graphs;
+    2.14 records it into one, where capture refuses the pageable copy, or where a result the module
+    caches lives in graph memory that the next step overwrites.
+    """
+    ops = getattr(torch._inductor.config, "custom_should_partition_ops", None)
+    if ops is not None and "prims::device_put" not in ops:
+        torch._inductor.config.custom_should_partition_ops = [*ops, "prims::device_put"]
 
 
 class DiffusionOutput:
@@ -388,6 +426,45 @@ class DiffusionOutput:
         else:
             raise NotImplementedError(f"DiffusionOutput does not support output type: {output_type}")
 
+    def to_model_output(self, fps: Optional[float] = None) -> "ModelOutput":
+        """The same outputs as typed items, for the v2 interface.
+
+        Items are named ``image``/``video`` when there is one, else ``image_<i>``/``video_<i>``.
+        An output that carries ``audio`` (one waveform per video) and ``audio_sample_rate``
+        also gets ``audio``/``audio_<i>`` items. Videos need ``fps``.
+        """
+        from xfuser.interface.outputs import AudioOutput, ImageOutput, ModelOutput, VideoOutput
+
+        def name(kind: str, index: int, count: int) -> str:
+            return kind if count == 1 else f"{kind}_{index}"
+
+        items = []
+        images = list(self.images or [])
+        for index, image in enumerate(images):
+            items.append(ImageOutput(name("image", index, len(images)), image))
+        videos = list(self.videos or [])
+        if videos and not fps:
+            raise ValueError("A video output needs its frame rate (fps)")
+        for index, video in enumerate(videos):
+            if hasattr(video, "detach"):
+                # uint8 frames stay uint8; floating frames (values in [0, 1]) become float32.
+                video = video.detach().cpu()
+                video = (video if video.dtype == torch.uint8 else video.float()).numpy()
+            items.append(VideoOutput(name("video", index, len(videos)), np.asarray(video), fps=fps))
+        audio = getattr(self, "audio", None)
+        if audio is not None:
+            # One waveform [channels, samples] per video: a list, a batch tensor, or one tensor.
+            if hasattr(audio, "ndim") and audio.ndim < 3:
+                audio = [audio]
+            sample_rate = getattr(self, "audio_sample_rate", None)
+            if sample_rate is not None:
+                sample_rate = int(sample_rate)
+            for index, waveform in enumerate(audio):
+                if hasattr(waveform, "detach"):
+                    waveform = waveform.detach().float().cpu().numpy()
+                items.append(AudioOutput(name("audio", index, len(audio)), np.asarray(waveform), sample_rate))
+        return ModelOutput(items=items)
+
     def get_outputs(self) -> Generator[Tuple[Image | np.ndarray, dict], None, None]:
         """Returns a generator that yields output items along with their used input arguments"""
         if self.images:
@@ -404,6 +481,10 @@ class xFuserModel(abc.ABC):
     # torch.compile modes that run the graph under CUDA Graphs, whose outputs live in a fixed
     # buffer pool and are therefore only valid until the next replay.
     CUDAGRAPH_COMPILE_MODES = frozenset({"reduce-overhead", "max-autotune"})
+
+    # Measured to replay one CUDA-graph recording at every step when the transformer compiles whole;
+    # such a runner records its graphs in a call of the compile warmup's steps (_cudagraph_capture_steps).
+    SHORT_CUDAGRAPH_CAPTURE = False
 
     # Head dimensions this model's attention runs at, checked against what a backend serves.
     # Left empty where the value is only known from the loaded checkpoint; empty means no claim.
@@ -425,10 +506,21 @@ class xFuserModel(abc.ABC):
     supported_attn_backends: Optional[frozenset] = None
     unsupported_attn_backend_reason: str = ""
 
+    # Config formats this model runs with: 1 is the runner flags, 2 is a v2 config with a
+    # typed request (see xfuser.config.v2 and xfuser.interface).
+    config_versions: frozenset = frozenset({1})
+    # The declared request and output types; set by models that run v2 configs.
+    interface = None
+
     capabilities: ModelCapabilities = ModelCapabilities()
+    features: ModelFeatures = ModelFeatures()
     default_input_values: DefaultInputValues = DefaultInputValues()
     settings: ModelSettings = ModelSettings()
     checkpoint_request_defaults: dict = {}
+
+    spd_integration: Optional[dict] = None
+    spd_power: Optional[Callable[[float, Tuple[int, int]], float]] = None
+    spd_transition_step: Optional[Callable] = None
 
     # Attention heads of the model's transformer(s). When set, a --ulysses_degree that
     # does not divide it is refused while validating the config, before any weights are
@@ -526,6 +618,7 @@ class xFuserModel(abc.ABC):
             log("Initializing distributed environment...")
             init_distributed_environment()
 
+        _keep_host_copies_out_of_cuda_graphs()
         self.loader.preflight(world_size=get_world_group().world_size)
         self.engine_config, _ = self.config.create_config()
         # The runner applies these optimizations after loading, when its
@@ -536,6 +629,7 @@ class xFuserModel(abc.ABC):
         self.engine_config.runtime_config.runner_managed_torch_compile = (
             getattr(self.config, "pipefusion_parallel_degree", 1) > 1
         )
+        bind_group_norm(use_aiter=self._uses_aiter_group_norm())
         log("Loading model pipeline...")
         self.pipe = self._load_model_checked()
         enable_fast_pil_postprocess([self.pipe, getattr(self, "second_pipe", None)])
@@ -549,6 +643,8 @@ class xFuserModel(abc.ABC):
         self._post_load_and_state_initialization(input_args)
         if self.config.use_parallel_vae and self.config.vae_parallel_size == 0:
             self._vae_manager.setup_parallel_vae(self._decoding_vaes())
+        elif not self.config.use_parallel_vae and self._decodes_vae_sharded_on_one_rank():
+            self._vae_manager.setup_single_rank_decode(self._decoding_vaes())
         self._enable_options()
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.
@@ -648,7 +744,7 @@ class xFuserModel(abc.ABC):
 
     def _local_onload_device(self) -> torch.device:
         """The device this rank offloads to and from, which is never implicitly cuda:0."""
-        return torch.device(f"cuda:{get_world_group().local_rank}")
+        return get_device(get_world_group().local_rank)
 
     def _enable_options(self) -> None:
         """Enable model options based on config"""
@@ -686,15 +782,15 @@ class xFuserModel(abc.ABC):
     def _enable_cpu_offload(self) -> None:
         """Apply the CPU offload mode the config selects, if any."""
         if self.config.enable_group_cpu_offload:
-            # block_level groups only top-level ModuleLists: fits compiled transformers
-            # (blocks are top-level) and avoids the per-block-compile recompile storm that
-            # leaf-level hooks trigger. Eager components nest their layers (e.g. Mistral-3 at
-            # model.language_model.layers) where block_level cannot reach, leaving the whole
-            # component in one unmatched group and OOMing; they use leaf_level, which recurses.
+            # block_level groups only top-level ModuleLists, which also avoids the
+            # per-block-compile recompile storm that leaf-level hooks trigger. Components
+            # that nest their layers (e.g. Mistral-3 at model.language_model.layers) are out
+            # of its reach and would offload as one group, so they use leaf_level, which
+            # recurses. _block_level_offload_components names the ones it fits.
             from diffusers.hooks import apply_group_offloading
 
-            log("Enabling group CPU offload (transformer block-level, others leaf-level, streamed)...")
-            block_level_names = set(self._get_compiled_pipe_components())
+            log("Enabling group CPU offload (declared components block-level, others leaf-level, streamed)...")
+            block_level_names = set(self._block_level_offload_components())
             for name, component in self.pipe.components.items():
                 if not isinstance(component, torch.nn.Module):
                     continue
@@ -716,6 +812,12 @@ class xFuserModel(abc.ABC):
 
     def _get_runtime_state_pipeline(self):
         return self.pipe
+
+    def _spd_cache_transition_hook(self):
+        from xfuser.model_executor.cache.adapters.cache_dit.spd import spd_cache_transition_hook
+
+        transformers = [getattr(self.pipe, name, None) for name in self.settings.transformer_attr_names]
+        return spd_cache_transition_hook(*transformers)
 
     def _apply_step_cache(self) -> None:
         from xfuser.core.distributed import get_tensor_model_parallel_world_size
@@ -782,6 +884,9 @@ class xFuserModel(abc.ABC):
             cache_config=self.config.cache_config,
             transformer_attr=self.settings.transformer_attr_names[0],
         )
+        if getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,):
+            if self._spd_cache_transition_hook() is None:
+                raise RuntimeError("SPD found no Cache-DiT context to reset after applying the step cache.")
         log(
             f"Step cache applied: method={cache_method}"
             + (f" (engine={engine_method})" if engine_method != cache_method else "")
@@ -794,11 +899,44 @@ class xFuserModel(abc.ABC):
     def _apply_default_attention_backend(self, config: xFuserArgs) -> None:
         """Fill in the model's preferred attention backend when the CLI left it unset."""
         default = self.settings.default_attention_backend
-        if default is None or config.attention_backend is not None:
+        # A hybrid schedule names its backends, and requires --attention_backend to stay unset.
+        if default is None or config.attention_backend is not None or config.use_hybrid_attn_schedule:
             return
-        _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        backend = _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
+        if (config.ring_degree or 1) > 1:
+            no_ring = attention_registry.get(backend).ring.unmet()
+            if no_ring is not None:
+                log(
+                    f"{self.settings.model_name} default {default} cannot run ring attention here ({no_ring}); keeping the global default"
+                )
+                return
         config.attention_backend = default
         log(f"--attention_backend not set, using {self.settings.model_name} default: {default}")
+        splits = self.settings.default_mha_v4_kv_splits
+        if splits is not None and config.mha_v4_kv_splits is None:
+            config.mha_v4_kv_splits = splits
+            log(f"--mha_v4_kv_splits not set, using {self.settings.model_name} default: {splits}")
+
+    def _validate_sparse_attention_families(self, config: xFuserArgs) -> None:
+        """Refuse a sparse backend the model has not opted into, wherever the run selects it --
+        including an explicit hybrid schedule -- and require a dense cross-attention backend
+        beside one that selects blocks, on a model that has cross-attention. Which capability a
+        family needs, and whether it needs a dense cross-attention backend, the specs say."""
+        _refuse_block_selecting_cross_attention(config)
+        needs_dense_cross = None
+        for backend in _selected_attention_backends(config, include_cross=False):
+            spec = attention_registry.find(backend)
+            capability = spec.model_capability if spec is not None else None
+            if capability is not None and not getattr(self.capabilities, capability):
+                raise ValueError(
+                    f"Model {config.model} does not support {backend.name}: it has not opted into "
+                    f"{spec.sparsity.value} attention backends."
+                )
+            if needs_dense_cross is None and spec is not None and spec.needs_dense_cross_attention:
+                needs_dense_cross = backend
+        if needs_dense_cross is not None and self.capabilities.cross_attention_backend:
+            if config.cross_attention_backend is None:
+                raise ValueError(f"{needs_dense_cross.name} needs --cross_attention_backend set to a dense backend.")
 
     def _validate_supported_attn_backends(self, config: xFuserArgs) -> None:
         """Refuse backends this model is not known to be correct with.
@@ -835,6 +973,26 @@ class xFuserModel(abc.ABC):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         """Validate if the model supports requested config"""
+        if config.use_spd:
+            if not self.capabilities.supports_spd:
+                raise ValueError(f"Model {self.settings.model_name} does not support --use_spd yet.")
+            if self.spd_power is None and self.spd_transition_step is None:
+                raise ValueError(f"Model {self.settings.model_name} has no SPD transition planner.")
+            if (config.ring_degree or 1) > 1:
+                raise ValueError("--use_spd does not support Ring attention yet; set --ring_degree 1.")
+            if config.pipefusion_parallel_degree > 1:
+                raise ValueError("--use_spd does not support PipeFusion; set --pipefusion_parallel_degree 1.")
+            if config.cache_method not in (None, "dbcache"):
+                raise ValueError(f"--use_spd supports --cache_method dbcache only, got {config.cache_method}.")
+            if config.profile_capture_phase:
+                raise ValueError("--use_spd does not support --profile_capture_phase; disable capture-phase profiling.")
+            if self.spd_transition_step is not None and config.spd_tolerance != xFuserArgs.spd_tolerance:
+                warn_once(
+                    logger,
+                    "%s ignores --spd_tolerance=%s because the native schedule determines the SPD transition.",
+                    self.settings.model_name,
+                    config.spd_tolerance,
+                )
         config._validate_gemm_quantization_flags()
         if config.lora_path:
             if not self.capabilities.supports_lora:
@@ -856,15 +1014,21 @@ class xFuserModel(abc.ABC):
         _validate_attention_head_dims(self, config)
         if config.attention_a2a != "none" and not self.capabilities.supports_attention_a2a:
             raise ValueError(f"Model {self.settings.model_name} does not support --attention_a2a.")
+        if config.attention_a2a_output != "none" and not self.capabilities.supports_attention_a2a_output:
+            raise ValueError(f"Model {self.settings.model_name} does not support --attention_a2a_output.")
         for key in ModelCapabilities.__annotations__.keys():
             config_value = getattr(
                 config, key, None
             )  # Some config options might not be set in the CLI, such as support for specific attention backends.
+            supported = getattr(self.capabilities, key)
+            if key == "use_int8_gemms":
+                # Each INT8 backend has its own flag; the load contract refuses the one a model lacks.
+                supported = supported or self.capabilities.use_aiter_int8_gemms
             if isinstance(config_value, int) and not isinstance(config_value, bool):
-                if not getattr(self.capabilities, key) and config_value > 1:
+                if not supported and config_value > 1:
                     raise ValueError(f"Model {self.settings.model_name} does not support {key}.")
             else:
-                if config_value and not getattr(self.capabilities, key):
+                if config_value and not supported:
                     raise ValueError(f"Model {self.settings.model_name} does not support {key}.")
 
         if config.cache_method:
@@ -886,8 +1050,8 @@ class xFuserModel(abc.ABC):
                 )
 
         self._validate_supported_attn_backends(config)
-        _validate_sparseattn_block_size(config)
-        _validate_solattn_beta_schedule(config)
+        attention_registry.refuse_unread_options(config, _selected_attention_backends(config))
+        self._validate_sparse_attention_families(config)
 
         if not self.capabilities.supports_bsa_attention_backends:
             for value, label in (
@@ -905,8 +1069,6 @@ class xFuserModel(abc.ABC):
 
         backend = _parse_attention_backend(config.attention_backend, "attention backend")
         supports_sparse = self.capabilities.supports_sparse_attention_backends
-        supports_sparge = self.capabilities.supports_sparge_attention_backends
-        supports_sol = self.capabilities.supports_sol_attention_backends
 
         if backend is None:
             if supports_sparse:
@@ -917,20 +1079,6 @@ class xFuserModel(abc.ABC):
                     f"capabilities. If you want to use a dense attention backend, "
                     f"use the dense model equivalent."
                 )
-            if config.use_hybrid_attn_schedule:
-                low = _parse_attention_backend(
-                    config.hybrid_attn_low_precision_backend,
-                    "hybrid low-precision attention backend",
-                )
-                high = _parse_attention_backend(
-                    config.hybrid_attn_high_precision_backend,
-                    "hybrid high-precision attention backend",
-                )
-                if low in _SOL_ATTENTION_BACKENDS or high in _SOL_ATTENTION_BACKENDS:
-                    if not supports_sol:
-                        raise ValueError(f"Model {config.model} does not support Sol-Attn attention backends.")
-                if low in _SPARGE_ATTENTION_BACKENDS or high in _SPARGE_ATTENTION_BACKENDS:
-                    _validate_cross_attention_for_sparge(config)
         else:
             if backend in _SPARSE_ATTENTION_BACKENDS and not supports_sparse:
                 raise ValueError(f"Model {config.model} does not support sparse attention backends.")
@@ -943,14 +1091,6 @@ class xFuserModel(abc.ABC):
                     f"If you want to use a dense attention backend, use the dense "
                     f"model equivalent."
                 )
-            if backend in _SPARGE_ATTENTION_BACKENDS:
-                if backend in _SOL_ATTENTION_BACKENDS:
-                    if not supports_sol:
-                        raise ValueError(f"Model {config.model} does not support Sol-Attn attention backends.")
-                elif not supports_sparge:
-                    raise ValueError(f"Model {config.model} does not support Sparge attention backend.")
-                if self.capabilities.cross_attention_backend:
-                    _validate_cross_attention_for_sparge(config)
 
         possible_task = getattr(config, "task", None)
         if possible_task and self.settings.valid_tasks:
@@ -975,9 +1115,6 @@ class xFuserModel(abc.ABC):
 
         if self.settings.model_output_type == "video" and not self.settings.fps:
             raise ValueError(f"Model {self.settings.model_name} produces video output but fps is not set.")
-
-        if config.use_int8_gemms and _is_hip():
-            raise ValueError("Int8 GEMMs on ROCm are not supported.")
 
         if config.use_fp6_gemms and _is_cuda():
             raise ValueError(
@@ -1031,6 +1168,9 @@ class xFuserModel(abc.ABC):
         sharding, which is what turns one compiled transformer into a graph per block. A pre-hook
         rather than a wrapper because pre-hooks run before the compiled forward is entered.
         """
+        if _is_npu():
+            # CUDA-graph replay is unmeasured on NPU; keep the marker off.
+            return
         if getattr(component, "_xfuser_marks_cudagraph_steps", False):
             return
         if not hasattr(torch.compiler, "cudagraph_mark_step_begin"):
@@ -1042,11 +1182,176 @@ class xFuserModel(abc.ABC):
         component.register_forward_pre_hook(_mark, with_kwargs=True, prepend=True)
         component._xfuser_marks_cudagraph_steps = True
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Whether ``--use_torch_compile`` covers this model's VAE decoder too.
+
+        Off by default.  A decoder is compiled where a runner has measured it,
+        because this also builds the VAE with torch GroupNorm instead of AITER's,
+        which is the faster of the two for a decoder that stays eager.
+        """
+        return False
+
+    def _vae_decoder_compile_options(self) -> dict:
+        """Keyword arguments this runner adds to ``VAEManager.compile_decoders``, such as ``nhwc_convs``."""
+        return {}
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        """Whether this runner's VAE decodes with the sharded decode's kernels on each rank alone.
+
+        Off by default: a runner opts in where it has been measured
+        (`VAEManager.setup_single_rank_decode`).
+        """
+        return False
+
+    def _uses_aiter_group_norm(self) -> bool:
+        """Whether this run builds its model with AITER's GroupNorm.
+
+        AITER's kernel is the faster of the two run eagerly, so a run takes it
+        unless something needs the torch class: DistVAE identifies the layers to
+        shard by that type, and Inductor cannot fuse across AITER's custom op.
+        """
+        if self.config.use_parallel_vae:
+            return False
+        return not (self.config.use_torch_compile and self._compiles_vae_decoder())
+
+    def _compile_vae_decoder(self, mode: str = "default") -> None:
+        """Forward decoder compilation to the VAE manager, which owns the policy."""
+        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, **self._vae_decoder_compile_options())
+
+    def _compile_whole(self, module: torch.nn.Module, kwargs: dict) -> torch.nn.Module:
+        """Compile a whole component; under CUDA graphs, copy its outputs out of the graph's pool.
+
+        The next replay overwrites the pool, and sequential true CFG reads one call's output after the next call.
+        """
+        compiled = torch.compile(module, **kwargs)
+        if self._compiles_with_cudagraphs(kwargs):
+            compiled.register_forward_hook(
+                lambda _module, _args, output: tree_map_only(torch.Tensor, torch.clone, output)
+            )
+        return compiled
+
+    def _compiles_with_cudagraphs(self, kwargs: dict) -> bool:
+        """Whether torch.compile `kwargs` record CUDA graphs: by mode, or by the options given in its place."""
+        if kwargs.get("mode") in self.CUDAGRAPH_COMPILE_MODES:
+            return True
+        return bool((kwargs.get("options") or {}).get("triton.cudagraphs"))
+
     def _get_compiled_pipe_components(self) -> List[str]:
         return ["transformer"]
 
+    def _weights_whole_and_resident(self) -> bool:
+        """Whether each rank holds whole weights on its device: not sharded (FSDP, memory-efficient sharding) or offloaded."""
+        config = self.config
+        return not (
+            config.fully_shard_degree > 1
+            or config.memory_efficient_sharding
+            or config.enable_group_cpu_offload
+            or config.enable_sequential_cpu_offload
+            or config.enable_model_cpu_offload
+        )
+
+    def _shard_modulation(self) -> None:
+        """Share the transformer's timestep modulation out over the sequence-parallel ranks.
+
+        For runners that set `shards_modulation` in their features, once the weights are placed. Each rank
+        then projects one share of the modulation instead of all of it, and its device holds
+        that share of the modulation weights instead of all of them. Stays off where a rank does
+        not run the whole transformer on whole weights (PipeFusion, sharded or offloaded
+        weights), and with step caching and on RDNA4, where it is not tested.
+        """
+        config = self.config
+        size = get_sequence_parallel_world_size()
+        if (
+            size <= 1
+            or config.pipefusion_parallel_degree > 1
+            or not self._weights_whole_and_resident()
+            or config.cache_method
+            or PACKAGES_CHECKER._on_rdna4()
+        ):
+            return
+        count = self.pipe.transformer.shard_modulation()
+        if count:
+            # Hand the device memory of the released weights back.
+            torch.cuda.empty_cache()
+            share = self.pipe.transformer.sharded_modulation.weight.nbytes / 2**30
+            log(
+                f"Shared the timestep modulation of {count} projections out over {size} sequence-parallel ranks: "
+                f"each holds {share:.2f} GiB of its weights."
+            )
+
+    def _transpose_linears(self) -> None:
+        """Store the transformer's plain linear weights transposed, where the GEMM prefers it.
+
+        For runners that set `transposes_linears` in their features, once the weights are placed
+        and fused. On some GPUs (`prefers_untransposed_weights`) the GEMM behind a linear is slower
+        when its weight is a transposed operand, which is what `F.linear` hands it. Stays off where
+        the weights are sharded or offloaded. A LoRA is fused into the weights at load, and a
+        module that still wraps one is not a plain linear, so it keeps its layout.
+        """
+        if not prefers_untransposed_weights() or not self._weights_whole_and_resident():
+            return
+        count = transpose_plain_linears(self.pipe.transformer)
+        if count:
+            # Hand the weights' old copies back to the device.
+            torch.cuda.empty_cache()
+            arch = device_arch().split(":")[0]
+            log(f"{type(self).__name__}: stored the weights of {count} linears transposed for {arch}.")
+
+    def _fuses_projections(self) -> bool:
+        """Whether the compiled components compute the projections of one input with one fused GEMM.
+
+        One wide GEMM replaces several, which is faster where a rank holds few tokens and GEMMs
+        that small run far below the GPU's throughput. A runner opts in once its attention
+        processors read the fused Q/K/V and its components' `fuse_projections_for_inference()`
+        fuses only plain linears and shares their weights (`fuse_projections`), so that fusing
+        costs no memory.
+        """
+        return False
+
+    def _fuse_projections(self) -> None:
+        """Fuse the same-input projections of the compiled components, unless their weights are sharded or offloaded."""
+        if not self._weights_whole_and_resident():
+            return
+        fused: dict[str, int] = {}
+        for name in self._get_compiled_pipe_components():
+            # A compiled component with nothing to fuse (a text encoder) has no such method.
+            fuse = getattr(getattr(self.pipe, name), "fuse_projections_for_inference", None)
+            for kind, count in (fuse() if fuse is not None else {}).items():
+                fused[kind] = fused.get(kind, 0) + count
+        if any(fused.values()):
+            # Hand the separate projections' own copies back to the device.
+            torch.cuda.empty_cache()
+            # Zero counts stay: a pass that fused nothing (FP8, LoRA) otherwise shows only as a smaller speedup.
+            log("Fused projections: " + ", ".join(f"{count} {kind}" for kind, count in fused.items()))
+
+    def _block_level_offload_components(self) -> List[str]:
+        """Components that group CPU offload splits block by block.
+
+        ``block_level`` groups the ModuleLists that are direct children of a
+        component, which suits a transformer that holds its blocks there. A
+        component that nests its blocks deeper matches nothing, and group
+        offload then holds all of it on the device at once, so such a component
+        belongs on ``leaf_level``, which recurses.
+        """
+        return self._get_compiled_pipe_components()
+
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
         return 2  # None = skip step reduction, run full warmup cycle
+
+    def _compile_warmup_steps(self, input_args: dict) -> Optional[int]:
+        """``_get_compile_warmup_steps``, or None (the full cycle) under a per-step schedule.
+
+        An attention or GEMM schedule advances once per transformer call and restarts only
+        after its last step, so a shortened warmup would leave every later call starting
+        partway through the schedule, and some of its backend paths uncompiled.
+        """
+        if getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,):
+            return None  # Reach every SPD grid and expert before timed requests.
+        if runtime_state_is_initialized():
+            runtime_state = get_runtime_state()
+            if runtime_state.has_attention_schedule() or runtime_state.has_gemm_schedule():
+                return None
+        return self._get_compile_warmup_steps(input_args)
 
     def _enable_compute_comm_overlap(self) -> None:
         """Enables compute-communication overlap for the model while caring for
@@ -1121,7 +1426,12 @@ class xFuserModel(abc.ABC):
         when ``run`` or ``profile`` executes. The final warmup runs
         ``_get_compile_warmup_steps`` steps, or the caller's count when that
         returns ``None``.
+
+        A runner that opts in through ``_compiles_vae_decoder`` also has its VAE
+        decoder compiled here, in the mode the VAE manager selects for it.
         """
+        if self._compiles_vae_decoder():
+            self._compile_vae_decoder()
         self._enable_compute_comm_overlap()
         compile_kwargs = {"mode": self._get_compile_mode()}
         pp_degree = getattr(self.config, "pipefusion_parallel_degree", 1)
@@ -1129,9 +1439,10 @@ class xFuserModel(abc.ABC):
             self._get_compile_dynamic(input_args) if pp_degree > 1 else self._get_compile_dynamic()
         )
         cache_targets = set(self.settings.transformer_attr_names if self.config.cache_method else ())
+        spd_stages = getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,)
         requested_shards = getattr(self.config, "fully_shard_components", None)
         compile_args = copy.deepcopy(input_args)
-        warmup_steps = self._get_compile_warmup_steps(input_args)
+        warmup_steps = self._compile_warmup_steps(input_args)
         if warmup_steps is not None:
             compile_args["num_inference_steps"] = warmup_steps
 
@@ -1172,13 +1483,25 @@ class xFuserModel(abc.ABC):
                 log(f"Captured {len(capture.calls)} PipeFusion stage signature(s).", log_from_all_processes=True)
                 self._reset_pipefusion_compile_state(stages)
 
+        if not getattr(self.config, "inductor_autotune_reductions", False):
+            # Inductor benchmarks the RBLOCK candidates of a reduction at its first launch, and does
+            # not cache the choice when dynamic RBLOCK scaling added the candidate. Each process can
+            # then pick a different RBLOCK, so LayerNorms sum in a different order and videos differ
+            # from run to run. One heuristic config per reduction keeps runs bit-identical.
+            test_configs = getattr(torch._inductor.config, "test_configs", None)
+            if test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs"):
+                test_configs.force_filter_reduction_configs = True
+            if hasattr(torch._inductor.config, "dynamic_scale_rblock"):
+                torch._inductor.config.dynamic_scale_rblock = False
         for name, module in components.items():
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
-                kwargs = {**compile_kwargs, "mode": usp_sdma.compile_mode(compile_kwargs["mode"])}
+                kwargs = {**compile_kwargs, **usp_sdma.compile_kwargs(compile_kwargs["mode"], module)}
+            if spd_stages and name in self.settings.transformer_attr_names:
+                kwargs = {**kwargs, "dynamic": False}
             blockwise = name in stages or name in sharded or name in cache_targets or self._prefer_blockwise_compile()
             if not blockwise:
-                setattr(self.pipe, name, torch.compile(module, **kwargs))
+                setattr(self.pipe, name, self._compile_whole(module, kwargs))
                 continue
             block_lists = self._declared_blocks(name, module)
             for block_list in block_lists:
@@ -1197,9 +1520,9 @@ class xFuserModel(abc.ABC):
                         f"{self.settings.fsdp_strategy.get(name, {}).get('wrap_attrs', [])} exist. Name them in "
                         f"fsdp_strategy[{name!r}]['wrap_attrs'] of {type(self).__name__}."
                     )
-                setattr(self.pipe, name, torch.compile(module, **kwargs))
+                setattr(self.pipe, name, self._compile_whole(module, kwargs))
                 continue
-            if kwargs["mode"] in self.CUDAGRAPH_COMPILE_MODES:
+            if self._compiles_with_cudagraphs(kwargs):
                 self._mark_cudagraph_steps(module)
 
         if capture is not None and capture.calls:
@@ -1314,9 +1637,10 @@ class xFuserModel(abc.ABC):
                 "Individual iteration timings will not be affected."
             )
 
-        inference_start = torch.cuda.Event(enable_timing=True)
-        inference_end = torch.cuda.Event(enable_timing=True)
-        torch.cuda.synchronize()
+        timing_module = get_timing_module()
+        inference_start = timing_module.Event(enable_timing=True)
+        inference_end = timing_module.Event(enable_timing=True)
+        timing_module.synchronize()
 
         inference_start.record()
         for iteration in range(self.config.num_iterations):
@@ -1339,7 +1663,7 @@ class xFuserModel(abc.ABC):
                 )
 
         inference_end.record()
-        torch.cuda.synchronize()
+        timing_module.synchronize()
 
         output = self._gather_dp_outputs(output)
 
@@ -1374,6 +1698,29 @@ class xFuserModel(abc.ABC):
 
         return DiffusionOutput.from_outputs(all_outputs, self.settings.model_output_type), timings
 
+    def _records_cudagraphs(self) -> bool:
+        """Whether a compiled component records CUDA graphs; override when one component's mode differs."""
+        return self._get_compile_mode() in self.CUDAGRAPH_COMPILE_MODES
+
+    def _cudagraph_capture_steps(self, input_args: dict) -> Optional[int]:
+        """Steps of the untimed call that records CUDA graphs, or None for the full call.
+
+        Fewer steps suffice when every denoising step replays the same graphs: a step boundary
+        per transformer call (``torch.compiler.cudagraph_mark_step_begin``) gives that, and so do
+        outputs that are dead before the next call, as ``_compile_whole`` clones them. Otherwise
+        each step of a call records graphs of its own. Compiled block by block (sharding,
+        PipeFusion), the short call is unmeasured and stays off.
+        """
+        config = self.config
+        if (
+            not self.SHORT_CUDAGRAPH_CAPTURE
+            or config.fully_shard_degree > 1
+            or config.pipefusion_parallel_degree > 1
+            or self._prefer_blockwise_compile()
+        ):
+            return None
+        return self._compile_warmup_steps(input_args)
+
     def _warmup_cudagraph_capture(self, input_args: dict) -> bool:
         """Record CUDA graphs once, before timings, and report whether that happened.
 
@@ -1387,12 +1734,15 @@ class xFuserModel(abc.ABC):
             return False
         if self.config.warmup_calls:
             return False
-        if self._get_compile_mode() not in self.CUDAGRAPH_COMPILE_MODES:
+        if not self._records_cudagraphs():
             return False
 
         capture_args = copy.deepcopy(input_args)
         if self.config.batch_size and isinstance(capture_args.get("prompt"), list):
             capture_args["prompt"] = capture_args["prompt"][: self.config.batch_size]
+        steps = self._cudagraph_capture_steps(input_args)
+        if steps is not None:
+            capture_args["num_inference_steps"] = steps
         log("CUDA graph capture warmup (untimed, excluded from timings)...")
         _output, timing = self._run_timed_pipe(capture_args)
         del _output
@@ -1418,6 +1768,7 @@ class xFuserModel(abc.ABC):
             wait=self.config.profile_wait,
             warmup=self.config.profile_warmup,
             active=self.config.profile_active,
+            repeat=1,
         )
         num_repetitions = self.config.profile_wait + self.config.profile_warmup + self.config.profile_active
         with_stack = self.config.profile_with_stack
@@ -1427,7 +1778,7 @@ class xFuserModel(abc.ABC):
         annotation = f"execute_diffusion_{batch_size}_{height}x{width}"
 
         with profile(
-            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+            activities=_profiler_device_activities(),
             schedule=schedule,
             record_shapes=True,
             with_stack=with_stack,
@@ -1490,7 +1841,7 @@ class xFuserModel(abc.ABC):
             for video_index, (video, pipe_args) in enumerate(output.get_outputs()):
                 output_name = self.get_output_name(pipe_args)
                 output_path = f"{self.config.output_directory}/{output_name}_{video_index}.mp4"
-                export_to_video(video, output_path, fps=self.settings.fps)
+                encode_video(video, fps=self.settings.fps, output_path=output_path)
                 log(f"Output video saved to {output_path}")
         else:
             raise NotImplementedError("No output to save.")
@@ -1524,10 +1875,11 @@ class xFuserModel(abc.ABC):
         self.prepare_run(input_args)
         replica = get_model_replica_group()
 
-        start = torch.cuda.Event(enable_timing=True)
-        end = torch.cuda.Event(enable_timing=True)
+        timing_module = get_timing_module()
+        start = timing_module.Event(enable_timing=True)
+        end = timing_module.Event(enable_timing=True)
 
-        torch.cuda.synchronize()
+        timing_module.synchronize()
         replica.barrier()  # aligns all ranks in the replica as closely as possible
 
         start.record()
@@ -1549,9 +1901,12 @@ class xFuserModel(abc.ABC):
             self._run_timed_pipe(compile_args)
             return
 
-        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step).
+        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step). A compiled function that runs more
+        # than once in a call, such as a text encoder or a block-wise compiled transformer, would record its graph
+        # here, outside the profiler. Keeping every function in warmup leaves each recording to phase 2.
         compile_args["num_inference_steps"] = 1
-        self._run_timed_pipe(compile_args)
+        with torch._inductor.config.patch({"triton.force_cudagraphs_warmup": True}):
+            self._run_timed_pipe(compile_args)
 
         # Phase 2: CUDA graph recording under profiler (1 step).
         log("Profiling CUDA graph recording phase for shape trace...")
@@ -1560,7 +1915,7 @@ class xFuserModel(abc.ABC):
         rank = get_world_group().rank
         capture_path = f"{capture_dir}/capture_trace_rank_{rank}.json.gz"
         with profile(
-            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+            activities=_profiler_device_activities(),
             record_shapes=True,
             with_stack=True,
             on_trace_ready=lambda prof: prof.export_chrome_trace(capture_path),
@@ -1584,6 +1939,8 @@ class xFuserModel(abc.ABC):
         """Hook for any post model-load and state initialization"""
 
         self.loader.materialize_pipeline()
+        if self._fuses_projections():
+            self._fuse_projections()
 
         if self.config.use_hybrid_attn_schedule:
             self._setup_hybrid_attn_schedule(input_args)
@@ -1591,11 +1948,19 @@ class xFuserModel(abc.ABC):
         if self.config.use_hybrid_gemm_schedule:
             self._setup_hybrid_gemm_schedule(input_args)
 
-        if getattr(self.config, "solattn_beta_schedule", None) is not None:
-            self._setup_solattn_beta_schedule(input_args)
+        if runtime_state_is_initialized():
+            get_runtime_state().configure_attention_backends(
+                input_args.get("num_inference_steps"), self._calculate_hybrid_attention_step_multiplier(input_args)
+            )
 
         if self.config.use_vae_channels_last_format:
             self._convert_vae_to_channels_last()
+
+        if self.features.shards_modulation:
+            self._shard_modulation()
+
+        if self.features.transposes_linears:
+            self._transpose_linears()
 
     def _calculate_hybrid_attention_step_multiplier(self, input_args: dict) -> int:
         return 1
@@ -1635,17 +2000,6 @@ class xFuserModel(abc.ABC):
         log("Enabling hybrid attention schedule")
         log(f"Hybrid attention schedule: {attention_schedule.backends}", debug=True)
         get_runtime_state().set_attention_schedule(attention_schedule, total_steps=total_steps)
-
-    def _setup_solattn_beta_schedule(self, input_args: dict) -> None:
-        """Hand --solattn_beta_schedule to the Sol backends, which _validate_config made sure are selected."""
-        from xfuser.core.attention.backends.aiter_sol import kernel as sol_kernel
-
-        beta_schedule = sol_kernel.install_beta_schedule(
-            self.config.solattn_beta_schedule,
-            input_args["num_inference_steps"],
-            self._calculate_hybrid_attention_step_multiplier(input_args),
-        )
-        log(f"Sol-Attn beta schedule: {beta_schedule.per_denoising_step}", debug=True)
 
     def _setup_hybrid_gemm_schedule(self, input_args: dict) -> None:
         """
@@ -1692,6 +2046,23 @@ class xFuserModel(abc.ABC):
         breaks when CPU offload runs the pipeline on cpu.
         """
         return torch.Generator(device=self.pipe._execution_device).manual_seed(seed)
+
+    def _install_spd_hooks(self, pipe_kwargs):
+        on_transition = None
+        if self.config.cache_method and self.config.spd_scales != (1.0,):
+            # Compile warmup can run before the cache is attached.
+            on_transition = self._spd_cache_transition_hook()
+
+        return spd_request(
+            self.pipe,
+            **self.spd_integration,
+            spd_scales=self.config.spd_scales,
+            spd_tolerance=self.config.spd_tolerance,
+            spd_power=self.spd_power,
+            spd_on_transition=on_transition,
+            spd_transition_step=self.spd_transition_step,
+            **pipe_kwargs,
+        )
 
     @abc.abstractmethod
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:

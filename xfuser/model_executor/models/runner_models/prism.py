@@ -8,6 +8,7 @@ from xfuser.core.distributed import get_world_group
 from xfuser.core.distributed.runtime_state import select_default_attention_backend
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video_with_audio
+from xfuser.envs import get_device
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -170,7 +171,7 @@ class xFuserPrismModel(xFuserModel):
         root = self._checkpoint_dir()
         base = os.path.join(root, _BASE_SUBFOLDER)
         weights = os.path.join(root, self.checkpoint_subfolder, "diffusion_pytorch_model.safetensors")
-        device = f"cuda:{get_world_group().local_rank}"
+        device = str(get_device(get_world_group().local_rank))
 
         # Build the 33B-parameter bridge on meta and read the Prism weights straight onto the
         # device, rather than load the MOVA base DiTs only for Prism's to overwrite them.

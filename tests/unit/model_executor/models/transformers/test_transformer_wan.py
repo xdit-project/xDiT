@@ -37,6 +37,7 @@ def single_rank():
     """One sequence-parallel rank, with attention run as plain SDPA on CPU."""
     module = transformer_wan.__name__
     runtime_state = SimpleNamespace(
+        runtime_config=SimpleNamespace(pre_attention_monokernel=False),
         increment_step_counter=lambda: None,
         get_cross_attention_backend=lambda: None,
     )
@@ -80,6 +81,57 @@ def test_blocks_receive_a_contiguous_residual_stream(single_rank):
     assert layouts == [True]
 
 
+def _run_self_attention(output_hop):
+    _, wrapper = _models()
+    attn = wrapper.blocks[0].attn1
+    calls = {}
+
+    def fake_usp(query, key, value, **kwargs):
+        calls["usp"] = kwargs
+        return torch.zeros_like(query)
+
+    def fake_projected(query, key, value, *, projection, **kwargs):
+        calls["projected"] = projection
+        b, h, s, d = query.shape
+        return torch.ones(b, s, h * d)
+
+    def split_heads(query, key, norm_q, norm_k, cos, sin, heads, **_):
+        return query.unflatten(2, (heads, -1)), key.unflatten(2, (heads, -1))
+
+    runtime_state = SimpleNamespace(runtime_config=SimpleNamespace(use_sparseattn_head_balance=False))
+    attn.processor.attention_function = fake_usp
+    with (
+        mock.patch.object(transformer_wan, "USP", fake_usp),
+        mock.patch.object(transformer_wan, "usp_attention_a2a_projected", fake_projected),
+        mock.patch.object(transformer_wan, "has_flydsl", lambda: True),
+        mock.patch.object(transformer_wan, "fused_qk_norm_rope", side_effect=split_heads),
+        mock.patch.object(transformer_wan, "get_fused_a2a_mode", return_value=1),
+        mock.patch.object(transformer_wan, "get_fused_a2a_hadamard_placement", return_value="none"),
+        mock.patch.object(transformer_wan, "use_fused_a2a_interleave", return_value=False),
+        mock.patch.object(transformer_wan, "use_fused_a2a_output", return_value=output_hop),
+        mock.patch.object(transformer_wan, "get_ulysses_parallel_world_size", return_value=2),
+        mock.patch.object(transformer_wan, "get_ring_parallel_world_size", return_value=1),
+        mock.patch.object(transformer_wan, "get_runtime_state", return_value=runtime_state),
+        torch.no_grad(),
+    ):
+        output = attn.processor(attn, torch.randn(1, 6, 24), rotary_emb=(torch.empty(1), torch.empty(1)))
+    return attn, calls, output
+
+
+def test_self_attention_projects_the_attention_output_through_the_output_hop(single_rank):
+    attn, calls, output = _run_self_attention(True)
+
+    assert calls == {"projected": attn.to_out[0]}
+    torch.testing.assert_close(output, torch.ones(1, 6, 24))
+
+
+def test_self_attention_keeps_the_bf16_projection_without_the_output_hop(single_rank):
+    attn, calls, output = _run_self_attention(False)
+
+    assert "projected" not in calls and calls["usp"]["attention_a2a_enabled"]
+    torch.testing.assert_close(output, attn.to_out[0](torch.zeros(1, 6, 24)))
+
+
 def test_forward_matches_diffusers_on_one_rank(single_rank):
     stock, wrapper = _models()
 
@@ -90,15 +142,28 @@ def test_forward_matches_diffusers_on_one_rank(single_rank):
     torch.testing.assert_close(actual, expected)
 
 
-class _QuantizedLinear(torch.nn.Linear):
-    """Stands in for a quantized GEMM module that replaces nn.Linear."""
+class _QuantizedLinear(torch.nn.Module):
+    """Stands in for a quantized GEMM module that replaces nn.Linear: packed weights, no `weight`."""
+
+    def __init__(self, in_features, out_features):
+        super().__init__()
+        self.in_features, self.out_features = in_features, out_features
+        packed = torch.zeros(out_features, in_features // 2, dtype=torch.uint8)
+        self.weight_packed = torch.nn.Parameter(packed, requires_grad=False)
 
 
 @pytest.mark.parametrize(
     ("change", "counted"),
-    [(None, True), ("cross-attention", False), ("quantized", False), ("fp32", False)],
+    [
+        (None, True),
+        ("cross-attention", False),
+        ("quantized", True),
+        ("opaque", False),
+        ("fp32", False),
+        ("gfx942", False),
+    ],
 )
-def test_sdma_q_k_first_is_counted_only_where_it_can_run(change, counted):
+def test_sdma_q_k_first_is_counted_only_where_it_can_run(monkeypatch, change, counted):
     """The runner's count of Q/K-first modules matches the projections the path accepts."""
     from diffusers.models.transformers.transformer_wan import WanAttention
 
@@ -107,10 +172,56 @@ def test_sdma_q_k_first_is_counted_only_where_it_can_run(change, counted):
     processor = transformer_wan.xFuserWanAttnProcessor(is_cross_attention=change == "cross-attention")
     attn = WanAttention(64, heads=4, dim_head=16, processor=processor).to(torch.bfloat16)
     if change == "quantized":
-        attn.to_q = _QuantizedLinear(64, 64, dtype=torch.bfloat16)
+        attn.to_q = _QuantizedLinear(64, 64)
+    if change == "opaque":
+        attn.to_q = torch.nn.Identity()
     if change == "fp32":
         attn.float()
+    monkeypatch.setattr(
+        transformer_wan, "device_arch", lambda: "gfx942:sramecc+:xnack-" if change == "gfx942" else "gfx950"
+    )
     # The runner's preparation turns the processor into its registered SDMA subclass.
     sdma = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
     processor.__class__ = sdma
     assert processor.sdma_qk_first(attn) == counted
+
+
+class _AnyCudaDevice:
+    """Stands in for the modules' device on a CPU-only run: a CUDA device equal to any other."""
+
+    type = "cuda"
+
+    def __eq__(self, other):
+        return True
+
+    def __ne__(self, other):
+        return False
+
+
+@pytest.mark.parametrize(
+    ("projection", "eligible"),
+    [("linear", True), ("torchao", True), ("quantized", True), ("sharded", False), ("unregistered", False)],
+)
+def test_sdma_q_k_first_call_takes_whole_bf16_projections(projection, eligible):
+    """Quantized GEMMs (a module in nn.Linear's place, or torchao's weights in place) project Q/K/V
+    on the path as nn.Linear does; sharded (FSDP) weights leave the call to the standard path."""
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    from xfuser.model_executor.layers import plain_linear, usp_sdma
+
+    processor = transformer_wan.xFuserWanAttnProcessor(is_cross_attention=False)
+    attn = WanAttention(64, heads=4, dim_head=16, processor=processor).to(torch.bfloat16)
+    processor.__class__ = usp_sdma._PROCESSORS[transformer_wan.xFuserWanAttnProcessor]
+    if projection == "quantized":
+        attn.to_q, attn.to_k, attn.to_v = (_QuantizedLinear(64, 64) for _ in range(3))
+    if projection == "sharded":
+        attn.to_k.weight.placements = ()
+    if projection != "unregistered":
+        attn.to_v._xfuser_sdma_after = "weight"
+    hidden_states = SimpleNamespace(device=_AnyCudaDevice(), dtype=torch.bfloat16, shape=(1, 6, 64))
+    rotary_emb = (torch.empty(1), torch.empty(1))
+    with (
+        mock.patch.object(plain_linear, "_weight_is_torchao_quantized", return_value=projection == "torchao"),
+        torch.no_grad(),
+    ):
+        assert processor._qk_first_eligible(attn, hidden_states, None, rotary_emb) == eligible

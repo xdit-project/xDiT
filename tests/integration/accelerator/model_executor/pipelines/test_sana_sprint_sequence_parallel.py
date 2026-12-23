@@ -10,6 +10,8 @@ with a padded prompt for two steps and compare with diffusers.
 Pipeline parallelism is not supported: the pipeline must refuse it rather than hang.
 """
 
+import importlib.util
+
 import pytest
 import torch
 
@@ -81,6 +83,8 @@ def _worker(rank, world_size, init_method):
 
 
 @pytest.mark.multi_gpu
+# Sana linear attention needs yunchang for sequence parallelism.
+@pytest.mark.skipif(importlib.util.find_spec("yunchang") is None, reason="needs yunchang")
 def test_sana_sprint_sequence_parallel_matches_diffusers(accelerator_ranks):
     accelerator_ranks(_worker, world_size=2, timeout=240, init_filename="sana-sprint-sp")
 

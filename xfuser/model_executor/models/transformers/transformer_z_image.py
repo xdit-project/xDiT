@@ -2,22 +2,33 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 from typing import List, Optional
 
-from diffusers.models.transformers.transformer_z_image import ZImageTransformer2DModel
+from diffusers.models.transformers.transformer_z_image import (
+    RopeEmbedder,
+    ZImageTransformer2DModel,
+    ZImageTransformerBlock,
+)
 from diffusers.models.attention_processor import Attention
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from diffusers.utils import apply_lora_scale
 
 
-from xfuser.model_executor.layers.usp import USP
+from xfuser.model_executor.layers.ulysses_layout import to_send_layout
+from xfuser.model_executor.layers.usp import USP, USP_bshd, plain_ulysses_exchange
 from xfuser.model_executor.models.transformers.transformers_utils import (
     chunk_and_pad_sequence,
     gather_and_unpad,
     local_sp_pad_rows,
+    share_fused_weights,
+    zero_sp_pad_rows,
     zero_sp_pad_rows_hook,
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
+from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.fused_qk_rope_zimage_flydsl import (
     flydsl_fused_qk_norm_rope,
+)
+from xfuser.model_executor.layers.fused_gated_residual_norm_zimage import (
+    fused_gated_residual_norm,
 )
 
 from xfuser.core.distributed import (
@@ -31,6 +42,10 @@ from xfuser.core.distributed import (
 
 ADALN_EMBED_DIM = 256
 SEQ_MULTI_OF = 32
+
+# Captured before any patching so the fused block forward can defer to the
+# genuine upstream implementation on shapes it does not handle.
+_UPSTREAM_BLOCK_FORWARD = ZImageTransformerBlock.forward
 
 
 def _scatter_pad_token(x: torch.Tensor, mask: torch.Tensor, pad_token: torch.Tensor) -> torch.Tensor:
@@ -65,6 +80,46 @@ def _scatter_pad_token(x: torch.Tensor, mask: torch.Tensor, pad_token: torch.Ten
     return x
 
 
+class _RealRopeEmbedder:
+    """Upstream's ``RopeEmbedder`` lookup, giving each rotation as an interleaved (cos, sin) pair.
+
+    Upstream returns ``[N, D/2]`` complex64 rotations. This returns the same values as the
+    ``[N, D]`` fp32 table that ``torch.view_as_real`` gives for them, which is the layout that the
+    fused Q/K norm and RoPE kernel reads. Inductor generates no code for complex operators: with a
+    complex table, each lookup, padding, and concatenation of the table in the compiled transformer,
+    and the kernel's ``view_as_real`` in each attention call, is a fallback call to eager ATen.
+
+    The tables are built on the CPU when the model is built, outside every compiled graph, from
+    upstream's own complex tables, so the values are bit-identical. Upstream builds them in the
+    first call, under a ``torch.device`` context that Dynamo cannot trace: this breaks the compiled
+    transformer into several graphs. The transformer moves the tables with its parameters (see
+    ``xFuserZImageTransformer2DWrapper._apply``).
+    """
+
+    def __init__(self, upstream: RopeEmbedder):
+        self.axes_dims = upstream.axes_dims
+        complex_tables = upstream.precompute_freqs_cis(upstream.axes_dims, upstream.axes_lens, theta=upstream.theta)
+        # [axis_len, axis_dim / 2] complex64 -> [axis_len, axis_dim] fp32 (cos, sin) pairs.
+        self.tables = [torch.view_as_real(table).flatten(-2) for table in complex_tables]
+
+    def move_to(self, device: torch.device) -> None:
+        """Put the tables on ``device``, without a change of dtype."""
+        if device.type != "meta" and self.tables[0].device != device:
+            self.tables = [table.to(device) for table in self.tables]
+
+    def __call__(self, ids: torch.Tensor) -> torch.Tensor:
+        """Rotations for ``ids`` (``[N, axes]`` positions) as an ``[N, D]`` fp32 table."""
+        assert ids.ndim == 2
+        assert ids.shape[-1] == len(self.axes_dims)
+        # Usually a no-op: the transformer moves the tables with its parameters. If not (for example,
+        # offloaded weights), a compiled caller compiles again after the first call.
+        if self.tables[0].device != ids.device:
+            self.tables = [table.to(ids.device) for table in self.tables]
+        # Each axis's (cos, sin) pairs are contiguous, so concatenating the per-axis rows gives the
+        # same interleaved layout as concatenating the complex rows and then applying view_as_real.
+        return torch.cat([table[ids[:, axis]] for axis, table in enumerate(self.tables)], dim=-1)
+
+
 class xFuserZSingleStreamAttnProcessor:
     """
     Processor for Z-Image single stream attention that adapts the existing Attention class to match the behavior of the
@@ -82,47 +137,47 @@ class xFuserZSingleStreamAttnProcessor:
         pad_shape[1] = pad_heads
         return torch.cat([x, x.new_zeros(pad_shape)], dim=1)
 
-    def __call__(
-        self,
-        attn: Attention,
-        hidden_states: torch.Tensor,
-        encoder_hidden_states: Optional[torch.Tensor] = None,
-        attention_mask: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
-        query = attn.to_q(hidden_states)
-        key = attn.to_k(hidden_states)
+    @staticmethod
+    def _project(attn: Attention, hidden_states: torch.Tensor):
+        """Q, K and V as ``[B, S/P, H, D]``; Q and K from one projection where the runner fused them."""
+        to_qk = getattr(attn, "to_qk", None)
+        if to_qk is not None:
+            # The halves are row-strided views, which the fused norm/RoPE kernel reads in place.
+            query, key = to_qk(hidden_states).chunk(2, dim=-1)
+        else:
+            query = attn.to_q(hidden_states)
+            key = attn.to_k(hidden_states)
         value = attn.to_v(hidden_states)
+        return tuple(x.unflatten(-1, (attn.heads, -1)) for x in (query, key, value))
 
-        query = query.unflatten(-1, (attn.heads, -1))
-        key = key.unflatten(-1, (attn.heads, -1))
-        value = value.unflatten(-1, (attn.heads, -1))
+    def _attend_token_major(self, attn: Attention, query, key, value, freqs_cis, world: int) -> torch.Tensor:
+        """A bare all-to-all around the backend: Q/K/V travel in the layout the backend reads in place.
 
-        # Apply Norms + RoPE.
-        #
-        # The wrapper selects from tensor properties alone and falls back to the
-        # unfused diffusers path (norm then complex rope) whenever the FlyDSL
-        # stack is absent or the shape is out of envelope, so this call is
-        # numerically interchangeable with the code it replaced.
+        Head-major tensors cost a copy of each of Q, K and V after the input exchange and one of the
+        output before the output exchange. The norm/RoPE kernel writes Q and K into their send buffers.
+        """
+        batch, _, heads, _ = value.shape
+        dtype = query.dtype
+        query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis, send_world=world)
+        query, key = query.to(dtype), key.to(dtype)
+        return USP_bshd(query, key, to_send_layout(value, world), self.attention_kwargs, batch=batch, heads=heads)
+
+    def _attend_head_major(self, attn: Attention, query, key, value, freqs_cis, world: int) -> torch.Tensor:
+        """Everything else goes through USP: no Ulysses, FP8 comms, SDMA, ring, PipeFusion's KV cache."""
         query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis)
 
         # Cast to correct dtype
         dtype = query.dtype
         query, key = query.to(dtype), key.to(dtype)
 
-        # From [batch, seq_len] to [batch, 1, 1, seq_len] -> broadcast to [batch, heads, seq_len, seq_len]
-        if attention_mask is not None and attention_mask.ndim == 2:
-            attention_mask = attention_mask[:, None, None, :]
-
         # Transpose for attention
         query = query.transpose(1, 2)
         key = key.transpose(1, 2)
         value = value.transpose(1, 2)
 
-        ulysses_world_size = get_ulysses_parallel_world_size()
         pad_heads = 0
-        if ulysses_world_size > 1:
-            pad_heads = (ulysses_world_size - (query.shape[1] % ulysses_world_size)) % ulysses_world_size
+        if world > 1:
+            pad_heads = (world - (query.shape[1] % world)) % world
             if pad_heads:
                 query = self._pad_heads(query, pad_heads)
                 key = self._pad_heads(key, pad_heads)
@@ -141,11 +196,28 @@ class xFuserZSingleStreamAttnProcessor:
         if pad_heads:
             hidden_states = hidden_states[:, :-pad_heads, :, :]
 
-        # Transpose back to original shape
-        hidden_states = hidden_states.transpose(1, 2)
+        # Transpose back to original shape, then reshape back
+        return hidden_states.transpose(1, 2).flatten(2, 3)
 
-        # Reshape back
-        hidden_states = hidden_states.flatten(2, 3)
+    def __call__(
+        self,
+        attn: Attention,
+        hidden_states: torch.Tensor,
+        encoder_hidden_states: Optional[torch.Tensor] = None,
+        attention_mask: Optional[torch.Tensor] = None,
+        freqs_cis: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        query, key, value = self._project(attn, hidden_states)
+        dtype = query.dtype
+
+        # Norms + RoPE happen inside either path. The wrapper selects from tensor properties alone and
+        # falls back to the unfused diffusers path (norm then complex rope) whenever the FlyDSL stack is
+        # absent or the shape is out of envelope, so it is numerically interchangeable with that code.
+        world = get_ulysses_parallel_world_size()
+        if world > 1 and plain_ulysses_exchange(attn):
+            hidden_states = self._attend_token_major(attn, query, key, value, freqs_cis, world)
+        else:
+            hidden_states = self._attend_head_major(attn, query, key, value, freqs_cis, world)
         hidden_states = hidden_states.to(dtype)
 
         output = attn.to_out[0](hidden_states)
@@ -153,6 +225,186 @@ class xFuserZSingleStreamAttnProcessor:
             output = attn.to_out[1](output)
 
         return output
+
+
+def _fused_block_forward(
+    self,
+    x: torch.Tensor,
+    attn_mask: torch.Tensor,
+    freqs_cis: torch.Tensor,
+    adaln_input: Optional[torch.Tensor] = None,
+    noise_mask: Optional[torch.Tensor] = None,
+    adaln_noisy: Optional[torch.Tensor] = None,
+    adaln_clean: Optional[torch.Tensor] = None,
+):
+    """``ZImageTransformerBlock.forward`` with the gated residual pair fused.
+
+    Identical dataflow to upstream; the only change is that
+
+        x = x + gate_msa * attention_norm2(attn_out)
+        <ffn_norm1(x) * scale_mlp>
+
+    is handed to one kernel instead of the three row-passes Inductor's
+    non-persistent reduction emits for it (see
+    ``fused_gated_residual_norm_zimage``).  The closing residual is left alone
+    on purpose: Inductor fuses it with the *next* block's opening norm into a
+    single kernel, and splitting that pair would cost more than it saves.
+
+    Anything outside the fused path's envelope -- per-token modulation, the
+    unmodulated context-refiner blocks, a grad-enabled call -- runs the upstream
+    expression unchanged via the wrapper's own fallback.
+    """
+    if noise_mask is not None:
+        return _UPSTREAM_BLOCK_FORWARD(
+            self,
+            x,
+            attn_mask,
+            freqs_cis,
+            adaln_input,
+            noise_mask,
+            adaln_noisy,
+            adaln_clean,
+        )
+    if not self.modulation:
+        return _UPSTREAM_BLOCK_FORWARD(self, x, attn_mask, freqs_cis, adaln_input)
+
+    mod = self.adaLN_modulation(adaln_input)
+    scale_msa, gate_msa, scale_mlp, gate_mlp = mod.unsqueeze(1).chunk(4, dim=2)
+    gate_msa, gate_mlp = gate_msa.tanh(), gate_mlp.tanh()
+    scale_msa, scale_mlp = 1.0 + scale_msa, 1.0 + scale_mlp
+
+    attn_out = self.attention(self.attention_norm1(x) * scale_msa, attention_mask=attn_mask, freqs_cis=freqs_cis)
+    x, h = fused_gated_residual_norm(x, attn_out, gate_msa, self.attention_norm2, self.ffn_norm1, scale_mlp)
+    return x + gate_mlp * self.ffn_norm2(self.feed_forward(h))
+
+
+def _stack_modulation(layers, adaln_input):
+    """``(scale_msa, gate_msa, scale_mlp, gate_mlp)`` for a whole stack at once.
+
+    Each is ``(L, B, 1, D)``, indexed by layer.  Two things are going on:
+
+    *Hoisting* -- the runner needs block ``i + 1``'s opening scale while it is
+    still closing block ``i``, so the modulation cannot stay inside the block.
+    It also has to be a real tensor: left as an expression, the ``tanh`` fuses
+    into whichever row kernel consumes it and is then re-evaluated once per
+    activation element (tens of millions) instead of once per channel (a few
+    thousand).
+
+    *Batching* -- done per layer this is ~4 launches x L per denoise step, each
+    moving a few KB, which is pure launch overhead.  Stacking first lets the
+    whole stack's ``chunk``/``tanh``/``1 +`` collapse into one kernel.  The
+    ``adaLN_modulation`` GEMMs stay per layer: folding those would mean carrying
+    a second, concatenated copy of every block's projection weight, and they are
+    only a fraction of what the pointwise tail costs.
+    """
+    mod = torch.stack([layer.adaLN_modulation(adaln_input) for layer in layers], dim=0)
+    num_layers, bsz, _ = mod.shape
+    # (L, B, 4, D) -> four (L, B, 1, D) views, contiguous in D so each layer's
+    # slice reshapes to the (B, D) the fused kernel wants without a copy.
+    mod = mod.view(num_layers, bsz, 4, -1)
+    scale_msa, gate_msa, scale_mlp, gate_mlp = (mod[:, :, i] for i in range(4))
+    return (
+        (1.0 + scale_msa).unsqueeze(2),
+        gate_msa.tanh().unsqueeze(2),
+        (1.0 + scale_mlp).unsqueeze(2),
+        gate_mlp.tanh().unsqueeze(2),
+    )
+
+
+def _stack_is_pipelinable(layers) -> bool:
+    """True when the runner may drive the blocks' internals directly.
+
+    Compiled blocks and blocks with Diffusers or Accelerate hook registries
+    use the per-layer loop. This preserves their compiled forward calls and
+    device-placement hooks.
+    """
+    return bool(layers) and all(
+        type(layer) is ZImageTransformerBlock
+        and getattr(layer, "modulation", False)
+        and not hasattr(layer, "_diffusers_hook")
+        and not hasattr(layer, "_hf_hook")
+        for layer in layers
+    )
+
+
+def _run_modulated_stack(layers, x, attn_mask, freqs_cis, adaln_input, pad_rows: int = 0):
+    """Run a stack of modulated blocks, software-pipelined by one norm.
+
+    A Z-Image block opens with ``attention_norm1(x) * scale_msa`` and closes
+    with ``x + gate_mlp * ffn_norm2(ffn_out)``.  Run block by block, those are
+    two separate trips over the residual stream per boundary.  They are really
+    one producer-consumer pair, so this runner rotates the opening norm of block
+    ``i + 1`` into the closing kernel of block ``i``: one fused
+    ``gated residual -> renorm`` launch per boundary instead of two row passes,
+    with the peeled first opening and last closing left to the ordinary path.
+
+    Falls back to the plain per-layer loop whenever the stack is not
+    pipelinable, so this changes the schedule, never the result.
+
+    ``pad_rows`` is this rank's trailing SP pad row count, and clearing those
+    rows is this runner's job rather than the hook's.  The wrapper hangs
+    ``zero_sp_pad_rows_hook`` on every block, but a hook only fires through
+    ``Module.__call__`` and the pipelined path never gets there -- it drives
+    ``layer.attention`` and ``layer.feed_forward`` directly.  So each block
+    output this loop produces is cleared here instead.
+
+    It matters because what a block leaves in its pad rows feeds per-tensor
+    statistics that real tokens share: FP8-comms calibration, the step cache's
+    residual, Sage / AITER FP8 query scales.
+
+    Clearing *after* the rotated call reaches the same values the hook would
+    have produced.  The unfused pair zeroes block ``i``'s output and then norms
+    it for block ``i + 1``, and ``RMSNorm(0) * scale`` is zero, so both outputs
+    of the rotated call are zero on a pad row -- computing them from stale data
+    and overwriting lands exactly on the reference.  The pair *inside* a block
+    is left alone: it crosses no block boundary, and upstream does not zero
+    between those two either.
+
+    Nothing here branches on the pad count, so every rank issues the same
+    sequence of launches and the collectives inside attention stay in lockstep.
+    """
+    if torch.is_grad_enabled() or not _stack_is_pipelinable(layers):
+        # This loop goes through layer.forward, so zero_sp_pad_rows_hook fires
+        # and owns the pad rows; clearing them again here would be redundant.
+        for layer in layers:
+            x = layer(x, attn_mask, freqs_cis, adaln_input)
+        return x
+
+    all_scale_msa, all_gate_msa, all_scale_mlp, all_gate_mlp = _stack_modulation(layers, adaln_input)
+    # Peeled prologue: the first block's opening norm has no predecessor.
+    h = layers[0].attention_norm1(x) * all_scale_msa[0]
+    last = len(layers) - 1
+
+    for i, layer in enumerate(layers):
+        attn_out = layer.attention(h, attention_mask=attn_mask, freqs_cis=freqs_cis)
+        x, h_ffn = fused_gated_residual_norm(
+            x,
+            attn_out,
+            all_gate_msa[i],
+            layer.attention_norm2,
+            layer.ffn_norm1,
+            all_scale_mlp[i],
+        )
+        ffn_out = layer.feed_forward(h_ffn)
+        if i < last:
+            x, h = fused_gated_residual_norm(
+                x,
+                ffn_out,
+                all_gate_mlp[i],
+                layer.ffn_norm2,
+                layers[i + 1].attention_norm1,
+                all_scale_msa[i + 1],
+            )
+            # ``x`` is block i's output -- the tensor the hook would have
+            # cleared -- and ``h`` is block i + 1's opening norm of it, zero on
+            # a pad row for the reason in the docstring.
+            zero_sp_pad_rows(x, pad_rows)
+            zero_sp_pad_rows(h, pad_rows)
+        else:
+            # Peeled epilogue: nothing left to pre-normalise for.
+            x = x + all_gate_mlp[i] * layer.ffn_norm2(ffn_out)
+            zero_sp_pad_rows(x, pad_rows)
+    return x
 
 
 def z_image_attn_modules(transformer) -> list[torch.nn.Module]:
@@ -172,10 +424,59 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         super().__init__(**kwargs)
         self._self_attn_kwargs = {"valid_kv_len": None}
         self._sp_pad = {"local_rows": 0}
+        # The ``*_freqs_cis`` tables of ``forward`` are thus real [B, S, D] (cos, sin) tables, which the
+        # attention processor gives to the fused Q/K norm and RoPE.
+        self.rope_embedder = _RealRopeEmbedder(self.rope_embedder)
         for layer in self.layers + self.context_refiner + self.noise_refiner:
             layer.attention.processor = xFuserZSingleStreamAttnProcessor(attention_kwargs=self._self_attn_kwargs)
             layer.register_forward_hook(zero_sp_pad_rows_hook(self._sp_pad))
+            # Bound per instance, so an unpatched ZImageTransformerBlock
+            # elsewhere in the process keeps upstream's forward.  Module.__call__
+            # resolves ``self.forward`` per call, so the hook above still runs.
+            layer.forward = _fused_block_forward.__get__(layer, type(layer))
         register_fp8_comms_eligible_modules(self, z_image_attn_modules(self))
+
+    def _apply(self, fn, recurse=True):
+        """Also move the RoPE tables when ``to``, ``cuda`` or ``to_empty`` moves the parameters.
+
+        The tables are not buffers, so a cast of the model does not cast them: they stay fp32.
+        When the tables are already on the parameters' device, the first compiled call reads
+        them in place. If the call had to move them, the guard on their device would fail on
+        the next call, and the whole transformer would compile again.
+        """
+        super()._apply(fn, recurse)
+        rope_embedder = getattr(self, "rope_embedder", None)
+        parameter = next(self.parameters(), None)
+        if isinstance(rope_embedder, _RealRopeEmbedder) and parameter is not None:
+            rope_embedder.move_to(parameter.device)
+        return self
+
+    @torch.no_grad()
+    def fuse_projections_for_inference(self) -> dict[str, int]:
+        """Give every attention layer one projection for Q and K, where both are plain linears.
+
+        Only Q and K: with V in it as well the wider GEMM measured no faster. The separate projections
+        become views of the fused weight, so fusing costs no memory.
+        """
+        fused = 0
+        for attn in z_image_attn_modules(self):
+            q, k = attn.to_q, attn.to_k
+            if hasattr(attn, "to_qk") or not (plain_linear(q) and plain_linear(k)):
+                continue
+            if q.bias is not None or k.bias is not None:
+                continue
+            to_qk = torch.nn.Linear(
+                q.in_features,
+                q.out_features + k.out_features,
+                bias=False,
+                device=q.weight.device,
+                dtype=q.weight.dtype,
+            )
+            to_qk.weight.copy_(torch.cat([q.weight, k.weight]))
+            share_fused_weights(to_qk, (q, k))
+            attn.to_qk = to_qk
+            fused += 1
+        return {"qk": fused}
 
     @apply_lora_scale("joint_attention_kwargs")
     def forward(
@@ -264,8 +565,14 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
             for layer in self.noise_refiner:
                 x = self._gradient_checkpointing_func(layer, x, x_attn_mask, x_freqs_cis_chunked, adaln_input)
         else:
-            for layer in self.noise_refiner:
-                x = layer(x, x_attn_mask, x_freqs_cis_chunked, adaln_input)
+            x = _run_modulated_stack(
+                self.noise_refiner,
+                x,
+                x_attn_mask,
+                x_freqs_cis_chunked,
+                adaln_input,
+                pad_rows=self._sp_pad["local_rows"],
+            )
 
         # Gather SP outputs and remove padding
         x = gather_and_unpad(x, pad_amount, dim=-2)
@@ -344,8 +651,14 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
                     layer, unified, unified_attn_mask, unified_freqs_cis, adaln_input
                 )
         else:
-            for layer in self.layers:
-                unified = layer(unified, unified_attn_mask, unified_freqs_cis, adaln_input)
+            unified = _run_modulated_stack(
+                self.layers,
+                unified,
+                unified_attn_mask,
+                unified_freqs_cis,
+                adaln_input,
+                pad_rows=self._sp_pad["local_rows"],
+            )
 
         # Gather SP outputs and remove padding
         unified = gather_and_unpad(unified, pad_amount, dim=-2)

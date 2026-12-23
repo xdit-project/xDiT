@@ -8,6 +8,7 @@ These tables describe this source checkout; installed releases can differ.
 depends on the checkpoint, inputs, hardware, kernels, and flag combinations.
 Follow the linked guides for restrictions; a row does not promise every feature
 can be enabled together. CUDA, ROCm, and Ascend availability varies by backend.
+INT8 names the platform instead, because its backends differ: torchao on CUDA, AITER on ROCm gfx950.
 
 - [Parallelism](#parallelism)
 - [Memory and precision](#memory-and-precision)
@@ -46,6 +47,9 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | ✓ | ✓ | — | — | ✓ | — | — | — | D+E |
 | [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | ✓ | ✓ | — | — | ✓ | — | — | — | D+E |
 | [Ideogram-4](#model-ideogram-4) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | D |
+| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | ✓ | — | ✓ | — | D |
+| [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | ✓ | ✓ | ✓ | — | ✓ | — | — | — | D |
+| [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | ✓ | ✓ | — | — | ✓ | — | — | — | D |
 | [Krea-2-Raw](#model-krea-2-raw) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
 | [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | — | ✓ | — | ✓ | — | ✓ | — | D+E |
@@ -56,16 +60,18 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | ✓ | — | — | — | D |
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | — |
 | [Lumina2](#model-lumina2) | ✓ | — | ✓ | — | ✓ | — | — | — | — |
+| [MAGI-2-preview](#model-magi-2-preview) | ✓ | ✓ | — | — | — | — | — | — | — |
+| [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | ✓ | — | — | — | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
 | [MiniMax-H3-Image](#model-minimax-h3-image) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
 | [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | ✓ | — | — | — | — | — | ✓ | ✓ | D |
-| [MOSS-Image](#model-moss-image) | ✓ | ✓ | ✓ | — | ✓ | — | — | — | — |
+| [MOSS-Image](#model-moss-image) | ✓ | ✓ | ✓ | — | ✓ | — | — | — | D |
 | [Prism](#model-prism) | ✓ | — | — | — | — | — | — | — | — |
-| [Qwen-Image](#model-qwen-image) | ✓ | ✓ | — | — | ✓ | — | ✓ | — | D |
-| [Qwen-Image-2.1](#model-qwen-image-2-1) | ✓ | — | — | — | ✓ | — | ✓ | — | — |
-| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | ✓ | — | — | — | ✓ | — | ✓ | — | — |
-| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | D+E |
+| [Qwen-Image](#model-qwen-image) | ✓ | ✓ | — | ✓ | ✓ | — | ✓ | — | D |
+| [Qwen-Image-2.1](#model-qwen-image-2-1) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
+| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
+| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | D+E |
 | [SD3.5](#model-sd3-5) | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | D |
 | [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | ✓ | ✓ | — | — | ✓ | — | ✓ | — | — |
 | [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | ✓ | ✓ | — | — | ✓ | — | ✓ | — | — |
@@ -96,8 +102,8 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [FastH3](#model-fasth3) | ✓ | ✓ | — | — | — | — | — | — |
 | [FastH3-Dense](#model-fasth3-dense) | ✓ | ✓ | — | — | — | — | — | — |
 | [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | ✓ | ✓ | — | — | — | — | — | — |
-| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | — | — | — | — | ✓ | ✓ |
-| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | — | — | — | — | ✓ | ✓ |
+| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | ✓ | — | — | — | ✓ | ✓ |
+| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | ✓ | — | — | — | ✓ | ✓ |
 | [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
 | [FLUX.1-Kontext-dev](#model-flux-1-kontext-dev) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
 | [FLUX.2-dev](#model-flux-2-dev) | ✓ | ✓ | — | — | — | ✓ | ✓ | ✓ |
@@ -108,6 +114,9 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | ✓ | — | — | — | — | — | ✓ | ✓ |
 | [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | — | — | — | — | ✓ | ✓ |
 | [Ideogram-4](#model-ideogram-4) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
+| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
+| [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | — | — | — | — | — | — | ✓ | ✓ |
+| [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | — | — | — | — | — | — | ✓ | ✓ |
 | [Krea-2-Raw](#model-krea-2-raw) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
@@ -118,6 +127,8 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | — | — | ✓ | — |
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — | ✓ | ✓ |
 | [Lumina2](#model-lumina2) | — | — | — | — | — | — | ✓ | ✓ |
+| [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — | — | — |
+| [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | — | — | — | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | ✓ | ✓ | — | — | — | — | — | — |
 | [MiniMax-H3-Image](#model-minimax-h3-image) | ✓ | — | — | — | — | — | — | — |
 | [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | ✓ | — | — | — | — | — | — |
@@ -138,10 +149,10 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
 | [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | ✓ | ✓ | ✓ | — | — | ✓ | ✓ | ✓ |
 | [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |
+| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | ROCm gfx950 | — | ✓ | ✓ |
 | [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Z-Image](#model-z-image) | ✓ | — | — | — | ✓ | ✓ | ✓ | ✓ |
-| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | ✓ | ✓ | ✓ | ✓ |
+| [Z-Image](#model-z-image) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |
+| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |
 
 ## Communication, caching, and adapters
 
@@ -151,62 +162,69 @@ Sparse means at least one sparse attention family is declared; consult
 [Cache methods](caching.md) come from the model presets; `pipefusion` additionally
 requires a compatible DBCache layout and is described in the PipeFusion guide.
 [LoRA](lora.md) means supported startup fusion, not runtime adapter switching.
+See [SPD](spectral_progressive_diffusion.md) for each supported checkpoint's
+scales, schedule, and DBCache settings.
 
-| Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA |
-| --- | --- | --- | --- | --- | --- |
-| [CausalWan](#model-causalwan) | — | — | — | `dbcache` | — |
-| [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — |
-| [Cosmos3-Nano](#model-cosmos3-nano) | — | — | — | — | — |
-| [Cosmos3-Super](#model-cosmos3-super) | — | — | — | — | — |
-| [FastH3](#model-fasth3) | — | — | — | — | — |
-| [FastH3-Dense](#model-fasth3-dense) | — | — | — | — | — |
-| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | — | — | — | — | — |
-| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | — | — | — |
-| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | — | — | — |
-| [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | `dbcache`, `teacache` | ✓ |
-| [FLUX.1-Kontext-dev](#model-flux-1-kontext-dev) | ✓ | — | — | `dbcache` | — |
-| [FLUX.2-dev](#model-flux-2-dev) | ✓ | — | — | `dbcache`, `fbcache` | — |
-| [FLUX.2-klein-4B](#model-flux-2-klein-4b) | ✓ | — | — | `fbcache` | — |
-| [FLUX.2-klein-9B](#model-flux-2-klein-9b) | ✓ | — | — | `fbcache` | — |
-| [HunyuanVideo](#model-hunyuanvideo) | — | — | — | `dbcache` | — |
-| [Hunyuanvideo-1.5](#model-hunyuanvideo-1-5) | — | — | — | `dbcache` | — |
-| [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | — | — | — | `dbcache` | — |
-| [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | ✓ | `dbcache` | — |
-| [Ideogram-4](#model-ideogram-4) | — | — | — | — | — |
-| [Krea-2-Raw](#model-krea-2-raw) | — | — | — | — | — |
-| [Krea-2-Turbo](#model-krea-2-turbo) | — | — | — | — | — |
-| [LingBot-Video-Dense](#model-lingbot-video-dense) | — | — | — | — | — |
-| [LingBot-Video-MoE](#model-lingbot-video-moe) | — | — | — | — | — |
-| [LTX-2](#model-ltx-2) | — | — | — | `dbcache` | — |
-| [LTX-2.3](#model-ltx-2-3) | — | — | — | `dbcache` | — |
-| [LTX-2.5](#model-ltx-2-5) | — | — | — | — | — |
-| [LTX-2.5-full](#model-ltx-2-5-full) | — | — | — | — | — |
-| [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — |
-| [Lumina2](#model-lumina2) | — | — | — | — | — |
-| [MiniMax-H3](#model-minimax-h3) | — | — | — | — | — |
-| [MiniMax-H3-Image](#model-minimax-h3-image) | — | — | — | — | — |
-| [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | — | — | — | — | — |
-| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | — | — | — | — | ✓ |
-| [MOSS-Image](#model-moss-image) | — | — | — | — | — |
-| [Prism](#model-prism) | — | — | ✓ | — | — |
-| [Qwen-Image](#model-qwen-image) | ✓ | — | — | `dbcache` | — |
-| [Qwen-Image-2.1](#model-qwen-image-2-1) | — | — | — | — | — |
-| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | — | — | — | — | — |
-| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | — | — | `dbcache` | — |
-| [SD3.5](#model-sd3-5) | ✓ | — | — | `dbcache` | — |
-| [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | — | — | — | — | — |
-| [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — |
-| [VDN-H3](#model-vdn-h3) | — | — | — | — | — |
-| [Wan2.1-I2V](#model-wan2-1-i2v) | — | ✓ | ✓ | `dbcache` | — |
-| [Wan2.1-T2V](#model-wan2-1-t2v) | — | — | ✓ | `dbcache` | — |
-| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | — | — | ✓ | `dbcache` | — |
-| [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | — | — | — | `dbcache` | — |
-| [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | — | — | ✓ | `dbcache` | — |
-| [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — |
-| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — |
-| [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | — | ✓ | `dbcache`, `fbcache` | — |
-| [Z-Image](#model-z-image) | ✓ | — | — | `dbcache` | — |
-| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | — |
+| Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA | SPD |
+| --- | --- | --- | --- | --- | --- | --- |
+| [CausalWan](#model-causalwan) | — | — | — | `dbcache` | — | — |
+| [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — |
+| [Cosmos3-Nano](#model-cosmos3-nano) | — | — | — | — | — | — |
+| [Cosmos3-Super](#model-cosmos3-super) | — | — | — | — | — | — |
+| [FastH3](#model-fasth3) | — | — | ✓ | — | — | — |
+| [FastH3-Dense](#model-fasth3-dense) | — | — | ✓ | — | — | — |
+| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | — | — | ✓ | — | — | — |
+| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | ✓ | — | — | — |
+| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | ✓ | `dbcache` | — | ✓ |
+| [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | `dbcache`, `teacache` | ✓ | — |
+| [FLUX.1-Kontext-dev](#model-flux-1-kontext-dev) | ✓ | — | — | `dbcache` | — | — |
+| [FLUX.2-dev](#model-flux-2-dev) | ✓ | — | — | `dbcache`, `fbcache` | — | — |
+| [FLUX.2-klein-4B](#model-flux-2-klein-4b) | ✓ | — | — | `fbcache` | — | — |
+| [FLUX.2-klein-9B](#model-flux-2-klein-9b) | ✓ | — | — | `fbcache` | — | — |
+| [HunyuanVideo](#model-hunyuanvideo) | — | — | — | `dbcache` | — | — |
+| [Hunyuanvideo-1.5](#model-hunyuanvideo-1-5) | — | — | — | `dbcache` | — | — |
+| [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | — | — | — | `dbcache` | — | — |
+| [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | ✓ | `dbcache` | — | — |
+| [Ideogram-4](#model-ideogram-4) | — | — | ✓ | — | — | — |
+| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | — | ✓ | — | ✓ | — |
+| [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | — | — | — | — | — | — |
+| [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | — | — | — | — | — | — |
+| [Krea-2-Raw](#model-krea-2-raw) | — | — | — | — | — | — |
+| [Krea-2-Turbo](#model-krea-2-turbo) | — | — | — | — | — | — |
+| [LingBot-Video-Dense](#model-lingbot-video-dense) | — | — | — | — | — | — |
+| [LingBot-Video-MoE](#model-lingbot-video-moe) | — | — | — | — | — | — |
+| [LTX-2](#model-ltx-2) | — | — | — | `dbcache` | — | — |
+| [LTX-2.3](#model-ltx-2-3) | — | — | — | `dbcache` | — | — |
+| [LTX-2.5](#model-ltx-2-5) | — | — | — | — | — | — |
+| [LTX-2.5-full](#model-ltx-2-5-full) | — | — | — | — | — | — |
+| [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — |
+| [Lumina2](#model-lumina2) | — | — | — | — | — | — |
+| [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — |
+| [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | — | — | — | — | — | — |
+| [MiniMax-H3](#model-minimax-h3) | — | — | ✓ | — | — | — |
+| [MiniMax-H3-Image](#model-minimax-h3-image) | — | — | — | — | — | — |
+| [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | — | — | ✓ | — | — | — |
+| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | — | — | ✓ | — | ✓ | — |
+| [MOSS-Image](#model-moss-image) | — | — | — | — | — | — |
+| [Prism](#model-prism) | — | — | ✓ | — | — | — |
+| [Qwen-Image](#model-qwen-image) | ✓ | — | — | `dbcache` | — | — |
+| [Qwen-Image-2.1](#model-qwen-image-2-1) | — | — | — | — | — | — |
+| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | — | — | — | — | — | — |
+| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | — | — | `dbcache` | — | — |
+| [SD3.5](#model-sd3-5) | ✓ | — | — | `dbcache` | — | — |
+| [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | — | — | — | — | — | — |
+| [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — | — |
+| [VDN-H3](#model-vdn-h3) | — | — | — | — | — | — |
+| [Wan2.1-I2V](#model-wan2-1-i2v) | — | ✓ | ✓ | `dbcache` | — | — |
+| [Wan2.1-T2V](#model-wan2-1-t2v) | — | — | ✓ | `dbcache` | — | — |
+| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | — | — | ✓ | `dbcache` | — | — |
+| [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | — | — | — | `dbcache` | — | — |
+| [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | — | — | ✓ | `dbcache` | — | — |
+| [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — | ✓ |
+| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | `dbcache`, `fbcache` | — | — |
+| [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | — | ✓ | `dbcache`, `fbcache` | — | — |
+| [Z-Image](#model-z-image) | ✓ | — | — | `dbcache` | — | — |
+| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | — | — |
 
 ## Accepted model names and requirements
 
@@ -223,8 +241,8 @@ Optional and task-specific inputs are labeled; check the source for image counts
 | --- | --- | --- | --- | --- |
 | <a id="model-causalwan"></a>[CausalWan](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/causal_wan.py) | `CausalWan` | Text; i2v requires one image | video | `0.35.2` |
 | <a id="model-chroma1-hd"></a>[Chroma1-HD](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/chroma.py) | `Chroma1-HD`, `lodestones/Chroma1-HD` | Text | image | `0.35.0` |
-| <a id="model-cosmos3-nano"></a>[Cosmos3-Nano](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/cosmos3.py) | `Cosmos3-Nano`, `nvidia/Cosmos3-Nano` | Text; optional image | video | `0.39.0` |
-| <a id="model-cosmos3-super"></a>[Cosmos3-Super](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/cosmos3.py) | `Cosmos3-Super`, `nvidia/Cosmos3-Super` | Text; optional image | video | `0.39.0` |
+| <a id="model-cosmos3-nano"></a>[Cosmos3-Nano](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/cosmos3.py) | `Cosmos3-Nano`, `nvidia/Cosmos3-Nano` | Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics) | video; action chunk (v2 action tasks) | `0.39.0` |
+| <a id="model-cosmos3-super"></a>[Cosmos3-Super](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/cosmos3.py) | `Cosmos3-Super`, `nvidia/Cosmos3-Super` | Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics) | video; action chunk (v2 action tasks) | `0.39.0` |
 | <a id="model-fasth3"></a>[FastH3](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `FastH3`, `FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-DataFree`, `FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-Synthetic-Step1300`, `FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-Synthetic-Step1900` | Text (t2va) | video + audio | `0.40.0` |
 | <a id="model-fasth3-dense"></a>[FastH3-Dense](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `FastH3-Dense`, `FastVideo/FastVideo-FastH3-4-step-Preview-v1-Dense-DataFree` | Text (t2va) | video + audio | `0.40.0` |
 | <a id="model-fastvideo-fastvideo-fasth3-8-step-v2"></a>[FastVideo/FastVideo-FastH3-8-Step-V2](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `FastVideo/FastVideo-FastH3-8-Step-V2` | Text (t2va) | video + audio | `0.40.0` |
@@ -240,6 +258,9 @@ Optional and task-specific inputs are labeled; check the source for image counts
 | <a id="model-hunyuanvideo-1-5-distilled"></a>[Hunyuanvideo-1.5-Distilled](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/hunyuan.py) | `Hunyuanvideo-1.5-Distilled`, `tencent/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled`, `hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled` | Text + one image (i2v) | video | `0.36.0` |
 | <a id="model-hunyuanvideo-1-5-sparse"></a>[Hunyuanvideo-1.5-Sparse](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/hunyuan.py) | `Hunyuanvideo-1.5-Sparse`, `tencent/HunyuanVideo-1.5-Sparse`, `tencent/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled_sparse` | Text + one image (i2v) | video | `0.36.0` |
 | <a id="model-ideogram-4"></a>[Ideogram-4](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ideogram4.py) | `Ideogram-4`, `ideogram-ai/ideogram-v4`, `ideogram-ai/ideogram-4-fp8`, `CalamitousFelicitousness/Ideogram-4-bf16-Diffusers` | Text | image | `0.39.0` |
+| <a id="model-ideogram-4-6"></a>[Ideogram-4.6](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ideogram4_6.py) | `Ideogram-4.6`, `ideogram-ai/Ideogram-4.6-dev`, `ideogram-ai/Ideogram-4.6-dev-fp8` | Text; optional reference images (editing) | image | `source` |
+| <a id="model-kandinsky-6-0-pro"></a>[Kandinsky-6.0-Pro](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky6.py) | `Kandinsky-6.0-Pro`, `kandinskylab/Kandinsky-6.0-Pro-5s-Diffusers` | Text; optional image | video + audio | `source` |
+| <a id="model-kandinsky-6-0-pro-distill"></a>[Kandinsky-6.0-Pro-distill](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky6.py) | `Kandinsky-6.0-Pro-distill`, `kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers` | Text; optional image | video + audio | `source` |
 | <a id="model-krea-2-raw"></a>[Krea-2-Raw](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/krea2.py) | `Krea-2-Raw`, `krea/Krea-2-Raw`, `krea/krea-2-raw` | Text | image | `0.39.0` |
 | <a id="model-krea-2-turbo"></a>[Krea-2-Turbo](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/krea2.py) | `Krea-2-Turbo`, `krea/Krea-2-Turbo`, `krea/krea-2-turbo` | Text | image | `0.39.0` |
 | <a id="model-lingbot-video-dense"></a>[LingBot-Video-Dense](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/lingbot_video.py) | `LingBot-Video-Dense`, `robbyant/lingbot-video-dense-1.3b` | Text; optional image | video | Not declared |
@@ -250,6 +271,8 @@ Optional and task-specific inputs are labeled; check the source for image counts
 | <a id="model-ltx-2-5-full"></a>[LTX-2.5-full](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ltx.py) | `LTX-2.5-full` | t2v: text; i2v: text + one image | video + audio | `0.40.0` |
 | <a id="model-ltx-video-0-9-7-dev"></a>[LTX-Video-0.9.7-dev](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ltx_video.py) | `LTX-Video-0.9.7-dev`, `Lightricks/LTX-Video-0.9.7-dev` | t2v: text; i2v: text + one image | video | `0.34.0` |
 | <a id="model-lumina2"></a>[Lumina2](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/lumina2.py) | `Lumina2`, `Lumina-Image-2.0`, `Alpha-VLLM/Lumina-Image-2.0` | Text | image | Not declared |
+| <a id="model-magi-2-preview"></a>[MAGI-2-preview](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/magi2_usp.py) | `MAGI-2-preview`, `sand-ai/MAGI-2-preview` | Text; optional image | video + audio | Not declared |
+| <a id="model-magi-2-preview-1080p"></a>[MAGI-2-preview-1080p](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/magi2_usp.py) | `MAGI-2-preview-1080p` | Text; optional image | video + audio | Not declared |
 | <a id="model-minimax-h3"></a>[MiniMax-H3](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `MiniMax-H3`, `MiniMaxAI/MiniMax-H3` | Text; t2va: no images; i2va: first frame; l2va: last frame; fl2va: both | video + audio | `0.40.0` |
 | <a id="model-minimax-h3-image"></a>[MiniMax-H3-Image](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3_image.py) | `MiniMax-H3-Image`, `MiniMaxAI/MiniMax-H3-Image` | Text; optional reference images (editing) | image | `source` |
 | <a id="model-minimax-h3-ref2va"></a>[MiniMax-H3-Ref2VA](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/minimax_h3.py) | `MiniMax-H3-Ref2VA` | Text + one or more reference images | video + audio | `0.40.0` |

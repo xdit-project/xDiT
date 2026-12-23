@@ -5,10 +5,12 @@ cover only the xDiT policy that discovers VAEs, selects its runtime group, forwa
 and presents decode failures.
 """
 
+import os
 from types import SimpleNamespace
 from unittest import mock
 
 import diffusers
+import numpy as np
 import pytest
 import torch
 import torch.nn as nn
@@ -33,14 +35,6 @@ class _TestRunner(base_model.xFuserModel):
 def _distributed_log_environment(monkeypatch):
     monkeypatch.setenv("RANK", "0")
     monkeypatch.setenv("WORLD_SIZE", "1")
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _torch_group_norm_for_distvae_tests():
-    original = torch.nn.GroupNorm
-    envs.restore_torch_group_norm_for_distvae()
-    yield
-    torch.nn.GroupNorm = original
 
 
 def _runner(**config):
@@ -214,24 +208,6 @@ def test_zero_overlap_is_valid_for_an_inactive_strip_axis():
     vae_manager.validate_vae_config(config, runner.capabilities, runner.settings)
 
 
-def test_vae_validator_restores_aiter_groupnorm_for_parallel_decode():
-    runner = _runner()
-    config = xFuserArgs(model="test-model", use_parallel_vae=True)
-
-    with mock.patch.object(
-        vae_manager,
-        "restore_torch_group_norm_for_distvae",
-        return_value=True,
-    ) as restore:
-        vae_manager.validate_vae_config(
-            config,
-            runner.capabilities,
-            runner.settings,
-        )
-
-    restore.assert_called_once_with()
-
-
 def test_enable_tiling_without_dimensions_keeps_native_window():
     vae = SimpleNamespace(enable_tiling=mock.Mock(), decode=mock.Mock())
     runner = _runner(enable_tiling=True)
@@ -331,6 +307,23 @@ def test_parallel_setup_adapts_runtime_group_for_distvae():
         mock.call(tiled, device_group),
         mock.call(sharded, device_group),
     ]
+
+
+def test_parallel_setup_asks_for_tiling_when_only_whole_tiles_can_be_distributed():
+    untiled = SimpleNamespace()
+    coordinator = SimpleNamespace(device_group=object(), rank_in_group=0, world_size=2, ranks=[0, 1])
+    runner = _runner(use_parallel_vae=True)
+
+    with (
+        mock.patch.object(vae_manager, "get_vae_parallel_group", return_value=coordinator),
+        mock.patch.object(vae_manager.vae_tiling, "supports_tile_parallel", return_value=True),
+        mock.patch.object(vae_manager.vae_parallel, "decoder_adapter_name", return_value=None),
+        mock.patch.object(vae_manager.vae_parallel, "parallelize_decoder") as parallelize_decoder,
+        pytest.raises(ValueError, match="whole tiles: add --enable_tiling"),
+    ):
+        runner._vae_manager.setup_parallel_vae([untiled])
+
+    parallelize_decoder.assert_not_called()
 
 
 def test_tile_overlap_is_applied_through_distvae():
@@ -650,20 +643,417 @@ def _two_d_vae():
     )
 
 
-def test_non_aiter_group_norm_restoration_is_a_no_op():
-    original = envs._TORCH_GROUPNORM
-    with mock.patch.object(nn, "GroupNorm", original):
-        assert envs.restore_torch_group_norm_for_distvae() is False
-        assert nn.GroupNorm is original
-
-
-def test_aiter_replacement_blocks_recognition_until_xdit_restores_torch_norm():
-    original = envs._TORCH_GROUPNORM
+def test_aiter_group_norm_hides_the_layers_distvae_shards():
+    """Why a sharded run builds its VAE with the torch class."""
     vae = _two_d_vae()
     assert parallel.decoder_adapter_name(vae) == "DecoderAdapter"
 
     with mock.patch.object(nn, "GroupNorm", AiterGroupNorm):
         assert parallel.decoder_adapter_name(vae) is None
-        assert envs.restore_torch_group_norm_for_distvae() is True
-        assert nn.GroupNorm is original
-        assert parallel.decoder_adapter_name(vae) == "DecoderAdapter"
+
+
+def test_binding_torch_group_norm_governs_what_is_built_next():
+    with mock.patch.object(nn, "GroupNorm", AiterGroupNorm):
+        envs.bind_group_norm(use_aiter=False)
+
+        assert nn.GroupNorm is envs._TORCH_GROUPNORM
+
+
+def test_asking_for_aiter_without_aiter_keeps_the_torch_class():
+    with mock.patch.object(envs.PACKAGES_CHECKER, "packages_info", {"has_aiter": False}):
+        envs.bind_group_norm(use_aiter=True)
+
+        assert nn.GroupNorm is envs._TORCH_GROUPNORM
+
+
+class _DecoderTree(nn.Module):
+    """A nested module tree, standing in for a VAE decoder."""
+
+    def __init__(self):
+        super().__init__()
+        self.block = nn.Sequential(nn.Conv2d(8, 8, 1), nn.GroupNorm(4, 8))
+
+
+def test_decoder_compilation_covers_every_decoding_vae(monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", None)
+    runner = _runner()
+    first, second = _DecoderTree(), _DecoderTree()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=first))
+    runner.second_pipe = SimpleNamespace(vae=SimpleNamespace(decoder=second))
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: ("compiled", m, mode)) as compiled:
+        runner._compile_vae_decoder()
+
+    assert compiled.call_count == 2
+    assert runner.pipe.vae.decoder == ("compiled", first, "default")
+    assert runner.second_pipe.vae.decoder == ("compiled", second, "default")
+
+
+@pytest.mark.parametrize(
+    "kwargs, compile_kwargs",
+    [
+        ({}, {"mode": "default"}),
+        ({"static_shapes": True}, {"mode": "default", "dynamic": False}),
+    ],
+)
+def test_decoder_compile_arguments(kwargs, compile_kwargs):
+    runner = _runner()
+    tree = _DecoderTree()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
+
+    with mock.patch.object(torch, "compile") as compiled:
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), **kwargs)
+
+    compiled.assert_called_once_with(tree, **compile_kwargs)
+
+
+def test_hunyuanvideo_compiles_its_decoder_with_static_shapes_in_its_own_layout():
+    from xfuser.model_executor.models.runner_models.hunyuan import xFuserHunyuanvideoModel
+
+    runner = object.__new__(xFuserHunyuanvideoModel)
+    runner._vae_manager = manager = mock.Mock()
+    runner._decoding_vaes = lambda: ["vae"]
+
+    runner._compile_vae_decoder()
+
+    manager.compile_decoders.assert_called_once_with(["vae"], mode="default", static_shapes=True, tile_parallel=True)
+
+
+def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
+    hunyuanvideo15_vae = pytest.importorskip("diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15")
+    from xfuser.model_executor.models.runner_models.hunyuan import _causal_frame_mask, xFuserHunyuanvideo15Model
+
+    upsample = hunyuanvideo15_vae.HunyuanVideo15Upsample(8, 8, add_temporal_upsample=np.bool_(True))
+    attention = hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8)
+    vae = SimpleNamespace(decoder=nn.Sequential(upsample, attention))
+    runner = object.__new__(xFuserHunyuanvideo15Model)
+    runner._vae_manager = manager = mock.Mock()
+    runner._decoding_vaes = lambda: [vae]
+
+    runner._compile_vae_decoder()
+
+    # Dynamo traces a NumPy bool as a tensor, and the branch on it as data-dependent.
+    assert upsample.add_temporal_upsample is True
+    assert attention.prepare_causal_attention_mask is _causal_frame_mask
+    assert hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8).prepare_causal_attention_mask is not _causal_frame_mask
+    manager.compile_decoders.assert_called_once_with(
+        [vae], mode="default", nhwc_convs=True, static_shapes=True, tile_parallel=True
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("n_frame, n_hw, batch_size", [(1, 1, None), (3, 4, None), (5, 6, 2), (31, 9, 1)])
+def test_hunyuanvideo_15_causal_frame_mask_matches_diffusers(n_frame, n_hw, batch_size, dtype):
+    hunyuanvideo15_vae = pytest.importorskip("diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15")
+    from xfuser.model_executor.models.runner_models.hunyuan import _causal_frame_mask
+
+    expected = hunyuanvideo15_vae.HunyuanVideo15AttnBlock.prepare_causal_attention_mask(
+        n_frame, n_hw, dtype, "cpu", batch_size=batch_size
+    )
+    mask = _causal_frame_mask(n_frame, n_hw, dtype, "cpu", batch_size=batch_size)
+
+    assert mask.dtype == expected.dtype
+    assert torch.equal(mask, expected)
+
+
+@pytest.mark.parametrize(
+    "whole_tiles, tile_parallel, compiles", [(False, True, False), (True, True, True), (True, False, False)]
+)
+def test_decoder_compilation_under_parallel_vae_takes_only_opted_in_whole_tile_decoders(
+    whole_tiles, tile_parallel, compiles
+):
+    runner = _runner(use_parallel_vae=True)
+    runner._vae_decoder_compile_options = lambda: {"tile_parallel": tile_parallel}
+    tree = _DecoderTree()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
+    if whole_tiles:
+        vae_manager.vae_tile_parallel.mark(
+            runner.pipe.vae, ParallelContext(group=None, rank=0, world_size=2, patch_dim=-2)
+        )
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: m) as compiled:
+        runner._compile_vae_decoder()
+
+    if compiles:
+        # Each rank runs the unchanged decoder on its own tiles; they are exchanged outside it.
+        compiled.assert_called_once()
+        assert compiled.call_args.args[0] is tree
+    else:
+        # Without the runner's opt-in for its kind of parallel decode, the decoder stays eager.
+        compiled.assert_not_called()
+        assert runner.pipe.vae.decoder is tree
+
+
+@pytest.mark.parametrize("distvae_decoder, compiles", [(True, True), (False, False)])
+def test_decoder_compilation_under_parallel_vae_takes_only_distvae(distvae_decoder, compiles):
+    runner = _runner(use_parallel_vae=True)
+    tree = _DecoderTree()
+    # Not marked: the sharded decode, a tile-parallel or a model-specific one.
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=tree))
+    if distvae_decoder:
+        runner.pipe.vae._xfuser_distvae_decoder = True
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m) as compiled:
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), distvae=True)
+
+    assert compiled.call_count == int(compiles)
+
+
+@pytest.mark.parametrize("distvae, tile_parallel", [(True, False), (False, True)])
+def test_decoder_compilation_under_parallel_vae_takes_each_decode_only_with_its_own_opt_in(distvae, tile_parallel):
+    runner = _runner(use_parallel_vae=True)
+    distvae_vae = SimpleNamespace(decoder=_DecoderTree(), _xfuser_distvae_decoder=True)
+    tile_vae = SimpleNamespace(decoder=_DecoderTree())
+    vae_manager.vae_tile_parallel.mark(tile_vae, ParallelContext(group=None, rank=0, world_size=2, patch_dim=-2))
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, **kwargs: m) as compiled:
+        runner._vae_manager.compile_decoders([distvae_vae, tile_vae], distvae=distvae, tile_parallel=tile_parallel)
+
+    expected = distvae_vae if distvae else tile_vae
+    assert [call.args[0] for call in compiled.call_args_list] == [expected.decoder]
+
+
+class _ConfigProbe(nn.Module):
+    """Records the compile config each call runs under."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv3d(8, 8, 1)
+        self.seen = []
+
+    def forward(self, x):
+        import torch._inductor.config as inductor_config
+
+        self.seen.append(
+            (
+                torch._dynamo.config.enable_p2p_compilation,
+                torch._dynamo.config.recompile_limit,
+                inductor_config.inplace_buffers,
+                os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC"),
+            )
+        )
+        return self.conv(x)
+
+
+@pytest.mark.parametrize("hip", ["7.1.0", None])
+def test_distvae_decoder_compiles_under_p2p_compilation_for_its_calls_alone(monkeypatch, hip):
+    import torch._inductor.config as inductor_config
+
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    runner = _runner(use_parallel_vae=True)
+    decoder = _ConfigProbe()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder, _xfuser_distvae_decoder=True))
+    before = (
+        torch._dynamo.config.enable_p2p_compilation,
+        torch._dynamo.config.recompile_limit,
+        inductor_config.inplace_buffers,
+    )
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True, distvae=True)
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 2, 2, 2))
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 2, 2, 2))
+
+    # ROCm only: the in-place reduction race of pytorch/pytorch#210212. No NHWC for row bands.
+    inplace = before[2] if hip is None else False
+    assert decoder.seen == [(True, vae_manager._DISTVAE_RECOMPILE_LIMIT, inplace, None)] * 2
+    assert decoder.conv.weight.is_contiguous()
+    # Restored after each call, a failed one too, so nothing else compiles under it.
+    assert (
+        torch._dynamo.config.enable_p2p_compilation,
+        torch._dynamo.config.recompile_limit,
+        inductor_config.inplace_buffers,
+    ) == before
+
+
+class _InplaceProbe(nn.Module):
+    """Records Inductor's ``inplace_buffers`` at each call."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(8, 8, 1)
+        self.seen = []
+
+    def forward(self, x):
+        import torch._inductor.config as inductor_config
+
+        self.seen.append(inductor_config.inplace_buffers)
+        return self.conv(x)
+
+
+@pytest.mark.parametrize("hip", ["7.1.0", None])
+def test_compiled_decoder_runs_without_inplace_buffers_on_rocm(monkeypatch, hip):
+    import torch._inductor.config as inductor_config
+
+    monkeypatch.setattr(torch.version, "hip", hip)
+    runner = _runner()
+    decoder = _InplaceProbe()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    before = inductor_config.inplace_buffers
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._compile_vae_decoder()
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 2, 2))
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 2, 2))
+
+    # ROCm only: the in-place reduction race of pytorch/pytorch#210212.
+    assert decoder.seen == [before if hip is None else False] * 2
+    # Restored after each call, a failed one too, so nothing else compiles under it.
+    assert inductor_config.inplace_buffers == before
+
+
+@pytest.mark.parametrize(
+    "use_parallel_vae, use_torch_compile, compiles_decoder, uses_aiter",
+    [
+        (False, False, False, True),
+        (False, False, True, True),
+        (False, True, False, True),
+        # The two the torch class is for: DistVAE shards by that type, and
+        # Inductor cannot fuse across AITER's custom op.
+        (True, False, False, False),
+        (False, True, True, False),
+    ],
+)
+def test_which_group_norm_the_run_builds_its_model_with(
+    use_parallel_vae, use_torch_compile, compiles_decoder, uses_aiter
+):
+    runner = _runner(use_parallel_vae=use_parallel_vae, use_torch_compile=use_torch_compile)
+    runner._compiles_vae_decoder = lambda: compiles_decoder
+
+    assert runner._uses_aiter_group_norm() is uses_aiter
+
+
+def test_only_the_runners_that_measured_it_compile_their_decoder():
+    from xfuser.model_executor.models.runner_models.flux import (
+        xFuserFlux2Klein9BModel,
+        xFuserFlux2Model,
+        xFuserFluxModel,
+    )
+    from xfuser.model_executor.models.runner_models.flux3 import xFuserFlux3KleinBaseModel, xFuserFlux3KleinModel
+    from xfuser.model_executor.models.runner_models.hunyuan import xFuserHunyuanvideo15Model, xFuserHunyuanvideoModel
+    from xfuser.model_executor.models.runner_models.ideogram4 import xFuserIdeogram4Model
+    from xfuser.model_executor.models.runner_models.qwen import xFuserQwenImageEditModel, xFuserQwenImageModel
+    from xfuser.model_executor.models.runner_models.wan import xFuserWan22TI2VModel
+    from xfuser.model_executor.models.runner_models.z_image import xFuserZImageModel
+
+    assert base_model.xFuserModel._compiles_vae_decoder(object()) is False
+    assert xFuserZImageModel._compiles_vae_decoder(object()) is True
+    assert xFuserFlux2Klein9BModel._compiles_vae_decoder(object()) is True
+    diffusers_pipeline = SimpleNamespace(config=SimpleNamespace(pipefusion_parallel_degree=1))
+    pipefusion = SimpleNamespace(config=SimpleNamespace(pipefusion_parallel_degree=2))
+    assert xFuserFluxModel._compiles_vae_decoder(diffusers_pipeline) is True
+    assert xFuserFluxModel._compiles_vae_decoder(pipefusion) is False
+    assert xFuserFlux2Model._compiles_vae_decoder(diffusers_pipeline) is True
+    assert xFuserFlux2Model._compiles_vae_decoder(pipefusion) is False
+    assert xFuserFlux3KleinModel._compiles_vae_decoder(object()) is True
+    assert xFuserFlux3KleinBaseModel._compiles_vae_decoder(object()) is True
+    assert xFuserIdeogram4Model._compiles_vae_decoder(object()) is True
+    assert xFuserWan22TI2VModel._compiles_vae_decoder(object()) is True
+    assert xFuserHunyuanvideoModel._compiles_vae_decoder(object()) is True
+    assert xFuserHunyuanvideo15Model._compiles_vae_decoder(object()) is True
+    assert xFuserQwenImageModel._compiles_vae_decoder(object()) is True
+    assert xFuserQwenImageEditModel._compiles_vae_decoder(object()) is True
+
+
+class _Decoder3d(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv3d(8, 8, 3)
+        self.seen_env = []
+
+    def forward(self, x):
+        self.seen_env.append(os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC"))
+        return self.conv(x)
+
+
+@pytest.mark.parametrize(
+    "hip, preset, env_in_call, channels_last",
+    [
+        ("7.1.0", None, "1", True),
+        # The user's own setting stands, and only 1 turns NHWC on.
+        ("7.1.0", "1", "1", True),
+        ("7.1.0", "0", "0", False),
+        # MIOpen only: elsewhere the decoder compiles as before.
+        (None, None, None, False),
+    ],
+)
+def test_nhwc_decoder_compilation(monkeypatch, hip, preset, env_in_call, channels_last):
+    runner = _runner()
+    decoder = _Decoder3d()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    if preset is None:
+        monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    else:
+        monkeypatch.setenv("PYTORCH_MIOPEN_SUGGEST_NHWC", preset)
+    monkeypatch.setattr(torch.version, "hip", hip)
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m) as compile_:
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True)
+    compile_.assert_called_once_with(decoder, mode="default")
+    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == preset
+
+    runner.pipe.vae.decoder(torch.zeros(1, 8, 3, 3, 3))
+
+    assert decoder.seen_env == [env_in_call]
+    # Only for the call: convolutions outside the decoder keep their layout.
+    assert os.environ.get("PYTORCH_MIOPEN_SUGGEST_NHWC") == preset
+    assert decoder.conv.weight.is_contiguous(memory_format=torch.channels_last_3d) is channels_last
+
+
+def test_nhwc_decoder_clears_the_variable_when_the_call_fails(monkeypatch):
+    runner = _runner()
+    decoder = _Decoder3d()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=decoder))
+    monkeypatch.delenv("PYTORCH_MIOPEN_SUGGEST_NHWC", raising=False)
+    monkeypatch.setattr(torch.version, "hip", "7.1.0")
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._vae_manager.compile_decoders(runner._decoding_vaes(), nhwc_convs=True)
+
+    with pytest.raises(RuntimeError):
+        runner.pipe.vae.decoder(torch.zeros(1, 4, 3, 3, 3))
+
+    assert "PYTORCH_MIOPEN_SUGGEST_NHWC" not in os.environ
+
+
+def test_decoder_compilation_moves_the_eager_encoder_to_aiter_group_norm(monkeypatch):
+    class AiterLike(envs._TORCH_GROUPNORM):
+        pass
+
+    runner = _runner()
+    vae = _two_d_vae()
+    runner.pipe = SimpleNamespace(vae=vae)
+    monkeypatch.setattr(vae_manager, "aiter_group_norm", lambda: AiterLike)
+
+    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+        runner._vae_manager.compile_decoders(runner._decoding_vaes())
+
+    encoder_norms = [type(m) for m in vae.encoder.modules() if isinstance(m, envs._TORCH_GROUPNORM)]
+    decoder_norms = [type(m) for m in vae.decoder.modules() if isinstance(m, envs._TORCH_GROUPNORM)]
+    assert encoder_norms and set(encoder_norms) == {AiterLike}
+    assert decoder_norms and set(decoder_norms) == {envs._TORCH_GROUPNORM}
+
+
+class _AlreadyCompiled(nn.Module):
+    """Stands in for ``torch._dynamo.OptimizedModule``, which is patched to it.
+
+    Building a real one couples the test to Dynamo's constructor, which is not
+    what is under test here -- the guard only asks whether the decoder is one.
+    """
+
+
+def test_decoder_compilation_skips_an_already_compiled_decoder():
+    runner = _runner()
+    already = _AlreadyCompiled()
+    runner.pipe = SimpleNamespace(vae=SimpleNamespace(decoder=already))
+
+    with (
+        mock.patch.object(torch._dynamo, "OptimizedModule", _AlreadyCompiled),
+        mock.patch.object(torch, "compile") as compiled,
+    ):
+        runner._compile_vae_decoder()
+
+    compiled.assert_not_called()
+    assert runner.pipe.vae.decoder is already

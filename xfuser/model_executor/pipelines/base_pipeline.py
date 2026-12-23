@@ -43,7 +43,6 @@ from xfuser.envs import (
 from xfuser.core.fast_attention import (
     get_fast_attn_enable,
     initialize_fast_attn_state,
-    fast_attention_compression,
 )
 from xfuser.model_executor.base_wrapper import xFuserBaseWrapper
 from xfuser.model_executor.pipefusion import pipefusion_should_update_progress
@@ -57,7 +56,10 @@ PACKAGES_CHECKER.check_diffusers_version()
 # These imports follow the diffusers version check on purpose.
 from xfuser.model_executor.schedulers import xFuserSchedulerBaseWrapper, xFuserSchedulerWrappersRegister  # noqa: E402
 from xfuser.model_executor.models.transformers import xFuserTransformerWrappersRegister  # noqa: E402
-from xfuser.model_executor.layers.attention_processor import xFuserAttentionBaseWrapper  # noqa: E402
+from xfuser.model_executor.fast_attention_calibration import (  # noqa: E402
+    fast_attention_compression,
+    reset_attention_stepi,
+)
 from xfuser.model_executor.cache.adapters import apply_cache  # noqa: E402
 
 try:
@@ -143,19 +145,9 @@ class xFuserPipelineBaseWrapper(xFuserBaseWrapper, metaclass=ABCMeta):
         @wraps(func)
         def fast_attn_fn(self, *args, **kwargs):
             if get_fast_attn_enable():
-                for block in self.module.transformer.transformer_blocks:
-                    for layer in block.children():
-                        if isinstance(layer, xFuserAttentionBaseWrapper):
-                            layer.stepi = 0
-                            layer.cached_residual = None
-                            layer.cached_output = None
+                reset_attention_stepi(self.module.transformer.transformer_blocks, clear_cache=True)
                 out = func(self, *args, **kwargs)
-                for block in self.module.transformer.transformer_blocks:
-                    for layer in block.children():
-                        if isinstance(layer, xFuserAttentionBaseWrapper):
-                            layer.stepi = 0
-                            layer.cached_residual = None
-                            layer.cached_output = None
+                reset_attention_stepi(self.module.transformer.transformer_blocks, clear_cache=True)
                 return out
             else:
                 return func(self, *args, **kwargs)
@@ -379,11 +371,9 @@ class xFuserPipelineBaseWrapper(xFuserBaseWrapper, metaclass=ABCMeta):
                     if "flash_attn" in sys.modules:
                         import flash_attn
 
-                        if not version_at_least(flash_attn.__version__, "2.7.0") or not version_at_least(
-                            torch.__version__, "2.4.0"
-                        ):
+                        if not version_at_least(flash_attn.__version__, "2.7.0"):
                             logger.warning(
-                                "flash-attn or torch version is too old, performance with torch.compile may be suboptimal due to too many graph breaks"
+                                "flash-attn version is too old, performance with torch.compile may be suboptimal due to too many graph breaks"
                             )
                     optimized_transformer_forward = torch.compile(getattr(transformer, "forward"))
                 elif enable_onediff:
@@ -567,6 +557,19 @@ class xFuserPipelineBaseWrapper(xFuserBaseWrapper, metaclass=ABCMeta):
         if run_async:
             self._validate_pipefusion_async_callback(callback_on_step_end)
         return run_async
+
+    def _pipefusion_handoff_sync_latents(self, latents):
+        """Broadcast the final synchronous latent before entering patch mode."""
+        pp_world_size = get_pipeline_parallel_world_size()
+        if pp_world_size == 1:
+            return latents
+        group = get_pp_group()
+        source = pp_world_size - 1
+        metadata = (tuple(latents.shape), latents.dtype) if is_pipeline_last_stage() else None
+        shape, dtype = group.broadcast_object(metadata, src=source)
+        if not is_pipeline_last_stage():
+            latents = torch.empty(shape, dtype=dtype, device=latents.device)
+        return group.broadcast(latents, src=source)
 
     def _pipefusion_update_patch(self, _work, timestep, noise_pred, previous):
         """Apply a scheduler step while preserving the model output dtype."""

@@ -10,34 +10,39 @@ runtime_state / base_model at module scope. Those are imported lazily inside the
 methods that need them (once, at startup, or via the already-established lazy
 pattern in the compiled attention path), which keeps the import graph acyclic.
 """
+
 import copy
+import functools
 import os
 from typing import NamedTuple, Optional
 
 import torch
 import torch.distributed as dist
 
-import xfuser.envs as envs
 from xfuser.logger import init_logger
-
-# The dtype the kernel will actually quantise to: e4m3fnuz on gfx942, e4m3fn on
-# gfx950, and their maxima differ (240 vs 448), so the calibration scale depends
-# on which one it is. The fallback only matters on a machine without AITER,
-# where fp8 comms cannot run at all.
-try:
-    from aiter.dtypes import fp8 as _FP8_DTYPE
-except Exception:                       # noqa: BLE001 - absence is the answer
-    _FP8_DTYPE = torch.float8_e4m3fn
 from xfuser.config.config import DEFAULT_FP8_COMMS_SAFETY_FACTOR
-
-if torch.cuda.is_available() or envs._is_npu():
-    from yunchang.globals import PROCESS_GROUP
-else:
-    PROCESS_GROUP = None
+from xfuser.core.utils.aiter_imports import load_aiter
 
 logger = init_logger(__name__)
 
+
+@functools.cache
+def _fp8_dtype() -> torch.dtype:
+    """Return the dtype that the kernel quantizes to.
+
+    It is e4m3fnuz on gfx942 and e4m3fn on gfx950, and their maxima differ
+    (240 vs 448), so the calibration scale depends on it. The fallback applies
+    only on a machine without AITER, where fp8 comms cannot run. Import AITER
+    here and not at module load: the import initializes the GPU runtime (#1041).
+    `dtypes` is an attribute of the package, not a module that imports by name.
+    """
+    fp8 = getattr(getattr(load_aiter(), "dtypes", None), "fp8", None)
+    return torch.float8_e4m3fn if fp8 is None else fp8
+
+
 _FP8_LOG_SCALES = os.environ.get("XFUSER_FP8_LOG_SCALES", "").lower() in ("1", "true")
+
+
 class Fp8CommsCall(NamedTuple):
     """The per-layer fp8-comms scales for one attention call.
 
@@ -88,9 +93,7 @@ class Fp8CommsState:
         if fixed_scale is not None and fixed_scale <= 0:
             raise ValueError(f"fp8_comms_scale must be positive, got {fixed_scale}.")
         if not 0 < safety_factor <= 1:
-            raise ValueError(
-                f"fp8_comms_safety_factor must be in (0, 1], got {safety_factor}."
-            )
+            raise ValueError(f"fp8_comms_safety_factor must be in (0, 1], got {safety_factor}.")
         self.fixed_scale = fixed_scale
         # Calibrated per-layer scale = amax / (FP8_MAX * safety_factor). A smaller
         # safety_factor enlarges the scale, so the calibrated amax maps further below
@@ -232,7 +235,7 @@ class Fp8CommsState:
                 f"AITER_FLYDSL_FP8) on the self-attention layers: check that the bound "
                 f"attention modules are the ones USP actually runs."
             )
-        dtype_max = torch.finfo(_FP8_DTYPE).max
+        dtype_max = torch.finfo(_fp8_dtype()).max
         maxes = torch.stack(
             [
                 model_state.q_running_max,
@@ -242,7 +245,9 @@ class Fp8CommsState:
             ],
             dim=0,
         )
-        dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=PROCESS_GROUP.ULYSSES_PG)
+        from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group
+
+        dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=get_ulysses_parallel_group())
         # A smaller safety_factor enlarges the scale so live values above the
         # calibrated amax still map below FP8_MAX -> no clipping. Free for fp8.
         scales = maxes.clamp(min=1e-6) / (dtype_max * self.safety_factor)
@@ -342,9 +347,7 @@ class Fp8CommsState:
         if model_state.synced:
             return True
         calib_query, calib_key = _rotate_for_backend(query, key, backend)
-        self.update_running_max(
-            fp8_owner, attn.fp8_comms_layer_idx, calib_query, calib_key, value
-        )
+        self.update_running_max(fp8_owner, attn.fp8_comms_layer_idx, calib_query, calib_key, value)
         return False
 
     def observe_output(self, attn, out) -> None:
@@ -398,9 +401,7 @@ def install_fp8_comms_layer_state(transformer, attn_modules) -> None:
     for layer_idx, attn in enumerate(attn_modules):
         device = next(attn.parameters()).device
         for name in ("fp8_q_scale", "fp8_k_scale", "fp8_v_scale", "fp8_o_scale"):
-            attn.register_buffer(
-                name, torch.ones(1, dtype=torch.float32, device=device), persistent=False
-            )
+            attn.register_buffer(name, torch.ones(1, dtype=torch.float32, device=device), persistent=False)
         attn.register_buffer(
             "fp8_comms_layer_idx",
             torch.tensor([layer_idx], dtype=torch.long, device=device),
@@ -425,14 +426,23 @@ def fp8_attention_kwargs(fp8_comms, attn, query, key, value, is_cross_attention,
     synced = fp8_comms.observe_qkv(attn, query, key, value, backend)
     if not synced:
         return {}
-    return {
-        "fp8_comms": Fp8CommsCall(
-            attn.fp8_q_scale,
-            attn.fp8_k_scale,
-            attn.fp8_v_scale,
-            attn.fp8_o_scale,
-        )
-    }
+    return {"fp8_comms": _call_scales(attn)}
+
+
+def _call_scales(attn) -> Fp8CommsCall:
+    return Fp8CommsCall(attn.fp8_q_scale, attn.fp8_k_scale, attn.fp8_v_scale, attn.fp8_o_scale)
+
+
+def synced_call(fp8_comms, attn, backend) -> Optional[Fp8CommsCall]:
+    """The scales of a self-attention call once calibration has synced them, else None: for a
+    caller that has no whole Q/K/V to observe, and leaves the call to one that does until then."""
+    if fp8_comms is None or not _accepts_prequantized(backend):
+        return None
+    owner = getattr(attn, "fp8_comms_owner", None)
+    state = None if owner is None else fp8_comms.get_model_state(owner)
+    if state is None or not state.synced or not hasattr(attn, "fp8_comms_layer_idx"):
+        return None
+    return _call_scales(attn)
 
 
 def fp8_observe_output(fp8_comms, attn, out, is_cross_attention) -> None:
@@ -470,7 +480,7 @@ def _rotate_for_backend(query, key, backend):
     return spec.prequant_rotate(query, key)
 
 
-# ---- quantized all-to-all helpers (called from USP, thin) ------------------
+# ---- the codec: what an FP8 call puts on the wire, whichever all-to-all carries it ----
 
 
 def _per_tensor_quant(x: torch.Tensor, scale_t: torch.Tensor):
@@ -482,6 +492,73 @@ def _per_tensor_quant(x: torch.Tensor, scale_t: torch.Tensor):
     # Clamp before the cast: fp8 has no saturation, so overflow would cast to NaN.
     x_fp8 = (x.float() / scale_t).clamp(-dtype_max, dtype_max).to(fp8_dtype)
     return x_fp8, scale_t
+
+
+def quantize_inputs(query, key, value, call: Fp8CommsCall, backend):
+    """Q and K rotated as `backend`'s FP8 path expects, and Q/K/V quantized with the layer's scales."""
+    query, key = _rotate_for_backend(query, key, backend)
+    return tuple(_per_tensor_quant(x, s)[0] for x, s in zip((query, key, value), call[:3]))
+
+
+def hadamard_wire_dtype(backend) -> Optional[torch.dtype]:
+    """The FP8 dtype `quantize_inputs` writes when it rotates Q/K for `backend` with
+    hadamard.rotate_qk, else None: what a kernel that fuses this codec has to reproduce."""
+    import aiter
+
+    from xfuser.core.attention.numerics import hadamard
+
+    spec = _spec(backend)
+    if spec is None or spec.prequant_rotate is not hadamard.rotate_qk:
+        return None
+    return aiter.dtypes.fp8
+
+
+def prequantized_kwargs(q_descale, k_descale, v_descale) -> dict:
+    """The attention kwargs for a backend that is handed `quantize_inputs`' tensors."""
+    return {"pre_quantized": True, "q_descale": q_descale, "k_descale": k_descale, "v_descale": v_descale}
+
+
+def quantize_output(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
+    return _per_tensor_quant(out, o_scale)[0]
+
+
+try:
+    import triton
+    import triton.language as tl
+
+    @triton.jit
+    def _quantize_kernel(src, dst, scale, n, FP8_MAX: tl.constexpr, BLOCK: tl.constexpr):
+        offs = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
+        mask = offs < n
+        x = tl.load(src + offs, mask=mask).to(tl.float32) / tl.load(scale).to(tl.float32)
+        x = tl.minimum(tl.maximum(x, -FP8_MAX), FP8_MAX)
+        tl.store(dst + offs, x.to(dst.dtype.element_ty), mask=mask)
+
+except ImportError:  # pragma: no cover - only where Triton is absent
+    _quantize_kernel = None
+
+_QUANTIZE_BLOCK = 4096
+
+
+def quantize_output_eager(out: torch.Tensor, o_scale: torch.Tensor) -> torch.Tensor:
+    """`quantize_output` in one pass, for code that runs eagerly (inside an op), where the torch
+    ops take four over the output (convert, divide, clamp, cast). The result has `out`'s strides."""
+    quantized = torch.empty_like(out, dtype=_fp8_dtype())
+    # empty_like keeps the strides only of a dense tensor, which the kernel walks as flat storage.
+    if _quantize_kernel is None or not out.is_cuda or quantized.stride() != out.stride():
+        return quantize_output(out, o_scale)
+    n = out.numel()
+    _quantize_kernel[(triton.cdiv(n, _QUANTIZE_BLOCK),)](
+        out, quantized, o_scale, n, FP8_MAX=torch.finfo(quantized.dtype).max, BLOCK=_QUANTIZE_BLOCK
+    )
+    return quantized
+
+
+def dequantize_output(out_fp8: torch.Tensor, o_scale: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    return (out_fp8.float() * o_scale).to(dtype)
+
+
+# ---- quantized all-to-all helpers (called from USP, thin) ------------------
 
 
 def fp8_comms_input_all_to_all(query, key, value, q_scale, k_scale, v_scale, backend):
@@ -497,16 +574,8 @@ def fp8_comms_input_all_to_all(query, key, value, q_scale, k_scale, v_scale, bac
     v_fp8, v_descale = _per_tensor_quant(value, v_scale)
     value = _ft_c_input_all_to_all(v_fp8)
 
-    qkv_amaxes = (
-        (q_descale.item(), k_descale.item(), v_descale.item()) if _FP8_LOG_SCALES else None
-    )
-    attn_kwargs_update = {
-        "pre_quantized": True,
-        "q_descale": q_descale,
-        "k_descale": k_descale,
-        "v_descale": v_descale,
-    }
-    return query, key, value, attn_kwargs_update, qkv_amaxes
+    qkv_amaxes = (q_descale.item(), k_descale.item(), v_descale.item()) if _FP8_LOG_SCALES else None
+    return query, key, value, prequantized_kwargs(q_descale, k_descale, v_descale), qkv_amaxes
 
 
 def fp8_comms_output_all_to_all(out: torch.Tensor, o_scale: torch.Tensor, qkv_amaxes=None):
@@ -522,8 +591,8 @@ def fp8_comms_output_all_to_all(out: torch.Tensor, o_scale: torch.Tensor, qkv_am
             f"v_amax={v_amax:.4f} out_amax={out_amax:.4f}"
         )
     restore_dtype = out.dtype
-    out_fp8, out_descale = _per_tensor_quant(out, o_scale)
-    return (_ft_c_output_all_to_all(out_fp8).float() * out_descale).to(restore_dtype)
+    out_fp8 = quantize_output(out, o_scale)
+    return dequantize_output(_ft_c_output_all_to_all(out_fp8), o_scale, restore_dtype)
 
 
 # ---- config validation (module-level, mirrors validate_vae_config) ---------
@@ -581,11 +650,7 @@ def validate_fp8_comms_config(config, capabilities, settings) -> None:
         )
     if (config.ulysses_degree or 1) <= 1:
         raise ValueError("--use_fp8_comms requires ulysses_degree > 1.")
-    if (
-        config.enable_sequential_cpu_offload
-        or config.enable_model_cpu_offload
-        or config.enable_group_cpu_offload
-    ):
+    if config.enable_sequential_cpu_offload or config.enable_model_cpu_offload or config.enable_group_cpu_offload:
         # The per-layer scale and running-max buffers cannot be reliably co-located
         # with the attention tensors when layers move on and off the GPU.
         raise ValueError("--use_fp8_comms is not supported with CPU offload.")
@@ -595,9 +660,7 @@ def validate_fp8_comms_config(config, capabilities, settings) -> None:
     if config.use_hybrid_attn_schedule:
         if config.hybrid_attn_schedule:
             effective_backends.update(
-                AttentionSchedule.from_comma_delimited_string(
-                    config.hybrid_attn_schedule
-                ).backends
+                AttentionSchedule.from_comma_delimited_string(config.hybrid_attn_schedule).backends
             )
         else:
             if config.hybrid_attn_low_precision_backend:

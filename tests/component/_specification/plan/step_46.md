@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    builds on it; E17.8 and Q22.1: E46.1 and E46.4 refer to them). Step 32 (E32.7 and Q34.1: E46.4 and Q51.1 refer to
    them). Step 36 (Q40.1: E46.4 refers to it). Step 42 (E42.5: Q49.1 builds on it). The facts that Steps 03 and 04
    recorded, and the facts of Steps 31 and 41 when they exist (Q51.1). The step needs no code step, so it can run ahead
-   of the code (plan.md: 3.3.6).
+   of the code ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
 3. **Shared entities.**
    1. **E46.1: the control of the faults of the fake runner.**
       1. Undefined:
@@ -40,7 +40,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             of `cast_inputs_of_a()`, need a replacement or another mechanism. The sources permit the replacement
             only for the synchronization of `device.py`
             (su_harness_tests_new_file.md: 22.6);
-         5. "random rank" (HL140): how a test selects the rank with the fault (for example each rank as a
+         5. "random rank" ([requirements_HL.md](../requirements_HL.md): HL140): how a test selects the rank with the fault (for example each rank as a
             parameter of the test, or a random rank with a seed that the test logs), and how a failed test can run
             again with the same rank;
          6. how the control reaches the ranks through the launcher and through pytest in the tests of Steps 59 and
@@ -55,7 +55,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          3. The tests replace the synchronization of `device.py`, because in CPU mode it does nothing. The replacement
             happens in the rank process, for example in the module of the fake runner factory, which the rank imports in
             phase=initialization. `capture.py` and `replay.py` call the functions of `device.py` through the module, so
-            the replacement works for RL65.1-RL65.4 (su_harness_tests_new_file.md: 22.6; [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3).
+            the replacement works for [requirements_RL.md](../requirements_RL.md): RL65.1-RL65.4 (su_harness_tests_new_file.md: 22.6; [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3).
          4. JSON that the harness owns is strict JSON (HL160).
          5. E17.8 (Step 17) owns the master address, the master port and the environment of the ranks that a test
             starts. This entity does not ask them again.
@@ -64,18 +64,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       5. User decisions: none.
    2. **E46.2: the list of the tests of the harness.**
       1. Undefined:
-         1. the list of the tests in [harness_tests.md](../harness_tests.md). su_harness_tests_new_file.md: 1 says: "The file lists the tests of the harness itself and the fake
+         1. the list of the tests in harness_tests.md. su_harness_tests_new_file.md: 1 says: "The file lists the tests of the harness itself and the fake
             runner that they need (user decision, 2026-12-01).";
-         2. the step of this plan that holds the test of each item of su_harness_tests_new_file.md: 2-24. The table below is the
-            assignment that this plan uses. A row names a step only if the text of that step holds a test of the
-            item, or the part of it that the parentheses give. The gate session checks each row against the text
-            of the named steps and shows the user each item that no step tests;
+         2. the steps that cover each item of su_harness_tests_new_file.md: 2-3, 5, 8-24. The table below gives the assignment. A row names the steps that hold the tests, meet a rule for the tests or supply a part that the tests need. The parentheses identify partial contributions. The gate session checks each row against the named steps and shows the user each uncovered item or part;
          3. the "explicit list of tests for the behavior across ranks"
             (su_harness_tests_new_file.md: 3);
          4. the names of the tests that need a GPU, and the reason for each
             (su_harness_tests_new_file.md: 16; see E46.5);
          5. if a test in the test process, with stand-ins, is enough for su_harness_tests_new_file.md: 22.3, 24.3, 24.6. The table
-            gives them only to Step 25, to Step 27, and to Step 27 or Step 44, and these tests start no rank.
+            gives them only to Step 25 and to Step 27, and these tests start no rank.
             Evidence: su_harness_tests_new_file.md: 22.3 says "The test replaces the synchronization as item: 22.6 says", and su_harness_tests_new_file.md: 22.6 says "The replacement must happen in the rank process"; su_harness_tests_new_file.md: 24 is headed "Tests of phase=replay with
             a fake runner, `gloo` and 2 ranks". If the answer asks for a rank process for su_harness_tests_new_file.md: 22.3, Step 48 holds
             that test ([step_48.md](step_48.md): 8.3.4), and Step 47 builds the fault of RL65.1 for it ([step_47.md](step_47.md): 6.4). For su_harness_tests_new_file.md: 24.3, 24.6, no step of this plan holds a test in a rank process.
@@ -84,7 +81,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          |---|---|---|
          | 2 | 48, 49 (the records of the ranks) | 59 (the launcher), 68 (the permutations), 79 (the pytest outcomes) |
          | 3 (no test of its own; item: 3.2.1.3) | 48, 49 (2 ranks) | 30, 40 (best case, 2 ranks), 59, 78, 79 |
-         | 4, 5 | 47 (the content that Step 22 does not hold) | 22, 40 (the content of the fake runner) |
+         | 5 | 47 (the content that Step 22 does not hold) | 22, 40 (the content of the fake runner) |
          | 11 | 47 (the tests of Step 22 run again) | 21 (the factory), 22 (the contract) |
          | 8 | - | 64, 78 |
          | 9.1 | - | 06 |
@@ -93,10 +90,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          | 9.4 | - | 12 |
          | 9.5 | - | 02 (round trips, limit of 255 bytes), 78 (`-k`) |
          | 10 | - | 07 |
-         | 12 | 43 (UNSUPPORTED end on one rank), 48, 49 (IB30) | 28, 30, 55, 60 (existing rank log, `$` round trip) |
+         | 12 | 43 (UNSUPPORTED end on one rank), 48, 49 ([requirements_IB.md](../requirements_IB.md): IB30) | 28, 30, 55, 60 (existing rank log, `$` round trip) |
          | 13 | - | 55, 60 |
          | 14 | 49 (the records of a rank) | 07, 57 (the rule, without ranks), 59 |
-         | 15 | 47 (the faults; no test of the item) | 57 (the rules, without ranks), 59, 67 (PM85), 79 |
+         | 15 | 47 (the faults; no test of the item) | 57 (the rules, without ranks), 59, 67 ([requirements_PM.md](../requirements_PM.md): PM85), 79 |
          | 16 | 50, and each test step (CPU) | 82 |
          | 17 | 43 | 14 (`rank_input`), 24 (`support`), 28 (`instance_rank`), 34 (`instance_b`) |
          | 18 | - | 55, 60 |
@@ -118,13 +115,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          | 24.3 | - (see item: 3.2.1.5) | 27 |
          | 24.4 | 49 (the order of the records and the deletions) | 27 |
          | 24.5 | 50 (a device tensor) | 20 |
-         | 24.6 | 44 (only with option 2 of Q20.1; see item: 3.2.1.5) | 27 (only with option 1 of Q20.1) |
-         | 24.7 | 48 (a rank that the test starts) | 20, 27 |
+         | 24.6 | - (see item: 3.2.1.5) | 27 |
+         | 24.7 | 48 (ranks that the test starts with torchrun) | 20, 27 |
          | 24.8 | 48 (ranks) | 27 |
          | 24.9 | 48 | 27, 30 |
 
       2. Fixed by the sources:
-         1. The items of su_harness_tests_new_file.md: 2-24 are the pending
+         1. The items of su_harness_tests_new_file.md: 2-3, 5, 8-24 are the pending
             content of the file.
          2. The harness has a test set (HL140). HL140 names the two most important tests: a random rank fails a
             fidelity check, crashes or hangs, and the pytest outcomes of all cases of the configuration are
@@ -133,10 +130,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          4. The file ignores the CI layout check of [AGENTS.md](../../AGENTS.md)
             (su_harness_tests_new_file.md: 6).
          5. How a test selects the rank with the fault is E46.1.1.5, not a point of this entity.
-      3. Candidate owning file: [harness_tests.md](../harness_tests.md), which [index.md](../index.md) links in
+      3. Candidate owning file: harness_tests.md, which [index.md](../index.md) links in
          index.md: 2.2.9, 6 (candidate; the user decides).
       4. Used by: Steps 47-50, 59, 60, 68, 78, 79, 82, 85.
-      5. User decisions: [harness_tests.md](../harness_tests.md) lists the tests of the harness and the fake runner
+      5. User decisions: harness_tests.md lists the tests of the harness and the fake runner
          (su_harness_tests_new_file.md: 1).
    3. **E46.3: the oracle of the status-permutation tests.**
       1. Undefined:
@@ -150,19 +147,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       2. Fixed by the sources:
          1. "whichever permutation of logged statues for cases and calls could appear in rank log files, they are
             correctly reflected by pytest outcomes" (HL140).
-         2. HLS17 is the normative list of the statuses and of the permitted transitions.
+         2. [requirements_HLS.md](../requirements_HLS.md): HLS17 is the normative list of the statuses and of the permitted transitions.
          3. Q68.1 (Step 65) refers to item: 3.3.1.4 of this entity and asks nothing else.
       3. Candidate owning file: `harness_tests.md` (candidate; the user decides).
       4. Used by: Step 68. Steps 78 and 79 use it only if its location gives them a part of the permutations (item: 3.3.1.4).
       5. User decisions: none.
    4. **E46.4: the content of the fake runner beyond the contract of the runner.**
       1. Undefined: three questions of other gate steps hold a part of the content, and this entity does not ask
-         them again: Q22.1 (Step 17: the components of the minimal fake runner, and if Step 22 or Step 47 holds
-         the topology of item: 3.4.2.2), Q40.1 (Step 36: the floating-point parameter and the floating-point input that
+         them again: Q22.1 (Step 17: the components of the fake runner of Step 22), Q40.1 (Step 36: the floating-point parameter and the floating-point input that
          the test of B needs), and E32.7 (Step 32: what a fake runner holds so that the weight cast of IB20 finds
          its components). This entity asks only:
          1. which kinds of elements the runner model object of the fake runner has, so that each interception
-            mechanism of CP85.1-CP85.3 runs in a rank process;
+            mechanism of [requirements_CP.md](../requirements_CP.md): CP85.1-CP85.3 runs in a rank process;
          2. how B in the reference dtype gives outputs that differ from the outputs of A by a known amount (the
             metric checks of Steps 71 and 78 need a difference), and which operation of a component gives a
             warning of IB30 in B (Step 49);
@@ -174,13 +170,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          1. The contract of the runner (instance_a_2_2.md: 2.2.6.1), which the fake runner
             follows (su_harness_tests_new_file.md: 11).
          2. The fake runner has two pipelines with a shared module, one pipeline that the runner calls two times,
-            and a direct call by the runner (su_harness_tests_new_file.md: 4;
-            [future_work/index.md](../future_work/index.md) section 2.15.3.5).
+            and a direct call by the runner (harness_tests.md: 6.1-6.2).
          3. It initializes the default process group with `gloo` in `initialize()` and sets no device, so the rank
             program runs in CPU mode (su_harness_tests_new_file.md: 16;
             instance_a_2_2.md: 2.2.6.1.3, instance_a_2_8.md: 2.8).
-         4. Step 22 holds the content that the answer to Q22.1 gives it, and Step 40 adds the content of the
-            answer to Q40.1. Step 47 adds the rest.
+         4. Step 22 holds the content of harness_tests.md: 6, and Step 40 adds the content that
+            E32.7 and the answer to Q40.1 require. Step 47 adds the rest.
       3. Candidate owning file: `harness_tests.md` (candidate; the user decides).
       4. Used by: Steps 47, 48, 49, 59, 78, 79.
       5. User decisions: none.
@@ -212,8 +207,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          the file must hold a type that the weights-only unpickler rejects, "for example a `torch.Generator`"
          (su_harness_tests_new_file.md: 24.7;
          [weights-only-env-override.md](../_facts/weights-only-env-override.md)). The set of the permitted input
-         types is E17.3. If that set has no such type, the capture cannot write such a file, and the test must
-         make the file in another way.
+         types contains `torch.Generator` ([files_new.md](../files_new.md): 3.3), so the capture can write such a file.
       2. **Q48.2.** Does this step test the barrier before `phase=after_run` and the barrier at the end of
          phase=after_run by the order of the timestamps of the records, or does only Step 59 test them? Evidence: the
          test item uses "the deadlines of the configuration made short" (su_harness_tests_new_file.md: 23), which needs the launcher. Without the launcher, a test can only compare
@@ -229,16 +223,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          ([registry.py:125-146](../../../../xfuser/core/attention/registry.py#L125-L146)), which is a replacement
          in the rank process (E46.1).
    4. Step 50:
-      1. **Q50.1.** Does this step also test, on the GPU, the overlap check and the clones of FD30.5 and the CUDA
+      1. **Q50.1.** Does this step also test, on the GPU, the overlap check and the clones of [requirements_FD.md](../requirements_FD.md): FD30.5 and the CUDA
          random-number state in the inputs file? Evidence: the overlap check runs "for each device", and
-         `UntypedStorage.clone()` "keeps the device" ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.2, 5.3.5.2); `read_inputs()` validates a CUDA state in GPU mode ([instance_a_7_4.md](../instance_a_7_4.md): 7.4.1.2). No test item names these behaviors as tests that need a GPU.
+         `UntypedStorage.clone()` "keeps the device" ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.2, 5.3.5.2). In GPU mode, the inputs file holds a CUDA state (files_new.md: 3.2.1), and `set_rng_states()` sets it in the replay. No test item names these behaviors as tests that need a GPU.
    5. Step 51:
       1. **Q51.1.** For each candidate of [step_51.md](step_51.md): 6.2 that is known when this gate runs: does version 1 change
          xDiT, or does it accept a limitation? Evidence: HL90 permits a change "only where a few first tested
          configurations needs a change", and index.md: 2.2.4 limits this to the
          configurations of index.md: 2.2.3. No source decides a candidate. Q34.1 (Step 32) asks the user about the
          candidate of step_51.md: 6.2.1; this question does not ask it again.
-5. **Procedure** (plan.md: 3.3.4).
+5. **Procedure** (plan_step_gate.md: 3.3.4).
    1. The agent that runs this step compares each entity of item: 3 with the sources. It does not ask again what the
       sub-items "Fixed by the sources" cite.
    2. It shows the user the exact list of what is not defined, and the questions of item: 4. Then it stops. It
@@ -260,8 +254,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    | E46.4 | |
    | E46.5 | |
 
-7. **Pass criteria** (plan.md: 3.3.4.5, 3.3.5). Each row of the table of item: 6 has a location,
-   and the specification text at that location answers every question of the entity. For E46.2, each item of su_harness_tests_new_file.md: 2-24 has a step that tests it, or a recorded
-   decision of the user. step_48.md: 5, [step_49.md](step_49.md): 5, [step_50.md](step_50.md): 5, step_51.md: 5 holds an answer for each question of item: 4. Blocking by entity: Steps
+7. **Pass criteria** (plan_step_gate.md: 3.3.4.5, 3.3.5). Each row of the table of item: 6 has a location,
+   and the specification text at that location answers every question of the entity. For E46.2, each item and sub-item of su_harness_tests_new_file.md: 2-3, 5, 8-24 has a step that tests it, a place that meets its rule for the tests, or a recorded decision of the user. step_48.md: 5, [step_49.md](step_49.md): 5, [step_50.md](step_50.md): 5, step_51.md: 5 holds an answer for each question of item: 4. Blocking by entity: Steps
    47-49 need E46.1, E46.2, E46.4 and E46.5; Step 50 needs E46.2 and E46.5; Step 51 needs only the answer to Q51.1;
    E46.3 blocks Step 68, and Step 78 or Step 79 only if its location gives that step a part of the permutations.

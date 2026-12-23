@@ -2,7 +2,7 @@
 
 ## 1. Choose where to record a result
 
-1. Check the current index, matching topics and related fact files for an existing result. Compare the conditions and evidence. Add a distinct finding once. If it changes an existing finding, identify the affected entries and follow the applicable editing permissions before revising them. The step workflow is in [plan.md](../plan.md): 3.5.3.
+1. Check the current index, matching topics and related fact files for an existing result. Compare the conditions and evidence. Add a distinct finding once. If it changes an existing finding, identify the affected entries and follow the applicable editing permissions before revising them.
 2. Choose the topic by the decision most directly affected. Use the topic descriptions in index.md. For example, put worker import paths under `imports`, even if pytest and torchrun both reproduce the behavior. Use `models` for results specific to real pipelines.
 3. Keep one description, one topic section and one index bullet per finding or related set of findings. For overlapping topics, include the other uses in the cue. Do not copy the section into other topics. If no topic fits, propose a new group and matching page under the applicable editing rules.
 

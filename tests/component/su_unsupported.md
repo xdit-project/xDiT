@@ -20,15 +20,8 @@ Coverage: [requirements_TD.md](_specification/requirements_TD.md): TD200, [requi
    appends the case statuses (TD120.1). In version 1, these cases get the outcome error ([requirements_PM.md](_specification/requirements_PM.md): PM20), not skipped. B does not
    start, because A has no DUMPED call (TD115).
 3. unsupported.md: 2: UNSUPPORTED applies to one call, not to one case (RL60).
-   [instance_a_5_5.md](_specification/instance_a_5_5.md): 5.5.1 lists all conditions: a
-   data file name longer than 255 bytes (FD40), an unsupported input type / cyclic container / uninitialized dataclass
-   field (FD30.3; item: 4), an input dtype outside [instance_a_5_3.md](_specification/instance_a_5_3.md): 5.3.3 (`torch.complex32` excluded), any input with
-   `t.is_neg()`, any input with `nbytes % element_size != 0`, a failed clone or failed write, a TM40 output rejection
-   (non-`str` mapping key, unsupported value, cyclic container, or uninitialized dataclass field), an output tensor
-   failing `is_supported_tensor()` (not exact `torch.Tensor`/`torch.nn.Parameter`, nested, non-strided, not `cpu`/`cuda`,
-   quantized, or `int1`-`int7`/`uint1`-`uint7`), or an output tensor with dtype `torch.float4_e2m1fn_x2` or `bits*`
-   (User's decision). Refer to instance_a_5_5.md: 5.5.1 instead of a second copy.
-4. unsupported.md: 2.2: a call is UNSUPPORTED when its inputs contain a value that FD30.3 does not permit ([su_files.md](su_files.md): 13), for example an `nn.Module` (a diffusers attention processor gets one, [component_paths_1.md](_specification/component_paths_1.md): 1.1), a tensor subclass other than `nn.Parameter`, a sparse or a nested tensor, or a tensor on a device other than
+   [instance_a_5_5.md](_specification/instance_a_5_5.md): 5.5.1 lists all conditions.
+4. unsupported.md: 2.2: a call is UNSUPPORTED when its inputs contain a value that FD30.3 does not permit ([files_new.md](_specification/files_new.md): 3.3-3.4), for example an `nn.Module` (a diffusers attention processor gets one, [component_paths_1.md](_specification/component_paths_1.md): 1.1), a tensor subclass other than `nn.Parameter`, a sparse or a nested tensor, or a tensor on a device other than
    `cpu` and `cuda`. The item has no future-work entry yet
    ([bugs.md](bugs.md): 2); a later item adds it ([su_future_work_index.md](su_future_work_index.md): 7).
 5. Verify every code link again at xDiT commit `cfaab4d`.

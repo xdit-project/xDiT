@@ -63,7 +63,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       ([cli.py:181-197](../../../../xfuser/cli.py#L181-L197)), which Step 55 holds.
    6. **The driver.** The driver builds one `RankInput` for instance A of one configuration, builds the command with the
       builder, prints it, and starts it as a subprocess with a plain timeout. It uses no launcher and no pytest. Reason:
-      Step 31 runs before the launcher exists, so no launcher enforces the deadlines (plan.md: 3.5.2). The driver has no code for `PYTHONPATH`: it expects `PYTHONPATH` from its starter, and the ranks
+      Step 31 runs before the launcher exists, so no launcher enforces the deadlines ([plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.2). The driver has no code for `PYTHONPATH`: it expects `PYTHONPATH` from its starter, and the ranks
       inherit it ([test_definition_1.md](../test_definition_1.md): 1.3.3;
       harness_tests.md: 4.3).
    7. **The settings and the flags of the driver.** The driver gets the entry, the merged xDiT settings and the

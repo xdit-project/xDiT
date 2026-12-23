@@ -20,25 +20,25 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    5. Not in the run. The code of Steps 14-29 does not have these parts, so the run does not show them:
       1. the support checks and the check of the expected settings (Step 43; [step_28.md](step_28.md): 6.9): no rank writes
          an instance-level UNSUPPORTED;
-      2. the handling of FD30.5 (Step 44; [step_19.md](step_19.md): 6.5): a call whose inputs have views of one storage with
-         different dtypes is UNSUPPORTED, and storages that overlap give no warning;
+      2. the handling of [requirements_FD.md](../requirements_FD.md): FD30.5 (Step 44; [step_19.md](step_19.md): 6.5): a call whose inputs have views of one storage with
+         different dtypes is UNSUPPORTED (exception: step_19.md: 6.5.2), and storages that overlap give no warning;
       3. the alignment warnings of FD30.4 (Step 44; [step_27.md](step_27.md): 6.3.3);
       4. instance B, with the lists of A, the replays of the inputs of A, and the comparison of A with B (Stage 2;
          Step 41 is the milestone M2);
-      5. the launcher: the steps of HL120, the checks of the environment, the deadlines of TD100, and the statuses
+      5. the launcher: the steps of [requirements_HL.md](../requirements_HL.md): HL120, the checks of the environment, the deadlines of [requirements_TD.md](../requirements_TD.md): TD100, and the statuses
          that the launcher appends to the rank logs (Stage 4). The driver follows the answers to Q29.3, Q29.5 and
          Q29.6 for these points;
       6. the pytest part: the test modules, the fixtures, the resolution of the statuses, the checks and the metrics
          (Stages 5-7).
 4. **Permission and command rules.**
-   1. The agent asks the user for permission for each run (plan.md: 3.5.1). The command is
+   1. The agent asks the user for permission for each run ([plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.1). The command is
       `/opt/brr/brr run --gpus 8 -- <the command of the driver>`, with the command line of the answers to Q29.1 and
       Q29.2.
-   2. The driver uses a plain timeout, because no launcher enforces the deadlines (plan.md: 3.5.2).
+   2. The driver uses a plain timeout, because no launcher enforces the deadlines (plan_step_spike_milestone.md: 3.5.2).
    3. The agent does not change xDiT source code. If the run needs such a change, the agent stops and asks the user
-      (HL90; plan.md: 3.5.4).
+      (HL90; plan_step_spike_milestone.md: 3.5.4).
    4. Each edit of a fact file, of a plan file or of a specification file goes through the modification gate of the
-      user.
+      user, except for the additions to the facts database that plan_step_spike_milestone.md: 3.5.3 permits.
 5. **Success criteria.** With the answer to Q31.4 for the statuses that count:
    1. torchrun ends before the timeout. Its exit code is evidence and not a criterion: a nonzero exit code after
       `finished=true` in all rank logs is a normal end (TD120.3; [instance_a_8.md](../instance_a_8.md): 8.5).
@@ -48,7 +48,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    4. Each rank has PRE_FIDELITY and a status of the fidelity check for each call of its final replay list.
 6. **What to record and where.**
    1. The agent records the results that other sessions can use in the facts database
-      [_facts/](../_facts/), as its `_rules.md` says (plan.md: 3.5.3). The answer to Q31.5
+      [_facts/](../_facts/), as its `_rules.md` says (plan_step_spike_milestone.md: 3.5.3). The answer to Q31.5
       gives the list of the results.
    2. The agent tells the user the result of the run with the evidence: the command, the exit code, and the records
       of the rank logs that show each criterion of item: 5.

@@ -8,7 +8,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 2. **Prerequisites.** Step 23 (E23.2: E42.1 builds on it). Step 32 (E32.2: E42.5 builds on it; E32.4: E42.6 builds
    on it). Step 17 (Q18.1: Q44.1 refers to it). Step 04 (the facts of the spike of B: if B builds and runs with the
    vendor packages blocked). The step needs no code step, so it can run ahead of the code
-   (plan.md: 3.3.6). The session of Step 23 also shows the user Q43.1, Q43.2, E42.1 and E42.5
+   ([plan_step_gate.md](../plan_step_gate.md): 3.3.6). The session of Step 23 also shows the user Q43.1, Q43.2, E42.1 and E42.5
    together with E23.2 ([step_23.md](step_23.md): 5.5), because their answers can need a field of the class `SupportFacts`. This
    step stays the owner of these questions and entities.
 3. **Shared entities.**
@@ -256,7 +256,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          records have the text, so the text decides how many warnings the user sees. Q18.1 (Step 17) asks the same
          for the reason texts of `UnsupportedData`; the two answers must agree.
    3. Step 45: none. E42.6 holds the open points of IB30.
-5. **Procedure** (plan.md: 3.3.4).
+5. **Procedure** (plan_step_gate.md: 3.3.4).
    1. The agent that runs this step compares each entity of item: 3 with the sources. It does not ask again what the
       sub-items "Fixed by the sources" cite.
    2. It shows the user the exact list of what is not defined, and the questions of item: 4. Then it stops. It
@@ -279,7 +279,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    | E42.5 | |
    | E42.6 | |
 
-7. **Pass criteria** (plan.md: 3.3.4.5, 3.3.5). Each row of the table of item: 6 has a
+7. **Pass criteria** (plan_step_gate.md: 3.3.4.5, 3.3.5). Each row of the table of item: 6 has a
    location, and the specification text at that location answers every question of the entity. [step_43.md](step_43.md): 5 and [step_44.md](step_44.md): 5 holds an answer for each question of item: 4. Blocking by entity: Step 43 needs E42.1-E42.5, Q43.1
    and Q43.2; Step 44 needs only the answer to Q44.1; Step 45 needs only E42.6; Steps 48, 49 and 84 need the
    entities of this step that their item 2 names.

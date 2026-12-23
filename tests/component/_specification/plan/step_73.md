@@ -49,7 +49,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
 5. **Procedure.**
    1. The agent that runs this step reads the location tables of the gate steps of item: 3 and shows the user the
       entities of item: 3 that have no location. This list does not block the step: each of Steps 74-79 waits only
-      for the entities that its prerequisites name (plan.md: 3.3.5).
+      for the entities that its prerequisites name ([plan_step_gate.md](../plan_step_gate.md): 3.3.5).
    2. The agent asks the user each question of item: 4 and writes each answer into item 5 of the step that uses it.
    3. If an answer shows that more than one step uses it, the answer goes into the specification first
       (plan.md: 3.2.4): the agent shows the point to the user as an entity for Step 62, and the

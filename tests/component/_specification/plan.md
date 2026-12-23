@@ -20,7 +20,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
       [component_paths.md](component_paths.md), [instance_a.md](instance_a.md), [harness_tests.md](harness_tests.md), [prototype_changes_new.md](prototype_changes_new.md), [files_new.md](files_new.md), and all their derived files (starts with the filename prefix).
    3. Evidence and notes: [_facts/index.md](_facts/index.md) specify general established facts about various software behaviors, [future_work/index_new.md](future_work/index_new.md) is a list of new future work items,
       [future_work/ci_refactoring.md](future_work/ci_refactoring.md) describe future `/app/.ci/run.py` refactoring that will remove code duplication between CI and this harness, the handover document [spec_update.md](../spec_update.md) (the index of the `su_*.md` files, which hold its sections) describe future work on the old or outdated specification files (item: 1.2-1.3), and [known_limitations.md](known_limitations.md) describes known harness limitations that don't currently have a future work item.
-   4. Locations that a gate step recorded in its location table (item: 3.3.4). Such a location is authoritative
+   4. Locations that a gate step recorded in its location table. Such a location is authoritative
       even if its file is in the list of item: 1.3.
 2. **Design basis.** [pytest_integration.md](pytest_integration.md), [prototype_changes.md](prototype_changes.md),
    [processes.md](processes.md) and the prototype
@@ -116,9 +116,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
 
    To edit the status of the step, find its row in [plan/tracker.md](plan/tracker.md) with a search for the step
    number.
-3. **Start without open questions.** A step has the answers to its single-step questions in its text
-   (item: 3.3.4.4). If an answer or the location of a shared entity that the step uses is missing, the step is
-   blocked (item: 3.3.5).
+3. **Start without open questions.** A step has the answers to its single-step questions in its text. If an answer or the location of a shared entity that the step uses is missing, the step is blocked.
 4. **New unspecified detail.** If the implementing agent meets a detail that no document of item: 1 defines, it
    asks the user before it writes code for that detail. If more than one step uses the answer, the answer goes
    into the specification first, with the procedure of item: 3.3.
@@ -160,7 +158,7 @@ do, for example in a list of handover items that a step applies, the agent remov
 
 ### 3.7 Reviewer subagents use
 
-When spawning a reviewer subagent (item: 3.2.6, 3.3.4.2, 3.3.4.4), pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it. The block gives the subagent the same permission for the facts database as the agent that spawns it. The subagent records each reusable fact at once, by the block and by `_rules.md`, also when its task is otherwise read-only. It reports each fact file that it adds or changes. A "read-only" or "do not modify" instruction in a subagent prompt does not cover the facts database, unless the prompt names the facts database explicitly.
+When spawning a reviewer subagent (item: 3.2.6, 3.3), pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it. The block gives the subagent the same permission for the facts database as the agent that spawns it. The subagent records each reusable fact at once, by the block and by `_rules.md`, also when its task is otherwise read-only. It reports each fact file that it adds or changes. A "read-only" or "do not modify" instruction in a subagent prompt does not cover the facts database, unless the prompt names the facts database explicitly.
 
 ### 3.8 When you discover an unknown limitation or come up with restricting decision
 
@@ -171,5 +169,5 @@ During work you might discover undocumented limitations of technologies mandated
    - if the user decides it's a future work item, you will add it to the `./future_work/index_new.md` with its description.
    - otherwise you'll add it to `./known_limitations.md`.
 
-   The description for both cases is a new section with an ordinal number and the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to files where the limitation surfaced, or was discovered, or is affecting on.
-3. Use the standard reference format to refer to a limitation documented in any of 3 files in another document or code.
+   The description for both cases is a new section with an ordinal number and the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to entities on which the limitation specifically affects on.
+3. Use the standard reference format to refer to a limitation documented in any of 3 files in code or another document.

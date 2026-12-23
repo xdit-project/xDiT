@@ -7,7 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    all its tests, so that the harness runs a program under a pseudo-terminal with live output and leaves no process
    of the run behind (HL130 ([requirements_HL.md](../requirements_HL.md))).
 2. **Prerequisites.** Steps 01 (E01.1, E01.2, E01.5), 02. The step uses no entity and no question of Step 52, so it
-   does not wait for Step 52 (plan.md: 3.3.5).
+   does not wait for Step 52.
 3. **Target files.**
    1. `xDiT/tests/component/harness/terminal.py` (suggested).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_terminal.py` (suggested;

@@ -5,7 +5,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 1. **Type and goal.** `gate`. The step contains no coding. It makes sure that the specification defines the format
    of the rank-log records and the JSON form of the rank input before Steps 14 and 15 write code for them. It also
    collects the answers to the single-step questions of Steps 14-16.
-2. **Prerequisites.** None. The step can run before the code steps of Stage 0 are done (plan.md: 3.3.6).
+2. **Prerequisites.** None. The step can run before the code steps of Stage 0 are done ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
 3. **Shared entities.**
    1. **E13.1: Record fields: keys and value types.**
       1. Undefined:
@@ -157,7 +157,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          the configured mode? Evidence: [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3.6 says "validates that
          `states` matches the configured mode" and names no exception. instance_a_2_8.md: 2.8.3 names `RuntimeError` only for
          a call before `configure_mode()`.
-5. **Procedure** (plan.md: 3.3.4).
+5. **Procedure** (plan_step_gate.md: 3.3.4).
    1. The agent that runs this step compares each entity of item: 3 with the sources. It does not ask again what
       the sub-items "Fixed by the sources" cite.
    2. It shows the user the exact list of what is not defined, and the questions of item: 4. Then it stops. It
@@ -167,7 +167,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       item: 6, and each answer into item 5 of the step that uses it. Each of these edits is a protected document
       modification that the user approves (plan.md: 3.2.8).
    5. A step is blocked only by the entities and the questions of this step that it uses
-      (plan.md: 3.3.5). Its prerequisites name them.
+      (plan_step_gate.md: 3.3.5). Its prerequisites name them.
 6. **Location table.**
 
    | Entity | Defined in (file, section) |

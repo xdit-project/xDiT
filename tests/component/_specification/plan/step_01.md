@@ -293,23 +293,23 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          exception of `vars(owner)` and for an exception of the read `getattr(previous, name)`.
    10. **Step 11.** None.
    11. **Step 12.** None.
-5. **Procedure.** The procedure of plan.md: 3.3.4, applies.
+5. **Procedure.** The procedure of [plan_step_gate.md](../plan_step_gate.md): 3.3.4, applies.
    1. At the start of the stage, the agent shows the user this step and the gate steps of the next stage
-      (plan.md: 3.3.6).
+      (plan_step_gate.md: 3.3.6).
    2. For each entity of item: 3, the agent reads the sources and checks if a specification file defines the entity
       completely. It shows the user the exact list of what is missing, together with the questions of item: 4, and
       stops. The agent does not decide an entity or a question, and it writes no code.
    3. The user decides the definitions of the entities and answers the questions of item: 4. The agent writes the
-      definitions, and the answers that more than one step uses, into the specification (plan.md: 3.3.4.3, 3.6), unless the user has the specification updated in a specification session. A step
+      definitions, and the answers that more than one step uses, into the specification (plan_step_gate.md: 3.3.4.3; plan.md: 3.6), unless the user has the specification updated in a specification session. A step
       is blocked only by the entities and the questions that it uses: it waits until the table of item: 6 holds the
       location of each such entity, and until the step holds the answer to each such question
-      (plan.md: 3.3.5).
-   4. After the last review of the changes of this step is clean, or the user overrode it (plan.md: 3.3.4.4), the agent writes the file and the section of each definition into the table of item: 6. This
+      (plan_step_gate.md: 3.3.5).
+   4. After the last review of the changes of this step is clean, or the user overrode it (plan_step_gate.md: 3.3.4.4), the agent writes the file and the section of each definition into the table of item: 6. This
       location is the authority for the later steps, also if the file is otherwise an outdated hint
       (plan.md: 1.1.4).
    5. After the same review, the agent writes the answer to each question of item: 4 into the step that uses it, in place
       of "not answered": into item 5 of a `code`, `test` or `doc` step, and into item 8 of a `spike` or `milestone` step
-      (plan.md: 3.3.4.4.5). For the questions of this step, these places are [step_03.md](step_03.md): 8 and [step_04.md](step_04.md): 8,
+      (plan_step_gate.md: 3.3.4.4.5). For the questions of this step, these places are [step_03.md](step_03.md): 8 and [step_04.md](step_04.md): 8,
       and step_05.md: 5, [step_08.md](step_08.md): 5, [step_09.md](step_09.md): 5 and [step_10.md](step_10.md): 5. If an answer changes a target file, a prerequisite or the scope of a step,
       the agent changes that step text in the same edit.
    6. Each edit of a plan document and of a specification file is a protected document
@@ -334,4 +334,4 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Each test path `<harness tests>/...` and each verification command of Steps 02-12 agrees with the definitions
       of E01.1 and E01.2.
    4. The user approved each edit.
-   5. The last review of the changes of this step is clean, or the user overrode it (plan.md: 3.3.4.4-3.3.4.5).
+   5. The last review of the changes of this step is clean, or the user overrode it (plan_step_gate.md: 3.3.4.4-3.3.4.5).

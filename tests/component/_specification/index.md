@@ -19,7 +19,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 2. Thus version 1 is the simplest solution that meets the requirements. It must run end to end for the
    configurations of item: 2.2.3. It handles the special cases that the requirements define, and no other
    special cases.
-3. Working tests come first (HL70 ([requirements_HL.md](requirements_HL.md))). Test coverage has priority over correct reports. A wrong report is acceptable as
+3. Working tests come first ([requirements_HL.md](requirements_HL.md): HL70). Test coverage has priority over correct reports. A wrong report is acceptable as
    a documented limitation.
 4. Use this principle for every decision that neither the requirements nor this specification make.
 5. Rejected alternatives that are worth an implementation, and the work that removes the limitations of version 1,
@@ -56,7 +56,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    them.
 6. **One node.** An instance runs on one node with one or more GPUs (HL120).
 7. **Hardware.** Version 1 is built on an MI355X machine (gfx950). Later, the harness must also work on at least
-   MI300X (gfx942) (UC11 ([requirements_UC.md](requirements_UC.md))).
+   MI300X (gfx942) ([requirements_UC.md](requirements_UC.md): UC11).
 8. **One input set.** The run arguments of the configuration are the only input set.
 9. **Tests of the harness.** The harness has its own test set (HL140). [harness_tests.md](harness_tests.md) describes
    it.
@@ -71,12 +71,12 @@ This specification describes version 1 of a test harness for components of xDiT 
    (HL100).
 6. Components that run on some ranks only (HL10).
 7. Runs on several nodes (HL120).
-8. Recovery from crashes and hangs. Version 1 detects and attributes them, but it does not recover (IA80 ([requirements_IA.md](requirements_IA.md)), TD120).
+8. Recovery from crashes and hangs. Version 1 detects and attributes them, but it does not recover ([requirements_IA.md](requirements_IA.md): IA80, TD120).
 9. The configurations and features in [unsupported.md](unsupported.md) (TD200).
 10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
 11. Markers of the component tests, and CI integration.
-12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, CP80.5 ([requirements_CP.md](requirements_CP.md)),
-    IB15 ([requirements_IB.md](requirements_IB.md)), IB30, RL70 ([requirements_RL.md](requirements_RL.md)), RL80, RL100, FD30.3 ([requirements_FD.md](requirements_FD.md)), FD30.5 and FD30.7.
+12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, [requirements_CP.md](requirements_CP.md): CP80.5,
+    [requirements_IB.md](requirements_IB.md): IB15, IB30, [requirements_RL.md](requirements_RL.md): RL70, RL80, RL100, [requirements_FD.md](requirements_FD.md): FD30.3, FD30.5 and FD30.7.
 
 ## 3. Terms
 
@@ -85,7 +85,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 1. **Runner model object.** The `xFuserModel` object that `xFuserModelRunner` creates: `runner.model`, set in
    [runner.py:97](../../../xfuser/runner.py#L97-L97). Component paths start at this object (CP10, CP40).
 2. **Test module.** One pytest file with one or more configuration classes. By convention, it covers many or all
-   configurations of one xDiT model (UC4, PI60.1 ([requirements_PI.md](requirements_PI.md))).
+   configurations of one xDiT model (UC4, [requirements_PI.md](requirements_PI.md): PI60.1).
 3. **Configuration call.** One call of the configuration decorator on a test class whose name starts with `Test`
    (TD10).
 4. **Configuration.** What one configuration call defines: the merged xDiT settings, the component list with the
@@ -139,7 +139,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 10. **Path error.** A component path that does not resolve or breaks a rule of the paths. A path error that needs no
     model is an error during collection. The rank gives the status UNRESOLVABLE_PATH for the other path errors
     (CP140, RL60).
-11. **Output name, tolerance.** The name of one output of a component, relative to its return value (TM40 ([requirements_TM.md](requirements_TM.md))), and the
+11. **Output name, tolerance.** The name of one output of a component, relative to its return value ([requirements_TM.md](requirements_TM.md): TM40), and the
     absolute and relative tolerances of that output (TM10, TM50).
 
 ### 3.4 Capture, replays and checks
@@ -164,14 +164,14 @@ This specification describes version 1 of a test harness for components of xDiT 
 4. **Fidelity check.** A bitwise comparison of the output of a replay with the captured output of the same call in
    the same instance (IA40, RL100.6).
 5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in
-   that instance gives a warning instead of a failure (IA50, PM80 ([requirements_PM.md](requirements_PM.md))). If the flag of B is not set, B uses the flag of
+   that instance gives a warning instead of a failure (IA50, [requirements_PM.md](requirements_PM.md): PM80). If the flag of B is not set, B uses the flag of
    A.
 
 ### 3.5 Records and files
 
 1. **Rank log.** The log file of one rank, `<instance>_rank_<rank>.jsonl` in the configuration directory (RL10). It
    holds the records of progress, the statuses and the other events of the rank.
-2. **Status.** A `status=` record in a rank log. Its scope is a call, a case or an instance (HLS15 ([requirements_HLS.md](requirements_HLS.md)), HLS30). HLS17
+2. **Status.** A `status=` record in a rank log. Its scope is a call, a case or an instance ([requirements_HLS.md](requirements_HLS.md): HLS15, HLS30). HLS17
    lists all statuses and their permitted transitions. The last status of a call puts the call into one class: open,
    settled or pending (HLS16).
 3. **Data file.** A file with the captured data or the replay outputs of one call on one rank (TD75, FD30).
@@ -303,13 +303,13 @@ These files contain binding statements and other up-to-date information.
    the test compares, the statuses that a rank writes.
 5. [prototype_changes_new.md](prototype_changes_new.md): up-to-date statements related to the scope of [prototype_changes.md](prototype_changes.md): how the `pytest_prototype` and the package `harness` exist side by side.
 6. [harness_tests.md](harness_tests.md): the tests of the harness: their location, their sessions and commands,
-    their helpers, and the temporary scripts that build the harness.
+    their helpers, the temporary scripts that build the harness, the start of ranks in the tests, and the fake runner.
 7. [plan.md](plan.md) and all files in `./plan/` directory: the harness implementation plan
 8. [_facts/index.md](_facts/index.md): reports about various experiments clarifying platform and implementation behavior.
 9. [known_limitations.md](known_limitations.md): known limitations that aren't a future work
 10. [future_work/index_new.md](future_work/index_new.md) and files in `future_work/` directory linked from it are future work items.
-11. [files_new.md](files_new.md): the JSON text that the harness writes and reads, and the records of the rank logs: keys,
-    JSON types and absent fields.
+11. [files_new.md](files_new.md): the JSON text that the harness writes and reads, the records of the rank logs (keys,
+    JSON types and absent fields), and the data files of a call: names, content, and the permitted types of the inputs.
 
 ### 6.3. Outdated files
 

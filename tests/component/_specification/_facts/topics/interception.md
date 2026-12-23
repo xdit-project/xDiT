@@ -120,6 +120,13 @@ A proxy whose class gives a module class as `__class__` passes `isinstance(obj, 
 2. A fake module class without forwarded attributes makes the hook registration raise, which ends the rank.
 3. A check of `type(obj)` instead of `isinstance()` sends such objects to the class swap.
 
+## processor-misses-hooks.md
+
+The diffusers module `IPAdapterAttnProcessor2_0` runs its own `__call__` without invoking its registered forward hooks.
+
+1. Checking that hooks remain installed misses this loss of capture.
+2. An unseen processor case gets NOT_REACHED instead of an UNSUPPORTED call for its module argument.
+
 ## hidden-dict-owner-writes.md
 
 If `vars(owner)` is not the real instance dictionary, an attribute test that compares it leaves its wrapper on the owner, where it can replace another value.

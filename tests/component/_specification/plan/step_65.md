@@ -97,7 +97,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          4. when the harness reads these values (one time for a session, or for each record) and which step gives
             them to the check runner.
       2. Fixed by the sources: the record holds the xDiT commit, whether the working tree has uncommitted changes,
-         and the GPU architecture (TM70.2, TM70.3). In a rerun the harness records the commit of the rerun, and the
+         and the GPU architecture (TM70.2-TM70.3). In a rerun the harness records the commit of the rerun, and the
          user is responsible for its relation to the data (TM70.2).
       3. Candidate owning file: `files_new.md`. Candidate; the user decides.
       4. Used by: Steps 70, 71, and the step of Stage 7 that item: 3.4.1.4 names.
@@ -152,7 +152,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          (test_definition_5_1.md: 5.1.4; su_checks.md: 10); a tolerance of 0 never passes and the harness does not reject it
          (test_definition_5_1.md: 5.1.4); the structure of TM35 is the set of the output
          names (su_checks.md: 12); an outputs file holds no quantized, sub-byte
-         integer, `float4_e2m1fn_x2` or `bits*` tensor (instance_a_5_4.md: 5.4.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.2).
+         integer, `float4_e2m1fn_x2` or `bits*` tensor, because `save_outputs()` rejects them (instance_a_5_4.md: 5.4.1).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
       4. Used by: Step 69 (the comparison) and Step 71 (what the test function reports and records for such an
          output).
@@ -176,9 +176,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          su_pytest_integration.md: 9-10, 12). The test function gets the
          results of the configuration fixture and the rank logs (su_checks.md: 3). Defined by other entities, and not asked again here: E62.3 (Step 62) defines the result
          object of the configuration fixture and what `xdittest_case` gives to `test_c`; the types of this entity
-         must agree with it. Item 1.2 of E62.3 asks whether the configuration fixture reads and aggregates the rank
+         must agree with it. [step_62.md](step_62.md): E62.3.1.2 asks whether the configuration fixture reads and aggregates the rank
          logs one time (TD40: "processes results") or each case fixture reads them (PM20: "the case fixture
-         inspects all rank log files"). One definition answers that point for both entities. Item 1.3 of E62.3
+         inspects all rank log files"). One definition answers that point for both entities. step_62.md: E62.3.1.3
          needs the result of the outcome resolver and the inputs of the check runner of this entity, and this
          entity needs the result object of E62.3, so one specification session defines E62.3 and this entity
          together. The fold of one rank log is that of E36.5.
@@ -215,9 +215,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       1. Undefined: what the test function does when `read_outputs()` raises for a file of a comparable pair (the
          text of the failure, whether the other pairs still run, and what the metrics file record holds for the pair).
       2. Fixed by the sources: the test function reads both files with `read_outputs()`, and the specification must
-         say what a failed read does (su_checks.md: 12); the read validates
-         the file, and its error names `TORCH_FORCE_WEIGHTS_ONLY_LOAD` when that variable caused the failure, also
-         for the reads of the pytest part in a rerun (instance_a_7_4.md: 7.4.2-7.4.4); the
+         say what a failed read does (su_checks.md: 12); an exception
+         leaves the read as it is, except that an exception of `torch.load()` while `TORCH_FORCE_WEIGHTS_ONLY_LOAD` has a
+         value that torch reads as true gives an error that names this variable, also for the reads of the pytest part in a rerun ([instance_a_7_4.md](../instance_a_7_4.md): 7.4.3.1, 7.4.4); the
          test runs as many checks as possible before it fails (PM60).
       3. Candidate owning file: `checks.md`. Candidate; the user decides.
       4. Used by: Step 71. No source lists a `pytester` scenario for a failed read in the test function; Step 79
@@ -229,7 +229,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
           passes" (TM30), or the test also shows the values in the pytest report; and whether `record_property` stays
           (su_checks.md: 7).
        2. Fixed by the sources: TM30; a run without a metric value writes no record (TM60). The design basis
-          (pytest_integration.md section 5.3) uses `record_property`, which is not in the
+          (pytest_integration.md: 5.3) uses `record_property`, which is not in the
           requirements.
        3. Candidate owning file: `checks.md`. Candidate; the user decides.
        4. Used by: Steps 71, 77, 78.
@@ -243,9 +243,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          (instance_a_2_5.md: 2.5.5). E36.5 defines what the fold of Step 37 does with such a
          record; this question is about the outcome.
       2. **Q66.2.** Which record sequences are "not permitted" (HLS17, last paragraph) where the "Previous" column
-         is silent? The cases: (a) a call record of a case after a case-level status of that case (rows 18, 19, 21
-         and 22 state only what comes before them); (b) a second case-level status of one case; (c) a record of a
-         case after its `pass=true` record; (d) instance-level records (rows 23-25 have "-" as "Previous"), for
+         is silent? The cases: (a) a call record of a case after a case-level status of that case (HLS17.18-HLS17.19, HLS17.21-HLS17.22 state only what comes before them); (b) a second case-level status of one case; (c) a record of a
+         case after its `pass=true` record; (d) instance-level records (HLS17.23-HLS17.25 have "-" as "Previous"), for
          example CRASHED and HANGED in one log, or an instance-level status with `finished=true`; (e) the case that
          fails for a sequence error that names no case. Evidence: HLS17 defines "Previous" only as "the last status of
          the same call, or the records of the same case, before the new record".
@@ -253,7 +252,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       1. **Q67.1.** What do PM20 and PM40.4 use as the ranks when the logs of rank 0 of A and of B give different
          values of N? Evidence: HL120 requires the same N for A and B and gives the pytest part N for each instance,
          with no rule for a difference; [su_processes.md](../../su_processes.md): 19 only recommends a
-         check in the launcher of B ("Ask the user"). Item 2.2 of E32.5 (Step 32) asks where the equality of N is
+         check in the launcher of B ("Ask the user"). [step_32.md](step_32.md): E32.5.2.2 asks where the equality of N is
          checked; this question does not ask that point again. If the definition at the location of E32.5 also
          answers this question, record that location as the answer.
       2. **Q67.2.** In a fresh run, what is the result for a case with `pass=true` records, on all ranks or on some
@@ -284,11 +283,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          against them, or is the user responsible? Evidence: PM60 requires the installed `pytest-check` package; no
          source mentions its options.
    7. Step 72: none (E65.8 covers the open points).
-5. **Procedure.** The gate rules of plan.md: 3.3.4 apply:
+5. **Procedure.** The gate rules of [plan_step_gate.md](../plan_step_gate.md): 3.3.4 apply:
    1. The agent that runs this step checks each entity of item: 3 against the sources and the specification files.
    2. It shows the user the exact list of what is missing, and stops. The user has the specification updated in a
       specification session. A step is blocked only by the entities and the questions that it uses
-      (plan.md: 3.3.5); step_66.md: 2, [step_67.md](step_67.md): 2, [step_68.md](step_68.md): 2, [step_69.md](step_69.md): 2, [step_70.md](step_70.md): 2, [step_71.md](step_71.md): 2 and [step_72.md](step_72.md): 2 name them.
+      (plan_step_gate.md: 3.3.5); step_66.md: 2, [step_67.md](step_67.md): 2, [step_68.md](step_68.md): 2, [step_69.md](step_69.md): 2, [step_70.md](step_70.md): 2, [step_71.md](step_71.md): 2 and [step_72.md](step_72.md): 2 name them.
    3. When an entity is defined, the agent writes the file and the section of the definition into the table of
       item: 6. That location is authoritative for the later steps, also in a file that is otherwise only an outdated
       hint (plan.md: 1.1.4).

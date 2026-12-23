@@ -12,19 +12,19 @@ See [instance_a_5.md](instance_a_5.md)
 
    | RL60 step | Condition | Section |
    |---|---|---|
-   | 2 | A basename of the data files of the call is longer than 255 bytes ([requirements_FD.md](requirements_FD.md): FD40). | 5.3.2.1 |
-   | 2 | An input has a type that FD30.3 does not permit, a cyclic container, or an uninitialized dataclass field. | 5.3.2.2, 5.3.7 |
-   | 2 | An input tensor has a dtype that is not permitted. | 5.3.3 |
-   | 2 | An input tensor has the neg bit (`t.is_neg()`). | 5.3.2.4 |
-   | 2 | An input tensor of a dtype of [instance_a_5_3.md](instance_a_5_3.md): 5.3.2.5 has a storage size that is not divisible by `element_size()`. | 5.3.2.5 |
-   | 2 | A clone for the views with different dtypes fails. | 5.3.5.5 |
-   | 2 | The open or the write of the inputs file fails, also for an existing file. | 5.3.8.2 |
-   | 4 | The walk of [requirements_TM.md](requirements_TM.md): TM40 rejects an output (non-`str` mapping key, unsupported value, cyclic container, or uninitialized dataclass field). | 5.4.1 |
-   | 4 | An output tensor fails `is_supported_tensor()` or has dtype `torch.float4_e2m1fn_x2` or a `bits` dtype. | 5.4.1 |
-   | 4 | The open or the write of the outputs file fails. | 5.4.2, 5.4.3 |
+   | 2 | A basename of the data files of the call is longer than 255 bytes ([requirements_FD.md](requirements_FD.md): FD40). | [instance_a_5_3.md](instance_a_5_3.md): 5.3.2.1 |
+   | 2 | An input has a type that FD30.3 does not permit, a cyclic container, or an uninitialized dataclass field. | instance_a_5_3.md: 5.3.2.2, 5.3.7 |
+   | 2 | An input tensor has a dtype that is not permitted. | instance_a_5_3.md: 5.3.3 |
+   | 2 | An input tensor has the neg bit (`t.is_neg()`). | instance_a_5_3.md: 5.3.2.4 |
+   | 2 | An input tensor of a dtype of instance_a_5_3.md: 5.3.2.5 has a storage size that is not divisible by `element_size()`. | instance_a_5_3.md: 5.3.2.5 |
+   | 2 | A clone for the views with different dtypes fails. | instance_a_5_3.md: 5.3.5.5 |
+   | 2 | The open or the write of the inputs file fails, also for an existing file. | instance_a_5_3.md: 5.3.8.2 |
+   | 4 | The walk of [requirements_TM.md](requirements_TM.md): TM40 rejects an output (non-`str` mapping key, unsupported value, a NumPy array or a PIL image that the conversion does not accept, cyclic container, or uninitialized dataclass field). | [instance_a_5_4.md](instance_a_5_4.md): 5.4.1 |
+   | 4 | An output tensor fails `is_supported_tensor()` or has dtype `torch.float4_e2m1fn_x2` or a `bits` dtype. | instance_a_5_4.md: 5.4.1 |
+   | 4 | The open or the write of the outputs file fails. | instance_a_5_4.md: 5.4.2-5.4.3 |
 
    The rank writes `status=UNSUPPORTED case=<case_id> call=<call_id> reason=<reason>` when the call returns, also for
-   a problem in RL60.2. The reason names the problem, and the input or the output if there is one (instance_a_5_3.md: 5.3.7). For an exception that is not a problem of the data, the record also has `traceback=` (item: 5.5.2). If the call
+   a problem in RL60.2. The text of a reason is free wording that names the problem, also for each `UnsupportedData` of `data_files.py`. If the problem is in one input or output, the reason starts with `input <name>: ` or `output <name>: `. The name of an input is the name of the walk (instance_a_5_3.md: 5.3.7.3), for example `input kwargs["x"][1]: `. The name of an output is `repr()` of its output name, as in [instance_a_7_7.md](instance_a_7_7.md): 7.7.5, because this name can be empty, for example `output '[0]': `. Reason for the free wording: only a person reads the text, and the name helps to find the value. For an exception that is not a problem of the data, the record also has `traceback=` (item: 5.5.2). If the call
    raises, CALL_EXCEPTION replaces this record (item: 5.5.3).
 2. **Exceptions of the saves.** `save_inputs()` and `save_outputs()` raise `UnsupportedData` for the problems of the
    data, and `check_basename_length()` raises `ValueError` for a basename that is too long (instance_a_5_3.md: 5.3.2.1). The

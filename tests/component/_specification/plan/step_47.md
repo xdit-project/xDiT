@@ -4,20 +4,20 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 
 1. **Type and goal.** `test`. Extend the fake runner of Step 22 with the control of the faults of E46.1 and with the
    content of E46.4 that Step 22 does not hold, so that the tests of Steps 48, 49, 59 and 79 can make each failure
-   path on a selected rank and call, on CPU, without a model (HL20 ([requirements_HL.md](../requirements_HL.md)), HL140).
+   path on a selected rank and call, on CPU, without a model ([requirements_HL.md](../requirements_HL.md): HL20, HL140).
 2. **Prerequisites.** Step 22 (the fake runner with the contract of the runner). Step 16 (`device.py`, whose
    synchronization the fake runner replaces). Step 30 (the best-case test of A on several ranks, which starts torchrun
    with the fake runner and the code of E23.6.2.3). Step 40 (the content of the fake runner for B). Step 01 (gate:
-   E01.1, E01.2). Step 17 (gate: E17.8; the answer to Q22.1 in Step 22). Step 32 (gate: E32.7). Step 46 (gate: E46.1,
+   E01.1, E01.2). Step 17 (gate: E17.8). Step 32 (gate: E32.7). Step 46 (gate: E46.1,
    E46.2, E46.4, E46.5).
 3. **Target files.**
    1. `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: [harness_tests.md](../harness_tests.md): 2.5.4; the same module as in Step 22).
    2. `<harness tests>/test_fake_runner_faults.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: HL20, HL140, HL160, RL65 ([requirements_RL.md](../requirements_RL.md)), IA80 ([requirements_IA.md](../requirements_IA.md)).
+   1. Requirements: HL20, HL140, HL160, [requirements_RL.md](../requirements_RL.md): RL65, [requirements_IA.md](../requirements_IA.md): IA80.
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4.2, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.5, [instance_a_5_6.md](../instance_a_5_6.md): 5.6, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_8.md](../instance_a_8.md): 8.4; [component_paths_5.md](../component_paths_5.md): 5.5.6; the definitions that the location
       tables name for E46.1 and E46.4 (Step 46), E17.8 (Step 17) and E32.7 (Step 32).
-   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 4-5, 11, 15-16, 22.6;
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 5, 11, 15-16, 22.6;
       [su_processes.md](../../su_processes.md): 16.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
@@ -25,13 +25,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. The fake runner keeps the contract of the runner: `config`, `model`, `print_args()`, `preprocess_args()`,
       `initialize()`, `run()` and `cleanup()`; `config` has the fields of `xFuserArgs` that the support check reads;
       when `initialize()` returns, the default process group is initialized with `gloo`, and the runner sets no
-      device (instance_a_2_2.md: 2.2.6.1).
+      device (instance_a_2_2.md: 2.2.6.1). An enabled fault can break the part of this contract that it tests, for example
+      a fault that lets `initialize()` return without an initialized process group (instance_a_4.md: 4.3).
    2. Without a setting of the control, the fake runner behaves as it does at the end of Step 40. Reason: the tests
       of Steps 30 and 40 use it for the best case.
    3. The step implements the channel, the addresses and the faults that the definition of E46.1 lists, and the content
-      of E46.4. If the answer to Q22.1 ([step_22.md](step_22.md): 5) gives Step 22 only the minimum, this step also adds the two
-      pipelines with a shared module, the pipeline that the runner calls two times, and the direct call by the runner
-      (su_harness_tests_new_file.md: 4). Otherwise Step 22 holds them. The fake
+      of E46.4. The components and the calls of Step 22 (harness_tests.md: 6) stay. The fake
       runner keeps what the weight cast of B needs to find its components (E32.7) and the content that Step 40 added for
       B. The step builds a fault only if a test of Step 48, 49, 59 or 79 uses it. If the definition of E46.1 lists
       a fault that no test of these steps uses, the agent tells the user before it writes that fault.
@@ -47,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    5. A fault applies only at its address. A rank, a call or an instance that the control does not name runs
       without the fault.
    6. The fake runner makes no CUDA call (HL140; su_harness_tests_new_file.md: 16). It imports no vendor package. Reason: the fake runner also runs in B,
-      and B blocks the vendor packages (IB10.4 ([requirements_IB.md](../requirements_IB.md))).
+      and B blocks the vendor packages ([requirements_IB.md](../requirements_IB.md): IB10.4).
    7. The fault "code of the pipeline catches an exception that is not an `Exception`" leaves a call open, with
       ABOUT_TO_START as its last status (component_paths_5.md: 5.5.6;
       instance_a_8.md: 8.4.2). The test that uses it is the cleanup scenario of Step 59
@@ -72,7 +71,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. Checklist:
       1. the channel, the addresses and the faults are those of the location of E46.1; the content is that of the
          location of E46.4;
-      2. the contract of instance_a_2_2.md: 2.2.6.1 holds with and without a fault;
+      2. the contract of instance_a_2_2.md: 2.2.6.1 holds without a fault, and with a fault except for the part that the fault breaks;
       3. the only replaced functions are those that E46.1 permits;
       4. no CUDA call; `gloo` only;
       5. no process stays alive after a test;

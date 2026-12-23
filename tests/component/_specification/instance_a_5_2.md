@@ -24,9 +24,9 @@ See [instance_a_5.md](instance_a_5.md)
       call-to-case map. It makes the basenames of the two data files of the call with
       `data_file_name(instance, rank, call_id, content_id)` of
       [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases), with the content
-      identifier of the inputs file and of the outputs file ([files.md](files.md)). Then it writes
+      identifiers `inputs.pt` and `outputs.pt` ([files_new.md](files_new.md): 3.1). Then it writes
       `status=ABOUT_TO_START case=<case_id> call=<call_id> files=[[<inputs file>], [<outputs file>]]`, without the
-      key `warnings` ([files_new.md](files_new.md): 2.4).
+      key `warnings` (files_new.md: 2.4).
    3. RL60.2: inside `excluded()` of the writer ([instance_a_2_5.md](instance_a_2_5.md): 2.5.4.3), it gets the random-number states from `device.py`
       ([instance_a_5_3.md](instance_a_5_3.md): 5.3.1.3) **outside** the call-problem `try ... except` block (so a failure of `device.get_rng_states()`
       reaches item: 5.2.5.4 and ends the rank via `end_with_exception()`, matching [instance_a_7_3.md](instance_a_7_3.md): 7.3.5, [instance_a_7_6.md](instance_a_7_6.md): 7.6.3), then checks

@@ -7,13 +7,12 @@ See [spec_update.md](spec_update.md)
 Coverage: [requirements_TM.md](_specification/requirements_TM.md): TM10, TM20 (the check), TM30, TM35, [requirements_PM.md](_specification/requirements_PM.md): PM40.5-PM40.6, PM50, PM60, [requirements_HL.md](_specification/requirements_HL.md): HL150, TM60 and TM70 (what the test
 function writes).
 
-1. [checks.md](_specification/checks.md): 3.7 refers to `index.md` section 6, which does not exist. [requirements_TD.md](_specification/requirements_TD.md): TD10 and [requirements_IA.md](_specification/requirements_IA.md): IA50 define the flags.
+1. [checks.md](_specification/checks.md): 3.7 calls the settings of the fidelity check override flags an open question. [requirements_TD.md](_specification/requirements_TD.md): TD10 and [requirements_IA.md](_specification/requirements_IA.md): IA50 define the flags.
    [test_definition_8.md](_specification/test_definition_8.md): 8 describes them.
 2. checks.md: 2-3: the determinism policy, NON_DETERMINISTIC, REPLAY_MISMATCH and NOT_REACHED_IN_B. Use the
-   fidelity check override flags (IA50, IA60, PM40.4, PM80). For a call that A dumped and B did not make, the
-   requirements have CALL_A_NOT_FOUND ([requirements_HLS.md](_specification/requirements_HLS.md): HLS17 row 26). For a call of B's final replay list that some rank of A did not
-   dump or marked CASE_CALLS_MISMATCH, they have CALL_A_NOT_APPROPRIATE (HLS17 row 27). For a call whose replay of the
-   inputs of A is missing after a crash or a hang, they have HLS17 row 6 ([su_instance_b.md](su_instance_b.md): 12).
+   fidelity check override flags (IA50, IA60, PM40.4, PM80). For CALL_A_NOT_FOUND and CALL_A_NOT_APPROPRIATE, use
+   [requirements_HLS.md](_specification/requirements_HLS.md): HLS17.26-HLS17.27 and [su_instance_b.md](su_instance_b.md): 12.4-12.5.
+   A fidelity status that is the last status of a call in B does not permit the case to pass: the replay of A's inputs is missing (HLS16.3, HLS17.6-HLS17.9, PM40.4).
 3. checks.md: 1: the case state. The test function gets the results of the configuration fixture and the rank logs
    (TD40, PM20).
 4. checks.md: 2.6, 6.2: TM60 writes one record for each run of the test function that computed at
@@ -46,6 +45,6 @@ function writes).
     with `read_outputs()` of `harness/data_files.py` ([instance_a_7_4.md](_specification/instance_a_7_4.md): 7.4.2), which gives a `dict` from the
     output names of TM40 to the leaves, on the CPU. This mapping does not keep container types or empty containers
     (`()`, `[]`, `{}`), so the structure of TM35 is the set of the output names, as in the fidelity check
-    ([instance_a_7_7.md](_specification/instance_a_7_7.md): 7.7.3; User's decision). A read that fails while `TORCH_FORCE_WEIGHTS_ONLY_LOAD` has a value
-    that torch reads as true raises an error that names the variable (instance_a_7_4.md: 7.4.4). Say what the test
+    ([instance_a_7_7.md](_specification/instance_a_7_7.md): 7.7.3; User's decision). If `torch.load()` raises while `TORCH_FORCE_WEIGHTS_ONLY_LOAD` has a value
+    that torch reads as true, the read raises an error that names the variable (instance_a_7_4.md: 7.4.4). Say what the test
     function does when a read fails.

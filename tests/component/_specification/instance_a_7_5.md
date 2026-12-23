@@ -25,5 +25,4 @@ A.
    and `r_replay` is `t.data_ptr() % a`. If they differ, the function adds a warning that names the input, both
    remainders and `a`, for example
    `FD30.4: the input args[0] has the remainder 0 of its data pointer modulo 512 in the run and 256 in the replay`.
-4. Because `read_inputs()` already validated `read.data_ptrs` ([instance_a_7_4.md](instance_a_7_4.md): 7.4.1), a missing name here indicates a
-   `cast_inputs_of_a()` contract defect and ends the rank via [instance_a_7_3.md](instance_a_7_3.md): 7.3.5.
+4. If `read.data_ptrs` has no entry for the name of a checked tensor, the function raises, and the exception ends the rank ([instance_a_7_3.md](instance_a_7_3.md): 7.3.5). The save writes an entry for each tensor (instance_a_5_3.md: 5.3.6), so a missing name shows a defect, for example a `cast_inputs_of_a()` that changes the structure of the arguments.

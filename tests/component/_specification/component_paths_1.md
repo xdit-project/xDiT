@@ -12,7 +12,7 @@ See [component_paths.md](component_paths.md)
    [component_paths_3.md](component_paths_3.md): 3 gives the rules. Call numbers select single calls, for example `pipe.transformer:3` ([component_paths_6.md](component_paths_6.md): 6).
 
    A path can lead to any of these components, but a call whose inputs contain an object that [requirements_FD.md](requirements_FD.md): FD30.3 does not permit
-   is UNSUPPORTED ([requirements_RL.md](requirements_RL.md): RL60). For example, each call of a diffusers attention processor is UNSUPPORTED in version 1,
+   is UNSUPPORTED ([requirements_RL.md](requirements_RL.md): RL60). For example, a diffusers attention processor cannot be tested in version 1,
    because the attention module, an `nn.Module`, passes itself to the processor as its argument `attn`
    ([attention_processor.py:607-613](../../../../external/diffusers/src/diffusers/models/attention_processor.py#L607-L613),
    diffusers 0.41.0.dev0).

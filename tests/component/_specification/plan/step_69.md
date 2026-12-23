@@ -3,19 +3,19 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md).
 
 1. **Type and goal.** `code`. The step adds the comparison of the outputs of one call on one rank: the check of the
-   output names (TM20 ([requirements_TM.md](../requirements_TM.md))), the structure (TM35), the metrics in float64 (TM10, TM30), the NaN and Inf guards (HL150 ([requirements_HL.md](../requirements_HL.md)),
+   output names ([requirements_TM.md](../requirements_TM.md): TM20), the structure (TM35), the metrics in float64 (TM10, TM30), the NaN and Inf guards ([requirements_HL.md](../requirements_HL.md): HL150,
    TM35) and the tolerance checks.
 2. **Prerequisites.** Step 63 (`harness.Tolerance`). Gate: Step 65 (E65.1, E65.2, E65.6, E65.7; Q69.1).
 3. **Target files.**
    1. `xDiT/tests/component/harness/checks.py` (suggested).
    2. `<harness tests>/test_checks_metrics.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: HL150, TM10, TM20, TM30, TM35, TM40, TM50, PM40.5 ([requirements_PM.md](../requirements_PM.md)),
+   1. Requirements: HL150, TM10, TM20, TM30, TM35, TM40, TM50, [requirements_PM.md](../requirements_PM.md): PM40.5,
       PM40.6, PM50, PM60.
-   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2;
+   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2; [files_new.md](../files_new.md): 3.2.2;
       [instance_a_5_4.md](../instance_a_5_4.md): 5.4.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.2, [instance_a_9.md](../instance_a_9.md): 9.
    3. Facts: [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md).
-   4. Handover notes: [su_checks.md](../../su_checks.md): 6, 9-12; [su_files.md](../../su_files.md): 9.
+   4. Handover notes: [su_checks.md](../../su_checks.md): 6, 9-12.
    5. Entities: E65.1, E65.2, E65.6 and E65.7 (Step 65).
 5. **Answers to single-step questions.**
    1. Q69.1: not answered (asked in Step 65).

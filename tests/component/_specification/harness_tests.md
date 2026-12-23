@@ -1,11 +1,11 @@
 # Tests of the harness
 
 This document describes where the tests of the harness are, how a pytest session runs them, where their helpers are,
-and where the temporary scripts that build the harness are and where they write their data.
+where the temporary scripts that build the harness are and where they write their data, how a test starts ranks, and what the fake runner contains.
 
 ## 1. Scope
 
-1. The tests of the harness itself (HL140), and the tests of the xDiT changes that [index.md](index.md): 2.2.4, permits.
+1. The tests of the harness itself ([requirements_HL.md](requirements_HL.md): HL140), and the tests of the xDiT changes that [index.md](index.md): 2.2.4, permits.
 2. The helpers of these tests that are not tests, for example a fake runner (HL20).
 3. The temporary scripts that build the harness, and their data.
 
@@ -31,7 +31,8 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    3. The tests import the helpers with absolute names, for example `from harness.testing import path_fakes`. Such a
       name resolves in the same way in the pytest process, in the ranks and in the other child processes.
    4. A test that needs a fake runner sets `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:<factory>`
-      ([instance_a_2_2.md](instance_a_2_2.md): 2.2.6).
+      ([instance_a_2_2.md](instance_a_2_2.md): 2.2.6). A test that needs another value of the variable sets that value, for
+      example the name of a factory in its own test module.
 
 ## 3. Sessions and commands
 
@@ -60,7 +61,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    1. Its first statements call `inject_self_to_pythonpath()` (test_definition_1.md: 1.3.2), so that the child processes of the tests import `harness`.
    2. `pytest_plugins = ["pytester"]`, for the tests that run inner pytest sessions.
    3. A `pytest_configure` hook sets the default of `HSA_DISABLE_COREDUMP_ON_EXCEPTION` to `1` with
-      `os.environ.setdefault`, as [tests/conftest.py](../../conftest.py) does for the other tests of xDiT, so that a GPU
+      `os.environ.setdefault`, as tests/conftest.py does for the other tests of xDiT, so that a GPU
       fault writes no core dump into the working tree.
 
    The tests that check which modules an import of `harness` loads skip `harness.conftest`, because pytest imports it
@@ -78,7 +79,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
       a parent directory: pytest then drops the path inside the directory
       ([pytest-subsumed-arguments.md](_facts/pytest-subsumed-arguments.md)). With `--keep-duplicates`, it keeps the
       path.
-   3. A command that names tests of the harness and component tests uses [pytest.ini](../../../pytest.ini) and the
+   3. A command that names tests of the harness and component tests uses pytest.ini and the
       import mode `prepend`. In such a session, two test files with the same name in `cpu/` and in `gpu/` stop the
       collection with "import file mismatch"
       (_facts/pytest-package-local-session.md: facts 4, 6). Nothing prevents
@@ -114,9 +115,36 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
 4. **Data.** The scripts write their data into `harness/_temp/data/`, which git ignores (`harness/_temp/.gitignore`):
    1. `spike/rank<r>/`: the dumps of spike A, one directory for each rank `<r>`. Spike B reads these dumps, compares
       its results with them, and writes no dumps.
-   2. `milestones/`: the data root of M1 and M2. B uses the configuration directory of A (TD115).
+   2. `milestones/`: the data root of M1 and M2. B uses the configuration directory of A ([requirements_TD.md](requirements_TD.md): TD115).
    3. `m3/`: the data root of M3. It is a new root, because the launcher fails when rank logs exist already.
 5. **Deletion.** No script deletes a data directory. When the work of the last run that uses a data directory is
    complete, and not after a failed run, the directory is deleted: `spike/` after spike B, `milestones/` after the last
    run of M1 or M2 that uses it, and `m3/` after M3.
 6. **Disk space.** No script checks the free disk space. If a write fails because the disk is full, the script fails.
+
+## 5. Start of ranks in the tests
+
+The default process group of the ranks needs a master address and a master port (instance_a_2_2.md: 2.2.5.3). This section says which values a test gives, so that two tests or sessions on one node do not use the same port.
+
+1. **A test that starts torchrun** gives `--master_addr=localhost` and `--master_port=<port>`, where `<port>` is the result of `free_port()` (item: 5.5). It never gives the port 0. Reason: torchrun gives the number of the command line to the ranks, so with 0 they get `MASTER_PORT=0` and cannot connect ([torchrun-master-port-zero.md](_facts/torchrun-master-port-zero.md): fact 1).
+2. **A test that starts one rank directly,** without torchrun, gives it the variables of `single_rank_env()` (item: 5.5): `RANK=0`, `LOCAL_RANK=0`, `WORLD_SIZE=1`, `LOCAL_WORLD_SIZE=1`, `MASTER_ADDR=localhost` and `MASTER_PORT=0`.
+   1. With the port 0, the system selects a free port. This works only with a world size of 1, because no other rank must know the port (_facts/torchrun-master-port-zero.md: fact 4).
+   2. The test sets all these variables, also when they exist already. Reason: an import of `xfuser.runner` in the pytest process can leave other values in its environment, and a child process inherits them (_facts/torchrun-master-port-zero.md: fact 6). A test of an invalid environment then removes or replaces only the variable that it tests.
+3. **A test that starts the launcher,** directly or through an inner pytest session, puts the result of `free_port()` as `master_port` into the `args` of the xDiT settings. The launcher gives this value to torchrun (HL120).
+   1. In an inner pytest session, the configuration fixture starts the launcher. The test sets `overrides={"args": {"master_port": <port>}}`.
+   2. A test that starts the launcher process itself sets `master_port` in the `args` of the xDiT settings in the launcher input.
+   3. A and B use the same port. This is correct, because B starts after A ended (_facts/torchrun-master-port-zero.md: fact 3).
+4. **Sessions at the same time.** The tests that start ranks can run while other sessions use the same node, also other sessions of the harness tests. Another process can take the port between `free_port()` and the start of torchrun. Also, the IPv4 probe can miss an IPv6-only listener. A conflict can give `EADDRINUSE` or prevent torchrun from finishing before the time limit ([tcpstore-ipv6-listener-hang.md](_facts/tcpstore-ipv6-listener-hang.md): facts 1-3). The tests do not start such a run again.
+5. **Helpers.** `harness/testing/rendezvous.py` has these functions:
+   1. `free_port() -> int` selects a random port from 29500-30000 and binds a socket to it on all IPv4 addresses. Reason for all addresses: a listener on another address than `localhost` can also stop torchrun ([tcpstore-bind-scope.md](_facts/tcpstore-bind-scope.md): fact 1). Then it closes the socket and returns the port. If the bind fails, it tries another random port of this range. After three failed attempts, it raises the exception of the last bind. The assumption is that the ports of this range are usually free (User's decision);
+   2. `single_rank_env() -> dict[str, str]` returns the variables of item: 5.2. The test adds them to the environment of the child process.
+
+## 6. The fake runner
+
+`harness/testing/fake_runner.py` holds the fake runner, a runner on CPU for the tests of the rank program, of the launcher and of the pytest integration. It follows the contract of instance_a_2_2.md: 2.2.6.1.
+
+1. **Components.** The runner model object `model` has two pipelines, `pipe` and `second_pipe`. Both hold the same `transformer` object. `transformer` has the module list `blocks`, and it calls its blocks one after the other. `pipe` also has a `vae` with the method `decode()`.
+2. **Calls.** `run()` calls `pipe` two times and then `second_pipe` once. Both pipelines call `transformer`. Then `run()` calls `pipe.vae.decode()` directly, not through a pipeline.
+3. **Reasons for this content.** The shared `transformer` gives calls of one object through two paths. A configuration of a best-case test lists it through only one of the pipelines, because the second path is a path error ([requirements_CP.md](requirements_CP.md): CP80.5). The two calls of `pipe` give call numbers above 1. The direct call of `decode()` gives a call without a pipeline around it.
+4. **Values.** The outputs of a component depend only on its inputs, its parameters and the random-number states. One block draws random numbers from the default CPU generator, so a replay gives the same outputs only if the rank restores the states ([requirements_RL.md](requirements_RL.md): RL100). Each rank makes the same calls in the same order.
+5. A test that needs other content, for example a fault on one rank, extends this runner. It does not add a second one.

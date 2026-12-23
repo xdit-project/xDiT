@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       PI10). The procedure follows the answer of Q83.2, and a change of a flag or a deadline that of Q83.5.
 4. **Permission and command rules.**
    1. Ask the user for permission for each `/opt/brr/brr run --gpus 8 -- ...` command, each time
-      (plan.md: 3.5.1).
+      ([plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.1).
    2. Put a plain `timeout` around the pytest command, with the limit of Q83.4. Reason: the launchers bound the
       instances (TD110), and no source defines a limit for the pytest process.
    3. Give the path of the module: `pytest.ini` of xDiT does not collect `tests/component`
@@ -32,7 +32,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       configuration that affects a fresh run between them; a change of the tolerances is the use of UC7.
    7. Run no second session with the same directories at the same time (FD10).
    8. If the milestone needs a change of the xDiT source code, stop and ask the user (HL90;
-      plan.md: 3.5.4).
+      plan_step_spike_milestone.md: 3.5.4).
    9. Before the first request for the permission of item: 4.1, run the tests of the harness on CPU with the command
       that the location of E46.5 gives. All tests must pass. Reason: a defect that a CPU test can show must not cost
       a run on 8 GPUs.
@@ -40,7 +40,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    end to end for these configurations (index.md: 2.1.2).
 6. **What to record and where.**
    1. Reusable results go to the facts database (`_specification/_facts`; follow its `_rules.md`;
-      plan.md: 3.5.3): the run times of the phases of A and B against the deadlines of TD100,
+      plan_step_spike_milestone.md: 3.5.3): the run times of the phases of A and B against the deadlines of TD100,
       the size of the data files, and each behavior of the real model that a later step or a later configuration
       can use.
    2. The tolerances, flags and deadlines that the user decides go into `test_c_wan22_i2v.py`. The edit is part of
@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    deletes the configuration directories (PI60.2.3). Then:
    1. a defect of the harness: report the step that owns the code, and a suggestion. A change of an earlier decision
       is the decision of the user (plan.md: 3.4.2);
-   2. a need for an xDiT change: stop and ask the user (HL90; plan.md: 3.5.4);
+   2. a need for an xDiT change: stop and ask the user (HL90; plan_step_spike_milestone.md: 3.5.4);
    3. a wrong report that does not stop the tests: propose it to the user as a documented limitation (HL70) for
       Step 84;
    4. a tolerance that the model does not meet: the user decides the value or the outcome.

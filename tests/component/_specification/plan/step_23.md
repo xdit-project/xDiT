@@ -9,7 +9,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    the milestone driver and of the data of the milestones (E01.4), which the questions of Steps 29 and 31 use. The
    facts of Steps 03 and 04 give evidence for E23.1 and for the questions of Step 31.
 3. **Shared entities.**
-   1. **E23.1: the load dtype of B and the extension point of IB20 ([requirements_IB.md](../requirements_IB.md)).**
+   1. **E23.1: the load dtype of B and the extension point of [requirements_IB.md](../requirements_IB.md): IB20.**
       1. Fixed by the sources:
          1. IB20: B loads the model in bf16, or in the data type of A if A
             uses a more precise one; after the load, B casts to the reference dtype where the mantissa rule applies,
@@ -134,7 +134,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          1. `end_with_exception()` of `rank_log.py` formats the exception as `f"{type(e).__name__}: {e}"`, with
             `type(e).__name__` alone if `str(e)` raises, and as `"".join(traceback.format_exception(e))` (instance_a_2_7.md: 2.7.2.1).
          2. CALL_EXCEPTION has `reason=<type>: <message> traceback=<text>` "as in the record `exception=`"
-            ([instance_a_5_5.md](../instance_a_5_5.md): 5.5.3). The failure statuses of RL100 ([requirements_RL.md](../requirements_RL.md)) have the same two fields ([instance_a_7_3.md](../instance_a_7_3.md): 7.3.2).
+            ([instance_a_5_5.md](../instance_a_5_5.md): 5.5.3). The failure statuses of [requirements_RL.md](../requirements_RL.md): RL100 have the same two fields ([instance_a_7_3.md](../instance_a_7_3.md): 7.3.2).
          3. `capture.py` and `replay.py` make these texts inside the `except` clause and keep no exception object
             ([instance_a_5_2.md](../instance_a_5_2.md): 5.2.3.3, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.4;
             [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md)).
@@ -153,7 +153,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       1. Fixed by the sources:
          1. `run_phase()` returns the capture, the tracker and the `set[str]` of the case identifiers of the
             UNRESOLVABLE_PATH records ([instance_a_5_1.md](../instance_a_5_1.md): 5.1.5). It uses `runner.model`, the field `cases` of the
-            rank input, `points` and `input_args` (instance_a_5_1.md: 5.1.1-5.1.4), and rank 0 prints the CP85.6 ([requirements_CP.md](../requirements_CP.md))
+            rank input, `points` and `input_args` (instance_a_5_1.md: 5.1.1-5.1.4), and rank 0 prints the [requirements_CP.md](../requirements_CP.md): CP85.6
             records (instance_a_5_1.md: 5.1.3).
          2. The capture needs `instance` and the rank number for the basenames, `config_dir` for `dumped_paths()`, and
             the writer (instance_a_5_2.md: 5.2.3.2, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.1.4).
@@ -228,7 +228,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          values". No source gives a text, and no source gives the content of the warning. Questions: can the
          implementing agent select these texts, so that the tests check only their content? Which content must the
          warning of rank 0 have (candidate: the name of the variable and its value)?
-   6. Step 29. No specification file describes the milestone driver. plan.md: 3.5.2 says only
+   6. Step 29. No specification file describes the milestone driver. [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.2 says only
       that the run command has a plain timeout, because no launcher enforces the deadlines.
       1. **Q29.1.** How the agent starts the driver: with the path of a script, or as a module with `-m`. E01.4
          (Step 01) gives the directory and the name of the driver and says if it is a module of `harness/`; this
@@ -238,7 +238,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          the instance? Evidence: [test_definition_2_1.md](../test_definition_2_1.md): 2.1 defines the configuration
          only as a configuration call of a test module, and the driver runs no pytest. The command line must let
          Step 40 add the instance B and the parameters of B without a change of the interface for A.
-      3. **Q29.3.** How the driver gets N, the torchrun options and the runner flags. Evidence: HL120 ([requirements_HL.md](../requirements_HL.md)) and
+      3. **Q29.3.** How the driver gets N, the torchrun options and the runner flags. Evidence: [requirements_HL.md](../requirements_HL.md): HL120 and
          su_processes.md: 9.2-9.5 give these steps to the launcher, and Step 55
          implements them after this step. The entry `wan2_2.default.gfx950` has no field `num_gpus`
          ([wan2_2.yaml:23-39](../../../../../.ci/benchmark_configs/wan2_2.yaml#L23-L39)), so the launcher computes N
@@ -251,7 +251,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          it, and what does the driver do when the directory holds files of an earlier run? Evidence: a rank log that
          exists makes the rank return 1 (instance_a_2_5.md: 2.5.1.1), and a data file that exists makes its call
          UNSUPPORTED ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.8.2).
-      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of TD100 ([requirements_TD.md](../requirements_TD.md)) are values of the launcher; no source gives a value or a stop procedure for a direct start. [step_30.md](step_30.md): 6.3, [step_40.md](step_40.md): 6.6 and [step_48.md](step_48.md): 6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
+      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of [requirements_TD.md](../requirements_TD.md): TD100 are values of the launcher; no source gives a value or a stop procedure for a direct start. [step_30.md](step_30.md): 6.3, [step_40.md](step_40.md): 6.6 and [step_48.md](step_48.md): 6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
       6. **Q29.6.** The environment of the ranks. Does the driver set `HSA_DISABLE_COREDUMP_ON_EXCEPTION` (TD130 gives
          this to the launcher)? Does it do the checks of `PYTHONOPTIMIZE`, `PET_VIRTUAL_LOCAL_RANK`, `PET_MAX_RESTARTS`
          and `TORCH_FORCE_WEIGHTS_ONLY_LOAD` (su_processes.md: 11.1, 17, 24;
@@ -264,7 +264,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          cover only the permanent modules (harness_tests.md: 4.1-4.2).
    7. Step 30: none. E17.8 (Step 17) gives the rendezvous of the test, and E01.2 (Step 01) gives the place of the
       test file.
-   8. Step 31. plan.md: 3.5.5.1 gives the success criteria of M1; the points below are not in
+   8. Step 31. plan_step_spike_milestone.md: 3.5.5.1 gives the success criteria of M1; the points below are not in
       it.
       1. **Q31.1.** The cases of the run. Evidence: test_definition_2_1.md: 2.1 lists four component paths for
          `wan2_2.default.gfx950`, as the example of a test module. Candidate answer: these four paths.
@@ -277,11 +277,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       4. **Q31.4.** Does M1 succeed when a rank writes FIDELITY_FAILED or a failure status of the fidelity check for
          a call, or when a call gets UNSUPPORTED or CALL_EXCEPTION in place of DUMPED? Evidence: the success criteria
          name only "a fidelity status". Until Step 44, a call whose inputs have views of one storage with different
-         dtypes is UNSUPPORTED ([step_19.md](step_19.md): 6.5), so the answer also decides if M1 succeeds with this state.
+         dtypes is UNSUPPORTED ([step_19.md](step_19.md): 6.5.2 gives this state and an exception), so the answer also decides if M1 succeeds with this state.
       5. **Q31.5.** The results that the agent records as facts. Candidates: the duration of each phase from the
          timestamps of the `phase=` records, against TD100.1; the number of the calls of each case, against
          [test_definition_3_3.md](../test_definition_3_3.md): 3.3.4; the size of the data files; the statuses of each rank.
-5. **Procedure** (plan.md: 3.3.4-3.3.6).
+5. **Procedure** ([plan_step_gate.md](../plan_step_gate.md): 3.3.4-3.3.6).
    1. The agent that runs this step examines each entity of item: 3 against the sources. It shows the user the exact
       list of what is missing, and stops. The user has the specification updated in a specification session. The steps
       that use an entity are blocked until the entity is defined.

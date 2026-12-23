@@ -4,8 +4,6 @@ This file only clarifies item 3.5, see the full [plan.md](plan.md) for anything 
 
 ### 3.5 Spikes and milestones
 
-Read [plant_step_spike_milestone.md](plant_step_spike_milestone.md) only if you're implementing `spike` or `milestone` step.
-
 1. Each run on the real model uses `/opt/brr/brr run --gpus 8 -- ...`.
 2. Each run command has a plain timeout. Before Step 61 no launcher enforces the deadlines; in Steps 61 and 83 the
    timeout bounds the launcher under test and the pytest process.

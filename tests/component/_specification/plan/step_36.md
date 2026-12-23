@@ -9,7 +9,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. Step 13 is passed. Its entities E13.1-E13.5 define the format of a record, which this contract reads and
       appends.
    2. The step depends on no code step, so it can run before the code steps of Stage 1
-      (plan.md: 3.3.6).
+      ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
 3. **Shared entities.**
    1. **E36.1: API of the reader.**
       1. Fixed by the sources:
@@ -160,23 +160,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          types of `after_run_shared()`.
    3. Step 39:
       1. **Q39.1.** A container of the inputs that holds no tensor of the cast: is it the same object in the result,
-         or a copy? Evidence: the contract of instance_a_2_4.md: 2.4.1 gives the rule for
-         tensors only.
+         or a copy? Answered by Step 17: it is a copy, except for an empty `tuple`, because the cast uses `rebuild_inputs()` ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.5.3.2). The gate does not ask this question.
       2. **Q39.2.** su_instance_b.md: 19.2 gives the algorithm of the cast
          (one cast of each whole storage, then `Tensor.set_()` for each view) as a recommendation, without the mark
          of a user decision. Is it the algorithm of version 1? Does the cast find the distinct storages by
-         `storage._cdata`, as [instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.1 does for the save? Evidence: no
+         `storage._cdata`, as instance_a_5_3.md: 5.3.4.1 does for the save? Evidence: no
          source names the identity of a storage for the cast, and `_cdata` is a private attribute of torch.
       3. **Q39.3.** su_instance_b.md: 19.6 requires the cast to keep the conj
          bit of a tensor that it rebuilds. Only a tensor with a complex dtype has the conj bit. If the location of
          E32.4 says that the helper casts no complex dtype, this code never runs. Does the step implement it?
-      4. The rebuild of the containers is E17.5 and E17.6 (Step 17), not a question of this step. E17.6 also
-         says where the rebuild lives and which step implements it first.
+      4. The rebuild of the containers is `rebuild_inputs()` of Step 18 (instance_a_5_3.md: 5.3.5.3), not a question of this step.
    4. Step 40:
       1. **Q40.1.** The test needs a fake runner whose component has at least one floating-point parameter and gets
          at least one floating-point input with fewer mantissa bits than the reference dtype. Otherwise the test
          cannot see the effects of [requirements_IB.md](../requirements_IB.md): IB20 and of RL100.2. Does Step 40 add this to the fake runner of Step 22, and
-         how does the test see the two effects? Evidence: su_harness_tests_new_file.md: 4 gives only the topology of the fake runner, and no source says what its
+         how does the test see the two effects? Evidence: [harness_tests.md](../harness_tests.md): 6 gives only the topology of the fake runner and a block that draws random numbers, and no source says what its
          components compute. Q22.1 (Step 17) gives the components of the fake runner of Step 22, and E32.7 gives
          what the fake runner holds for the discovery; this question asks only what B adds to them. E46.4
          (Step 46) holds the content of the fake runner that the later tests need.
@@ -184,7 +182,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. **Q41.1.** Does M2 use the configuration directory of the run of A of Step 31 (the answer to Q31.2 says what
          stays in it), or does it run A again first? Evidence: B replays the inputs of A, so it needs the rank
          logs and the data files of a complete run of A (RL80, RL100). The definition of M2 in
-         plan.md: 3.5.5.2 does not name the run of A that gives them.
+         [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.5.2 does not name the run of A that gives them.
       2. **Q41.2.** The value of the plain timeout of the run of B. Evidence: the deadlines of TD100.2 are values of the
          launcher, and M2 has no launcher. The answer to Q29.5 gives what the driver does when the timeout ends.
       3. **Q41.3.** Does the milestone driver set `PYTORCH_ALLOC_CONF=expandable_segments:True` for B when none of the
@@ -193,18 +191,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          `PYTORCH_ALLOC_CONF`.
       4. **Q41.4.** The parameters of B in M2: the defaults of [test_definition_4.md](../test_definition_4.md): 4
          (`float32`, `sdpa_efficient`, no cross-attention backend)? Evidence: the definition of M2 in
-         plan.md: 3.5.5.2 names no parameter of B.
+         plan_step_spike_milestone.md: 3.5.5.2 names no parameter of B.
       5. **Q41.5.** Which results does M2 record as facts, for example the duration of each phase against the defaults
          of TD100.2 and the memory for each rank?
       6. **Q41.6.** Does M2 succeed when a rank of B writes FIDELITY_FAILED or a failure status of the fidelity check
          for a call, or CALL_A_NOT_APPROPRIATE or CALL_A_NOT_FOUND? Evidence: the success criteria name "a fidelity
          status" and "REPLAYED" only.
-5. **Procedure** (plan.md: 3.3.4).
+5. **Procedure** (plan_step_gate.md: 3.3.4).
    1. The gate session checks each entity of item: 3 against the sources.
    2. It shows the user the exact list of what is missing for each entity, and stops.
    3. The user has the specification updated in a specification session. A step is blocked only by the entities
       and the questions that it uses: it waits until the table of item: 6 has the location of each such entity, and
-      until the step has the answer to each such question (plan.md: 3.3.5).
+      until the step has the answer to each such question (plan_step_gate.md: 3.3.5).
    4. When an entity is defined, the gate session records the file and the section of its definition in the
       table of item: 6. That location is authoritative for the later steps, also when the file is otherwise an
       outdated hint.

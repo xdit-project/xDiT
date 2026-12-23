@@ -20,7 +20,7 @@ The configuration-(instance-)level errors are reported as case-level error.
 **PM40.** **Passed.** Only the test function of a case sets the "passed" outcome. A case that reaches its test function (PM10) is "passed" if and only if all conditions below hold. Otherwise PM50 applies.
 
    1. **Records.** In each rank log of A and B, the records of the case and of its calls form only sequences that [requirements_HLS.md](requirements_HLS.md): HLS17 permits.
-   2. **No case-level status.** No rank log of A or B has a case-level status record of the case (HLS17.18, HLS17.19, HLS17.21 and HLS17.22).
+   2. **No case-level status.** No rank log of A or B has a case-level status record of the case (HLS17.18-HLS17.19, HLS17.21-HLS17.22).
    3. **No partial pass record.** No rank log of A or B has a case=<case_id> pass=true record (requirements_PI.md: PI30). If all rank logs have it, PM30 skips the case, and the test function does not run.
    4. **Calls.** Each call of the case that has a record in at least one rank log of A or B has these statuses on every rank of A and on every rank of B:
       1. in A, the last status of the call is FIDELITY_PASSED, or FIDELITY_FAILED when the fidelity check override flag of A is set (IA50, IA60);
@@ -28,7 +28,7 @@ The configuration-(instance-)level errors are reported as case-level error.
    
    A call without records on a rank does not meet this condition. So a call that only A has, that only B has (IB10.6), or that only some ranks have, fails the case.
    5. **Outputs.** For each call and each rank, the outputs that A captured and the outputs of the replay in B have exactly the configured names ([requirements_TM.md](requirements_TM.md): TM20) and the same structure, and contain no NaN and no Inf (TM35).
-   6. **Values.** For each call, each rank and each output, the output of A is within the tolerances of the output of the corresponding rank of B, and a value that is not a tensor is equal to its counterpart (TM10).
+   6. **Values.** For each call, each rank and each output, the comparison of A with the corresponding rank of B passes the checks of TM10: each `int`, `bool`, `str` or `None` value is equal to its counterpart, and each other output meets its tolerances.
 
 **PM50.** **Failed.** Every other status combination for a test case, whenever possible still runs tolerances checks, but even if the checks passes, necessary leads to a "failed" test outcome. Failure message MUST list all independent reasons that led to the failure.
 

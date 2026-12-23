@@ -4,7 +4,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 
 1. **Type and goal.** `gate`. Get a complete definition of the launcher contract into the specification before a
    step codes it, and get the answers to the single-step questions of Steps 53-61.
-2. **Prerequisites.** None. The gate can run before the code of Stages 1-3 (plan.md: 3.3.6).
+2. **Prerequisites.** None. The gate can run before the code of Stages 1-3 ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
    1. Some entities below refer to entities of other gate steps: E01.1, E01.2, E01.4 and E01.5 (Step 01), E13.1-E13.5
       (Step 13), E17.8 (Step 17), E23.6 (Step 23), E32.3 and E32.5 (Step 32), E36.1-E36.5 (Step 36), E46.1, E46.2
       and E46.5 (Step 46). The specification session keeps the definitions consistent with them.
@@ -47,7 +47,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             [su_pytest_integration.md](../../su_pytest_integration.md): 8).
          5. `config_dir` is the absolute path of the configuration directory, and the cases are the selected cases in
             the order of `components` (instance_a_2_2.md: 2.2.3).
-      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 55, 58, 59, 60, 61, 76.
       5. User decisions: strict JSON for the xDiT settings (su_processes.md: 9.1).
    2. **E52.2: the encoding and the defaults of the deadlines.**
@@ -66,7 +66,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          `harness.Deadlines` is a frozen dataclass whose fields are a positive `datetime.timedelta` or `None`
          (test_definition_6.md: 6.2); `deadlines` gives the deadlines of A and `reference.deadlines` those of B (test_definition_6.md: 6.3); the
          decorator checks the types and positive values during collection (test_definition_6.md: 6.4).
-      3. Candidate owning file: [processes.md](../processes.md), or test_definition_6.md: 6 (candidate; the user decides).
+      3. Candidate owning file: processes.md, or test_definition_6.md: 6 (candidate; the user decides).
       4. Used by: Steps 56, 58, 59, 61, 63, 76.
       5. User decisions: none.
    3. **E52.3: the ownership of the process tree.**
@@ -114,7 +114,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             2.3.2).
          4. A rank that does not exit after `finished=true` is killed after the deadline of TD100.4
             (su_processes.md: 14.2).
-      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 54, 57, 58, 59, 61, 76.
       5. User decisions: none.
    4. **E52.4: the grace period.**
@@ -133,7 +133,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          4.5; [terminal.py:252-275](../../_prototypes/pytest_integration/terminal.py#L252-L275)); the default
          of the prototype is 5 seconds
          ([terminal.py:39](../../_prototypes/pytest_integration/terminal.py#L39-L39)).
-      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 54, 58, 59, 61, 76, 79.
       5. User decisions: none.
    5. **E52.5: the exit codes and the processing after a defect.**
@@ -164,7 +164,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          4. The order RL10, TD120, TD125, TD150 ([index.md](../index.md): 4.4.3).
          5. After a crash, a hang or an UNSUPPORTED instance, the launcher exits with 0 when it wrote its records
             (TD140; processes.md: 2.3).
-      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 55, 57, 58, 59, 60.
       5. User decisions: the failures of the checks before torchrun are launcher failures
          (su_processes.md: 11.1, 11.3, 17-18, 24).
@@ -178,7 +178,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       2. Fixed by the sources: the launcher "periodically reads these files" (TD110). The constant `_POLL_INTERVAL`
          of the prototype ([terminal.py:46](../../_prototypes/pytest_integration/terminal.py#L46-L46)) is the
          interval of the terminal loop, not of the rank logs.
-      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 58, 59, 79.
       5. User decisions: none.
    7. **E52.7: the channel of the failure reason.**
@@ -198,7 +198,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          error includes the reason (TD140; su_processes.md: 22;
          su_pytest_integration.md: 10). The message of an error of the HL120 steps must reach the user
          (su_processes.md: 9.6).
-      3. Candidate owning file: [processes.md](../processes.md), with the reading side in
+      3. Candidate owning file: processes.md, with the reading side in
          [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 54, 55, 58, 60, 76.
       5. User decisions: none.
@@ -214,7 +214,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          showed the timeout). The defaults of B are 20 minutes for `run` and 10 minutes for `since_last_record`
          (test_definition_6.md: 6.1). The `gloo` backend of the CPU tests has a
          30-minute default (_facts/torch-nccl-barrier-timeout.md: fact 1), so the CPU tests cannot show this behavior.
-      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 56, 58, 59, 61, 84.
       5. User decisions: the limitation is documented and not removed in version 1
          (su_processes.md: 20).
@@ -229,7 +229,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       2. Fixed by the sources: for HANGED the reason names the missed deadline of TD100, and for CRASHED it gives the
          exit code or the signal (TD120.2.1). Each rank log gets the instance-level record (TD120.2). The PM85 warning
          shows the reason. The launcher sees only the exit code of torchrun (su_processes.md: 13).
-      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 56, 57, 58, 59.
       5. User decisions: none.
 4. **Single-step questions.**
@@ -278,9 +278,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       3. **Q61.3.** Which code applies TD115 between A and B in M3? Evidence: TD115 gives this decision to the
          configuration fixture.
       4. **Q61.4.** Does M3 include a run with a forced hang or crash on the real model, to see the stop of GPU
-         processes and the grace period (E52.4)? Evidence: plan.md: 3.5.5.3 says only "the
+         processes and the grace period (E52.4)? Evidence: [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.5.3 says only "the
          launcher runs A, then B".
-      5. **Q61.5.** Which outer time limit does the command of M3 have? Evidence: plan.md: 3.5.2 gives the plain time limit only to the runs before this step, and no source gives a value.
+      5. **Q61.5.** Which outer time limit does the command of M3 have? Evidence: plan_step_spike_milestone.md: 3.5.2 requires a timeout that bounds the launcher under test, but gives no value.
 5. **Procedure.**
    1. The agent that runs this step compares each shared entity of item: 3 with the documents of
       plan.md: 1.
@@ -289,10 +289,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    3. The user has the specification updated in a specification session and answers the single-step questions.
    4. The agent checks each entity again. It writes the file and the section of each definition into the table of
       item: 6, and it writes each answer into the step that uses it: [step_55.md](step_55.md): 5, [step_56.md](step_56.md): 5, [step_57.md](step_57.md): 5, and the milestone
-      [step_61.md](step_61.md): 8 (plan.md: 3.3.4.4). These edits need the approval of the user
+      [step_61.md](step_61.md): 8 (plan_step_gate.md: 3.3.4.4.5). These edits need the approval of the user
       (plan.md: 3.2.8).
    5. A step of Steps 54-61 is blocked only by the entities and the questions of this step that it uses
-      (plan.md: 3.3.5): it waits until the table of item: 6 has the location of each such entity
+      (plan_step_gate.md: 3.3.5): it waits until the table of item: 6 has the location of each such entity
       and the step has the answer to each such question. Step 53 uses none of them. No step codes a provisional
       answer.
 6. **Location table.**

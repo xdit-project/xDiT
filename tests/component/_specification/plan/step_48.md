@@ -5,13 +5,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 1. **Type and goal.** `test`. Test the failure paths of the rank program of A with the fake runner, `gloo` and 2
    ranks that torchrun starts directly: the instance-level UNSUPPORTED, the ends of a rank with the record
    `exception=`, the records of phase=after_run when the replay lists differ, and the lock step of phase=replay
-   after a failure on one rank (HL140 ([requirements_HL.md](../requirements_HL.md))).
-2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, which starts torchrun with the code of E23.6.2.3). Step 29 (the answer to Q29.5). Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of FD30.5 ([requirements_FD.md](../requirements_FD.md))). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7, E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
+   after a failure on one rank ([requirements_HL.md](../requirements_HL.md): HL140).
+2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, which starts torchrun with the code of E23.6.2.3). Step 29 (the answer to Q29.5). Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of [requirements_FD.md](../requirements_FD.md): FD30.5). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7, E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
 3. **Target files.**
    1. `<harness tests>/test_rank_a_failures.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: HL140, HL50, IA40 ([requirements_IA.md](../requirements_IA.md)), IA80, RL30-RL130 ([requirements_RL.md](../requirements_RL.md)), RL65, TD200 ([requirements_TD.md](../requirements_TD.md)), FD30.6,
-      HLS17 ([requirements_HLS.md](../requirements_HLS.md)).
+   1. Requirements: HL140, HL50, [requirements_IA.md](../requirements_IA.md): IA40, IA80, [requirements_RL.md](../requirements_RL.md): RL30-RL130, RL65, [requirements_TD.md](../requirements_TD.md): TD200, FD30.6,
+      [requirements_HLS.md](../requirements_HLS.md): HLS17.
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [instance_a_3_4.md](../instance_a_3_4.md): 3.4, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.5, [instance_a_5_6.md](../instance_a_5_6.md): 5.6, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_6_3.md](../instance_a_6_3.md): 6.3, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.4, [instance_a_10.md](../instance_a_10.md): 10; the definitions that the location tables name for E01.1 and E01.2
       (Step 01), E17.8 (Step 17), E42.1, E42.2 and E42.4 (Step 42), and E46.1, E46.2, E46.4 and E46.5 (Step 46).
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2-3, 12, 19, 21.4, 21.6, 22.5-22.6, 23, 24.1-24.2, 24.7-24.9, and su_harness_tests_new_file.md: 22.3 only for the test of item: 8.3.4.
@@ -94,7 +94,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       4. an exception of the synchronization of step 3 and of step 5 (RL65.4): the record `exception=` with the
          note of instance_a_7_3.md: 7.3.4 in `traceback=`, and the exit code 1;
       5. no rank log of A has PRE_REPLAY or CALL_A_NOT_APPROPRIATE.
-   6. **`TORCH_FORCE_WEIGHTS_ONLY_LOAD=1`** in the environment of ranks that the test starts directly, with the
+   6. **`TORCH_FORCE_WEIGHTS_ONLY_LOAD=1`** in the environment of the ranks, which the test starts with torchrun and without the launcher, with the
       inputs file of Q48.1: the `reason=` of FIDELITY_READ_FAILED names the variable and the error of
       `torch.load()` (su_harness_tests_new_file.md: 24.7;
       instance_a_7_4.md: 7.4.4).

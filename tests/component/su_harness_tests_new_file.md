@@ -12,8 +12,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
    pytest outcomes.
 3. [bugs.md](bugs.md): 0 asks for an explicit list of tests for the behavior across
    ranks.
-4. [future_work/index.md](_specification/future_work/index.md): 2.15.3.5 describes a fake runner: two pipelines with a shared module, a pipeline
-   that the runner calls two times, and a direct call by the runner.
+4. (Empty.)
 5. HL20 permits the tests of the harness to build components themselves.
 6. Ignore the CI layout check ([tests/component/AGENTS.md](AGENTS.md)).
 7. (Empty.)
@@ -55,10 +54,10 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
     CASE_CALLS_MISMATCH in A) and B did not make, and no CALL_A_NOT_FOUND for a call that is open in B
     (component_paths_5.md: 5.5.6) or for a call of a case with a case-level status in B. In B also: the calls of
     the final replay list that are not in the list of A's calls, with the ranks of A without DUMPED and/or with
-    CASE_CALLS_MISMATCH (RL100, [requirements_HLS.md](_specification/requirements_HLS.md): HLS17 row 27).
+    CASE_CALLS_MISMATCH (RL100, [requirements_HLS.md](_specification/requirements_HLS.md): HLS17.27).
 11. The runner factory and its contract
     ([instance_a_2_2.md](_specification/instance_a_2_2.md): 2.2.6). The fake runner
-    of item: 4 follows this contract.
+    ([harness_tests.md](_specification/harness_tests.md): 6) follows this contract.
 12. Tests of the rank program with the fake runner: pre-launch rejection of pre-existing rank logs (TD140, RL10) and
     direct-rank `open(path, "x")` failure ([instance_a_2_5.md](_specification/instance_a_2_5.md): 2.5.1.1); `$`/`$$`/`$local_rank`/`${local_rank}`
     round-trip through `torchrun` (instance_a_2_2.md: 2.2.2); an exception in each phase (the record `exception=`,
@@ -73,7 +72,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
 13. Tests of the launcher steps of HL120 ([su_processes.md](su_processes.md): 9): `nproc_per_node` in `args` together with
     `num_gpus` (the value in `args` wins); `nproc_per_node: auto`; `nnodes: 2`; `node_rank: 1`; a shortened option, for
     example `nnode`; a flag error; and `help: true`. Each error is a launcher failure (TD140).
-14. CALL_A_NOT_APPROPRIATE (HLS17 row 27) in the tests of item: 10 and in the tests of the launcher (both missing DUMPED
+14. CALL_A_NOT_APPROPRIATE (HLS17.27) in the tests of item: 10 and in the tests of the launcher (both missing DUMPED
     and CASE_CALLS_MISMATCH in A). A crash in phase=replay of B before the fidelity check of such a call gives
     FAILED_TO_START to its case when no call of the case has CRASHED or HANGED, because the DUMPED of the call is
     pending (TD120.2.3). A call that already has CALL_A_NOT_APPROPRIATE stays settled.
@@ -81,7 +80,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
     open call from a caught non-`Exception` `BaseException`, [instance_a_8.md](_specification/instance_a_8.md): 8.4.2; TD120.2), also when the rank
     that crashes is the first to pass the barrier at the end of phase=replay and another rank is the last to log its
     last status of phase=replay. Each case of the configuration gets the warning of [requirements_PM.md](_specification/requirements_PM.md): PM85 and no outcome from the crash.
-16. The tests run on CPU only, unless the tested behavior needs a GPU (HL140). The fake runner of item: 4 initializes
+16. The tests run on CPU only, unless the tested behavior needs a GPU (HL140). The fake runner (harness_tests.md: 6) initializes
     the default process group with `gloo` in `initialize()` and sets no device, so the rank program runs in CPU mode
     (instance_a_2_2.md: 2.2.6, [instance_a_2_8.md](_specification/instance_a_2_8.md): 2.8). Name the tests that need a GPU and the reason for each.
 17. The imports of the rank program: in a new interpreter, `import harness.instance_rank`, then check that
@@ -101,8 +100,8 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
 21. Tests of [requirements_FD.md](_specification/requirements_FD.md): FD30 (the module of the data files; [instance_a_5_3.md](_specification/instance_a_5_3.md): 5.3, [instance_a_7_5.md](_specification/instance_a_7_5.md): 7.5; [su_instance_b.md](su_instance_b.md): 19):
     1. Round trips of inputs with a slice at a storage offset, a transpose, an expanded tensor (stride 0), a flat view
        of the same storage and a conj view: the same dtype, device, sizes, strides, storage offset, storage size and
-       storage bytes, one shared storage after the read, and one object for an object that the inputs contain two
-       times.
+       storage bytes, one shared storage after the read, and one object for each tensor, container, generator and PIL image that the inputs contain two
+       times. The generator has its state from the save, and the image has its content from the save.
     2. Views of one storage with two dtypes: no exception of `torch.save()`, one warning, and the tensors of each dtype
        on their own shared storage. Two storages that overlap (a slice of an `UntypedStorage`), and two storages that
        start at the same address with different dtypes: warnings, and separate storages after the read.
@@ -133,7 +132,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
        phase=replay (item: 24);
     7. ABOUT_TO_START and DUMPED with the same `files=`, and the warnings in the record that ends the call ([instance_a_5_2.md](_specification/instance_a_5_2.md): 5.2.4);
     8. UNSUPPORTED for a basename longer than 255 bytes, for an input dtype that is not permitted (including
-       `torch.complex32`), for any input with `t.is_neg()`, for any input with `nbytes % element_size != 0`, for cyclic
+       `torch.complex32`), for any input with `t.is_neg()`, for an input with `nbytes % element_size != 0` and a dtype of instance_a_5_3.md: 5.3.2.5, for cyclic
        containers and uninitialized dataclass fields, for an output tensor that fails `is_supported_tensor()` (a
        quantized dtype, sub-byte integer `torch.int1`, sparse/nested/`meta` tensor, or a `torch.Tensor` subclass other
        than `torch.nn.Parameter`), for `torch.float4_e2m1fn_x2` or `bits*` outputs, and for a data file that exists
@@ -157,9 +156,8 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
     1. HL140: a random rank fails a fidelity check, raises in a replay, or hangs in a replay, and the pytest outcomes
        of all cases of the configuration are correct. A failure on one rank in a call without collectives keeps the
        lock step: the other rank continues with the next call ([instance_a_7_3.md](_specification/instance_a_7_3.md): 7.3.3.4);
-    2. the failures of instance_a_7_3.md: 7.3.1: a missing file, a file that `torch.load()` rejects, corrupt `data_ptrs` /
-       `rng_states` / output leaves validated in [instance_a_7_2.md](_specification/instance_a_7_2.md): 7.2.2, an exception of `cast_inputs_of_a()`, and an exception of
-       `save_outputs()`. Each gives its failure status with `reason=` and `traceback=`; a failure in instance_a_7_2.md: 7.2.2 skips instance_a_7_2.md: 7.2.4, and the barriers of instance_a_7_2.md: 7.2.3, 7.2.5 still run;
+    2. the failures of instance_a_7_3.md: 7.3.1: a missing file, a file that `torch.load()` rejects, an exception of `cast_inputs_of_a()`, and an exception of
+       `save_outputs()`. Each gives its failure status with `reason=` and `traceback=`; a failure in [instance_a_7_2.md](_specification/instance_a_7_2.md): 7.2.2 skips instance_a_7_2.md: 7.2.4, and the barriers of instance_a_7_2.md: 7.2.3, 7.2.5 still run;
     3. the random-number states after the procedure are the states before it, also after an exception of the call
        ([instance_a_7_6.md](_specification/instance_a_7_6.md): 7.6);
     4. the order of the records: in B, all fidelity checks come before the first PRE_REPLAY; CALL_A_NOT_APPROPRIATE
@@ -173,12 +171,11 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
        deterministic order), a value that the walk of TM40 rejects (including a mapping with a non-`str` key, cyclic
        containers, and uninitialized dataclass fields), and a tensor in `result` that fails `is_supported_tensor()`
        (sparse, nested, `meta`, quantized, sub-byte integer, or a `torch.Tensor` subclass other than
-       `torch.nn.Parameter`) are differences, and none crashes the process; an invalid `expected` entry (even under a
-       mismatched key) raises `UnsupportedData`; a device tensor in `expected` is moved to CPU and compared cleanly; a
-       `list` in place of a `tuple` and empty containers are equal under leaf-only TM40 flattening;
+       `torch.nn.Parameter`) are differences, and none crashes the process; a NumPy array and a PIL image in `result` are equal to the tensors of their conversion in `expected`, and an array that torch cannot represent is a difference; a one-element tensor with a stride other than 1 is compared without an exception; a device tensor in `expected` is moved to CPU and compared cleanly; a
+       `list` in place of a `tuple` and an extra empty container that changes no output name are equal under leaf-only TM40 flattening;
     6. the warnings of the alignment check (instance_a_7_5.md: 7.5; item: 21.3 tests the check itself) are in the record that ends
        the procedure, and PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE have none (instance_a_7_2.md: 7.2.8);
-    7. a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in the environment of a rank that the test starts directly: the
+    7. a read with `TORCH_FORCE_WEIGHTS_ONLY_LOAD=1` in the environment of ranks that the test starts with torchrun, without the launcher: the
        `reason=` of the failure status names the variable and the error of `torch.load()` ([instance_a_7_4.md](_specification/instance_a_7_4.md): 7.4.4). The inputs
        file of the test must hold a type that the weights-only unpickler rejects, for example a `torch.Generator`: a
        file with only tensors and values of the built-in types loads also with `weights_only=True`

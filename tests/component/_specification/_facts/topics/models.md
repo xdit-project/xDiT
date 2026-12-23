@@ -25,3 +25,22 @@ The diffusers LTX-2 pipelines of the xDiT LTX-2.x runners deep-copy the schedule
 
 1. Wrapping `scheduler.step` changes each call of that LTX-2 pipeline and counts its audio steps.
 2. Affected-code lists for owner copies include the LTX-2.x runners but not the current Cosmos3 runner.
+
+## component-argument-types.md
+
+Component calls take tensors, plain values, `tuple`, `list`, `dict` and few dataclasses; whole pipelines also take generators and images, and only a few return tensors: the Wan pipeline returns a NumPy array.
+
+1. LTX-2 pipelines, and Krea2 and Ideogram4 with `--output_type`, return tensors and take generators or images.
+2. Embedding modules take `torch.dtype`, and rotary embeddings take `torch.device`.
+3. No input dataclass has `field(init=False)` or `__post_init__()`.
+4. Qwen-Image-2.1 caches and flex-attention masks have no general walk rule.
+5. CausalWan calls change their cache arguments in place.
+6. Image helpers take PIL images and can return PIL images or NumPy arrays.
+
+## set-timesteps-encoder-types.md
+
+Pipelines pass NumPy arrays and `torch.device` to `scheduler.set_timesteps()`, and `vae.encode()` and LLM text encoders return objects that are not tensors.
+
+1. A harness without `torch.device` inputs rejects the tested `set_timesteps()` arguments and those of Wan I2V.
+2. A walk restricted to plain leaves rejects the distribution in `AutoencoderKL.encode()` and `AutoencoderKLWan.encode()`.
+3. The tested Qwen3 and Mistral models returned a cache by default, unlike the tested UMT5 encoder.

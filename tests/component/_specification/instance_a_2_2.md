@@ -59,7 +59,7 @@ See [instance_a.md](instance_a.md)
    1. `LOCAL_RANK`: the rank number in the name of the rank log (RL10);
    2. `LOCAL_WORLD_SIZE`: W of the record `started=true` (RL30);
    3. the variables that `torch.distributed` reads, for example `RANK`, `WORLD_SIZE`, `MASTER_ADDR` and
-      `MASTER_PORT`. With `RANK` set, the import of `xfuser.runner` does not change them
+      `MASTER_PORT`. With a non-empty `RANK`, the import of `xfuser.runner` does not change them
       ([runner.py:18-22](../../../xfuser/runner.py#L18-L22)).
 
    The rank imports `harness` through the `PYTHONPATH` that it inherits through the launcher and torchrun
@@ -85,9 +85,8 @@ See [instance_a.md](instance_a.md)
          them with the parser of `xdit` before the ranks start (HL120).
    2. **Resolution.** `instance_rank.py` reads the variable only as `os.environ.get("XDITTEST_RUNNER_FACTORY")`
       ([instance_a_2_6.md](instance_a_2_6.md): 2.6.1.1). `load_factory(spec: str | None)` of `xdit_runner.py` returns `xFuserModelRunner` from
-      `xfuser.runner` when `spec is None`. Otherwise it splits `spec` on exactly one `:`, rejects an empty or relative
-      module name or empty qualified name with `ValueError`, imports the module, walks `.split(".")` with `getattr()`,
-      and checks `callable(factory)`. The rank calls `load_factory()` after `process_setup()`, because the default
+      `xfuser.runner` when `spec is None`. Otherwise it raises `ValueError` if `spec` does not have exactly one `:` (also for `""`), or if the module name is empty or relative, or if the qualified name is empty. Then it imports the module, walks `.split(".")` of the qualified name with `getattr()`,
+      and raises `TypeError` if the result is not callable. An exception of the import or of `getattr()` leaves the function unchanged. The rank calls `load_factory()` after `process_setup()`, because the default
       factory module `xfuser.runner` imports torch (instance_a_2_3.md: 2.3.3). `build_runner(namespace, factory=None)` defaults to
       `xFuserModelRunner` when `factory is None` ([instance_a_3_3.md](instance_a_3_3.md): 3.3), so the API that benchmarks use (HL100) does not read
       the variable.

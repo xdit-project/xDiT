@@ -8,19 +8,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    E32.1, E32.3, E32.5, E32.6 and E32.7. Step 17 for E17.8. Step 01 for E01.1, E01.2 and E01.4.
 3. **Target files.**
    1. `<harness tests>/test_rank_a_then_b.py` (suggested; location from Step 01).
-   2. The fake runner of Step 22 (suggested; location from Step 01), only for the additions of the answer to
-      Q40.1.
-   3. The permanent modules of E23.6.2.3 (Step 23; [harness_tests.md](../harness_tests.md): 4.2), which
+   2. The fake runner of Step 22, `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: [harness_tests.md](../harness_tests.md): 2.5.4), only for the additions that E32.7 and the answer to
+      Q40.1 require.
+   3. The permanent modules of E23.6.2.3 (Step 23; harness_tests.md: 4.2), which
       Step 29 creates, and the milestone driver `harness/_temp/milestone_driver.py` (mandated:
       harness_tests.md: 4.1). Step 29 builds the rank input of A only. This step adds
       the rank input of B to these modules, and only the command-line option for B to the driver.
    4. `xDiT/tests/component/harness/testing/instance_runs.py` (suggested), for the helper of item: 6.7.
 4. **Authoritative references.**
-   1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL140, IB10 ([requirements_IB.md](../requirements_IB.md)), IB18, IB20, IB40, IB50, RL80 ([requirements_RL.md](../requirements_RL.md)), RL90,
-      RL100, RL120, RL130, TD115 ([requirements_TD.md](../requirements_TD.md)), HLS17 rows 2, 5, 6, 10 and 15 ([requirements_HLS.md](../requirements_HLS.md)).
+   1. Requirements: [requirements_HL.md](../requirements_HL.md): HL20, HL140, [requirements_IB.md](../requirements_IB.md): IB10, IB18, IB20, IB40, IB50, [requirements_RL.md](../requirements_RL.md): RL80, RL90,
+      RL100, RL120, RL130, [requirements_TD.md](../requirements_TD.md): TD115, [requirements_HLS.md](../requirements_HLS.md): HLS17.2, HLS17.5-HLS17.6, HLS17.10, HLS17.15.
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_9.md](../instance_a_9.md): 9.
    3. Handover notes: [su_processes.md](../../su_processes.md): 11;
-      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 4-5, 11, 16.
+      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 5, 11, 16.
    4. Gate locations: E32.1, E32.3, E32.5, E32.6, E32.7 (Step 32); E17.8 (Step 17); E01.1, E01.2, E01.4
       (Step 01). The command of torchrun comes from the builder of Step 29 (E23.6, Step 23). The answers to
       Q29.1-Q29.8 are in [step_29.md](step_29.md): 5.
@@ -47,7 +47,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    3. The test checks for each rank of B:
       1. the exit code 0 of torchrun, `started=true world_size=<N>` and `finished=true` (RL30, RL130);
       2. for each call of the final replay list: DUMPED, PRE_FIDELITY, FIDELITY_PASSED, PRE_REPLAY with `file=`,
-         and REPLAYED with the same `file=`, in this order (RL100; HLS17 rows 2, 5, 6, 10 and 15);
+         and REPLAYED with the same `file=`, in this order (RL100; HLS17.2, HLS17.5-HLS17.6, HLS17.10, HLS17.15);
       3. the files of the field `files=` of each DUMPED record of B do not exist after the run (RL120;
          instance_a_7_2.md: 7.2.7);
       4. the file of the field `file=` of each REPLAYED record exists, and `read_outputs()` reads it
@@ -62,7 +62,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       test session.
    7. The code that runs A and then B in one configuration directory is a helper in `harness/testing/instance_runs.py` (harness_tests.md: 2.5). Step 49 uses this helper.
    8. The test does not cover: failures of a rank (Steps 48 and 49), the launcher and TD150 (Steps 59 and 60), the
-      IB80 checks (Step 43), FD30.5 ([requirements_FD.md](../requirements_FD.md)) (Step 44), and the dtype audit of IB30 (Step 45).
+      IB80 checks (Step 43), [requirements_FD.md](../requirements_FD.md): FD30.5 (Step 44), and the dtype audit of IB30 (Step 45).
 7. **Estimated production code lines.** About 20 lines for the rank input of B in the permanent modules of E23.6.2.3,
    and a few lines for the command-line option for B in the driver (plan.md: 3.1.2). The additions
    to the fake runner are test infrastructure.

@@ -44,7 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. The memory of the ranks and the result of the build and the run are also evidence for M2 (Step 41).
    4. When the step is complete, delete `harness/_temp/data/spike/` (harness_tests.md: 4.5). After a failed run, keep the dumps.
 7. **What to do on failure.** The rules of step_03.md: 7 apply. If B cannot build or run without a change of
-   xDiT, stop and ask the user (HL90; plan.md: 3.5.4).
+   xDiT, stop and ask the user (HL90; [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.4).
 8. **Answers to single-step questions.**
    1. Q04.1: in B mode only, before the first `import torch`, the script sets `sys.modules[name] = None` for each
       blocked package, so that its import raises `ImportError`. Blocked: `aiter`, `flash_attn`,

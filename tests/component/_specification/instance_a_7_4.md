@@ -13,18 +13,16 @@ run or of an earlier replay. Reason: `MaskMetaCache` of xDiT matches its entries
 ([attention_mask.py:75](../../../xfuser/model_executor/layers/attention_mask.py#L75-L75)), so a tensor that changes in
 place can give stale metadata.
 
-1. **`read_inputs(path, *, cpu_mode: bool | None = None) -> ReadInputs`.** `ReadInputs` is a dataclass of
+1. **`read_inputs(path) -> ReadInputs`.** `ReadInputs` is a dataclass of
    `data_files.py` with the fields `args: tuple`, `kwargs: dict`, `rng_states: RngStates` ([instance_a_2_8.md](instance_a_2_8.md): 2.8.3.1) and
    `data_ptrs: dict[str, int]` (the data pointers of the input tensors in the run, with the names of the inputs,
-   [instance_a_5_3.md](instance_a_5_3.md): 5.3.6). The read gives no `map_location` to `torch.load()`, so each tensor gets the device that it had in the
-   run ([requirements_FD.md](requirements_FD.md): FD30.1, instance_a_2_8.md: 2.8.3). Before returning, `read_inputs()` validates:
-   1. `data_ptrs` has an `int` entry for every input tensor name produced by walking `args` and `kwargs` (instance_a_5_3.md: 5.3.7);
-   2. `rng_states` is a 2-tuple `(cpu_state, cuda_state)` whose CPU state is a 1-D CPU `uint8` tensor of valid size and, when `cpu_mode` is provided (from `device.is_cpu_mode()` in [requirements_RL.md](requirements_RL.md): RL100.2), whose `cuda_state` is `None` in CPU mode or a 1-D CPU `uint8` tensor in GPU mode. Any validation failure raises so RL100.2 records FIDELITY_READ_FAILED or REPLAY_READ_FAILED instead of crashing in RL100.4 or wasting GPU memory in `cast_inputs_of_a()`.
-2. **`read_outputs(path) -> dict[str, object]`.** The result maps the output names of [requirements_TM.md](requirements_TM.md): TM40 ([test_definition_5_2.md](test_definition_5_2.md): 5.2) to the leaves, whatever form of the outputs file [files.md](files.md) defines. The read gives `map_location="cpu"` to `torch.load()`. Before returning, `read_outputs()` validates that every key is a `str`, every tensor leaf satisfies `is_supported_tensor()` ([instance_a_5_4.md](instance_a_5_4.md): 5.4.1), and every other leaf is a permitted TM40 leaf type (`float`, `int`, `bool`, `str`, or `None`); a corrupt file thus raises in RL100.2 (FIDELITY_READ_FAILED) instead of crashing the rank in RL100.6. Reasons for `map_location="cpu"`: the comparison of [instance_a_7_7.md](instance_a_7_7.md): 7.7 runs on the CPU, the outputs of the read then use no device memory during the replay, and FD30.2 does not keep the device of an output. The pytest part reads the outputs with the same function ([instance_a_9.md](instance_a_9.md): 9).
+   [instance_a_5_3.md](instance_a_5_3.md): 5.3.6). The fields are the values of the keys of the inputs file ([files_new.md](files_new.md): 3.2.1). The read gives no `map_location` to `torch.load()`, so each tensor gets the device that it had in the
+   run ([requirements_FD.md](requirements_FD.md): FD30.1, instance_a_2_8.md: 2.8.3).
+2. **`read_outputs(path) -> dict[str, object]`.** The result is the root `dict` of the outputs file (files_new.md: 3.2.2). It maps the output names of [requirements_TM.md](requirements_TM.md): TM40 ([test_definition_5_2.md](test_definition_5_2.md): 5.2) to the leaves. The read gives `map_location="cpu"` to `torch.load()`. Reasons for `map_location="cpu"`: the comparison of [instance_a_7_7.md](instance_a_7_7.md): 7.7 runs on the CPU, the outputs of the read then use no device memory during the replay, and FD30.2 does not keep the device of an output. The pytest part reads the outputs with the same function ([instance_a_9.md](instance_a_9.md): 9).
 3. **`torch.load()`.** Both reads go through one helper of `data_files.py`, which opens `path` with `open(path, "rb")`
    and passes the file object to `torch.load(file, weights_only=False)` (FD30: the data files are not a security
-   boundary). A missing file thus raises `FileNotFoundError` directly, before `torch.load()`. A file that does not have
-   the form of files.md makes the read raise.
+   boundary). A missing file thus raises `FileNotFoundError` directly, before `torch.load()`.
+   1. **No checks of the content.** The harness reads only files that it wrote, and it assumes that they did not change. Thus the reads do not check the content, and an exception leaves the read as it is, with the one exception of item: 7.4.4. If a file is damaged, an exception can also occur later, for example when the rank sets the random-number states, or the values can differ without an exception (User's decision). Reason: without a signature, a check finds only some kinds of damage ([load-misses-changed-bytes.md](_facts/load-misses-changed-bytes.md): fact 1), and no use case needs one.
 4. **`TORCH_FORCE_WEIGHTS_ONLY_LOAD`.** When this environment variable has a value that torch reads as true,
    `torch.load()` uses `weights_only=True` also for a call with `weights_only=False`
    ([serialization.py:1479-1494](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1479-L1494),
@@ -35,7 +33,7 @@ place can give stale metadata.
    exception of `torch.load()`, with that exception as its cause (`raise ... from`).
    1. Reason for a new exception and not a note: the field `reason=` has only `<type>: <message>`, which shows no note
       ([instance_a_5_6.md](instance_a_5_6.md): 5.6.2.1). The message keeps the type and the message of the exception of `torch.load()`, because the
-      read can also fail for another reason while the variable is set, for example for a corrupt file.
+      read can also fail for another reason while the variable is set, for example for a file that is not complete.
    2. The launcher fails when the variable has such a value ([processes.md](processes.md)). Thus this message serves
       the reads without the launcher, for example the reads of the pytest part in a rerun, or a rank that a test of the
       harness starts directly.

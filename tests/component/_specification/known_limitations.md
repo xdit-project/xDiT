@@ -4,39 +4,44 @@ This file lists known limitations that aren't listed as a future work item in `.
 
 ## 1 The cosine metric is reported but never checked
 
-The harness computes `cosine` for each tensor output and writes it to the metrics file, but the pass or fail result depends only on `max_abs` and `rel_l2`. The outcome field of `cosine` is `reported`, never `passed` or `failed`. A deviation that only a cosine check would show (for example a norm change with the same direction) cannot fail a case.
+The harness reports the cosine similarity but does not check it against a tolerance.
 
 Backlinks:
-1. [checks.md](checks.md): 5.5
-2. [files.md](files.md): 9.3.2.8
-3. [requirements_TM.md](requirements_TM.md): TM10
+1. [requirements_TM.md](requirements_TM.md): TM10
 
 ## 2 The output comparison ignores several tensor and container properties
 
-The comparison does not look at strides, memory format, storage offset, device, conj and neg bits, tensor versus `Parameter`, `requires_grad`, container types or empty containers. Two outputs that differ only in these properties compare equal. The alignment check also skips 0-element tensors and tensors that B's cast creates, so an alignment change on them is not reported.
+The comparison does not look at strides, memory format, storage offset, device, conj and neg bits, tensor versus `Parameter`, `requires_grad`, container types or empty containers. It also does not see that one output is a NumPy array or a PIL image and the other is a tensor with the same dtype, sizes and bytes, and it does not see the color table of an image with a palette or the mode of an image, for example RGB against YCbCr with the same bytes, because the harness converts arrays and images to tensors before the comparison ([component-argument-types.md](_facts/component-argument-types.md): fact 10). These differences alone do not cause a fidelity mismatch if the output names and the compared leaves stay the same. Equal boolean values can have different bytes: the tensor of an image of the mode `1` has the byte 255 for a true value, and other boolean tensors normally have the byte 1, so the fidelity check, which compares the bytes, finds a difference between them ([save-implicit-state.md](_facts/save-implicit-state.md): fact 4). The alignment check also skips 0-element tensors and tensors that B's cast creates, so an alignment change on them is not reported.
 
 Backlinks:
 1. [instance_a_7_7.md](instance_a_7_7.md): 7.7.3
 2. [instance_a_7_5.md](instance_a_7_5.md): 7.5.2
+3. [test_definition_5_2.md](test_definition_5_2.md): 5.2.2.1
 
 ## 3 Calls with unsupported argument or output types are UNSUPPORTED
 
-Only exact `torch.Tensor` and `torch.nn.Parameter` objects (strided, not nested, on CPU or CUDA), numbers, booleans, `None`, strings and nested lists, tuples, mappings and plain dataclass instances can cross the file boundary. A call with any other input or output is UNSUPPORTED and is not compared. Examples: `nn.Module` inputs, sparse, nested, `meta`, `DTensor` and `FakeTensor` tensors, mappings with non-`str` keys, `set` or `frozenset` containing tensors, `BaseOutput`, cyclic containers, dataclass fields that raise `AttributeError`. Coverage can therefore shrink for components with such arguments, and the report shows only UNSUPPORTED.
+If a call has an input or an output of a type that the harness does not permit, the rank has no data of this call to compare. The call gets UNSUPPORTED, or CALL_EXCEPTION if the call or the device synchronization directly after it raises an exception ([requirements_RL.md](requirements_RL.md): RL60, RL65.1). The case of this component then cannot pass: it gets an error if no pair of ranks has data of the case, and otherwise it fails ([requirements_PM.md](requirements_PM.md): PM20, PM40.4, PM50). If only a replay returns such an output, the fidelity check gives FIDELITY_FAILED, and the replay of the inputs of A gives REPLAY_WRITE_FAILED.
+
+1. Inputs and outputs can contain exact `torch.Tensor` and `torch.nn.Parameter` objects (strided, not nested, on CPU or CUDA), and `float`, `int`, `bool`, `str` and `None` values.
+2. Only inputs can also contain `torch.Generator` objects. The containers of the inputs are exact `tuple`, `list`, `dict`, `OrderedDict` and `defaultdict` objects, named tuples and dataclass instances that are not mappings.
+3. Inputs can contain PIL images, but no NumPy arrays. Outputs can contain both, except an array or an image that torch cannot represent (for example an array of strings or of objects, or an image of the mode `I;16B`) and an instance of a subclass of `numpy.ndarray`, for example a masked array. The containers of the outputs are tuples, lists, mappings and dataclass instances, also subclasses.
+4. Examples of values that are not permitted: `nn.Module` inputs; sparse, nested, `meta`, `DTensor` and `FakeTensor` tensors; mappings with keys that are not `str`; a `set` or a `frozenset`; a `BaseOutput` as an input; cyclic containers; dataclass fields that raise `AttributeError`; `torch.dtype` and `torch.device` objects.
+5. Known arguments of xDiT and diffusers components that are not permitted (component-argument-types.md: facts 1, 6, 8; [set-timesteps-encoder-types.md](_facts/set-timesteps-encoder-types.md): fact 1): `torch.dtype` and `torch.device` arguments of some embedding modules, a `torch.device` and, in some pipelines, a NumPy array in `set_timesteps()` of a scheduler, the `torch.device` of `encode_prompt()` and the `torch.dtype` and `torch.device` of `prepare_latents()` in the Wan I2V pipeline, a `torch.Size` in an upsampling block of the diffusers UNet, `QwenImage21KVCache` of the Qwen-Image-2.1 transformer, `BlockMask` of flex attention, and `MiniMaxH3VSAMetadata`.
+6. The walk over the inputs does not look inside a permitted value that is not a container, and of a mapping it sees only the items. A tensor in one of these places gets no check, and B does not cast it: the `info` dictionary of a PIL image, an attribute of an instance of a subclass of `float`, `int` or `str`, an attribute of an `OrderedDict`, and the `default_factory` of a `defaultdict`. The copy of an `OrderedDict` for the cast or for a clone also does not have the attributes of the original. No xDiT or diffusers component with such an input is known.
+7. Known outputs of diffusers and transformers components that are not permitted (set-timesteps-encoder-types.md: facts 2-3): the `DiagonalGaussianDistribution` that `encode()` of `AutoencoderKL` and of `AutoencoderKLWan` returns, and the `DynamicCache` that some text encoders return with their default arguments, for example the tested Qwen3 and Mistral models.
 
 Backlinks:
-1. [unsupported.md](unsupported.md): 2.2
-2. files.md: 7.3-7.5
-3. [test_definition_5_2.md](test_definition_5_2.md): 5.2.2
-4. TM40
-5. [requirements_RL.md](requirements_RL.md): RL60
-6. [requirements_FD.md](requirements_FD.md): FD30.3
-7. [instance_a_5_3.md](instance_a_5_3.md): 5.3.2.2
-8. instance_a_5_3.md: 5.3.7
-9. [instance_a_5_4.md](instance_a_5_4.md): 5.4.1
+1. test_definition_5_2.md: 5.2.2
+2. TM10, TM40
+3. RL60
+4. [requirements_FD.md](requirements_FD.md): FD30.3
+5. [files_new.md](files_new.md): 3.3-3.4
+6. [instance_a_5_3.md](instance_a_5_3.md): 5.3.2.2, 5.3.7
+7. [instance_a_5_4.md](instance_a_5_4.md): 5.4.1
 
 ## 4 Tensors with unsupported dtypes or flags are UNSUPPORTED
 
-Input tensors with a dtype outside the permitted list (for example `torch.complex32`, quantized dtypes, `bits*` dtypes, integer dtypes narrower than 8 bits), tensors with the neg bit, and tensors whose storage size is not divisible by the element size make the call UNSUPPORTED. Quantized tensors, sub-byte integer dtypes and `torch.float4_e2m1fn_x2` cannot be saved or compared as outputs, so a call that returns them is UNSUPPORTED. No part of the harness supports quantized tensors.
+Input tensors with a dtype outside the permitted list (for example `torch.complex32`, quantized dtypes, `bits*` dtypes, integer dtypes narrower than 8 bits), tensors with the neg bit, and tensors of a dtype of instance_a_5_3.md: 5.3.2.5 whose storage size is not divisible by the element size make the call UNSUPPORTED. The harness also rejects output tensors that are quantized or have a sub-byte integer dtype, the dtype `torch.float4_e2m1fn_x2` or a `bits*` dtype, so a call that returns them is UNSUPPORTED. No part of the harness supports quantized tensors.
 
 Backlinks:
 1. instance_a_5_3.md: 5.3.2.4-5.3.2.5, 5.3.3
@@ -73,9 +78,9 @@ Backlinks:
 Backlinks:
 1. requirements_appendix_a.md: `check_roots()`
 
-## 8 Diffusers attention processors cannot be tracked
+## 8 Diffusers attention processors cannot be tested
 
-The attention module passes itself (an `nn.Module`) as the argument `attn` to the processor, and the input check FD30.3 does not permit it. Every processor call is UNSUPPORTED in version 1. The same holds for any component whose call inputs contain a non-permitted object.
+The attention module passes itself (an `nn.Module`) as the argument `attn` to the processor, and the input check FD30.3 does not permit it. The same holds for any component whose call inputs contain a non-permitted object (item: 3). Some processors of diffusers are modules with their own `__call__()`, which does not run the module hooks, for example `IPAdapterAttnProcessor2_0`. The harness does not see their calls, so their case gets NOT_REACHED ([processor-misses-hooks.md](_facts/processor-misses-hooks.md): facts 1-2). No xDiT code loads these processors.
 
 Backlinks:
 1. [component_paths_1.md](component_paths_1.md): 1.1
@@ -173,16 +178,16 @@ Backlinks:
 1. component_paths_4.md: 4.2.4.1
 2. component_paths_5.md: 5.1.5
 
-## 20 Reuse runs check stored data, not the current code or settings
+## 20 A rerun checks stored data, not the current model execution
 
-When a configuration directory holds unfinished states, the fixture prints a warning and runs neither A nor B. Changes to the xDiT code or settings since the stored run are not tested, and there is no fingerprint check, so the user must clean the directory by hand. The harness does not track run scope: the user must not request a rerun after changing the `-k` selection or node ID, or the code or configuration.
+A rerun uses the files of an earlier fresh run and starts neither A nor B. The user can change the tolerances. A request for a rerun is correct only if the fresh run ran to its end and covered the selected cases, and if nothing changed that affects a fresh run. The harness does not check that the stored data match the request. Without `--xdit_allow_rerun`, the harness does a fresh run.
 
 Backlinks:
-1. files.md: 5.3-5.5
+1. [requirements_PI.md](requirements_PI.md): PI10, PI40
 2. [requirements_UC.md](requirements_UC.md): UC7
 3. HL15
 4. TM70.2
-5. [requirements_PI.md](requirements_PI.md): PI60.2.2
+5. PI60.2.2-PI60.2.3
 
 ## 21 A fresh run deletes the data of unselected cases
 
@@ -193,10 +198,10 @@ Backlinks:
 
 ## 22 Parallel sessions are not prevented
 
-The configuration lock is held only by the pytest process, not by the supervisor, launchers or workers. If pytest dies, the lock is released at once while surviving processes can keep writing for up to the grace period (indefinitely after SIGKILL of the supervisor), and a new session can clean the directory meanwhile. The harness does not prevent two sessions on the same data or metrics directory; the exclusive `"x"` open catches only a name collision. Configuration name uniqueness is checked only among modules imported by one session.
+The harness has no configuration lock. If a new session starts while processes of an earlier session still write to the same data directory, the new session can delete their files. The harness does not prevent two sessions on the same data or metrics directory; the exclusive `"x"` open catches only a name collision. Configuration name uniqueness is checked only among modules imported by one session.
 
 Backlinks:
-1. files.md: 6.2.6
+1. PI60.2.3
 2. FD10
 3. TD70
 4. [test_definition_7.md](test_definition_7.md): 7.4.4
@@ -263,7 +268,7 @@ Backlinks:
 
 ## 30 A crash or hang in `phase=cleanup` gives no case outcome
 
-Only a warning ([requirements_PM.md](requirements_PM.md): PM85) is issued.
+Only a warning (PM85) is issued.
 
 Backlinks:
 1. RL125
@@ -378,7 +383,7 @@ Backlinks:
 2. A command that names both harness tests and component tests can fail collection with "import file mismatch" for same-named files in `cpu/` and `gpu/`; nothing prevents it.
 3. The prototype module `harness.py` and the package `harness/` share a name, so one session must not collect both; `tests/component/conftest.py` excludes `_prototypes`, and prototype tests run only by hand from `_prototypes/pytest_integration/`.
 4. `--ff`, `--nf`, `pytest-xdist` and random-order plugins are not supported: a configuration's cases can run in two parts, the fixture then starts twice, and the second part gets "error".
-5. `make_test` must list pairs grouped by configuration, with the same failure if not; the document does not say that `make_test` enforces it.
+5. The cases of a configuration class must run together. A second start of the configuration fixture in one session gives an error (TD70, TD85).
 6. Selection by a node ID with nested brackets is not verified, `-k` matches substrings (so `-k gfx950` selects every matching configuration), does not distinguish case-only differences, and non-ASCII paths must be given in encoded form.
 
 Backlinks:
@@ -413,7 +418,6 @@ Backlinks:
 5. [plan.md](plan.md): Introduction
 6. plan.md: 1.1.4
 7. plan.md: 2.3-2.4
-8. plan.md: 3.5.5.1-3.5.5.2
 9. [test_definition_3_1.md](test_definition_3_1.md): 3.1.2
 
 ## 45 Test definitions are validated only partly
@@ -453,15 +457,15 @@ Backlinks:
 
 ## 47 Pickling of intercepted objects can fail
 
-While the interceptions are installed, which is until the rank ends (component_paths_5.md: 5.1.4), the default pickling of `pickle.dumps()` and `torch.save()` fails for an intercepted object, also inside other data: for a module with the hooks of the tracker (component_paths_5.md: 5.2), because the hooks are local functions; for an object whose class the tracker swapped (component_paths_5.md: 5.3), because pickle finds the original class under the name of the subclass; for the owner object of an attribute wrapper (component_paths_5.md: 5.4), because pickle cannot save the wrapper by its name. A class that defines its own pickling, for example with `__reduce__`, `__reduce_ex__` or `__getstate__`, avoids these errors only if the result leaves out the hooks, the wrapper and the subclass; a `__reduce__` that returns `type(self)` names the subclass and fails. Code under test that pickles such an object fails. A save of the harness fails in the same way if the data that it pickles still holds such an object, for example a non-mapping dataclass (FD30.3, TM40) whose instance dictionary holds an attribute wrapper. Whether the saves pickle such a dataclass itself or only its field values is open ([plan/step_17.md](plan/step_17.md), E17.2 and E17.5). The status of the call then follows instance_a_5_5.md: 5.5: UNSUPPORTED if the call returns, CALL_EXCEPTION if it raises, and REPLAY_WRITE_FAILED for the save of the outputs in the replay of B (instance_a_5_4.md: 5.4.4).
+While the interceptions are installed, which is until the rank ends (component_paths_5.md: 5.1.4), the default pickling of `pickle.dumps()` and `torch.save()` fails for an intercepted object, also inside other data: for a module with the hooks of the tracker (component_paths_5.md: 5.2), because the hooks are local functions; for an object whose class the tracker swapped (component_paths_5.md: 5.3), because pickle finds the original class under the name of the subclass; for the owner object of an attribute wrapper (component_paths_5.md: 5.4), because pickle cannot save the wrapper by its name. A class that defines its own pickling, for example with `__reduce__`, `__reduce_ex__` or `__getstate__`, avoids these errors only if the result leaves out the hooks, the wrapper and the subclass; a `__reduce__` that returns `type(self)` names the subclass and fails. Code under test that pickles such an object fails. The save of the outputs does not pickle the containers of the outputs, because the outputs file holds only their leaves (files_new.md: 3.2.2). It fails only if a leaf refers to such an object, for example in an attribute of an instance of a subclass of `str`. The save of the inputs pickles the dataclass instances of the inputs (FD30.3) themselves. The walk before it visits the fields and the instance dictionary of such an instance (instance_a_5_3.md: 5.3.7.2) and rejects a value that is not permitted, for example an attribute wrapper in its instance dictionary. For a dataclass instance whose class the tracker swapped, the walk finds no problem, and `torch.save()` fails. In both cases, the status of the call follows instance_a_5_5.md: 5.5: UNSUPPORTED if the call returns, and CALL_EXCEPTION if it raises.
 
 Backlinks:
 1. component_paths_5.md: 5.2.1, 5.3.2.2, 5.4.2
-2. instance_a_5_3.md: 5.3.8.2, instance_a_5_4.md: 5.4.3-5.4.4, instance_a_5_5.md: 5.5
+2. instance_a_5_3.md: 5.3.8.2, instance_a_5_5.md: 5.5
 3. [_facts/class-swap-breaks-pickle.md](_facts/class-swap-breaks-pickle.md)
 4. [_facts/attr-wrapper-breaks-pickle.md](_facts/attr-wrapper-breaks-pickle.md)
 5. [_facts/hooked-module-breaks-pickle.md](_facts/hooked-module-breaks-pickle.md)
-6. [plan/step_17.md](plan/step_17.md), E17.2 and E17.5
+6. files_new.md: 3.2, instance_a_5_3.md: 5.3.7.2
 
 ## 48 Other hooks of a module run outside the capture
 
@@ -487,8 +491,8 @@ In the cases of item: 49.2-49.4, code that passes a keyword argument only if the
 
 Backlinks:
 1. component_paths_5.md: 5.3.2.4, 5.3.3
-2. [_facts/class-swap-call-descriptors.md](_facts/class-swap-call-descriptors.md)
-3. [_facts/call-signature-lookup.md](_facts/call-signature-lookup.md)
+2. _facts/class-swap-call-descriptors.md: facts 1-6
+3. _facts/call-signature-lookup.md: facts 1-3
 
 ## 50 Owners whose instance dictionary the path checks cannot find or verify
 
@@ -511,7 +515,7 @@ Backlinks:
 
 ## 51 Paths through a class, and functions that hold each other
 
-No xDiT path of these kinds is known. In items 1-4, the path is `a.c.s`, where `c` holds the class `C`:
+No xDiT path of these kinds is known. In item: 51.1-51.4, the path is `a.c.s`, where `c` holds the class `C`:
 
 1. Calls of `s` through objects of `C` and through subclasses of `C` also count, although CP15.2 counts only the reads on `C`.
 2. `s` is a class method: a call through a subclass, also with `super()`, gets `C` as `cls`, without an exception. The same applies to a method that the metaclass of `C` defines.
@@ -567,3 +571,69 @@ If a write of a rank-log record fails when the stack is at the recursion limit o
 
 Backlinks:
 1. instance_a_2_5.md: 2.5.6
+
+## 56 A replay can miss an attribute of a dataclass input that is not a field
+
+The harness copies the containers of the inputs when it replaces tensors in them: for the clones of the save (instance_a_5_3.md: 5.3.5.3) and for the cast of B (IB18). The copy of a dataclass instance has the fields and the attributes of the instance dictionary. An attribute that is not a field can be missing in the replay in two cases. No xDiT or diffusers dataclass of these cases is known.
+
+1. A base class declares the attribute only in a hand-written `__slots__`. The walk does not visit it, so the checks of the inputs do not see a tensor in it, and the copy does not have it. A read of the attribute on the copy raises `AttributeError` ([dataclass-copy-attributes.md](_facts/dataclass-copy-attributes.md): fact 4), so a replay that uses the attribute ends with FIDELITY_EXCEPTION or REPLAY_EXCEPTION. If the dataclass is frozen and has no `slots=True`, the read of the inputs file can already raise `FrozenInstanceError` ([dataclass-shallow-copy.md](_facts/dataclass-shallow-copy.md): facts 1-2), which gives FIDELITY_READ_FAILED or REPLAY_READ_FAILED.
+2. The dataclass is frozen and has `slots=True`. `torch.save()` then writes only the fields ([save-payload-boundaries.md](_facts/save-payload-boundaries.md): fact 4), so the file has neither an attribute of item: 56.1 nor an attribute of an instance dictionary that a base class gives. The save raises no error.
+
+Backlinks:
+1. instance_a_5_3.md: 5.3.5.3.5, 5.3.7.2
+
+## 57 Two tensors can get the same name
+
+The harness keeps one tensor for each name. If two tensors have the same name, one of them is lost without an error. No xDiT or diffusers code with one of these cases is known.
+
+1. Inputs: the name of an attribute of a dataclass instance is `.` and the name of the attribute (instance_a_5_3.md: 5.3.7.3). An attribute that is not a field can have a name with a dot or with brackets, for example after `setattr(x, "a.b", tensor)` or `setattr(x, "items[0]", tensor)`. The tensor `x.a.b` or `x.items[0]` then has the same name. One of the two tensors can miss the checks of the save, the cast of B and the alignment check.
+2. Inputs and outputs: two different keys of one mapping can have the same JSON text, if one key has a character outside the Basic Multilingual Plane and the other has the two surrogates of this character ([json-key-collision.md](_facts/json-key-collision.md)). One of two outputs with such keys is not compared.
+
+Backlinks:
+1. instance_a_5_3.md: 5.3.7.3
+2. test_definition_5_2.md: 5.2.2.3
+
+## 58 The save of an input image decodes it before the call
+
+An image that `PIL.Image.open()` returns reads its pixels from the file only when code needs them. The save of the inputs needs them, so the component gets an image that is already decoded. A component that needs an image before the decoding, for example to call `draft()` on a JPEG image, can then give another result than without the harness. The fidelity check does not show this, because the replay also gets a decoded image. No xDiT or diffusers component that calls `draft()` is known.
+
+Backlinks:
+1. files_new.md: 3.3.2
+
+## 59 A replay does not keep the identity of a default generator
+
+If an argument of a call is a default generator of the process, for example `torch.default_generator`, the replay gets another generator with the same state (_facts/save-payload-boundaries.md: fact 5). In the call, draws through the argument and implicit draws from that same default generator use one sequence of random numbers. In the replay, they use two sequences that start with the same state. A component that draws in both ways can thus fail its fidelity check. The calibration of the fast attention of xDiT passes the default CPU generator to the pipeline, with `generator=torch.manual_seed(seed)` ([utils.py:183-191](../../../xfuser/core/fast_attention/utils.py#L183-L191)). It is not known if a component of this path draws in both ways.
+
+Backlinks:
+1. files_new.md: 3.3.2
+
+## 60 The copy of a named tuple calls its constructor
+
+When the harness replaces tensors in the inputs, it copies a named tuple with `type(obj)(*items)` (instance_a_5_3.md: 5.3.5.3.4). If a subclass of a named tuple has its own `__new__()` or `__init__()` that changes the items or needs other arguments, the copy has other values, or the copy raises. The copy also does not have attributes that are not items. No named tuple of xDiT or diffusers with such a constructor is known.
+
+Backlinks:
+1. instance_a_5_3.md: 5.3.5.3.4
+
+## 61 An output image that cannot be read can end the rank
+
+The conversion of an output image to a tensor reads its pixels. For an image that `PIL.Image.open()` returned and whose file is damaged, this raises `OSError`. In the run, the call then gets UNSUPPORTED with a traceback, and in a replay of the inputs of A it gets REPLAY_WRITE_FAILED. In the comparison of a fidelity check, the exception leaves `compare_outputs()` and ends the rank ([instance_a_7_3.md](instance_a_7_3.md): 7.3.5). This needs a call that returned a readable image in the run and an unreadable image in the fidelity check. No xDiT or diffusers component that returns an image without decoding it is known.
+
+Backlinks:
+1. test_definition_5_2.md: 5.2.2.1.1
+
+## 62 Some fields of a dataclass input can change in the replay
+
+No xDiT or diffusers dataclass with one of these fields is known.
+
+1. The value of a field is in the class and not in the instance, for example for a `field(init=False)` with a tensor as its default. The walk over the inputs finds the tensor, but the inputs file does not hold it (_facts/save-implicit-state.md: fact 1). The replay reads the value that the class then has, and if another argument is this tensor too, the replay has two different tensor objects.
+2. The field is a descriptor with its own `__set__()`. The copy of the instance (instance_a_5_3.md: 5.3.5.3.5) calls `__set__()` with the value that it read. If `__set__()` changes its value, the copy has another value than the input, also for a tensor that needs no cast (_facts/save-implicit-state.md: fact 2).
+
+Backlinks:
+1. instance_a_5_3.md: 5.3.5.3.5, 5.3.7.2
+
+## 63 Tensors without data do not keep a shared storage
+
+If two input tensors share one storage of 0 bytes, they have separate storages after the read, also with one dtype (_facts/save-implicit-state.md: fact 3). This is an exception to FD30.1. A tensor object that the inputs contain two times stays one object. No component that compares the storages of empty tensors is known.
+
+Backlinks:
+1. instance_a_5_3.md: 5.3.5.1

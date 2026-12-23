@@ -7,7 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 2. **Prerequisites.**
    1. Step 04. Its facts (B on Wan2.2 with blocked vendor packages and fp32 weights) feed E32.2 and E32.7.
    2. The step depends on no code step, so it can run before the code steps of Stage 1
-      (plan.md: 3.3.6).
+      ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
    3. E13.6 (`RankInput` JSON form, Step 13), E17.5 and E17.6 (rebuild of containers, Step 17), E23.1 (load dtype
       of B, Step 23) and Q08.1 (key order of layer 2, Step 01) belong to their own gate steps. This step refers to
       them and does not ask them again.
@@ -202,12 +202,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          object and the module objects (a change in place), or can it replace them? Evidence: IB20 and
          instance_a_2_4.md: 2.4.1 give only the result ("Casts the model"). The only
          mechanism text is in the outdated `instance_b.md`, which is a non-binding hint.
-5. **Procedure** (plan.md: 3.3.4).
+5. **Procedure** (plan_step_gate.md: 3.3.4).
    1. The gate session checks each entity of item: 3 against the sources and against the facts of Step 04.
    2. It shows the user the exact list of what is missing for each entity, and stops.
    3. The user has the specification updated in a specification session. A step is blocked only by the entities
       and the questions that it uses: it waits until the table of item: 6 has the location of each such entity, and
-      until the step has the answer to each such question (plan.md: 3.3.5).
+      until the step has the answer to each such question (plan_step_gate.md: 3.3.5).
    4. When an entity is defined, the gate session records the file and the section of its definition in the
       table of item: 6. That location is authoritative for the later steps, also when the file is otherwise an
       outdated hint.

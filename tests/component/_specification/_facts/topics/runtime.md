@@ -53,3 +53,33 @@ The NCCL process group of xDiT times out after 10 minutes, and `barrier(timeout=
 
 1. A fake runner on CPU passes `backend="gloo"`, not `None` or `cpu:gloo`.
 2. Otherwise the harness selects GPU mode and calls CUDA.
+
+## torchrun-master-port-zero.md
+
+`torchrun --master_port=0` fails, because its ranks get port 0, but one rank that is started directly works with `MASTER_PORT=0`.
+
+1. A test that starts torchrun selects a free port itself and accepts a small race.
+2. Several directly started single ranks run at the same time without a port choice.
+3. A second torchrun with the same port fails with `EADDRINUSE` while the first runs, not after it.
+4. An import of `xfuser.runner` leaves rendezvous variables in the environment of child processes.
+
+## cpu-rng-state-size-checks.md
+
+The CPU RNG state of torch 2.13 is a 5056-element `uint8` tensor, and `torch.set_rng_state()` rejects each other size and damaged content.
+
+1. A size check compares with `torch.get_rng_state().numel()`, not with a literal.
+2. A state of the right size can still fail to restore.
+
+## tcpstore-bind-scope.md
+
+A TCP port available on localhost can give `EADDRINUSE` in torchrun even without a race.
+
+1. A port probe for `TCPStore` must account for wildcard binding.
+2. An existing listener on another local address can cause the failure.
+
+## tcpstore-ipv6-listener-hang.md
+
+An IPv4 probe can miss an IPv6-only listener that makes torchrun hang without `EADDRINUSE`.
+
+1. A test that starts torchrun needs a time limit.
+2. An IPv4 wildcard probe finds the port of another torchrun, but not each busy port.

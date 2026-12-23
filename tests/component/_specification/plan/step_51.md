@@ -51,7 +51,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    5. If the user approves no change, the step is closed with "not needed", and the result names each candidate and
       the decision of the user for it.
    6. A need that shows after this step is closed, for example in Step 61 or in Step 83, follows
-      plan.md: 3.5.4: the agent stops and asks the user.
+      [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.4: the agent stops and asks the user.
    7. Not in this step: a change of the harness that takes the place of a change of xDiT; it belongs to the step
       that owns the code, after the decision of the user.
 7. **Estimated production code lines.** 0 if the step is closed with "not needed". Otherwise the agent gives the
@@ -61,7 +61,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. For each approved change: tests of the changed code at the lowest stable API boundary that proves the
       behavior.
    2. The check that showed the need runs again and passes. If that check is a spike or a milestone on the real
-      model, plan.md: 3.5.1 applies: the agent asks the user for the permission for
+      model, plan_step_spike_milestone.md: 3.5.1 applies: the agent asks the user for the permission for
       `/opt/brr/brr run --gpus 8 -- ...` each time.
    3. The tests of the harness that the change can affect pass.
 9. **Verification command and reviewer checklist.**

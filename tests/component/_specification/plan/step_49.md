@@ -3,9 +3,8 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
 
 1. **Type and goal.** `test`. Test the behavior that only B has in the rank program, with the fake runner, `gloo`
-   and 2 ranks that torchrun starts directly, after a run of A in the same configuration directory: the IB80 ([requirements_IB.md](../requirements_IB.md))
-   checks, the expected settings of layer 3, the dtype audit, CALL_A_NOT_FOUND, CALL_A_NOT_APPROPRIATE, the replays
-   of the inputs of A with their failures, and the deletions of RL120 ([requirements_RL.md](../requirements_RL.md)) (HL140 ([requirements_HL.md](../requirements_HL.md))).
+   and 2 ranks that torchrun starts directly, after a run of A in the same configuration directory: the checks of [requirements_IB.md](../requirements_IB.md): IB80, the expected settings of layer 3, the dtype audit, CALL_A_NOT_FOUND, CALL_A_NOT_APPROPRIATE, the replays
+   of the inputs of A with their failures, and the deletions of [requirements_RL.md](../requirements_RL.md): RL120 ([requirements_HL.md](../requirements_HL.md): HL140).
 2. **Prerequisites.** Step 40 (the best-case test of A then B, with its helper). Step 33 (the layer-3 settings of
    B). Step 43 (IB80). Step 45 (the audit). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6).
    Step 17 (gate: E17.8). Step 32 (gate: E32.1, E32.2, E32.3, E32.6, E32.7). Step 42 (gate: E42.1.1.7,
@@ -14,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. `<harness tests>/test_rank_b.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL140, IB10, IB30, IB50, IB80, RL80, RL90, RL100, RL120,
-      HLS17 rows 10-15, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
+      [requirements_HLS.md](../requirements_HLS.md): HLS17.10-HLS17.15, HLS17.26-HLS17.27.
    2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_3.md](../instance_a_6_3.md): 6.3, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_9.md](../instance_a_9.md): 9, [instance_a_10.md](../instance_a_10.md): 10; [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4; the definitions that the location
       tables of Steps 32, 42 and 46 name for the entities of item: 2, and the locations of E01.1 and E01.2 (Step
       01) and of E17.8 (Step 17).
@@ -35,7 +34,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    3. A test that needs a fault in one instance only uses the instance address of E46.1.
    4. Not in this step: the case statuses that the launcher appends after a crash of B, for example FAILED_TO_START for
       a call without CALL_A_NOT_APPROPRIATE (su_harness_tests_new_file.md: 14;
-      Step 59); the deletion of the files that stay after B ends (TD150 ([requirements_TD.md](../requirements_TD.md)); Step 57); the pytest outcomes (Steps 68, 78,
+      Step 59); the deletion of the files that stay after B ends ([requirements_TD.md](../requirements_TD.md): TD150; Step 57); the pytest outcomes (Steps 68, 78,
       79).
 7. **Estimated production code lines.** 0 (test code only; about 350 lines).
 8. **Required tests.**
@@ -54,11 +53,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       in a full run of B, the output of the ranks has the warning of E42.6 for the operation of the fake component that
       E46.4 defines, and no warning for an operation of the harness: the saves, the reads, the casts, the comparisons,
       `all_gather_object()` and the barriers. In the run of A, the output has no warning of the audit.
-   4. **CALL_A_NOT_FOUND** (HLS17 row 26; instance_a_6_1.md: 6.1.7, instance_a_6_4.md: 6.4.2.2): for a call that
-      rank r of A dumped and that rank r of B did not make, rank r of B writes the record, after all other records of
+   4. **CALL_A_NOT_FOUND** (HLS17.26; instance_a_6_1.md: 6.1.7, instance_a_6_4.md: 6.4.2.2): for a call that
+      rank r of A dumped and that has no record in the log of rank r of B, when the case has no case-level status in that log, rank r of B writes the record after all other records of
       phase=after_run (su_harness_tests_new_file.md: 23). The record also comes
       for a call that has CASE_CALLS_MISMATCH in A (su_instance_b.md: 12.4).
-   5. **CALL_A_NOT_APPROPRIATE** (HLS17 row 27; instance_a_7_1.md: 7.1.1.1;
+   5. **CALL_A_NOT_APPROPRIATE** (HLS17.27; instance_a_7_1.md: 7.1.1.1;
       su_harness_tests_new_file.md: 14): for a call of the final replay list of
       B that one rank of A did not dump, and for a call that has CASE_CALLS_MISMATCH on a rank of A: each rank of B
       writes the record directly after the record that ends the fidelity check of the call; `reason=` names the ranks of

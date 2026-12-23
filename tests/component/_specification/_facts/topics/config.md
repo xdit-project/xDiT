@@ -109,3 +109,10 @@ A generator or an object with a raising copy method can fail during settings mer
 1. A check before the copy does not describe the result.
 2. An entry can disappear without an error, or a result can stay shared with the caller.
 3. Permit only the exact built-in types, also for keys, before a deep copy.
+
+## json-key-collision.md
+
+Two different Python strings can have identical default JSON encodings.
+
+1. A mapping can have duplicate keys after encoding.
+2. A flat dictionary indexed by JSON-escaped paths can silently lose a leaf.

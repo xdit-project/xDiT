@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       calls with `torch.save()`, reads them back, replays the calls in the same process, and compares the
       outputs. The answers of item: 8 fix the details.
 4. **Permission and command rules.**
-   1. Ask the user for permission before each run (plan.md: 3.5.1). The command (Q03.3,
+   1. Ask the user for permission before each run ([plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.1). The command (Q03.3,
       Q03.4), started in `xDiT/tests/component/`:
 
       ```bash
@@ -27,11 +27,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       ```
 
       The script imports no harness code, so it needs no `PYTHONPATH`.
-   2. The plain `timeout` is necessary, because no launcher enforces a deadline (plan.md: 3.5.2). It is inside the `brr` command, so that the wait for the GPUs does not count.
+   2. The plain `timeout` is necessary, because no launcher enforces a deadline (plan_step_spike_milestone.md: 3.5.2). It is inside the `brr` command, so that the wait for the GPUs does not count.
    3. The script writes its dumps into `harness/_temp/data/spike/rank<r>/`, one directory for each rank `<r>`
       (harness_tests.md: 4.4.1).
    4. The spike does not change the xDiT source code. If it needs such a change, stop and ask the user (HL90;
-      plan.md: 3.5.4).
+      plan_step_spike_milestone.md: 3.5.4).
 5. **Questions to answer.** The spike is complete when it answers each question for each hooked call on each rank
    that Q03.1 names. A negative answer is also a result.
    1. Does the interception work on the real objects? For each hooked element: which rule and which mechanism of
@@ -44,7 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    3. Do `torch.save()` and `torch.load()` save and restore this data?
    4. What does the replay give: the same outputs or other outputs, on each rank?
 6. **What to record and where.**
-   1. Record the answers to item: 5 according to [_facts/_rules.md](../_facts/_rules.md) (plan.md: 3.5.3). Write the fact file, its section in one [_facts/topics/](../_facts/topics/) page and its cue in [_facts/index.md](../_facts/index.md). The fact file also gives the command, the xDiT commit, the versions of torch and diffusers, and the answers to Q03.1-Q03.6 that the run used.
+   1. Record the answers to item: 5 according to [_facts/_rules.md](../_facts/_rules.md) (plan_step_spike_milestone.md: 3.5.3). Write the fact file, its section in one [_facts/topics/](../_facts/topics/) page and its cue in [_facts/index.md](../_facts/index.md). The fact file also gives the command, the xDiT commit, the versions of torch and diffusers, and the answers to Q03.1-Q03.6 that the run used.
    2. These gate steps use the facts: Step 17 uses the types of the leaves and of the containers of the inputs
       and the outputs for E17.3 and E17.4. Step 23 uses the result of the interception and of the replays for the
       questions of Step 31. Step 46 uses the facts for Q51.1.

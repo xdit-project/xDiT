@@ -14,7 +14,7 @@ save that raises returns no warnings, so the warnings that it found are lost. Re
 to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
 
 1. **One file and one `torch.save()` call.** The file holds the arguments `args` and `kwargs`, the random-number
-   states, and the data pointers of item: 5.3.6. [files.md](files.md) gives the format and the content identifier.
+   states, and the data pointers of item: 5.3.6. [files_new.md](files_new.md): 3.1-3.2 gives the content identifier and the form of the file.
    1. Reason for one `torch.save()` call: `torch.save()` deduplicates the storages with a map that exists only during
       one call (`id_map`,
       [serialization.py:1234](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1234-L1234),
@@ -30,7 +30,7 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
       basenames differ only in the content identifier, and the check in RL60.2 avoids a save of the inputs that RL60.4
       could not use.
    2. The types of the inputs (FD30.3), cycle absence, and dataclass field readability: the walk of item: 5.3.7 checks each
-      value against the closed deterministic set of permitted types that files.md lists and rejects cyclic
+      value against the closed set of permitted types of files_new.md: 3.3-3.4 and rejects cyclic
       container references and uninitialized dataclass fields (`AttributeError`) with `UnsupportedData` (User's
       decision).
    3. The dtype of each input tensor (item: 5.3.3).
@@ -69,7 +69,7 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
    1. The check uses the distinct storages of the input tensors of the run, as `torch.save()` counts them: by the
       storage behind the Python object (`storage._cdata`,
       [serialization.py:1234](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1234-L1234)),
-      not by the Python object, because `Tensor.untyped_storage()` returns a new Python object at each call.
+      not by the Python object.
    2. For each device, the check sorts the byte ranges `[data_ptr, data_ptr + nbytes)` of these storages by their
       start addresses, and skips the storages of 0 bytes. It goes through the ranges in this order and keeps the
       largest end so far. A range that starts below that end joins the current group, and another range starts a new
@@ -85,7 +85,7 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
       different types" for them
       ([serialization.py:1224-1232](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1224-L1232),
       torch 2.13). Its check keys the storages by the data pointer of the storage and skips the data pointer 0 and the
-      device `meta`, so it also raises for different storages that start at the same address.
+      device `meta`, so it also raises for different storages that start at the same address. It does not raise when all dtypes are in `torch.uint8`, `torch.uint16`, `torch.uint32` and `torch.uint64`, because each storage of these dtypes counts as `torch.uint8` ([save-payload-boundaries.md](_facts/save-payload-boundaries.md): fact 1). item: 5.3.5.2 clones these views too, so FD30.5 has one rule for all dtypes.
    2. `save_inputs()` groups the input tensors in the same way. In a group with several dtypes, the dtype with the
       largest total distinct-storage `nbytes` (breaking ties by first appearance in walk order) keeps its storages so a
       0-byte slice never forces cloning a large storage. For each other dtype, it clones each distinct storage once,
@@ -102,10 +102,17 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
          where `new` is the tensor of item: 5.3.5.2.1 or the tensor that `set_()` makes. A probe with torch 2.13 on the
          CPU made such a parameter inside `torch.inference_mode()`.
    3. The new tensors replace these tensors in a copy of the input structure that only the save uses. The inputs of
-      the call stay unchanged, because the component runs on them in RL60.3. The rebuild memoizes **both** containers
-      and tensors by `id()` (FD30.1) and uses exact per-container reconstruction rules for the closed set of permitted
-      containers (`tuple`, `list`, `NamedTuple` via `type(obj)(*items)`, `dict`, `OrderedDict`, `defaultdict` preserving
-      `default_factory`, and non-mapping dataclasses via `cls(**field_values)`).
+      the call stay unchanged, because the component runs on them in RL60.3. `rebuild_inputs()` of `data_files.py` makes the copy. The cast of B also uses it ([instance_a_2_4.md](instance_a_2_4.md): 2.4.1, `cast_inputs_of_a()`):
+
+      ```python
+      rebuild_inputs(args: tuple, kwargs: dict, replace: Callable[[torch.Tensor], torch.Tensor]) -> tuple[tuple, dict]
+      ```
+
+      1. It calls `replace` once for each distinct tensor object and puts the result at each place of this object. `replace` returns its argument for a tensor that stays the same object.
+      2. It makes each container new, also a container without a replaced tensor, except for an empty `tuple`, because Python has only one such object. It never changes `args`, `kwargs` or an object in them. The values of files_new.md: 3.3 stay the same objects.
+      3. It memoizes **both** containers and tensors by `id()`, so an object that the inputs contain several times is one object in the copy (FD30.1).
+      4. It makes a `tuple`, a `list`, a `dict` and an `OrderedDict` with their type, a `defaultdict` with the `default_factory` of the original, and a named tuple with `type(obj)(*items)` ([known_limitations.md](known_limitations.md): 60).
+      5. It makes a dataclass instance without a call of its class: `new = object.__new__(type(obj))`, and then `object.__setattr__(new, name, value)` for each attribute of item: 5.3.7.2. Reasons: `type(obj)(**field_values)` raises `TypeError` for a class with a field of `field(init=False)`, it loses an attribute that is not a field without an error, and it runs `__post_init__()` again. `copy.copy()` alone keeps the original tensors. With the same loop after it, the copy can keep an uncast tensor in an attribute that only a hand-written `__slots__` of a base class declares, without an error ([dataclass-shallow-copy.md](_facts/dataclass-shallow-copy.md): fact 2); with this copy, a read of the attribute raises. `object.__setattr__()` also works for a frozen dataclass ([dataclass-copy-attributes.md](_facts/dataclass-copy-attributes.md): facts 2-3). known_limitations.md: 56 gives the case that this copy does not cover.
    4. `save_inputs()` adds a warning that names both the inputs of the kept dtype and the inputs of each dtype that got
       a clone, so the user sees which inputs lost memory sharing with one another.
    5. If a clone fails, for example for lack of device memory, the call is UNSUPPORTED (instance_a_5_5.md: 5.5.1).
@@ -113,17 +120,21 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
       `torch.int16` view of one storage, showed the save without an error, and after the read the `torch.bfloat16`
       views on one shared storage and the `torch.int16` view on its own storage, with equal values.
 6. **Data pointers** (FD30.4). The file holds the data pointer of each input tensor of the run, taken before the
-   clones of item: 5.3.5, with the name of the input (item: 5.3.7). The alignment check of [instance_a_7.md](instance_a_7.md): 7 compares them with the data
-   pointers after the read.
-7. **Walk and names.** One walk over `args` and `kwargs` checks the types of FD30.3 and finds the tensors for item: 5.3.2-5.3.6. It keeps one object for an object that the inputs contain several times, with a memo keyed by `id()` (FD30.1),
-   and tracks active ancestor container `id()`s on the current recursion path to reject cyclic containers with
-   `UnsupportedData`. To keep walk order identical across `torch.save()` and `torch.load()` ([instance_a_7_5.md](instance_a_7_5.md): 7.5), files.md defines a closed set of deterministic-order permitted input containers (excluding
-   `set`/`frozenset` containing tensors and arbitrary unknown container subclasses, and rejecting `BaseOutput` or
-   non-`str` mapping keys if order or naming is not deterministic). It names each value with the syntax of the output
-   names of TM40 ([test_definition_5_2.md](test_definition_5_2.md): 5.2), relative to the arguments: for example
-   `args[0]`, `kwargs["hidden_states"]` or `kwargs["x"][1].hidden` (where `.hidden` is a field of a non-mapping
-   dataclass). A reason or a warning names the inputs with these names. Reason: the warnings reach the user through
-   [requirements_PM.md](requirements_PM.md): PM90, and one syntax for the inputs and the outputs is easier to read.
+   clones of item: 5.3.5. It has one entry for each distinct tensor object, with the name of the first place of the object in the walk (item: 5.3.7.3). The alignment check ([instance_a_7_5.md](instance_a_7_5.md): 7.5) compares these data pointers with the data pointers after the read. It also checks each tensor object once, with this name (instance_a_7_5.md: 7.5.1).
+7. **Walk and names.** One walk over `args` and `kwargs` checks the types of FD30.3 and finds the tensors for item: 5.3.2-5.3.6. `input_tensors()` of `data_files.py` is this walk, and `rebuild_inputs()` (item: 5.3.5.3) uses the same rules:
+
+   ```python
+   input_tensors(args: tuple, kwargs: dict) -> dict[str, torch.Tensor]
+   ```
+
+   It returns each distinct tensor object once, under the name of its first place, in the order of the walk. It raises `UnsupportedData` for each value that item: 5.3.2.2-5.3.2.3 rejects.
+   1. files_new.md: 3.3-3.4 lists the permitted types and the order of the checks. The walk tracks the `id()` of each active ancestor container on the current recursion path to reject cyclic containers. It visits the items of a container in their order, first `args` and then `kwargs`. The save and the read keep this order, so the names of a tensor are the same in the run and in the replay ([leaf-types-save-round-trip.md](_facts/leaf-types-save-round-trip.md): fact 3).
+   2. In a dataclass instance, the walk visits the attributes `{f.name: getattr(obj, f.name) for f in dataclasses.fields(obj)} | getattr(obj, "__dict__", {})`, in this order. Reason for the attributes that are not fields: `torch.save()` writes them too (dataclass-copy-attributes.md: fact 1; known_limitations.md: 56 gives an exception), so the walk over the fields only would miss their tensors. An example is the value that a `functools.cached_property` stored. An attribute with a value that files_new.md: 3.3-3.4 does not permit makes the call UNSUPPORTED.
+   3. The walk names each value with the syntax of the output
+      names of TM40 ([test_definition_5_2.md](test_definition_5_2.md): 5.2), relative to the arguments: for example
+      `args[0]`, `kwargs["hidden_states"]` or `kwargs["x"][1].hidden` (where `.hidden` is an attribute of a
+      dataclass instance). A reason or a warning names the inputs with these names. Reason: the warnings reach the user through
+      [requirements_PM.md](requirements_PM.md): PM90, and one syntax for the inputs and the outputs is easier to read. known_limitations.md: 57 gives the rare cases in which two tensors get the same name.
 8. **Write.** `save_inputs()` opens the file with the mode `"xb"` and gives the file object to `torch.save()`. If the
    write raises after `open(path, "xb")` succeeded (never on `FileExistsError`), `save_inputs()` unlinks `path`
    (ignoring `OSError`) so a failed write leaves no truncated file behind.

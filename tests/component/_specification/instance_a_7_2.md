@@ -15,14 +15,14 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
    a replay of the inputs of A, it writes `status=PRE_REPLAY case=<case_id> call=<call_id> file=<basename>`.
    `<basename>` is `data_file_name(instance, rank, call_id, content_id)` of
    [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases), with the content
-   identifier of the outputs of a replay of the inputs of A ([files.md](files.md)). The rank does not check the length
-   of this basename: its content identifier is not longer than the one of the outputs file (files.md), and
+   identifier `replay.pt` ([files_new.md](files_new.md): 3.1). The rank does not check the length
+   of this basename: its content identifier is not longer than `outputs.pt` (files_new.md: 3.1.2), and
    RL60.2 checked the basename of the outputs file of the same call of B ([instance_a_5_3.md](instance_a_5_3.md): 5.3.2.1).
 2. **Step 2: the read.**
    1. In a fidelity check, the rank reads the data of its own capture: `read_inputs()` and `read_outputs()` ([instance_a_7_4.md](instance_a_7_4.md): 7.4) of the paths `config_dir` joined with `data_file_name(instance, rank, call_id, content_id)`, with the content
-      identifiers of the inputs file and of the outputs file ([instance_a_5_2.md](instance_a_5_2.md): 5.2.3.2).
+      identifiers `inputs.pt` and `outputs.pt` ([instance_a_5_2.md](instance_a_5_2.md): 5.2.3.2).
    2. In a replay of the inputs of A, the rank reads the inputs of A: `read_inputs()` of the path `config_dir` joined
-      with `data_file_name("A", rank, call_id, content_id)`, with the content identifier of the inputs file. Rank
+      with `data_file_name("A", rank, call_id, content_id)`, with the content identifier `inputs.pt`. Rank
       `rank` of A dumped the call without CASE_CALLS_MISMATCH, because the call is in the list of A's calls ([instance_a_6_4.md](instance_a_6_4.md): 6.4.2.1), and A deletes no data file (RL120). Then the rank calls `points.cast_inputs_of_a(read.args,
       read.kwargs)` ([instance_a_2_4.md](instance_a_2_4.md): 2.4), and the replay uses the arguments that it returns.
    3. Then `alignment_warnings()` ([instance_a_7_5.md](instance_a_7_5.md): 7.5) checks the arguments of the replay, and the rank appends its warnings
@@ -34,7 +34,7 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
 4. **Step 4: the call.** The rank gets `target = tracker.replay_target(case_id)`
    ([component_paths_5.md](component_paths_5.md): 5.7). Counting is off, so the interceptions only call the
    original and report nothing to the capture (component_paths_5.md: 5.1.3; [requirements_CP.md](requirements_CP.md): CP80.1). Then
-   it does these steps:
+   it does these steps (the comments refer to [instance_a_7_6.md](instance_a_7_6.md): 7.6, [requirements_IB.md](requirements_IB.md): IB30 and [instance_a_5_4.md](instance_a_5_4.md): 5.4):
 
    ```python
    saved = device.get_rng_states()                 # instance_a_7_6.md: 7.6
@@ -84,7 +84,7 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
    carries the warnings of the call in the field `warnings=`, and then the list of the warnings is empty (FD30.6). The
    list is empty at item: 7.2.1, because the DUMPED record of the call, or the record that ended its fidelity check, carried
    the earlier warnings. Thus PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE have no key `warnings`
-   ([files_new.md](files_new.md): 2.4), and the record that ends the procedure has it only if the call has warnings.
+   (files_new.md: 2.4), and the record that ends the procedure has it only if the call has warnings.
 9. **Memory.** After the alignment check of item: 7.2.2, the procedure keeps of the result of `read_inputs()` only the
    arguments of the replay and `read.rng_states`. Thus, in a replay of the inputs of A, the tensors that the cast
    replaced are free before the call. On a failure in item: 7.2.2, the procedure clears `read`, `expected`, `args`, and

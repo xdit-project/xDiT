@@ -79,11 +79,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       1. **Q85.1.** Where does the closure check record its result: only in the report to the user, in
          [plan.md](../plan.md), or in a file? Evidence: no source defines a record of the closure.
       2. **Q85.2.** Where is a decision of the user recorded that an item of su_harness_tests_new_file.md needs no test? Candidates: [step_85.md](step_85.md): 5, or the
-         harness test list of E46.2. Evidence: the gate rules of plan.md: 3.3.4 define a place
+         harness test list of E46.2. Evidence: the gate rules of [plan_step_gate.md](../plan_step_gate.md): 3.3.4 define a place
          only for the locations of the entities and for the answers to single-step questions.
-5. **Procedure.** The gate rules of plan.md: 3.3.4 apply:
+5. **Procedure.** The gate rules of plan_step_gate.md: 3.3.4 apply:
    1. The agent asks the user each question of item: 4 and writes each answer into the step that uses it: [step_81.md](step_81.md): 5, [step_82.md](step_82.md): 5, [step_84.md](step_84.md): 5 and step_85.md: 5 (`code`, `test` and `doc` steps), and [step_83.md](step_83.md): 8 (`milestone` step).
-   2. A step is blocked only by the questions and the entities that it uses (plan.md: 3.3.5);
+   2. A step is blocked only by the questions and the entities that it uses (plan_step_gate.md: 3.3.5);
       step_81.md: 2, step_82.md: 2, step_83.md: 2, step_84.md: 2 and step_85.md: 2 name them.
    3. If an answer shows an entity that more than one step uses, the specification gets its definition first, and
       item: 6 gets a row for it.

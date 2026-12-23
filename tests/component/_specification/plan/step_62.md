@@ -295,7 +295,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    1. The agent that runs this step checks each entity of item: 3 against the sources, shows the user the exact list of
       what is not defined, and stops.
    2. The user has the specification updated in a specification session. A step that uses an entity is blocked until
-      the specification defines the entity (plan.md: 3.3.5).
+      the specification defines the entity ([plan_step_gate.md](../plan_step_gate.md): 3.3.5).
    3. When the specification defines an entity, the agent writes the file and the section of the definition into the
       table of item: 6. That location is authoritative for the later steps, also when plan.md: 1.3 lists the file as outdated (plan.md: 1.1.4).
    4. The agent asks the user each question of item: 4 and writes each answer into item 5 of the step that uses it.

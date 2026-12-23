@@ -74,7 +74,7 @@ that compiled mode needs, and the problems that the harness must solve.
 3. Do not use `nn.Module.compile()` in place. It compiles `_call_impl`, which includes the hooks. An
    `OptimizedModule` runs the hooks of the module outside the compiled code.
 4. Attention processors are compiled through their attention module, for example
-   `pipe.transformer.blocks[0].attn1`, because a processor is not an `nn.Module`.
+   `pipe.transformer.blocks[0].attn1`, because most processors are not an `nn.Module`.
 
 ### 4.2 Compile settings of a sub-component
 

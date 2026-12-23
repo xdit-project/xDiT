@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    4. No pytest and no configuration fixture.
 4. **Permission and command rules.**
    1. Each run needs the permission of the user and uses `/opt/brr/brr run --gpus 8 -- <command>`
-      (plan.md: 3.5.1).
+      ([plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.1).
    2. The command has a plain outer time limit (answer of Q61.5). Reason: the deadlines of the launcher are under
       test in this step.
    3. If a run shows that xDiT source code must change, the agent stops and asks the user (HL90; Step 51).

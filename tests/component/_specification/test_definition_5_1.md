@@ -27,9 +27,9 @@ See [test_definition.md](test_definition.md)
 5. One `Tolerance` applies to all ranks and all calls of the case. The test function checks each rank and each call
    separately (TM10, TM30).
 6. The leaves of an output use the tolerance as follows (TM10):
-   1. a tensor or a Python `float`: the maximum absolute deviation and the relative L2 deviation are checked against
+   1. a tensor, a NumPy array, a PIL image or a Python `float`: the maximum absolute deviation and the relative L2 deviation are checked against
       the tolerance, and the cosine similarity is reported without a check. A `float` is compared as a 0-dimensional
-      floating-point tensor;
+      floating-point tensor, and an array or an image as a tensor with the same values;
    2. an `int`, a `bool`, a `str` or `None`: the values must be equal. The harness does not use the `Tolerance` of such
       an output, but the key is still required (item: 5.1.2).
 7. Checks during collection: `components` is a non-empty mapping with `str` keys. Each value is a mapping with `str`

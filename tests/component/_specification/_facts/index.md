@@ -1,5 +1,7 @@
 # Established facts
 
+To add facts, first read and follow `_rules.md`.
+
 ## [tensors](topics/tensors.md) — Check, compare or save tensors
 
 - torch-bitwise-equality.md — NaNs and signed zero defeat torch.equal
@@ -16,6 +18,13 @@
 - weights-only-env-override.md — TORCH_FORCE_WEIGHTS_ONLY_LOAD overrides weights_only=False
 - save-nondivisible-storage.md — nondivisible legacy storage saves but fails to load
 - save-compare-type-pitfalls.md — hidden tensor attributes, float4/bits metrics, NumPy float64
+- leaf-types-save-round-trip.md — PIL images, generators, enums, NumPy, dataclasses in data files, object identity, `__post_init__` skipped, CUDA generator device index, pickling failures
+- save-payload-boundaries.md — mixed unsigned views, storage vs tensor pointers, scalar and empty tuple identity, hidden PIL and OrderedDict tensors, lost frozen dataclass state, split default generator, big-endian image conversion
+- dataclass-copy-attributes.md — copy or cast a dataclass input, `field(init=False)`, `InitVar`, tensors in attributes that are not fields, lost attributes
+- dataclass-shallow-copy.md — `copy.copy()` or `object.__new__()` for a dataclass copy, hand-written `__slots__`, attribute missing on a copy or after a load, `FrozenInstanceError` at the load
+- load-misses-changed-bytes.md — corrupt data file loads silently, exception types of cut or empty files
+- cuda-save-load-cross-process.md — `torch.Generator` or PIL image in saved inputs, device index, replay in another process, fp32 cast that keeps the layout, wrong size of an RNG state
+- save-implicit-state.md — live dataclass defaults, repeated descriptor writes, missing tensor aliases, zero-pointer storage sharing and mixed dtypes, PIL mode 1 boolean bytes
 
 ## [pytest](topics/pytest.md) — Configure and collect tests
 
@@ -50,6 +59,7 @@
 - layer-args-alias.md — forced arguments change aliased YAML tags unless an empty args override breaks sharing
 - override-copy-errors.md — deepcopy before validating overrides leaks RuntimeError or a generator pickle error without the field
 - deepcopy-other-value.md — copy after validation returns invalid settings, stays shared with the caller, or loses a key
+- json-key-collision.md — surrogate pair and single character give identical JSON, duplicate keys and colliding input or output names
 
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 
@@ -61,6 +71,10 @@
 - torchrun-macros-substitute.md — escape dollar signs in worker arguments
 - torch-nccl-barrier-timeout.md — barrier timeout cannot extend group deadline, watchdog crashes ranks
 - get-backend-string-forms.md — CPU-only group not detected as `gloo`, `undefined` or `cpu:gloo` backend, fake runner lands in GPU mode
+- torchrun-master-port-zero.md — free port or port 0 for tests that start ranks, EADDRINUSE, single rank without torchrun, `MASTER_PORT` left by an import
+- cpu-rng-state-size-checks.md — valid size of a saved CPU RNG state, `set_rng_state` errors, damaged content
+- tcpstore-bind-scope.md — torchrun TCPStore wildcard bind fails with EADDRINUSE despite a free localhost port, existing listener on another address
+- tcpstore-ipv6-listener-hang.md — torchrun or TCPStore hangs without EADDRINUSE on a port that an IPv4 probe calls free, IPv6-only listener, time limit
 
 ## [precision](topics/precision.md) — Cast weights and audit dtypes
 
@@ -87,6 +101,7 @@
 - own-class-attribute-swap.md — proxies or isinstance tricks defining `__class__` or `__dict__`, silent swap failure, leaked undo, direct class setter
 - attr-wrapper-accepted-misses.md — NOT_REACHED or missed calls behind `__getattr__` forwarders, function attributes and install order, static or class methods of a class raising
 - module-proxy-misses-hooks.md — isinstance() accepts module proxies, NOT_REACHED or crash at hook registration
+- processor-misses-hooks.md — diffusers IPAdapterAttnProcessor2_0 overrides module `__call__`, hooks present but no capture, NOT_REACHED instead of UNSUPPORTED
 - hidden-dict-owner-writes.md — `__getattribute__` or own `__dict__` hides writes from vars(), leaked test wrapper replaces another value
 - hidden-dict-own-field-lost.md — path check with vars() overwrites a forwarding owner's own field or leaves a new key, exact undo without vars()
 - owner-probe-hidden-writes.md — real vars(owner), overridden dict.get or hidden descriptor __set__, leaked wrapper or overwritten field despite base setter
@@ -109,3 +124,5 @@
 - wan22-spike-a-results.md — Wan2.2 capture, decode signature, replay, types, strides, disk
 - wan22-spike-b-results.md — Wan2.2 vendor blocking, fp32 audit, memory, deviations, replay casts lose storage offsets, sizes and sharing
 - ltx2-scheduler-deepcopy.md — LTX-2 audio steps use copies, current Cosmos3 runner unaffected
+- component-argument-types.md — argument types of pipelines, blocks and schedulers, images, generators, dtype and device leaves, input dataclasses, caches, NumPy pipeline outputs, image helpers with PIL or NumPy results, in-place changes
+- set-timesteps-encoder-types.md — `set_timesteps()` with NumPy sigmas or a device, `vae.encode()` distribution objects, text encoders that return or take a `DynamicCache`, rejected component inputs and outputs

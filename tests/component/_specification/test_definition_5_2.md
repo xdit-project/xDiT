@@ -9,11 +9,15 @@ See [test_definition.md](test_definition.md)
 ### 5.2 Output names
 
 1. An output name is a path relative to the return value of the component ([requirements_TM.md](requirements_TM.md): TM40). The walk that gives the names also
-   gives the structure of the outputs that the data files keep ([requirements_FD.md](requirements_FD.md): FD30, [files.md](files.md)).
-2. The walk checks each value in this order. The checks of item: 5.2.2.1-5.2.2.3 use `isinstance()`, so a subclass gets the names of its base
+   gives the leaves that the data files keep ([requirements_FD.md](requirements_FD.md): FD30, [files_new.md](files_new.md): 3.2.2).
+2. The walk checks each value in this order. The checks of item: 5.2.2.1-5.2.2.3 use `isinstance()`, except the check of a NumPy array (item: 5.2.2.1.2), so a subclass gets the names of its base
    type:
-   1. A leaf: a tensor, a `float`, an `int`, a `bool`, a `str` or `None` (TM10). A return value that is a leaf has the
+   1. A leaf: a tensor, a NumPy array, a PIL image (`PIL.Image.Image`), a `float`, an `int`, a `bool`, a `str` or `None` (TM10). A return value that is a leaf has the
       empty name `""`, for example a bare tensor.
+      1. The walk converts a NumPy array and a PIL image to a tensor with the same values: `torch.from_numpy(numpy.array(value))` ([component-argument-types.md](_facts/component-argument-types.md): fact 10). After the walk, this tensor is an output like each other tensor. Reason for one conversion inside the walk: the save, the fidelity check and the test then need no rules of their own for these types. The conversion runs after the call, so it does not change the code that runs in the component. For an image that cannot be read, see [known_limitations.md](known_limitations.md): 61.
+      2. The walk accepts an array only if its exact type is `numpy.ndarray`. Another subclass makes the call UNSUPPORTED. Reason: the conversion of a masked array would lose the mask without an error.
+      3. An array or an image that torch cannot represent makes the call UNSUPPORTED (TM10): `torch.from_numpy()` raises `TypeError` for an array of objects, strings, dates, records or `longdouble`, and `ValueError` for a byte order that is not native, for example for the array of an image of the mode `I;16B` ([save-payload-boundaries.md](_facts/save-payload-boundaries.md): fact 6).
+      4. Not visible in the comparison: that one instance returned an array or an image and the other a tensor with the same dtype, sizes and bytes, the color table of an image with a palette, and the mode of an image, for example RGB against YCbCr with the same bytes (known_limitations.md: 2).
    2. A `tuple` or a `list`, also a subclass such as a named tuple: `[i]` names item `i`, counted from 0.
    3. A mapping (`collections.abc.Mapping`): `["key"]` names the item with the `str` key `key`. The key is written as
       `json.dumps(key)` writes it with its default arguments, so each key has exactly one name. Examples: `["sample"]`;

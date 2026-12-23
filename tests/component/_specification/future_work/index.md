@@ -326,7 +326,7 @@ shape only through a new whole-model shape ([multiple_input_sets.md](multiple_in
       still count. Example: the pattern of
       [vae_manager.py:171-184](../../../../xfuser/model_executor/models/runner_models/vae_manager.py#L171-L184). A
       replay must then call the value that the harness wrapper wraps (CP85 item 5).
-   3. An invocation `obj(...)` cannot pass around the module hooks or the class swap, except an explicit
-      `OriginalClass.__call__(obj, ...)`. A search of `runner_models/` for `.__call__(` found none.
+   3. An invocation `obj(...)` cannot pass around the module hooks or the class swap, except with an explicit
+      `OriginalClass.__call__(obj, ...)`, or if the class of a module has its own `__call__()` that does not run the hooks ([processor-misses-hooks.md](../_facts/processor-misses-hooks.md): facts 1-2). A search of `runner_models/` for `.__call__(` found none.
 5. **Rejected alternative.** Detection at the moment of the change. It needs more class swaps, for example of the
    owner objects, to see the assignments to their attributes.

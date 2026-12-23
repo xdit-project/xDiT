@@ -160,14 +160,15 @@ do, for example in a list of handover items that a step applies, the agent remov
 
 When spawning a reviewer subagent (item: 3.2.6, 3.3), pass it the <facts_db> block you get from the user. If you didn't get the block - stop immediately and ask for it. The block gives the subagent the same permission for the facts database as the agent that spawns it. The subagent records each reusable fact at once, by the block and by `_rules.md`, also when its task is otherwise read-only. It reports each fact file that it adds or changes. A "read-only" or "do not modify" instruction in a subagent prompt does not cover the facts database, unless the prompt names the facts database explicitly.
 
-### 3.8 When you discover an unknown limitation or come up with restricting decision
+### 3.8 Document a limitation or a restrictive decision
 
-During work you might discover undocumented limitations of technologies mandated by the specification, or come up with a limiting decision. Follow the following workflow to ensure it's documented:
-1. if you don't know if the limitation is listed in `./future_work/index.md`, `./future_work/index_new.md` or `./known_limitations.md`, spawn a Haiku, medium subagent to check if the limitation is listed any of these files. If it is there - it is documented and you're done with the workflow.
-2. Surface the limitation to the user and ask them how to document them:
-   - if the user say it's not a limitation, stop the workflow.
-   - if the user decides it's a future work item, you will add it to the `./future_work/index_new.md` with its description.
-   - otherwise you'll add it to `./known_limitations.md`.
-
-   The description for both cases is a new section with an ordinal number and the short description of the limitation as a title; body of the section is a description made of several sentences enough to clearly understand the limitation and its implications, and then an optional list of backlinks to entities on which the limitation specifically affects on.
-3. Use the standard reference format to refer to a limitation documented in any of 3 files in code or another document.
+1. **Check coverage.** If you know the exact item and ID covering the same conditions and consequences, stop. If a search or verification is needed, delegate it to a Haiku subagent (medium effort). Give it the conditions, consequences and relevant identifiers. Request only the matching reference and reason or the uncovered part.
+   1. The subagent searches known_limitations.md, future_work/index_new.md and [future_work/index.md](future_work/index.md) for identifiers, symptoms and synonyms. It checks that any legacy proposal still applies (index.md: 6.3.10).
+   2. Before reporting a gap, the subagent checks related titles and runs `grep -rilF -e 'term1' -e 'term2' known_limitations future_work/items future_work/legacy` from this directory. Use one `-e` per literal search term. A file matches if it contains any term, ignoring case. With `-F`, `|` is literal. The subagent opens only plausible matches and skips backlinks and evidence unless needed.
+2. **Ask the user** about any uncovered part and explain its impact. If it is not a limitation, stop. Record future work in future_work/index_new.md with details in `future_work/items/<ID>.md`. Record other limitations in known_limitations.md with details in `known_limitations/<ID>.md`.
+3. **Write the approved addition yourself** 
+   1. Start with one more than the highest ID in the destination index. Create the detail file with `open(path, "x")`. If creation raises `FileExistsError`, increment the ID, update the path and retry. Use the ID you secured for both the file and the index entry.
+   2. Give the detail file the ID and a short title. Explain the conditions and consequences in a few sentences. Include any proposed solution (if you at least presented it to the user) and optional backlinks to specifically affected entities here.
+   3. Append `## <ID> [condition and effect](relative/path.md)` to the index. Add short numbered lines only for independently searchable subcases, matching the detail numbering. Preserve existing IDs and concurrent edits.
+   4. Verify the unique ID, link and coverage in both files. Return the reference and changed paths.
+4. **Cite the index** and stable item or subitem ID in code and documents using the standard format in [AGENTS.md](AGENTS.md).

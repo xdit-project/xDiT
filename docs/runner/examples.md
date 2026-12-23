@@ -220,7 +220,8 @@ samples: video guidance 3 while the video noise level is above 0.85, then `--gui
 (default 6), with guidance rescale 0.7 and only for noise levels from 0.5 to 1; audio guidance 7
 for noise levels from 0.3 to 1. `--guidance_scale` replaces only the second video value.
 `--flow_shift` (default 12) sets the video noise schedule; the audio schedule keeps shift 3.
-`--negative_prompt` (default empty) is the unconditional prompt of both streams.
+`--negative_prompt` (default empty) is the unconditional prompt of both streams. It is encoded as
+written, without the three-section format; the upstream sampler uses only the empty prompt.
 `--use_cfg_parallel` runs the conditional and unconditional passes on two rank groups:
 
 ```bash

@@ -25,7 +25,9 @@ SANA_VIDEO25_REPO = "Efficient-Large-Model/SANA-Video_2.5"
 _VIDEO_VAE_REPO = "Efficient-Large-Model/LTX-2.3-Diffusers"
 _AUDIO_VAE_REPO = "MiniMaxAI/MiniMax-H3"
 _FPS = 24
-# The softmax anchor layers are the ones Ulysses shards: 16 heads of 256.
+# The softmax anchor layers are the ones Ulysses shards: 16 heads of 256, from SanaVideo25Vision's defaults
+# (hidden_size 4096, softmax_head_dim 256). The config checks need them before any weights are loaded; the runtime
+# state reads them from the loaded model.
 _SOFTMAX_HEADS = 16
 _SOFTMAX_HEAD_DIM = 256
 
@@ -183,11 +185,12 @@ class xFuserSanaVideo25Model(xFuserModel):
 
     def _get_runtime_state_pipeline(self):
         # DiTRuntimeState reads diffusers-style fields; Ulysses shards the softmax anchors' heads.
+        video = self.pipe.transformer.video
         config = SimpleNamespace(
-            num_attention_heads=_SOFTMAX_HEADS,
-            attention_head_dim=_SOFTMAX_HEAD_DIM,
+            num_attention_heads=video.hidden_size // video.softmax_head_dim,
+            attention_head_dim=video.softmax_head_dim,
             patch_size=1,
-            in_channels=self.pipe.transformer.video.in_channels,
+            in_channels=video.in_channels,
         )
         return SimpleNamespace(transformer=SimpleNamespace(config=config), vae_scale_factor=32)
 

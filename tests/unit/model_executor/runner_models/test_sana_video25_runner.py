@@ -142,5 +142,5 @@ def test_main_backend_must_serve_the_softmax_head_dimension():
         _base(attention_backend="AITER_SAGE_V2")
 
 
-def test_a_short_call_backend_is_a_cross_attention_backend_choice():
+def test_a_128_only_backend_is_accepted_as_cross_attention_backend():
     _base(attention_backend="SDPA", cross_attention_backend="AITER_SAGE_V2")

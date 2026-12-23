@@ -94,11 +94,18 @@ class SanaVideo25Pipeline:
                 component.to(device)
         return self
 
-    def encode_prompt(self, prompt: str, negative_prompt: str = ""):
+    def encode_prompt(self, prompt: str, negative_prompt: Optional[str] = ""):
+        """Features of the prompt and, unless ``negative_prompt`` is None, of the negative prompt.
+
+        The prompt is put into the three-section format; the negative prompt is encoded as written, as upstream
+        encodes its empty one.
+        """
         prompt = format_av_prompt(prompt)
         if self.text_encoder.num_tokens(prompt) > self.text_encoder.max_length:
             log(f"The prompt is truncated to {self.text_encoder.max_length} tokens: {prompt[:80]}...")
         text, text_mask = self.text_encoder(prompt)
+        if negative_prompt is None:
+            return text, text_mask, None, None
         null_text, null_mask = self.text_encoder(negative_prompt)
         return text, text_mask, null_text, null_mask
 
@@ -122,20 +129,19 @@ class SanaVideo25Pipeline:
         seed: int = 42,
         cfg_split=None,
         output_type: str = "decoded",
-        on_step=None,
     ):
         """Returns ``(frames, waveform)``: uint8 frames (T, H, W, 3) and a float stereo waveform (2, S); or the
         latents ``(video, audio)`` with ``output_type="latent"``."""
         device = self._execution_device
-        text, text_mask, null_text, null_mask = self.encode_prompt(prompt, negative_prompt)
+        # The few-step model samples without guidance, so it has no use for the negative prompt.
+        fewstep = self.transformer.is_fewstep
+        text, text_mask, null_text, null_mask = self.encode_prompt(prompt, None if fewstep else negative_prompt)
         video_shape, audio_shape = self.latent_shapes(height, width, duration, self.fps)
         video, audio = initial_noise(video_shape, audio_shape, seed, device)
         with torch.autocast(device_type=device.type, dtype=torch.bfloat16):
-            if self.transformer.is_fewstep:
+            if fewstep:
                 cfg = FewStepSamplerConfig(steps=num_inference_steps or FewStepSamplerConfig.steps)
-                video, audio = sample_av_fewstep(
-                    self.transformer, video, audio, text, text_mask, self.fps, cfg, seed, on_step=on_step
-                )
+                video, audio = sample_av_fewstep(self.transformer, video, audio, text, text_mask, self.fps, cfg, seed)
             else:
                 cfg = AVSamplerConfig(steps=num_inference_steps or AVSamplerConfig.steps)
                 if guidance_scale is not None:
@@ -154,7 +160,6 @@ class SanaVideo25Pipeline:
                     cfg,
                     seed,
                     cfg_split=cfg_split,
-                    on_step=on_step,
                 )
         if output_type == "latent":
             return video, audio

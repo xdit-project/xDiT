@@ -105,7 +105,6 @@ def sample_av(
     cfg: AVSamplerConfig = AVSamplerConfig(),
     seed: int = 0,
     cfg_split: Optional[Callable] = None,
-    on_step: Optional[Callable] = None,
 ):
     """Denoise ``video`` (B, C, T, H, W) and ``audio`` (B, N, C) from pure noise; returns clean latents.
 
@@ -146,8 +145,6 @@ def sample_av(
             v, a = model(*cond_args)
         video = step(video, v, sv, float(video_sigmas[i + 1]))
         audio = step(audio, a, sa, float(audio_sigmas[i + 1]))
-        if on_step is not None:
-            on_step(i)
     return video, audio
 
 
@@ -167,7 +164,6 @@ def sample_av_fewstep(
     fps,
     cfg: FewStepSamplerConfig = FewStepSamplerConfig(),
     seed: int = 0,
-    on_step: Optional[Callable] = None,
 ):
     """Few-step sampling without guidance: predict the clean latents, re-noise to the next sigma."""
     if cfg.steps not in FEWSTEP_VIDEO_SIGMAS:
@@ -189,6 +185,4 @@ def sample_av_fewstep(
             for x, sigma in ((video, video_sigmas[i + 1]), (audio, audio_sigmas[i + 1])):
                 noise = torch.randn(x.shape, device=device, dtype=torch.float32, generator=generator)
                 x.mul_(1 - sigma).add_(sigma * noise)
-        if on_step is not None:
-            on_step(i)
     return video, audio

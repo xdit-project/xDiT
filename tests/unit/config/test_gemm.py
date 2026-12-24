@@ -459,3 +459,30 @@ def test_legacy_fp4_profile_still_accepts_override_patterns(runtime):
     )
 
     config._validate_gemm_quantization_flags()
+
+
+@pytest.mark.parametrize("offload", ["enable_sequential_cpu_offload", "enable_group_cpu_offload"])
+def test_cuda_fp4_rejects_sequential_and_group_cpu_offload(runtime, monkeypatch, offload):
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: True)
+    config = _args(runtime, gemm_quantization="fp4", **{offload: True})
+    with pytest.raises(ValueError, match="enable_model_cpu_offload"):
+        config._validate_gemm_quantization_flags()
+
+
+@pytest.mark.parametrize(
+    ("is_cuda", "offload"),
+    [
+        (True, "enable_model_cpu_offload"),
+        (False, "enable_sequential_cpu_offload"),
+        (False, "enable_group_cpu_offload"),
+    ],
+)
+def test_fp4_keeps_the_cpu_offload_its_backend_supports(runtime, monkeypatch, is_cuda, offload):
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_cuda", lambda: is_cuda)
+    config = _args(runtime, gemm_quantization="fp4", **{offload: True})
+
+    config._validate_gemm_quantization_flags()

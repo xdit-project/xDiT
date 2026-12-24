@@ -1,5 +1,6 @@
-"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B),
-AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same design folded to one image: 2D convs, a residual up block) and
+"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B), AutoencoderKLQwenImage
+(Qwen-Image and Qwen-Image-Edit: Wan2.1's VAE on one frame), AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same
+design folded to one image: 2D convs, a residual up block) and
 AutoencoderKLHunyuanVideo15 (HunyuanVideo-1.5: the whole clip at once, replicate padding, pixel-shuffle upsampling,
 frame-causal attention); and for the GroupNorm image decoders AutoencoderKL (FLUX.1, Z-Image, ...) and
 AutoencoderKLFlux2 (FLUX.2), whose norms take their statistics over the whole image (one small all-gather each).
@@ -635,6 +636,7 @@ class _Family:
 
 _FAMILIES = {
     "AutoencoderKLWan": _Family("Wan", _WAN_FORWARDS, patched=False),
+    "AutoencoderKLQwenImage": _Family("QwenImage", _WAN_FORWARDS),
     "AutoencoderKLQwenImage21": _Family("QwenImage21", _WAN_FORWARDS),
     "AutoencoderKLHunyuanVideo15": _Family("HunyuanVideo15", _HV_FORWARDS, replicate=True),
     "AutoencoderKL": _Family("", _GN_FORWARDS),

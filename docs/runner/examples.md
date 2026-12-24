@@ -84,6 +84,25 @@ xdit --model MAGI-2-preview-1080p --ulysses_degree 4 --ring_degree 1 \
     --prompt "A red fox crosses a snowy field" --output_directory ./refined
 ```
 
+### On ROCm (MI355X)
+
+On ROCm the same model names select a separate runner: SandAI's inference code vendored under
+`xfuser/model_executor/models/magi2/`, with AITER attention in place of FA3 and MagiAttention, run eagerly.
+It needs no SandAI checkout or MagiCompiler; install its dependencies with `pip install "xfuser[magi2]"` and
+have `ffmpeg` on the `PATH` for the audio track. Set `MAGI2_CKPT_ROOT` to a local checkpoint directory, or leave it
+unset to load `sand-ai/MAGI-2-preview` from the Hugging Face cache. Components stay on the GPU unless
+`MAGI2_*_OFFLOAD_MODE` says otherwise. Ulysses runs over every rank, and the multi-head MoE runs expert parallel
+over the largest divisor of the world size that divides its 12 heads. `--height` / `--width` above 512x896 run
+the refiner to that size; `MAGI-2-preview-1080p` defaults to 1088x1920. The clip is 10 s with the checkpoint's
+own negative prompt and guidance, so `--negative_prompt`, `--guidance_scale` and `--num_frames` are refused.
+
+```bash
+xdit --model MAGI-2-preview-1080p --ulysses_degree 8 \
+    --prompt "A red fox crosses a snowy field" --output_directory ./refined
+```
+
+The default attention backend is `AITER_BF16` (MHA v4); `AITER` selects MHA v3.
+
 ## Distilled image-to-video
 
 ```bash

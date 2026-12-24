@@ -200,10 +200,11 @@ def test_no_runner_hides_a_text_encoder_in_the_always_on_list():
     A denoiser is not always the component literally named "transformer": Ideogram 4 carries a second
     unconditional_transformer and MiniMax-H3-Ref2VA names its own transformer_ref, so the component
     is matched on containing "transformer" rather than starting with it."""
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY, PLATFORM_MODEL_REGISTRY
 
     leaks = {}
-    for cls in dict.fromkeys(MODEL_REGISTRY.values()):
+    # platform overrides too: they are runners that MODEL_REGISTRY does not list
+    for cls in dict.fromkeys([*MODEL_REGISTRY.values(), *PLATFORM_MODEL_REGISTRY.values()]):
         stray = [
             entry for entry in (cls.settings.fp8_gemm_module_list or []) if "transformer" not in entry.partition(".")[0]
         ]

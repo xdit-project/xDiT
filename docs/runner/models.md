@@ -144,12 +144,12 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — | — | ✓ | ✓ |
 | [VDN-H3](#model-vdn-h3) | ✓ | — | — | — | — | — | — | — |
 | [Wan2.1-I2V](#model-wan2-1-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.1-T2V](#model-wan2-1-t2v) | ✓ | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |
-| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | ✓ | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |
+| [Wan2.1-T2V](#model-wan2-1-t2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
+| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
 | [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | ✓ | ✓ | ✓ | — | — | ✓ | ✓ | ✓ |
 | [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | ROCm gfx950 | — | ✓ | ✓ |
+| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | ROCm gfx950 | ✓ | ✓ | ✓ |
 | [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | [Z-Image](#model-z-image) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |
 | [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |

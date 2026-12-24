@@ -356,13 +356,16 @@ class VAEManager:
                 # without calling them.
                 leaf_offload = self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload
                 if vae_sharded.supports(vae) and not self._tiles(vae) and not leaf_offload:
-                    halo = vae_sharded.install(vae, vae_group, halo=getattr(self.config, "parallel_vae_halo", "auto"))
+                    encoder = self.capabilities.use_parallel_vae_encoder and vae_sharded.supports_encoder(vae)
+                    halo = vae_sharded.install(
+                        vae, vae_group, halo=getattr(self.config, "parallel_vae_halo", "auto"), encoder=encoder
+                    )
                     log(
-                        f"Parallel VAE decode on {type(vae).__name__}: row-sharded over "
-                        f"{coordinator.world_size} ranks, halo rows over {halo}."
+                        f"Parallel VAE {'decode and encode' if encoder else 'decode'} on {type(vae).__name__}: "
+                        f"row-sharded over {coordinator.world_size} ranks, halo rows over {halo}."
                     )
                     # the decoder only: a GroupNorm encoder runs whole on AITER (faster than DistVAE's split)
-                    if self.capabilities.use_parallel_vae_encoder:
+                    if self.capabilities.use_parallel_vae_encoder and not encoder:
                         swapped = _swap_group_norms(vae.encoder, aiter_group_norm())
                         if swapped:
                             log(

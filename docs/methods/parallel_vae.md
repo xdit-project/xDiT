@@ -69,8 +69,11 @@ and MI355X; otherwise it uses NCCL (`--parallel_vae_halo`). A GroupNorm
 all-gathers each band's per-group mean and variance, so every rank normalizes
 with the whole image's statistics. The
 mid-block attention gathers keys and values at latent resolution, and the decoded
-bands are gathered into the full output on every rank. The encoder, when it is
-parallelized, still uses DistVAE, except a GroupNorm encoder (`AutoencoderKL`,
+bands are gathered into the full output on every rank. Wan's encoder is sharded
+the same way, when the model parallelizes its encoder (Wan2.1 and Wan2.2 A14B
+image-to-video): each rank encodes a band of whole latent rows, and the stride-2
+downsampling convolutions read one boundary row from the neighbor below. Other
+encoders, when parallelized, still use DistVAE, except a GroupNorm encoder (`AutoencoderKL`,
 `AutoencoderKLFlux2`) on ROCm with AITER: every rank runs it whole on AITER's
 GroupNorm, which is faster than DistVAE's split.
 

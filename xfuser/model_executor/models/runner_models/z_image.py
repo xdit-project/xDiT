@@ -3,6 +3,7 @@ import functools
 import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from xfuser.envs import PACKAGES_CHECKER
+from xfuser.core.utils.runner_utils import negative_prompt_per_prompt
 from xfuser.model_executor.cache import (
     DBCachePreset,
     CacheDitAdapterConfig,
@@ -30,6 +31,12 @@ def _normalize_prompt(prompt_input):
     if isinstance(prompt_input, list):
         return list(prompt_input)  # Recreates the list to avoid issues with in-place editing
     raise TypeError(f"prompt must be str or list[str], got {type(prompt_input)}")
+
+
+def _check_negative_prompt_is_used(model, input_args: dict) -> None:
+    # ZImagePipeline only encodes the negative prompt when guidance_scale > 0.
+    if input_args["negative_prompt"] and input_args["guidance_scale"] <= 0:
+        raise ValueError(f"{model.settings.model_name} ignores --negative_prompt unless --guidance_scale is above 0.")
 
 
 def _keep_timesteps_host_resident(pipe) -> None:
@@ -220,6 +227,16 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
             return "default"
         return "reduce-overhead"
 
+    def _validate_args(self, input_args: dict) -> None:
+        super()._validate_args(input_args)
+        # ZImagePipeline batches the negative prompt only when guidance_scale > 0.
+        if self.config.use_cfg_parallel and input_args["guidance_scale"] <= 0:
+            raise ValueError(
+                f"{self.settings.model_name} needs --guidance_scale > 0 with --use_cfg_parallel; without "
+                "guidance there is no negative branch to run on the second rank."
+            )
+        _check_negative_prompt_is_used(self, input_args)
+
     def _load_model(self) -> DiffusionPipeline:
         from diffusers import ZImagePipeline
         from xfuser.model_executor.models.transformers.transformer_z_image import (
@@ -245,6 +262,7 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
             height=input_args["height"],
             width=input_args["width"],
             prompt=prompt,
+            negative_prompt=negative_prompt_per_prompt(prompt, input_args["negative_prompt"]),
             num_inference_steps=input_args["num_inference_steps"],
             guidance_scale=input_args["guidance_scale"],
             generator=self._make_generator(input_args["seed"]),
@@ -334,12 +352,17 @@ class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
         _keep_timesteps_host_resident(pipe)
         return pipe
 
+    def _validate_args(self, input_args: dict) -> None:
+        super()._validate_args(input_args)
+        _check_negative_prompt_is_used(self, input_args)
+
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         prompt = _normalize_prompt(input_args["prompt"])
         output = self.pipe(
             height=input_args["height"],
             width=input_args["width"],
             prompt=prompt,
+            negative_prompt=negative_prompt_per_prompt(prompt, input_args["negative_prompt"]),
             num_inference_steps=input_args["num_inference_steps"],
             guidance_scale=input_args["guidance_scale"],
             generator=self._make_generator(input_args["seed"]),

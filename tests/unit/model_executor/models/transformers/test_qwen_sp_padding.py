@@ -181,13 +181,19 @@ def test_a_plain_exchange_folds_an_unpacked_batch_into_the_heads(monkeypatch):
     torch.testing.assert_close(text, input_text)
 
 
-def test_per_row_key_packing_keeps_the_head_major_exchange(monkeypatch):
+@pytest.mark.parametrize(
+    "per_row_keys",
+    [{"indices_k": torch.arange(16)}, {"attn_mask": torch.ones(2, 1, 1, 16, dtype=torch.bool)}],
+    ids=["packing", "mask"],
+)
+def test_per_row_keys_go_through_the_token_major_exchange(monkeypatch, per_row_keys):
     seen = _token_major(monkeypatch, world=2)
-    processor = qwen.xFuserQwenDoubleStreamAttnProcessor({"indices_k": torch.arange(16)})
+    processor = qwen.xFuserQwenDoubleStreamAttnProcessor(per_row_keys)
     input_image = torch.randn(2, 4, 8)
     input_text = torch.randn(2, 4, 8)
     image, text = processor(_identity_attn(), hidden_states=input_image, encoder_hidden_states=input_text)
 
-    assert seen == {"usp": True}
+    assert seen["batch"] == 2 and seen["kwargs"] is processor.attention_kwargs
+    assert "usp" not in seen
     torch.testing.assert_close(image, input_image)
     torch.testing.assert_close(text, input_text)

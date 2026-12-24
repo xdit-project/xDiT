@@ -85,6 +85,26 @@ def test_processor_keeps_head_major_usp_otherwise(monkeypatch, plain, kv_cache):
     torch.testing.assert_close(out, attn.to_out[0](attn.to_v(hidden)))
 
 
+def test_processor_exchanges_a_key_padding_mask_token_major(monkeypatch):
+    attn, hidden = _attn(6, 4), torch.randn(2, 5, 24)
+    mask = torch.ones(2, 1, 1, 20, dtype=torch.bool)
+    seen = {}
+
+    def attention_returning_value(query, key, value, attention_kwargs=None, batch=1, heads=None):
+        seen.update(attention_kwargs)
+        return from_send_layout(value, batch, heads)
+
+    _patch(monkeypatch, world=4, plain=True)
+    monkeypatch.setattr(z_image, "USP_bshd", attention_returning_value)
+    monkeypatch.setattr(z_image, "USP", lambda *args, **kwargs: pytest.fail("head-major USP on a plain exchange"))
+
+    out = xFuserZSingleStreamAttnProcessor(attention_kwargs={"valid_kv_len": 19})(attn, hidden, attention_mask=mask)
+
+    # The mask covers the sequence-parallel pad, which must not be trimmed as well.
+    assert seen["attn_mask"] is mask and seen["valid_kv_len"] is None
+    torch.testing.assert_close(out, attn.to_out[0](attn.to_v(hidden)))
+
+
 def test_processor_without_ulysses_is_unchanged(monkeypatch):
     attn, hidden = _attn(6, 4), torch.randn(2, 5, 24)
     seen = {}

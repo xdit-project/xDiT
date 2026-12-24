@@ -137,12 +137,15 @@ class VarlenPacking:
     """Per-call key packing supplied by the model.
 
     ``indices_k`` selects the surviving K/V rows out of a flattened B*S; the
-    cumulative lengths and maximum describe the packed result.
+    cumulative lengths and maximum describe the packed result. ``seqlens_k``
+    holds the ``[B]`` lengths when every batch entry's surviving rows come
+    first, for a kernel that can stop at a length instead of gathering.
     """
 
     indices_k: torch.Tensor
     cu_seqlens_k: torch.Tensor
     max_seqlen_k: int
+    seqlens_k: Optional[torch.Tensor] = None
 
     @classmethod
     def from_kwargs(cls, attention_kwargs: Optional[dict]) -> Optional["VarlenPacking"]:
@@ -154,6 +157,7 @@ class VarlenPacking:
             indices_k=indices_k,
             cu_seqlens_k=kwargs["cu_seqlens_k"],
             max_seqlen_k=kwargs["max_seqlen_k"],
+            seqlens_k=kwargs.get("seqlens_k"),
         )
 
 
@@ -269,6 +273,10 @@ class Spec:
     # Applies attention_kwargs["attn_mask"] directly, independent of key packing.
     applies_attn_mask: bool = False
 
+    # Serves packed keys with VarlenPacking.seqlens_k from strided Q/K/V, so usp
+    # leaves out the copy that would make each batch entry contiguous.
+    reads_strided_rows: bool = False
+
     # Which calls the kernel can serve -- head dim, causality, varlen packing,
     # dropout, self- vs cross-attention. Enforced by run() before dispatch, so
     # an unsupported call raises with a reason instead of computing something
@@ -352,6 +360,16 @@ class Spec:
     def needs_dense_cross_attention(self) -> bool:
         """See Sparsity.needs_dense_cross_attention; False for a dense backend."""
         return self.sparsity is not None and self.sparsity.needs_dense_cross_attention
+
+    @property
+    def serves_key_padding(self) -> bool:
+        """Whether the kernel keeps out the keys a key-padding mask excludes.
+
+        It applies the ``attn_mask`` or attends over the packed keys built from
+        it. A call this kernel refuses for another reason goes to the fallback
+        with both, which serves it the same way or refuses it in turn.
+        """
+        return self.applies_attn_mask or self.accepts.attends_packed_keys()
 
     @property
     def prefers_local_token_order(self) -> bool:

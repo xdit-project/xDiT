@@ -28,6 +28,11 @@ from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
     trim_aiter_mha_v4_a2a_padding,
 )
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
+from xfuser.model_executor.layers.attention_mask import (
+    AttentionMaskWithMeta,
+    MaskMetaCache,
+    make_attn_mask_with_meta,
+)
 from xfuser.logger import init_logger
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import AttentionBackendType, VarlenPacking
@@ -398,6 +403,18 @@ def USP_pair(qkv_a, qkv_b, kwargs_a=None, kwargs_b=None):
     return tuple(_packed_output_all_to_all(outs))
 
 
+def _swap_leading_dims(x):
+    """``[M, N, H, D]`` -> ``[N, M, H, D]``, contiguous when ``x`` is; a view when M or N is 1.
+
+    A strided copy costs per element, so it moves the rows as int64: on B200 a bf16 copy takes a
+    third to two thirds of the time.
+    """
+    if 1 in x.shape[:2]:
+        return x.transpose(0, 1)
+    rows = x.flatten(2).view(torch.int64).transpose(0, 1).contiguous()
+    return rows.view(x.dtype).unflatten(2, x.shape[2:])
+
+
 def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Optional[int] = None):
     """Ulysses attention on token-major send buffers; returns ``[B, S/P, H*D]``.
 
@@ -407,14 +424,16 @@ def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Op
     ``[1, S, B * H'/P, D]`` tensor the backend reads in place, and the backend's BSHD output is
     already the output all-to-all's send buffer, so the head-major transposes and copies USP pays
     on both sides go away. ``batch`` is the number of batch entries folded into the head axis and
-    ``heads`` the head count before padding. Falls back to USP whenever the exchange is not a
-    plain all-to-all.
+    ``heads`` the head count before padding. An ``attn_mask`` or packed keys differ per batch entry,
+    so with either the backend gets the entries as ``[B, S, H'/P, D]``: the exchange stays the same,
+    but reading its buffers costs a copy, unless the backend ``reads_strided_rows``. Falls back to
+    USP whenever the exchange is not a plain all-to-all.
     """
     world, local_len, local_heads, head_dim = query.shape
     if not _plain_ulysses_exchange() or world != get_ulysses_parallel_world_size():
 
         def head_major(x):
-            return x.transpose(0, 1).reshape(1, local_len, world * local_heads, head_dim).transpose(1, 2)
+            return from_send_layout(x, batch).unflatten(-1, (-1, head_dim)).transpose(1, 2)
 
         out = USP(
             head_major(query),
@@ -425,19 +444,24 @@ def USP_bshd(query, key, value, attention_kwargs=None, batch: int = 1, heads: Op
             attention_kwargs=attention_kwargs,
             combine_qkv_a2a=True,
         )
-        out = out.transpose(1, 2).reshape(local_len, world, local_heads, head_dim).transpose(0, 1)
-        return from_send_layout(out, batch, heads)
+        return out.transpose(1, 2)[:, :, :heads].flatten(2)
+
+    kwargs = attention_kwargs or {}
+    per_entry_keys = kwargs.get("attn_mask") is not None or kwargs.get("indices_k") is not None
+    rows = batch if per_entry_keys else 1
+    backend = get_runtime_state().attention_backend
+    strided = kwargs.get("seqlens_k") is not None and attention_registry.get(backend).reads_strided_rows
 
     def exchange_in(x):
-        return _sdpa_all_to_all_single(x).view(1, world * local_len, local_heads, head_dim).transpose(1, 2)
+        x = _sdpa_all_to_all_single(x).view(world * local_len, rows, local_heads // rows, head_dim)
+        return (x.transpose(0, 1) if strided else _swap_leading_dims(x)).transpose(1, 2)
 
     query, key, value = exchange_in(query), exchange_in(key), exchange_in(value)
-    backend = get_runtime_state().attention_backend
     key, value, attention_kwargs = _trim_trailing_kv_padding(key, value, attention_kwargs, backend)
     out, _ = _get_attention_function()(
         query, key, value, dropout_p=0.0, is_causal=False, joint_attn_kwargs=None, attention_kwargs=attention_kwargs
     )
-    out = out.transpose(1, 2).contiguous().view(world, local_len, local_heads, head_dim)
+    out = _swap_leading_dims(out.transpose(1, 2)).contiguous().view(world, local_len, local_heads, head_dim)
     return from_send_layout(_sdpa_all_to_all_single(out), batch, heads)
 
 
@@ -602,6 +626,123 @@ def _ring_trim_trailing_kv_padding(attention_function, valid_kv_len, shard_len):
         return attention_function(query, key, value, *args, **kwargs)
 
     return wrapper
+
+
+def key_padding_mask(cache: MaskMetaCache, key, build_mask, *extra):
+    """The key-padding mask for USP calls whose keys ``build_mask(key, *extra)`` partly masks.
+
+    ``build_mask`` returns a ``[batch, keys]`` bool mask, True for the keys to
+    attend to, over every key the backend sees and in that order: each rank's
+    keys in rank order after the Ulysses all-to-all, the sequence-parallel pad
+    included (False), with joint keys where USP joins them. The call carries it
+    through ``key_padding_attention_kwargs``, which drops ``valid_kv_len`` so
+    that USP trims nothing.
+
+    The selected backend serves the mask itself:
+
+    - one whose every kernel applies ``attn_mask`` (SDPA, SDPA_MATH,
+      SDPA_EFFICIENT, cuDNN) gets the mask alone, as ``[batch, 1, 1, keys]``;
+    - one that attends over packed keys (FlashAttention 2 to 4, AITER) gets an
+      AttentionMaskWithMeta. Packing costs a host sync, so ``cache`` builds it
+      once per ``key`` and ``extra``, outside compiled graphs.
+
+    Anything else raises, before the first attention call: FP8 communication,
+    ring attention, sparse backends and dense ones that neither apply a mask
+    nor attend over packed keys. Such a run would attend to the masked keys,
+    or need another backend than the one selected.
+    """
+    spec = _key_padding_backend()
+    if spec.applies_attn_mask:
+        return build_mask(key, *extra)[:, None, None, :]
+    return cache.get(key, _packed_key_padding, build_mask, *extra)
+
+
+def _packed_key_padding(key, build_mask, *extra) -> AttentionMaskWithMeta:
+    mask = build_mask(key, *extra)
+    padding = make_attn_mask_with_meta(mask)
+    if not (mask[:, 1:] & ~mask[:, :-1]).any():
+        padding.seqlens_k = mask.sum(-1, dtype=torch.int32)
+    return padding
+
+
+def key_padding_attention_kwargs(attention_kwargs, key_padding):
+    """A USP call's ``attention_kwargs`` with ``key_padding`` from ``key_padding_mask``, or unchanged without one.
+
+    The mask covers the sequence-parallel pad, so the call declares no
+    ``valid_kv_len``: USP would trim the keys the mask and its packed indices
+    describe. Returns a new dict; a wrapper's shared one outlives the call.
+    """
+    if key_padding is None:
+        return attention_kwargs
+    if isinstance(key_padding, AttentionMaskWithMeta):
+        mask = {
+            "attn_mask": key_padding.attn_mask,
+            "indices_k": key_padding.indices_k,
+            "cu_seqlens_k": key_padding.cu_seqlens_k,
+            "max_seqlen_k": key_padding.max_seqlen_k,
+            "seqlens_k": key_padding.seqlens_k,
+        }
+    else:
+        mask = {"attn_mask": key_padding}
+    return {**(attention_kwargs or {}), **mask, "valid_kv_len": None}
+
+
+def _key_padding_backend():
+    """The selected backend's spec when it keeps a key-padding mask's keys out of USP attention, else raise."""
+    runtime_state = get_runtime_state()
+    if runtime_state.fp8_comms is not None:
+        # FP8 communication hands pre-quantized Q/K/V to AITER_FP8 or AITER_FLYDSL_FP8, and neither
+        # pre-quantized kernel takes an attn_mask or packed keys. Delete this guard once one does.
+        raise ValueError(
+            "--use_fp8_comms cannot be combined with batched prompts of different lengths: the attention "
+            "kernels that take pre-quantized inputs cannot keep the padded prompt tokens out. Use equal-length "
+            "prompts, one prompt per call, or drop --use_fp8_comms. Guidance that batches a prompt with its "
+            "negative prompt counts as such a batch; --use_cfg_parallel runs them apart."
+        )
+    ring_degree = get_ring_parallel_world_size()
+    if ring_degree > 1:
+        # Each ring step attends to one shard of the keys, but the mask and its packed indices cover all of
+        # them. Delete this guard once the step slices both to its shard, as _ring_trim_trailing_kv_padding
+        # slices the pad. Z-Image batches a prompt with its negative prompt by default and so reaches this
+        # whenever the two differ in length; --use_cfg_parallel avoids it.
+        raise NotImplementedError(
+            "Batched prompts of different lengths cannot run with ring attention: the attention mask covers all "
+            f"keys, but each ring step sees one shard of them (ring degree {ring_degree}). Use equal-length "
+            "prompts, one prompt per call (--use_cfg_parallel runs a prompt and its negative prompt apart), or "
+            "a ring degree of 1."
+        )
+    selected = runtime_state.attention_backend
+    spec = attention_registry.find(selected)
+    if spec is None:
+        raise NotImplementedError(f"Attention backend {selected} not registered.")
+    if spec.sparsity is not None:
+        # A sparse backend approximates the attention over a spatial layout that a per-prompt key mask
+        # does not describe. Delete this guard once a sparse backend takes a key mask.
+        raise NotImplementedError(
+            f"{selected.name} cannot be combined with batched prompts of different lengths: the attention mask "
+            "is only applied by dense backends. Use equal-length prompts, one prompt per call, or "
+            f"--attention_backend with one of {', '.join(_key_padding_backends())}."
+        )
+    if not spec.serves_key_padding:
+        raise NotImplementedError(
+            f"{selected.name} cannot be combined with batched prompts of different lengths: it neither applies "
+            "an attention mask nor attends over packed keys, so it would attend to the padding of the shorter "
+            f"prompts. Use --attention_backend with one of {', '.join(_key_padding_backends())}, equal-length "
+            "prompts, or one prompt per call. Guidance that batches a prompt with its negative prompt counts as "
+            "such a batch; --use_cfg_parallel runs them apart."
+        )
+    return spec
+
+
+# Reads every spec's requirements, which imports vendor modules: only ever an error message's business.
+@torch.compiler.disable
+def _key_padding_backends():
+    """The dense backends available here that keep a key-padding mask's keys out."""
+    return [
+        spec.type.name
+        for spec in attention_registry.REGISTRY.values()
+        if spec.sparsity is None and spec.serves_key_padding and spec.unavailable() is None
+    ]
 
 
 def _get_attention_function(backend=None, *, needs_lse=False):

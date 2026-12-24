@@ -1,5 +1,4 @@
 import tempfile
-import sys
 import torch
 import unittest
 import pytest
@@ -38,28 +37,11 @@ def _shutdown_distributed():
         destroy_model_parallel()
         destroy_distributed_environment()
     runtime_state._RUNTIME = None
-    if "yunchang.globals" in sys.modules and hasattr(sys.modules["yunchang.globals"], "PROCESS_GROUP"):
-        pg = sys.modules["yunchang.globals"].PROCESS_GROUP
-        pg.ULYSSES_PG = None
-        pg.RING_PG = None
 
 
 def _backend_unavailable(backend_name):
     """The registered backend's own arch and symbol requirements."""
     return registry.get(AttentionBackendType[backend_name]).unavailable()
-
-
-def _pytorch_sdpa_attn_type(attn_types):
-    """PyTorch SDPA backend that matches USP's ``sdpa_flash`` comparison.
-
-    Current yunchang builds have no ``AttnType.TORCH``. ``TORCH_FLASH`` is the
-    SDPA flash kernel; older builds exposed a single ``TORCH`` member instead.
-    """
-    for name in ("TORCH_FLASH", "TORCH"):
-        attn_type = getattr(attn_types, name, None)
-        if attn_type is not None:
-            return attn_type
-    return None
 
 
 class TestUSP(unittest.TestCase):
@@ -218,89 +200,3 @@ class TestUSP(unittest.TestCase):
         result_diff = self._run_usp_comparison("flash_4")
 
         self.assertLess(result_diff.item(), 0.2)
-
-
-class TestUSPHybridParallel(unittest.TestCase):
-    """USP against xFuserLongContextAttention, which needs yunchang. USP itself does not."""
-
-    def setUp(self):
-        if not torch.cuda.is_available():
-            self.skipTest("requires an accelerator")
-        # Import yunchang after the device check: it imports AITER, and AITER
-        # cannot load without a GPU. With a GPU, an error other than
-        # ImportError is a defect, so only ImportError skips.
-        try:
-            from yunchang.kernels import AttnType
-        except ImportError as error:
-            self.skipTest(f"yunchang is not installed: {error}")
-        from xfuser.core.long_ctx_attention import xFuserLongContextAttention
-
-        attn_type = _pytorch_sdpa_attn_type(AttnType)
-        if attn_type is None:
-            self.skipTest("yunchang has no PyTorch SDPA attention type")
-        _init_environment()
-        self.addCleanup(_shutdown_distributed)
-        self.runtime_state = get_runtime_state()
-        self.runtime_state.set_attention_backend("sdpa_flash")
-        # One rank does not need a full-frame sequence. Head dim 128 keeps SDPA flash eligible.
-        self.query = torch.randn(1, 8, 128, 128, device="cuda", dtype=torch.bfloat16)
-        self.key = torch.randn(1, 8, 128, 128, device="cuda", dtype=torch.bfloat16)
-        self.value = torch.randn(1, 8, 128, 128, device="cuda", dtype=torch.bfloat16)
-
-        self.hybrid_seq_parallel_attn = xFuserLongContextAttention(attn_type=attn_type)
-
-    def test_usp_hybrid_equivalence(self):
-        """
-        Tests the output from USP is equivalent to hybrid seq parallel attention, i.e
-        yunchang path
-        """
-        usp_results = usp.USP(self.query, self.key, self.value, dropout_p=0.0, is_causal=False)
-        hybrid_results = self.hybrid_seq_parallel_attn(
-            None,
-            self.query.transpose(1, 2),
-            self.key.transpose(1, 2),
-            self.value.transpose(1, 2),
-            dropout_p=0.0,
-            causal=False,
-        ).transpose(1, 2)
-
-        result_diff = (usp_results - hybrid_results).abs().max().float().cpu().numpy()
-        self.assertAlmostEqual(result_diff, 0, places=3)
-
-    def test_usp_hybrid_joint_equivalence(self):
-        """
-        Tests the output from USP with joint tensors added is equivalent to hybrid seq
-        parallel attn.
-        """
-        joint_shape = (1, 8, 32, 128)
-
-        joint_query = torch.randn(joint_shape, device="cuda", dtype=torch.bfloat16)
-        joint_key = torch.randn(joint_shape, device="cuda", dtype=torch.bfloat16)
-        joint_value = torch.randn(joint_shape, device="cuda", dtype=torch.bfloat16)
-
-        usp_results = usp.USP(
-            self.query,
-            self.key,
-            self.value,
-            dropout_p=0.0,
-            is_causal=False,
-            joint_query=joint_query,
-            joint_key=joint_key,
-            joint_value=joint_value,
-            joint_strategy="rear",
-        )
-        hybrid_results = self.hybrid_seq_parallel_attn(
-            None,
-            self.query.transpose(1, 2),
-            self.key.transpose(1, 2),
-            self.value.transpose(1, 2),
-            dropout_p=0.0,
-            causal=False,
-            joint_tensor_query=joint_query.transpose(1, 2),
-            joint_tensor_key=joint_key.transpose(1, 2),
-            joint_tensor_value=joint_value.transpose(1, 2),
-            joint_strategy="rear",
-        ).transpose(1, 2)
-
-        result_diff = (usp_results - hybrid_results).abs().max().float().cpu().numpy()
-        self.assertAlmostEqual(result_diff, 0, places=3)

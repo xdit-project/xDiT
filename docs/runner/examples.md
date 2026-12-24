@@ -189,6 +189,50 @@ The `stage-dmd-step-250` checkpoint uses eight transformer forward passes.
 The model card expresses the same schedule as Diffusers `num_inference_steps=9`,
 which counts nine sigma points.
 
+## Extend streams with audio (MiniMax-H3)
+
+MiniMax-H3 and MiniMax-H3-Turbo also run with a
+[v2 config and a request file](typed_models.md). A request generates one clip with
+audio (120 to 360 frames at 24 fps) from text, optionally anchored on a first frame
+(`image`), a last frame (`last_image`), or both. `model_options.workflow` selects the
+transformer that loads: `t2va` for text only, or `keyframes` for keyframe clips and
+extend streams. The default is `keyframes` where the checkpoint has it.
+
+An extend session chains clips. Open it with the fields of a request, a first frame, and
+optionally `clips`, the number of clips; without `clips`, the stream continues until the
+session closes. Each step generates the next clip from the last frame of the previous
+clip and returns its video and audio. A step can carry a new prompt for that clip and
+the clips after it. Each clip sees one frame of the past and none of its sound, so
+motion can change and the sound can jump at the joins.
+
+```yaml
+version: 2
+model: MiniMaxAI/MiniMax-H3
+model_options:
+  workflow: keyframes
+parallel:
+  ulysses_degree: 8
+  text_encoder_tp_degree: 8
+runtime:
+  use_parallel_vae: true
+```
+
+A request file with one clip and a three-clip stream that changes its prompt at the
+third clip:
+
+```json
+[
+  {"prompt": "A small boat drifts on a calm lake at sunrise.", "image": "first_frame.png"},
+  {"session": {"prompt": "A small boat drifts on a calm lake at sunrise.",
+               "image": "first_frame.png", "clips": 3},
+   "steps": [{}, {}, {"prompt": "Rain starts to fall on the lake; thunder rolls in the distance."}]}
+]
+```
+
+Each step adds its clip to the session's HLS stream (see
+[Watch and steer a stream](typed_models.md#watch-and-steer-a-stream)).
+MiniMax-H3-Ref2VA runs with the runner flags only.
+
 ## Text-to-image and editing (MiniMax-H3-Image)
 
 MiniMax-H3-Image is the MiniMax-H3 transformer without audio. The checkpoint

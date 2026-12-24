@@ -239,7 +239,7 @@ Optional and task-specific inputs are labeled; check the source for image counts
 
 | Model / source | Accepted `--model` names | Input | Output | Diffusers minimum |
 | --- | --- | --- | --- | --- |
-| <a id="model-causalwan"></a>[CausalWan](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/causal_wan.py) | `CausalWan` | Text; i2v requires one image | video | `0.35.2` |
+| <a id="model-causalwan"></a>[CausalWan](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/causal_wan.py) | `CausalWan` | Text; i2v requires one image. With a v2 request: block streams steered by prompt | video | `0.35.2` |
 | <a id="model-chroma1-hd"></a>[Chroma1-HD](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/chroma.py) | `Chroma1-HD`, `lodestones/Chroma1-HD` | Text | image | `0.35.0` |
 | <a id="model-cosmos3-nano"></a>[Cosmos3-Nano](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/cosmos3.py) | `Cosmos3-Nano`, `nvidia/Cosmos3-Nano` | Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics) | video; action chunk (v2 action tasks) | `0.39.0` |
 | <a id="model-cosmos3-super"></a>[Cosmos3-Super](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/cosmos3.py) | `Cosmos3-Super`, `nvidia/Cosmos3-Super` | Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics) | video; action chunk (v2 action tasks) | `0.39.0` |

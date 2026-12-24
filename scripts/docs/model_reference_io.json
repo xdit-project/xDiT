@@ -1,5 +1,5 @@
 {
-  "xFuserCausalWanModel": {"input": "Text; i2v requires one image"},
+  "xFuserCausalWanModel": {"input": "Text; i2v requires one image. With a v2 request: block streams steered by prompt"},
   "xFuserChromaModel": {"input": "Text"},
   "xFuserCosmos3NanoModel": {"input": "Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics)", "output": "video; action chunk (v2 action tasks)"},
   "xFuserCosmos3SuperModel": {"input": "Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics)", "output": "video; action chunk (v2 action tasks)"},

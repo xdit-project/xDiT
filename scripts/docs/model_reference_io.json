@@ -1,4 +1,5 @@
 {
+  "xFuserAlpamayo2SuperModel": {"input": "v2 requests only: six cameras and 1.6 s of ego history; closed-loop sessions", "output": "trajectory; reasoning text"},
   "xFuserCausalWanModel": {"input": "Text; i2v requires one image"},
   "xFuserChromaModel": {"input": "Text"},
   "xFuserCosmos3NanoModel": {"input": "Text; optional image. With a v2 request: action tasks (policy, forward and inverse dynamics)", "output": "video; action chunk (v2 action tasks)"},

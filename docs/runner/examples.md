@@ -322,6 +322,39 @@ python -m xfuser.engine.client --model nvidia/Cosmos3-Super --url http://127.0.0
 python tests/e2e/cosmos3_action_assets.py compare ./cosmos3 --served
 ```
 
+## Driving trajectories (Alpamayo 2 Super)
+
+[Alpamayo 2 Super](https://huggingface.co/nvidia/Alpamayo2-Super) plans a 6.4 s ego
+trajectory and writes its reasoning, from six cameras and 1.6 s of ego history. It runs
+only with a [v2 config and a request file](typed_models.md), on one GPU (about 69 GiB of
+memory in bfloat16), and needs the `alpamayo2_super` package from
+[NVlabs/alpamayo2](https://github.com/NVlabs/alpamayo2):
+
+```bash
+pip install --no-deps git+https://github.com/NVlabs/alpamayo2
+pip install hydra-core omegaconf colorlog scipy
+```
+
+The runner uses the installed `transformers`; the package pins an older release.
+
+```yaml
+version: 2
+model: nvidia/Alpamayo2-Super
+model_options:
+  diffusion_steps: 10
+  num_traj_samples: 1
+```
+
+A request carries the full input window: four frames of each camera, at t0-0.3 s to t0,
+and 16 ego poses at 10 Hz that end at t0, in the ego frame at t0. For closed-loop
+simulation, open a session and send one step every 0.1 s of simulation time, with the
+newest frame of each camera and the ego pose in any fixed world frame. The first 15
+steps only collect history (`metadata.status` is `buffering`). Later steps return the
+plan in the ego frame at t0 (`trajectory`) and in the world frame (`trajectory_world`),
+with the reasoning and the meta action of each sample. `xdit example
+nvidia/Alpamayo2-Super ./alpamayo2` writes a config, a request and a 17-step session on
+synthetic frames.
+
 <a id="amd-hardware-examples"></a>
 
 ## Hardware recipes

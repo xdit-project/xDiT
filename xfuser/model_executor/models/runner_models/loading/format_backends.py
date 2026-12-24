@@ -667,6 +667,8 @@ class AiterMxfp4BackendAdapter(FormatBackendAdapter):
     auxiliary_state_semantics = "replicated_scale_buffer"
     serialization = "packed_state_supported_not_portable"
     supports_precision_overrides = True
+    # Fuse Wan's self-attention Q/K/V projections for the pre-attention monokernel.
+    fuse_qkv = False
 
     def __init__(
         self,
@@ -709,6 +711,7 @@ class AiterMxfp4BackendAdapter(FormatBackendAdapter):
             filter_fn=filter_fn,
             use_fp6_for_overrides=self.use_fp6_for_overrides,
             use_a6w4_for_overrides=self.use_a6w4_for_overrides,
+            fuse_qkv=self.fuse_qkv,
         )
 
 

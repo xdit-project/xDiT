@@ -240,9 +240,9 @@ def _add_attention_a2a_args(parser) -> None:
             "monokernel: one kernel for the fused Q/K/V projection, the Q/K prep, the "
             "quantization into the Attention A2A profile and the Ulysses all-to-all. "
             "Implies --attention_a2a auto unless a profile is given. It needs "
-            "--gemm_quantization int8 or fp6 and a dense MHA v4 backend with an Attention "
-            "A2A input recipe; a configuration it cannot serve in every self-attention "
-            "is refused."
+            "--gemm_quantization int8, fp6, fp4 or low=fp4,high=fp6 and a dense MHA v4 "
+            "backend with an Attention A2A input recipe; a configuration it cannot serve "
+            "in every self-attention is refused."
         ),
     )
 
@@ -764,11 +764,11 @@ class xFuserArgs:
         if not self.pre_attention_monokernel:
             return
         gemm = self.gemm_quantization_spec
-        if not (gemm.is_pure("int8") or gemm.is_pure("fp6")):
+        if not (gemm.is_pure("int8") or gemm.formats <= {"fp4", "fp6"}):
             raise ValueError(
-                "--pre_attention_monokernel runs on AITER's INT8 or MXFP6 GEMM in every self-attention: use "
-                f"--gemm_quantization int8 or fp6, got {gemm}. Attention A2A runs other GEMMs: drop "
-                "--pre_attention_monokernel and keep --attention_a2a auto"
+                "--pre_attention_monokernel runs on AITER's INT8, MXFP6 or MXFP4 GEMMs in every self-attention: "
+                f"use --gemm_quantization int8, fp6, fp4 or low=fp4,high=fp6, got {gemm}. Attention A2A runs "
+                "other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
             )
         if self.enable_sequential_cpu_offload:
             raise ValueError(

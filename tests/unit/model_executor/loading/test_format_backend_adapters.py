@@ -811,9 +811,10 @@ def test_native_diffusers_load_preserves_format_targets(
     [
         ("AiterInt8BackendAdapter", "quantize_linear_layers_to_aiter_int8"),
         ("AiterMxfp6BackendAdapter", "quantize_linear_layers_to_fp6"),
+        ("AiterMxfp4BackendAdapter", "quantize_linear_layers_to_fp4"),
     ],
 )
-def test_aiter_int8_and_mxfp6_adapters_fuse_qkv_only_when_asked(modules, monkeypatch, adapter_name, conversion):
+def test_aiter_monokernel_adapters_fuse_qkv_only_when_asked(modules, monkeypatch, adapter_name, conversion):
     """The runner asks for fused Q/K/V projections with --pre_attention_monokernel."""
     calls = []
     runner_utils = SimpleNamespace(**{conversion: lambda module, **kwargs: calls.append(kwargs["fuse_qkv"]) or 1})

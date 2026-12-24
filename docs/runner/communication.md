@@ -12,7 +12,7 @@ path and measure your workload before changing the transport.
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V, and a quantized output-projection GEMM profile (`fp8` only on `gfx942`) |
-| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
+| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8, MXFP6 or MXFP4 GEMMs, and the Attention A2A requirements |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
 use the default HCCL all-to-all. The AITER transport options above stay unavailable
@@ -268,8 +268,9 @@ The monokernel runs in every self-attention or the run stops: a configuration it
 cannot serve is refused with the reason, and with Attention A2A as the alternative
 where Attention A2A serves it. It needs:
 
-- `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
-  one GEMM; other formats, `low=...,high=...` pairs included, are refused.
+- `--gemm_quantization int8`, `fp6`, `fp4` or `low=fp4,high=fp6`, whose Q/K/V
+  projections the runner fuses into one GEMM. The pair runs the monokernel in both
+  tiers, the hybrid GEMM schedule's steps included; other formats are refused.
 - a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
   schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
   `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.

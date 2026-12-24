@@ -753,9 +753,18 @@ def quantize_linear_layers_to_fp4(
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     use_fp6_for_overrides: bool = False,
     use_a6w4_for_overrides: bool = False,
+    fuse_qkv: bool = False,
 ):
+    """Replace selected ``nn.Linear`` leaves with AITER MXFP4 linears.
+
+    ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, and also packs each
+    fused projection, in MXFP4 and in MXFP6 where it takes that format, for the
+    pre-attention monokernel's A4W4 and A6W6 hosts.
+    """
     from xfuser.model_executor.layers.mxfp4_linear import xFuserMXFP4Linear, xFuserHybridMXFP4Linear
 
+    if fuse_qkv:
+        fuse_wan_self_attention_qkv(model)
     if use_fp6_for_overrides and use_a6w4_for_overrides:
         raise ValueError("FP4 precision overrides can select only one high format")
     if not use_fp6_for_overrides and not use_a6w4_for_overrides:
@@ -774,7 +783,7 @@ def quantize_linear_layers_to_fp4(
 
         mixed_linear_cls = xFuserA6W4Linear
 
-    def make_fp6_layer(module):
+    def make_fp6_layer(module, host_layout):
         weight = module.weight.detach()
         bias = module.bias.detach() if module.bias is not None else None
         layer = fp6_linear_cls(
@@ -783,6 +792,7 @@ def quantize_linear_layers_to_fp4(
             bias=module.bias is not None,
             device="meta",
             dtype=weight.dtype,
+            host_layout=host_layout,
         )
         layer.train(module.training)
         layer.load_and_quantize_weights(weight, bias, device=device)
@@ -810,9 +820,10 @@ def quantize_linear_layers_to_fp4(
                 continue
             if filter_fn is not None and not filter_fn(module, full_name):
                 continue
+            host_layout = fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0
             if _layer_uses_fp8_override(full_name, fp8_layers, fp8_suffix_layers):
                 if fp6_linear_cls is not None:
-                    setattr(model, name, make_fp6_layer(module))
+                    setattr(model, name, make_fp6_layer(module, host_layout))
                 elif mixed_linear_cls is not None:
                     setattr(model, name, make_mixed_layer(module))
                 else:
@@ -833,6 +844,7 @@ def quantize_linear_layers_to_fp4(
                     bias=(module.bias is not None),
                     device=module.weight.device,
                     dtype=module.weight.dtype,
+                    host_layout=host_layout,
                 )
 
                 with torch.no_grad():
@@ -840,7 +852,7 @@ def quantize_linear_layers_to_fp4(
 
                 if use_hybrid_schedule:
                     if fp6_linear_cls is not None:
-                        high_precision_layer = make_fp6_layer(module)
+                        high_precision_layer = make_fp6_layer(module, host_layout)
                     elif mixed_linear_cls is not None:
                         high_precision_layer = make_mixed_layer(module)
                     else:
@@ -885,6 +897,7 @@ def quantize_linear_layers_to_fp4(
                 filter_fn=filter_fn,
                 use_fp6_for_overrides=use_fp6_for_overrides,
                 use_a6w4_for_overrides=use_a6w4_for_overrides,
+                fuse_qkv=fuse_qkv,
             )
 
 

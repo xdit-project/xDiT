@@ -617,8 +617,8 @@ class xFuserArgs:
             )
 
     def _validate_ulysses_a2a(self) -> None:
-        if self.ulysses_a2a not in ("default", "sdma"):
-            raise ValueError(f"--ulysses_a2a must be default or sdma; got {self.ulysses_a2a!r}")
+        if self.ulysses_a2a not in ("default", "sdma", "flydsl"):
+            raise ValueError(f"--ulysses_a2a must be default, sdma or flydsl; got {self.ulysses_a2a!r}")
         # SDMA copy engines are ROCm-only; the NPU default is the hccl A2A collective.
         from xfuser.envs import _is_npu
 
@@ -627,6 +627,11 @@ class xFuserArgs:
                 "--ulysses_a2a sdma (SDMA copy engines) is ROCm-only and not supported on NPU; "
                 "use --ulysses_a2a default (hccl A2A)."
             )
+        if self.ulysses_a2a == "flydsl":
+            if self.ulysses_degree not in (2, 4):
+                raise ValueError("--ulysses_a2a flydsl requires --ulysses_degree 2 or 4")
+            if self.use_fp8_comms:
+                raise ValueError("--ulysses_a2a flydsl and --use_fp8_comms are mutually exclusive")
         tuning = (
             self.ulysses_sdma_head_groups is not None or self.ulysses_sdma_overlap_qkv or self.ulysses_sdma_kernel_issue
         )
@@ -635,8 +640,8 @@ class xFuserArgs:
         if self.ulysses_sdma_head_groups is not None and self.ulysses_sdma_head_groups < 1:
             raise ValueError("--ulysses_sdma_head_groups must be at least 1")
         if self.attn2d_row_degree * self.attn2d_col_degree > 1:
-            if self.ulysses_a2a == "sdma":
-                raise ValueError("--ulysses_a2a sdma does not support Attention2D")
+            if self.ulysses_a2a != "default":
+                raise ValueError(f"--ulysses_a2a {self.ulysses_a2a} does not support Attention2D")
             if self.use_fp8_comms:
                 raise ValueError("--use_fp8_comms does not support Attention2D")
 
@@ -678,8 +683,8 @@ class xFuserArgs:
             self._validate_attention_a2a_backends(config)
         if self.use_fp8_comms:
             raise ValueError(f"{option} and --use_fp8_comms are mutually exclusive")
-        if self.ulysses_a2a == "sdma":
-            raise ValueError(f"{option} and --ulysses_a2a sdma are mutually exclusive")
+        if self.ulysses_a2a != "default":
+            raise ValueError(f"{option} and --ulysses_a2a {self.ulysses_a2a} are mutually exclusive")
         if self.ulysses_degree not in (2, 4, 8):
             raise ValueError(f"{option} requires --ulysses_degree 2, 4, or 8")
         effective_batch = (
@@ -1193,10 +1198,11 @@ class xFuserArgs:
         )
         runtime_group.add_argument(
             "--ulysses_a2a",
-            choices=["default", "sdma"],
+            choices=["default", "sdma", "flydsl"],
             default="default",
-            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL) "
-            "or sdma (the GPUs' SDMA copy engines; ROCm, one node).",
+            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL), "
+            "sdma (the GPUs' SDMA copy engines; ROCm, one node) or flydsl (AITER's FlyDSL attention "
+            "all-to-all in bf16; ROCm, one node, Ulysses degree 2 or 4).",
         )
         runtime_group.add_argument(
             "--ulysses_sdma_head_groups",
@@ -1655,10 +1661,11 @@ class xFuserArgs:
         )
         parser.add_argument(
             "--ulysses_a2a",
-            choices=["default", "sdma"],
+            choices=["default", "sdma", "flydsl"],
             default="default",
-            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL) "
-            "or sdma (the GPUs' SDMA copy engines; ROCm, one node).",
+            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL), "
+            "sdma (the GPUs' SDMA copy engines; ROCm, one node) or flydsl (AITER's FlyDSL attention "
+            "all-to-all in bf16; ROCm, one node, Ulysses degree 2 or 4).",
         )
         parser.add_argument(
             "--ulysses_sdma_head_groups",

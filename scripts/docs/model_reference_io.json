@@ -38,6 +38,7 @@
   "xFuserMiniMaxH3Model": {"input": "Text; t2va: no images; i2va: first frame; l2va: last frame; fl2va: both", "output": "video + audio"},
   "xFuserMiniMaxH3Ref2VAModel": {"input": "Text + one or more reference images", "output": "video + audio"},
   "xFuserMiniMaxH3TurboModel": {"input": "Text; t2va: no images; i2va: first frame; l2va: last frame; fl2va: both", "output": "video + audio"},
+  "xFuserPraxisModel": {"input": "v2 only: first-frame canvas (exterior + wrist) + text; sessions take a new prompt per chunk", "output": "video, one chunk per session step"},
   "xFuserPrismModel": {"input": "Text + one image; optional audio description (text)", "output": "video + audio"},
   "xFuserQwenImage21Model": {"input": "Text; optional images"},
   "xFuserQwenImage21TurboModel": {"input": "Text; optional images"},

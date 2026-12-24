@@ -719,6 +719,8 @@ class AiterMxfp6BackendAdapter(FormatBackendAdapter):
     serialization = "packed_state_supported_not_portable"
     # Fuse Wan's self-attention Q/K/V projections for the pre-attention monokernel.
     fuse_qkv = False
+    # Pack the Wan block's other host-run projections for --post_attention_monokernel.
+    post_attention = False
 
     def convert_module(
         self,
@@ -740,6 +742,7 @@ class AiterMxfp6BackendAdapter(FormatBackendAdapter):
             offload_to_cpu=offload_to_cpu,
             filter_fn=filter_fn,
             fuse_qkv=self.fuse_qkv,
+            post_attention=self.post_attention,
         )
 
 

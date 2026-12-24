@@ -644,6 +644,12 @@ def _layer_uses_fp8_override(
     return False
 
 
+# The Wan block's projections --post_attention_monokernel runs on the A6W6 host: the self-attention's
+# output projection (the post-attention monokernel), the cross-attention's Q and output projections,
+# and the FFN's two.
+_POST_ATTENTION_HOST_PROJECTIONS = ("attn1.to_out.0", "attn2.to_q", "attn2.to_out.0", "ffn.net.0.proj", "ffn.net.2")
+
+
 def quantize_linear_layers_to_fp6(
     model: torch.nn.Module,
     parent_name: str = "",
@@ -651,6 +657,7 @@ def quantize_linear_layers_to_fp6(
     device: torch.device | None = None,
     offload_to_cpu: bool = False,
     fuse_qkv: bool = False,
+    post_attention: bool = False,
 ) -> int:
     """Replace selected ``nn.Linear`` leaves with AITER MXFP6 linears.
 
@@ -659,6 +666,8 @@ def quantize_linear_layers_to_fp6(
     ``offload_to_cpu`` evicts each converted leaf immediately after packing.
     ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, and also
     packs each fused projection for the pre-attention monokernel's A6W6 host.
+    ``post_attention`` also packs the Wan block's other projections that
+    ``--post_attention_monokernel`` runs on that host.
     Returns the number of leaves replaced.
     """
 
@@ -681,7 +690,8 @@ def quantize_linear_layers_to_fp6(
                 bias=module.bias is not None,
                 device="meta",
                 dtype=weight.dtype,
-                host_layout=fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0,
+                host_layout=(fuse_qkv and name == "to_qkv" and module.out_features % 384 == 0)
+                or (post_attention and full_name.endswith(_POST_ATTENTION_HOST_PROJECTIONS)),
             )
             fp6_layer.train(module.training)
             fp6_layer.load_and_quantize_weights(weight, bias, device=device)
@@ -697,6 +707,7 @@ def quantize_linear_layers_to_fp6(
                 device=device,
                 offload_to_cpu=offload_to_cpu,
                 fuse_qkv=fuse_qkv,
+                post_attention=post_attention,
             )
     return replaced
 

@@ -322,6 +322,39 @@ python -m xfuser.engine.client --model nvidia/Cosmos3-Super --url http://127.0.0
 python tests/e2e/cosmos3_action_assets.py compare ./cosmos3 --served
 ```
 
+## Closed-loop action chunks (Optimist)
+
+Optimist (`CMU-AIRe/Optimist`) predicts one YAM action chunk from observation latents,
+Gemma text features, and proprioception. It runs only with a
+[v2 config and a request file](typed_models.md). Pixels and text stay outside the model:
+the caller passes latents and features. Ulysses, ring, and classifier-free guidance stay off.
+
+```yaml
+version: 2
+model: CMU-AIRe/Optimist
+model_options:
+  checkpoint: /path/to/optimist_state_dict.pt  # or the Orbax tree policy/99999
+```
+
+The Hub checkpoint is Orbax. A PyTorch image loads the `.pt` produced by
+[`scripts/optimist/export_state_dict.py`](../../scripts/optimist/README.md):
+the same `policy/99999` leaves, with linear kernels transposed to `(out, in)`.
+
+A request returns one chunk, `[90, 20]` in normalized model space at 30 Hz. A session
+keeps the task text. Each step sends the next observation and returns the next chunk.
+A step can carry a new text embedding from that chunk on. Omitted fields keep the
+session's values.
+
+```json
+{"session": {"observation_latents": "observation.npy", "text_features": "text.npy",
+             "proprio_prefix_current": "proprio.npy", "proprio_prefix_lags": "lags.npy",
+             "steps": 4, "seed": 0},
+ "steps": [{}, {"observation_latents": "observation_1.npy"}, {}, {}]}
+```
+
+`xdit describe CMU-AIRe/Optimist` lists every field. YAM serve latents are 128 channels,
+3 frames, 6 x 24.
+
 <a id="amd-hardware-examples"></a>
 
 ## Hardware recipes

@@ -12,7 +12,8 @@ path and measure your workload before changing the transport.
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V, and a quantized output-projection GEMM profile (`fp8` only on `gfx942`) |
-| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
+| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8, MXFP6 or MXFP4 GEMMs, and the Attention A2A requirements |
+| `--post_attention_monokernel` | Also runs the output exchange and the rest of each block on AITER's A6W6 or A4W4 GEMM, with the norms and residuals fused into it | `--pre_attention_monokernel` and MXFP6 or MXFP4 GEMMs |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
 use the default HCCL all-to-all. The AITER transport options above stay unavailable
@@ -268,12 +269,16 @@ The monokernel runs in every self-attention or the run stops: a configuration it
 cannot serve is refused with the reason, and with Attention A2A as the alternative
 where Attention A2A serves it. It needs:
 
-- `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
-  one GEMM; other formats, `low=...,high=...` pairs included, are refused.
+- `--gemm_quantization int8`, `fp6`, `fp4` or `low=fp4,high=fp6`, whose Q/K/V
+  projections the runner fuses into one GEMM. The pair runs the monokernel in both
+  tiers, the hybrid GEMM schedule's steps included; other formats are refused.
 - a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
   schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
   `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.
-- `--attention_a2a_hadamard auto`, since it applies each profile's own Q/K Hadamard.
+- `--attention_a2a_hadamard auto` or `preprocess`; the monokernel applies the Q/K
+  Hadamard in its GEMM epilogue. `auto` follows each profile's recipe, so `int8-e4m3`
+  runs without the rotation; `preprocess` rotates Q and K on every profile,
+  `int8-e4m3` included, as on the Attention A2A path.
 - no `--enable_sequential_cpu_offload`, `--enable_model_cpu_offload`,
   `--enable_group_cpu_offload` or `--fully_shard_degree` above 1, which move the
   weights it reads.
@@ -281,6 +286,37 @@ where Attention A2A serves it. It needs:
 The sequence is padded to a multiple of 128 tokens per rank, as the tiled MX profiles
 need. Shapes or environments that AITER's monokernel refuses stop the run at the first
 self-attention, with AITER's reason.
+
+## Post-attention monokernel
+
+With `--post_attention_monokernel`, the rest of each Wan2.2 T2V block also runs on
+AITER's host GEMM: A6W6 where the block's GEMMs are MXFP6, A4W4 where they are MXFP4.
+With `--gemm_quantization low=fp4,high=fp6`, that is A4W4 in the high-noise expert and
+A6W6 in the low-noise one; with the hybrid GEMM schedule, each step runs the host of
+its linears.
+
+- AITER's post-attention monokernel quantizes the attention output to MXFP6 or MXFP4
+  once and sends each peer its rows on the SDMA engines. The output projection runs as
+  one persistent GEMM that starts once every peer's rows have landed, with the bias
+  and the gated residual in its epilogue, so the output exchange and the projection's
+  own quantization are gone.
+- Each LayerNorm and modulation writes the next GEMM's MXFP6 or MXFP4 input directly:
+  the pre-attention monokernel's, the cross-attention Q projection's and the FFN's.
+- The cross-attention's Q and output projections and the FFN's two projections run
+  on the same GEMM, with their biases, the GELU and the residuals in the epilogues.
+
+```bash
+xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
+    --ulysses_degree 8 --attention_backend aiter_fp8 --gemm_quantization fp6 \
+    --pre_attention_monokernel --post_attention_monokernel --use_torch_compile
+```
+
+It requires `--pre_attention_monokernel` and `--gemm_quantization fp6`, `fp4` or
+`low=fp4,high=fp6`. It does not
+combine with `--attention_a2a_output mori`, whose output exchange it replaces, or with
+`--enable_sequential_cpu_offload`. With it, the transformers compile block by block.
+`--text_kv_cache` also keeps each block's cross-attention K and V of the text across
+the denoising steps of a generation.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

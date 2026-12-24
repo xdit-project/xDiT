@@ -55,21 +55,49 @@ def _(a_quant: torch.Tensor, a_scale: torch.Tensor, w_quant: torch.Tensor, w_sca
     return torch.empty(a_quant.shape[0], w_quant.shape[0], dtype=torch.bfloat16, device=a_quant.device)
 
 
+def mxfp4_scale_shape(rows: int, cols: int) -> tuple[int, int]:
+    """The shuffled E8M0 scales of an MXFP4 [rows, cols]: rows padded to 256, groups of 32 to 8."""
+    return (rows + 255) // 256 * 256, (cols // 32 + 7) // 8 * 8
+
+
+@torch.library.custom_op("xfuser::mxfp4_quantize", mutates_args=())
+def mxfp4_quantize(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """``input_2d`` as the A4W4 GEMMs take their A: codes and shuffled E8M0 scales, as bytes."""
+    aiter = require_aiter()
+    codes, scales = aiter.get_hip_quant(aiter.QuantType.per_1x32)(input_2d, shuffle=True)
+    return codes.view(torch.uint8), scales.view(torch.uint8)
+
+
+@mxfp4_quantize.register_fake
+def _(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    rows, cols = input_2d.shape
+    return (
+        input_2d.new_empty((rows, cols // 2), dtype=torch.uint8),
+        input_2d.new_empty(mxfp4_scale_shape(rows, cols), dtype=torch.uint8),
+    )
+
+
 class xFuserMXFP4Linear(nn.Module):
     """
     Custom Linear layer using MXFP4 GEMM operation
 
     Drop-in replacement for nn.Linear.
+
+    ``host_layout`` also quantizes the weight's rows in the order AITER's A4W4 monokernel
+    host takes them (``weight_shuffle_host``, ``weight_scale_host``), for a fused Q/K/V
+    projection the pre-attention monokernel runs. It needs the full-precision weight, so
+    it is packed when the weight is quantized.
     """
 
     prequantized_input_codec = MXFP4
 
-    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None):
+    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None, host_layout=False):
         factory_kwargs = {"device": device, "dtype": dtype}
         super().__init__()
 
         self.in_features = in_features
         self.out_features = out_features
+        self.host_layout = host_layout
 
         self.weight = nn.Parameter(torch.empty((out_features, in_features), **factory_kwargs))
 
@@ -123,22 +151,35 @@ class xFuserMXFP4Linear(nn.Module):
 
         aiter = require_aiter()
         quant_func = aiter.get_hip_quant(aiter.QuantType.per_1x32)
+        shuffle_weight = require_aiter("aiter.ops.shuffle").shuffle_weight
         weight_quant, weight_scale = quant_func(self.weight, shuffle=True)
-        weight_shuffle = require_aiter("aiter.ops.shuffle").shuffle_weight(weight_quant, layout=(16, 16))
+        weight_shuffle = shuffle_weight(weight_quant, layout=(16, 16))
+        host = None
+        if self.host_layout:
+            from aiter.ops.flydsl.pre_attention_monokernel import host_weight_order
+
+            order = host_weight_order(self.out_features).to(self.weight.device)
+            host_quant, host_scale = quant_func(self.weight.detach()[order].contiguous(), shuffle=True)
+            host = shuffle_weight(host_quant, layout=(16, 16)), host_scale
 
         # FSDP only shards parameters. Keep the large packed weight non-trainable but registered
         # as a parameter; the much smaller scale remains a persistent buffer.
-        if hasattr(self, "weight_shuffle"):
-            delattr(self, "weight_shuffle")
-        if hasattr(self, "weight_scale"):
-            delattr(self, "weight_scale")
+        self._remove_packed_state()
         self.register_parameter("weight_shuffle", nn.Parameter(weight_shuffle, requires_grad=False))
         self.register_buffer("weight_scale", weight_scale, persistent=True)
+        if host is not None:
+            self.register_buffer("weight_shuffle_host", host[0], persistent=False)
+            self.register_buffer("weight_scale_host", host[1], persistent=False)
 
         # Properly remove the original weight parameter to save memory
         # This maintains module structure while freeing memory
         delattr(self, "weight")
         self.register_parameter("weight", None)
+
+    def _remove_packed_state(self) -> None:
+        for name in ("weight_shuffle", "weight_scale", "weight_shuffle_host", "weight_scale_host"):
+            if hasattr(self, name):
+                delattr(self, name)
 
     def _is_fsdp_managed_parameter(self, parameter) -> bool:
         """Whether replacing ``parameter`` would break composable FSDP ownership."""
@@ -174,10 +215,7 @@ class xFuserMXFP4Linear(nn.Module):
             current_device = self.weight_shuffle.device if hasattr(self, "weight_shuffle") else self.weight.device
             incoming_device = state_dict[packed_key].device
             destination_device = incoming_device if current_device.type == "meta" else current_device
-            if hasattr(self, "weight_shuffle"):
-                delattr(self, "weight_shuffle")
-            if hasattr(self, "weight_scale"):
-                delattr(self, "weight_scale")
+            self._remove_packed_state()
             if self.weight is not None:
                 delattr(self, "weight")
                 self.register_parameter("weight", None)
@@ -210,10 +248,7 @@ class xFuserMXFP4Linear(nn.Module):
             current_device = self.weight_shuffle.device
             incoming_device = state_dict[weight_key].device
             destination_device = incoming_device if current_device.type == "meta" else current_device
-            if hasattr(self, "weight_shuffle"):
-                delattr(self, "weight_shuffle")
-            if hasattr(self, "weight_scale"):
-                delattr(self, "weight_scale")
+            self._remove_packed_state()
             delattr(self, "weight")
             self.register_parameter(
                 "weight",

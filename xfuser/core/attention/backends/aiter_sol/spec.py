@@ -36,7 +36,7 @@ class SolRecipe:
 
 # fmt: off
 # Q/K format then V format, as the dense MHA v4 table names them: F8F6 is FP8
-# Q/K with MXFP6 V, MXFP6 is MXFP6 Q/K with FP8 V, F6F6 MXFP6 throughout. The
+# Q/K with MXFP6 V, F6F8 is MXFP6 Q/K with FP8 V, MXFP6 and its alias F6F6 MXFP6 throughout. The
 # MX-V rows are gfx950's FP6-P kernels. gfx942 has no MX formats, so it serves the BF16 and FP8
 # rows only. The head dims each row serves are sol.SOL_ATTN_HEAD_DIMS's, as far as the installed
 # aiter builds them.
@@ -48,8 +48,9 @@ RECIPES = [
     SolRecipe("FP8",     "fp8",     GFX950_OR_GFX942, True),
     SolRecipe("MXFP8",   "mxfp8",   GFX950,           True),
     SolRecipe("F8F6",    "f8f6",    GFX950,           True),
+    SolRecipe("F6F8",    "f6f8",    GFX950,           True),
     SolRecipe("MXFP6",   "mxfp6",   GFX950,           True),
-    SolRecipe("F6F6",    "f6f6",    GFX950,           True),
+    SolRecipe("F6F6",    "mxfp6",   GFX950,           True),
     SolRecipe("F6F4",    "f6f4",    GFX950,           True),
     SolRecipe("MXFP4",   "mxfp4",   GFX950,           True),
 ]

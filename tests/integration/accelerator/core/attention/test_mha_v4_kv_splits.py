@@ -19,7 +19,7 @@ pytestmark = pytest.mark.rocm
 # Flux at Ulysses 8: 3 heads leave MI355X mostly idle, so "auto" splits.
 FEW_HEADS = (1, 3, 4352, 128)
 SPLIT_CAPABLE = ("AITER_BF16", "AITER_BF16FP8", "AITER_I8FP8", "AITER_FP8")
-MX = ("AITER_MXFP8", "AITER_F8F6", "AITER_MXFP6", "AITER_MXFP4")
+MX = ("AITER_MXFP8", "AITER_F8F6", "AITER_F6F8", "AITER_MXFP6", "AITER_MXFP4")
 
 
 @pytest.fixture

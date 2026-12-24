@@ -171,8 +171,8 @@ Auto selects a recipe from the attention backend:
 | `aiter_i8fp8`, `aiter_i8fp8_sol` | `int8-e4m3` |
 | `aiter_mxfp8` | `mxfp8-e4m3` |
 | `aiter_f8f6` | `e4m3-mxfp6` |
-| `aiter_mxfp6` | `mxfp6-e4m3` |
-| `aiter_f6f6` | `mxfp6-mxfp6` |
+| `aiter_f6f8` | `mxfp6-e4m3` |
+| `aiter_mxfp6`, `aiter_f6f6` | `mxfp6-mxfp6` |
 | `aiter_f6f4` | `mxfp6-mxfp4` |
 | `aiter_mxfp4`, `aiter_f4f4` | `mxfp4-mxfp4` |
 

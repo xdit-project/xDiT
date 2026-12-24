@@ -58,18 +58,25 @@ def boundaries(monkeypatch):
     # not in the module ``__dict__``, then deletes it on undo. Deletion hides the
     # option for the rest of the process, so later tests cannot read it.
     saved_inductor_config = {
-        name: getattr(inductor_config, name)
+        name: list(val) if isinstance(val := getattr(inductor_config, name), list) else val
         for name in (
             "post_grad_custom_post_pass",
             "reorder_for_compute_comm_overlap",
             "reorder_for_compute_comm_overlap_passes",
+            "dynamic_scale_rblock",
         )
+        if hasattr(inductor_config, name)
     }
+    test_configs = getattr(inductor_config, "test_configs", None)
+    has_force_filter = test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs")
+    saved_force_filter = test_configs.force_filter_reduction_configs if has_force_filter else None
     try:
         yield SimpleNamespace(compiled=compiled, warmups=warmups)
     finally:
         for name, value in saved_inductor_config.items():
             setattr(inductor_config, name, value)
+        if has_force_filter:
+            test_configs.force_filter_reduction_configs = saved_force_filter
 
 
 def _transformer(*block_attrs):

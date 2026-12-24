@@ -49,6 +49,7 @@ from xfuser.model_executor.cache.presets import (
     ModelCacheConfig,
 )
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
+from xfuser.core.spectral_progressive_diffusion import PowerLaw
 from xfuser.core.spectral_progressive_diffusion.hooks import spd_request
 from xfuser.core.distributed import (
     get_world_group,
@@ -541,6 +542,7 @@ class xFuserModel(abc.ABC):
     spd_integration: Optional[dict] = None
     spd_power: Optional[Callable[[float, Tuple[int, int]], float]] = None
     spd_transition_step: Optional[Callable] = None
+    spd_c2s: Optional[PowerLaw] = None
 
     # Attention heads of the model's transformer(s). When set, a --ulysses_degree that
     # does not divide it is refused while validating the config, before any weights are
@@ -996,6 +998,8 @@ class xFuserModel(abc.ABC):
         if config.use_spd:
             if not self.capabilities.supports_spd:
                 raise ValueError(f"Model {self.settings.model_name} does not support --use_spd yet.")
+            if config.spd_schedule == "c2s" and self.spd_c2s is None:
+                raise ValueError(f"Model {self.settings.model_name} does not support --spd_schedule c2s.")
             if self.spd_power is None and self.spd_transition_step is None:
                 raise ValueError(f"Model {self.settings.model_name} has no SPD transition planner.")
             if (config.ring_degree or 1) > 1:
@@ -2073,12 +2077,16 @@ class xFuserModel(abc.ABC):
             # Compile warmup can run before the cache is attached.
             on_transition = self._spd_cache_transition_hook()
 
+        c2s = getattr(self.config, "spd_schedule", "spectrum") == "c2s"
         return spd_request(
             self.pipe,
             **self.spd_integration,
             spd_scales=self.config.spd_scales,
             spd_tolerance=self.config.spd_tolerance,
-            spd_power=self.spd_power,
+            spd_power=None if c2s else self.spd_power,
+            spd_c2s=self.spd_c2s if c2s else None,
+            spd_window=self.config.spd_window if c2s else 0,
+            spd_full_steps=self.config.spd_full_steps if c2s else 0,
             spd_on_transition=on_transition,
             spd_transition_step=self.spd_transition_step,
             **pipe_kwargs,

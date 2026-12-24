@@ -6,6 +6,7 @@ from typing import Callable, Optional, Sequence
 
 import torch
 
+from .coarse_to_sparse import PowerLaw, plan_c2s, respace, shrink_state
 from .numerics import (
     Transition,
     _finite,
@@ -97,6 +98,8 @@ class SpdRequest:
 
     Provide a measured ``power`` or a ``transition_step()`` from the native
     schedule. The scheduled path needs two grids and plans at noise preparation.
+    With a ``c2s`` power law, ``plan_c2s`` plans the stages, after ``full_steps`` full-size
+    steps, and every change of grid re-spaces the remaining steps.
     """
 
     def __init__(
@@ -111,17 +114,25 @@ class SpdRequest:
         divisors: tuple[int, int] = (2, 2),
         *,
         transition_step: Optional[Callable[[], int]] = None,
+        c2s: Optional[PowerLaw] = None,
+        full_steps: int = 0,
     ):
         check_solver(scheduler, solver)
-        if (power is None) == (transition_step is None):
-            raise ValueError("SPD needs one measured spectrum or scheduled transition")
+        if sum(plan is not None for plan in (power, transition_step, c2s)) != 1:
+            raise ValueError("SPD needs one measured spectrum, scheduled transition or C2S power law")
+        if c2s is not None and solver != "flow_euler":
+            raise ValueError("C2S re-spaces a flow_euler schedule")
         self.scheduler, self.solver, self.on_transition = scheduler, solver, on_transition
         self.grids = stage_grids(full_hw, scales, divisors=divisors)
-        self._transition_step = transition_step
+        self._transition_step, self._c2s, self._tolerance = transition_step, c2s, tolerance
+        self._index = 0
+        self._stages, self._full_steps = self.grids, full_steps
+        if full_steps:
+            self.grids = [self._stages[-1], *self._stages]
         if transition_step is not None:
             if len(self.grids) != 2:
                 raise ValueError("scheduled SPD needs two stage grids")
-        else:
+        elif c2s is None:
             self._thresholds = [
                 transition_time(power(retained_cutoff(grid, full_hw), full_hw), tolerance) for grid in self.grids[:-1]
             ]
@@ -130,7 +141,12 @@ class SpdRequest:
         self._noise: Optional[torch.Tensor] = None
 
     def _plan(self, sigmas) -> None:
-        self.transitions = plan_transitions(sigmas, self.grids, self._thresholds)
+        if self._c2s is not None:
+            shift = self.scheduler.config.shift
+            self.transitions = plan_c2s(sigmas, self._stages, self._c2s, self._tolerance, shift, self._full_steps)
+            self.grids = [self.grids[0], *(t.new_grid for t in self.transitions)]
+        else:
+            self.transitions = plan_transitions(sigmas, self.grids, self._thresholds)
         self._pending = {transition.index: transition for transition in self.transitions}
 
     def _schedule(self):
@@ -161,7 +177,7 @@ class SpdRequest:
         if self._transition_step is not None:
             self._plan_scheduled()
         self._noise = noise
-        return dct_resize(noise, self.grids[0])
+        return noise if self.grids[0] == self.grids[-1] else dct_resize(noise, self.grids[0])
 
     def due(self, index: int) -> bool:
         """Plan lazily and check whether step ``index`` needs a transition."""
@@ -169,18 +185,40 @@ class SpdRequest:
             raise RuntimeError("an SPD request must start before its first step")
         if self.transitions is None:
             self._plan(self._schedule())
+        self._index = index
         return index in self._pending
+
+    @property
+    def smallest_grid(self) -> tuple[int, int]:
+        return self._stages[0]
+
+    @property
+    def step(self) -> tuple[int, float]:
+        """The step that runs next and its flow time."""
+        return self._index, float(self.scheduler.sigmas[self._index])
 
     def enter(self, index: int, state: torch.Tensor) -> Optional[torch.Tensor]:
         if not self.due(index):
             return None
         transition = self._pending.pop(index)
-        noise = dct_resize(self._noise, transition.new_grid).to(state.dtype)
-        state, aligned = expand_state(state, transition.new_grid, transition.sigma, noise)
-        reset_solver(self.scheduler, self.solver, index, aligned)
+        if transition.new_grid[0] < transition.old_grid[0]:
+            state, aligned = shrink_state(state, transition), transition.aligned_sigma
+            self.scheduler._step_index = index
+        else:
+            noise = dct_resize(self._noise, transition.new_grid).to(state.dtype)
+            state, aligned = expand_state(state, transition.new_grid, transition.sigma, noise)
+            reset_solver(self.scheduler, self.solver, index, aligned)
+        if self._c2s is not None:
+            self._respace_tail(index, aligned)
         if self.on_transition is not None:
             self.on_transition(transition)
         return state
+
+    def _respace_tail(self, index: int, aligned: float) -> None:
+        sigmas, timesteps, config = self.scheduler.sigmas, self.scheduler.timesteps, self.scheduler.config
+        tail = torch.tensor(respace(aligned, len(timesteps) - index, config.shift), dtype=torch.float64)
+        sigmas[index:-1] = tail.to(sigmas)
+        timesteps[index:] = (tail * config.num_train_timesteps).to(timesteps)
 
     @property
     def finished(self) -> bool:

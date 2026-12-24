@@ -18,8 +18,11 @@ position IDs or a schedule shift that the native loop derives from the latents).
 import contextlib
 import functools
 import inspect
+import math
 
 import torch
+
+from xfuser.core.attention.sparsity.window import attention_window
 
 from .numerics import dct_resize
 from .request import SpdRequest
@@ -194,6 +197,54 @@ def current_grid_metadata(pipe, request, current_grid, key, build):
 
 
 @contextlib.contextmanager
+def image_window(pipe, request, spectrum, scale, tokens="hidden_states", ids="img_ids"):
+    """Attend within ``scale`` times the C2S window at every step, for a square row-major image.
+
+    A window over the flattened tokens is local along one axis only, so odd steps pass the image
+    column by column: its tokens and position ids are transposed on entry and the output back.
+    The window never holds fewer tokens than the smallest stage's grid.
+    """
+    transposed_ids, transposed = {}, False
+
+    def flip(tensor, side, dim):
+        return tensor.unflatten(dim, (side, side)).transpose(dim, dim + 1).flatten(dim, dim + 1)
+
+    def enter(_module, args, kw):
+        nonlocal transposed
+        if kw.get("image_cond_hidden_states") is not None:
+            raise ValueError("--spd_window does not support reference images yet; set it to 0.")
+        index, sigma = request.step
+        side = math.isqrt(kw[tokens].shape[1])
+        floor = (request.smallest_grid[0] // 2) ** 2 / side
+        window.set(side, scale * max(spectrum.window(sigma, side), floor))
+        transposed = index % 2 == 1
+        if transposed:
+            kw[tokens] = flip(kw[tokens], side, 1).contiguous()
+            native = kw[ids]
+            if side not in transposed_ids:
+                transposed_ids[side] = flip(native, side, native.dim() - 2).contiguous()
+            kw[ids] = transposed_ids[side]
+        return args, kw
+
+    def leave(_module, _args, output):
+        if not transposed:
+            return None
+        sample = output[0]
+        sample = flip(sample, math.isqrt(sample.shape[1]), 1).contiguous()
+        if isinstance(output, tuple):
+            return (sample, *output[1:])
+        output.sample = sample
+        return output
+
+    with attention_window() as window, transformer_pre_hook(pipe, enter):
+        handle = pipe.transformer.register_forward_hook(leave)
+        try:
+            yield
+        finally:
+            handle.remove()
+
+
+@contextlib.contextmanager
 def observe_native_steps(pipe, kwargs, *, arguments, prepared, stepped, blocks=None):
     """Yield the keyword arguments for ``pipe(**kwargs)``, with observers on its native step boundary.
 
@@ -291,6 +342,9 @@ def spd_request(
     spd_power=None,
     spd_on_transition=None,
     spd_transition_step=None,
+    spd_c2s=None,
+    spd_window=0,
+    spd_full_steps=0,
     divisors: tuple[int, int] = (2, 2),
     blocks=None,
     **kwargs,
@@ -314,6 +368,9 @@ def spd_request(
       request; ``current_grid()`` is the integration grid of the current stage.
     - ``spd_transition_step(target)``: choose the expansion step from the native schedule for
       a two-stage request. This is an alternative to a measured spectrum.
+    - ``spd_c2s``: a ``PowerLaw`` that plans the stages as Coarse-to-Sparse Diffusion does, with
+      ``spd_window`` times its attention window at every step (0: the backend's own attention).
+      The first ``spd_full_steps`` steps run at full size.
 
     ``prepare_latents`` may return the latents or a tuple whose first item is the latents.
     Other tuple items must stay valid at every stage grid; the integration owns resizing
@@ -351,10 +408,15 @@ def spd_request(
                 spd_on_transition,
                 divisors,
                 transition_step=None if spd_transition_step is None else functools.partial(spd_transition_step, target),
+                c2s=spd_c2s,
+                full_steps=spd_full_steps if spd_c2s is not None else 0,
             )
             grid = request.grids[0]
-            if hooks is not None:
-                return hooks(target, arguments, request, lambda: grid)
+            contexts = [] if hooks is None else list(hooks(target, arguments, request, lambda: grid))
+            if spd_window:
+                # After the model's hooks, which cut the position ids to the stage.
+                contexts.append(image_window(target, request, spd_c2s, spd_window))
+            return contexts
 
         def first_stage(target, latents):
             noise = share_replica_noise(to_cells(target, latents, request.grids[-1]))

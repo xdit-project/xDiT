@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import torch
 
 from xfuser.config.args import xFuserArgs
-from xfuser.core.spectral_progressive_diffusion import EmpiricalSpectrum
+from xfuser.core.spectral_progressive_diffusion import EmpiricalSpectrum, PowerLaw
 from xfuser.core.spectral_progressive_diffusion.hooks import (
     cell_patch_tokens,
     check_static_shift,
@@ -346,6 +346,10 @@ _FLUX3_KLEIN_BASE_SPD_SPECTRUM = EmpiricalSpectrum(
 )
 
 
+# The paper's fit for this VAE's image latents and its FLUX.3 uncertainty threshold.
+_FLUX3_POWER_LAW = PowerLaw(amplitude=698.33, beta=1.48, uncertainty=0.3)
+
+
 @register_model("black-forest-labs/flux-3-image-klein-base")
 @register_model("flux-3-image-klein-base")
 @register_model("FLUX.3-image-klein-base")
@@ -360,6 +364,7 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         _Flux3Model.capabilities, use_cfg_parallel=True, supports_step_caching=True, supports_spd=True
     )
     default_input_values = DefaultInputValues(num_inference_steps=50, guidance_scale=3.5)
+    spd_c2s = _FLUX3_POWER_LAW
     features = ModelFeatures(transposes_linears=True)
 
     settings = replace(
@@ -400,9 +405,29 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
             blocks=(Flux3PrepareLatentsStep, Flux3LoopAfterDenoiser),
         )
 
+    def _uses_window(self, config) -> bool:
+        return config.use_spd and config.spd_schedule == "c2s" and config.spd_window > 0
+
+    def _get_compile_mode(self) -> str:
+        # The window changes at every step; a CUDA graph would replay the recorded one.
+        return "default" if self._uses_window(self.config) else super()._get_compile_mode()
+
+    def _validate_c2s(self, config: xFuserArgs) -> None:
+        if config.spd_scales[0] < 0.25:
+            raise ValueError("FLUX.3 base C2S supports --spd_scales from 0.25.")
+        if config.cache_method:
+            raise ValueError("FLUX.3 base C2S does not support step caching yet.")
+        if self._uses_window(config) and config.attention_backend not in (None, "aiter_bf16", "aiter_fp8"):
+            raise ValueError(
+                f"--spd_window needs --attention_backend aiter_bf16 or aiter_fp8, got {config.attention_backend}; "
+                "set --spd_window 0 to keep the backend's own attention."
+            )
+
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
-        if config.use_spd and config.spd_scales not in ((1.0,), (0.5, 1.0), (0.75, 1.0)):
+        if config.use_spd and config.spd_schedule == "c2s":
+            self._validate_c2s(config)
+        elif config.use_spd and config.spd_scales not in ((1.0,), (0.5, 1.0), (0.75, 1.0)):
             raise ValueError("FLUX.3 base SPD requires --spd_scales 0.5 1 or 0.75 1 for reduced-grid denoising.")
         if config.cache_method and (
             config.cache_method != "dbcache"

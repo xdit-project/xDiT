@@ -486,6 +486,116 @@ def test_base_runner_selects_the_production_contract_before_loading(monkeypatch)
     assert selected.materialization_mode.name == "FSDP_META"
 
 
+@pytest.mark.parametrize(("per_token", "backend"), [(True, "AITER"), (False, "TORCHAO")])
+def test_base_runner_selects_aiter_fp8_where_its_per_token_gemm_is_selected(monkeypatch, per_token, backend):
+    from xfuser.model_executor.models.runner_models import base_model
+
+    monkeypatch.setattr(meta_load, "_use_aiter_fp8_rdna4", lambda: False)
+    monkeypatch.setattr(meta_load, "_is_cuda", lambda: False)
+    model_capabilities = base_model.ModelCapabilities(use_fp8_gemms=True)
+    runner = SimpleNamespace(
+        config=SimpleNamespace(
+            fully_shard_degree=1,
+            pipefusion_parallel_degree=1,
+            tensor_parallel_degree=1,
+            memory_efficient_sharding=False,
+            memory_efficient_replicated_load=False,
+            use_fp8_gemms=True,
+            use_fp4_gemms=False,
+            use_int8_gemms=False,
+        ),
+        settings=SimpleNamespace(fsdp_strategy={}),
+        load_declaration=LoadDeclaration.for_runner(
+            model_capabilities,
+            load_support=LoadSupport(routes=STANDARD_LOAD_ROUTES),
+            fsdp_strategy={},
+        ),
+    )
+
+    loader = preflight_loader(runner)
+    loader.backends.aiter_fp8_per_token = lambda: per_token
+    loader.preflight(world_size=1)
+
+    assert loader.load_contract.requested_format.name == "FP8"
+    assert loader.load_contract.selected_backend.name == backend
+
+
+@pytest.mark.parametrize(
+    (
+        "use_torch_compile",
+        "compile_mode",
+        "ulysses_a2a",
+        "kernel_issue",
+        "ulysses_degree",
+        "fp8_gemm_backend",
+        "backend",
+    ),
+    [
+        (True, "reduce-overhead", "default", False, 4, "auto", "AITER"),
+        (True, "max-autotune", "default", False, 4, "auto", "AITER"),
+        (True, "default", "default", False, 4, "auto", "TORCHAO"),
+        # Eager, whatever mode the runner would compile in.
+        (False, "reduce-overhead", "default", False, 4, "auto", "AITER"),
+        (False, "default", "sdma", False, 4, "auto", "AITER"),
+        # Host-issued SDMA sends compile the transformer without CUDA graphs; kernel-issued ones keep
+        # them, and one Ulysses rank sends nothing.
+        (True, "reduce-overhead", "sdma", False, 4, "auto", "TORCHAO"),
+        (True, "reduce-overhead", "sdma", True, 4, "auto", "AITER"),
+        (True, "reduce-overhead", "sdma", False, 1, "auto", "AITER"),
+        (True, "reduce-overhead", "default", False, 4, "torchao", "TORCHAO"),
+        (False, "reduce-overhead", "default", False, 4, "torchao", "TORCHAO"),
+    ],
+)
+def test_aiter_fp8_per_token_unless_the_transformer_compiles_without_cuda_graphs(
+    monkeypatch, use_torch_compile, compile_mode, ulysses_a2a, kernel_issue, ulysses_degree, fp8_gemm_backend, backend
+):
+    """Decided at preflight, before the runtime state the compile reads exists, from the config alone."""
+    import types
+
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.models.runner_models import base_model
+
+    monkeypatch.setattr(meta_load, "_use_aiter_fp8_rdna4", lambda: False)
+    monkeypatch.setattr(meta_load, "_is_cuda", lambda: False)
+    monkeypatch.setattr(runner_utils, "aiter_fp8_per_token_reason", lambda: None)
+    runner = SimpleNamespace(
+        CUDAGRAPH_COMPILE_MODES=base_model.xFuserModel.CUDAGRAPH_COMPILE_MODES,
+        _get_compile_mode=lambda: compile_mode,
+        config=SimpleNamespace(
+            fully_shard_degree=1,
+            pipefusion_parallel_degree=1,
+            tensor_parallel_degree=1,
+            memory_efficient_sharding=False,
+            memory_efficient_replicated_load=False,
+            use_fp8_gemms=True,
+            use_fp4_gemms=False,
+            use_int8_gemms=False,
+            attention_a2a_output="none",
+            fp8_gemm_backend=fp8_gemm_backend,
+            use_torch_compile=use_torch_compile,
+            ulysses_a2a=ulysses_a2a,
+            ulysses_sdma_kernel_issue=kernel_issue,
+            ulysses_degree=ulysses_degree,
+        ),
+        settings=SimpleNamespace(fsdp_strategy={}),
+        load_declaration=LoadDeclaration.for_runner(
+            base_model.ModelCapabilities(use_fp8_gemms=True),
+            load_support=LoadSupport(routes=STANDARD_LOAD_ROUTES),
+            fsdp_strategy={},
+        ),
+    )
+    runner._transformer_records_cudagraphs = types.MethodType(
+        base_model.xFuserModel._transformer_records_cudagraphs, runner
+    )
+
+    loader = preflight_loader(runner)
+    loader.backends = QuantizationBackends(loader)
+    loader.backends.preflight = lambda: None
+    loader.preflight(world_size=ulysses_degree)
+
+    assert loader.load_contract.selected_backend.name == backend
+
+
 def test_base_runner_rejects_unsupported_meta_mode_before_loading(monkeypatch):
     from xfuser.model_executor.models.runner_models import base_model
 
@@ -996,7 +1106,7 @@ def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
             pytest.fail("local blockwise plan must bypass eager from_pretrained")
 
     loader = SimpleNamespace(
-        plan_eager_blockwise_fallback=lambda prepared, targets, wrap_attrs: SimpleNamespace(enabled=True),
+        plan_eager_blockwise_fallback=lambda prepared, targets, wrap_attrs, **kwargs: SimpleNamespace(enabled=True),
         build_meta_transformer=lambda *args, **kwargs: meta_component,
         mark_local_blockwise=marked.append,
     )
@@ -1027,6 +1137,107 @@ def test_eager_post_load_fallback_builds_meta_for_local_block_fill(monkeypatch):
     assert result is meta_component
     assert marked == [meta_component]
     assert runner.quantization_ledger.streaming_targets == {"transformer.blocks"}
+
+
+@pytest.mark.parametrize(
+    ("keeps_bf16_off_host", "world_size", "routes", "enabled"),
+    [
+        (True, 8, STANDARD_LOAD_ROUTES, True),
+        (False, 8, STANDARD_LOAD_ROUTES, False),
+        (True, 1, LoadRoute.LOCAL_BLOCKWISE, True),
+    ],
+)
+def test_per_token_fp8_fills_the_transformer_per_block_on_every_rank(
+    monkeypatch, keeps_bf16_off_host, world_size, routes, enabled
+):
+    """Per-token FP8 has no quantize-on-load: a multi-rank load would otherwise hold each rank's BF16
+    transformer in host memory until the post-load walk converts it."""
+    monkeypatch.setattr(meta_load, "get_world_group", lambda: SimpleNamespace(world_size=world_size))
+    model = SimpleNamespace(
+        settings=SimpleNamespace(
+            model_name="stand-in/checkpoint",
+            fsdp_strategy={"transformer": {"wrap_attrs": ["blocks"]}},
+        ),
+        capabilities=SimpleNamespace(),
+        load_support=LoadSupport(meta_transformers=("transformer",), routes=routes),
+        config=SimpleNamespace(
+            enable_model_cpu_offload=False,
+            enable_sequential_cpu_offload=False,
+            enable_group_cpu_offload=False,
+        ),
+    )
+    prepared = SimpleNamespace(
+        descriptor=SimpleNamespace(
+            component_name="transformer", materialization_mode="post_load", requested_format="fp8"
+        )
+    )
+
+    plan = ModelLoader(model).plan_eager_blockwise_fallback(
+        prepared, ("blocks",), ("blocks",), keeps_bf16_off_host=keeps_bf16_off_host
+    )
+
+    assert plan.enabled is enabled
+
+
+@pytest.mark.parametrize(
+    ("backend", "offload", "device_map"),
+    [
+        ("AITER", False, {"": 3}),
+        # CPU offload keeps the weights on the host for its hooks.
+        ("AITER", True, None),
+        # TorchAO without its quantize-on-load keeps its post-load path.
+        ("TORCHAO", False, None),
+    ],
+)
+def test_per_token_fp8_the_block_fill_refuses_loads_its_bf16_weights_onto_the_gpu(
+    monkeypatch, backend, offload, device_map
+):
+    from xfuser.model_executor.models.runner_models.loading.contracts import (
+        QuantizationBackend,
+        QuantizationFormat,
+    )
+    from xfuser.model_executor.models.runner_models.loading.fp8_backends import (
+        Fp8BackendCapabilities,
+        select_fp8_backend,
+    )
+
+    loads, plans = [], []
+
+    class Wrapper:
+        @classmethod
+        def from_pretrained(cls, model_name, **kwargs):
+            loads.append(kwargs)
+            return "loaded"
+
+    adapter = select_fp8_backend(
+        SimpleNamespace(requested_format=QuantizationFormat.FP8, selected_backend=QuantizationBackend[backend]),
+        capabilities=Fp8BackendCapabilities(aiter_per_token=True, torchao_fp8=True),
+    )
+    runner = SimpleNamespace(
+        _memory_efficient_fsdp_load=lambda: False,
+        _replicated_broadcast_load=lambda: False,
+        fp8=SimpleNamespace(targets_for=lambda name: ["blocks"]),
+        fp8_backend=adapter,
+        settings=SimpleNamespace(fsdp_strategy={}),
+        config=SimpleNamespace(
+            enable_model_cpu_offload=offload,
+            enable_sequential_cpu_offload=False,
+            enable_group_cpu_offload=False,
+        ),
+        _loader=SimpleNamespace(
+            plan_eager_blockwise_fallback=lambda prepared, targets, wrap_attrs, **kwargs: (
+                plans.append(kwargs) or SimpleNamespace(enabled=False, reason="targets outside the wrapped blocks")
+            ),
+        ),
+        _checkpoint_request=lambda name: CheckpointRequest("org/repo", subfolder=name),
+    )
+    monkeypatch.setattr(transformer_load, "get_world_group", lambda: SimpleNamespace(local_rank=3))
+    monkeypatch.setattr(transformer_load, "log", lambda message: None)
+
+    assert transformer_load.load_transformer(loader_for(runner), Wrapper) == "loaded"
+    assert plans == [{"keeps_bf16_off_host": backend == "AITER"}]
+    assert loads[0]["quantization_config"] is None
+    assert loads[0].get("device_map") == device_map
 
 
 def test_build_transformer_preserves_aiter_native_streaming(monkeypatch):
@@ -1469,3 +1680,47 @@ def test_meta_fsdp_rejects_text_encoder_post_load_fallback(monkeypatch):
     _attach_backends(runner)
     with pytest.raises(RuntimeError, match="before allocation"):
         text_encoder_plan.plan_text_encoders(loader_for(runner))
+
+
+def test_text_encoders_plan_torchao_fp8_where_the_transformer_runs_per_token(monkeypatch):
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.models.runner_models.loading import fp8_backends
+    from xfuser.model_executor.models.runner_models.loading.contracts import (
+        LoadContract,
+        MaterializationMode,
+        QuantizationBackend,
+        QuantizationFormat,
+    )
+
+    capabilities = fp8_backends.Fp8BackendCapabilities(aiter_per_token=True, torchao_fp8=True)
+    monkeypatch.setattr(fp8_backends, "probe_fp8_backend_capabilities", lambda: capabilities)
+    monkeypatch.setattr(runner_utils, "prefers_fp8_row_scales", lambda: False)
+    contract = LoadContract(QuantizationFormat.FP8, QuantizationBackend.AITER, MaterializationMode.EAGER)
+    per_token = fp8_backends.select_fp8_backend(contract, capabilities=capabilities)
+    runner = SimpleNamespace(
+        load_contract=contract,
+        _replicated_broadcast_load=lambda: False,
+        _memory_efficient_fsdp_load=lambda: False,
+        fp8_backend=per_token,
+        fp8=SimpleNamespace(targets_for=lambda name: ["encoder.block"]),
+        config=SimpleNamespace(fully_shard_degree=1),
+        settings=SimpleNamespace(fp8_text_encoder_module_list=["text_encoder.encoder.block"]),
+        _loader=SimpleNamespace(build_meta_component=lambda name, fp8=False: object()),
+    )
+    planned = []
+
+    def prepare(adapter, **kwargs):
+        planned.append(adapter)
+        return SimpleNamespace(
+            descriptor=SimpleNamespace(materialization_mode="post_load", log_message=lambda: "post-load"),
+            quantization_config=None,
+        )
+
+    monkeypatch.setattr(fp8_backends, "prepare_text_encoder_fp8_load", prepare)
+    monkeypatch.setattr(text_encoder_plan, "log", lambda message: None)
+
+    _attach_backends(runner)
+    text_encoder_plan.plan_text_encoders(loader_for(runner))
+
+    assert type(per_token) is fp8_backends.AiterPerTokenFp8BackendAdapter
+    assert [type(adapter) for adapter in planned] == [fp8_backends.TorchaoFp8BackendAdapter]

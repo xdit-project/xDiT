@@ -15,6 +15,7 @@ the run and no longer.
 """
 
 import functools
+from types import SimpleNamespace
 
 from .format_backends import module_path_is_covered, module_paths_overlap
 
@@ -35,6 +36,8 @@ class QuantizationBackends:
         """Resolve and validate only the adapters required by this run."""
         _ = self.fp8
         _ = self.format
+        if self.model.config.use_fp8_text_encoder and self.model.settings.fp8_text_encoder_module_list:
+            _ = self.text_encoder_fp8
         if self._uses_mxfp6_contract():
             _ = self.fp6
         if self._uses_a6w4_contract():
@@ -77,6 +80,58 @@ class QuantizationBackends:
         return prefers_fp8_row_scales() and not self.places_torchao_tensor_subclass_under_fsdp2(
             None, assume_torchao_fp8=True
         )
+
+    def aiter_fp8_per_token(self) -> bool:
+        """AITER's per-token FP8 GEMM where it is faster than TorchAO's FP8: on gfx950, unless
+        --use_torch_compile compiles the transformer without CUDA graphs. There each per-token call
+        takes more host time than TorchAO's compiled linear, which costs where the host bounds the step.
+        A graph replay issues no per-call host work, and eager the per-token linear is the faster: on
+        8 MI355X, eager FLUX.3 took 40 % less time per image with it. TorchAO also stays under
+        --attention_a2a_output mori, whose output hop sends an activation only TorchAO's per-tensor FP8
+        linear consumes, and for FP8 weights under FSDP2, where the per-token linear has not been run."""
+        from xfuser.core.utils.runner_utils import aiter_fp8_per_token_reason
+
+        model = self.model
+        compiles_without_graphs = model.config.use_torch_compile and not model._transformer_records_cudagraphs()
+        if model.config.attention_a2a_output != "none" or compiles_without_graphs:
+            return False
+        if aiter_fp8_per_token_reason() is not None:
+            return False
+        return not self.places_torchao_tensor_subclass_under_fsdp2(None, assume_torchao_fp8=True)
+
+    @functools.cached_property
+    def text_encoder_fp8(self):
+        """The FP8 implementation of text-encoder targets: TorchAO's where the transformer runs AITER's
+        per-token GEMM, unless --gemm_config sets fp8_text_encoder_backend: per_token; otherwise the
+        contract's own."""
+        from .contracts import QuantizationBackend
+        from .fp8_backends import (
+            AiterPerTokenFp8BackendAdapter,
+            probe_fp8_backend_capabilities,
+            select_fp8_backend,
+        )
+
+        adapter = self.fp8_adapter_for_contract()
+        if (
+            not isinstance(adapter, AiterPerTokenFp8BackendAdapter)
+            or getattr(self.model.config, "fp8_text_encoder_backend", "auto") == "per_token"
+        ):
+            return adapter
+        return select_fp8_backend(
+            SimpleNamespace(
+                requested_format=self.loader.load_contract.requested_format,
+                selected_backend=QuantizationBackend.TORCHAO,
+            ),
+            capabilities=probe_fp8_backend_capabilities(),
+            row_scales=self._fp8_row_scales(),
+        )
+
+    def fp8_adapter_for(self, module_path: str):
+        """The FP8 implementation of one pipeline-level target: text_encoder_fp8 for a text encoder's."""
+        text_encoder_targets = self.model.settings.fp8_text_encoder_module_list or ()
+        if any(module_paths_overlap(module_path, target) for target in text_encoder_targets):
+            return self.text_encoder_fp8
+        return self.fp8_adapter_for_contract()
 
     @functools.cached_property
     def format_capabilities(self):

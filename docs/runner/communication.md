@@ -85,7 +85,8 @@ use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
 These options require `--ulysses_a2a sdma`. Unsupported calls fall back to regular
 collectives with a warning: Ring, FP8 communication with extra per-head inputs,
 PipeFusion KV caching, head balancing, sparse kernels, attention masks, and certain
-padded joint-text layouts.
+padded joint-text layouts. Qwen-Image-2.1 and Qwen-Image-2.1-Turbo do their own Ulysses
+exchange, so all their calls use the default all-to-all; the runner warns at startup.
 Under FP8 communication the SDMA copies move FP8 tensors once the scales are
 calibrated. Where `--ulysses_sdma_overlap_qkv` projects Q/K/V one head group at a
 time, that needs a kernel that quantizes each group as it packs it (FLUX.3 on

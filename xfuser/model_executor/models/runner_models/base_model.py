@@ -2066,6 +2066,7 @@ class xFuserModel(abc.ABC):
             spd_power=None if c2s else self.spd_power,
             spd_c2s=self.spd_c2s if c2s else None,
             spd_window=self.config.spd_window if c2s else 0,
+            spd_full_steps=self.config.spd_full_steps if c2s else 0,
             spd_on_transition=on_transition,
             spd_transition_step=self.spd_transition_step,
             **pipe_kwargs,

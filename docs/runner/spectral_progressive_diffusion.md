@@ -21,6 +21,7 @@ spectrum-based schedule, [calibrate a preset](#calibrate-a-spectrum-preset).
 | `--spd_tolerance` | Error tolerance for spectrum-based scheduling. Use a value strictly between zero and one. |
 | `--spd_schedule` | How the stages are planned: the calibrated `spectrum` (default), or `c2s` for [Coarse-to-Sparse Diffusion](#coarse-to-sparse-diffusion). |
 | `--spd_window` | Scale of the `c2s` attention window. `0` keeps the backend's own attention. |
+| `--spd_full_steps` | Steps that `c2s` runs at full size before its reduced stages. The default is `5`. |
 
 See the [CLI reference](cli.md#spectral-progressive-diffusion) for defaults.
 Each stage needs a distinct grid and at least one denoising step. Use Ulysses
@@ -68,9 +69,10 @@ probe blocks, threshold `0.16`, and disables TaylorSeer.
 ## Coarse-to-Sparse Diffusion
 
 [Coarse-to-Sparse Diffusion](https://arxiv.org/abs/2612.10446) (C2S) extends SPD
-on FLUX.3 klein base. It stays longer on the reduced grids and re-spaces the
-remaining steps after each expansion. It also shrinks an attention window at
-every step. Image tokens attend to nearby rows, or columns on every other step.
+on FLUX.3 klein base. It runs the first steps at full size, because they settle
+the composition. It then drops to a reduced grid, stays there longer than the
+default schedule, and re-spaces the remaining steps after each change of grid.
+It also shrinks an attention window at every step. Image tokens attend to nearby rows, or columns on every other step.
 Prompt tokens attend everywhere, and every token attends to them.
 
 ```bash
@@ -80,8 +82,9 @@ xdit --model FLUX.3-image-klein-base --prompt "A lighthouse on a cliff at dawn" 
     --use_spd --spd_schedule c2s --spd_scales 0.25 0.5 0.75 1
 ```
 
-C2S changes the composition of an image more than the default SPD schedule does.
-Compare outputs on your own prompts before you use it.
+The full-size first steps are not part of the paper. Set `--spd_full_steps 0` for
+the paper's schedule, which is faster but changes the composition of an image
+much more. Compare outputs on your own prompts before you use C2S.
 
 The window needs `aiter_bf16` or `aiter_fp8`, and turns CUDA graphs off for the
 transformer. With another backend, such as Sol-Attn, set `--spd_window 0` to use

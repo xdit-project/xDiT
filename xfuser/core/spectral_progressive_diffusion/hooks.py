@@ -202,7 +202,7 @@ def image_window(pipe, request, spectrum, scale, tokens="hidden_states", ids="im
 
     A window over the flattened tokens is local along one axis only, so odd steps pass the image
     column by column: its tokens and position ids are transposed on entry and the output back.
-    The window never holds fewer tokens than the first stage's grid.
+    The window never holds fewer tokens than the smallest stage's grid.
     """
     transposed_ids, transposed = {}, False
 
@@ -215,7 +215,7 @@ def image_window(pipe, request, spectrum, scale, tokens="hidden_states", ids="im
             raise ValueError("--spd_window does not support reference images yet; set it to 0.")
         index, sigma = request.step
         side = math.isqrt(kw[tokens].shape[1])
-        floor = (request.grids[0][0] // 2) ** 2 / side
+        floor = (request.smallest_grid[0] // 2) ** 2 / side
         window.set(side, scale * max(spectrum.window(sigma, side), floor))
         transposed = index % 2 == 1
         if transposed:
@@ -344,6 +344,7 @@ def spd_request(
     spd_transition_step=None,
     spd_c2s=None,
     spd_window=0,
+    spd_full_steps=0,
     divisors: tuple[int, int] = (2, 2),
     blocks=None,
     **kwargs,
@@ -369,6 +370,7 @@ def spd_request(
       a two-stage request. This is an alternative to a measured spectrum.
     - ``spd_c2s``: a ``PowerLaw`` that plans the stages as Coarse-to-Sparse Diffusion does, with
       ``spd_window`` times its attention window at every step (0: the backend's own attention).
+      The first ``spd_full_steps`` steps run at full size.
 
     ``prepare_latents`` may return the latents or a tuple whose first item is the latents.
     Other tuple items must stay valid at every stage grid; the integration owns resizing
@@ -407,6 +409,7 @@ def spd_request(
                 divisors,
                 transition_step=None if spd_transition_step is None else functools.partial(spd_transition_step, target),
                 c2s=spd_c2s,
+                full_steps=spd_full_steps if spd_c2s is not None else 0,
             )
             grid = request.grids[0]
             contexts = [] if hooks is None else list(hooks(target, arguments, request, lambda: grid))

@@ -284,6 +284,15 @@ def _add_spd_args(parser) -> None:
         default=xFuserArgs.spd_window,
         help="Scale of the c2s attention window; 0 keeps the backend's own attention. Default: 1.",
     )
+    parser.add_argument(
+        "--spd_full_steps",
+        type=int,
+        default=xFuserArgs.spd_full_steps,
+        help=(
+            "Denoising steps that c2s runs at full size before its reduced stages. More steps keep the image "
+            "closer to the one without SPD, and take longer. Default: 5."
+        ),
+    )
 
 
 @dataclass
@@ -318,6 +327,7 @@ class xFuserArgs:
     spd_tolerance: float = 0.01
     spd_schedule: str = "spectrum"
     spd_window: float = 1.0
+    spd_full_steps: int = 5
     # Parallel arguments
     # data parallel
     data_parallel_degree: int = 1
@@ -493,6 +503,8 @@ class xFuserArgs:
             raise ValueError(f"--spd_schedule must be one of {SPD_SCHEDULES}, got {self.spd_schedule!r}")
         if not math.isfinite(self.spd_window) or self.spd_window < 0:
             raise ValueError("--spd_window must be finite and at least 0")
+        if self.spd_full_steps < 0:
+            raise ValueError("--spd_full_steps must be at least 0")
         if not self.spd_scales or any(
             isinstance(scale, bool) or not math.isfinite(scale) or not 0 < scale <= 1 for scale in self.spd_scales
         ):

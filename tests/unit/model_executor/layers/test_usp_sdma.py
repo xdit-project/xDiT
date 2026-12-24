@@ -350,6 +350,49 @@ def test_mxfp6_q_k_v_are_grouped_only_when_whole_on_this_rank(sharded):
     assert (usp_sdma._mxfp6_qkv(attn) is None) == sharded
 
 
+def _fp8_linear(in_features, out_features, weight, scale):
+    """An AITER per-token FP8 linear holding `weight` and `scale` as if quantized, without AITER."""
+    from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
+
+    linear = xFuserFP8PerTokenLinear(in_features, out_features, bias=False)
+    linear.weight_fp8 = torch.nn.Parameter(weight.to(torch.float8_e4m3fn), requires_grad=False)
+    linear.register_buffer("weight_scale", scale.reshape(1, -1).float())
+    return linear
+
+
+def test_fp8_q_k_v_groups_take_their_rows_and_scales_in_the_plain_layout(monkeypatch):
+    """A head group's FP8 rows and their per-channel scales are those the BF16 grouping takes
+    from the same weights, in its order."""
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    torch.manual_seed(0)
+    weights = [torch.randn(32, 32).to(torch.float8_e4m3fn).float() for _ in range(3)]
+    scales = [torch.arange(32.0) + 100 * i for i in range(3)]
+
+    def attention(linears):
+        attn = torch.nn.Module()
+        attn.heads = 16
+        attn.to_q, attn.to_k, attn.to_v = linears
+        assert usp_sdma._prepare_grouped_qkv(attn, 8)
+        return attn
+
+    def plain(columns):
+        linears = [torch.nn.Linear(c.shape[1], 32, bias=False) for c in columns]
+        for linear, c in zip(linears, columns):
+            linear.weight.data.copy_(c)
+        return attention(linears)
+
+    fp8 = attention([_fp8_linear(32, 32, w, s) for w, s in zip(weights, scales)])
+    rows, scale_rows = plain(weights), plain([s[:, None] for s in scales])
+    assert fp8._xfuser_sdma_qkv_format == "fp8"
+    for g in range(2):
+        weight = getattr(fp8, f"_xfuser_sdma_qkv_w{g}")
+        assert weight.dtype == torch.float8_e4m3fn
+        torch.testing.assert_close(weight.float(), getattr(rows, f"_xfuser_sdma_qkv_w{g}"), rtol=0, atol=0)
+        torch.testing.assert_close(
+            getattr(fp8, f"_xfuser_sdma_qkv_s{g}"), getattr(scale_rows, f"_xfuser_sdma_qkv_w{g}").t(), rtol=0, atol=0
+        )
+
+
 @pytest.mark.parametrize(
     ("mode", "transport", "world", "expected"),
     [

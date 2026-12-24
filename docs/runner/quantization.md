@@ -13,7 +13,7 @@ packages and hardware:
 
 | Format | Hardware and backend requirements |
 | --- | --- |
-| FP8 | AITER block-scale FP8 on RDNA 4 (`gfx1200`/`gfx1201`) when AITER is installed; otherwise torchao. CUDA FP8 requires compute capability 8.9 or newer. |
+| FP8 | With AITER installed: block-scale FP8 on RDNA 4 (`gfx1200`/`gfx1201`), and per-token FP8 on hipBLASLt on `gfx950` except for FP8 weights under FSDP2 and with `--attention_a2a_output mori`. Otherwise torchao, with per-row scales on `gfx942`. CUDA FP8 requires compute capability 8.9 or newer. |
 | FP4 | AITER MXFP4 on ROCm `gfx950`/`gfx1250`, or torchao NVFP4 on CUDA compute capability 10.0 or newer. RDNA 4 does not support this path. |
 | FP6 / A6W4 | Supported Wan runners on ROCm `gfx950` with the corresponding AITER ASM kernels. A6W4 requires eager, GPU-resident loading. |
 | INT8 | torchao on CUDA, declared by Z-Image and Z-Image-Turbo; AITER's 4-wave INT8 GEMM on ROCm `gfx950`, declared by Wan2.2 T2V. A model runs INT8 only on the platform whose backend it declares. Linear layers the backend cannot take remain unquantized. |
@@ -52,6 +52,8 @@ configures the selected profile; it does not select a precision by itself.
 
 <a id="flag-combinations-and-exclusions"></a>
 Explicit `--gemm_quantization` takes precedence over deprecated format selectors.
+With `--gemm_quantization fp8`, the YAML key `fp8_gemm_backend: torchao` keeps
+torchao where AITER FP8 is the default.
 `--gemm_config` takes precedence over the deprecated prefix/suffix overrides;
 an explicit YAML schedule cannot be combined with the simple schedule flags.
 Do not mix INT8 with other formats. Advanced target overrides require a

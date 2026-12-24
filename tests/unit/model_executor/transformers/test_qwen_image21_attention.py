@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+
 qwenimage21 = pytest.importorskip(
     "diffusers.models.transformers.transformer_qwenimage21",
     reason="installed diffusers does not include Qwen-Image-2.1",
@@ -112,6 +113,7 @@ def test_cached_step_writes_kv_into_the_cache(key_in_cache):
     torch.testing.assert_close(out_v, torch.cat([prefix_v, value], dim=1), rtol=0, atol=0)
 
 
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_flydsl_qk_norm_rope_gets_tables_matching_diffusers(xfuser_sdpa_calls, monkeypatch):
     """With FlyDSL available, QK-norm + RoPE goes to its fused kernel, given (cos, sin) tables that reproduce diffusers.
 
@@ -139,6 +141,7 @@ def test_flydsl_qk_norm_rope_gets_tables_matching_diffusers(xfuser_sdpa_calls, m
     "processor_name",
     ["xFuserQwenImage21AttnProcessor", "xFuserQwenImage21FlexAttnProcessor"],
 )
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_decode_runs_on_xfuser_backend_and_matches_diffusers(xfuser_sdpa_calls, processor_name):
     """At Ulysses degree 1 the wrapper and its processors must match stock diffusers."""
     if processor_name == "xFuserQwenImage21FlexAttnProcessor" and not qwenimage21._FLEX_AVAILABLE:
@@ -159,6 +162,7 @@ def test_decode_runs_on_xfuser_backend_and_matches_diffusers(xfuser_sdpa_calls, 
     "processor_name",
     ["xFuserQwenImage21AttnProcessor", "xFuserQwenImage21FlexAttnProcessor"],
 )
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_padded_prompt_decode_falls_back_to_diffusers(xfuser_sdpa_calls, processor_name):
     if processor_name == "xFuserQwenImage21FlexAttnProcessor" and not qwenimage21._FLEX_AVAILABLE:
         pytest.skip("flex_attention unavailable")
@@ -199,6 +203,7 @@ def _weight_bytes(model):
     return sum(storages.values())
 
 
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_fused_projections_replace_the_separate_gemms_and_keep_the_output(xfuser_sdpa_calls):
     stock = _tiny_model()
     processor_cls = xfuser_qwenimage21.xFuserQwenImage21AttnProcessor

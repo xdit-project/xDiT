@@ -140,3 +140,43 @@ def test_a_send_out_of_order_leaves_the_call_open(fake):
     ulysses.send(group, 0, torch.zeros(48, dtype=torch.bfloat16))
     ulysses.finish(group, lambda q, *rest: q)
     assert transport.log[-1] == ("end",)
+
+
+def _two_range_format(rank, world, rows, heads, valid_kv_len):
+    # Each sender: 8 payload bytes then 2 scale bytes per destination, landing at its rank's slot.
+    ranges = (ulysses.PackedRange("payload", 0, rank * 8, 8), ulysses.PackedRange("scale", 8, rank * 2, 2))
+    layout = ulysses.PackedLayout(
+        payload_bytes=world * 8, scale_bytes=world * 2 + 4, scale_view_bytes=world * 2, stage_bytes=10, ranges=ranges
+    )
+    return [layout] * 3
+
+
+def test_packed_exchange_routes_the_format_ranges(fake):
+    transport, group = fake(1)
+    ulysses.register_packed_format("test-two-ranges", _two_range_format)
+    wire = ulysses.PackedWire("test-two-ranges", None)
+    exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [1, 1, 1], [(0, 0)] * 3, 1, wire)
+    assert ulysses.Exchange.decode(exchange.encode(), torch.bfloat16) == exchange
+    ulysses.begin(group, exchange)
+    images = [torch.arange(20, dtype=torch.uint8) + 20 * t for t in range(3)]
+    for t, image in enumerate(images):
+        ulysses.send(group, 0, image, [t])
+    # Each tensor's payload and scale buffers start on 256-byte boundaries: Q at 0 and 256, K at 512
+    # and 768, V at 1024 and 1280. Rank 1 copies peer 0's part (the image's first 10 bytes) to its slot.
+    assert [entry for entry in transport.log if entry[0] == "send"] == [
+        ("send", ([[(0, "ulysses_inbox", 8, 8), (8, "ulysses_inbox", 258, 2)]], None)),
+        ("send", ([[(0, "ulysses_inbox", 520, 8), (8, "ulysses_inbox", 770, 2)]], None)),
+        ("send", ([[(0, "ulysses_inbox", 1032, 8), (8, "ulysses_inbox", 1282, 2)]], 0)),
+    ]
+    # Its own part (the image's last 10 bytes) is copied locally into its own slot.
+    inbox = transport.buffers["ulysses_inbox"].local
+    for t, image in enumerate(images):
+        assert torch.equal(inbox[512 * t + 8 : 512 * t + 16], image[10:18])
+        assert torch.equal(inbox[512 * t + 258 : 512 * t + 260], image[18:20])
+
+
+def test_a_packed_exchange_carries_three_tensors_of_one_shape():
+    ulysses.register_packed_format("test-two-ranges", _two_range_format)
+    wire = ulysses.PackedWire("test-two-ranges", None)
+    with pytest.raises(ValueError):
+        ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [3, 2, 2], [1, 1, 1], [(0, 0)] * 3, 1, wire)

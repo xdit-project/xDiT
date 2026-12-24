@@ -13,7 +13,10 @@ Copies and signals:
   in [0, channels); the exchange gives each of its waits one (for example, a head group's
   input). How a signal is stored is the transport's business.
 - `Call.wait(channel)` makes a stream wait until every peer's latest signal on the channel has
-  landed. This rank's own data is copied on the stream, so it is not waited for.
+  landed, and consumes it. This rank's own data is copied on the stream, so it is not waited for.
+- A channel holds one signal per peer: a rank signals a channel again only once it knows the
+  receiver's wait on it has passed (the exchange's protocol orders this: a peer's next input
+  follows the output this rank sent after its wait). An earlier second signal can be lost.
 
 Ordering contract: a channel's signal lands at a peer only after every copy this rank sent to
 that peer since the channel's previous signal, including routes sent with `signal=None` earlier

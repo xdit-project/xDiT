@@ -119,7 +119,12 @@ def vace_runner(monkeypatch):
     pipeline_to = pipeline.to
     monkeypatch.setattr(pipeline, "to", lambda *args, **kwargs: pipeline_to("cpu"))
     runner = wan.xFuserWan21VACEModel(xFuserArgs(model="Wan2.1-VACE-1.3B", warmup_calls=0, num_iterations=1))
-    return runner, observed_timesteps, scheduler
+    ops = getattr(torch._inductor.config, "custom_should_partition_ops", None)
+    try:
+        yield runner, observed_timesteps, scheduler
+    finally:
+        if ops is not None:
+            torch._inductor.config.custom_should_partition_ops = list(ops)
 
 
 @pytest.mark.parametrize(

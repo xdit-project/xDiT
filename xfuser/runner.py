@@ -14,12 +14,13 @@ def setup_logging():
     )
 
 
-# Allow single-GPU runs to work without torchrun, debugging
-if not os.environ.get("RANK"):
-    os.environ["RANK"] = "0"
-    os.environ["WORLD_SIZE"] = "1"
-    os.environ["MASTER_ADDR"] = "localhost"
-    os.environ["MASTER_PORT"] = "12355"
+def _set_single_rank_defaults() -> None:
+    """Populate single-rank rendezvous defaults when launched without torchrun."""
+    if not os.environ.get("RANK"):
+        os.environ["RANK"] = "0"
+        os.environ["WORLD_SIZE"] = "1"
+        os.environ["MASTER_ADDR"] = "localhost"
+        os.environ["MASTER_PORT"] = "12355"
 
 
 # ruff: noqa: E402
@@ -37,9 +38,9 @@ def _model_registry() -> dict:
     The import loads the runtime: xfuser.envs (aiter, diffusers) and the
     import-time patches in xfuser.core.utils.runner_utils.
     """
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import platform_model_registry
 
-    return MODEL_REGISTRY
+    return platform_model_registry()
 
 
 def _log(message: str) -> None:
@@ -78,9 +79,7 @@ def _select_output_owner(output: DiffusionOutput | None) -> int:
     if backend == "nccl":
         device = torch.device("cuda", torch.cuda.current_device())
     elif backend == "hccl":
-        # NPU collective backend: hccl only all-reduces NPU tensors — a CPU
-        # candidate raises "RuntimeError: No backend type associated with device
-        # type cpu" at the all_reduce below. Mirror the nccl branch on npu.
+        # hccl only all-reduces NPU tensors; mirror the nccl branch on npu.
         from xfuser.envs import _is_npu
 
         if not _is_npu():
@@ -107,6 +106,7 @@ class xFuserModelRunner:
     """
 
     def __init__(self, config: dict) -> None:
+        _set_single_rank_defaults()
         # Before the runtime loads: its imports can be the process's first GPU use.
         _set_rocr_options(config)
         # Keep the startup order from before the lazy imports: load the runtime
@@ -128,6 +128,11 @@ class xFuserModelRunner:
         model = _model_registry().get(model_name, None)
         if not model:
             raise ValueError(f"Model {model_name} not found in registry.")
+        if 1 not in model.config_versions:
+            raise ValueError(
+                f"Model {model_name} runs with a v2 config and a request file: "
+                f"xdit run --config <config.yaml> --request <request.json> (see xdit describe {model_name})."
+            )
         return model(config)
 
     def initialize(self, input_args: dict) -> None:
@@ -180,12 +185,14 @@ class xFuserModelRunner:
     def cleanup(self) -> None:
         """Release the initialized pipeline, device caches, and distributed state."""
         from xfuser.core.distributed import get_runtime_state
+        from xfuser.envs import get_timing_module
 
+        timing_module = get_timing_module()
         torch.compiler.reset()
-        torch.cuda.synchronize()
+        timing_module.synchronize()
         del self.model.pipe
         gc.collect()
-        torch.cuda.empty_cache()
+        timing_module.empty_cache()
         get_runtime_state().destroy_distributed_env()
         _log("Cleaned up resources.")
 

@@ -43,12 +43,7 @@ from xfuser.core.distributed.runtime_state import get_runtime_state
 from xfuser.model_executor.layers import xFuserLayerBaseWrapper
 from xfuser.model_executor.layers import xFuserLayerWrappersRegister
 from xfuser.logger import init_logger
-from xfuser.compat import version_at_least
-
-if version_at_least(torch.__version__, "2.5.0"):
-    from xfuser.model_executor.layers.usp import USP
-else:
-    from xfuser.model_executor.layers.usp_legacy import USP
+from xfuser.model_executor.layers.usp import USP
 
 logger = init_logger(__name__)
 
@@ -1143,7 +1138,8 @@ class xFuserSanaLinearAttnProcessor2_0(SanaLinearAttnProcessor2_0):
             except ImportError as error:
                 raise ImportError(
                     "Sequence parallelism for Sana linear attention needs yunchang. "
-                    "Install 'yunchang' or set ulysses_degree and ring_degree to 1."
+                    "Install it with: pip install 'xfuser[yunchang]', "
+                    "or set ulysses_degree and ring_degree to 1."
                 ) from error
 
             self.hybrid_seq_parallel_attn = xFuserSanaLinearLongContextAttention(

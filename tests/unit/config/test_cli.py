@@ -152,3 +152,12 @@ def test_a_shortened_degree_flag_sets_the_processes_as_in_the_runner(monkeypatch
     (cmd,) = launched
     assert "--nproc_per_node=4" in cmd
     assert cmd[cmd.index("xfuser.runner") + 1 :] == ["--model", "m", "--ring", "2", "--ulysses_d=2"]
+
+
+def test_attention2d_and_ulysses_launch_the_product_of_all_axes(monkeypatch):
+    launched, status = _launch(
+        monkeypatch,
+        ["--model", "m", "--ulysses_degree", "2", "--attn2d-row-degree", "2", "--attn2d_col_degree", "2"],
+    )
+    assert status.code == 0
+    assert "--nproc_per_node=8" in launched[0]

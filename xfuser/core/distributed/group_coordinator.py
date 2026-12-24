@@ -1005,6 +1005,8 @@ class SequenceParallelGroupCoordinator(GroupCoordinator):
             )
         self.ulysses_group = ulysses_group
         self.ring_group = ring_group
+        self.attention2d_row_group = kwargs.get("attention2d_row_group")
+        self.attention2d_col_group = kwargs.get("attention2d_col_group")
 
         self.ulysses_world_size = torch.distributed.get_world_size(self.ulysses_group)
         self.ulysses_rank = torch.distributed.get_rank(self.ulysses_group)
@@ -1012,8 +1014,14 @@ class SequenceParallelGroupCoordinator(GroupCoordinator):
         self.ring_rank = torch.distributed.get_rank(self.ring_group)
 
     def destroy(self):
-        for group in (self.ulysses_group, self.ring_group):
+        for group in (
+            self.ulysses_group,
+            self.ring_group,
+            self.attention2d_row_group,
+            self.attention2d_col_group,
+        ):
             if group is not None:
                 torch.distributed.destroy_process_group(group)
         self.ulysses_group = self.ring_group = None
+        self.attention2d_row_group = self.attention2d_col_group = None
         super().destroy()

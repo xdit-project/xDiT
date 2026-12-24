@@ -1,10 +1,18 @@
 """xFuserLongContextAttention picks an available attention kernel up front."""
 
 import enum
+import importlib.util
 
 import pytest
 
-from xfuser.core.long_ctx_attention.hybrid import attn_layer
+try:
+    from xfuser.core.long_ctx_attention.hybrid import attn_layer
+except ImportError:
+    # On an accelerator or NPU host, the module imports yunchang when it loads.
+    # yunchang is optional. Other import errors are defects.
+    if importlib.util.find_spec("yunchang") is not None:
+        raise
+    pytest.skip("needs yunchang on an accelerator or NPU host", allow_module_level=True)
 
 
 class AttnType(enum.Enum):

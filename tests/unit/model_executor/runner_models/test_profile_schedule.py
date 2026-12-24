@@ -55,6 +55,7 @@ def _runner(monkeypatch, *, wait, warmup, active):
         pytest.param(0, 1, 2, ["pipe_call_2", "pipe_call_3"], id="no-wait-two-active"),
     ],
 )
+@pytest.mark.not_npu(reason="torch_npu profiler lacks the events() API the trace assertion reads")
 def test_profile_traces_only_the_active_calls(monkeypatch, wait, warmup, active, expected):
     model = _runner(monkeypatch, wait=wait, warmup=warmup, active=active)
 

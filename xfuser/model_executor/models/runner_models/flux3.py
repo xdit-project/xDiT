@@ -71,6 +71,7 @@ class _Flux3Model(xFuserModel):
         ring_degree=True,
         use_cfg_parallel=False,
         use_fp8_gemms=True,
+        use_fp6_gemms=True,
         use_hybrid_gemm_schedule=True,
         use_fp8_comms=True,
         fully_shard_degree=True,
@@ -84,6 +85,7 @@ class _Flux3Model(xFuserModel):
         # ~16.4k image tokens), what Sol-Attn's routing is for. The joint blocks compute the
         # prompt's KV blocks and its own query rows exactly.
         supports_sol_attention_backends=True,
+        profile_capture_phase=True,
     )
     # Shared by both checkpoints, which add their model and output names with replace().
     settings = ModelSettings(
@@ -187,6 +189,10 @@ class _Flux3Model(xFuserModel):
         # Eager, the text encoder is launch-bound: about 2200 small kernels per prompt. Its
         # decoder layers compile blockwise (fsdp_strategy wrap_attrs) like the transformer.
         return ["transformer", "text_encoder"]
+
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer and the text encoder."""
+        return True
 
     def _block_level_offload_components(self) -> list[str]:
         # The text encoder's decoder layers nest at model.language_model.layers, out of reach

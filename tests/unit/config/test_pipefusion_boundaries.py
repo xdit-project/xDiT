@@ -35,6 +35,9 @@ def test_pipefusion_rejects_non_native_step_cache_methods():
         xFuserArgs(pipefusion_parallel_degree=2, cache_method="fbcache")
 
 
+@pytest.mark.not_npu(
+    reason="--cache_method pipefusion is rejected on an effective NPU (PipeFusion pins pipeline_parallel_degree to 1)"
+)
 def test_pipefusion_accepts_its_patch_aware_cache_method():
     args = xFuserArgs(
         pipefusion_parallel_degree=2,

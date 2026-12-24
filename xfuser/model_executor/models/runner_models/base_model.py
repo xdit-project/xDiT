@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import Callable, List, Optional, Tuple, Generator, Union
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -19,7 +19,10 @@ from xfuser.envs import (
     PACKAGES_CHECKER,
     _is_hip,
     _is_cuda,
+    _is_npu,
     bind_group_norm,
+    get_device,
+    get_timing_module,
 )
 from xfuser.core.utils.outputs_equal import outputs_equal
 from xfuser.core.utils.video_utils import encode_video
@@ -89,6 +92,22 @@ from xfuser.model_executor.pipefusion import (
 
 packages_info = PACKAGES_CHECKER.get_packages_info()
 
+
+def _profiler_device_activities() -> list:
+    """The profiler activity pair for the effective device (NPU or CUDA)."""
+    if _is_npu():
+        try:
+            import torch_npu.profiler as _npu_profiler
+
+            return [ProfilerActivity.CPU, _npu_profiler.ProfilerActivity.NPU]
+        except Exception:
+            pass
+    return [ProfilerActivity.CPU, ProfilerActivity.CUDA]
+
+
+if TYPE_CHECKING:
+    from xfuser.interface.outputs import ModelOutput
+
 MODEL_REGISTRY = {}
 
 # Value for min_diffusers_version when a model needs diffusers symbols that no release
@@ -97,14 +116,34 @@ MODEL_REGISTRY = {}
 DIFFUSERS_FROM_SOURCE = "source"
 
 
-def register_model(name: str) -> Callable:
-    """Decorator to register a model in the registry."""
+# Per-platform overrides of registered names: (platform, name) -> runner class. The registry above stays the same on
+# every host (docs, registry-wide tests); platform_model_registry applies the overrides of the platform the run is on.
+PLATFORM_MODEL_REGISTRY: Dict[Tuple[str, str], type] = {}
+
+
+def register_model(name: str, *, platform: Optional[str] = None) -> Callable:
+    """Decorator to register a model in the registry; with `platform` ("rocm"), as that platform's runner for a name
+    another runner registers."""
 
     def decorator(cls):
-        MODEL_REGISTRY[name] = cls
+        if platform is None:
+            MODEL_REGISTRY[name] = cls
+        else:
+            PLATFORM_MODEL_REGISTRY[(platform, name)] = cls
         return cls
 
     return decorator
+
+
+def platform_model_registry() -> dict:
+    """MODEL_REGISTRY with the overrides of the platform the run is on (checked on each call, not at import): what the
+    runner, the engine and the CLI select models from."""
+    if not _is_hip():
+        return MODEL_REGISTRY
+    return {
+        **MODEL_REGISTRY,
+        **{name: cls for (platform, name), cls in PLATFORM_MODEL_REGISTRY.items() if platform == "rocm"},
+    }
 
 
 # Derived from the backend specs rather than listed here: each backend declares
@@ -218,6 +257,8 @@ class ModelCapabilities:
     # Parallelization
     ulysses_degree: bool = True  # All xDiT models support these
     ring_degree: bool = True
+    attn2d_row_degree: bool = False
+    attn2d_col_degree: bool = False
     pipefusion_parallel_degree: bool = False
     data_parallel_degree: bool = True
     tensor_parallel_degree: bool = False
@@ -242,11 +283,14 @@ class ModelCapabilities:
     supports_step_caching: bool = False
     supports_spd: bool = False
     supports_lora: bool = False
+    # --prompt_upsampling: the runner can rewrite prompts with the model's own upsampler.
+    prompt_upsampling: bool = False
     # The runner fuses the LoRA into bf16 weights before quantized GEMMs are materialized.
     supports_lora_with_quantized_gemms: bool = False
     use_fp8_comms: bool = False
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
+    pre_attention_monokernel: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False
@@ -402,6 +446,45 @@ class DiffusionOutput:
         else:
             raise NotImplementedError(f"DiffusionOutput does not support output type: {output_type}")
 
+    def to_model_output(self, fps: Optional[float] = None) -> "ModelOutput":
+        """The same outputs as typed items, for the v2 interface.
+
+        Items are named ``image``/``video`` when there is one, else ``image_<i>``/``video_<i>``.
+        An output that carries ``audio`` (one waveform per video) and ``audio_sample_rate``
+        also gets ``audio``/``audio_<i>`` items. Videos need ``fps``.
+        """
+        from xfuser.interface.outputs import AudioOutput, ImageOutput, ModelOutput, VideoOutput
+
+        def name(kind: str, index: int, count: int) -> str:
+            return kind if count == 1 else f"{kind}_{index}"
+
+        items = []
+        images = list(self.images or [])
+        for index, image in enumerate(images):
+            items.append(ImageOutput(name("image", index, len(images)), image))
+        videos = list(self.videos or [])
+        if videos and not fps:
+            raise ValueError("A video output needs its frame rate (fps)")
+        for index, video in enumerate(videos):
+            if hasattr(video, "detach"):
+                # uint8 frames stay uint8; floating frames (values in [0, 1]) become float32.
+                video = video.detach().cpu()
+                video = (video if video.dtype == torch.uint8 else video.float()).numpy()
+            items.append(VideoOutput(name("video", index, len(videos)), np.asarray(video), fps=fps))
+        audio = getattr(self, "audio", None)
+        if audio is not None:
+            # One waveform [channels, samples] per video: a list, a batch tensor, or one tensor.
+            if hasattr(audio, "ndim") and audio.ndim < 3:
+                audio = [audio]
+            sample_rate = getattr(self, "audio_sample_rate", None)
+            if sample_rate is not None:
+                sample_rate = int(sample_rate)
+            for index, waveform in enumerate(audio):
+                if hasattr(waveform, "detach"):
+                    waveform = waveform.detach().float().cpu().numpy()
+                items.append(AudioOutput(name("audio", index, len(audio)), np.asarray(waveform), sample_rate))
+        return ModelOutput(items=items)
+
     def get_outputs(self) -> Generator[Tuple[Image | np.ndarray, dict], None, None]:
         """Returns a generator that yields output items along with their used input arguments"""
         if self.images:
@@ -418,6 +501,10 @@ class xFuserModel(abc.ABC):
     # torch.compile modes that run the graph under CUDA Graphs, whose outputs live in a fixed
     # buffer pool and are therefore only valid until the next replay.
     CUDAGRAPH_COMPILE_MODES = frozenset({"reduce-overhead", "max-autotune"})
+
+    # Measured to replay one CUDA-graph recording at every step when the transformer compiles whole;
+    # such a runner records its graphs in a call of the compile warmup's steps (_cudagraph_capture_steps).
+    SHORT_CUDAGRAPH_CAPTURE = False
 
     # Head dimensions this model's attention runs at, checked against what a backend serves.
     # Left empty where the value is only known from the loaded checkpoint; empty means no claim.
@@ -438,6 +525,12 @@ class xFuserModel(abc.ABC):
     # should be refused, not assumed correct.
     supported_attn_backends: Optional[frozenset] = None
     unsupported_attn_backend_reason: str = ""
+
+    # Config formats this model runs with: 1 is the runner flags, 2 is a v2 config with a
+    # typed request (see xfuser.config.v2 and xfuser.interface).
+    config_versions: frozenset = frozenset({1})
+    # The declared request and output types; set by models that run v2 configs.
+    interface = None
 
     capabilities: ModelCapabilities = ModelCapabilities()
     features: ModelFeatures = ModelFeatures()
@@ -570,6 +663,8 @@ class xFuserModel(abc.ABC):
         self._post_load_and_state_initialization(input_args)
         if self.config.use_parallel_vae and self.config.vae_parallel_size == 0:
             self._vae_manager.setup_parallel_vae(self._decoding_vaes())
+        elif not self.config.use_parallel_vae and self._decodes_vae_sharded_on_one_rank():
+            self._vae_manager.setup_single_rank_decode(self._decoding_vaes())
         self._enable_options()
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.
@@ -669,7 +764,7 @@ class xFuserModel(abc.ABC):
 
     def _local_onload_device(self) -> torch.device:
         """The device this rank offloads to and from, which is never implicitly cuda:0."""
-        return torch.device(f"cuda:{get_world_group().local_rank}")
+        return get_device(get_world_group().local_rank)
 
     def _enable_options(self) -> None:
         """Enable model options based on config"""
@@ -824,7 +919,8 @@ class xFuserModel(abc.ABC):
     def _apply_default_attention_backend(self, config: xFuserArgs) -> None:
         """Fill in the model's preferred attention backend when the CLI left it unset."""
         default = self.settings.default_attention_backend
-        if default is None or config.attention_backend is not None:
+        # A hybrid schedule names its backends, and requires --attention_backend to stay unset.
+        if default is None or config.attention_backend is not None or config.use_hybrid_attn_schedule:
             return
         backend = _parse_attention_backend(default, f"default attention backend for {self.settings.model_name}")
         if (config.ring_degree or 1) > 1:
@@ -1092,6 +1188,9 @@ class xFuserModel(abc.ABC):
         sharding, which is what turns one compiled transformer into a graph per block. A pre-hook
         rather than a wrapper because pre-hooks run before the compiled forward is entered.
         """
+        if _is_npu():
+            # CUDA-graph replay is unmeasured on NPU; keep the marker off.
+            return
         if getattr(component, "_xfuser_marks_cudagraph_steps", False):
             return
         if not hasattr(torch.compiler, "cudagraph_mark_step_begin"):
@@ -1112,6 +1211,18 @@ class xFuserModel(abc.ABC):
         """
         return False
 
+    def _vae_decoder_compile_options(self) -> dict:
+        """Keyword arguments this runner adds to ``VAEManager.compile_decoders``, such as ``nhwc_convs``."""
+        return {}
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        """Whether this runner's VAE decodes with the sharded decode's kernels on each rank alone.
+
+        Off by default: a runner opts in where it has been measured
+        (`VAEManager.setup_single_rank_decode`).
+        """
+        return False
+
     def _uses_aiter_group_norm(self) -> bool:
         """Whether this run builds its model with AITER's GroupNorm.
 
@@ -1125,7 +1236,7 @@ class xFuserModel(abc.ABC):
 
     def _compile_vae_decoder(self, mode: str = "default") -> None:
         """Forward decoder compilation to the VAE manager, which owns the policy."""
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode)
+        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, **self._vae_decoder_compile_options())
 
     def _compile_whole(self, module: torch.nn.Module, kwargs: dict) -> torch.nn.Module:
         """Compile a whole component; under CUDA graphs, copy its outputs out of the graph's pool.
@@ -1392,6 +1503,16 @@ class xFuserModel(abc.ABC):
                 log(f"Captured {len(capture.calls)} PipeFusion stage signature(s).", log_from_all_processes=True)
                 self._reset_pipefusion_compile_state(stages)
 
+        if not getattr(self.config, "inductor_autotune_reductions", False):
+            # Inductor benchmarks the RBLOCK candidates of a reduction at its first launch, and does
+            # not cache the choice when dynamic RBLOCK scaling added the candidate. Each process can
+            # then pick a different RBLOCK, so LayerNorms sum in a different order and videos differ
+            # from run to run. One heuristic config per reduction keeps runs bit-identical.
+            test_configs = getattr(torch._inductor.config, "test_configs", None)
+            if test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs"):
+                test_configs.force_filter_reduction_configs = True
+            if hasattr(torch._inductor.config, "dynamic_scale_rblock"):
+                torch._inductor.config.dynamic_scale_rblock = False
         for name, module in components.items():
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
@@ -1536,9 +1657,10 @@ class xFuserModel(abc.ABC):
                 "Individual iteration timings will not be affected."
             )
 
-        inference_start = torch.cuda.Event(enable_timing=True)
-        inference_end = torch.cuda.Event(enable_timing=True)
-        torch.cuda.synchronize()
+        timing_module = get_timing_module()
+        inference_start = timing_module.Event(enable_timing=True)
+        inference_end = timing_module.Event(enable_timing=True)
+        timing_module.synchronize()
 
         inference_start.record()
         for iteration in range(self.config.num_iterations):
@@ -1561,7 +1683,7 @@ class xFuserModel(abc.ABC):
                 )
 
         inference_end.record()
-        torch.cuda.synchronize()
+        timing_module.synchronize()
 
         output = self._gather_dp_outputs(output)
 
@@ -1600,6 +1722,25 @@ class xFuserModel(abc.ABC):
         """Whether a compiled component records CUDA graphs; override when one component's mode differs."""
         return self._get_compile_mode() in self.CUDAGRAPH_COMPILE_MODES
 
+    def _cudagraph_capture_steps(self, input_args: dict) -> Optional[int]:
+        """Steps of the untimed call that records CUDA graphs, or None for the full call.
+
+        Fewer steps suffice when every denoising step replays the same graphs: a step boundary
+        per transformer call (``torch.compiler.cudagraph_mark_step_begin``) gives that, and so do
+        outputs that are dead before the next call, as ``_compile_whole`` clones them. Otherwise
+        each step of a call records graphs of its own. Compiled block by block (sharding,
+        PipeFusion), the short call is unmeasured and stays off.
+        """
+        config = self.config
+        if (
+            not self.SHORT_CUDAGRAPH_CAPTURE
+            or config.fully_shard_degree > 1
+            or config.pipefusion_parallel_degree > 1
+            or self._prefer_blockwise_compile()
+        ):
+            return None
+        return self._compile_warmup_steps(input_args)
+
     def _warmup_cudagraph_capture(self, input_args: dict) -> bool:
         """Record CUDA graphs once, before timings, and report whether that happened.
 
@@ -1619,6 +1760,9 @@ class xFuserModel(abc.ABC):
         capture_args = copy.deepcopy(input_args)
         if self.config.batch_size and isinstance(capture_args.get("prompt"), list):
             capture_args["prompt"] = capture_args["prompt"][: self.config.batch_size]
+        steps = self._cudagraph_capture_steps(input_args)
+        if steps is not None:
+            capture_args["num_inference_steps"] = steps
         log("CUDA graph capture warmup (untimed, excluded from timings)...")
         _output, timing = self._run_timed_pipe(capture_args)
         del _output
@@ -1654,7 +1798,7 @@ class xFuserModel(abc.ABC):
         annotation = f"execute_diffusion_{batch_size}_{height}x{width}"
 
         with profile(
-            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+            activities=_profiler_device_activities(),
             schedule=schedule,
             record_shapes=True,
             with_stack=with_stack,
@@ -1751,10 +1895,11 @@ class xFuserModel(abc.ABC):
         self.prepare_run(input_args)
         replica = get_model_replica_group()
 
-        start = torch.cuda.Event(enable_timing=True)
-        end = torch.cuda.Event(enable_timing=True)
+        timing_module = get_timing_module()
+        start = timing_module.Event(enable_timing=True)
+        end = timing_module.Event(enable_timing=True)
 
-        torch.cuda.synchronize()
+        timing_module.synchronize()
         replica.barrier()  # aligns all ranks in the replica as closely as possible
 
         start.record()
@@ -1776,9 +1921,12 @@ class xFuserModel(abc.ABC):
             self._run_timed_pipe(compile_args)
             return
 
-        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step).
+        # Phase 1: Dynamo trace + Inductor compile + eager warmup (1 step). A compiled function that runs more
+        # than once in a call, such as a text encoder or a block-wise compiled transformer, would record its graph
+        # here, outside the profiler. Keeping every function in warmup leaves each recording to phase 2.
         compile_args["num_inference_steps"] = 1
-        self._run_timed_pipe(compile_args)
+        with torch._inductor.config.patch({"triton.force_cudagraphs_warmup": True}):
+            self._run_timed_pipe(compile_args)
 
         # Phase 2: CUDA graph recording under profiler (1 step).
         log("Profiling CUDA graph recording phase for shape trace...")
@@ -1787,7 +1935,7 @@ class xFuserModel(abc.ABC):
         rank = get_world_group().rank
         capture_path = f"{capture_dir}/capture_trace_rank_{rank}.json.gz"
         with profile(
-            activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
+            activities=_profiler_device_activities(),
             record_shapes=True,
             with_stack=True,
             on_trace_ready=lambda prof: prof.export_chrome_trace(capture_path),

@@ -53,6 +53,9 @@ from .parallel_state import (
     get_pipeline_parallel_world_size,
     get_pp_group,
     get_ring_parallel_world_size,
+    get_attention2d_row_group,
+    get_attention2d_col_group,
+    is_attention2d_enabled,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_tensor_model_parallel_world_size,
@@ -153,6 +156,10 @@ class RuntimeState(metaclass=ABCMeta):
             self.runtime_config.attention_a2a,
             self.attention_backend,
         )
+        if self.runtime_config.pre_attention_monokernel:
+            from xfuser.model_executor.layers.monokernel import require_pre_attention_monokernel
+
+            require_pre_attention_monokernel()
         cross_attention_backend = self._select_cross_attention_backend(config)
         self.set_cross_attention_backend(cross_attention_backend)
         self.fp8_comms = Fp8CommsState.from_config(config)
@@ -174,15 +181,40 @@ class RuntimeState(metaclass=ABCMeta):
                 sequence_parallel_degree=parallel_config.sp_degree,
                 ulysses_degree=parallel_config.ulysses_degree,
                 ring_degree=parallel_config.ring_degree,
+                attn2d_row_degree=getattr(parallel_config, "attn2d_row_degree", 1),
+                attn2d_col_degree=getattr(parallel_config, "attn2d_col_degree", 1),
                 tensor_parallel_degree=parallel_config.tp_degree,
                 pipeline_parallel_degree=parallel_config.pp_degree,
                 fully_shard_degree=parallel_config.fs_degree,
                 vae_parallel_size=parallel_config.vae_parallel_size,
                 use_parallel_vae=parallel_config.use_parallel_vae,
             )
+        configured_mesh = (
+            getattr(parallel_config, "attn2d_row_degree", 1),
+            getattr(parallel_config, "attn2d_col_degree", 1),
+        )
+        attention2d = is_attention2d_enabled()
+        if configured_mesh != (1, 1) or attention2d:
+            actual_mesh = (
+                (
+                    torch.distributed.get_world_size(get_attention2d_col_group()),
+                    torch.distributed.get_world_size(get_attention2d_row_group()),
+                )
+                if attention2d
+                else (1, 1)
+            )
+            if configured_mesh != actual_mesh:
+                raise ValueError(
+                    f"Configured Attention2D mesh {configured_mesh} does not match initialized mesh {actual_mesh}"
+                )
 
     def destroy_distributed_env(self):
-        shutdown_attention_a2a()
+        from xfuser.model_executor.layers.monokernel import shutdown_monokernel
+
+        try:
+            shutdown_monokernel()
+        finally:
+            shutdown_attention_a2a()
         if model_parallel_is_initialized():
             destroy_model_parallel()
         destroy_distributed_environment()
@@ -308,7 +340,12 @@ class RuntimeState(metaclass=ABCMeta):
                 )
             link = link._fallback
 
-        if self.parallel_config.ring_degree > 1:
+        attention2d = (
+            getattr(self.parallel_config, "attn2d_row_degree", 1)
+            * getattr(self.parallel_config, "attn2d_col_degree", 1)
+            > 1
+        )
+        if self.parallel_config.ring_degree > 1 or attention2d:
             # Ring merges per-rank partials on a softmax log-sumexp. Whether a
             # backend has one can depend on the build and the device, so the
             # spec answers with a predicate and its reason is the message.
@@ -324,7 +361,8 @@ class RuntimeState(metaclass=ABCMeta):
                 if no_ring is not None:
                     through = "" if link is spec else f" serves other shapes through {link.type.value}, which"
                     raise RuntimeError(
-                        f"{attention_backend.value}{through} cannot be used with ring parallelism: {no_ring}"
+                        f"{attention_backend.value}{through} cannot be used with "
+                        f"{'Attention2D' if attention2d else 'ring'} parallelism: {no_ring}"
                     )
                 link = link._fallback
 
@@ -776,12 +814,10 @@ class DiTRuntimeState(RuntimeState):
         latents_height = self.input_config.height // vae_scale_factor
         latents_width = self.input_config.width // vae_scale_factor
 
-        if latents_height % num_sp_patches != 0:
-            if split_latents_by_rows:
-                raise ValueError("The height of the input is not divisible by the number of sequence parallel devices")
+        if not split_latents_by_rows:
             # The transformer shards the token sequence itself, so the row
-            # patches below are never read; leave them unset rather than
-            # describe a split that cannot exist.
+            # patches below are never read. Leave them unset rather than
+            # validate or describe a row split the caller never makes.
             self.num_pipeline_patch = self.parallel_config.pp_config.num_pipeline_patch
             self.pp_patches_height = None
             self.pp_patches_start_idx_local = None
@@ -790,6 +826,9 @@ class DiTRuntimeState(RuntimeState):
             self.pp_patches_token_start_end_idx_global = None
             self.pp_patches_token_num = None
             return
+
+        if latents_height % num_sp_patches != 0:
+            raise ValueError("The height of the input is not divisible by the number of sequence parallel devices")
 
         self.num_pipeline_patch = self.parallel_config.pp_config.num_pipeline_patch
         # Pipeline patches
@@ -1075,6 +1114,9 @@ def _default_engine_config() -> EngineConfig:
         args.use_cfg_parallel = get_classifier_free_guidance_world_size() > 1
         args.ring_degree = get_ring_parallel_world_size()
         args.ulysses_degree = get_ulysses_parallel_world_size()
+        if is_attention2d_enabled():
+            args.attn2d_row_degree = torch.distributed.get_world_size(get_attention2d_col_group())
+            args.attn2d_col_degree = torch.distributed.get_world_size(get_attention2d_row_group())
         args.pipefusion_parallel_degree = get_pipeline_parallel_world_size()
         args.tensor_parallel_degree = get_tensor_model_parallel_world_size()
         args.fully_shard_degree = get_fully_shard_world_size()

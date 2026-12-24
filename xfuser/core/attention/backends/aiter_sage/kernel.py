@@ -100,10 +100,9 @@ def _rotation(query) -> dict:
 
 
 def sage(query, key, value, call: AttnCall):
-    """No mask. The only cell that can join a ring, and only then is there an
-    LSE to merge."""
+    """Dense attention with optional LSE for distributed softmax merges."""
     _, key, value = v1_readable(None, key, value)
-    if call.ring_world_size > 1:
+    if call.ring_world_size > 1 or call.needs_lse:
         return SAGE_V1(query, key, value, layout="bhsd", return_lse=True, smooth_k=True)
     return SAGE_V1(query, key, value, layout="bhsd"), None
 
@@ -132,11 +131,10 @@ def sparge(query, key, value, call: AttnCall):
 
 
 def sage_v2(query, key, value, call: AttnCall):
-    """No mask. The only cell that can join a ring, and only then is there an
-    LSE to merge."""
+    """Dense attention with optional LSE for distributed softmax merges."""
     q, k, v = make_contiguous(query, key, value)
     rotation = _rotation(q)
-    if call.ring_world_size > 1:
+    if call.ring_world_size > 1 or call.needs_lse:
         return SAGE_V2(q, k, v, layout="bhsd", **rotation, return_lse=True, causal=call.is_causal)
     return SAGE_V2(q, k, v, layout="bhsd", **rotation, causal=call.is_causal), None
 

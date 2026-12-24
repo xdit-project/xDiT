@@ -84,7 +84,6 @@ def test_the_model_executor_does_not_import_aiter_when_it_loads():
             mxfp4_linear,
             mxfp6_linear,
             norms,
-            usp_legacy,
         )
 
         print(json.dumps({"aiter_imports": AiterWithoutGpu.attempts}))

@@ -143,6 +143,7 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
     attention_heads = 30
     # The attention processor pads heads before the Ulysses exchange.
     supports_ulysses_head_padding = True
+    SHORT_CUDAGRAPH_CAPTURE = True
 
     features = ModelFeatures(transposes_linears=True)
 

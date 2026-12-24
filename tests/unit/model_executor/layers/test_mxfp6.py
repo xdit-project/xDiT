@@ -295,3 +295,79 @@ def test_mxfp6_linear_uses_aiter_pack_and_gemm(monkeypatch):
     meta_restored = mxfp6_linear.xFuserMXFP6Linear(4, 3, bias=False, device="meta")
     meta_restored.load_state_dict(state)
     assert meta_restored.weight_packed.device.type == "cpu"
+
+
+def test_gathered_packed_rows_pack_like_the_rows_themselves():
+    a6w6 = pytest.importorskip("aiter.ops.gemm_op_a6w6")
+    from xfuser.model_executor.layers import mxfp6_linear
+
+    generator = torch.Generator().manual_seed(0)
+    weights = [torch.randn(512, 384, generator=generator).to(torch.bfloat16) for _ in range(3)]
+    # Two 128-row heads of each weight, as a head group takes them: halves of different tiles.
+    rows = torch.cat([torch.arange(128, 256), torch.arange(384, 512)])
+    sources = [(*a6w6.quant_mxfp6_gemm(w), w.shape[0], rows) for w in weights]
+
+    gathered = mxfp6_linear.gather_packed_rows(sources)
+    direct = a6w6.quant_mxfp6_gemm(torch.cat([w.index_select(0, rows) for w in weights]))
+
+    assert all(torch.equal(a, b) for a, b in zip(gathered, direct))
+    assert mxfp6_linear.packed_row_gather_matches(torch.device("cpu"), 384)
+
+
+def test_mxfp6_host_layout_also_packs_the_rows_in_the_hosts_order(monkeypatch):
+    from xfuser.model_executor.layers import mxfp6_linear
+
+    order = torch.tensor([2, 0, 3, 1])
+    host = SimpleNamespace(host_weight_order=lambda rows: order[:rows])
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.pre_attention_monokernel", host)
+    a6w6 = SimpleNamespace(quant_mxfp6_gemm=lambda value: (value.clone(), value[:, 0].clone()))
+    monkeypatch.setitem(sys.modules, "aiter.ops.gemm_op_a6w6", a6w6)
+    weight = torch.arange(12, dtype=torch.bfloat16).reshape(4, 3)
+
+    layer = mxfp6_linear.xFuserMXFP6Linear(3, 4, bias=False, host_layout=True)
+    layer.load_and_quantize_weights(weight)
+    plain = mxfp6_linear.xFuserMXFP6Linear(3, 4, bias=False)
+    plain.load_and_quantize_weights(weight)
+
+    assert torch.equal(layer.weight_packed, weight)
+    assert torch.equal(layer.weight_packed_host, weight[order])
+    assert torch.equal(layer.weight_scale_host, weight[order][:, 0])
+    assert "weight_packed_host" not in layer.state_dict()
+    assert not hasattr(plain, "weight_packed_host")
+
+
+class _StubMXFP6Linear(torch.nn.Module):
+    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None, host_layout=False):
+        super().__init__()
+        self.host_layout = host_layout
+
+    def load_and_quantize_weights(self, weight, bias=None, *, device=None):
+        self.packed = weight
+
+
+@pytest.mark.parametrize("fuse_qkv", [False, True])
+def test_fp6_conversion_fuses_wan_self_attention_qkv_for_the_monokernel(monkeypatch, fuse_qkv):
+    """Only the fused projection is packed for the host; cross-attention keeps its projections."""
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.layers import mxfp6_linear
+
+    monkeypatch.setattr(mxfp6_linear, "xFuserMXFP6Linear", _StubMXFP6Linear)
+    block = torch.nn.Module()
+    block.attn1 = WanAttention(dim=128, heads=1, dim_head=128)
+    block.attn2 = WanAttention(dim=128, heads=1, dim_head=128, cross_attention_dim_head=128)
+    qkv = torch.cat([block.attn1.to_q.weight, block.attn1.to_k.weight, block.attn1.to_v.weight]).detach().clone()
+
+    runner_utils.quantize_linear_layers_to_fp6(block, fuse_qkv=fuse_qkv)
+
+    if fuse_qkv:
+        assert not hasattr(block.attn1, "to_q")
+        assert block.attn1.to_qkv.host_layout
+        assert torch.equal(block.attn1.to_qkv.packed, qkv)
+    else:
+        assert not hasattr(block.attn1, "to_qkv")
+        assert not block.attn1.to_q.host_layout
+    assert not block.attn1.to_out[0].host_layout
+    assert not block.attn2.to_q.host_layout
+    assert not hasattr(block.attn2, "to_qkv")

@@ -115,6 +115,7 @@ def _reason(**overrides):
         {"joint_strategy": "front"},
         {"joint_strategy": "rear", "attention_kwargs": {}},
         {"extra_inputs": [("gate", torch.zeros(1, 8, 4, 16))]},
+        {"fp8_comms": object()},
         # Grouped-query K/V, and joint Q rows: other heads or rows than Q.
         {"key": torch.zeros(1, 2, 4, 16), "value": torch.zeros(1, 2, 4, 16)},
         {"query": torch.zeros(1, 8, 6, 16)},
@@ -128,7 +129,7 @@ def test_ulysses_calls_the_sdma_path_covers(rocm, overrides):
     "overrides",
     [
         {"ring_world_size": 2},
-        {"fp8_comms": object()},
+        {"fp8_comms": object(), "extra_inputs": [("gate", torch.zeros(1, 8, 4, 16))]},
         {"has_kv_cache": True},
         {"head_balanced": True},
         {"value": torch.zeros(1, 8, 4, 32)},
@@ -161,16 +162,15 @@ def test_runner_options_select_the_transport():
             "sdma",
             "--ulysses_sdma_head_groups",
             "3",
-            "--ulysses_sdma_group_streams",
+            "--ulysses_sdma_overlap_qkv",
         ]
     )
     assert (
         args.ulysses_a2a,
         args.ulysses_sdma_head_groups,
-        args.ulysses_sdma_group_streams,
         args.ulysses_sdma_overlap_qkv,
         args.ulysses_sdma_kernel_issue,
-    ) == ("sdma", 3, True, False, False)
+    ) == ("sdma", 3, True, False)
     assert parser.parse_args(["--model", "Wan2.2-T2V"]).ulysses_a2a == "default"
 
 
@@ -186,7 +186,6 @@ def test_ulysses_a2a_config_rejects_unknown_modes_and_empty_groups(mode, head_gr
     "option",
     [
         {"ulysses_sdma_head_groups": 2},
-        {"ulysses_sdma_group_streams": True},
         {"ulysses_sdma_overlap_qkv": True},
         {"ulysses_sdma_kernel_issue": True},
     ],
@@ -198,6 +197,7 @@ def test_sdma_tuning_options_need_the_sdma_transport(option):
         xFuserArgs(model="test", ulysses_degree=8, **option)
 
 
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
 def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     from xfuser.config.args import xFuserArgs
 
@@ -205,6 +205,17 @@ def test_attention_a2a_and_the_sdma_transport_exclude_each_other():
     with pytest.raises(ValueError, match="mutually exclusive"):
         xFuserArgs(ulysses_a2a="sdma", **common)
     assert xFuserArgs(**common).attention_a2a == "mxfp8-e4m3"
+
+
+def test_head_groups_default_to_one_with_three_heads_per_rank(monkeypatch):
+    _ulysses_a2a(monkeypatch, "sdma", None)
+    assert usp_sdma._head_groups(3, 3, 3) == 1
+    assert usp_sdma._head_groups(4, 4, 4) == 2
+    assert usp_sdma._head_groups(5, 5, 5) == 2
+    assert usp_sdma._head_groups(6, 2, 2) == 2
+    assert usp_sdma._head_groups(6, 3, 3) == 1
+    _ulysses_a2a(monkeypatch, "sdma", 2)
+    assert usp_sdma._head_groups(3, 3, 3) == 2
 
 
 def _ulysses_a2a(monkeypatch, mode, head_groups, overlap_qkv=False, world=8, kernel_issue=False):
@@ -241,6 +252,7 @@ def _pipe(*modules):
     for index, (processor, qk_first) in enumerate(modules):
         module = torch.nn.Module()
         module.processor, module.qk_first = processor, qk_first
+        module.to_v = torch.nn.Linear(4, 6)
         transformer.add_module(f"attn{index}", module)
     return SimpleNamespace(transformer=transformer)
 
@@ -294,8 +306,48 @@ def test_q_k_first_modules_are_reported_with_their_one_head_group(monkeypatch, r
     monkeypatch.setattr(usp_sdma, "_prepare_grouped_qkv", lambda attn, world: False)
     logged = []
     monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: logged.append(message))
-    usp_sdma.prepare(_pipe((_Processor("a"), True), (_Processor("b"), False)), ["transformer"], cpu_offload=True)
+    pipe = _pipe((_Processor("a"), True), (_Processor("b"), False))
+    usp_sdma.prepare(pipe, ["transformer"], cpu_offload=True)
     assert any("1 attention modules send Q/K before projecting V" in m for m in logged), logged
+    # Their V projection runs through the op that orders it after the Q/K send.
+    v, other = pipe.transformer.attn0.to_v, pipe.transformer.attn1.to_v
+    assert not hasattr(other, "_xfuser_sdma_after")
+    x = torch.randn(3, 4)
+    torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
+    # A move may replace the tensor that finds it after `prepare`.
+    setattr(v, v._xfuser_sdma_after, torch.nn.Parameter(torch.randn(6, 4)))
+    torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
+
+
+def test_q_k_first_v_projection_is_found_with_a_tensor_subclass_weight(monkeypatch, registered):
+    """A quantizer may swap V's weight for a tensor subclass (torchao's Float8Tensor) that unwraps
+    itself on its way into an op; the op finds the projection all the same."""
+    from torch.testing._internal.two_tensor import TwoTensor
+
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    monkeypatch.setattr(usp_sdma, "_prepare_grouped_qkv", lambda attn, world: False)
+    pipe = _pipe((_Processor("a"), True))
+    v = pipe.transformer.attn0.to_v
+    weight = v.weight.detach()
+    v.weight = torch.nn.Parameter(TwoTensor(weight, weight.clone()), requires_grad=False)
+    usp_sdma.prepare(pipe, ["transformer"], cpu_offload=False)
+    x = torch.randn(3, 4)
+    torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("sharded", [False, True])
+def test_mxfp6_q_k_v_are_grouped_only_when_whole_on_this_rank(sharded):
+    """Under FSDP the packed weights are DTensors: such a module keeps its one projection."""
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+
+    attn = torch.nn.Module()
+    for name in ("to_q", "to_k", "to_v"):
+        linear = xFuserMXFP6Linear(4, 3, bias=False)
+        linear._install_packed_state(torch.ones(8, dtype=torch.uint8), torch.ones(2, dtype=torch.uint8))
+        if sharded:
+            linear.weight_packed.placements = ()
+        setattr(attn, name, linear)
+    assert (usp_sdma._mxfp6_qkv(attn) is None) == sharded
 
 
 @pytest.mark.parametrize(
@@ -437,3 +489,27 @@ def test_a_torch_without_deterministic_mode_compiles_as_before(monkeypatch):
     _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
     monkeypatch.setattr(torch._inductor, "config", SimpleNamespace())
     assert usp_sdma.compile_kwargs("reduce-overhead", _component(True)) == {"mode": "default", "options": None}
+
+
+def test_qk_first_attention_declines_attention2d(monkeypatch):
+    monkeypatch.setattr(usp_sdma, "is_attention2d_enabled", lambda: True)
+    monkeypatch.setattr(usp_sdma, "selected", lambda: True)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The SDMA path must not construct an exchange or project Q/K/V with Attention2D")
+
+    monkeypatch.setattr(usp_sdma.dist, "get_world_size", unexpected)
+    assert (
+        usp_sdma.qk_first_attention(
+            torch.nn.Module(),
+            torch.zeros(1, 4, 16, dtype=torch.bfloat16),
+            unexpected,
+            unexpected,
+            heads=2,
+            head_dim=8,
+            backend=AttentionBackendType.SDPA,
+            attention_kwargs={},
+            group=None,
+        )
+        is None
+    )

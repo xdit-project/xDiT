@@ -12,19 +12,19 @@ authors = [
 ]
 dynamic = ["version"]
 dependencies = [
-    "torch>=2.4.1",
+    "torch>=2.5",
     "accelerate>=0.33.0",
     "transformers>=4.39.1",
     "sentencepiece>=0.1.99",
     "beautifulsoup4>=4.12.3",
     "distvae>=0.2.0",
-    "yunchang>=0.6.0",
     "einops",
     "diffusers>=0.33.0",
     "av",
     "peft",
     "numpy",
     "PyYAML>=6.0",
+    "pydantic>=2.6",
 ]
 
 [project.optional-dependencies]
@@ -43,12 +43,30 @@ opencv-python = [
 cache-dit = [
     "cache-dit>=1.5.7,<1.6.0",  # NOTE: cache-dit is required for --cache_method dbcache
 ]
+yunchang = [
+    "yunchang>=0.6.0",  # NOTE: yunchang is necessary for StepVideo and for Sana linear attention with sequence parallelism
+]
+magi2 = [
+    # NOTE: the vendored MAGI-2-preview inference code (the ROCm runner): config, data proxies, audio, video writing
+    "pydantic-settings",
+    "unfoldNd",
+    "scipy",
+    "soundfile",
+    "imageio",
+    "imageio-ffmpeg",
+]
+serve = [
+    "fastapi>=0.110",  # NOTE: fastapi and uvicorn are necessary for xdit serve
+    "uvicorn>=0.27",
+]
 test = [
     "pytest",
     "pytest-timeout",
     "imageio",
     "imageio-ffmpeg",
     "xfuser[cache-dit]",  # NOTE: unit tests drive Cache-DiT's context manager
+    "xfuser[serve]",
+    "httpx",  # NOTE: the server tests use FastAPI's TestClient
 ]
 
 [project.scripts]

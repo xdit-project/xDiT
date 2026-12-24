@@ -12,7 +12,8 @@ pytestmark = [pytest.mark.multi_gpu, pytest.mark.rocm]
 BACKEND = "AITER"
 HEAD_DIM = 64
 # Options every Ulysses all-to-all config of a worker carries (`_configure`); a worker whose
-# sends a kernel issues sets kernel_issue here before its first call.
+# sends a kernel issues sets kernel_issue here before its first call. Without it the host issues
+# them (`_configure`).
 _OPTIONS = {}
 
 
@@ -44,7 +45,7 @@ def kernel_issued():
         pytest.skip("the SDMA transport library has no kernel-issued path here (no static KFD thunk)")
 
 
-def _setup(rank, world_size, init_method, ulysses, cfg=1):
+def _setup(rank, world_size, init_method, ulysses, cfg=1, **args):
     import torch
 
     from xfuser.config.args import xFuserArgs
@@ -59,7 +60,7 @@ def _setup(rank, world_size, init_method, ulysses, cfg=1):
     init_distributed_environment(rank=rank, world_size=world_size, local_rank=rank, distributed_init_method=init_method)
     initialize_model_parallel(classifier_free_guidance_degree=cfg, ulysses_degree=ulysses)
     engine_config, _ = xFuserArgs(
-        attention_backend=BACKEND, ulysses_degree=ulysses, use_cfg_parallel=cfg > 1
+        attention_backend=BACKEND, ulysses_degree=ulysses, use_cfg_parallel=cfg > 1, **args
     ).create_config()
     initialize_runtime_state(engine_config=engine_config)
     get_runtime_state().set_attention_backend(BACKEND)
@@ -78,19 +79,19 @@ def _set_config(config):
 def _configure(mode, head_groups, **options):
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 
-    return _set_config(UlyssesA2AConfig(mode, head_groups, **{**_OPTIONS, **options}))
+    return _set_config(UlyssesA2AConfig(mode, head_groups, **{"kernel_issue": "off", **_OPTIONS, **options}))
 
 
 @contextlib.contextmanager
-def _ranks(rank, world_size, init_method, cfg=1, compiled=False):
-    """This rank's parallel state (`_setup`, Ulysses over `world_size // cfg` ranks); yields its
-    device. The state is torn down either way."""
+def _ranks(rank, world_size, init_method, cfg=1, compiled=False, **args):
+    """This rank's parallel state (`_setup`, Ulysses over `world_size // cfg` ranks, xFuserArgs
+    `args`); yields its device. The state is torn down either way."""
     import torch
 
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
 
     try:
-        yield _setup(rank, world_size, init_method, world_size // cfg, cfg)
+        yield _setup(rank, world_size, init_method, world_size // cfg, cfg, **args)
     finally:
         _OPTIONS.clear()
         if compiled:
@@ -817,6 +818,37 @@ def _usp_worker(rank, world_size, init_method, kernel_issue):
 
 def test_usp_on_sdma_matches_rccl(accelerator_ranks, kernel_issue):
     accelerator_ranks(_usp_worker, world_size=4, timeout=600, args=(kernel_issue,))
+
+
+def _auto_worker(rank, world_size, init_method):
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.distributed import get_ulysses_parallel_group
+    from xfuser.core.distributed.sdma import transport
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.layers.usp import USP
+
+    # The runtime state decides auto once per process: anew here, whatever this rank decided before.
+    previous, usp_sdma._kernel_issue_available = usp_sdma._kernel_issue_available, None
+    try:
+        # --ulysses_a2a sdma, and --ulysses_sdma_kernel_issue at its default, auto.
+        with _ranks(rank, world_size, init_method, ulysses_a2a="sdma") as device:
+            assert usp_sdma.kernel_issued()
+            generator = torch.Generator(device=device).manual_seed(rank)
+            q, k, v = (_bhsd(generator, device, 1, 256, 6 * world_size) for _ in range(3))
+            packed = _usp(q, k, v, "packed", 2)
+            # The runtime's own options: two head groups at 6 heads per rank, as `packed`.
+            torch.testing.assert_close(USP(q, k, v), packed, rtol=0, atol=0)
+            assert not transport.group_for(get_ulysses_parallel_group()).host_issued
+            dist.barrier()
+    finally:
+        usp_sdma._kernel_issue_available = previous
+
+
+def test_auto_issues_the_sends_by_a_kernel_where_one_can(accelerator_ranks, kernel_issued):
+    """Where the kernel-issued tests run (a library with the KFD thunk, on their GPUs)."""
+    accelerator_ranks(_auto_worker, world_size=4, timeout=600)
 
 
 def _usp_fp8_worker(rank, world_size, init_method, kernel_issue):

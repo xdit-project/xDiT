@@ -220,21 +220,23 @@ def _sparse_geometry(fmt: MhaV4Format) -> SparseGeometry:
 # it per call would put a signature probe inside the traced region.
 HAS_SEQLENS_K = PARAM("aiter.ops.mha_v4:mha_v4", "seqlens_k").satisfied()
 HAS_KV_SPLITS = PARAM("aiter.ops.mha_v4:mha_v4", "kv_splits").satisfied()
+HAS_PACKED_KV_SPLITS = PARAM("aiter.ops.mha_v4:mha_v4_packed", "kv_splits").satisfied()
 
 
-def kv_splits_kwargs():
-    """``kv_splits`` for a dense mha_v4 call, from --mha_v4_kv_splits.
+def kv_splits_kwargs(packed=False):
+    """``kv_splits`` for a dense mha_v4 (or mha_v4_packed) call, from --mha_v4_kv_splits.
 
     Omitted on an AITER that predates split-KV, where "auto" means unsplit anyway.
     """
     splits = 1
     if runtime_state_is_initialized():
         splits = get_runtime_state().runtime_config.mha_v4_kv_splits
-    if HAS_KV_SPLITS:
+    if HAS_PACKED_KV_SPLITS if packed else HAS_KV_SPLITS:
         return {"kv_splits": splits}
     if splits not in ("auto", 1):
+        entry = "mha_v4_packed" if packed else "mha_v4"
         raise NotImplementedError(
-            f"--mha_v4_kv_splits {splits} needs an AITER whose mha_v4 takes kv_splits; please update AITER"
+            f"--mha_v4_kv_splits {splits} needs an AITER whose {entry} takes kv_splits; please update AITER"
         )
     return {}
 

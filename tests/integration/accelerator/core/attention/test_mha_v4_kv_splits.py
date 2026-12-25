@@ -118,20 +118,45 @@ def test_aiter_fp8_hands_the_configured_splits_to_mha_v4(kv_splits, monkeypatch)
     assert calls[0]["kv_splits"] == 2
 
 
+def _pre_quantized_call():
+    """An FP8-comms call: the operands arrive as FP8 with their descales."""
+    descale = torch.tensor([0.04], device="cuda")
+    return AttnCall(
+        attention_kwargs={"pre_quantized": True, "q_descale": descale, "k_descale": descale, "v_descale": descale}
+    )
+
+
+def test_fp8_comms_hand_the_configured_splits_to_mha_v4_packed(mha_v4_kernel, kv_splits, monkeypatch):
+    fp8_kernel = pytest.importorskip("xfuser.core.attention.backends.aiter_fp8.kernel", reason="AITER_FP8 needs aiter")
+    if not fp8_kernel._USE_MHA_V4:
+        pytest.skip("this AITER_FP8 build does not route through MHA v4")
+    calls = []
+    monkeypatch.setattr(mha_v4_kernel, "HAS_PACKED_KV_SPLITS", True)
+    monkeypatch.setattr(fp8_kernel, "mha_v4_packed", _fake_mha_v4(calls))
+    kv_splits(2)
+
+    query = torch.zeros(FEW_HEADS[:2] + (512, 128), device="cuda", dtype=torch.float8_e4m3fn)
+    fp8_kernel.aiter_fp8(query, query, query, _pre_quantized_call())
+
+    assert calls[0]["kv_splits"] == 2
+
+
+@pytest.mark.parametrize("packed", [False, True])
 @pytest.mark.parametrize("splits", ["auto", 1])
-def test_an_aiter_without_split_kv_runs_unsplit(mha_v4_kernel, kv_splits, monkeypatch, splits):
-    monkeypatch.setattr(mha_v4_kernel, "HAS_KV_SPLITS", False)
+def test_an_aiter_without_split_kv_runs_unsplit(mha_v4_kernel, kv_splits, monkeypatch, splits, packed):
+    monkeypatch.setattr(mha_v4_kernel, "HAS_PACKED_KV_SPLITS" if packed else "HAS_KV_SPLITS", False)
     kv_splits(splits)
 
-    assert mha_v4_kernel.kv_splits_kwargs() == {}
+    assert mha_v4_kernel.kv_splits_kwargs(packed=packed) == {}
 
 
-def test_an_aiter_without_split_kv_refuses_an_explicit_count(mha_v4_kernel, kv_splits, monkeypatch):
-    monkeypatch.setattr(mha_v4_kernel, "HAS_KV_SPLITS", False)
+@pytest.mark.parametrize("packed", [False, True])
+def test_an_aiter_without_split_kv_refuses_an_explicit_count(mha_v4_kernel, kv_splits, monkeypatch, packed):
+    monkeypatch.setattr(mha_v4_kernel, "HAS_PACKED_KV_SPLITS" if packed else "HAS_KV_SPLITS", False)
     kv_splits(4)
 
     with pytest.raises(NotImplementedError, match="update AITER"):
-        mha_v4_kernel.kv_splits_kwargs()
+        mha_v4_kernel.kv_splits_kwargs(packed=packed)
 
 
 # ---------------------------------------------------------------------------
@@ -211,5 +236,19 @@ def test_compiled_split_calls_match_eager(backend, kv_splits):
     eager, _ = spec.run(query, key, value, AttnCall())
     torch._dynamo.reset()
     compiled = torch.compile(lambda q, k, v: spec.run(q, k, v, AttnCall())[0], fullgraph=True)
+
+    assert torch.equal(compiled(query, key, value), eager)
+
+
+def test_compiled_fp8_comms_calls_match_eager(kv_splits):
+    """The default all-to-all traces the pre-quantized launch, so a split must compile there."""
+    spec = _spec("AITER_FP8")
+    query, key, value = ((x.float() * 24).to(torch.float8_e4m3fn) for x in _qkv())
+    call = _pre_quantized_call()
+    kv_splits("auto")
+
+    eager, _ = spec.run(query, key, value, call)
+    torch._dynamo.reset()
+    compiled = torch.compile(lambda q, k, v: spec.run(q, k, v, call)[0], fullgraph=True)
 
     assert torch.equal(compiled(query, key, value), eager)

@@ -131,3 +131,55 @@ def test_a_rank_stopped_while_it_starts_is_reported_without_stacks(tmp_path):
     assert "ranks [0] were starting or shutting down and wrote no stacks" in message
     assert "stacks of ranks" not in message
     assert "exit codes: [-10]" in message
+
+
+def _partial_queue_write_worker(rank, world_size, init_method, peer_ready=None):
+    from multiprocessing.connection import Connection
+
+    if rank != 0:
+        peer_ready.set()
+        while True:
+            time.sleep(1)
+
+    if peer_ready is not None:
+        assert peer_ready.wait(60), "waiting peer did not start"
+
+    send = Connection._send
+
+    def exit_after_header(connection, buffer):
+        send(connection, buffer)
+        assert len(buffer) == 4
+        os._exit(7)
+
+    Connection._send = exit_after_header
+    raise RuntimeError("x" * (1024 * 1024))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX pipe Connection._send")
+def test_partial_queue_write_does_not_block_spawn_harness(tmp_path):
+    start = time.monotonic()
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(_partial_queue_write_worker, tmp_path, world_size=1, timeout=60, fresh_ranks=True)
+
+    assert time.monotonic() - start < 120
+    assert "exit codes: [7" in str(failure.value)
+
+
+@pytest.mark.multi_gpu
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX pipe Connection._send")
+def test_partial_queue_write_with_waiting_peer_does_not_block_spawn_harness(tmp_path):
+    torch = pytest.importorskip("torch")
+    peer_ready = torch.multiprocessing.get_context("spawn").Event()
+    start = time.monotonic()
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(
+            _partial_queue_write_worker,
+            tmp_path,
+            world_size=2,
+            timeout=60,
+            args=(peer_ready,),
+            fresh_ranks=True,
+        )
+
+    assert time.monotonic() - start < 120
+    assert "exit codes: [7" in str(failure.value)

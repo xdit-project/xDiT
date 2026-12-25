@@ -1,5 +1,6 @@
 """Exercise result delivery and worker failures with real spawned processes."""
 
+import json
 import multiprocessing
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -149,20 +151,54 @@ def _partial_queue_write(rank, world_size, init_method, result_queue, peer_ready
     result_queue.join_thread()
 
 
-def _check_partial_queue_write(world_size):
+def _accelerator_partial_queue_write(rank, world_size, init_method, peer_ready):
+    from multiprocessing.connection import Connection
+
+    if rank != 0:
+        print("waiting peer started", flush=True)
+        peer_ready.set()
+        multiprocessing.Event().wait()
+
+    if world_size > 1:
+        assert peer_ready.wait(60), "waiting peer did not start"
+
+    send = Connection._send
+
+    def exit_after_header(connection, buffer):
+        send(connection, buffer)
+        # Large messages send a four-byte header before the payload. Inject an
+        # abrupt process exit at the IPC boundary, before Python can clean up.
+        assert len(buffer) == 4
+        print("partial message header sent", flush=True)
+        os._exit(7)
+
+    Connection._send = exit_after_header
+    raise RuntimeError("x" * (1024 * 1024))
+
+
+def _check_partial_queue_write(harness, world_size):
+    from tests.integration.accelerator._spawn import run_fresh_accelerator_ranks
     from tests.integration.cpu._processes import run_spawned
 
     original_threads = set(threading.enumerate())
     peer_ready = multiprocessing.get_context("spawn").Event()
-    with pytest.raises(pytest.fail.Exception, match=r"worker exit codes: \[7"):
-        run_spawned(_partial_queue_write, "unused", world_size=world_size, timeout=60, args=(peer_ready,))
+    if harness == "cpu":
+        with pytest.raises(pytest.fail.Exception, match=r"worker exit codes: \[7"):
+            run_spawned(_partial_queue_write, "unused", world_size=world_size, timeout=60, args=(peer_ready,))
+    else:
+        with pytest.raises(pytest.fail.Exception, match=r"exit codes: \[7"):
+            run_fresh_accelerator_ranks(
+                _accelerator_partial_queue_write, "unused", world_size=world_size, timeout=60, args=(peer_ready,)
+            )
     assert not multiprocessing.active_children()
     assert set(threading.enumerate()) <= original_threads
     print("worker failure reported", flush=True)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX pipe Connection._send and process groups")
+@pytest.mark.parametrize("harness", ["cpu", "accelerator"])
 @pytest.mark.parametrize("world_size", [1, 2], ids=["dead-writer", "dead-writer-with-live-peer"])
-def test_partial_queue_write_cannot_block_the_supervisor(world_size):
+def test_partial_queue_write_cannot_block_the_supervisor(harness, world_size):
     # An independent process and watchdog keep this regression from hanging
     # pytest if the harness blocks inside Queue.get despite its timeout. Allow
     # time for subprocess startup and bounded cleanup beyond the inner deadline.
@@ -170,7 +206,7 @@ def test_partial_queue_write_cannot_block_the_supervisor(world_size):
         sys.executable,
         "-c",
         "from tests.integration.cpu.test_processes import _check_partial_queue_write; "
-        f"_check_partial_queue_write({world_size})",
+        f"_check_partial_queue_write({harness!r}, {world_size})",
     ]
     with subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
@@ -180,9 +216,121 @@ def test_partial_queue_write_cannot_block_the_supervisor(world_size):
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             stdout, stderr = process.communicate()
-            pytest.fail(f"run_spawned exceeded the outer watchdog after a partial queue write\n{stdout}\n{stderr}")
+            pytest.fail(
+                f"{harness} supervisor exceeded the outer watchdog after a partial queue write\n{stdout}\n{stderr}"
+            )
     assert process.returncode == 0, stderr
     assert "partial message header sent" in stdout
     assert "worker failure reported" in stdout
     if world_size > 1:
         assert "waiting peer started" in stdout
+
+
+def _accelerator_large_error(rank, world_size, init_method):
+    if rank == 1:
+        raise RuntimeError("x" * (1024 * 1024))
+    Path(init_method, f"finished-{rank}").touch()
+
+
+def _accelerator_exit_without_result(rank, world_size, init_method):
+    os._exit(0)
+
+
+def _accelerator_fail_and_stay_alive(rank, world_size, init_method):
+    # A non-daemon thread keeps the process alive after the worker raises.
+    threading.Thread(target=time.sleep, args=(600,)).start()
+    raise RuntimeError("the rank fails and does not exit")
+
+
+def _accelerator_failed_rank_with_waiting_peer(rank, world_size, init_method):
+    if rank == 1:
+        raise RuntimeError("rank 1 failed")
+    multiprocessing.Event().wait()
+
+
+def _sleep_and_return_none():
+    time.sleep(60)
+
+
+class _SlowToUnpickle:
+    """A rank unpickles its arguments before _guard runs."""
+
+    def __reduce__(self):
+        return _sleep_and_return_none, ()
+
+
+def _accelerator_wait_with_argument(rank, world_size, init_method, argument):
+    multiprocessing.Event().wait()
+
+
+def test_shared_supervision_loads_without_accelerator_runtime():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import json, sys, tests.integration._process_supervision; "
+            "print(json.dumps([name for name in ('torch', 'xfuser', 'pytest') if name in sys.modules]))",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.splitlines()[-1]) == []
+
+
+def test_accelerator_adapter_drains_large_error_payload(tmp_path):
+    from tests.integration.accelerator._spawn import run_fresh_accelerator_ranks
+
+    with pytest.raises(pytest.fail.Exception, match="rank 1:"):
+        run_fresh_accelerator_ranks(_accelerator_large_error, str(tmp_path), world_size=2, timeout=30)
+    assert (tmp_path / "finished-0").exists()
+
+
+def test_accelerator_adapter_rejects_missing_result_on_clean_exit(tmp_path):
+    from tests.integration.accelerator._spawn import run_fresh_accelerator_ranks
+
+    with pytest.raises(pytest.fail.Exception, match="expected one result per rank"):
+        run_fresh_accelerator_ranks(_accelerator_exit_without_result, str(tmp_path), world_size=1, timeout=30)
+
+
+def test_accelerator_adapter_stops_failed_rank_that_stays_alive_without_stack_dump(tmp_path):
+    from tests.integration.accelerator._spawn import run_fresh_accelerator_ranks
+
+    with pytest.raises(pytest.fail.Exception) as failure:
+        run_fresh_accelerator_ranks(_accelerator_fail_and_stay_alive, str(tmp_path), world_size=1, timeout=30)
+    message = str(failure.value)
+    assert "the rank fails and does not exit" in message
+    assert "stopped ranks" not in message
+    assert "exit codes:" in message
+
+
+def test_accelerator_adapter_failed_rank_stops_waiting_peer(tmp_path):
+    from tests.integration.accelerator._spawn import run_fresh_accelerator_ranks
+
+    with pytest.raises(pytest.fail.Exception) as failure:
+        run_fresh_accelerator_ranks(_accelerator_failed_rank_with_waiting_peer, str(tmp_path), world_size=2, timeout=60)
+    message = str(failure.value)
+    assert "rank 1 failed" in message
+    assert "stopped ranks [0]" in message
+    assert "after a rank failed" in message
+    if hasattr(signal, "SIGUSR1"):
+        assert "stacks of ranks [0] are in stderr" in message
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGUSR1"), reason="requires SIGUSR1")
+def test_accelerator_adapter_reports_rank_stopped_during_startup(tmp_path):
+    from tests.integration.accelerator._spawn import run_fresh_accelerator_ranks
+
+    with pytest.raises(pytest.fail.Exception) as failure:
+        run_fresh_accelerator_ranks(
+            _accelerator_wait_with_argument,
+            str(tmp_path),
+            world_size=1,
+            timeout=3,
+            args=(_SlowToUnpickle(),),
+        )
+    message = str(failure.value)
+    assert "stopped ranks [0]" in message
+    assert "ranks [0] were starting or shutting down and wrote no stacks" in message
+    assert "exit codes: [-10]" in message

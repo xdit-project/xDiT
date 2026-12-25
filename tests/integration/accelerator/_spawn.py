@@ -17,13 +17,12 @@ these ranks. A new rank that has a result but did not exit is only stopped.
 """
 
 import faulthandler
-import queue
 import signal
-import time
 import traceback
 
 import pytest
 
+from tests.integration._process_supervision import supervise_processes
 from tests.integration._rank_pool import (
     PEER_GRACE,
     POLL_INTERVAL,
@@ -35,6 +34,7 @@ from tests.integration._rank_pool import (
 )
 
 _POOL = SharedRankPool()
+_SIGUSR1 = getattr(signal, "SIGUSR1", None)
 
 
 def _require_devices(world_size):
@@ -73,86 +73,69 @@ def spawn_accelerator_ranks(
         )
         return
 
-    context = torch.multiprocessing.get_context("spawn")
-    result_queue = context.Queue()
-    processes = [
-        context.Process(
-            target=_guard,
-            args=(rank, world_size, init_method, worker, result_queue, args),
-        )
-        for rank in range(world_size)
-    ]
-    deadline = time.monotonic() + timeout
-    for process in processes:
-        process.start()
-    results = _wait_for_ranks(processes, result_queue, deadline)
-
-    alive = [rank for rank, process in enumerate(processes) if process.is_alive()]
-    stopped = [rank for rank in alive if rank not in results]
-    # Decide the reason before _stop: a stopped rank has a non-zero exit code.
-    reason = "after a rank failed" if _failed(results, processes) else "at the timeout"
-    _stop(processes, alive, stack_ranks=stopped)
-    # A rank that exited has written its result. Read the results that the loop did not get.
-    while len(results) < world_size:
-        try:
-            rank, error = result_queue.get(timeout=1)
-        except queue.Empty:
-            break
-        results[rank] = error
-
-    exitcodes = [process.exitcode for process in processes]
-    errors = [results[rank] for rank in sorted(results) if results[rank] is not None]
-    if stopped or errors or exitcodes != [0] * world_size:
-        pids = [processes[rank].pid for rank in stopped]
-        # SIGUSR1 stopped these ranks before or after the stack handler was set up.
-        no_stacks = [rank for rank in stopped if processes[rank].exitcode == -signal.SIGUSR1]
-        bad_exitcodes = exitcodes if exitcodes != [0] * world_size else None
-        pytest.fail("\n".join(failure_details(errors, stopped, pids, reason, no_stacks, bad_exitcodes)))
+    run_fresh_accelerator_ranks(
+        worker,
+        init_method,
+        world_size=world_size,
+        timeout=timeout,
+        args=args,
+        context=torch.multiprocessing.get_context("spawn"),
+    )
 
 
-def _wait_for_ranks(processes, result_queue, deadline):
-    """Collect the results until all ranks exit, the deadline passes, or the grace after a failure ends."""
+def run_fresh_accelerator_ranks(worker, init_method, *, world_size, timeout=600, args=(), context=None):
+    """Run ``worker(rank, world_size, init_method, *args)`` on newly spawned supervised ranks."""
+    stopped = []
+
+    def before_terminate(processes, hung_ranks, messages):
+        nonlocal stopped
+        reported = {rank for rank, _ in messages}
+        stopped = [rank for rank in hung_ranks if rank not in reported]
+        if stopped and _SIGUSR1 is not None:
+            dump_stacks(processes, stopped)
+
+    outcome = supervise_processes(
+        world_size=world_size,
+        timeout=timeout,
+        target=_guard,
+        build_args=lambda rank, result_queue: (rank, world_size, init_method, worker, result_queue, args),
+        is_error_message=lambda message: message[1] is not None,
+        context=context,
+        peer_grace=PEER_GRACE,
+        poll_interval=POLL_INTERVAL,
+        before_terminate=before_terminate,
+    )
     results = {}
-    grace_started = False
-    while any(process.is_alive() for process in processes):
-        if not grace_started and _failed(results, processes):
-            grace_started = True
-            deadline = min(deadline, time.monotonic() + PEER_GRACE)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            rank, error = result_queue.get(timeout=min(remaining, POLL_INTERVAL))
-        except queue.Empty:
-            continue
+    reported_ranks = []
+    for rank, error in outcome.messages:
         results[rank] = error
-    return results
+        reported_ranks.append(rank)
 
+    reason = "after a rank failed" if outcome.failure_seen else "at the timeout"
+    errors = [results[rank] for rank in sorted(results) if results[rank] is not None]
+    if outcome.reader_error is not None:
+        errors.append(outcome.reader_error)
+    extra_problems = []
+    if outcome.reader_hung:
+        extra_problems.append("result reader did not stop after worker cleanup")
+    if outcome.survivors:
+        extra_problems.append(f"workers survived SIGKILL: pids {outcome.survivors}")
+    if not stopped and sorted(reported_ranks) != list(range(world_size)):
+        extra_problems.append(f"expected one result per rank, received ranks {reported_ranks}")
 
-def _failed(results, processes):
-    """Return True when a rank reported an error or exited with a non-zero code."""
-    if any(error is not None for error in results.values()):
-        return True
-    return any(process.exitcode not in (None, 0) for process in processes)
-
-
-def _stop(processes, ranks, stack_ranks):
-    """Stop the ranks. First get the stacks of the ranks in ``stack_ranks``."""
-    if not ranks:
-        return
-    if stack_ranks:
-        dump_stacks(processes, stack_ranks)
-    for rank in ranks:
-        processes[rank].terminate()
-    for rank in ranks:
-        processes[rank].join(5)
-        if processes[rank].is_alive():
-            processes[rank].kill()
-            processes[rank].join(5)
+    if stopped or errors or outcome.exitcodes != [0] * world_size or extra_problems:
+        pids = [outcome.pids[rank] for rank in stopped]
+        # SIGUSR1 stopped these ranks before or after the stack handler was set up.
+        no_stacks = [rank for rank in stopped if _SIGUSR1 is not None and outcome.exitcodes[rank] == -_SIGUSR1]
+        bad_exitcodes = outcome.exitcodes if outcome.exitcodes != [0] * world_size else None
+        details = failure_details(errors, stopped, pids, reason, no_stacks, bad_exitcodes)
+        details.extend(extra_problems)
+        pytest.fail("\n".join(details))
 
 
 def _guard(rank, world_size, init_method, worker, result_queue, args):
-    faulthandler.register(signal.SIGUSR1, all_threads=True)
+    if _SIGUSR1 is not None:
+        faulthandler.register(_SIGUSR1, all_threads=True)
     set_rank_environment(rank, world_size)
     try:
         worker(rank, world_size, init_method, *args)

@@ -114,6 +114,7 @@ def _pre_quantized(query, key, value, call: AttnCall):
             per_tensor,
             per_tensor,
             softmax_scale=softmax_scale,
+            **kv_splits_kwargs(packed=True),
         )
     else:
         out = aiter.flash_attn_fp8_pertensor_func(

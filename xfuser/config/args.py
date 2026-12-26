@@ -401,6 +401,7 @@ class xFuserArgs:
     warmup_calls: int = 0
     output_directory: str = "."
     input_images: Optional[List[str]] = None
+    input_audio: Optional[str] = None
     resize_input_images: bool = False
     prompt_upsampling: bool = False
     task: Optional[str] = None
@@ -1767,6 +1768,11 @@ class xFuserArgs:
             default=[],
             nargs="+",
             help="Path(s)/URL(s) to input image(s).",
+        )
+        parser.add_argument(
+            "--input_audio",
+            type=str,
+            help="Local speech file for Kandinsky S2V. The audio determines the video duration.",
         )
         parser.add_argument(
             "--resize_input_images",

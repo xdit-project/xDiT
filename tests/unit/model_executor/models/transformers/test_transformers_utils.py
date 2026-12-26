@@ -2,12 +2,16 @@
 wrapper's output layout, and the static block inputs and per-call cache keep what a model's steps
 share."""
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 
+from xfuser.model_executor.models.transformers import transformers_utils
 from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
     StaticBlockInputs,
+    halo_chunks,
     sp_pad_spans_ranks,
     zero_sp_pad_rows_hook,
 )
@@ -76,6 +80,75 @@ def test_block_inputs_keep_only_the_latest_shapes_per_name():
     assert inputs._buffers == {}
 
 
+def _plant(buffer):
+    # Only StaticBlockInputs writes its buffers, so a value planted in one stays until it copies again.
+    with torch.no_grad():
+        buffer.fill_(-1)
+    return buffer
+
+
+@pytest.mark.parametrize(
+    "next_source",
+    ["another tensor", "the source modified", "after forget_sources", "with autograd"],
+)
+def test_block_inputs_copy_again_a_new_or_modified_source(next_source):
+    inputs = StaticBlockInputs()
+    source = torch.ones(4, 2)
+    with torch.no_grad():
+        buffer = _plant(inputs("joint.cos", source))
+        assert inputs("joint.cos", source).eq(-1).all(), "the same, unmodified source is not copied again"
+        if next_source == "another tensor":
+            source = torch.ones(4, 2)
+        elif next_source == "the source modified":
+            source.add_(1)
+        elif next_source == "after forget_sources":
+            inputs.forget_sources()
+    with torch.enable_grad() if next_source == "with autograd" else torch.no_grad():
+        assert inputs("joint.cos", source) is buffer
+    assert torch.equal(buffer, source)
+
+
+def test_block_inputs_keep_an_inference_tensors_copy_by_identity():
+    inputs = StaticBlockInputs()
+    with torch.inference_mode():
+        source = torch.ones(4, 2)
+        _plant(inputs("joint.cos", source))
+        assert inputs("joint.cos", source).eq(-1).all()
+        assert torch.equal(inputs("joint.cos", torch.ones(4, 2)), source)
+
+
+def test_block_inputs_keep_each_shapes_source_and_release_an_evicted_one():
+    inputs = StaticBlockInputs(shapes_per_name=2)
+    short, long = torch.ones(4, 2), torch.ones(5, 2)
+    with torch.no_grad():
+        _plant(inputs("txt.cos", short))
+        inputs("txt.cos", long)
+        # CFG's two text lengths alternate: each buffer keeps its own source.
+        assert inputs("txt.cos", short).eq(-1).all()
+        inputs("txt.cos", torch.ones(6, 2))  # evicts the buffer of `long`
+        assert [held.shape for held, _ in inputs._sources.values()] == [(4, 2), (6, 2)]
+
+
+def test_per_call_cache_keys_a_tuple_on_each_of_its_tensors():
+    cache = PerCallCache()
+    calls = []
+
+    def compute(tables):
+        calls.append(1)
+        return tables[0] + tables[1]
+
+    cos, sin = torch.ones(3), torch.zeros(3)
+    with torch.no_grad():
+        first = cache("rotary", (cos, sin), compute)
+        assert cache("rotary", (cos, sin), compute) is first and len(calls) == 1
+        cache("rotary", (cos, torch.zeros(3)), compute)
+        assert len(calls) == 2, "a new tensor in the tuple"
+        sin.add_(1)
+        assert torch.equal(cache("rotary", (cos, sin), compute), torch.full((3,), 2.0)) and len(calls) == 3
+        cache("rotary", (sin, cos), compute)
+        assert len(calls) == 4, "the same tensors in another order"
+
+
 def test_per_call_cache_recomputes_for_a_new_or_modified_source():
     cache = PerCallCache()
     calls = []
@@ -122,3 +195,93 @@ def test_per_call_cache_serves_both_cfg_branches():
         cache.clear()
         cache("context", conditional, compute)
         assert len(calls) == 5
+
+
+def _halo_oracle(prefix_len, seq_len, world):
+    """Each rank's (prefix rows, rows from the previous shard, rows of its own shard), from a label
+    per row of [prefix, sequence]; None when a chunk needs anything else, or any length a pad."""
+    if (prefix_len + seq_len) % world or seq_len % world:
+        return None
+    shard, chunk = seq_len // world, (prefix_len + seq_len) // world
+    labels = [("prefix", row) for row in range(prefix_len)] + [
+        ("shard", row // shard, row % shard) for row in range(seq_len)
+    ]
+    rows = []
+    for rank in range(world):
+        taken = labels[chunk * rank : chunk * (rank + 1)]
+        prefix = [label for label in taken if label[0] == "prefix"]
+        previous = [label[2] for label in taken if label[0] == "shard" and label[1] == rank - 1]
+        own = [label[2] for label in taken if label[0] == "shard" and label[1] == rank]
+        if len(prefix) + len(previous) + len(own) != len(taken):
+            return None
+        if previous != list(range(shard - len(previous), shard)) or own != list(range(len(own))):
+            return None
+        span = (prefix[0][1], prefix[-1][1] + 1) if prefix else (min(chunk * rank, prefix_len),) * 2
+        rows.append((*span, len(previous), len(own)))
+    return rows
+
+
+@pytest.mark.parametrize("world", [2, 3, 4, 8])
+def test_halo_chunks_match_a_labelling_of_every_row(world):
+    eligible = declined = 0
+    for prefix_len in range(0, 41):
+        for seq_len in range(world, 161):
+            expected = _halo_oracle(prefix_len, seq_len, world)
+            actual = halo_chunks(prefix_len, seq_len, world)
+            if expected is None:
+                assert actual is None, (prefix_len, seq_len)
+                declined += 1
+                continue
+            eligible += 1
+            assert [(c.prefix_start, c.prefix_stop, c.received, c.own) for c in actual] == expected
+            assert [c.sent for c in actual] == [c.received for c in actual[1:]] + [0]
+    assert eligible and declined
+    assert halo_chunks(80, 16384, 1) is None
+
+
+@pytest.mark.parametrize(
+    ("prefix_len", "seq_len", "world", "batch"),
+    # FLUX.3 klein base at 2048x2048 over 4 ranks; 8 ranks; batch 2; a rank of text only; no prefix.
+    [(80, 16384, 4, 1), (16, 128, 8, 1), (4, 6, 2, 2), (10, 4, 2, 1), (0, 8, 4, 1)],
+)
+def test_halo_chunk_is_the_chunk_of_the_gathered_sequence(monkeypatch, prefix_len, seq_len, world, batch):
+    generator = torch.Generator().manual_seed(0)
+    prefix = torch.randn(batch, prefix_len, 3, generator=generator)
+    sequence = torch.randn(batch, seq_len, 3, generator=generator)
+    shards = list(sequence.chunk(world, dim=1))
+    chunks = halo_chunks(prefix_len, seq_len, world)
+    group = object()
+    sent = {}  # by rank: (its input split sizes, the rows it sent)
+    current = {}
+
+    def all_to_all_single(output, input, output_split_sizes, input_split_sizes, group):
+        # The ranks run in order: the previous rank has sent, and this rank receives what it sent.
+        assert group is current["group"]
+        rank = current["rank"]
+        sent[rank] = (list(input_split_sizes), input.clone())
+        assert not any(size for index, size in enumerate(input_split_sizes) if index != rank + 1)
+        assert not any(size for index, size in enumerate(output_split_sizes) if index != rank - 1)
+        assert sum(output_split_sizes) == output.shape[0] and sum(input_split_sizes) == input.shape[0]
+        if rank:
+            splits, rows = sent[rank - 1]
+            assert output_split_sizes[rank - 1] == splits[rank]
+            output.copy_(rows)
+        else:
+            assert output.shape[0] == 0
+
+    monkeypatch.setattr(transformers_utils.dist, "all_to_all_single", all_to_all_single)
+    monkeypatch.setattr(transformers_utils, "get_sp_group", lambda: SimpleNamespace(device_group=group))
+    current["group"] = group
+    stock = torch.cat([prefix, sequence], dim=1)
+    for rank in range(world):
+        current["rank"] = rank
+        expected = transformers_utils.chunk_and_pad_sequence(stock, rank, world, 0, dim=1)
+        actual = transformers_utils.halo_chunk(prefix, shards[rank], chunks, rank)
+        assert torch.equal(actual, expected)
+        # What a compiled consumer is guarded on: the view of a buffer of the whole length.
+        assert (actual.shape, actual.stride(), actual.storage_offset()) == (
+            expected.shape,
+            expected.stride(),
+            expected.storage_offset(),
+        )
+        assert actual._base.shape == stock.shape

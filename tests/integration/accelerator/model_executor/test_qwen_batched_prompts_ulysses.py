@@ -2,7 +2,7 @@
 
 import pytest
 
-pytestmark = pytest.mark.multi_gpu
+pytestmark = [pytest.mark.multi_gpu, pytest.mark.rocm]
 
 HEADS = 8
 HEAD_DIM = 128
@@ -47,13 +47,12 @@ def _call(model, hidden_states, prompt, img_shapes, attention_kwargs=None):
         )[0]
 
 
-def _worker(rank, world_size, init_method):
+def _worker(rank, world_size, init_method, backends):
     from types import SimpleNamespace
 
     import torch
 
     from xfuser.core.attention import registry
-    from xfuser.core.attention.spec import AttentionBackendType
     from xfuser.core.distributed import init_distributed_environment, initialize_model_parallel
     from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
     from xfuser.model_executor.layers import usp
@@ -63,14 +62,9 @@ def _worker(rank, world_size, init_method):
     device = torch.device(f"cuda:{rank}")
     init_distributed_environment(rank=rank, world_size=world_size, local_rank=rank, distributed_init_method=init_method)
     initialize_model_parallel(ulysses_degree=world_size, ring_degree=1)
-    backends = [
-        b for b in (AttentionBackendType.AITER, AttentionBackendType.AITER_BF16) if registry.available(b) is None
-    ]
     # The worker can share its process with other tests, so restore the functions in `finally`.
     originals = {module: module.get_runtime_state for module in (usp, transformer_qwen)}
     try:
-        if not backends:
-            pytest.skip("neither AITER FAv3 nor AITER MHA v4 BF16 is available")
         for backend in backends:
             state = SimpleNamespace(
                 attention_backend=backend,
@@ -128,4 +122,13 @@ def _worker(rank, world_size, init_method):
 
 @pytest.mark.parametrize("world_size", [2, 4, 8])
 def test_a_padded_prompt_batch_matches_one_call_per_prompt(accelerator_ranks, world_size):
-    accelerator_ranks(_worker, world_size=world_size, timeout=300)
+    from xfuser.core.attention import registry
+    from xfuser.core.attention.spec import AttentionBackendType
+
+    # Skip in the parent because the rank pool reports worker exceptions as failures.
+    backends = [
+        b for b in (AttentionBackendType.AITER, AttentionBackendType.AITER_BF16) if registry.available(b) is None
+    ]
+    if not backends:
+        pytest.skip("neither AITER FAv3 nor AITER MHA v4 BF16 is available")
+    accelerator_ranks(_worker, world_size=world_size, timeout=300, args=(backends,))

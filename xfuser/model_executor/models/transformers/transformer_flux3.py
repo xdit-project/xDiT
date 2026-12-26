@@ -21,7 +21,7 @@ from xfuser.core.distributed import (
     get_ulysses_parallel_group,
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
-from xfuser.logger import init_logger, log_once, warn_once
+from xfuser.logger import init_logger, log_once
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
@@ -443,10 +443,10 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         text_varies = self._text_stream_varies(target_timestep) if replicate_text else None
         if replicate_text and text_varies is None:
             # Replicated, the text blocks run no collective, so skipping them desynchronises no rank.
-            warn_once(
+            log_once(
                 logger,
+                "txt_stream_first_step",
                 "FLUX.3 runs its text blocks on a call's first step; its later steps reuse their output.",
-                primary_only=False,
             )
             encoder_hidden_states = self._step_constants(
                 "txt_stream",
@@ -488,6 +488,15 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
                     ("joint_halo", encoder_hidden_states.shape[1], image_seq_len),
                     f"FLUX.3 gathers the whole image for its joint blocks: {encoder_hidden_states.shape[1]} text "
                     f"and {image_seq_len} image tokens need an SP pad or more than the neighbouring shard's rows.",
+                )
+            else:
+                received = ", ".join(str(rows.received) for rows in halo)
+                log_once(
+                    logger,
+                    ("joint_halo_rows", encoder_hidden_states.shape[1], image_seq_len),
+                    f"FLUX.3 builds each SP rank's joint chunk for {encoder_hidden_states.shape[1]} text and "
+                    f"{image_seq_len} image tokens from its image shard and the previous rank's last image rows, "
+                    f"without gathering the image: {received} rows on SP ranks 0 to {len(halo) - 1}.",
                 )
         elif replicate_text:
             log_once(logger, "joint_halo_references", "FLUX.3 gathers the image and references for its joint blocks.")
@@ -541,12 +550,6 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             joint_states = torch.cat([s[0] for s in streams], dim=1)
             joint_states = chunk_and_pad_sequence(joint_states, sp_rank, sp_world_size, pad, dim=1)
         else:
-            warn_once(
-                logger,
-                f"FLUX.3 builds SP rank {sp_rank}'s joint chunk from its image shard and "
-                f"{halo[sp_rank].received} rows of the previous rank's, without gathering the image.",
-                primary_only=False,
-            )
             joint_states = halo_chunk(encoder_hidden_states, hidden_states, halo, sp_rank)
             # Nothing refers to the image blocks' output any more, as after a gather: CUDA graph
             # trees track which outputs of a recorded graph stay alive.

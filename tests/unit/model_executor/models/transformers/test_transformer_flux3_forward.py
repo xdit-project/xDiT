@@ -11,12 +11,15 @@ and a gather that tiles its piece.
 """
 
 import gc
+import logging
 import weakref
 from types import SimpleNamespace
 
 import pytest
 import torch
 import torch.nn.functional as F
+
+from xfuser import logger as xfuser_logger
 
 transformer_flux3 = pytest.importorskip("xfuser.model_executor.models.transformers.transformer_flux3")
 
@@ -312,6 +315,41 @@ def test_the_image_is_gathered_where_the_halo_does_not_apply(rank, exchanges, la
 
     assert exchanges == []
     assert len(rank.gathers) >= 2 * len(forwards), "the image and the output, at least"
+
+
+@pytest.fixture
+def flux3_logs(monkeypatch):
+    """(level, message) pairs the FLUX.3 transformer logged during this test.
+
+    The xfuser loggers do not propagate to root, so caplog does not see them.
+    """
+    records = []
+    handler = logging.Handler(level=logging.DEBUG)
+    handler.emit = records.append
+    # log_once drops repeats across the whole session.
+    monkeypatch.setattr(xfuser_logger, "_logged_once", set())
+    transformer_flux3.logger.addHandler(handler)
+    yield lambda: [(record.levelno, record.getMessage()) for record in records]
+    transformer_flux3.logger.removeHandler(handler)
+
+
+@pytest.mark.parametrize("primary", [True, False], ids=["primary rank", "other rank"])
+def test_each_path_that_engages_logs_one_info_line_from_the_primary_rank(
+    rank, exchanges, monkeypatch, flux3_logs, primary
+):
+    monkeypatch.setattr(xfuser_logger, "is_primary_rank", lambda: primary)
+
+    _run(_wrapper(), _call(text_len=HALO_TEXT_LEN, image_grid=HALO_IMAGE_GRID), release_every_step=False)
+
+    engaged = [
+        (logging.INFO, "FLUX.3 runs its text blocks on a call's first step; its later steps reuse their output."),
+        (
+            logging.INFO,
+            "FLUX.3 builds each SP rank's joint chunk for 4 text and 8 image tokens from its image shard and the "
+            "previous rank's last image rows, without gathering the image: 0, 2 rows on SP ranks 0 to 1.",
+        ),
+    ]
+    assert flux3_logs() == (engaged if primary else [])
 
 
 @pytest.mark.parametrize(

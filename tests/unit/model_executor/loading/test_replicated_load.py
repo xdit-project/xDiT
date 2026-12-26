@@ -550,6 +550,69 @@ def test_aiter_fp8_per_token_unless_the_transformer_compiles_without_cuda_graphs
     monkeypatch, use_torch_compile, compile_mode, ulysses_a2a, kernel_issue, ulysses_degree, fp8_gemm_backend, backend
 ):
     """Decided at preflight, before the runtime state the compile reads exists, from the config alone."""
+    runner = _per_token_fp8_runner(
+        monkeypatch, use_torch_compile, compile_mode, ulysses_a2a, kernel_issue, ulysses_degree, fp8_gemm_backend
+    )
+    runner.loader.preflight(world_size=ulysses_degree)
+
+    assert runner.loader.load_contract.selected_backend.name == backend
+
+
+@pytest.mark.parametrize(
+    ("setting", "unavailable", "backend"),
+    [
+        # The host issues the sends, so the transformer compiles without CUDA graphs: TorchAO.
+        ("off", None, "TORCHAO"),
+        ("auto", "an old library", "TORCHAO"),
+        # A kernel issues them and the transformer keeps its graphs: AITER's per-token GEMM.
+        ("auto", None, "AITER"),
+    ],
+)
+def test_initialize_resolves_kernel_issue_auto_before_the_loader_chooses_the_fp8_backend(
+    monkeypatch, setting, unavailable, backend
+):
+    """--ulysses_a2a sdma over 4 Ulysses ranks, compiled with CUDA graphs: the loader chooses the FP8 backend by who
+    issues the sends, so initialize resolves auto before the loader asks. The runtime state comes after the load."""
+    from xfuser.core.distributed.sdma import transport
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.models.runner_models import base_model
+
+    class _Loaded(Exception):
+        """Where initialize goes on past the loader's preflight."""
+
+    def loaded():
+        raise _Loaded
+
+    probes = []
+
+    def probe():
+        probes.append(unavailable)
+        return unavailable
+
+    runner = _per_token_fp8_runner(monkeypatch, True, "reduce-overhead", "sdma", setting, 4, "auto")
+    runner.config.create_config = loaded
+    monkeypatch.setattr(transport, "kernel_issue_unavailable", probe)
+    monkeypatch.setattr(usp_sdma, "_kernel_issue_available", None)
+    monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: None)
+    monkeypatch.setattr(usp_sdma.logger, "warning", lambda message: None)
+    # One process standing for every rank: resolve_kernel_issue gathers nothing.
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: False)
+    monkeypatch.setattr(base_model, "init_distributed_environment", lambda: None)
+    monkeypatch.setattr(base_model, "_keep_host_copies_out_of_cuda_graphs", lambda: None)
+    monkeypatch.setattr(base_model, "get_world_group", lambda: SimpleNamespace(world_size=4))
+
+    with pytest.raises(_Loaded):
+        base_model.xFuserModel.initialize(runner, {})
+
+    assert runner.loader.load_contract.selected_backend.name == backend
+    assert len(probes) == (setting == "auto")
+
+
+def _per_token_fp8_runner(
+    monkeypatch, use_torch_compile, compile_mode, ulysses_a2a, kernel_issue, ulysses_degree, fp8_gemm_backend
+):
+    """A runner whose loader chooses the FP8 backend from how its transformer compiles, on a GPU where AITER's
+    per-token GEMM is available."""
     import types
 
     from xfuser.core.utils import runner_utils
@@ -588,12 +651,10 @@ def test_aiter_fp8_per_token_unless_the_transformer_compiles_without_cuda_graphs
         base_model.xFuserModel._transformer_records_cudagraphs, runner
     )
 
-    loader = preflight_loader(runner)
-    loader.backends = QuantizationBackends(loader)
-    loader.backends.preflight = lambda: None
-    loader.preflight(world_size=ulysses_degree)
-
-    assert loader.load_contract.selected_backend.name == backend
+    runner.loader = preflight_loader(runner)
+    runner.loader.backends = QuantizationBackends(runner.loader)
+    runner.loader.backends.preflight = lambda: None
+    return runner
 
 
 def test_base_runner_rejects_unsupported_meta_mode_before_loading(monkeypatch):

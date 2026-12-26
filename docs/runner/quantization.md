@@ -22,7 +22,8 @@ On `gfx950`, `--gemm_quantization fp8` selects per-token FP8 for the
 transformer, except where `--use_torch_compile` compiles it without CUDA graphs:
 there each per-token linear takes more host time than a compiled torchao one.
 Host-issued `--ulysses_a2a sdma` sends compile the transformer without graphs,
-as does the `default` compile mode; `--ulysses_sdma_kernel_issue` keeps them.
+as does the `default` compile mode; kernel-issued ones keep them
+(`--ulysses_sdma_kernel_issue on`, or `auto` where a kernel can issue them).
 The two backends give different images, so the same FP8 command gives other images when
 the transformer compiles without CUDA graphs; `fp8_gemm_backend: torchao` in
 `--gemm_config` keeps torchao in every mode. Torchao stays for FP8 weights under

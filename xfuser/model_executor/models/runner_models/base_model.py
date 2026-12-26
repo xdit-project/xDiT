@@ -640,6 +640,12 @@ class xFuserModel(abc.ABC):
             init_distributed_environment()
 
         _keep_host_copies_out_of_cuda_graphs()
+        # Before the loader chooses the FP8 backend: who issues the SDMA sends decides whether the
+        # transformer keeps its CUDA graphs (_transformer_records_cudagraphs).
+        usp_sdma.resolve_kernel_issue(
+            UlyssesA2AConfig(mode=self.config.ulysses_a2a, kernel_issue=self.config.ulysses_sdma_kernel_issue),
+            self.config.ulysses_degree or 1,
+        )
         self.loader.preflight(world_size=get_world_group().world_size)
         self.engine_config, _ = self.config.create_config()
         # The runner applies these optimizations after loading, when its
@@ -1726,13 +1732,13 @@ class xFuserModel(abc.ABC):
     def _transformer_records_cudagraphs(self) -> bool:
         """Whether the compiled transformer replays CUDA graphs, as _compile_model will compile it.
 
-        Asked from the config alone: the loader asks it to choose the FP8 backend before the runtime
-        state, which usp_sdma.compile_mode reads, exists. No graphs without --use_torch_compile, in a
-        mode that records none, or where the transport issues its SDMA copies from the host. Override
-        where _compile_model compiles the transformer in a mode other than _get_compile_mode's. Two
-        runners do and keep this answer, so TorchAO FP8 when compiled: MiniMax-H3, whose transformer
-        takes graphs from _transformer_compile_mode, and LTX, which keeps them under host-issued SDMA
-        copies.
+        Asked from the config, with --ulysses_sdma_kernel_issue auto as initialize resolved it: the
+        loader asks it to choose the FP8 backend before the runtime state, which usp_sdma.compile_mode
+        reads, exists. No graphs without --use_torch_compile, in a mode that records none, or where the
+        transport issues its SDMA copies from the host. Override where _compile_model compiles the
+        transformer in a mode other than _get_compile_mode's. Two runners do and keep this answer, so
+        TorchAO FP8 when compiled: MiniMax-H3, whose transformer takes graphs from
+        _transformer_compile_mode, and LTX, which keeps them under host-issued SDMA copies.
         """
         config = self.config
         if not config.use_torch_compile or self._get_compile_mode() not in self.CUDAGRAPH_COMPILE_MODES:

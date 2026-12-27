@@ -431,10 +431,11 @@ def resolved_class_load_declaration(cls):
 
 
 def test_runner_load_declarations_match_model_quantization_capabilities():
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY, PLATFORM_MODEL_REGISTRY
 
     mismatched = []
-    for cls in dict.fromkeys(MODEL_REGISTRY.values()):
+    # platform overrides too: they are runners that MODEL_REGISTRY does not list
+    for cls in dict.fromkeys([*MODEL_REGISTRY.values(), *PLATFORM_MODEL_REGISTRY.values()]):
         expected = LoadDeclaration.for_runner(cls.capabilities).quantization_contracts
         if resolved_class_load_declaration(cls).quantization_contracts != expected:
             mismatched.append(cls.__name__)

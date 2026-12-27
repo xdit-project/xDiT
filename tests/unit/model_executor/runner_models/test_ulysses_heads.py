@@ -3,7 +3,7 @@
 import pytest
 
 from xfuser import xFuserArgs
-from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY, PLATFORM_MODEL_REGISTRY
 
 
 @pytest.fixture(autouse=True)
@@ -13,8 +13,13 @@ def _single_process(monkeypatch):
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
 
 
+# Every runner class, platform overrides included ("rocm:MAGI-2-preview" builds the ROCm runner of that name).
+_ENTRIES = {**MODEL_REGISTRY, **{f"{p}:{n}": c for (p, n), c in PLATFORM_MODEL_REGISTRY.items()}}
+
+
 def _build(name, degree):
-    model_class = MODEL_REGISTRY[name]
+    model_class = _ENTRIES[name]
+    name = name if name in MODEL_REGISTRY else name.split(":", 1)[1]
     tasks = model_class.settings.valid_tasks
     checkpoint_task = name.rsplit("_", 1)[-1]
     task = checkpoint_task if checkpoint_task in tasks else (tasks[0] if tasks else None)
@@ -39,10 +44,10 @@ def _build(name, degree):
 @pytest.mark.parametrize(
     "name",
     # Models that pad their heads accept any degree.
-    sorted(name for name, cls in MODEL_REGISTRY.items() if not cls.supports_ulysses_head_padding),
+    sorted(name for name, cls in _ENTRIES.items() if not cls.supports_ulysses_head_padding),
 )
 def test_registered_model_refuses_invalid_ulysses_before_loading(name):
-    model_class = MODEL_REGISTRY[name]
+    model_class = _ENTRIES[name]
     message = (
         "--ulysses_degree must divide" if model_class.capabilities.ulysses_degree else "does not support ulysses_degree"
     )
@@ -50,9 +55,9 @@ def test_registered_model_refuses_invalid_ulysses_before_loading(name):
         _build(name, 97)
 
 
-@pytest.mark.parametrize("name", sorted(MODEL_REGISTRY))
+@pytest.mark.parametrize("name", sorted(_ENTRIES))
 def test_registered_model_accepts_supported_ulysses_before_loading(name):
-    degree = 2 if MODEL_REGISTRY[name].capabilities.ulysses_degree else 1
+    degree = 2 if _ENTRIES[name].capabilities.ulysses_degree else 1
     model = _build(name, degree)
     assert model.pipe is None
 

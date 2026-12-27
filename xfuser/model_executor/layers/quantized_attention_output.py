@@ -80,13 +80,18 @@ def project_attention_output(
     return consumer.forward_prequantized(output.payload, output.scale, logical_shape)
 
 
-class _TorchAOTensorwiseFP8:
-    """A TorchAO per-tensor FP8 linear applied to an ``e4m3_external_scale`` activation."""
+class _TorchAOFP8:
+    """A TorchAO per-tensor or per-row FP8 linear applied to an ``e4m3_external_scale`` activation.
+
+    A per-row linear applies the destination's single descale to every activation row, so
+    its activation is quantized per destination rather than per row.
+    """
 
     prequantized_input_codec = E4M3_EXTERNAL_SCALE
 
-    def __init__(self, linear: nn.Module) -> None:
+    def __init__(self, linear: nn.Module, *, row_scales: bool) -> None:
         self.linear = linear
+        self.row_scales = row_scales
 
     def forward_prequantized(
         self,
@@ -98,10 +103,15 @@ class _TorchAOTensorwiseFP8:
 
         weight = self.linear.weight
         rows, features = math.prod(logical_shape[:-1]), logical_shape[-1]
+        if self.row_scales:
+            # The row-scaled GEMM takes a contiguous (rows, 1) activation scale; it rejects a per-tensor one.
+            scale, block_size = scale.view(1, 1).expand(rows, 1).contiguous(), [1, features]
+        else:
+            scale, block_size = scale.view(1, 1), [rows, features]
         activation = Float8Tensor(
             payload.view(weight.qdata.dtype).view(rows, features),
-            scale.view(1, 1),
-            block_size=[rows, features],
+            scale,
+            block_size=block_size,
             mm_config=weight.mm_config,
             kernel_preference=weight.kernel_preference,
             dtype=weight.dtype,
@@ -120,12 +130,16 @@ class _TorchAOTensorwiseFP8:
 
 
 @register_prequantized_adapter
-def _torchao_tensorwise_fp8(linear: nn.Module) -> _TorchAOTensorwiseFP8 | None:
+def _torchao_fp8(linear: nn.Module) -> _TorchAOFP8 | None:
     try:
         from torchao.quantization.quantize_.workflows.float8.float8_tensor import Float8Tensor
     except ImportError:
         return None
     weight = getattr(linear, "weight", None)
-    if isinstance(weight, Float8Tensor) and weight.scale.numel() == 1:
-        return _TorchAOTensorwiseFP8(linear)
+    if not isinstance(weight, Float8Tensor):
+        return None
+    if weight.scale.numel() == 1:
+        return _TorchAOFP8(linear, row_scales=False)
+    if list(weight.block_size) == [1, weight.shape[-1]]:
+        return _TorchAOFP8(linear, row_scales=True)
     return None

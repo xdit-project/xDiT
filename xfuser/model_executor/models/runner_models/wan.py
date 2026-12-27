@@ -106,6 +106,16 @@ class xFuserWanModel(xFuserModel):
             return None
         return super()._compile_warmup_steps(input_args)
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the Wan VAE decoder alongside the transformers, also as DistVAE shards it."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True, "distvae": True}
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        return True
+
 
 def _remap_lightx2v_to_diffusers(k: str) -> str:
     """Remap a LightX2V-format state dict key to the diffusers WanTransformer3DModel naming."""
@@ -677,21 +687,6 @@ class xFuserWan21T2VModel(xFuserWanModel):
         replicated_meta=True,
         routes=STANDARD_LOAD_ROUTES,
     )
-    capabilities = ModelCapabilities(
-        ulysses_degree=True,
-        ring_degree=True,
-        fully_shard_degree=True,
-        use_fp8_gemms=True,
-        use_fp8_text_encoder=True,
-        use_fp4_gemms=True,
-        use_hybrid_attn_schedule=True,
-        use_parallel_vae=True,
-        cross_attention_backend=True,
-        supports_sparge_attention_backends=True,
-        supports_sol_attention_backends=True,
-        enable_tiling=True,
-        enable_slicing=True,
-    )
     default_input_values = DefaultInputValues(
         height=720,
         width=1280,
@@ -710,6 +705,7 @@ class xFuserWan21T2VModel(xFuserWanModel):
         attn2d_col_degree=True,
         fully_shard_degree=True,
         use_fp8_gemms=True,
+        use_fp8_text_encoder=True,
         use_fp4_gemms=True,
         use_fp6_gemms=True,
         use_a6w4_gemms=True,

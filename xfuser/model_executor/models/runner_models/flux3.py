@@ -190,6 +190,10 @@ class _Flux3Model(xFuserModel):
         # decoder layers compile blockwise (fsdp_strategy wrap_attrs) like the transformer.
         return ["transformer", "text_encoder"]
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer and the text encoder."""
+        return True
+
     def _block_level_offload_components(self) -> list[str]:
         # The text encoder's decoder layers nest at model.language_model.layers, out of reach
         # of block-level grouping, which would offload the whole encoder as one group.

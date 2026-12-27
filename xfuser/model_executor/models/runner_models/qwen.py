@@ -101,6 +101,13 @@ class _SingleFrameVAEMixin:
         self._vae_manager.fold_single_frame_convs(self._decoding_vaes(), (QwenImageCausalConv3d,))
         super()._enable_options()
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True}
+
 
 @register_model("Qwen/Qwen-Image-Edit-2511")
 @register_model("Qwen/Qwen-Image-Edit-2509")
@@ -478,6 +485,9 @@ class xFuserQwenImage21Model(xFuserModel):
                 "Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling, or use "
                 "--parallel_vae_impl sharded (not with group or sequential CPU offload)."
             )
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        return True
 
     def _fuses_projections(self) -> bool:
         # RDNA4 is not measured.

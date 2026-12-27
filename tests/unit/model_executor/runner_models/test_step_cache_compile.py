@@ -116,6 +116,19 @@ def test_hunyuanvideo_15_without_a_step_cache_still_compiles_the_transformer(bou
 
 
 @pytest.mark.parametrize("cache_method", [None, "dbcache"])
+@pytest.mark.parametrize("cls, task, block_attrs", [HUNYUANVIDEO_15, HUNYUANVIDEO])
+def test_hunyuanvideo_compiles_its_vae_decoder(boundaries, cls, task, block_attrs, cache_method):
+    decoder = torch.nn.Sequential(torch.nn.Conv3d(4, 4, 1))
+    model = _runner(cls, task, _transformer(*block_attrs), cache_method=cache_method)
+    model.pipe.vae = SimpleNamespace(decoder=decoder)
+
+    model._compile_model({"num_inference_steps": 50})
+
+    assert boundaries.compiled[0] is decoder
+    assert isinstance(model.pipe.vae.decoder, _Compiled)
+
+
+@pytest.mark.parametrize("cache_method", [None, "dbcache"])
 def test_hunyuanvideo_attention_schedule_warms_up_every_step(boundaries, monkeypatch, cache_method):
     monkeypatch.setattr(base_model, "runtime_state_is_initialized", lambda: True)
     monkeypatch.setattr(base_model, "get_runtime_state", _runtime_state(True))

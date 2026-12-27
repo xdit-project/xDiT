@@ -228,3 +228,96 @@ def _cfg_worker(rank, world_size, init_method, transposed):
 @pytest.mark.parametrize("world_size", [2, 4])
 def test_cfg_parallel_matches_single_gpu_diffusers(accelerator_ranks, world_size, transposed):
     accelerator_ranks(_cfg_worker, world_size=world_size, timeout=300, args=(transposed,))
+
+
+# 16 text and 8x16 image tokens: neither stream needs SP padding at degrees 2, 4 and 8, and each
+# rank's joint chunk is text, the previous rank's last image rows and its own first ones.
+CALL_TEXT_LEN, CALL_IMAGE_GRID, CALL_STEPS = 16, (8, 16), 3
+
+
+def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg_degree, compiled):
+    """A call's steps as the transformer runs them, against each step computed from scratch with
+    the image gathered: the per-call constants released before each step, and no halo."""
+    import torch
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+    from xfuser.model_executor.models.transformers import transformer_flux3, transformers_utils
+
+    halo_chunk, halo_chunks = transformer_flux3.halo_chunk, transformer_flux3.halo_chunks
+    try:
+        device = _setup(rank, world_size, init_method, ulysses_degree, ring_degree, cfg_degree)
+        wrapper = _wrapper_of(_tiny_model(device, flow_map=False), device)
+        if compiled:
+            # As the runner compiles FLUX.3: block by block, CUDA graphs, a step boundary per forward.
+            for blocks in (wrapper.txt_mode_blocks, wrapper.mode_blocks["image"], wrapper.single_transformer_blocks):
+                for index in range(len(blocks)):
+                    blocks[index] = torch.compile(blocks[index], mode="reduce-overhead", dynamic=False)
+            wrapper.register_forward_pre_hook(lambda *_: torch.compiler.cudagraph_mark_step_begin())
+
+        generator = torch.Generator().manual_seed(1)
+        image_len = CALL_IMAGE_GRID[0] * CALL_IMAGE_GRID[1]
+        prompt_embeds = torch.randn(1, CALL_TEXT_LEN, 32, generator=generator).to(device)
+        txt_ids, img_ids = _txt_ids(CALL_TEXT_LEN).to(device), _ids(*CALL_IMAGE_GRID, 0).to(device)
+        forwards = [
+            {
+                "hidden_states": torch.randn(1, image_len, 8, generator=generator).to(device),
+                "encoder_hidden_states": prompt_embeds,
+                "timestep": torch.tensor([1.0 - step / CALL_STEPS], device=device),
+                "img_ids": img_ids,
+                "txt_ids": txt_ids,
+            }
+            for step in range(CALL_STEPS)
+        ]
+        counts = {}
+
+        def counted(*args):
+            counts["halo"] += 1
+            return halo_chunk(*args)
+
+        transformer_flux3.halo_chunk = counted
+        wrapper.txt_mode_blocks[0].register_forward_pre_hook(lambda *_: counts.__setitem__("txt", counts["txt"] + 1))
+
+        def run(release_every_step):
+            counts.update(halo=0, txt=0)
+            outputs = []
+            with torch.inference_mode():
+                for forward in forwards:
+                    if release_every_step:
+                        wrapper.release_step_constants()
+                    outputs.append(wrapper(**forward).sample.clone())
+                wrapper.release_step_constants()
+            return outputs, dict(counts)
+
+        # Compiled, the first run of each path records its graphs; the second replays them.
+        for _ in range(2 if compiled else 1):
+            actual, reused = run(release_every_step=False)
+        transformer_flux3.halo_chunks = lambda *args: None
+        for _ in range(2 if compiled else 1):
+            expected, every_step = run(release_every_step=True)
+
+        layout = f"cfg {cfg_degree} x Ulysses {ulysses_degree} x ring {ring_degree}, compiled={compiled}"
+        assert reused == {"halo": CALL_STEPS, "txt": 1}, layout
+        assert every_step == {"halo": 0, "txt": CALL_STEPS}, layout
+        for step, (a, e) in enumerate(zip(actual, expected)):
+            assert torch.equal(a, e), f"{layout}, step {step}"
+    finally:
+        transformer_flux3.halo_chunk, transformer_flux3.halo_chunks = halo_chunk, halo_chunks
+        assert transformers_utils.halo_chunks is halo_chunks
+        torch._dynamo.reset()
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@pytest.mark.parametrize(
+    ("ulysses_degree", "ring_degree", "cfg_degree", "compiled"),
+    [(2, 1, 1, False), (4, 1, 1, False), (8, 1, 1, False), (2, 2, 1, False), (4, 1, 2, False), (4, 1, 2, True)],
+)
+def test_a_calls_steps_reuse_its_constants_and_exchange_only_the_halo_bit_for_bit(
+    accelerator_ranks, ulysses_degree, ring_degree, cfg_degree, compiled
+):
+    accelerator_ranks(
+        _call_worker,
+        world_size=ulysses_degree * ring_degree * cfg_degree,
+        timeout=600,
+        args=(ulysses_degree, ring_degree, cfg_degree, compiled),
+    )

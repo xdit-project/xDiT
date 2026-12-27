@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Generator, Union
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -117,14 +117,34 @@ MODEL_REGISTRY = {}
 DIFFUSERS_FROM_SOURCE = "source"
 
 
-def register_model(name: str) -> Callable:
-    """Decorator to register a model in the registry."""
+# Per-platform overrides of registered names: (platform, name) -> runner class. The registry above stays the same on
+# every host (docs, registry-wide tests); platform_model_registry applies the overrides of the platform the run is on.
+PLATFORM_MODEL_REGISTRY: Dict[Tuple[str, str], type] = {}
+
+
+def register_model(name: str, *, platform: Optional[str] = None) -> Callable:
+    """Decorator to register a model in the registry; with `platform` ("rocm"), as that platform's runner for a name
+    another runner registers."""
 
     def decorator(cls):
-        MODEL_REGISTRY[name] = cls
+        if platform is None:
+            MODEL_REGISTRY[name] = cls
+        else:
+            PLATFORM_MODEL_REGISTRY[(platform, name)] = cls
         return cls
 
     return decorator
+
+
+def platform_model_registry() -> dict:
+    """MODEL_REGISTRY with the overrides of the platform the run is on (checked on each call, not at import): what the
+    runner, the engine and the CLI select models from."""
+    if not _is_hip():
+        return MODEL_REGISTRY
+    return {
+        **MODEL_REGISTRY,
+        **{name: cls for (platform, name), cls in PLATFORM_MODEL_REGISTRY.items() if platform == "rocm"},
+    }
 
 
 # Derived from the backend specs rather than listed here: each backend declares
@@ -644,6 +664,8 @@ class xFuserModel(abc.ABC):
         self._post_load_and_state_initialization(input_args)
         if self.config.use_parallel_vae and self.config.vae_parallel_size == 0:
             self._vae_manager.setup_parallel_vae(self._decoding_vaes())
+        elif not self.config.use_parallel_vae and self._decodes_vae_sharded_on_one_rank():
+            self._vae_manager.setup_single_rank_decode(self._decoding_vaes())
         self._enable_options()
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.
@@ -1190,6 +1212,18 @@ class xFuserModel(abc.ABC):
         """
         return False
 
+    def _vae_decoder_compile_options(self) -> dict:
+        """Keyword arguments this runner adds to ``VAEManager.compile_decoders``, such as ``nhwc_convs``."""
+        return {}
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        """Whether this runner's VAE decodes with the sharded decode's kernels on each rank alone.
+
+        Off by default: a runner opts in where it has been measured
+        (`VAEManager.setup_single_rank_decode`).
+        """
+        return False
+
     def _uses_aiter_group_norm(self) -> bool:
         """Whether this run builds its model with AITER's GroupNorm.
 
@@ -1203,7 +1237,7 @@ class xFuserModel(abc.ABC):
 
     def _compile_vae_decoder(self, mode: str = "default") -> None:
         """Forward decoder compilation to the VAE manager, which owns the policy."""
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode)
+        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, **self._vae_decoder_compile_options())
 
     def _compile_whole(self, module: torch.nn.Module, kwargs: dict) -> torch.nn.Module:
         """Compile a whole component; under CUDA graphs, copy its outputs out of the graph's pool.

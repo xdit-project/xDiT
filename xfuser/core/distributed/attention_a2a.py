@@ -1,6 +1,8 @@
 """Feature-gated MoRI fused all-to-all integration for Wan USP."""
 
 import ctypes
+import hashlib
+import importlib
 import inspect
 import socket
 
@@ -33,9 +35,11 @@ from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profil
 from xfuser.config.attention_a2a_codecs import (
     E4M3_EXTERNAL_SCALE,
     MXFP4,
+    OUTPUT_CODEC_ARCHS,
     OUTPUT_CODECS,
     e4m3_external_scale_from_amax,
 )
+from xfuser.core.attention.requirements import device_arch
 
 logger = init_logger(__name__)
 
@@ -212,6 +216,23 @@ def _consume_input_collective_wait(input):
     return input
 
 
+_LOWERING_CACHE_TAG_PREFIX = "xfuser-attention-a2a-lowering-"
+
+
+def _tag_compile_caches_with_lowering(source):
+    """Key Inductor's compile caches on the Tier-2 lowering's source, which they do not cover.
+
+    Without it a graph compiled under an earlier lowering is reused as is. Tags set by the user stay.
+    """
+    tags = [
+        tag
+        for tag in torch.compiler.config.cache_key_tag.split(",")
+        if tag and not tag.startswith(_LOWERING_CACHE_TAG_PREFIX)
+    ]
+    tags.append(_LOWERING_CACHE_TAG_PREFIX + hashlib.sha256(source.encode()).hexdigest()[:16])
+    torch.compiler.config.cache_key_tag = ",".join(tags)
+
+
 def _register_input_collective():
     from torch._inductor import config, ir
     from torch._inductor.lowering import (
@@ -219,6 +240,7 @@ def _register_input_collective():
         constrain_to_fx_strides,
         register_lowering,
     )
+    from torch._inductor.virtualized import V
 
     config.reorder_for_compute_comm_overlap = True
     lib = torch.library.Library("xfuser", "FRAGMENT")
@@ -309,6 +331,9 @@ def _register_input_collective():
             valid_kv_len,
             group_name,
         )
+        # The outputs alias AITER's double-buffered receive buffers, which peers rewrite for the
+        # trio two submits later while Inductor still considers them free for its own buffers.
+        V.graph.never_reuse_buffers.update(output.get_name() for output in outputs)
         return [ir.TensorBox.create(output) for output in outputs]
 
     @register_lowering(wait_op, type_promotion_kind=None)
@@ -320,6 +345,7 @@ def _register_input_collective():
         ir._WaitKernel.create_wait(wait_kernel_op, input)
         return input
 
+    _tag_compile_caches_with_lowering(inspect.getsource(_register_input_collective))
     return lib
 
 
@@ -341,17 +367,22 @@ def _prepare_attention_a2a_packed_launcher():
         _ATTENTION_A2A_SOL_LAUNCHER = sol_attention_a2a_packed
 
 
-def _check_attention_output_a2a_contract():
-    from aiter.ops.flydsl.attention_output_a2a_intranode import (
-        ATTENTION_OUTPUT_A2A_CODECS,
-        PackedAttentionOutputResult,
-    )
+def _check_attention_output_a2a_contract(arch):
+    output_a2a = importlib.import_module("aiter.ops.flydsl.attention_output_a2a_intranode")
 
-    if getattr(PackedAttentionOutputResult, "_fields", ()) != ("payload", "scale"):
+    if getattr(output_a2a.PackedAttentionOutputResult, "_fields", ()) != ("payload", "scale"):
         raise RuntimeError("installed AITER has an incompatible attention-output A2A result")
-    missing = sorted(set(OUTPUT_CODECS) - set(ATTENTION_OUTPUT_A2A_CODECS))
+    # AITER that does not list the codecs each architecture serves runs only e4m3 on gfx942.
+    served = getattr(
+        output_a2a,
+        "ATTENTION_OUTPUT_A2A_ARCH_CODECS",
+        {"gfx942": ("e4m3",), "gfx950": output_a2a.ATTENTION_OUTPUT_A2A_CODECS},
+    ).get(arch, ())
+    missing = [codec for codec in OUTPUT_CODECS if arch in OUTPUT_CODEC_ARCHS[codec] and codec not in served]
     if missing:
-        raise RuntimeError("installed AITER lacks attention-output A2A codec(s) " + ", ".join(missing))
+        raise RuntimeError(
+            f"installed AITER does not serve attention-output A2A codec(s) {', '.join(missing)} on {arch}"
+        )
 
 
 def _preflight_attention_a2a_input(config: AttentionA2AConfig, arch: str) -> None:
@@ -398,9 +429,9 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
         if config.enabled:
             _preflight_attention_a2a_input(config, arch)
         if config.output_enabled:
-            if arch != "gfx950":
-                raise RuntimeError("the Attention A2A output hop requires gfx950")
-            _check_attention_output_a2a_contract()
+            if not any(arch in archs for archs in OUTPUT_CODEC_ARCHS.values()):
+                raise RuntimeError(f"the Attention A2A output hop requires gfx942 or gfx950, found {arch}")
+            _check_attention_output_a2a_contract(arch)
         required_mori = (
             "shmem_get_unique_id",
             "shmem_init_attr",
@@ -1301,11 +1332,16 @@ def _get_output_op(group, rank, shape, device, codec):
 
 
 def _e4m3_destination_scales(output, world_size, group):
-    """Descales of every destination's full attention output, as its TorchAO projection computes them."""
+    """Descales of every destination's full attention output, as TorchAO's per-tensor quantization computes them.
+
+    AITER writes the device's native E4M3, which TorchAO also quantizes to: E4M3FNUZ on gfx942.
+    A projection with per-row scales applies its destination's descale to every row.
+    """
     b, s, h_local, d = output.shape
     amax = output.view(b, world_size, s // world_size, h_local, d).abs().amax(dim=(0, 2, 3, 4))
     dist.all_reduce(amax, op=dist.ReduceOp.MAX, group=group)
-    return e4m3_external_scale_from_amax(amax)
+    float8_dtype = torch.float8_e4m3fnuz if "gfx942" in device_arch() else torch.float8_e4m3fn
+    return e4m3_external_scale_from_amax(amax, float8_dtype)
 
 
 def fused_a2a_output(output, group, rank, codec):

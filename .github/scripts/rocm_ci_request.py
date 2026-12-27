@@ -6,15 +6,16 @@ import os
 from pathlib import Path
 import shlex
 
+# Benchmarks run only when benchmarks= selects them; without it, a request runs the tests only.
 DEFAULT_REQUEST = {
-    "benchmarks": "--tag nightly",
+    "benchmarks": "",
     "architectures": "gfx942,gfx950",
     "amd_ref": "main",
     "downstream_configs": "false",
-    "run_benchmarks": "true",
-    "run_tests": "false",
+    "run_tests": "true",
 }
-SCHEDULE_REQUEST = {**DEFAULT_REQUEST, "run_tests": "true"}
+# The nightly runs the tests only, as a bare /ci-rocm does.
+SCHEDULE_REQUEST = dict(DEFAULT_REQUEST)
 
 
 def parse_command(body: str) -> dict[str, str]:
@@ -27,11 +28,15 @@ def parse_command(body: str) -> dict[str, str]:
     seen = set()
     for token in tokens[1:]:
         key, separator, value = token.partition("=")
-        if not separator or key not in request or key in seen:
-            raise ValueError(f"Unknown, duplicate, or malformed input: {token!r}")
+        if not separator:
+            raise ValueError(f"Expected key=value, got {token!r}.")
+        if key not in request:
+            raise ValueError(f"Unknown input {key!r}; the inputs are {', '.join(request)}.")
+        if key in seen:
+            raise ValueError(f"Input {key!r} is given twice.")
         if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
             raise ValueError(f"Input {key!r} must be a non-empty single-line value.")
-        if key in {"downstream_configs", "run_benchmarks", "run_tests"} and value not in {"true", "false"}:
+        if key in {"downstream_configs", "run_tests"} and value not in {"true", "false"}:
             raise ValueError(f"{key} must be true or false.")
         request[key] = value
         seen.add(key)
@@ -49,6 +54,9 @@ def main() -> None:
         try:
             request = parse_command(event["comment"]["body"])
         except ValueError as error:
+            # The workflow replies to the comment with this reason.
+            if os.environ.get("REQUEST_ERROR_FILE"):
+                Path(os.environ["REQUEST_ERROR_FILE"]).write_text(f"{error}\n")
             raise SystemExit(f"::error::{error}") from error
 
     with Path(os.environ["GITHUB_ENV"]).open("a") as output:

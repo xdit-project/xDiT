@@ -5,7 +5,7 @@ import json
 import os
 from math import gcd
 from PIL.Image import Image
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Generator, Union
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Generator, Union
 from dataclasses import dataclass, field, replace
 from torch.profiler import profile, record_function, ProfilerActivity
 from torch.utils._pytree import tree_map_only
@@ -15,6 +15,7 @@ from diffusers.utils import load_image
 import numpy as np
 from xfuser.compat import is_diffusers_import_error
 from xfuser.config import xFuserArgs
+from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 from xfuser.envs import (
     PACKAGES_CHECKER,
     _is_hip,
@@ -116,14 +117,34 @@ MODEL_REGISTRY = {}
 DIFFUSERS_FROM_SOURCE = "source"
 
 
-def register_model(name: str) -> Callable:
-    """Decorator to register a model in the registry."""
+# Per-platform overrides of registered names: (platform, name) -> runner class. The registry above stays the same on
+# every host (docs, registry-wide tests); platform_model_registry applies the overrides of the platform the run is on.
+PLATFORM_MODEL_REGISTRY: Dict[Tuple[str, str], type] = {}
+
+
+def register_model(name: str, *, platform: Optional[str] = None) -> Callable:
+    """Decorator to register a model in the registry; with `platform` ("rocm"), as that platform's runner for a name
+    another runner registers."""
 
     def decorator(cls):
-        MODEL_REGISTRY[name] = cls
+        if platform is None:
+            MODEL_REGISTRY[name] = cls
+        else:
+            PLATFORM_MODEL_REGISTRY[(platform, name)] = cls
         return cls
 
     return decorator
+
+
+def platform_model_registry() -> dict:
+    """MODEL_REGISTRY with the overrides of the platform the run is on (checked on each call, not at import): what the
+    runner, the engine and the CLI select models from."""
+    if not _is_hip():
+        return MODEL_REGISTRY
+    return {
+        **MODEL_REGISTRY,
+        **{name: cls for (platform, name), cls in PLATFORM_MODEL_REGISTRY.items() if platform == "rocm"},
+    }
 
 
 # Derived from the backend specs rather than listed here: each backend declares
@@ -619,6 +640,12 @@ class xFuserModel(abc.ABC):
             init_distributed_environment()
 
         _keep_host_copies_out_of_cuda_graphs()
+        # Before the loader chooses the FP8 backend: who issues the SDMA sends decides whether the
+        # transformer keeps its CUDA graphs (_transformer_records_cudagraphs).
+        usp_sdma.resolve_kernel_issue(
+            UlyssesA2AConfig(mode=self.config.ulysses_a2a, kernel_issue=self.config.ulysses_sdma_kernel_issue),
+            self.config.ulysses_degree or 1,
+        )
         self.loader.preflight(world_size=get_world_group().world_size)
         self.engine_config, _ = self.config.create_config()
         # The runner applies these optimizations after loading, when its
@@ -643,6 +670,8 @@ class xFuserModel(abc.ABC):
         self._post_load_and_state_initialization(input_args)
         if self.config.use_parallel_vae and self.config.vae_parallel_size == 0:
             self._vae_manager.setup_parallel_vae(self._decoding_vaes())
+        elif not self.config.use_parallel_vae and self._decodes_vae_sharded_on_one_rank():
+            self._vae_manager.setup_single_rank_decode(self._decoding_vaes())
         self._enable_options()
         # Before anything below runs the pipe: FP8 comms calibrates on it, and compile
         # guards on `training`, so a later switch would recompile.
@@ -1189,6 +1218,18 @@ class xFuserModel(abc.ABC):
         """
         return False
 
+    def _vae_decoder_compile_options(self) -> dict:
+        """Keyword arguments this runner adds to ``VAEManager.compile_decoders``, such as ``nhwc_convs``."""
+        return {}
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        """Whether this runner's VAE decodes with the sharded decode's kernels on each rank alone.
+
+        Off by default: a runner opts in where it has been measured
+        (`VAEManager.setup_single_rank_decode`).
+        """
+        return False
+
     def _uses_aiter_group_norm(self) -> bool:
         """Whether this run builds its model with AITER's GroupNorm.
 
@@ -1202,7 +1243,7 @@ class xFuserModel(abc.ABC):
 
     def _compile_vae_decoder(self, mode: str = "default") -> None:
         """Forward decoder compilation to the VAE manager, which owns the policy."""
-        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode)
+        self._vae_manager.compile_decoders(self._decoding_vaes(), mode=mode, **self._vae_decoder_compile_options())
 
     def _compile_whole(self, module: torch.nn.Module, kwargs: dict) -> torch.nn.Module:
         """Compile a whole component; under CUDA graphs, copy its outputs out of the graph's pool.
@@ -1687,6 +1728,23 @@ class xFuserModel(abc.ABC):
     def _records_cudagraphs(self) -> bool:
         """Whether a compiled component records CUDA graphs; override when one component's mode differs."""
         return self._get_compile_mode() in self.CUDAGRAPH_COMPILE_MODES
+
+    def _transformer_records_cudagraphs(self) -> bool:
+        """Whether the compiled transformer replays CUDA graphs, as _compile_model will compile it.
+
+        Asked from the config, with --ulysses_sdma_kernel_issue auto as initialize resolved it: the
+        loader asks it to choose the FP8 backend before the runtime state, which usp_sdma.compile_mode
+        reads, exists. No graphs without --use_torch_compile, in a mode that records none, or where the
+        transport issues its SDMA copies from the host. Override where _compile_model compiles the
+        transformer in a mode other than _get_compile_mode's. Two runners do and keep this answer, so
+        TorchAO FP8 when compiled: MiniMax-H3, whose transformer takes graphs from
+        _transformer_compile_mode, and LTX, which keeps them under host-issued SDMA copies.
+        """
+        config = self.config
+        if not config.use_torch_compile or self._get_compile_mode() not in self.CUDAGRAPH_COMPILE_MODES:
+            return False
+        a2a = UlyssesA2AConfig(mode=config.ulysses_a2a, kernel_issue=config.ulysses_sdma_kernel_issue)
+        return not usp_sdma.issues_from_host(a2a, config.ulysses_degree or 1)
 
     def _cudagraph_capture_steps(self, input_args: dict) -> Optional[int]:
         """Steps of the untimed call that records CUDA graphs, or None for the full call.

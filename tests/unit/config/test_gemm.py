@@ -316,15 +316,41 @@ def test_fp8_gemm_backend_applies_only_to_pure_fp8(runtime, tmp_path, profile):
         config._validate_gemm_quantization_flags()
 
 
-@pytest.mark.parametrize(("value", "error"), [("aiter", ValueError), (1, TypeError)])
-def test_fp8_gemm_backend_accepts_only_auto_or_torchao(tmp_path, value, error):
+@pytest.mark.parametrize(
+    ("key", "value", "error"),
+    [
+        ("fp8_gemm_backend", "aiter", ValueError),
+        ("fp8_gemm_backend", 1, TypeError),
+        ("fp8_text_encoder_backend", "torchao", ValueError),
+        ("fp8_text_encoder_backend", 1, TypeError),
+    ],
+)
+def test_fp8_backend_keys_accept_only_their_choices(tmp_path, key, value, error):
     from xfuser.config.gemm import load_gemm_config
 
     path = tmp_path / "gemm.yaml"
-    path.write_text(f"fp8_gemm_backend: {value}\n")
+    path.write_text(f"{key}: {value}\n")
 
-    with pytest.raises(error, match="fp8_gemm_backend must be"):
+    with pytest.raises(error, match=f"{key} must be"):
         load_gemm_config(str(path))
+
+
+def test_yaml_fp8_text_encoder_backend_selects_per_token(runtime, tmp_path):
+    path = tmp_path / "gemm.yaml"
+    path.write_text("fp8_text_encoder_backend: Per_Token\n")
+    config = _args(runtime, gemm_quantization="fp8", gemm_config=str(path), use_fp8_text_encoder=True)
+
+    config._validate_gemm_quantization_flags()
+    assert config.fp8_text_encoder_backend == "per_token"
+
+
+def test_fp8_text_encoder_backend_applies_only_with_the_fp8_text_encoder(runtime, tmp_path):
+    path = tmp_path / "gemm.yaml"
+    path.write_text("fp8_text_encoder_backend: per_token\n")
+    config = _args(runtime, gemm_quantization="fp8", gemm_config=str(path))
+
+    with pytest.raises(ValueError, match="applies only with --use_fp8_text_encoder"):
+        config._validate_gemm_quantization_flags()
 
 
 def test_tiered_fp8_profile_supports_text_encoder_fp8(runtime):

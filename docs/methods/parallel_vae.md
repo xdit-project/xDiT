@@ -65,7 +65,10 @@ replaces the DistVAE decoder with a row-sharded decode on fused channels-last
 kernels. Each rank decodes a band of latent rows. Before each 3x3 convolution
 it exchanges boundary rows with its neighbors. On ROCm the exchange uses the SDMA
 copy engines, with the copies issued by a GPU kernel on MI300X, MI325X, MI350X
-and MI355X; otherwise it uses NCCL (`--parallel_vae_halo`). A GroupNorm
+and MI355X; otherwise it uses NCCL (`--parallel_vae_halo`). With
+`--ulysses_a2a sdma` at `--ulysses_degree 2`, the SDMA copies are issued the way the
+Ulysses copies are
+([`--ulysses_sdma_kernel_issue`](../runner/communication.md#sdma-ulysses-transport)). A GroupNorm
 all-gathers each band's per-group mean and variance, so every rank normalizes
 with the whole image's statistics. The
 mid-block attention gathers keys and values at latent resolution, and the decoded

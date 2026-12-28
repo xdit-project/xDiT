@@ -84,34 +84,46 @@ def test_each_block_clears_only_video_padding_and_resets_on_a_divisible_forward(
             torch.testing.assert_close(audio, raw_audio)
 
 
+@pytest.mark.parametrize("masked", [False, True], ids=["sharded keys", "gathered for a mask"])
 @pytest.mark.parametrize(
     "processor_cls", [ltx2.xFuserLTX2AudioVideoAttnProcessor, ltx2.xFuserLTX2PerturbedAttnProcessor]
 )
 @pytest.mark.parametrize("rope_type", ["interleaved", "split"])
+# 12 video tokens on 4 ranks: none padded, the last rank's half, and the whole of the last rank's.
+@pytest.mark.parametrize("valid_len", [12, 11, 9])
 @torch.no_grad()
-def test_gathered_video_attention_excludes_pad_keys_and_uses_the_next_real_length(
-    monkeypatch, processor_cls, rope_type
+def test_the_audio_attends_over_the_video_of_every_rank_without_its_padding(
+    monkeypatch, processor_cls, rope_type, masked, valid_len
 ):
+    world, shard = 4, 3
     generator = torch.Generator().manual_seed(3)
-    queries = torch.randn(1, 2, 16, generator=generator)
-    full_video = torch.randn(1, 4, 16, generator=generator)
-    full_video[:, -1] = 50
-    shape = (1, 4, 16) if rope_type == "interleaved" else (1, 2, 4, 4)
-    cos, sin = torch.ones(shape), torch.zeros(shape)
+    queries = torch.randn(2, 2, 16, generator=generator)
+    video = 3 * torch.randn(2, world * shard, 16, generator=generator)
+    video[:, valid_len:] = 50
+    shape = (2, world * shard, 16) if rope_type == "interleaved" else (2, 2, world * shard, 4)
+    angles = torch.randn(shape, generator=generator)
+    if rope_type == "interleaved":
+        angles = angles[..., ::2].repeat_interleave(2, dim=-1)
+    cos, sin = angles.cos(), angles.sin()
 
-    def gather(x, dim):
-        if dim == 1:
-            return full_video
-        return cos if x.any() else sin
+    # The ranks run in turn: a first round records what each one sends, a second one receives it.
+    rank, sent, received = 0, [], None
 
-    monkeypatch.setattr(ltx2, "get_sp_group", lambda: SimpleNamespace(all_gather=gather))
+    def all_gather(x, dim):
+        sent[-1].append(x.clone())
+        if received is None:
+            return torch.cat([x] * world, dim=dim)
+        return torch.cat([calls[len(sent[-1]) - 1] for calls in received], dim=dim)
+
+    monkeypatch.setattr(ltx2, "get_sp_group", lambda: SimpleNamespace(all_gather=all_gather))
+    monkeypatch.setattr(ltx2, "get_sequence_parallel_world_size", lambda: world)
+    monkeypatch.setattr(ltx2, "get_sequence_parallel_rank", lambda: rank)
     monkeypatch.setattr(
         "xfuser.model_executor.layers.usp.get_runtime_state",
         lambda: SimpleNamespace(attention_backend=AttentionBackendType.SDPA_MATH),
     )
-    kwargs = {"valid_kv_len": 3}
+    kwargs = {"valid_kv_len": None if valid_len == world * shard else valid_len}
     processor = processor_cls(use_parallel_attention=False, gather_kv=True, attention_kwargs=kwargs)
-    unpadded = processor_cls(use_parallel_attention=False)
     attn = SimpleNamespace(
         heads=2,
         rope_type=rope_type,
@@ -122,21 +134,36 @@ def test_gathered_video_attention_excludes_pad_keys_and_uses_the_next_real_lengt
         norm_q=torch.nn.Identity(),
         norm_k=torch.nn.Identity(),
         to_out=[torch.nn.Identity(), torch.nn.Identity()],
+        prepare_attention_mask=lambda mask, length, batch: mask,
     )
-    for valid_len in (3, 4):
-        kwargs["valid_kv_len"] = valid_len if valid_len < 4 else None
-        out = processor(
-            attn,
-            queries,
-            encoder_hidden_states=full_video[:, 2:],
-            query_rotary_emb=(cos[..., :2, :], sin[..., :2, :]),
-            key_rotary_emb=(cos[..., 2:, :], sin[..., 2:, :]),
-        )
-        expected = unpadded(
-            attn,
-            queries,
-            encoder_hidden_states=full_video[:, :valid_len],
-            query_rotary_emb=(cos[..., :2, :], sin[..., :2, :]),
-            key_rotary_emb=(cos[..., :valid_len, :], sin[..., :valid_len, :]),
-        )
-        torch.testing.assert_close(out, expected)
+    mask = torch.zeros(4, 2, valid_len) if masked else None
+    query_rotary_emb = (cos[..., :2, :], sin[..., :2, :])
+    for _ in range(2):
+        received, sent = sent or None, []
+        outputs = []
+        for rank in range(world):
+            sent.append([])
+            rows = slice(rank * shard, (rank + 1) * shard)
+            outputs.append(
+                processor(
+                    attn,
+                    queries,
+                    encoder_hidden_states=video[:, rows],
+                    attention_mask=mask,
+                    query_rotary_emb=query_rotary_emb,
+                    key_rotary_emb=(cos[..., rows, :], sin[..., rows, :]),
+                )
+            )
+    expected = processor_cls(use_parallel_attention=False)(
+        attn,
+        queries,
+        encoder_hidden_states=video[:, :valid_len],
+        query_rotary_emb=query_rotary_emb,
+        key_rotary_emb=(cos[..., :valid_len, :], sin[..., :valid_len, :]),
+    )
+    for output in outputs:
+        torch.testing.assert_close(output, expected)
+        assert torch.equal(output, outputs[0])  # the ranks' audio streams stay the same
+    if not masked:
+        # The outputs and their weights, not the video.
+        assert [tuple(x.shape) for x in sent[0]] == [(1, 2, 2, 2, 8 + 1)]

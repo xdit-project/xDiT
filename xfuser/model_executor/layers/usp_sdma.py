@@ -26,10 +26,11 @@ compiles the transformer in Inductor's deterministic mode without persistent red
 compiled first. The ops are also tagged cudagraph_unsafe, so a model compiled with
 graphs some other way runs them between graph partitions.
 
-With --ulysses_sdma_kernel_issue a kernel on the compute stream issues the copies instead
-(sdma/transport.py). A CUDA graph then captures a call like any other kernels and replays it,
-so the transformer keeps its graphs, and the call goes through a second registration of the
-ops without the tag.
+Where a kernel on the compute stream issues the copies instead (sdma/transport.py), a CUDA
+graph captures a call like any other kernels and replays it, so the transformer keeps its
+graphs, and the call goes through a second registration of the ops without the tag.
+--ulysses_sdma_kernel_issue says who issues them: on, a kernel; off, the host; auto, the
+default, a kernel where every rank can (`resolve_kernel_issue`, at startup), else the host.
 
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, the PipeFusion KV cache, head
@@ -58,11 +59,12 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_runtime_state,
     get_ulysses_parallel_world_size,
+    get_world_group,
     is_attention2d_enabled,
     runtime_state_is_initialized,
 )
 import xfuser.core.distributed.fp8_comms as fp8
-from xfuser.core.distributed.sdma import ulysses
+from xfuser.core.distributed.sdma import transport, ulysses
 from xfuser.core.utils.runner_utils import log
 from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.transposed_linear import TransposedLinear
@@ -78,6 +80,9 @@ _UNFORWARDED_KWARGS = ("attn_mask", "pre_quantized", "q_descale", "k_descale", "
 
 _DEFAULT = UlyssesA2AConfig()
 _warned = set()
+# Whether a kernel can issue every rank's sends, for --ulysses_sdma_kernel_issue auto: None until
+# `resolve_kernel_issue` has asked, once per process.
+_kernel_issue_available: Optional[bool] = None
 # The same compilation without CUDA graphs.
 _WITHOUT_CUDAGRAPHS = {"reduce-overhead": "default", "max-autotune": "max-autotune-no-cudagraphs"}
 
@@ -111,19 +116,70 @@ def overlap_qkv() -> bool:
     return selected() and _config().overlap_qkv
 
 
+def _kernel_issues(a2a: UlyssesA2AConfig) -> bool:
+    """Whether a kernel issues the sends under `a2a`'s --ulysses_sdma_kernel_issue: on, or auto once
+    `resolve_kernel_issue` found that a kernel can (until it has asked, the host). Every reader of
+    the setting asks this: it is a string, and each of its values is true."""
+    return a2a.kernel_issue == "on" or (a2a.kernel_issue == "auto" and bool(_kernel_issue_available))
+
+
 def kernel_issued() -> bool:
-    """Whether a kernel on the compute stream issues the SDMA copies (--ulysses_sdma_kernel_issue),
-    so that a CUDA graph replays them, rather than the host."""
-    return uses_sdma() and _config().kernel_issue
+    """Whether a kernel on the compute stream issues the SDMA copies, so that a CUDA graph replays
+    them, rather than the host (`_kernel_issues`)."""
+    return uses_sdma() and _kernel_issues(_config())
+
+
+def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
+    """Decide --ulysses_sdma_kernel_issue auto for this process, once. The runner calls this before
+    its loader asks `issues_from_host` (xFuserModel.initialize); the runtime state, when it is
+    created, before compilation or a call reads `kernel_issued`. A kernel issues the sends
+    where it can on every rank (transport.kernel_issue_unavailable); else the host does, and each
+    rank warns once why. Only SDMA over more than one Ulysses rank sends anything, so only then does
+    it ask.
+
+    Asking is collective over all ranks; every rank asks, as the condition reads only the config.
+    The ranks agree on one way: a mix of ways across ranks is untested. transport.group_for refuses
+    a change of way only within one process, so it would not catch a mix."""
+    global _kernel_issue_available
+    if config.mode != "sdma" or config.kernel_issue != "auto" or ulysses_degree <= 1:
+        return
+    if _kernel_issue_available is not None:
+        return
+    reasons = [transport.kernel_issue_unavailable()]
+    if dist.is_initialized():
+        # Over the world's gloo group: a first collective on the default group would set up a
+        # device communicator of its own, which holds device memory for the rest of the run.
+        world = get_world_group()
+        mine, reasons = reasons[0], [None] * world.world_size
+        dist.all_gather_object(reasons, mine, group=world.cpu_group)
+    _kernel_issue_available = all(why is None for why in reasons)
+    if _kernel_issue_available:
+        log("--ulysses_sdma_kernel_issue auto: a kernel issues the SDMA sends.")
+        return
+    ranks: Dict[str, List[str]] = {}
+    for rank, why in enumerate(reasons):
+        if why is not None:
+            ranks.setdefault(why, []).append(str(rank))
+    whys = "; ".join(f"rank{'s' * (len(which) > 1)} {', '.join(which)}: {why}" for why, which in ranks.items())
+    logger.warning(f"--ulysses_sdma_kernel_issue auto: the SDMA sends are issued from the host: {whys}")
+
+
+def issues_from_host(a2a: Optional[UlyssesA2AConfig] = None, ulysses_degree: Optional[int] = None) -> bool:
+    """Whether the transport issues its copies from the host, across more than one Ulysses rank:
+    SDMA whose sends no kernel issues (`_kernel_issues`). The runtime config's options by default;
+    the runner passes its own config's before the runtime state exists, to know whether the
+    transformer will compile with CUDA graphs (xFuserModel._transformer_records_cudagraphs)."""
+    a2a = a2a or _config()
+    if a2a.mode != "sdma" or _kernel_issues(a2a):
+        return False
+    return (get_ulysses_parallel_world_size() if ulysses_degree is None else ulysses_degree) > 1
 
 
 def compile_mode(mode: str) -> str:
     """The torch.compile mode for a component whose Ulysses attention takes this path: without
     CUDA graphs when the transport issues its copies from the host. With graphs, Inductor runs
     the ops between graph partitions, which costs a step more than the graphs save."""
-    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or kernel_issued():
-        return mode
-    if get_ulysses_parallel_world_size() <= 1:
+    if mode not in _WITHOUT_CUDAGRAPHS or not issues_from_host():
         return mode
     warn_once(logger, f"--ulysses_a2a sdma: compiling the transformer with mode {_WITHOUT_CUDAGRAPHS[mode]!r}.")
     return _WITHOUT_CUDAGRAPHS[mode]

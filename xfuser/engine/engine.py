@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime
+import gc
 import os
 import pickle
 import time
@@ -78,9 +79,9 @@ class Session:
 
 
 def _model_registry() -> dict:
-    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+    from xfuser.model_executor.models.runner_models.base_model import platform_model_registry
 
-    return MODEL_REGISTRY
+    return platform_model_registry()
 
 
 def resolve_model_class(name: str):
@@ -162,9 +163,13 @@ class InferenceEngine:
         self._profiler = profiler
 
     def destroy(self) -> None:
-        """Release the process groups of this rank, after ``shutdown`` or ``worker_loop`` has returned."""
+        """Release the model and process groups of this rank, after ``shutdown`` or ``worker_loop`` has returned."""
         from xfuser.core.distributed import get_runtime_state, runtime_state_is_initialized
 
+        # CUDA graphs can hold collectives, and destroying a communicator they still use hangs.
+        torch.compiler.reset()
+        self.model = None
+        gc.collect()
         if self._control_group is not None:
             dist.destroy_process_group(self._control_group)
             self._control_group = None

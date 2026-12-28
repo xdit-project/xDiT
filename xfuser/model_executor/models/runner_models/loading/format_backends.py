@@ -575,6 +575,9 @@ class FormatBackendAdapter:
     serialization = "torchao_version_dependent"
     min_layer_size = 0
     supports_precision_overrides = False
+    # As Fp8BackendAdapter.keeps_bf16_off_host: every format backend keeps the one-rank limit of the
+    # eager per-block fill.
+    keeps_bf16_off_host = False
 
     def __init__(
         self,
@@ -1198,8 +1201,13 @@ def plan_eager_blockwise_fallback(
     world_size: int,
     standard_loader: bool,
     offload_requested: bool,
+    keeps_bf16_off_host: bool = False,
 ) -> EagerBlockwisePlan:
-    """Decide whether an eager post-load fallback can use local block filling."""
+    """Decide whether an eager post-load fallback can use local block filling.
+
+    keeps_bf16_off_host: the adapter's Fp8BackendAdapter.keeps_bf16_off_host, which lifts the one-rank
+    limit; every rank then fills its own transformer.
+    """
 
     if getattr(prepared.descriptor, "requested_format", None) in {
         "a6w4",
@@ -1208,7 +1216,7 @@ def plan_eager_blockwise_fallback(
         return EagerBlockwisePlan(False, "A6W4 requires ordinary eager post-load conversion")
     if prepared.descriptor.materialization_mode != "post_load":
         return EagerBlockwisePlan(False, "native loading already owns materialization")
-    if world_size != 1:
+    if world_size != 1 and not keeps_bf16_off_host:
         return EagerBlockwisePlan(False, "local blockwise loading requires one rank")
     if not standard_loader:
         return EagerBlockwisePlan(False, "loader does not expose the standard checkpoint seam")

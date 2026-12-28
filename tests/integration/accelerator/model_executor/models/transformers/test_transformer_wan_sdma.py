@@ -27,11 +27,13 @@ def _setup(rank, world_size, init_method):
 
 
 def _configure(mode, head_groups, **options):
-    """Make these the runtime's Ulysses all-to-all options (--ulysses_a2a, --ulysses_sdma_*)."""
+    """Make these the runtime's Ulysses all-to-all options (--ulysses_a2a, --ulysses_sdma_*); the host
+    issues the sends unless `options` say otherwise."""
     from xfuser.config.ulysses_a2a import UlyssesA2AConfig
     from xfuser.core.distributed import get_runtime_state
 
-    get_runtime_state().runtime_config.ulysses_a2a = UlyssesA2AConfig(mode, head_groups, **options)
+    config = UlyssesA2AConfig(mode, head_groups, **{"kernel_issue": "off", **options})
+    get_runtime_state().runtime_config.ulysses_a2a = config
 
 
 def _processor_worker(rank, world_size, init_method, backend):

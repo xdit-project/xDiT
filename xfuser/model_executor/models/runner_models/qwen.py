@@ -20,9 +20,10 @@ from xfuser.model_executor.models.runner_models.base_model import (
 )
 from xfuser import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
-from xfuser.core.distributed import get_runtime_state
+from xfuser.core.distributed import get_runtime_state, get_ulysses_parallel_world_size
 from xfuser.core.utils.runner_utils import log
 from xfuser.envs import PACKAGES_CHECKER
+from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     STANDARD_LOAD_ROUTES,
@@ -100,6 +101,13 @@ class _SingleFrameVAEMixin:
 
         self._vae_manager.fold_single_frame_convs(self._decoding_vaes(), (QwenImageCausalConv3d,))
         super()._enable_options()
+
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True}
 
 
 @register_model("Qwen/Qwen-Image-Edit-2511")
@@ -479,6 +487,9 @@ class xFuserQwenImage21Model(xFuserModel):
                 "--parallel_vae_impl sharded (not with group or sequential CPU offload)."
             )
 
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        return True
+
     def _fuses_projections(self) -> bool:
         # RDNA4 is not measured.
         return not PACKAGES_CHECKER._on_rdna4()
@@ -544,6 +555,9 @@ class xFuserQwenImage21Model(xFuserModel):
         for block in blocks:
             block.attn.set_processor(xFuserQwenImage21AttnProcessor())
         log(f"Qwen-Image-2.1: decode attention uses {get_runtime_state().attention_backend.name}.")
+        if usp_sdma.selected() and get_ulysses_parallel_world_size() > 1:
+            # Said here: the exchange is inside the compiled blocks, where Dynamo can drop a logging call.
+            usp_sdma.warn_fallback("Qwen-Image-2.1 does its own Ulysses exchange, which SDMA does not cover")
         if not self.config.use_torch_compile:
             log("Qwen-Image-2.1: block-causal prefill uses per-segment SDPA.")
 

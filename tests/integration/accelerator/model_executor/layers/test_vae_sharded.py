@@ -4,9 +4,10 @@ import pytest
 
 pytestmark = [pytest.mark.multi_gpu]
 
-# family -> latent shape after the batch; Qwen-Image-2.1 decodes one frame, the GroupNorm VAEs 2D images
+# family -> latent shape after the batch; the Qwen-Image VAEs decode one frame, the GroupNorm VAEs 2D images
 _LATENTS = {
     "wan": (16, 3, 16, 24),
+    "qwenimage": (16, 1, 16, 24),
     "qwenimage21": (16, 1, 16, 24),
     "hunyuanvideo15": (16, 3, 16, 24),
     "kl": (4, 16, 24),
@@ -19,10 +20,11 @@ def _small_vae(family):
     import torch
 
     torch.manual_seed(0)
-    if family == "wan":
-        from diffusers import AutoencoderKLWan
+    if family in ("wan", "qwenimage"):
+        from diffusers import AutoencoderKLQwenImage, AutoencoderKLWan
 
-        vae = AutoencoderKLWan(
+        cls = AutoencoderKLWan if family == "wan" else AutoencoderKLQwenImage
+        vae = cls(
             base_dim=32, z_dim=16, dim_mult=[1, 2, 4, 4], num_res_blocks=1, temperal_downsample=[False, True, True]
         )
     elif family == "hunyuanvideo15":

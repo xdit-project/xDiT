@@ -66,7 +66,7 @@ _PROFILE_RECIPES = {
             "e8m0_per_1x32",
             "f32_per_channel",
         ),
-        "attention_backend": "aiter_mxfp6",
+        "attention_backend": "aiter_f6f8",
         "archs": ("gfx950",),
         "v_pack": "default",
         "pad_multiple": 32,
@@ -77,7 +77,7 @@ _PROFILE_RECIPES = {
         "codecs": ("mxfp6", "mxfp6", "mxfp6_p"),
         "consumer_codecs": ("mxfp6", "mxfp6", "mxfp6"),
         "scale_modes": ("e8m0_per_1x32",) * 3,
-        "attention_backend": "aiter_f6f6",
+        "attention_backend": "aiter_mxfp6",
         "archs": ("gfx950",),
         "v_pack": "fp6_p",
         "pad_multiple": 32,
@@ -113,6 +113,7 @@ _PROFILE_RECIPES = {
 _BACKEND_PROFILES = {
     recipe["attention_backend"]: profile for profile, recipe in _PROFILE_RECIPES.items() if recipe.get("auto", True)
 }
+_BACKEND_PROFILES["aiter_f6f6"] = "mxfp6-mxfp6"
 _BACKEND_PROFILES["aiter_f4f4"] = "mxfp4-mxfp4"
 # Sol-Attn's per-tensor rows route and pool on their codes, so the input hop's packed operands
 # serve them as they serve the dense rows of the same formats: backend -> (profile, Sol recipe).
@@ -124,7 +125,10 @@ _BACKEND_PROFILES.update({backend: profile for backend, (profile, _) in _SOL_INP
 _SOL_MX_INPUT_REASON = "Sol-Attn's MX rows route on BF16 block means, which the packed input hop does not carry"
 _UNSUPPORTED_BACKEND_REASONS = {
     "aiter_mxfp4_sparge": "Attention A2A currently supports dense MHA-v4 only",
-    **{f"aiter_{recipe}_sol": _SOL_MX_INPUT_REASON for recipe in ("mxfp8", "f8f6", "mxfp6", "f6f6", "f6f4", "mxfp4")},
+    **{
+        f"aiter_{recipe}_sol": _SOL_MX_INPUT_REASON
+        for recipe in ("mxfp8", "f8f6", "f6f8", "mxfp6", "f6f6", "f6f4", "mxfp4")
+    },
 }
 
 

@@ -33,13 +33,16 @@ def _trailing_pad(batch, valid, padded):
     return {"indices_k": indices, "cu_seqlens_k": cu_seqlens, "max_seqlen_k": valid, "valid_kv_len": valid}
 
 
-def test_every_sol_recipe_is_one_selectable_backend():
-    """--attention_backend resolves by enum member, so each recipe needs exactly one, and every one
-    of them has to land on a recipe sol.py actually builds."""
+def test_every_sol_recipe_has_a_selectable_backend():
+    """--attention_backend resolves by enum member, so each recipe needs one, and every one
+    of them has to land on a recipe sol.py actually builds. F6F6 is another name for MXFP6."""
     from xfuser.core.attention.sparsity.sol import SOL_ATTN_RECIPES
 
-    recipes = [spec.impl.bound["recipe"] for spec in _sol_specs()]
+    recipes = [
+        spec.impl.bound["recipe"] for spec in _sol_specs() if spec.type is not AttentionBackendType.AITER_F6F6_SOL
+    ]
     assert sorted(recipes) == sorted(SOL_ATTN_RECIPES)
+    assert registry.get(AttentionBackendType.AITER_F6F6_SOL).impl.bound["recipe"] == "mxfp6"
 
 
 def test_sol_backends_are_head_balanced_and_never_a_ring_rank():
@@ -256,7 +259,7 @@ def test_the_backend_hands_the_tilt_rank_to_the_kernel(monkeypatch):
 @pytest.mark.parametrize(
     "backend,rank,match",
     [
-        (AttentionBackendType.AITER_MXFP6_SOL, 2, "no Sol-Attn 'mxfp6' row with the pooled value tilt"),
+        (AttentionBackendType.AITER_F6F8_SOL, 2, "no Sol-Attn 'f6f8' row with the pooled value tilt"),
         (AttentionBackendType.AITER_FP8_SOL, -1, "must be >= 0"),
     ],
 )

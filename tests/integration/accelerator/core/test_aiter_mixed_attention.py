@@ -161,8 +161,7 @@ def _require_mha_v4_aiter(backend_name, supported_arches=("gfx950",)):
     kernel_name = backend_name.removeprefix("AITER_").lower()
     kernel_names = [kernel_name]
     if backend_name == "AITER_F6F6":
-        # AITER's all-MXFP6 contract shares the generic MXFP6 code object;
-        # the V format selects MXFP6 rather than FP8 at launch.
+        # F6F6 is another name for MXFP6 and launches its object.
         kernel_names.append("mxfp6")
     if backend_name == "AITER_F4F4":
         # AITER commented its separate f4f4 row out; F4F4 launches the MXFP4 object.
@@ -204,6 +203,8 @@ def _require_mha_v4_recipe(backend_name):
             "AITER_BF16FP8",
             "AITER_MXFP8",
             "AITER_F8F6",
+            "AITER_F6F8",
+            "AITER_MXFP6",
             "AITER_F6F6",
             "AITER_F6F4",
             "AITER_MXFP4",
@@ -240,6 +241,8 @@ def test_aiter_mixed_attention_matches_sdpa(backend_name, sequence_length):
         "AITER_BF16FP8",
         "AITER_MXFP8",
         "AITER_F8F6",
+        "AITER_F6F8",
+        "AITER_MXFP6",
         "AITER_F6F6",
         "AITER_F6F4",
         "AITER_MXFP4",
@@ -249,6 +252,8 @@ def test_aiter_mixed_attention_matches_sdpa(backend_name, sequence_length):
 def test_aiter_mixed_attention_compiles_fullgraph(backend_name):
     _require_mha_v4_aiter(backend_name)
     _require_mha_v4_recipe(backend_name)
+    # Every case compiles the same code object, and Dynamo's recompile limit counts them together.
+    torch._dynamo.reset()
 
     attention_function = _impl(backend_name)
     shape = (1, 5, 128, 128)
@@ -321,6 +326,8 @@ def test_aiter_mxfp8_gqa_compiles_and_matches_sdpa():
         "AITER_BF16FP8",
         "AITER_MXFP8",
         "AITER_F8F6",
+        "AITER_F6F8",
+        "AITER_MXFP6",
         "AITER_F6F6",
         "AITER_F6F4",
         "AITER_MXFP4",
@@ -347,8 +354,8 @@ def test_aiter_mixed_attention_unequal_sequence_lengths(backend_name):
         "AITER_BF16FP8",
         "AITER_MXFP8",
         "AITER_F8F6",
+        "AITER_F6F8",
         "AITER_MXFP6",
-        "AITER_F6F6",
         "AITER_MXFP4",
     ],
 )
@@ -487,6 +494,8 @@ def test_mha_v4_refuses_several_packed_sequences():
         "AITER_BF16FP8",
         "AITER_MXFP8",
         "AITER_F8F6",
+        "AITER_F6F8",
+        "AITER_MXFP6",
         "AITER_F6F6",
         "AITER_F6F4",
         "AITER_MXFP4",
@@ -778,6 +787,7 @@ def test_mha_v4_falls_back_to_v3_off_head_dim_128(head_dim):
     [
         ("AITER_BF16", None),
         ("AITER_MXFP8", 0.99),
+        ("AITER_MXFP6", 0.99),
         ("AITER_F6F6", 0.99),
         ("AITER_MXFP4", 0.95),
         ("AITER_F4F4", 0.95),

@@ -68,9 +68,12 @@ def place_pipeline_components(loader) -> None:
     if loader.replicated_broadcast_load():
         loader.broadcast_fill_replicated(offload_requested)
 
+    # Each FP8 walk takes the targets whose adapter converts on its side of the device move. They differ
+    # from the run's adapter only under AITER's per-token GEMM, whose text encoders' targets are
+    # TorchAO's and convert after the move (QuantizationBackends.fp8_adapter_for).
     adapter = loader.backends.fp8
     if adapter is not None and adapter.converts_before_device_move:
-        _convert_fp8_on_host(loader, adapter, local_rank, offload_requested)
+        _convert_fp8_on_host(loader, local_rank, offload_requested)
 
     if not offload_requested:
         modules = [c for c in model.pipe.components.values() if isinstance(c, torch.nn.Module)]
@@ -97,8 +100,8 @@ def place_pipeline_components(loader) -> None:
 
     # FP4 setup owns its own hybrid FP8 path and any declared FP8-only modules, so the generic walk
     # would re-quantize inside the hybrid wrappers it just built.
-    if adapter is not None and not adapter.converts_before_device_move and not model.config.use_fp4_gemms:
-        _convert_fp8_on_device(loader, adapter, local_rank)
+    if adapter is not None and not model.config.use_fp4_gemms:
+        _convert_fp8_on_device(loader, local_rank)
 
     if model.config.use_int8_gemms:
         _convert_int8_on_device(loader, local_rank)
@@ -232,9 +235,17 @@ def setup_fp8_only_gemm_modules(loader, local_rank) -> None:
         )
 
 
-def _convert_fp8_on_host(loader, adapter, local_rank, offload_requested) -> None:
-    model = loader.model
+def _fp8_targets(loader, *, before_device_move):
+    """The FP8 targets, each with its adapter, that convert on this side of the device move."""
     for module_name in loader.quantization_plan.module_list():
+        adapter = loader.backends.fp8_adapter_for(module_name)
+        if adapter.converts_before_device_move == before_device_move:
+            yield module_name, adapter
+
+
+def _convert_fp8_on_host(loader, local_rank, offload_requested) -> None:
+    model = loader.model
+    for module_name, adapter in _fp8_targets(loader, before_device_move=True):
         convert, filter_fn = conversion_filter(
             module_name,
             loader.quantization_ledger.fp8_streaming_targets,
@@ -257,9 +268,9 @@ def _convert_fp8_on_host(loader, adapter, local_rank, offload_requested) -> None
             log(f"{module_name} already FP8 (streamed quantize-on-load); post-load walk no-op.")
 
 
-def _convert_fp8_on_device(loader, adapter, local_rank) -> None:
+def _convert_fp8_on_device(loader, local_rank) -> None:
     model = loader.model
-    for module_name in loader.quantization_plan.module_list():
+    for module_name, adapter in _fp8_targets(loader, before_device_move=False):
         component_name = module_name.partition(".")[0]
         convert, filter_fn = conversion_filter(
             module_name,

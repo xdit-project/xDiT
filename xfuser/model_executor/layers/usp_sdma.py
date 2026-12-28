@@ -30,8 +30,7 @@ Where a kernel on the compute stream issues the copies instead (sdma/transport.p
 graph captures a call like any other kernels and replays it, so the transformer keeps its
 graphs, and the call goes through a second registration of the ops without the tag.
 --ulysses_sdma_kernel_issue says who issues them: on, a kernel; off, the host; auto, the
-default, a kernel where every rank can (`resolve_kernel_issue`, when the runtime state is
-created), else the host.
+default, a kernel where every rank can (`resolve_kernel_issue`, at startup), else the host.
 
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, the PipeFusion KV cache, head
@@ -117,19 +116,23 @@ def overlap_qkv() -> bool:
     return selected() and _config().overlap_qkv
 
 
+def _kernel_issues(a2a: UlyssesA2AConfig) -> bool:
+    """Whether a kernel issues the sends under `a2a`'s --ulysses_sdma_kernel_issue: on, or auto once
+    `resolve_kernel_issue` found that a kernel can (until it has asked, the host). Every reader of
+    the setting asks this: it is a string, and each of its values is true."""
+    return a2a.kernel_issue == "on" or (a2a.kernel_issue == "auto" and bool(_kernel_issue_available))
+
+
 def kernel_issued() -> bool:
     """Whether a kernel on the compute stream issues the SDMA copies, so that a CUDA graph replays
-    them, rather than the host: --ulysses_sdma_kernel_issue on, or auto once `resolve_kernel_issue`
-    found that a kernel can (until it has asked, the host)."""
-    if not uses_sdma():
-        return False
-    setting = _config().kernel_issue
-    return setting == "on" or (setting == "auto" and bool(_kernel_issue_available))
+    them, rather than the host (`_kernel_issues`)."""
+    return uses_sdma() and _kernel_issues(_config())
 
 
 def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
-    """Decide --ulysses_sdma_kernel_issue auto for this process, once. The runtime state calls this
-    when it is created, before compilation or a call reads `kernel_issued`. A kernel issues the sends
+    """Decide --ulysses_sdma_kernel_issue auto for this process, once. The runner calls this before
+    its loader asks `issues_from_host` (xFuserModel.initialize); the runtime state, when it is
+    created, before compilation or a call reads `kernel_issued`. A kernel issues the sends
     where it can on every rank (transport.kernel_issue_unavailable); else the host does, and each
     rank warns once why. Only SDMA over more than one Ulysses rank sends anything, so only then does
     it ask.
@@ -161,13 +164,22 @@ def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
     logger.warning(f"--ulysses_sdma_kernel_issue auto: the SDMA sends are issued from the host: {whys}")
 
 
+def issues_from_host(a2a: Optional[UlyssesA2AConfig] = None, ulysses_degree: Optional[int] = None) -> bool:
+    """Whether the transport issues its copies from the host, across more than one Ulysses rank:
+    SDMA whose sends no kernel issues (`_kernel_issues`). The runtime config's options by default;
+    the runner passes its own config's before the runtime state exists, to know whether the
+    transformer will compile with CUDA graphs (xFuserModel._transformer_records_cudagraphs)."""
+    a2a = a2a or _config()
+    if a2a.mode != "sdma" or _kernel_issues(a2a):
+        return False
+    return (get_ulysses_parallel_world_size() if ulysses_degree is None else ulysses_degree) > 1
+
+
 def compile_mode(mode: str) -> str:
     """The torch.compile mode for a component whose Ulysses attention takes this path: without
     CUDA graphs when the transport issues its copies from the host. With graphs, Inductor runs
     the ops between graph partitions, which costs a step more than the graphs save."""
-    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or kernel_issued():
-        return mode
-    if get_ulysses_parallel_world_size() <= 1:
+    if mode not in _WITHOUT_CUDAGRAPHS or not issues_from_host():
         return mode
     warn_once(logger, f"--ulysses_a2a sdma: compiling the transformer with mode {_WITHOUT_CUDAGRAPHS[mode]!r}.")
     return _WITHOUT_CUDAGRAPHS[mode]

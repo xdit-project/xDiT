@@ -310,6 +310,7 @@ def test_parallel_setup_adapts_runtime_group_for_distvae():
 
 
 def test_sharded_setup_shards_the_wan_encoder_and_leaves_qwen_image_to_distvae():
+    pytest.importorskip("triton")
     from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
 
     def fake_vae(class_name):

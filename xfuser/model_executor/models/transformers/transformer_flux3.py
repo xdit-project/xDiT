@@ -25,7 +25,8 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.logger import init_logger, log_once
-from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers import fp8_per_token_ln_modulate, usp_sdma
+from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
 from xfuser.model_executor.models.transformers.transformers_utils import (
@@ -90,7 +91,17 @@ class xFuserFlux3AttnProcessor:
             raise NotImplementedError("FLUX.3 attention takes no mask.")
 
         query, key, value = _get_qkv_projections(attn, hidden_states)
+        return self.attend(attn, query, key, value, image_rotary_emb)
 
+    def attend(
+        self,
+        attn: Flux3Attention,
+        query: torch.Tensor,
+        key: torch.Tensor,
+        value: torch.Tensor,
+        image_rotary_emb: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+    ) -> torch.Tensor:
+        """The attention's output from its [b, s, heads * d] Q/K/V projections."""
         query = query.unflatten(-1, (attn.heads, -1))
         key = key.unflatten(-1, (attn.heads, -1))
         value = value.unflatten(-1, (attn.heads, -1))
@@ -119,6 +130,26 @@ class xFuserFlux3AttnProcessor:
         hidden_states = attn.to_out[0](hidden_states)
         hidden_states = attn.to_out[1](hidden_states)
         return hidden_states
+
+    def attention_and_feed_forward(
+        self,
+        attn: Flux3Attention,
+        ff: Flux3FeedForward,
+        hidden_states: torch.Tensor,
+        image_rotary_emb: Tuple[torch.Tensor, torch.Tensor],
+        x_scale: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The attention's output and `ff(hidden_states)`, one after the other as the block runs them.
+
+        With ``x_scale``, ``hidden_states`` is the FP8 codes [1, s, K] of that input and ``x_scale`` its row scales
+        [s, 1] (`fp8_per_token_ln_modulate`): the Q, K, V and gate-up GEMMs take them as they are."""
+        if x_scale is None:
+            return xFuserFlux3AttnProcessor.__call__(self, attn, hidden_states, None, image_rotary_emb), ff(
+                hidden_states
+            )
+        query, key, value = (m(hidden_states, x_scale) for m in (attn.to_q, attn.to_k, attn.to_v))
+        attn_output = self.attend(attn, query, key, value, image_rotary_emb)
+        return attn_output, ff.linear_out(ff.act_fn(ff.linear_in(hidden_states, x_scale)))
 
     @staticmethod
     def _norm_rope(attn, query, key, value, image_rotary_emb):
@@ -171,23 +202,26 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
         ff: Flux3FeedForward,
         hidden_states: torch.Tensor,
         image_rotary_emb: Tuple[torch.Tensor, torch.Tensor],
+        x_scale: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """The attention's output and `ff(hidden_states)`: with the feed-forward issued after the
         last send where the call takes the grouped path, else as the block runs them, the attention
-        and then the feed-forward."""
+        and then the feed-forward. ``x_scale``: as the base class's; every head group's GEMM and the
+        gate-up GEMM then take the same codes."""
         if not self.local:
 
             def beside(token):
                 # Flux3FeedForward.forward: the gate-up GEMM after the last send, the down GEMM in finish.
-                return ff.linear_out, ff.act_fn(usp_sdma.after(token, ff.linear_in, hidden_states))
+                return ff.linear_out, ff.act_fn(usp_sdma.after(token, ff.linear_in, hidden_states, x_scale))
 
-            grouped = self._grouped(attn, hidden_states, image_rotary_emb, beside)
+            grouped = self._grouped(attn, hidden_states, image_rotary_emb, beside, x_scale)
             if grouped is not None:
                 return grouped
-        return super().__call__(attn, hidden_states, None, image_rotary_emb), ff(hidden_states)
+        return super().attention_and_feed_forward(attn, ff, hidden_states, image_rotary_emb, x_scale)
 
-    def _grouped(self, attn, hidden_states, image_rotary_emb, beside=None):
-        """The attention's output on the grouped path (with `beside`'s as well), or None."""
+    def _grouped(self, attn, hidden_states, image_rotary_emb, beside=None, x_scale=None):
+        """The attention's output on the grouped path (with `beside`'s as well), or None. ``x_scale``: as
+        `attention_and_feed_forward`'s."""
         grouped = usp_sdma.grouped_qkv_attention(
             attn,
             hidden_states,
@@ -213,11 +247,12 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             if serves_fp8(hidden_states)
             else None,
             beside=beside,
+            x_scale=x_scale,
         )
         if grouped is None:
             return None
         out, beside_output = grouped if beside is not None else (grouped, None)
-        out = out.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype)
+        out = out.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype if x_scale is None else torch.bfloat16)
         out = attn.to_out[1](attn.to_out[0](out))
         return out if beside is None else (out, beside_output)
 
@@ -228,14 +263,17 @@ def _mode_block_forward(
     temb_mod: torch.Tensor,
     image_rotary_emb: Tuple[torch.Tensor, torch.Tensor],
 ) -> torch.Tensor:
-    """`Flux3ModeTransformerBlock.forward`, its attention and feed-forward from the SDMA processor."""
+    """`Flux3ModeTransformerBlock.forward`, its attention and feed-forward from the processor, which takes the
+    block's modulated input or its FP8 codes and row scales (`_fp8_input`)."""
     mod_shift, mod_scale, mod_gate = torch.chunk(temb_mod, 3, dim=-1)
 
-    norm_hidden_states = self.norm(hidden_states)
-    norm_hidden_states = (1 + mod_scale) * norm_hidden_states + mod_shift
+    norm_hidden_states, x_scale = _fp8_input(self, (hidden_states, temb_mod))
+    if x_scale is None:
+        norm_hidden_states = self.norm(hidden_states)
+        norm_hidden_states = (1 + mod_scale) * norm_hidden_states + mod_shift
 
     attn_output, ff_output = self.attn.processor.attention_and_feed_forward(
-        self.attn, self.ff, norm_hidden_states, image_rotary_emb
+        self.attn, self.ff, norm_hidden_states, image_rotary_emb, x_scale
     )
 
     return hidden_states + mod_gate * (attn_output + ff_output)
@@ -249,20 +287,22 @@ def _single_block_forward(
     temb_mod_context: torch.Tensor,
     image_rotary_emb: Tuple[torch.Tensor, torch.Tensor],
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """`Flux3SingleTransformerBlock.forward`, its attention and feed-forward from the SDMA processor."""
+    """`Flux3SingleTransformerBlock.forward`, as `_mode_block_forward`."""
     mod_shift, mod_scale, mod_gate = torch.chunk(temb_mod, 3, dim=-1)
     c_mod_shift, c_mod_scale, c_mod_gate = torch.chunk(temb_mod_context, 3, dim=-1)
 
-    norm_hidden_states = self.norm(hidden_states)
-    norm_hidden_states = (1 + mod_scale) * norm_hidden_states + mod_shift
+    combined, x_scale = _fp8_input(self, (encoder_hidden_states, temb_mod_context), (hidden_states, temb_mod))
+    if x_scale is None:
+        norm_hidden_states = self.norm(hidden_states)
+        norm_hidden_states = (1 + mod_scale) * norm_hidden_states + mod_shift
 
-    norm_encoder_hidden_states = self.norm(encoder_hidden_states)
-    norm_encoder_hidden_states = (1 + c_mod_scale) * norm_encoder_hidden_states + c_mod_shift
+        norm_encoder_hidden_states = self.norm(encoder_hidden_states)
+        norm_encoder_hidden_states = (1 + c_mod_scale) * norm_encoder_hidden_states + c_mod_shift
 
-    combined = torch.cat([norm_encoder_hidden_states, norm_hidden_states], dim=1)
+        combined = torch.cat([norm_encoder_hidden_states, norm_hidden_states], dim=1)
 
     attn_output, ff_output = self.attn.processor.attention_and_feed_forward(
-        self.attn, self.ff, combined, image_rotary_emb
+        self.attn, self.ff, combined, image_rotary_emb, x_scale
     )
     output = attn_output + ff_output
 
@@ -275,41 +315,119 @@ def _single_block_forward(
     return encoder_hidden_states, hidden_states
 
 
+_FORWARDS = {Flux3ModeTransformerBlock: _mode_block_forward, Flux3SingleTransformerBlock: _single_block_forward}
+
+
+def _takes_forward(block) -> bool:
+    """Whether a FLUX.3 block may run the forward above, which calls the processor and the
+    feed-forward's parts itself. So neither the attention nor the feed-forward may have module hooks,
+    and the feed-forward must be diffusers' own. Nor may a diffusers or accelerate hook wrap a
+    forward of the three, which binding the block's would replace or bypass."""
+    attn, ff = block.attn, block.ff
+    if type(ff) is not Flux3FeedForward or any(m._forward_hooks or m._forward_pre_hooks for m in (attn, ff)):
+        return False
+    return not any(hasattr(m, "_diffusers_hook") or hasattr(m, "_hf_hook") for m in (block, attn, ff))
+
+
+def _bind_forward(block) -> None:
+    # Bound per instance, as FLUX.1's fused single blocks: Module.__call__ resolves `self.forward` per call.
+    block.forward = _FORWARDS[type(block)].__get__(block, type(block))
+
+
 @usp_sdma.sdma_block(Flux3ModeTransformerBlock)
 @usp_sdma.sdma_block(Flux3SingleTransformerBlock)
 def _feed_forward_beside_attention(block) -> bool:
     """Set a FLUX.3 block up to issue its feed-forward after its attention's last SDMA send, where
-    `prepare` set the attention up to project Q/K/V per head group. The block's forward then calls
-    the processor and the feed-forward's parts itself, so neither the attention nor the
-    feed-forward may have module hooks, and the feed-forward must be diffusers' own. Nor may a
-    diffusers or accelerate hook wrap a forward of the three, which binding the block's would
-    replace or bypass."""
-    attn, ff = block.attn, block.ff
-    if not isinstance(attn.processor, xFuserFlux3SdmaAttnProcessor) or type(ff) is not Flux3FeedForward:
+    `prepare` set the attention up to project Q/K/V per head group."""
+    if not isinstance(block.attn.processor, xFuserFlux3SdmaAttnProcessor) or not _takes_forward(block):
         return False
-    if getattr(attn, "_xfuser_sdma_qkv_layout", None) is None:
+    if getattr(block.attn, "_xfuser_sdma_qkv_layout", None) is None:
         return False
-    if any(m._forward_hooks or m._forward_pre_hooks for m in (attn, ff)):
-        return False
-    if any(hasattr(m, "_diffusers_hook") or hasattr(m, "_hf_hook") for m in (block, attn, ff)):
-        return False
-    usp_sdma.order(ff.linear_in)
-    usp_sdma.order(ff.linear_out)
-    forward = _mode_block_forward if type(block) is Flux3ModeTransformerBlock else _single_block_forward
-    # Bound per instance, as FLUX.1's fused single blocks: Module.__call__ resolves `self.forward` per call.
-    block.forward = forward.__get__(block, type(block))
+    usp_sdma.order(block.ff.linear_in)
+    usp_sdma.order(block.ff.linear_out)
+    _bind_forward(block)
     return True
+
+
+def flux3_block_lists(transformer) -> tuple:
+    """The FLUX.3 block lists in execution order: the text, image and reference-image modes', then the joint one."""
+    return (
+        transformer.txt_mode_blocks,
+        transformer.mode_blocks["image"],
+        transformer.mode_blocks["image_cond"],
+        transformer.single_transformer_blocks,
+    )
 
 
 def flux3_attn_modules(transformer) -> list[torch.nn.Module]:
     """Return every FLUX.3 attention module that executes USP, in execution order."""
-    blocks = (
-        *transformer.txt_mode_blocks,
-        *transformer.mode_blocks["image"],
-        *transformer.mode_blocks["image_cond"],
-        *transformer.single_transformer_blocks,
-    )
-    return [block.attn for block in blocks]
+    return [block.attn for blocks in flux3_block_lists(transformer) for block in blocks]
+
+
+# --- The block's FP8 input from one kernel (XFUSER_FLUX3_LN_MOD_FP8) ---------------------------
+#
+# On per-token FP8 linears, the Q/K/V and gate-up GEMMs of a block each quantize the block's
+# LayerNorm-modulate output themselves. A block that `use_fp8_input_kernel` set up computes that output's
+# FP8 codes and row scales once (fp8_per_token_ln_modulate) and hands them to those GEMMs.
+
+
+def _fp8_input(block, *segments):
+    """The block's LayerNorm-modulated input as FP8 codes [1, rows, K] and row scales [rows, 1] from one kernel;
+    (None, None) where the block is not set up for it (`use_fp8_input_kernel`), the call is eager (the kernel
+    reproduces the compiled path), or a segment has more than one modulation row (a batch, or rows of the image and of
+    a reference). ``segments``: one or two (rows [1, n, K], modulation), in row order.
+
+    The graph allocates the codes and scales. Inductor takes an op's outputs as possibly unaligned when one of its
+    inputs may be, as a sequence-parallel shard of the rows is: an offset it cannot prove 16-byte aligned. The
+    projections computed from those outputs inherit that. Inductor then compiles the Q/K norm that reads them without
+    alignment hints, which sums in another order than in the stock block, whose LayerNorm output Inductor allocates."""
+    fp_fusion = getattr(block, "_xfuser_fp8_input_fusion", None)
+    if fp_fusion is None or not torch.compiler.is_compiling():
+        return None, None
+    # A rank's chunk of the joint sequence may hold no text rows, or only text rows.
+    segments = [(x, mod) for x, mod in segments if x.shape[1] > 0]
+    for x, mod in segments:
+        one_row = x.shape[0] == 1 and (mod.shape[1] == 1 or mod.stride(1) == 0)
+        if not one_row or x.dtype != torch.bfloat16 or mod.dtype != torch.bfloat16:
+            return None, None
+    rows, content = sum(x.shape[1] for x, _ in segments), segments[-1][0]
+    codes, scales = fp8_per_token_ln_modulate.empty_codes(rows, content.shape[-1], content.device)
+    args = [t for x, mod in reversed(segments) for t in (x, *torch.chunk(mod[0, 0], 3)[:2])]
+    args += [None] * (6 - len(args))
+    torch.ops.xfuser.fp8_per_token_ln_modulate(codes, scales, *args, block.norm.eps, fp_fusion)
+    return codes[None], scales
+
+
+def _fp8_input_block_reason(block) -> Optional[str]:
+    """Why ``block`` cannot take its FP8 input from the kernel, or None."""
+    if type(block) not in _FORWARDS:
+        return "not a FLUX.3 block of diffusers"
+    linears = (block.attn.to_q, block.attn.to_k, block.attn.to_v, block.ff.linear_in)
+    if not all(type(m) is xFuserFP8PerTokenLinear for m in linears):
+        return "its Q, K, V and gate-up projections are not per-token FP8 linears"
+    if any(m.weight_fp8.dtype != fp8_per_token_ln_modulate.FP8_DTYPE for m in linears):
+        return f"its FP8 weights are not {fp8_per_token_ln_modulate.FP8_DTYPE}"
+    return None if _takes_forward(block) else "it, its attention or its feed-forward has a hook"
+
+
+def use_fp8_input_kernel(blocks, options: Optional[dict] = None) -> tuple[int, Optional[str]]:
+    """Have each of ``blocks`` that can LayerNorm-modulate and quantize its input in one kernel under torch.compile,
+    its Q/K/V and gate-up GEMMs on those codes, where the kernel gives the bits of the stock path compiled with
+    ``options``, the transformer's (`fp8_per_token_ln_modulate.probe_reason`). Returns how many blocks it set up, and
+    why others keep their own quantizations (None when none does)."""
+    reasons = [_fp8_input_block_reason(block) for block in blocks]
+    taken = [block for block, reason in zip(blocks, reasons) if reason is None]
+    if taken:
+        # A FLUX.3 transformer's blocks have one width and eps.
+        norm, device = taken[0].norm, taken[0].attn.to_q.weight_fp8.device
+        reason = fp8_per_token_ln_modulate.probe_reason(norm.normalized_shape[0], norm.eps, device, options)
+        if reason is not None:
+            return 0, reason
+        fp_fusion = fp8_per_token_ln_modulate.contracts(options)
+        for block in taken:
+            block._xfuser_fp8_input_fusion = fp_fusion
+            _bind_forward(block)
+    return len(taken), next((reason for reason in reasons if reason is not None), None)
 
 
 class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):

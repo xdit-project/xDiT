@@ -77,6 +77,18 @@ an explicit YAML schedule cannot be combined with the simple schedule flags.
 Do not mix INT8 with other formats. Advanced target overrides require a
 profile with two precision formats.
 
+On `gfx950` with AITER's per-token FP8 and `--use_torch_compile`,
+`XFUSER_FLUX3_LN_MOD_FP8=1` computes each FLUX.3 block's LayerNorm, modulation
+and FP8 quantization of its input in one Triton kernel. The block's Q/K/V and
+gate-up GEMMs take its FP8 codes instead of quantizing that input themselves.
+
+- Before compiling, each GPU checks on probe rows that the codes and scales are
+  those of the path it replaces, bit for bit. Where they are not, and under CPU
+  offload or `--inductor_autotune_reductions`, the runner logs a warning and
+  the blocks keep their own quantizations.
+- Where a rank's rows span the image and a reference, the joint blocks also keep
+  their own quantizations, without a warning.
+
 ## Examples
 
 FP8 on RDNA 4, including the supported FLUX text encoder:

@@ -554,6 +554,9 @@ class xFuserModel(abc.ABC):
     # Z-Image pads Q/K/V heads, so divisibility of its real heads is not required.
     supports_ulysses_head_padding: bool = False
 
+    # The frame rates --frame_rate can select. Empty: the model generates at settings.fps only.
+    frame_rates: Tuple[float, ...] = ()
+
     # Lowest diffusers release this model is expected to run on, used only to name an
     # upgrade target when a load fails. It never gates a load, so a value above the
     # true minimum costs an over-stated recommendation and blocks nothing. A value
@@ -2203,6 +2206,14 @@ class xFuserModel(abc.ABC):
         """Validate input arguments. Can be overridden by subclasses."""
         if input_args["prompt"] is None and input_args["dataset_path"] is None:
             raise ValueError("Either 'prompt' or 'dataset_path' must be provided in input arguments.")
+
+        frame_rate = input_args.get("frame_rate")
+        if frame_rate is not None and frame_rate not in self.frame_rates:
+            rates = " or ".join(f"{rate:g}" for rate in self.frame_rates)
+            raise ValueError(
+                f"Model {self.settings.model_name} does not support --frame_rate {frame_rate:g}"
+                + (f"; it generates at {rates} fps." if rates else ".")
+            )
 
         if self.settings.resolution_divisor:
             if (

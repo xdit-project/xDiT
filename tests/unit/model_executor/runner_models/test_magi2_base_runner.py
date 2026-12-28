@@ -40,7 +40,6 @@ def test_refuses_degrees_that_do_not_divide_the_kv_heads(degree):
         ({"ring_degree": 2}, "ring_degree"),
         ({"gemm_quantization": "fp8"}, "does not support use_fp8_gemms"),
         ({"ulysses_a2a": "sdma"}, "--ulysses_a2a sdma"),
-        ({"use_torch_compile": True}, "--use_torch_compile"),
         ({"enable_sequential_cpu_offload": True}, "--enable_sequential_cpu_offload"),
     ],
 )

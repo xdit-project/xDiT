@@ -1,0 +1,215 @@
+"""MAGI-2's kernels against fp32 torch, and its sequence and expert parallelism against one device."""
+
+import functools
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+from tests.integration.accelerator._spawn import spawn_accelerator_ranks
+from xfuser.core.attention import registry
+from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.core.distributed import (
+    get_runtime_state,
+    init_distributed_environment,
+    initialize_model_parallel,
+    initialize_runtime_state,
+)
+from xfuser.model_executor.models.magi2_base import parallel, transformer
+from xfuser.model_executor.models.magi2_base.config import ModelConfig, MoEConfig
+from xfuser.model_executor.models.magi2_base.sequence import Sequence
+
+_BACKENDS = ("AITER_BF16", "AITER", "FLASH")
+
+# 3 MoE heads: padded with zero heads at every degree above 1 but 3.
+_CONFIG = ModelConfig(
+    num_layers=3,
+    hidden_size=512,
+    head_dim=128,
+    num_heads_q=8,
+    num_heads_kv=4,
+    text_in_channels=32,
+    intermediate_size=256,
+    mm_layers=(0,),
+    moe=MoEConfig(
+        num_experts=6,
+        top_k=2,
+        num_heads=3,
+        moe_layers=(1, 2),
+        expert_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+        modality_specific_expert_intermediate_size=64,
+        split_merge_intermediate_size=384,
+    ),
+)
+
+
+def _available():
+    return [name for name in _BACKENDS if registry.available(AttentionBackendType[name]) is None]
+
+
+def _use_backend(name):
+    get_runtime_state().attention_backend = AttentionBackendType[name]
+
+
+def _rel(value, reference):
+    return ((value.float() - reference.float()).norm() / reference.float().norm()).item()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _device():
+    if not torch.cuda.is_available():
+        pytest.skip("requires an accelerator")
+    pytest.importorskip("triton")
+
+
+@pytest.mark.parametrize("name", _BACKENDS)
+@pytest.mark.parametrize("valid", [23, 1500])
+def test_grouped_query_attention_with_sinks(monkeypatch, name, valid):
+    if name not in _available():
+        pytest.skip(f"{name} is unavailable")
+    select = functools.partial(transformer._get_attention_function, backend=AttentionBackendType[name])
+    monkeypatch.setattr(transformer, "_get_attention_function", select)
+    rows, heads, groups, dim = valid + 5, 16, 2, 128
+    generator = torch.Generator("cuda").manual_seed(0)
+    q, k, v = (
+        torch.randn(rows, h, dim, generator=generator, device="cuda").bfloat16() for h in (heads, groups, groups)
+    )
+    sinks = torch.linspace(2.0, 12.0, heads, device="cuda")
+
+    out = transformer.attention_with_sinks(q, k, v, sinks, valid)
+
+    keys, values = (t[:valid].float().repeat_interleave(heads // groups, 1) for t in (k, v))
+    logits = torch.einsum("shd,khd->hsk", q[:valid].float(), keys) * dim**-0.5
+    # The sink is one more key whose value is zero.
+    logits = torch.cat([logits, sinks[:, None, None].expand(-1, valid, 1)], dim=-1)
+    expected = torch.einsum("hsk,khd->shd", logits.softmax(-1)[..., :-1], values)
+    assert _rel(out[:valid], expected) < 1e-2
+    assert not out[valid:].any()
+
+
+@pytest.mark.parametrize("d_head", [128, 512])
+def test_routed_experts(monkeypatch, d_head):
+    """The MoE kernel against one dense GEMM per expert, at MAGI-2's head width and at the parallel test's."""
+    monkeypatch.setattr(parallel, "world_size", lambda: 1)
+    monkeypatch.setattr(parallel, "rank", lambda: 0)
+    rows, heads, experts, inner = 301, 2, 6, 64
+    config = MoEConfig(num_experts=experts, top_k=3, num_heads=heads, expert_intermediate_size=inner)
+    generator = torch.Generator("cuda").manual_seed(0)
+    moe = transformer.MultiHeadMoE(heads * d_head, config).cuda()
+    for parameter in moe.parameters():
+        parameter.data.normal_(0, parameter.shape[-2] ** -0.5, generator=generator)
+    moe.router.expert_bias.normal_(0, 0.1, generator=generator)
+    x = torch.randn(rows, heads * d_head, generator=generator, device="cuda").bfloat16()
+
+    with torch.no_grad():
+        out = moe(x)
+
+        expected = torch.zeros(rows, heads, d_head, device="cuda")
+        for h in range(heads):
+            own = slice(h * experts, (h + 1) * experts)
+            tokens = x.view(rows, heads, d_head)[:, h].float()
+            scores = torch.sigmoid(tokens @ moe.router.weight[own].T)
+            chosen = (scores + moe.router.expert_bias[own]).topk(3, dim=-1).indices
+            mask = torch.zeros_like(scores).scatter_(1, chosen, 1.0)
+            weights = F.normalize(scores * mask, p=1, dim=-1) * config.route_scale
+            for e in range(experts):
+                gate, up, down = (w[h * experts + e].float() for w in (moe.W_gate, moe.W_up, moe.W_down))
+                gate, up = (tokens @ gate).clamp(max=7), (tokens @ up).clamp(-7, 7)
+                expected[:, h] += weights[:, e, None] * ((gate * torch.sigmoid(1.702 * gate) * (up + 1)) @ down)
+    assert _rel(out.view_as(expected), expected) < 2e-2
+
+
+def test_compiled_pointwise_chains_match_eager():
+    generator = torch.Generator("cuda").manual_seed(0)
+    streams = torch.randn(301, 4, 64, generator=generator, device="cuda").bfloat16()
+    logits = torch.randn(301, 24, generator=generator, device="cuda") * 3
+    branch = torch.randn(301, 64, generator=generator, device="cuda").bfloat16()
+    outputs = []
+    try:
+        for compiled in (False, True):
+            transformer.compile_pointwise(compiled)
+            post, mix, mixed = transformer._mhc_mix_in(streams, logits)
+            outputs.append((post, mix, mixed, transformer._mhc_mix_out(streams, branch, post, mix)))
+    finally:
+        transformer.compile_pointwise(False)
+    for eager, fused in zip(*outputs):
+        assert eager.dtype == fused.dtype == torch.bfloat16
+        # The compiler can skip a BF16 round trip inside a chain, so the results agree to BF16 precision.
+        assert _rel(fused, eager) < 5e-3
+    # The residual mix is doubly stochastic.
+    torch.testing.assert_close(outputs[0][1].float().sum(-1), torch.ones(301, 4, device="cuda"), atol=1e-2, rtol=0)
+
+
+def _model(config, state=None):
+    """The model for this rank's degree, from one seeded single-rank state dict."""
+    model = transformer.Magi2Transformer(config).cuda().eval().requires_grad_(False)
+    if state is None:
+        generator = torch.Generator("cuda").manual_seed(0)
+        for name, value in model.state_dict().items():
+            if name.endswith("norm.weight"):
+                value.fill_(1.0)
+            elif value.dim() == 1:
+                value.normal_(0, 0.1, generator=generator)
+            else:
+                value.normal_(0, value.shape[-1] ** -0.5, generator=generator)
+        return model
+    for name, value in model.state_dict().items():
+        source = state[name]
+        if ".moe_mlp." in name:
+            # Head-major rows: every head for the router, this rank's for the experts, zeros for padded heads.
+            experts = config.moe.num_experts
+            moe = model.get_submodule(name.partition(".moe_mlp.")[0] + ".moe_mlp")
+            first = 0 if ".router." in name else moe.head_start * experts
+            source = source[first : first + value.shape[0]]
+            value.zero_()
+            value[: source.shape[0]].copy_(source)
+        else:
+            value.copy_(source)
+    return model
+
+
+def _forward(model, text_len):
+    generator = torch.Generator().manual_seed(1)
+    grid, audio_len = (2, 3, 5), 4
+    text = torch.randn(text_len, 32, generator=generator).cuda()
+    video, audio = (
+        torch.randn(48, *grid, generator=generator).cuda(),
+        torch.randn(audio_len, 64, generator=generator).cuda(),
+    )
+    seq = Sequence(grid=grid, fps=25.0, audio_len=audio_len, text=text, device=torch.device("cuda"))
+    out = seq.forward(model, video, torch.tensor([0.0, 0.7]), audio, 0.4)
+    return torch.cat([t.flatten() for t in out]), seq.total - seq.valid
+
+
+def _parallel_worker(rank, world_size, init_method):
+    torch.cuda.set_device(rank)
+    init_distributed_environment(world_size, rank, init_method, rank)
+    initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
+    initialize_runtime_state()
+    names = [name for name in _available() if name != "FLASH" or torch.version.hip is None]
+    assert names, "no attention backend with a log-sum-exp is available"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(parallel, "world_size", lambda: 1)
+        patch.setattr(parallel, "rank", lambda: 0)
+        single = _model(_CONFIG)
+        reference = {}
+        for name in names:
+            _use_backend(name)
+            reference[name] = [_forward(single, text_len)[0] for text_len in (7, 10)]
+    model, pads = _model(_CONFIG, single.state_dict()), set()
+    for name in names:
+        _use_backend(name)
+        for text_len, expected in zip((7, 10), reference[name]):
+            out, pad = _forward(model, text_len)
+            pads.add(pad)
+            error = _rel(out, expected)
+            assert error < 1.5e-2, f"{name}, {text_len} text rows, {pad} padded: {error}"
+    assert max(pads) > 0
+
+
+@pytest.mark.multi_gpu
+@pytest.mark.parametrize("world_size", [2, 4])
+def test_parallel_model_matches_one_device(tmp_path, world_size):
+    """Row counts the degree does not divide, and 3 MoE heads the degree does not divide."""
+    spawn_accelerator_ranks(_parallel_worker, tmp_path, world_size=world_size)

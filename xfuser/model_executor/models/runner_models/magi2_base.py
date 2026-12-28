@@ -49,9 +49,20 @@ class xFuserMagi2BaseModel(xFuserModel):
     attention_heads = 64
     attention_kv_heads = 8
     attention_head_dims = frozenset({128})
-    # The attention sinks need a dense backend that returns the log-sum-exp and takes grouped K/V heads.
+    # The attention sinks need a dense backend that returns the log-sum-exp and takes grouped K/V heads. BF16 is as
+    # accurate as the released code; the quantized MHA v4 formats trade accuracy for speed.
     supported_attn_backends = frozenset(
-        {AttentionBackendType.AITER, AttentionBackendType.AITER_BF16, AttentionBackendType.FLASH}
+        {
+            AttentionBackendType.FLASH,
+            AttentionBackendType.AITER,
+            AttentionBackendType.AITER_BF16,
+            AttentionBackendType.AITER_BF16FP8,
+            AttentionBackendType.AITER_MXFP8,
+            AttentionBackendType.AITER_F8F6,
+            AttentionBackendType.AITER_F6F6,
+            AttentionBackendType.AITER_F6F4,
+            AttentionBackendType.AITER_MXFP4,
+        }
     )
     unsupported_attn_backend_reason = "MAGI-2's attention sinks need a backend that returns the log-sum-exp."
     frame_rates = (25.0, 12.5)
@@ -79,7 +90,7 @@ class xFuserMagi2BaseModel(xFuserModel):
         super()._validate_config(config)
         if config.ulysses_a2a != "default":
             raise ValueError(f"MAGI-2 does not support --ulysses_a2a {config.ulysses_a2a}.")
-        for flag in ("use_torch_compile", "enable_sequential_cpu_offload", "enable_group_cpu_offload"):
+        for flag in ("enable_sequential_cpu_offload", "enable_group_cpu_offload"):
             if getattr(config, flag, False):
                 raise ValueError(f"MAGI-2 does not support --{flag}.")
 
@@ -151,6 +162,13 @@ class xFuserMagi2BaseModel(xFuserModel):
 
     def _enable_options(self) -> None:
         pass  # --enable_model_cpu_offload is applied while loading: it keeps the text encoder on the host
+
+    def _compile_model(self, input_args: dict) -> None:
+        """Fuse the transformer's pointwise chains. The GEMMs, attention and MoE kernels between them stay as they are."""
+        from xfuser.model_executor.models.magi2_base.transformer import compile_pointwise
+
+        compile_pointwise(True)
+        self._run_timed_pipe({**input_args, "num_inference_steps": 1})
 
     def _decoding_vaes(self):
         return []

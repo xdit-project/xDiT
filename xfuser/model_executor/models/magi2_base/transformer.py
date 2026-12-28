@@ -3,7 +3,7 @@
 # Licensed under the MAGI Model Community License Agreement v1.0 (LICENSE in this directory), not under the
 # license of the xDiT repository.
 # Modified for xDiT: attention on xDiT's backends, the routed experts on a fused grouped-GEMM kernel with their weights
-# in its layout, and the exchanges on xDiT's Ulysses group.
+# in its layout, the exchanges on xDiT's Ulysses group, and the FP32 pointwise chains in functions that can be compiled.
 
 """The MAGI-2 diffusion transformer.
 
@@ -22,6 +22,7 @@ parallel). Parameter names follow the released checkpoints.
 
 from __future__ import annotations
 
+import functools
 import math
 from typing import Optional
 
@@ -56,20 +57,49 @@ class ForwardContext:
         self.valid = valid
 
 
+_compile_pointwise = False
+
+
+def compile_pointwise(enabled: bool) -> None:
+    """Run the pointwise chains below as fused kernels (--use_torch_compile) or op by op."""
+    global _compile_pointwise
+    _compile_pointwise = enabled
+
+
+def _pointwise(fn):
+    """A chain of pointwise ops computed in FP32, which one compiled kernel can run. Row counts change with every
+    prompt and size, so the shapes are dynamic."""
+    compiled = torch.compile(fn, dynamic=True)
+
+    @functools.wraps(fn)
+    def call(*args):
+        return (compiled if _compile_pointwise else fn)(*args)
+
+    return call
+
+
+@_pointwise
+def _rms_scale(x: torch.Tensor, weight: Optional[torch.Tensor], eps: float, out_dtype: torch.dtype) -> torch.Tensor:
+    t = x.float()
+    t = t * torch.rsqrt(t.pow(2).mean(-1, keepdim=True) + eps)
+    return (t if weight is None else t * weight).to(out_dtype)
+
+
+def _row_weight(weight: torch.Tensor, sizes: list[int], x: torch.Tensor) -> torch.Tensor:
+    """A norm weight [E * dim] as fp32 that broadcasts over ``x`` [rows, ..., dim]: one row, or with several
+    modalities each modality-sorted row's own."""
+    w = weight.float().view(-1, x.shape[-1])
+    if w.shape[0] > 1:
+        w = w.repeat_interleave(torch.tensor(sizes, device=x.device), dim=0, output_size=x.shape[0])
+    return w.view(w.shape[0], *([1] * (x.dim() - 2)), x.shape[-1])
+
+
 def rms_norm(
     x: torch.Tensor, weight: Optional[torch.Tensor], sizes: list[int], eps: float, out_dtype: torch.dtype
 ) -> torch.Tensor:
     """RMSNorm over the last dim, unscaled if ``weight`` is None; a weight of several modalities [E * dim] applies to
     the modality-sorted rows of ``x`` by ``sizes``."""
-    t = x.float()
-    t = t * torch.rsqrt(t.pow(2).mean(-1, keepdim=True) + eps)
-    if weight is None:
-        return t.to(out_dtype)
-    w = weight.float().view(-1, x.shape[-1])
-    if w.shape[0] > 1:
-        w = w.repeat_interleave(torch.tensor(sizes, device=x.device), dim=0, output_size=x.shape[0])
-        w = w.view(x.shape[0], *([1] * (x.dim() - 2)), x.shape[-1])
-    return (t * w).to(out_dtype)
+    return _rms_scale(x, None if weight is None else _row_weight(weight, sizes, x), eps, out_dtype)
 
 
 class RMSNorm(nn.Module):
@@ -101,19 +131,22 @@ class GroupedLinear(nn.Module):
         return out
 
 
-def swiglu7_pair(gate: torch.Tensor, linear: torch.Tensor) -> torch.Tensor:
-    """Clamped SwiGLU, in fp32."""
-    gate, linear = gate.float().clamp(max=7.0), linear.float().clamp(-7.0, 7.0)
-    return gate * torch.sigmoid(1.702 * gate) * (linear + 1)
-
-
+@_pointwise
 def swiglu7(x: torch.Tensor) -> torch.Tensor:
-    """:func:`swiglu7_pair` of [gate | linear] features."""
-    return swiglu7_pair(*x.chunk(2, dim=-1))
+    """Clamped SwiGLU of [gate | linear] features, in fp32, rounded to the dtype of ``x``."""
+    gate, linear = x.chunk(2, dim=-1)
+    gate, linear = gate.float().clamp(max=7.0), linear.float().clamp(-7.0, 7.0)
+    return (gate * torch.sigmoid(1.702 * gate) * (linear + 1)).to(x.dtype)
 
 
-def apply_rope(x: torch.Tensor, rope: torch.Tensor) -> torch.Tensor:
-    """Rotate the first ``rope.shape[-1]`` features of ``x`` [rows, heads, head_dim] by each row's [sin | cos]."""
+@_pointwise
+def norm_rope(
+    x: torch.Tensor, weight: torch.Tensor, eps: float, order: torch.Tensor, rope: torch.Tensor
+) -> torch.Tensor:
+    """RMSNorm of ``x`` [rows, heads, head_dim] with per-row weights, its rows in ``order``, and the first
+    ``rope.shape[-1]`` features rotated by each row's [sin | cos]; fp32 throughout, rounded once to bf16."""
+    x = x.float()
+    x = (x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps) * weight)[order]
     half = rope.shape[-1] // 2
     sin, cos = rope.float()[:, None].tensor_split(2, -1)
     x1, x2, rest = x[..., :half], x[..., half : 2 * half], x[..., 2 * half :]
@@ -123,6 +156,19 @@ def apply_rope(x: torch.Tensor, rope: torch.Tensor) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 # Attention
 # ---------------------------------------------------------------------------
+
+
+@_pointwise
+def _scale_by_sinks(out: torch.Tensor, lse: torch.Tensor, sinks: torch.Tensor) -> torch.Tensor:
+    """out [H, S, D] of the softmax without sinks, lse [H, S] -> [S, H, D] with them."""
+    weight = torch.sigmoid(lse - sinks.float()[:, None])
+    return (out.float() * weight[..., None]).to(out.dtype).transpose(0, 1).contiguous()
+
+
+@_pointwise
+def _gate(out: torch.Tensor, order: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
+    """The attention output [rows, H, D] in ``order``, each head scaled by the sigmoid of its gate logit g [rows, H]."""
+    return (out[order].float() * torch.sigmoid(g)[..., None]).flatten(1).bfloat16()
 
 
 def attention_with_sinks(
@@ -141,8 +187,7 @@ def attention_with_sinks(
     )
     if lse is None:
         raise NotImplementedError("MAGI-2 needs an attention backend that returns the log-sum-exp of the logits")
-    weight = torch.sigmoid(lse[0] - sinks.float()[:, None])
-    out = (out[0].float() * weight[..., None]).to(q.dtype).transpose(0, 1)
+    out = _scale_by_sinks(out[0], lse[0], sinks)
     if valid == S:
         return out
     return torch.cat([out, out.new_zeros(S - valid, H, D)])
@@ -168,17 +213,16 @@ class Attention(nn.Module):
         g = self.linear_g(x.float(), ctx.sizes)
         q, k, v = self.linear_qkv(x, ctx.sizes).split([self.q_size, self.kv_size, self.kv_size], dim=1)
         # Norms run in the modality order, RoPE and attention in the sequence order.
-        q = apply_rope(self.q_norm(q.reshape(rows, H, D), ctx.sizes)[ctx.inv_perm], rope)
-        k = apply_rope(self.k_norm(k.reshape(rows, G, D), ctx.sizes)[ctx.inv_perm], rope)
+        q, k = q.reshape(rows, H, D), k.reshape(rows, G, D)
+        q = norm_rope(q, _row_weight(self.q_norm.weight, ctx.sizes, q), self.q_norm.eps, ctx.inv_perm, rope)
+        k = norm_rope(k, _row_weight(self.k_norm.weight, ctx.sizes, k), self.k_norm.eps, ctx.inv_perm, rope)
         v = v.reshape(rows, G, D)[ctx.inv_perm]
 
         q, k, v = parallel.seq_to_head(q, k, v)
         sinks = self.sinks.chunk(parallel.world_size(), dim=-1)[parallel.rank()]
         out = parallel.head_to_seq(attention_with_sinks(q, k, v, sinks, ctx.valid))
 
-        gate = torch.sigmoid(g).view(rows, H)
-        out = (out[ctx.perm].float() * gate.float()[..., None]).flatten(1).bfloat16()
-        return self.linear_proj(out, ctx.sizes)
+        return self.linear_proj(_gate(out, ctx.perm, g), ctx.sizes)
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +239,7 @@ class MLP(nn.Module):
 
     def forward(self, x: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         x = self.pre_norm(x, ctx.sizes)
-        return self.down_proj(swiglu7(self.gate_up_proj(x, ctx.sizes)).to(x.dtype), ctx.sizes)
+        return self.down_proj(swiglu7(self.gate_up_proj(x, ctx.sizes)), ctx.sizes)
 
 
 class MultiHeadMoE(nn.Module):
@@ -278,8 +322,8 @@ class MoELayer(nn.Module):
     def forward(self, x: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         x = self.pre_norm(x, ctx.sizes)
         routed = self.merge_linear(self.moe_mlp(self.split_linear(x)))
-        shared = self.shared_down_proj(swiglu7(self.shared_gate_up_proj(x)).to(x.dtype))
-        specific = swiglu7(self.modality_gate_up_proj(x, ctx.sizes)).to(x.dtype)
+        shared = self.shared_down_proj(swiglu7(self.shared_gate_up_proj(x)))
+        specific = swiglu7(self.modality_gate_up_proj(x, ctx.sizes))
         return routed + (shared + self.modality_down_proj(specific, ctx.sizes))
 
 
@@ -288,13 +332,34 @@ class MoELayer(nn.Module):
 # ---------------------------------------------------------------------------
 
 
+_SINKHORN_ITERS = 20
+_SINKHORN_EPS = 1e-12
+
+
+@_pointwise
+def _mhc_mix_in(s: torch.Tensor, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Streams s [T, n, c] and logits h [T, 2n + n * n] -> (h_post [T, n], h_res [T, n, n], branch input [T, c])."""
+    T, n = s.shape[0], s.shape[1]
+    pre, post, res = h.split([n, n, n * n], dim=-1)
+    m = torch.softmax(res.view(T, n, n), dim=-1) + _SINKHORN_EPS
+    for _ in range(_SINKHORN_ITERS):
+        m = m / (m.sum(dim=-2, keepdim=True) + _SINKHORN_EPS)
+        m = m / (m.sum(dim=-1, keepdim=True) + _SINKHORN_EPS)
+    mixed = (torch.sigmoid(pre).to(s.dtype).float()[..., None] * s.float()).sum(1)
+    return (2 * torch.sigmoid(post)).to(s.dtype), m.to(s.dtype), mixed.to(s.dtype)
+
+
+@_pointwise
+def _mhc_mix_out(s: torch.Tensor, out: torch.Tensor, h_post: torch.Tensor, h_res: torch.Tensor) -> torch.Tensor:
+    """sum_j h_res[i, j] * s[j] + h_post[i] * out, [T, n, c]."""
+    mixed = (h_res.float()[..., None] * s.float()[:, None]).sum(2)
+    return (mixed + h_post.float()[..., None] * out.float()[:, None]).to(s.dtype)
+
+
 class HyperConnection(nn.Module):
     """mHC around one branch: the ``n`` residual streams are mixed into the branch input (pre), and the branch output
     is spread back over them while the streams mix (post, res). One fp32 linear of the RMS-normalized streams gives
     the pre [n], post [n] and res [n * n] logits; res becomes a doubly stochastic mixing matrix by Sinkhorn."""
-
-    SINKHORN_ITERS = 20
-    EPS = 1e-12
 
     def __init__(self, n: int, c: int, num_modality: int) -> None:
         super().__init__()
@@ -304,21 +369,12 @@ class HyperConnection(nn.Module):
 
     def pre(self, s: torch.Tensor, ctx: ForwardContext) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Streams s [T, n, c] -> (h_post [T, n], h_res [T, n, n], branch input [T, c]), all in s's dtype."""
-        T, n = s.shape[0], self.n
         x = rms_norm(s.flatten(1), None, [], 1e-6, torch.float32)
-        h = self.proj(x, ctx.sizes) + self.bias
-        pre, post, res = h.split([n, n, n * n], dim=-1)
-        m = torch.softmax(res.view(T, n, n), dim=-1) + self.EPS
-        for _ in range(self.SINKHORN_ITERS):
-            m = m / (m.sum(dim=-2, keepdim=True) + self.EPS)
-            m = m / (m.sum(dim=-1, keepdim=True) + self.EPS)
-        mixed = torch.einsum("tn,tnc->tc", torch.sigmoid(pre).to(s.dtype).float(), s.float())
-        return (2 * torch.sigmoid(post)).to(s.dtype), m.to(s.dtype), mixed.to(s.dtype)
+        return _mhc_mix_in(s, self.proj(x, ctx.sizes) + self.bias)
 
     @staticmethod
     def post(s: torch.Tensor, out: torch.Tensor, h_post: torch.Tensor, h_res: torch.Tensor) -> torch.Tensor:
-        spread = torch.einsum("tn,tc->tnc", h_post.float(), out.float())
-        return (torch.einsum("tij,tjc->tic", h_res.float(), s.float()) + spread).to(s.dtype)
+        return _mhc_mix_out(s, out, h_post, h_res)
 
 
 class TransformerLayer(nn.Module):

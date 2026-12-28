@@ -6,7 +6,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.integration.accelerator._spawn import spawn_accelerator_ranks
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import (
@@ -210,6 +209,6 @@ def _parallel_worker(rank, world_size, init_method):
 
 @pytest.mark.multi_gpu
 @pytest.mark.parametrize("world_size", [2, 4])
-def test_parallel_model_matches_one_device(tmp_path, world_size):
+def test_parallel_model_matches_one_device(accelerator_ranks, world_size):
     """Row counts the degree does not divide, and 3 MoE heads the degree does not divide."""
-    spawn_accelerator_ranks(_parallel_worker, tmp_path, world_size=world_size)
+    accelerator_ranks(_parallel_worker, world_size=world_size)

@@ -119,7 +119,7 @@ class xFuserMagi2BaseModel(xFuserModel):
         from huggingface_hub import hf_hub_download, snapshot_download
 
         from xfuser.core.distributed.parallel_state import initialize_model_parallel, model_parallel_is_initialized
-        from xfuser.model_executor.models.magi2_base import loading
+        from xfuser.model_executor.models.magi2_base import loading, parallel
         from xfuser.model_executor.models.magi2_base.config import ModelConfig
         from xfuser.model_executor.models.magi2_base.pipeline import Magi2BasePipeline
 
@@ -131,7 +131,7 @@ class xFuserMagi2BaseModel(xFuserModel):
             initialize_model_parallel(sequence_parallel_degree=degree, ulysses_degree=degree)
         checkpoint = snapshot_download(self.settings.model_name)
         transformer = loading.load_model(ModelConfig(), checkpoint, device)
-        if dist.get_rank() != 0:
+        if not parallel.is_main():
             return Magi2BasePipeline(transformer, None, None, None, None, device)
 
         from xfuser.model_executor.models.magi2.model.vae2_2 import get_vae2_2
@@ -199,7 +199,7 @@ class xFuserMagi2BaseModel(xFuserModel):
             )
             for prompt in prompts
         ]
-        if clips[0] is None:  # only the first rank decodes
+        if clips[0] is None:  # only the last rank decodes
             return DiffusionOutput(pipe_args=input_args)
         return DiffusionOutput(videos=clips, pipe_args=input_args)
 

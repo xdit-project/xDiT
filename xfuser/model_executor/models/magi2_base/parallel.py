@@ -29,6 +29,11 @@ def rank() -> int:
     return get_ulysses_parallel_rank() if model_parallel_is_initialized() else 0
 
 
+def is_main() -> bool:
+    """Whether this rank holds the encoders and decoders: the last one, whose output and timing xDiT reports."""
+    return rank() == world_size() - 1
+
+
 def row_range(num_rows: int) -> tuple[int, int]:
     """[start, end) of this rank's share of ``num_rows`` rows, which must divide by the world size."""
     ws = world_size()

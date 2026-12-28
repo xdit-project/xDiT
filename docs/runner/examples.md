@@ -16,6 +16,37 @@ xdit --model Wan2.2-T2V \
     --ulysses_degree 8
 ```
 
+## MAGI-2 text or image to video with audio
+
+MAGI-2 has 482B parameters. In BF16 it needs eight accelerators with about 240 GB of memory each.
+
+The model code in `xfuser/model_executor/models/magi2_base/` and the weights are under the
+[MAGI Model Community License Agreement](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/magi2_base/LICENSE),
+not under the license of xDiT.
+
+```bash
+xdit --model MAGI-2 --ulysses_degree 8 --use_torch_compile \
+    --height 720 --width 1280 --num_frames 250 \
+    --prompt "$(cat caption.txt)" --output_directory ./output
+```
+
+- `--input_images` gives the first frame. The runner crops it to the output aspect ratio.
+- `--ulysses_degree` must be the number of processes, and it must divide 8.
+- `--height` and `--width` select one of the sizes that the model generates. At 720p: 1280x720, 720x1280, 1120x832,
+  832x1120, 960x960, or 1472x640. At 540p: 896x512, 512x896, 832x624, 624x832, 720x720, or 1120x480.
+- `--frame_rate` is 25 (default) or 12.5. The clip has at least `--num_frames` frames.
+- `--enable_model_cpu_offload` keeps the text encoder in host memory while the transformer runs.
+- `--use_torch_compile` compiles the operations between the attention, MoE, and matrix kernels.
+- The model samples in 16 steps without guidance. It refuses `--negative_prompt`, `--guidance_scale`, and
+  `--flow_shift`.
+
+The model expects long, structured captions, such as the
+[samples of the release](https://github.com/SandAI-org/MAGI-2/tree/main/assets). The runner uses the prompt as it is.
+Reference images, videos, and audio are not supported.
+
+On AMD Instinct MI350X and MI355X, the default attention backend is `AITER_BF16`. The quantized backends
+`AITER_BF16FP8`, `AITER_MXFP8`, `AITER_F8F6`, `AITER_F6F6`, `AITER_F6F4`, and `AITER_MXFP4` are faster and less accurate.
+
 ## MAGI-2 Preview text or image to video with audio
 
 Install xDiT in a Python 3.12

@@ -7,7 +7,7 @@
 
 """MAGI-2 end to end: prompt (+ first frame) -> video and audio latents -> frames and waveform.
 
-Every rank holds its share of the transformer and runs every denoising step. The first rank alone holds the text
+Every rank holds its share of the transformer and runs every denoising step. The last rank alone holds the text
 encoder and the VAEs: it encodes the request, broadcasts the conditions, and decodes the result.
 """
 
@@ -106,7 +106,7 @@ def denoise(
 
 class Magi2BasePipeline:
     """The transformer on every rank; ``text_encoder``, ``vae`` (Wan2.2, encodes the first frame), ``video_decoder``
-    (Turbo-VAED) and ``audio_decoder`` on the first rank, None on the others."""
+    (Turbo-VAED) and ``audio_decoder`` on the last rank, None on the others."""
 
     def __init__(self, transformer, text_encoder, vae, video_decoder, audio_decoder, device: torch.device) -> None:
         self.transformer, self.text_encoder, self.vae = transformer, text_encoder, vae
@@ -135,7 +135,7 @@ class Magi2BasePipeline:
     def _encode(self, prompt: str, image: Optional[Image.Image], height: int, width: int) -> dict:
         """The conditions of a request on every rank. An error on the encoding rank is raised on all of them."""
         box = [None]
-        if parallel.rank() == 0:
+        if parallel.is_main():
             try:
                 first_frame = None if image is None else self._encode_image(image, height, width).cpu()
                 box = [{"text": self.text_encoder.encode(prompt), "first_frame": first_frame}]
@@ -145,7 +145,8 @@ class Magi2BasePipeline:
                 box = [error]
         if parallel.world_size() > 1:
             group = get_ulysses_parallel_group()
-            dist.broadcast_object_list(box, src=dist.get_global_rank(group, 0), group=group)
+            main = dist.get_global_rank(group, parallel.world_size() - 1)
+            dist.broadcast_object_list(box, src=main, group=group)
         if isinstance(box[0], Exception):
             raise box[0]
         return box[0]
@@ -172,7 +173,7 @@ class Magi2BasePipeline:
         seed: int,
         image: Optional[Image.Image] = None,
     ) -> Optional[tuple[np.ndarray, torch.Tensor]]:
-        """Frames [T, H, W, 3] uint8 and the waveform [2, S] at 44.1 kHz on the first rank, None on the others."""
+        """Frames [T, H, W, 3] uint8 and the waveform [2, S] at 44.1 kHz on the last rank, None on the others."""
         device = self._execution_device
         T, A = latent_lengths(num_frames, fps)
         grid = (T, height // C.VAE_STRIDE[1], width // C.VAE_STRIDE[2])
@@ -187,6 +188,6 @@ class Magi2BasePipeline:
             steps=num_inference_steps,
         )
         del seq
-        if parallel.rank() != 0:
+        if not parallel.is_main():
             return None
         return self._decode_video(video, tail_frames(fps)), self.audio_decoder(audio).float().cpu()

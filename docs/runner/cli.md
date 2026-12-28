@@ -56,6 +56,7 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-height"></a><a id="--height"></a>`--height` `INT` | `None` | Output height in pixels. |
 | <a id="-width"></a><a id="--width"></a>`--width` `INT` | `None` | Output width in pixels. |
 | <a id="-num_frames"></a><a id="--num_frames"></a>`--num_frames` `INT` | `None` | Number of output video frames. |
+| <a id="-frame_rate"></a><a id="--frame_rate"></a>`--frame_rate` `FLOAT` | `None` | Frame rate to generate the video at, on models that support more than one. Default: the model's. |
 | <a id="-prompt"></a><a id="--prompt"></a>`--prompt` `[TEXT ...]` | `None` | Prompt for the model. |
 | <a id="-negative_prompt"></a><a id="--negative_prompt"></a>`--negative_prompt` `[TEXT ...]` | `None` | Negative prompt for the model. |
 | <a id="-num_inference_steps"></a><a id="--num_inference_steps"></a>`--num_inference_steps` `INT` | `None` | Number of inference steps. |

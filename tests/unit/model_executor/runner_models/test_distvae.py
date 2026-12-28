@@ -309,6 +309,32 @@ def test_parallel_setup_adapts_runtime_group_for_distvae():
     ]
 
 
+def test_sharded_setup_shards_the_wan_encoder_and_leaves_qwen_image_to_distvae():
+    from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
+
+    def fake_vae(class_name):
+        vae = type(class_name, (), {})()
+        vae.dtype, vae.config, vae.encoder = torch.bfloat16, SimpleNamespace(), nn.Identity()
+        return vae
+
+    wan, qwen = fake_vae("AutoencoderKLWan"), fake_vae("AutoencoderKLQwenImage")
+    device_group = object()
+    coordinator = SimpleNamespace(device_group=device_group, rank_in_group=0, world_size=2, ranks=[0, 1])
+    runner = _runner(use_parallel_vae=True, parallel_vae_impl="sharded", enable_group_cpu_offload=False)
+
+    with (
+        mock.patch.object(vae_manager, "get_vae_parallel_group", return_value=coordinator),
+        mock.patch.object(vae_sharded, "install", return_value="nccl") as install,
+        mock.patch.object(
+            vae_manager.vae_parallel, "parallelize_encoder", return_value="EncoderAdapter"
+        ) as parallelize_encoder,
+    ):
+        runner._vae_manager.setup_parallel_vae([wan, qwen])
+
+    assert [call.kwargs["encoder"] for call in install.call_args_list] == [True, False]
+    parallelize_encoder.assert_called_once_with(qwen, device_group)
+
+
 def test_parallel_setup_asks_for_tiling_when_only_whole_tiles_can_be_distributed():
     untiled = SimpleNamespace()
     coordinator = SimpleNamespace(device_group=object(), rank_in_group=0, world_size=2, ranks=[0, 1])

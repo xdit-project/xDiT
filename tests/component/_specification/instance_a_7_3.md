@@ -18,12 +18,12 @@ See [instance_a_7.md](instance_a_7.md)
    | 4 | An exception of `save_outputs()`, also `UnsupportedData` ([instance_a_5_4.md](instance_a_5_4.md): 5.4.4). Newly created partial files are unlinked (instance_a_5_4.md: 5.4.2). | - | REPLAY_WRITE_FAILED |
 
 2. **Record.** The rank writes `status=<failure> case=<case_id> call=<call_id> reason=<type>: <message>
-   traceback=<text>` when the failure occurs (RL100). `<type>` and `<message>` are the type and the message of the
-   exception, and `traceback=` has its formatted traceback, as CALL_EXCEPTION has, with the same reasons ([instance_a_5_5.md](instance_a_5_5.md): 5.5.3).
+   traceback=<text>` when the failure occurs (RL100). `exception_texts()` gives the texts of the
+   exception ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2.1), as for CALL_EXCEPTION, with the same reasons ([instance_a_5_5.md](instance_a_5_5.md): 5.5.3).
 3. **Order after a failure.**
    1. The record comes first. In instance_a_7_2.md: 7.2.4, it comes before the restore of the random-number states (instance_a_7_2.md: 7.2.4).
    2. Directly after the record, the rank synchronizes the device (RL65.2). If this synchronization raises, the rank
-      calls `end_with_exception(err, writer)` with its exception ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2), which ends the rank with exit code 1.
+      calls `end_with_exception(err, writer)` with its exception (instance_a_2_7.md: 2.7.2), which ends the rank with exit code 1.
       Reason for the record before the synchronization: a synchronization on a broken device can also hang, and the
       record must exist also then (RL65, rationale).
    3. In a replay of the inputs of A, once RL65.2 confirms the device is healthy (and after RNG restoration in instance_a_7_2.md: 7.2.4),

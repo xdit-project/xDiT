@@ -29,16 +29,14 @@ See [instance_a_5.md](instance_a_5.md)
 2. **Exceptions of the saves.** `save_inputs()` and `save_outputs()` raise `UnsupportedData` for the problems of the
    data, and `check_basename_length()` raises `ValueError` for a basename that is too long (instance_a_5_3.md: 5.3.2.1). The
    capture catches this `ValueError` around the call of `check_basename_length()` only, and the reason is its
-   message. `capture.py` turns every other `Exception` of a save into the reason of UNSUPPORTED, also an exception
-   that is not `UnsupportedData`, for example an `OSError` or an out-of-memory error. The reason then has the type and
-   the message of the exception, and the record also has the field `traceback=` with the formatted traceback of the
-   exception, as CALL_EXCEPTION has (item: 5.5.3). Reasons: HLS17.3 covers each call whose data the rank cannot dump,
+   message. `capture.py` turns every other `Exception` of a save into the reason of UNSUPPORTED. For `UnsupportedData`, the reason is the message of the exception, without its type and without `traceback=`. For each other exception, for example an `OSError` or an out-of-memory error, the reason is `<type>: <message>`, and the record also has the field `traceback=` with the formatted traceback of the
+   exception, as CALL_EXCEPTION has (item: 5.5.3). `exception_texts()` gives both texts, and the record has no `traceback=` if the second text is `None` ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2.1). Reasons: HLS17.3 covers each call whose data the rank cannot dump,
    and `call_started()` must not raise ([component_paths_5.md](component_paths_5.md): 5.5.4). An exception that is not a problem of the
    data can come from a defect of the harness or from the environment, and the traceback helps to find it ([requirements_HL.md](requirements_HL.md): HL80).
 3. **CALL_EXCEPTION** (RL60, RL65.1). The record is `status=CALL_EXCEPTION case=<case_id> call=<call_id>
-   reason=<type>: <message> traceback=<text>`, with the type and the message of the exception, as in the record
-   `exception=` ([instance_a_2_6.md](instance_a_2_6.md): 2.6.2). If the rank found a problem in RL60.2, the reason also names it, and the record replaces
-   UNSUPPORTED (RL60). The field `traceback=` has the formatted traceback of the exception. Reason for a separate
+   reason=<type>: <message> traceback=<text>`, with the texts of `exception_texts()` for the exception, as in the record
+   `exception=` ([instance_a_2_6.md](instance_a_2_6.md): 2.6.2). If the rank found a problem in RL60.2, the record replaces
+   UNSUPPORTED (RL60), and the reason is `<type>: <message>; inputs not saved: <problem>`, where `<problem>` is the reason that the UNSUPPORTED record would have. The field `traceback=` has only the formatted traceback of the exception of the call, also if the problem has a traceback of its own. Reason for a separate
    field: the traceback helps to debug the call (HL80), and the reason goes into the message of [requirements_PM.md](requirements_PM.md): PM70, where a long
    traceback would make the message hard to read.
 4. **Nested calls.** If an exception passes through several open calls of selected cases, each of them gets its own
@@ -46,5 +44,5 @@ See [instance_a_5.md](instance_a_5.md)
    synchronization of RL65.2 (RL60).
 5. **An exception that the pipeline does not handle.** After the record, the exception goes on to the caller, so the
    pipeline handles it as it does without the harness (RL60). If the pipeline does not handle it, the exception
-   leaves `runner.run()` and ends the rank through [instance_a_2_7.md](instance_a_2_7.md): 2.7.2: the record `exception=`, exit code 1, a crash
+   leaves `runner.run()` and ends the rank through instance_a_2_7.md: 2.7.2: the record `exception=`, exit code 1, a crash
    ([requirements_IA.md](requirements_IA.md): IA80). The call keeps CALL_EXCEPTION, which is settled (HLS16), so [requirements_TD.md](requirements_TD.md): TD120.2.2 appends nothing to it (instance_a_2_7.md: 2.7.5).

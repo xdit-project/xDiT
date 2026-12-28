@@ -3,16 +3,16 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4_launcher.md).
 
 1. **Type and goal.** `code`. Implement the work of the launcher before torchrun starts: the checks of the
-   environment, the check for rank logs that exist, the environment of TD130 ([requirements_TD.md](../requirements_TD.md)), the steps of HL120 ([requirements_HL.md](../requirements_HL.md)) that give the
+   environment, the check for rank logs that exist, the environment of [requirements_TD.md](../requirements_TD.md): TD130, the steps of [requirements_HL.md](../requirements_HL.md): HL120 that give the
    torchrun options, N and the runner flags, and the size check of the rank input.
 2. **Prerequisites.** Steps 05 (`ci_shared.py`), 13 (E13.6), 14 (`RankInput`, `weights_only_env.py`), 23 (E23.6),
-   29 (command builder), 32 (E32.5), 52 (E52.1, E52.5, E52.7, Q55.1, Q55.2). Step 37 (reader), if the location of
+   29 (command builder, `torchrun_grace_period()`), 32 (E32.5), 52 (E52.1, E52.5, E52.7, Q55.1, Q55.2). Step 37 (reader), if the location of
    E32.5 gives the launcher of B the check of N against A.
 3. **Target files.**
    1. `xDiT/tests/component/harness/launcher_preflight.py` (suggested).
    2. `<harness tests>/test_launcher_preflight.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: HL120, HL160, TD50, TD130, TD140, RL10 ([requirements_RL.md](../requirements_RL.md)).
+   1. Requirements: HL120, HL160, TD50, TD130, TD140, [requirements_RL.md](../requirements_RL.md): RL10.
    2. Up-to-date specification: [index.md](../index.md): 4.4.1;
       [test_definition_1.md](../test_definition_1.md): 1.9.6 and [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.5, 3.1.5.5, 3.1.6-3.1.7;
       [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1-2.2.3, 2.2.6, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.3.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5.
@@ -80,32 +80,33 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
        ([cli.py:206-210](../../../../xfuser/cli.py#L206-L210)), N, and the runner flags. When no argument sets
        `--master_port`, torchrun gets the default port 29500 of `xdit`
        (su_processes.md: 21).
-   12. **Rank input.** The launcher builds the `RankInput` (Step 14) from its input and the runner flags, serializes
-       it with `RankInput.to_json()`, and gets the torchrun command from the builder of Step 29
-       (instance_a_2_2.md: 2.2.1-2.2.3; su_processes.md: 11-12). An exception of a check of `RankInput` (the location of E13.6 gives the types) is an
+   12. **Rank input.** The launcher builds the `RankInput` (Step 14) from its input and the runner flags, and gives
+       this object to `torchrun_command()` of Step 29, which serializes and escapes it. The launcher does not serialize it again. The launcher starts the returned command without a change
+       (instance_a_2_2.md: 2.2.1-2.2.3; [processes_new.md](../processes_new.md): 1; su_processes.md: 12). An exception of a check of `RankInput` (the location of E13.6 gives the types) is an
        error of this step, with the result that the location of E52.1 gives for a failed check of the launcher
        input.
-   13. **Size check.** The launcher fails when the UTF-8 encoding of the `$`-escaped rank input has
+   13. **Size check.** The launcher fails when the UTF-8 encoding of the `$`-escaped rank input, the last argument of the returned command, has
        `os.sysconf("SC_PAGE_SIZE") * 32` bytes or more (instance_a_2_2.md: 2.2.2;
        su_processes.md: 18).
-   14. **N of A and B.** IB10 ([requirements_IB.md](../requirements_IB.md)) and HL120 require the same N for A and B. The location of E32.5 says where the check
+   14. **N of A and B.** [requirements_IB.md](../requirements_IB.md): IB10 and HL120 require the same N for A and B. The location of E32.5 says where the check
        is. If it gives the check to the launcher of B, this step compares N with the `world_size` of rank 0 of A,
        read with the reader of Step 37, and a difference is a launcher failure
        (su_processes.md: 19).
    15. Implementation need: the functions of this step get the instance, `config_dir`, the xDiT settings and the
        environment mapping as arguments. Rationale: the unit tests then need no launcher process and no transport
        of E52.1.
-   16. Not in this step: the decode of the launcher input, the start of torchrun and the import path of the ranks
-       (Step 58; E01.1); the torchrun argv, the `$` escape and the printed command (Step 29).
+   16. **Shutdown timeout of torchrun.** The launcher fails when `torchrun_grace_period()` of Step 29 raises `ValueError` for the environment that torchrun gets (processes_new.md: 3.3). The reason is the message of the exception. Step 58 uses the returned grace period.
+   17. Not in this step: the decode of the launcher input, the start of torchrun and the import path of the ranks
+       (Step 58; E01.1); the print of the command (Step 58); the torchrun argv and the `$` escape (Step 29).
 7. **Estimated production code lines.** About 125.
 8. **Required tests.**
    1. The environment checks (su_harness_tests_new_file.md: 18):
       `PYTHONOPTIMIZE` unset, empty and `0` pass, and `1` and `abc` fail; `PET_VIRTUAL_LOCAL_RANK` and
       `PET_MAX_RESTARTS` with `0` pass, and `1`, an empty value and `abc` fail; `TORCH_FORCE_WEIGHTS_ONLY_LOAD` with
-      `1`, `Y`, `yes` and `TRUE` fails, and `0` and an empty value pass. Each message names its variable.
+      `1`, `Y`, `yes` and `TRUE` fails, and `0` and an empty value pass. `PET_SHUTDOWN_TIMEOUT` with `abc` fails, and with `40` passes. Each message names its variable.
    2. TD130: each variable is set when it is not defined and kept when it is defined, for A and for B; A does not
       set `PYTORCH_ALLOC_CONF`. The test gives its own environment mapping, because
-      [conftest.py](../../../conftest.py) sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION` for the pytest process.
+      [conftest.py](../../harness/conftest.py) sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION` for the pytest process.
    3. Rank logs that exist: `A_rank_0.jsonl`, `A_rank_01.jsonl` and `A_rank_x.jsonl` stop A; the rank logs of B and
       the data files of A do not stop A; a `config_dir` whose path has the characters `[` and `]`.
    4. The steps of HL120 (su_harness_tests_new_file.md: 13): `nproc_per_node` in

@@ -148,3 +148,5 @@ These limitations have no future work item. Follow a title for the full descript
 ## 62 [Dataclass replay can change class-level defaults or invoke descriptor `__set__` on copy](known_limitations/62.md)
 
 ## 63 [Empty tensors lose shared zero-byte storage on read](known_limitations/63.md)
+
+## 64 [Some torchrun shutdown timeouts make the grace period unsuitable](known_limitations/64.md)

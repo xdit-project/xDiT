@@ -1,13 +1,13 @@
 # xDiT component test harness: specification
 
-This specification describes version 1 of a test harness for components of xDiT diffusion models. Start here. The documents in item: 6 give the details.
+This specification describes version 1 of a test harness for components of xDiT diffusion models. Start here. The documents in section: 6 give the details.
 
 ## 1. Priorities
 
 1. The requirements in the `requirements_<ID>.md` files, indexed by [requirements.md](requirements.md), and their appendix
    [requirements_appendix_a.md](requirements_appendix_a.md) have an absolute priority over any specification text.
    Where this specification conflicts with the requirements, the requirements apply.
-2. Up-to-date documents from item: 6.1 have an absolute priority over the outdated documents from item: 6.3.
+2. Up-to-date documents from section: 6.1 have an absolute priority over the outdated documents from section: 6.3.
 4. In version 1, the testing skill in [SKILL.md](../../../.github/skills/testing/SKILL.md) does not apply to the
    harness, to its tests, or to the xDiT changes of item: 2.2.4.
 
@@ -64,7 +64,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 ### 2.3 Not in version 1
 
 1. Compiled mode (UC11, [future_work/compiled_mode.md](future_work/compiled_mode.md)).
-2. Instance B1, a reference at world size 1 (UC11, [future_work/index.md](future_work/index.md)).
+2. Instance B1, a reference at world size 1 (UC11, future_work/index.md).
 3. Multiple input sets (UC11, [future_work/multiple_input_sets.md](future_work/multiple_input_sets.md)).
 4. Hardware other than MI355X (UC11).
 5. Benchmark scripts and determinism-check scripts. Version 1 only identifies the harness code that they will use
@@ -219,9 +219,8 @@ This specification describes version 1 of a test harness for components of xDiT 
 
    Then the tests of the configuration run. After them, the next configuration starts (PI60.3).
 4. **Launcher** of one instance:
-   1. It checks that `PYTHONOPTIMIZE` is unset, empty, or parsed by `int()` as 0 ([instance_a_3_3.md](instance_a_3_3.md): 3.3.3.1), checks that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0
-      ([processes.md](processes.md)), checks that `TORCH_FORCE_WEIGHTS_ONLY_LOAD` is not set to a value that torch reads
-      as true ([instance_a_7_4.md](instance_a_7_4.md): 7.4.5), checks that no rank log of the instance already exists in
+   1. It checks that `PYTHONOPTIMIZE` is unset, empty, or parsed by `int()` as 0 ([instance_a_3_3.md](instance_a_3_3.md): 3.3.3.1), checks that `PET_VIRTUAL_LOCAL_RANK` and `PET_MAX_RESTARTS` are unset or parsed by `int()` as 0, checks that `TORCH_FORCE_WEIGHTS_ONLY_LOAD` is not set to a value that torch reads
+      as true ([instance_a_7_4.md](instance_a_7_4.md): 7.4.5), checks that the shutdown timeout of torchrun is an integer if a variable sets it ([processes_new.md](processes_new.md): 3.3), checks that no rank log of the instance already exists in
       the configuration directory (RL10, TD140), and sets the environment (TD130). It builds the arguments of `xdit`
       from the xDiT settings of the instance, takes the torchrun options and N out of them as `xdit` does (TD50, HL120),
       and starts torchrun with N ranks. An error in these steps ends the launcher with a nonzero exit code and a reason
@@ -289,8 +288,8 @@ PM10 gives the order of the rules that select the outcome of a case.
 
 These files contain binding statements and other up-to-date information.
 
-1. [requirements.md](requirements.md): the index of the `requirements_<ID>.md` files, which hold the use cases and the requirements.
-   [requirements_appendix_a.md](requirements_appendix_a.md): Appendix A, the reference implementation of the names of
+1. requirements.md: the index of the `requirements_<ID>.md` files, which hold the use cases and the requirements.
+   requirements_appendix_a.md: Appendix A, the reference implementation of the names of
    files, directories and test cases.
 2. [test_definition.md](test_definition.md): test modules and configuration classes, the configuration call and its
    parameters, the merged xDiT settings, the command-line flags, the forced settings, the parameters of B, the
@@ -298,37 +297,40 @@ These files contain binding statements and other up-to-date information.
    collection.
 3. [component_paths.md](component_paths.md): path syntax, elements, calls, interception, counters, call identifiers,
    path errors.
-4. [instance_a.md](instance_a.md): the rank program of A and B: rank input, extension points, CPU mode, phases, model
-   build, capture, replay lists, fidelity checks, the replays of the inputs of A, exceptions, cleanup, the outputs that
+4. instance_a.md: the rank program of A and B: rank input, extension points, CPU mode, phases, the support checks, model
+   build, the load dtype of B, capture, replay lists, fidelity checks, the replays of the inputs of A, exceptions, cleanup, the outputs that
    the test compares, the statuses that a rank writes.
 5. [prototype_changes_new.md](prototype_changes_new.md): up-to-date statements related to the scope of [prototype_changes.md](prototype_changes.md): how the `pytest_prototype` and the package `harness` exist side by side.
-6. [harness_tests.md](harness_tests.md): the tests of the harness: their location, their sessions and commands,
-    their helpers, the temporary scripts that build the harness, the start of ranks in the tests, and the fake runner.
+6. harness_tests.md: the tests of the harness: their location, their sessions and commands,
+    their helpers, the temporary scripts that build the harness, the start of ranks in the tests, the fake runner, and the direct runs of torchrun.
 7. [plan.md](plan.md) and all files in `./plan/` directory: the harness implementation plan
 8. [_facts/index.md](_facts/index.md): reports about various experiments clarifying platform and implementation behavior.
-9. [known_limitations.md](known_limitations.md): known limitations that aren't a future work
-10. [future_work/index_new.md](future_work/index_new.md) and files in `future_work/` directory linked from it are future work items.
-11. [files_new.md](files_new.md): the JSON text that the harness writes and reads, the records of the rank logs (keys,
+9. known_limitations.md: known limitations that aren't a future work
+10. future_work/index_new.md and files in `future_work/` directory linked from it are future work items.
+11. files_new.md: the JSON text that the harness writes and reads, the records of the rank logs (keys,
     JSON types and absent fields), and the data files of a call: names, content, and the permitted types of the inputs.
+12. processes_new.md: up-to-date statements related to the scope of [processes.md](processes.md): the command that starts the ranks, its print, and the time limits on top of torchrun.
 
 ### 6.3. Outdated files
 
 These files contains no binding statements and serves as a hint and design direction only.
 
+Exception: the files of item: 6.3.4-6.3.5, 6.3.9 are the design basis of the implementation plan. They apply unless they contradict an authoritative document of plan.md: 1.1. For a contradiction, plan.md: 1.2 applies.
+
 1. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
-   load dtype and casts, the dtype audit, the cast of the inputs of A, the deletion of the dumps of B.
+   the casts, the dtype audit, the cast of the inputs of A, the deletion of the dumps of B.
 2. [checks.md](checks.md): the checks of the test function and the metric definitions.
 3. [statuses.md](statuses.md): the statuses, their classes and transitions, and how the statuses of all ranks give
    the pytest outcome of a case.
-4. [processes.md](processes.md): the launcher, torchrun and N, the environment, the enforcement of the deadlines,
+4. processes.md: the launcher, torchrun and N, the environment, the enforcement of the deadlines,
    the processing of the rank logs after an instance ends.
 5. [pytest_integration.md](pytest_integration.md): command-line options, run modes, collection, fixtures, test case
    IDs, selection, live output.
 6. [files.md](files.md): directories, file names, the serialization of data files,
     pass records, the metrics file.
-7. [unsupported.md](unsupported.md): what version 1 does not support and how the harness detects it.
-8. [xdit_changes.md](xdit_changes.md): the changes that version 1 needs in xDiT, and the xDiT interfaces that the
+7. unsupported.md: what version 1 does not support and how the harness detects it.
+8. xdit_changes.md: the changes that version 1 needs in xDiT, and the xDiT interfaces that the
     harness uses.
-9. [prototype_changes.md](prototype_changes.md): the changes that the `pytest_integration` prototype needs.
+9. prototype_changes.md: the changes that the `pytest_integration` prototype needs.
 
-10. [future_work/index.md](future_work/index.md), [future_work/compiled_mode.md](future_work/compiled_mode.md) and [future_work/multiple_input_sets.md](future_work/multiple_input_sets.md): future work items.
+10. future_work/index.md, future_work/compiled_mode.md and future_work/multiple_input_sets.md: future work items.

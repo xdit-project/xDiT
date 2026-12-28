@@ -14,9 +14,9 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
    cross-attention. instance_b.md: 3.2 (open question) and instance_b.md: 3.3 (`sdpa_math` for cross-attention) change. The memory
    estimate in [bugs.md](bugs.md): 20 is for `SDPA_MATH`, so it does not apply to
    this default.
-2. instance_b.md: 3.1.4: a validation failure ends B with ERROR_B. IB80: a backend that declares a fallback or needs a
-   blocked vendor package makes B UNSUPPORTED (RL40). For a model without a separate cross-attention backend, xDiT
-   rejects a cross-attention backend
+2. instance_b.md: 3.1.4: a validation failure ends B with ERROR_B. IB80: a backend that declares a fallback or a sparsity, or that
+   xDiT reports as unavailable in B, makes B UNSUPPORTED (RL40). For a model without a separate cross-attention backend, xDiT
+   rejects a cross-attention backend that passes this check
    ([base_model.py:884-897](../../../xDiT/xfuser/model_executor/models/runner_models/base_model.py#L884-L897)), so B
    ends as a crash ([requirements_IA.md](_specification/requirements_IA.md): IA80). The requirements do not make this an error of their own.
 3. instance_b.md: 4.8: the fidelity check with the two-replay algorithm of A. IA40 and RL100: one replay. instance_a_7.md: 7 describes the fidelity check of A and B, and instance_b.md refers to it.
@@ -24,8 +24,7 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
    each call, with PRE_REPLAY, REPLAYED and the failure statuses REPLAY_READ_FAILED, REPLAY_CAST_FAILED,
    REPLAY_EXCEPTION and REPLAY_WRITE_FAILED. [instance_a_7_1.md](_specification/instance_a_7_1.md): 7.1, [instance_a_7_2.md](_specification/instance_a_7_2.md): 7.2, [instance_a_7_3.md](_specification/instance_a_7_3.md): 7.3 describe this replay. instance_b.md refers
    to them and describes only the cast of RL100.2 (item: 13.8, 19).
-5. instance_b.md: 4.2, 4.5: the load dtype and the conversion follow IB18 (the mantissa rule) and IB20 (bf16, or the
-   dtype of A if it is more precise).
+5. instance_b.md: 4.2, 4.5: the conversion follows IB18 (the mantissa rule) and IB20.
 6. instance_b.md: 2.4.4: the case state records the warnings of the dtype audit. IB30: B only prints them. That they
    are not recorded is a limitation of version 1.
 7. instance_b.md: 5 (NOT_REACHED_IN_B): IB10.6, [requirements_PM.md](_specification/requirements_PM.md): PM40.4 and item: 12.
@@ -60,17 +59,17 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
        instance_b.md refers to it.
     3. The list of A's calls (index.md: 3.4.2.2) is the same on all ranks of B. B replays the inputs of A in its
        order, in the lock step of RL100 (instance_a_7_1.md: 7.1).
-    4. CALL_A_NOT_FOUND (HLS17 row 26): [instance_a_6_1.md](_specification/instance_a_6_1.md): 6.1.7, instance_a_6_4.md: 6.4.2.2, 6.4.3 describe it (based on all
+    4. CALL_A_NOT_FOUND (HLS17.26): [instance_a_6_1.md](_specification/instance_a_6_1.md): 6.1.7, instance_a_6_4.md: 6.4.2.2, 6.4.3 describe it (based on all
        DUMPED records of rank r of A regardless of CASE_CALLS_MISMATCH; User's decision), and instance_b.md refers to
        them. The A in the name is not an instance suffix (HLS20).
     5. A call of the final replay list of B that some rank of A did not dump or marked with CASE_CALLS_MISMATCH is not
        in the list of A's calls (User's decision). When its fidelity check ends, it gets CALL_A_NOT_APPROPRIATE (RL100,
-       HLS17 row 27), so its case cannot pass (IB10.6). instance_a_7_1.md: 7.1.1.1 describes the record.
+       HLS17.27), so its case cannot pass (IB10.6). instance_a_7_1.md: 7.1.1.1 describes the record.
     6. Calls that any rank of A marked with CASE_CALLS_MISMATCH are excluded from the list of A's calls (instance_a_6_4.md: 6.4.5; User's decision), so B does not replay potentially divergent A inputs through collectives.
 13. B shares the rank program of A ([instance_a_2_4.md](_specification/instance_a_2_4.md): 2.4). Its steps are at the extension points of instance_a_2_4.md: 2.4, in `InstanceB(ExtensionPoints)` of `harness/instance_b.py`, which imports no torch and no xfuser at
     module level ([instance_a_2_3.md](_specification/instance_a_2_3.md): 2.3.3):
     1. `process_setup()`: the blocked vendor packages (IB10.4) and the matmul precision of IB10.1;
-    2. `pre_build_support_reasons(actual, pre_facts)` and `support_reasons(config, facts)`: the reasons of IB80 using
+    2. `pre_build_support_reasons(actual, facts)` and `support_reasons(config, facts)`: the reasons of IB80 using
        `SupportFacts` from `xdit_runner.py` (pre-build before `build_runner()` for explicitly named backends, and
        post-build for model-applied defaults; User's decision);
     3. `after_load(runner)`: the cast of IB20;
@@ -93,16 +92,7 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
 
     instance_a_6_4.md: 6.4 describes item: 13.6-13.7 in full (instance_a_2_4.md: 2.4), so instance_b.md only
     refers to it.
-14. The load dtype (item: 5). B builds and loads the model with the code of A ([instance_a_3_3.md](_specification/instance_a_3_3.md): 3.3, [instance_a_4.md](_specification/instance_a_4.md): 4), so
-    the weights load in the dtypes that the runner model uses. Example: the Wan runner loads its transformers with
-    `load_transformer()` without a dtype
-    ([wan.py:403-406](../../../xDiT/xfuser/model_executor/models/runner_models/wan.py#L403-L406)), so they get its
-    default `torch.bfloat16`
-    ([transformer_load.py:153](../../../xDiT/xfuser/model_executor/models/runner_models/loading/transformer_load.py#L153-L153)).
-    The other components of the pipeline get `torch_dtype=torch.bfloat16`
-    ([wan.py:410](../../../xDiT/xfuser/model_executor/models/runner_models/wan.py#L410-L410)). [instance_a.md](_specification/instance_a.md) has no
-    extension point in the load. If IB20 needs another load dtype, add one, and write it into the table of
-    instance_a_2_4.md: 2.4.
+14. (Empty.)
 15. Open question for the user: xDiT sets the global `torch.backends.cuda.matmul.allow_tf32 = True` during a forward
     pass and restores it afterwards
     ([linear_branch.py:173-178](../../../xDiT/xfuser/model_executor/models/transformers/vdn_minimax_h3/linear_branch.py#L173-L178)).

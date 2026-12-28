@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    3. Step 52: E52.8 (the document that tells the user about the 10-minute timeout of the NCCL process group;
       Step 84);
    4. Step 62: E62.4 (how pytest loads the plugin; Step 81);
-   5. Step 32: only E32.4.2.4 (IB18 with the reference dtype `float16`; Step 84);
+   5. Step 32: only E32.4.2.4 ([requirements_IB.md](../requirements_IB.md): IB18 with the reference dtype `float16`; Step 84);
    6. Step 42: E42.6 (the rule of the dtype audit, for the entry of the IB30 limitation; Step 84).
 4. **Single-step questions.**
    1. Step 81:
@@ -34,21 +34,22 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    3. Step 83:
       1. **Q83.1.** What is the success of M4: each of the 8 cases passed with the tolerances that the user set,
          or each case has an outcome that the user accepts (for example a failure that is a documented limitation,
-         HL70)? Is a separate run with `--xdit_allow_rerun` part of the success? Evidence:
+         [requirements_HL.md](../requirements_HL.md): HL70)? Is a separate run with `--xdit_allow_rerun` part of the success? Evidence:
          [index.md](../index.md): 2.1.2 fixes only that version 1 "must run end to end" for these
          configurations.
       2. **Q83.2.** How are the tolerances set: who proposes the values from the metrics files, with which margin
          above the measured values, how many runs the step can use, and do these runs use `--xdit_no_cache_passed`?
          Evidence: the user sets the tolerances from the metrics that the test reports
-         (test_definition_5_1.md: 5.1.3; UC6), and a rerun compares the stored data again
+         (test_definition_5_1.md: 5.1.3; [requirements_UC.md](../requirements_UC.md): UC6), and a rerun compares the stored data again
          with other tolerances (UC7); no source gives a procedure. Without `--xdit_no_cache_passed`, a passed case
-         loses its data files and a rerun skips it (PI30).
+         loses its data files and a rerun skips it ([requirements_PI.md](../requirements_PI.md): PI30).
       3. **Q83.3.** Which `--xdit_data_dir` and `--xdit_metrics_dir` does the run use, and do the metrics files of
          the milestone stay? Evidence: the defaults are `./_data` and `./_metrics` relative to the working directory
          (PI20.2); no source gives the directories of a milestone or the disk space that the data files need.
       4. **Q83.4.** Which time limit does the plain `timeout` of the command have, and do the two configurations
-         run in one session or in two? Evidence: the launcher bounds each instance (TD100, TD110), and no source
-         defines a limit for the pytest process.
+         run in one session or in two? Evidence: the launcher bounds each instance ([requirements_TD.md](../requirements_TD.md): TD100, TD110), and no source
+         defines a limit for the pytest process. When `timeout` stops the command, a Python program without a handler for SIGTERM ends at once, and its ranks can still use the GPUs. The grace period is long enough for the normal stop of torchrun, but it does not limit the time that a rank needs to end after SIGKILL
+         ([processes_new.md](../processes_new.md): 3; [torchrun-signals-rank-cleanup.md](../_facts/torchrun-signals-rank-cleanup.md): facts 2, 10; [harness_tests.md](../harness_tests.md): 7.2.6). How does the command prevent that it ends while ranks still use the GPUs? The answer to Q61.5 ([step_61.md](step_61.md): 8.5) can apply here too.
       5. **Q83.5.** Who decides a change of a fidelity check override flag or of a deadline of the module when the
          run shows FIDELITY_FAILED or a missed deadline? Evidence: the flags and the deadlines of the example are not
          tuned values (test_definition_2_1.md: 2.1.1); UC10 and TD100 make them
@@ -57,11 +58,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       1. **Q84.1.** Which file holds the limitations of version 1 and the accepted deviations (HL70), and for which
          reader? Evidence: HL70 requires the documentation and names no file. index.md: 2.3.12
          lists requirement identifiers only, and `future_work/index.md` lists future work. Candidates: a section of
-         `index.md`, a file of the specification, or `tests/component/README.md`. Item 1.2 of E52.8 (Step 52) asks
-         for the document of one limitation, the 10-minute timeout of the NCCL process group; the two answers must
+         `index.md`, a file of the specification, or `tests/component/README.md`. E52.8.1.2 (Step 52) asks
+         this for one limitation, the 10-minute timeout of the NCCL process group ([known_limitations.md](../known_limitations.md): 28); the two answers must
          agree.
       2. **Q84.2.** Does the document also list the responsibilities of the user that the sources state (for
-         example UC7, HL15, TD70, TD200, RL80, IB15, TM70.2, PI60.2, FD10, and
+         example UC7, HL15, TD70, TD200, [requirements_RL.md](../requirements_RL.md): RL80, IB15, [requirements_TM.md](../requirements_TM.md): TM70.2, PI60.2, [requirements_FD.md](../requirements_FD.md): FD10, and
          [test_definition_1.md](../test_definition_1.md): 1.4.3, 1.6.1 and test_definition_5_1.md: 5.1.4)? Evidence: HL70 names
          limitations and deviations only.
       3. **Q84.3.** Is the definition of the content identifiers at the location of E17.1 the documentation that
@@ -77,7 +78,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
          the owner of these edits.
    5. Step 85:
       1. **Q85.1.** Where does the closure check record its result: only in the report to the user, in
-         [plan.md](../plan.md), or in a file? Evidence: no source defines a record of the closure.
+         plan.md, or in a file? Evidence: no source defines a record of the closure.
       2. **Q85.2.** Where is a decision of the user recorded that an item of su_harness_tests_new_file.md needs no test? Candidates: [step_85.md](step_85.md): 5, or the
          harness test list of E46.2. Evidence: the gate rules of [plan_step_gate.md](../plan_step_gate.md): 3.3.4 define a place
          only for the locations of the entities and for the answers to single-step questions.

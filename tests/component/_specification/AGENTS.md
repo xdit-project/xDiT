@@ -12,6 +12,6 @@ Each reference must be in a form of `<file>: <ID>`, where `<file>` is a markdown
 
 When referencing items in files starting with `requirements_` prefix, only the first reference should contain the file name. Subsequent references of items with the same alphabetical code residing in the same file should not mention the file. For example, when `RL*` identifier is first mentioned in a file, `requirements_RL.md` must be present in the reference. All other mentions of any other `RL*` identifier should omit the `requirements_RL.md: ` part of the reference form.
 
-When referencing another element of the same file, instead of the form `<file>: <ID>` use the form `item: <ID>`. The rules about several identifiers or a range of identifiers still apply.
+When referencing another element of the same file, instead of the form `<file>: <ID>` use the form `section: <ID>` when `<ID>` refers to a header or `item: <ID>` otherwise. The rules about several identifiers or a range of identifiers still apply.
 
 Use a longer form of the `<ID>` (such as `RL100 step 1`) only if the short form matches more than one element; then use the shortest form that matches exactly one.

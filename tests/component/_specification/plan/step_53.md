@@ -5,26 +5,25 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 1. **Type and goal.** `code`. Put the prototype module
    [terminal.py](../../_prototypes/pytest_integration/terminal.py) into the harness package without a change, with
    all its tests, so that the harness runs a program under a pseudo-terminal with live output and leaves no process
-   of the run behind (HL130 ([requirements_HL.md](../requirements_HL.md))).
+   of the run behind ([requirements_HL.md](../requirements_HL.md): HL130).
 2. **Prerequisites.** Steps 01 (E01.1, E01.2, E01.5), 02. The step uses no entity and no question of Step 52, so it
    does not wait for Step 52.
 3. **Target files.**
-   1. `xDiT/tests/component/harness/terminal.py` (suggested).
+   1. `xDiT/tests/component/harness/terminal.py` (mandated: [harness_tests.md](../harness_tests.md): 7.2).
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_terminal.py` (suggested;
       [prototype_changes_new.md](../prototype_changes_new.md): 3).
 4. **Authoritative references.**
-   1. Requirements: HL130, TD110 ([requirements_TD.md](../requirements_TD.md)).
+   1. Requirements: HL130, [requirements_TD.md](../requirements_TD.md): TD110.
    2. Handover notes: [su_prototype_changes.md](../../su_prototype_changes.md): 5.
    3. Facts: [pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md).
-   4. Design basis: [prototype_changes.md](../prototype_changes.md) sections 1.3, 2.13 and 3;
-      [pytest_integration.md](../pytest_integration.md) section 1.5; [processes.md](../processes.md) sections 1.2
-      and 3.2; the prototype files [terminal.py](../../_prototypes/pytest_integration/terminal.py) and
+   4. Design basis: [prototype_changes.md](../prototype_changes.md): 1.3, 2.13, 3;
+      [pytest_integration.md](../pytest_integration.md): 1.5; [processes.md](../processes.md): 1.2, 3.2; the prototype files [terminal.py](../../_prototypes/pytest_integration/terminal.py) and
       [test_terminal.py](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py).
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. The module is a copy of the prototype module: `run_in_pty()`, `DEFAULT_GRACE_PERIOD` (5.0), `DEFAULT_SIZE`,
       and the supervisor side. The harness keeps `run_in_pty()` and the subreaper supervisor, and the tests of
-      `terminal_tests/` go with it ([prototype_changes.md](../prototype_changes.md) section 1.3).
+      `terminal_tests/` go with it (prototype_changes.md: 1.3).
    2. The copy keeps every guarantee of the prototype (HL130): one pseudo-terminal as stdout and stderr without
       output processing, stdin `/dev/null`, the signal state of a direct run, the exit status in the `subprocess`
       convention, the child subreaper with `PR_SET_PDEATHSIG`, SIGTERM and then SIGKILL after the grace period for
@@ -41,15 +40,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       import in the child process of `_start_caller()`
       ([test_terminal.py:104-112](../../_prototypes/pytest_integration/terminal_tests/test_terminal.py#L104-L112)). Both
       import the module of the harness package without `sys.path.insert`: the test session imports `harness` when pytest
-      imports `harness.conftest` ([harness_tests.md](../harness_tests.md): 3.2), and the child process through
+      imports `harness.conftest` (harness_tests.md: 3.2), and the child process through
       the `PYTHONPATH` that it inherits ([test_definition_1.md](../test_definition_1.md): 1.3.3;
       prototype_changes_new.md: 3).
    5. The tests do not put the prototype directory on `sys.path` (E01.5). Reason: the directory holds
       [harness.py](../../_prototypes/pytest_integration/harness.py), which then hides the package `harness`
-      ([prototype_changes.md](../prototype_changes.md) section 2.13;
-      [pytest_integration.md](../pytest_integration.md) section 1.5).
+      (prototype_changes.md: 2.13;
+      pytest_integration.md: 1.5).
    6. The limitations of the prototype stay: Linux only, and descendants survive when the supervisor gets SIGKILL
-      ([prototype_changes.md](../prototype_changes.md) sections 3.3 and 3.4).
+      (prototype_changes.md: 3.3-3.4).
    7. The step does not change the prototype files.
    8. Not in this step: the grace period, a stop interface and the channel of the failure reason (Step 54); the
       console writer of the prototype `harness.py` (Step 75); the call of `run_in_pty()` for a launcher (Step 76).

@@ -4,12 +4,12 @@ See [instance_a.md](instance_a.md)
 
 ## 2. The rank program
 
-See [instance_a.md](instance_a.md)
+See instance_a.md
 
 ### 2.1 Overview
 
 1. The launcher starts the ranks of an instance with torchrun. Each rank runs the module `harness.instance_rank` with
-   one command-line argument, the rank input ([instance_a_2_2.md](instance_a_2_2.md): 2.2). [processes.md](processes.md) describes the command. The
+   one command-line argument, the rank input ([instance_a_2_2.md](instance_a_2_2.md): 2.2). [processes_new.md](processes_new.md): 1 describes the command. The
    rank input holds the runner flags: the command-line flags of the instance without the torchrun options
    ([index.md](index.md): 3.2.10).
 2. A rank goes through these phases in this order. All ranks take part in each phase ([requirements_RL.md](requirements_RL.md): RL10). A rank that ends early
@@ -17,7 +17,7 @@ See [instance_a.md](instance_a.md)
 
    | Phase | Requirements | What the rank does | Section | Deadline |
    |---|---|---|---|---|
-   | before the first `phase=` record | RL10, RL30 | creates its rank log and writes `started=true` | 2.6 | `since_last_record` |
+   | before the first `phase=` record | RL10, RL30 | creates its rank log, writes `started=true` and, with a custom runner factory, `runner_factory=<value>`, and makes the object of the extension points | 2.6 | `since_last_record` |
    | initialization | RL40, [requirements_TD.md](requirements_TD.md): TD50, TD200, [requirements_HL.md](requirements_HL.md): HL120, [requirements_IB.md](requirements_IB.md): IB80 | runs `process_setup()`, parses the runner flags, runs the pre-build support check, builds the xDiT runner, runs the post-build support check | 3 | `since_last_record` |
    | loading | RL50, HL20, IB20 | loads the model, checks rank/world size, decides CPU mode, runs `after_load()` | 4 | `loading` |
    | run | RL60, RL65, RL70 | runs the pipeline once and captures the calls of the cases; then waits in the barrier of [instance_a_6.md](instance_a_6.md): 6 | 5, 6 | `run`, and `call` for each call |

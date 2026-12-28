@@ -26,13 +26,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          5. How does the launcher process import `harness`: from its working directory, or from `PYTHONPATH`? Which
             process sets the directory or the variable? Design basis: the launcher is the program
             `python -m harness.launcher`, and the configuration fixture starts it through the supervisor of
-            `run_in_pty()` ([processes.md](../processes.md), sections 1.2 and 1.3).
+            `run_in_pty()` ([processes.md](../processes.md): 1.2-1.3).
       2. Fixed by the sources:
          1. The package is `xDiT/tests/component/harness/` ([test_definition_1.md](../test_definition_1.md): 1.3), and a test module imports it with `import harness` ([test_definition_2_1.md](../test_definition_2_1.md): 2.1).
          2. A test module is `xDiT/tests/component/test_c_<model>.py`. `tests/` and `tests/component/` have no
             `__init__.py`, so pytest imports a test module by its basename
             (test_definition_1.md: 1.2).
-         3. The command of the ranks runs `-m harness.instance_rank` ([su_processes.md](../../su_processes.md): 11), and the ranks import `harness` through the `PYTHONPATH` that they inherit
+         3. The command of the ranks runs `-m harness.instance_rank` ([processes_new.md](../processes_new.md): 1), and the ranks import `harness` through the `PYTHONPATH` that they inherit
             (test_definition_1.md: 1.3.3).
          4. A rank imports the module that `XDITTEST_RUNNER_FACTORY` names
             (instance_a_2_2.md: 2.2.6.2).
@@ -43,7 +43,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             ([_facts/pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md): facts 1-2, 4).
          6. Design basis: `xDiT/tests/component/conftest.py` holds the shared fixtures, and
             [pytest.ini](../../../../pytest.ini) does not collect `tests/component`, so the component tests run with
-            explicit paths ([pytest_integration.md](../pytest_integration.md), sections 1.3 and 1.4).
+            explicit paths ([pytest_integration.md](../pytest_integration.md): 1.3-1.4).
          7. Design basis: the prototype starts the supervisor of `run_in_pty()` as a script with the option `-I`
             of Python ([terminal.py:89](../../_prototypes/pytest_integration/terminal.py#L89-L89)). With this
             option, Python does not use `PYTHONPATH` and does not put the directory of the script on `sys.path`.
@@ -77,19 +77,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             location (E01.1.1.4).
          6. Do the tests that start `gloo` ranks get the marker `gloo` of [pytest.ini](../../../../pytest.ini)? Such tests start in Step 22, before Step 46. [pytest.ini](../../../../pytest.ini) sets `--strict-markers` and registers the marker `gloo` ("spawns multiple ranks over Gloo on CPU; no accelerator required"). [index.md](../index.md): 2.3.11, puts "Markers of the component tests, and CI integration." outside version 1. The answer applies to each test of the harness that starts `gloo` ranks. E46.5 (Step 46) refers to this item and asks only what goes beyond it.
       2. Fixed by the sources:
-         1. The harness has a test set. Its tests run on CPU only, unless the tested behavior needs a GPU (HL140).
+         1. The harness has a test set. Its tests run on CPU only, unless the tested behavior needs a GPU ([requirements_HL.md](../requirements_HL.md): HL140).
          2. The file [harness_tests.md](../harness_tests.md) gives the location of the tests (harness_tests.md: 2). It lists
             the tests of the harness and the fake runner ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 1).
          3. The file names the tests that need a GPU and the reason for each
             (su_harness_tests_new_file.md: 16).
-      3. Candidate owning file (candidate; the user decides): `harness_tests.md`. [index.md](../index.md) links it in
+      3. Candidate owning file (candidate; the user decides): `harness_tests.md`. index.md links it in
          index.md: 2.2.9, 6.
       4. Used by: every `code` and `test` step (target files and verification commands); Steps 22 and 47 (the fake
          runner); Steps 50 and 82 (the GPU tests); Step 10 (the fake objects of the path tests); Steps 28, 30 and
          40 (the fake runner module, and the marker of the tests that start `gloo` ranks); Step 78 (the support
          code that Steps 78 and 79 share). The entities E17.8 (Step 17), E46.2 and E46.5 (Step 46), and E62.7
          (Step 62) build on this entity.
-      5. User decisions: the file [harness_tests.md](../harness_tests.md) lists the tests of the harness and the fake
+      5. User decisions: the file harness_tests.md lists the tests of the harness and the fake
          runner (user decision, 2026-12-01; su_harness_tests_new_file.md: 1).
    3. **E01.3: names of harness modules that pytest must not collect.**
       1. Undefined:
@@ -105,7 +105,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             is not a test package must not match `python_files`
             (_facts/pytest-sibling-package-import.md: fact 3, consequence 2).
          2. [pytest.ini](../../../../pytest.ini) sets no `python_files`, so the patterns are `test_*.py` and
-            `*_test.py` ([pytest-sibling-package-import.md](../_facts/pytest-sibling-package-import.md), facts).
+            `*_test.py` (the introduction of the facts in _facts/pytest-sibling-package-import.md).
          3. No source names the module of the decorator. [su_pytest_integration.md](../../su_pytest_integration.md): 11 calls it "The module of the decorator".
          4. The module names that the sources fix do not match the patterns: `harness/component_paths.py` and
             `harness/call_tracking.py` ([component_paths_1.md](../component_paths_1.md): 1.4), the modules of
@@ -127,7 +127,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             file.
       2. Fixed by the sources: nothing. No source names a spike script or a milestone driver.
       3. Candidate owning file (candidate; the user decides): `harness_tests.md` (see E01.2).
-      4. Used by: Steps 03, 04, 29, 31 and 41; Step 40 (its test uses the milestone driver of Step 29); Step 61 (only
+      4. Used by: Steps 03, 04, 29, 31 and 41; Step 40 (it extends the milestone driver of Step 29); Step 61 (only
          with a driver file from the answer to Q61.1). Q29.1 and Q31.2 (Step 23) build on this entity.
       5. User decisions: none.
    5. **E01.5: the prototype module `harness.py` and the package `harness`.**
@@ -151,7 +151,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
             `test_group_a.py`, `test_group_b.py` and `test_group_c.py` contain `import harness`.
          2. Design basis: one pytest session must not collect the prototype tests and the component tests, and
             `tests/component/conftest.py` must exclude `_prototypes` from the collection, for example with
-            `collect_ignore = ["_prototypes"]` ([pytest_integration.md](../pytest_integration.md), section 1.5).
+            `collect_ignore = ["_prototypes"]` (pytest_integration.md: 1.5).
          3. The prototype is an implementation hint. The harness must have no weaker child process handling and
             no weaker visibility of the console output than the prototype (HL130).
       3. Candidate owning file (candidate; the user decides): [prototype_changes.md](../prototype_changes.md).
@@ -182,7 +182,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
    7. **E01.7: place of the checks of `name`.**
       1. Undefined:
          1. At which position of the order of test_definition_1.md: 1.9.1 does
-            each of these checks run: `name` is present; `name` is a `str`; `name` follows TD80
+            each of these checks run: `name` is present; `name` is a `str`; `name` follows [requirements_TD.md](../requirements_TD.md): TD80
             (`check_config_name()`)?
          2. Thus: does the code of Step 08 that checks the merged xDiT settings (test_definition_3_1.md: 3.1.4) call
             `check_config_name()`, or does only the decorator (Step 64) call it?
@@ -209,19 +209,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          TD90 applies to the instances of the harness. No source says if it applies to a spike.
       3. **Q03.3.** How does the script start the ranks, and how does it build and run the runner? Evidence: the
          sources describe these steps only for the rank program (test_definition_3_1.md: 3.1.7; instance_a_2_2.md: 2.2.6.1) and for the launcher
-         (su_processes.md: 11). No source describes them for a spike.
+         (processes_new.md: 1). No source describes them for a spike.
       4. **Q03.4.** Which time limit does the plain `timeout` of one run have? Evidence:
          [test_definition_6.md](../test_definition_6.md): 6.1 gives the deadlines that the launcher enforces
          for A. A spike has no launcher, and no source gives a limit for it.
       5. **Q03.5.** Which comparison gives the result of a replay, and which state does the spike restore before
-         a replay? Evidence: RL100.6 defines the bitwise comparison of the fidelity check, IA20 defines the
+         a replay? Evidence: [requirements_RL.md](../requirements_RL.md): RL100.6 defines the bitwise comparison of the fidelity check, [requirements_IA.md](../requirements_IA.md): IA20 defines the
          random-number states, and RL100 keeps the ranks in a lock step with barriers. No source says which of
          these a spike does.
-      6. **Q03.6.** What does the spike do with an input that `torch.save()` cannot save, or that FD30.3 does not
+      6. **Q03.6.** What does the spike do with an input that `torch.save()` cannot save, or that [requirements_FD.md](../requirements_FD.md): FD30.3 does not
          permit? Evidence: FD30.3 makes such a call UNSUPPORTED in the harness. The spike must record the types of
          all inputs, so it can meet such an object. No source says what a spike does then.
    3. **Step 04.**
-      1. **Q04.1.** Which packages does the spike block, and with which mechanism? Evidence: IB10.4 says only
+      1. **Q04.1.** Which packages does the spike block, and with which mechanism? Evidence: [requirements_IB.md](../requirements_IB.md): IB10.4 says only
          "vendor packages blocked". The list and the mechanism are the shared entity E32.2 (Step 32), which uses
          the facts of this spike. Only the outdated [instance_b.md](../instance_b.md) holds a hint, which does not
          bind.
@@ -231,8 +231,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          settings that B resets ([su_instance_b.md](../../su_instance_b.md): 11). IB10.2, IB10.3 and
          IB10.5 name the other changes without setting names. The complete list is the shared entity E32.1
          (Step 32).
-      3. **Q04.3.** How does the spike get the fp32 weights? Evidence: IB20 fixes the rule (B loads in bf16, or
-         in the more precise type of A, and then casts all components at once by the rule of IB18), and IB10.1
+      3. **Q04.3.** How does the spike get the fp32 weights? Evidence: IB20 fixes the rule (B loads in the
+         data types of A before any quantization, and then casts all components at once by the rule of IB18), and IB10.1
          fixes the fp32 matrix precision. No source says which objects the cast covers and how it finds them.
          E23.1 (Step 23) holds the load dtype of B, and E32.7 (Step 32) holds the components that the cast
          converts; both use the facts of this spike.
@@ -240,7 +240,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
          at fixed points? Evidence: no source defines a memory measurement.
       5. **Q04.5.** What are the cast results and the result of a replay in B? Does the spike cast the inputs of A
          with their layout kept (RL100.2, FD30.1) or with a plain conversion, and does it compare the outputs of B
-         with the outputs of A? Evidence: RL100.2 and FD30.1 define the cast of the harness (Step 39), and TM10
+         with the outputs of A? Evidence: RL100.2 and FD30.1 define the cast of the harness (Step 39), and [requirements_TM.md](../requirements_TM.md): TM10
          defines the metrics (Step 69). No source says what a spike does.
       6. **Q04.6.** Which time limit does the plain `timeout` of one run have? Evidence: as Q03.4, with the
          deadlines of B.
@@ -279,7 +279,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       1. **Q09.1.** Which code owns the table from an original class to its subclass, and how long does the table
          live? Evidence: component_paths_5.md: 5.3.2.5, says "The tracker keeps a
          table", but `resolve_paths()` needs the subclass for the class swap test ([component_paths_4.md](../component_paths_4.md): 4.2.4.2) before the
-         rank creates `CallTracker` (component_paths_5.md: 5.1.1). CP85.2.2 says that the subclass "is made once for each
+         rank creates `CallTracker` (component_paths_5.md: 5.1.1). [requirements_CP.md](../requirements_CP.md): CP85.2.2 says that the subclass "is made once for each
          original class".
       2. **Q09.2.** Can `call_started()` return `None` as its token? Evidence:
          component_paths_5.md: 5.5, gives the token the type `object`. component_paths_5.md: 5.2.3 uses `None` in the stack entry for "no case selects the call". If an observer returns `None`, an

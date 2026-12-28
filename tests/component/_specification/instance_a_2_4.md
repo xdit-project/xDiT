@@ -4,7 +4,7 @@ See [instance_a.md](instance_a.md)
 
 ## 2. The rank program
 
-See [instance_a.md](instance_a.md)
+See instance_a.md
 
 ### 2.4 Extension points
 
@@ -19,8 +19,8 @@ See [instance_a.md](instance_a.md)
    | Extension point | Place | A | B ([instance_b.md](instance_b.md)) |
    |---|---|---|---|
    | `process_setup()` | The first step of phase=initialization ([instance_a_3_1.md](instance_a_3_1.md): 3.1). The rank program has imported no torch and no xfuser before it ([instance_a_2_3.md](instance_a_2_3.md): 2.3.3). | Nothing. | Blocks the vendor packages ([requirements_IB.md](requirements_IB.md): IB10.4) and sets the matmul precision (IB10.1). |
-   | `pre_build_support_reasons(actual, facts) -> list[str]` | Directly after `parse_flags()`, before `build_runner()` ([instance_a_3_4.md](instance_a_3_4.md): 3.4.1). `actual` is `vars()` of the parsed flags, and `facts` is `pre_build_support_facts(actual)`. | Returns `[]`. | Returns the reasons of IB80 for explicitly selected attention backends before `_validate_config()` runs. |
-   | `support_reasons(config, facts) -> list[str]` | After `build_runner()` (instance_a_3_4.md: 3.4.2). `facts` is `support_facts(config)`. | Returns `[]`. | Returns the reasons of IB80 using `config` and `facts` (including model-applied defaults). |
+   | `pre_build_support_reasons(actual, facts) -> list[str]` | Directly after `parse_flags()`, before `build_runner()` ([instance_a_3_4.md](instance_a_3_4.md): 3.4.1). `actual` is `vars()` of the parsed flags, and `facts` is `pre_build_support_facts(actual)`. | Returns `[]`. | Returns the reasons of IB80 from `facts`, for the attention backends that the flags select, before `_validate_config()` runs. |
+   | `support_reasons(config, facts) -> list[str]` | After `build_runner()` (instance_a_3_4.md: 3.4.2). `facts` is `support_facts(config)`. | Returns `[]`. | Returns the reasons of IB80 from `facts`, also for the backends that the model selected by default. |
    | `after_load(runner)` | The end of phase=loading, after rank/world-size verification and `device.configure_mode()` ([instance_a_4.md](instance_a_4.md): 4). | Nothing. | Casts the model (IB20). |
    | `model_execution_context()` | Returns a context manager. Entered only around `runner.run(input_args)` ([instance_a_5_1.md](instance_a_5_1.md): 5.1.4) and around `target(*args, **kwargs)` in RL100.4 ([instance_a_7_2.md](instance_a_7_2.md): 7.2.4). | Returns `contextlib.nullcontext()`. | Enables the dtype audit (IB30) for model and component execution only ([reason](_facts/dispatch-mode-harness-ops.md)). |
    | `pause_audit()` | Returns a re-entrant context manager. Entered inside `Capture.call_started()` and `Capture.call_ended()` around harness work (`save_inputs()`, `save_outputs()`, `get_rng_states()`, synchronizations; [instance_a_5_2.md](instance_a_5_2.md): 5.2). | Returns `contextlib.nullcontext()`. | Temporarily suspends IB30 warnings while harness capture code runs inside `runner.run()`. |

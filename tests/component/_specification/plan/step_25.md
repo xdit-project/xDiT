@@ -6,13 +6,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    interception records, the pipeline run, the capture of [requirements_RL.md](../requirements_RL.md): RL60, the synchronizations of RL65.1-RL65.3, and the saves
    inside `excluded()` (RL70). The step implements the complete procedure of [instance_a_5.md](../instance_a_5.md): 5 and stays in one piece.
 2. **Prerequisites.** Steps 02 (`data_file_name()`, `check_basename_length()`), 10 and 11 (`resolve_paths()`), 12
-   (`CallTracker`, `CallObserver`), 15 (the writer, `end_with_exception()`), 16 (`device.py`), 19 (`save_inputs()`,
+   (`CallTracker`, `CallObserver`), 14 (`encode_json()`), 15 (the writer, `end_with_exception()`), 16 (`device.py`), 19 (`save_inputs()`,
    `save_outputs()`, `UnsupportedData`, the content identifiers), 24 (`ExtensionPoints`) and 23 (gate: E23.4, E23.5,
    Q25.1-Q25.3). Gate entities and questions of earlier gates: E13.1 (the keys of the records) and E13.4 (Step 13),
    E17.1 (Step 17), and Q09.2 (asked in Step 01; its answer is in [step_09.md](step_09.md): 5).
 3. **Target files.**
    1. `xDiT/tests/component/harness/capture.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `<harness tests>/test_capture.py` (suggested; location from Step 01).
+   3. `xDiT/tests/component/harness/rank_log.py` (mandated: instance_a_2_3.md: 2.3), only for `exception_texts()` of item: 6.13.
+   4. `<harness tests>/test_rank_log.py`, the tests of Step 15, for the direct tests of `exception_texts()` of item: 8.15. The tests of the records of the capture are in `test_capture.py`.
 4. **Authoritative references.**
    1. Requirements: [requirements_CP.md](../requirements_CP.md): CP85.6, CP140, [requirements_IA.md](../requirements_IA.md): IA20, IA30, IA80, RL60, RL65, RL70,
       [requirements_FD.md](../requirements_FD.md): FD30.6, FD40, [requirements_HL.md](../requirements_HL.md): HL80, HL140, [requirements_HLS.md](../requirements_HLS.md): HLS17.1-HLS17.4, HLS17.18.
@@ -23,11 +25,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    4. Facts: [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md).
    5. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q25.1: not answered (asked in Step 23).
-   2. Q25.2: not answered (asked in Step 23).
-   3. Q25.3: not answered (asked in Step 23).
+   1. Q25.1: One line for each record, in the notation and with the JSON array of [instance_a_5_1.md](../instance_a_5_1.md): 5.1.3.
+   2. Q25.2: `<type>: <message>; inputs not saved: <problem>`. `traceback=` has only the traceback of the exception of the call ([instance_a_5_5.md](../instance_a_5_5.md): 5.5.3).
+   3. Q25.3: `<type>: <message>`, the first text of `exception_texts()` (instance_a_5_5.md: 5.5.2).
 6. **Scope and key invariants.**
-   1. **`run_phase()`** has the interface of the location of E23.5 and does the steps of [instance_a_5_1.md](../instance_a_5_1.md): 5.1 in
+   1. **`run_phase()`** has the interface of the location of E23.5 and does the steps of instance_a_5_1.md: 5.1 in
       this order:
       1. It calls `resolve_paths(runner.model, cases)`. For each case of `cases` with an entry in
          `PathResolution.errors`, in the order of `cases`, it writes `status=UNRESOLVABLE_PATH case=<case_id>
@@ -44,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       5. It returns the capture, the tracker and the `set[str]` of the case identifiers of the UNRESOLVABLE_PATH
          records. It removes no interception (instance_a_5_1.md: 5.1.5).
       6. It catches no exception of item: 6.1.1-6.1.4. Such an exception, also an exception that leaves
-         `runner.run()`, ends the rank through the top level of Step 28 (instance_a_5_1.md: 5.1.6, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.5).
+         `runner.run()`, ends the rank through the top level of Step 28 (instance_a_5_1.md: 5.1.6, instance_a_5_5.md: 5.5.5).
    2. **State of `Capture`** ([instance_a_5_2.md](../instance_a_5_2.md): 5.2.1): the unseen cases set, at the start the cases without a path error in the
       order of `cases`; the call-to-case map; the replay list; and the basenames of the data files of each call of the
       map. `Capture` gives this state through the interface of the location of E23.5.
@@ -67,7 +69,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          1. The capture catches the `ValueError` of `check_basename_length()` around this call only. The reason is
             the message, and the problem has no traceback text.
          2. An `UnsupportedData` of `save_inputs()` is a problem of the data: the reason is its reason, and the
-            problem has no traceback text (instance_a_5_5.md: 5.5.1).
+            problem has no traceback text (instance_a_5_5.md: 5.5.2).
          3. Each other `Exception` of `save_inputs()`, for example an `OSError` or an out-of-memory error, gives a
             reason with the type and the message of the exception (the answer to Q25.3) and the formatted traceback
             (the location of E23.4).
@@ -114,6 +116,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    12. State until Step 44 ([step_19.md](step_19.md): 6.5): `save_inputs()` returns an empty list, and for inputs with views of
        one storage with different dtypes `torch.save()` raises (exception: step_19.md: 6.5.2), so the call gets UNSUPPORTED with `traceback=`
        (item: 6.3.4.3; instance_a_5_3.md: 5.3.5.1, instance_a_5_5.md: 5.5.2).
+   13. **`exception_texts()`.** The step moves the code that makes the two texts from `end_with_exception()` of `rank_log.py` into
+       `exception_texts()`, with the contract of instance_a_2_7.md: 2.7.2.1. `end_with_exception()` calls it, and its
+       interface and its behavior do not change. The capture uses the same function.
 7. **Estimated production code lines.** About 160. The procedure is cohesive, so the step stays in one piece.
 8. **Required tests.** The tests run in the test process on CPU, with stand-ins that the test makes: a runner object
    with `model` (a small tree of `torch.nn.Module` objects; HL20 permits this for the tests of the harness) and
@@ -125,15 +130,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. A call of a selected case: ABOUT_TO_START and DUMPED with the same `files=`; both files exist; the replay list,
       the call-to-case map and `dumped_paths()` have the call (su_harness_tests_new_file.md: 22.7).
    2. The UNRESOLVABLE_PATH records are in the order of `cases`; the returned set has their cases; then the CP85.6
-      records come in the order of `interception_records()`, without `case=`; only rank 0 prints them; a call that no
+      records come in the order of `interception_records()`, without `case=`; only rank 0 prints them, one line for each record in the form of the answer to Q25.1, with the case identifiers in their order; a call that no
       case selects has no record (su_harness_tests_new_file.md: 22.9).
    3. `runner.run()` runs once also when each case has a path error. `model_execution_context()` is entered once,
       around `runner.run()` only. `pause_audit()` is entered around the bodies of `call_started()` and `call_ended()`.
    4. The call-to-case map has the call when the writer gets the ABOUT_TO_START record (item: 6.3.2).
    5. Nested calls with an exception: one CALL_EXCEPTION for each open call, each with its synchronization of RL65.2,
       and the caller of the outer call gets the exception (su_harness_tests_new_file.md: 22.1).
-   6. A problem of RL60.2 and then an exception of the call: one CALL_EXCEPTION whose reason names both, and no
-      UNSUPPORTED (su_harness_tests_new_file.md: 22.2).
+   6. A problem of RL60.2 and then an exception of the call: one CALL_EXCEPTION with the reason of the answer to Q25.2, and no
+      UNSUPPORTED. The problem is an exception of the save with a traceback of its own, and `traceback=` has only the traceback of the exception of the call (su_harness_tests_new_file.md: 22.2).
    7. An exception of the synchronization of RL65.1: CALL_EXCEPTION, no outputs file, the synchronization of RL65.2 runs
       after the record, and the caller of the component gets the exception (su_harness_tests_new_file.md: 22.3).
    8. An exception of the synchronization of RL65.2: `end_with_exception()` gets it. An exception of the synchronization
@@ -141,7 +146,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       (su_harness_tests_new_file.md: 22.6, the part without a rank process).
    9. UNSUPPORTED: a basename longer than 255 bytes (the reason is the message of the `ValueError`, no `traceback=`, the
       component still runs, no outputs file); an `UnsupportedData` of `save_inputs()` (no `traceback=`); an inputs file
-      that exists already (`traceback=` present); outputs with a mapping key that is not a `str`, and with an object
+      that exists already (the reason of the answer to Q25.3, and `traceback=` present); outputs with a mapping key that is not a `str`, and with an object
       that [requirements_TM.md](../requirements_TM.md): TM40 does not permit; an outputs file that exists already (su_harness_tests_new_file.md: 22.4, 22.8, and su_harness_tests_new_file.md: 21.4 for the record of one value that FD30.3 does not permit;
       the tests of each condition of the data are in Steps 18, 19 and 44).
    10. `duration_excluded` grows by the time of the saves and not by the time of the synchronizations
@@ -153,8 +158,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    13. The token holds only texts for a problem of RL60.2, and no exception object.
    14. An exception that the stand-in pipeline does not handle leaves `run_phase()` after the CALL_EXCEPTION record
        (su_harness_tests_new_file.md: 22.5, the part without a rank process).
+   15. `exception_texts()`: an exception whose `str()` raises (only the type), and an exception whose traceback format raises
+       (`None`; [format-exception-failures.md](../_facts/format-exception-failures.md)). For the second one, the records CALL_EXCEPTION and UNSUPPORTED of the capture have no key
+       `traceback`. The tests of `end_with_exception()` of Step 15 pass without a change.
 9. **Verification command and reviewer checklist.**
-   1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_capture.py`.
+   1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_capture.py <harness tests>/test_rank_log.py`.
    2. Checklist:
       1. The order of the steps agrees with instance_a_5_1.md: 5.1, instance_a_5_2.md: 5.2.3-5.2.4.
       2. The `try` of the problems of the call wraps only `check_basename_length()` and the saves; `get_rng_states()`

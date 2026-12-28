@@ -14,8 +14,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       only for the object of B of item: 6.5.
    3. `<harness tests>/test_instance_b_setup.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: IB10.1 ([requirements_IB.md](../requirements_IB.md)), IB10.4, HL40 ([requirements_HL.md](../requirements_HL.md)).
-   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.4, [instance_a_3_1.md](../instance_a_3_1.md): 3.1.
+   1. Requirements: [requirements_IB.md](../requirements_IB.md): IB10.1, IB10.4, [requirements_HL.md](../requirements_HL.md): HL40.
+   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.3-2.6.1.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.1-2.7.2, [instance_a_3_1.md](../instance_a_3_1.md): 3.1.
    3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 11, 13, 13.1, 15;
       [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 17.
    4. Gate locations: E32.2, E32.3 ([step_32.md](step_32.md): 6); E23.3 (Step 23); E17.8 (Step 17); E01.1, E01.2 (Step 01).
@@ -44,8 +44,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. An exception of `process_setup()` ends the rank (instance_a_2_4.md: 2.4.2).
    5. `instance_rank.py` makes `InstanceB(rank_input)` in B
       (instance_a_2_4.md: 2.4.1). Step 28 makes only the object of A. This step adds the
-      object of B to `instance_rank.py`, at the place, with the form of the import of `harness.instance_b` and with
-      the handling of an exception of `InstanceB.__init__()` that the location of E23.3 gives.
+      object of B to `instance_rank.py`, at the place and with
+      the handling of an exception of `InstanceB.__init__()` that the location of E23.3 gives. It also adds the import of
+      `harness.instance_b` to `instance_rank.py`, at module level (instance_a_2_3.md: 2.3.3).
    6. The step does not implement: `pre_build_support_reasons()` and `support_reasons()` (IB80, Step 43; until
       then they return `[]` as in the base class), `after_load()` (Step 35), `model_execution_context()` and
       `pause_audit()` (Step 45), `after_run_shared()`, `lists_of_a()` and `dumped_call_settled()` (Step 38), and
@@ -55,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 8. **Required tests.**
    1. In a separate interpreter: after `import harness.instance_b`, `sys.modules` has no `torch` and no `xfuser`
       module and none of their submodules (instance_a_2_3.md: 2.3.3). The same check for
-      `import harness.instance_rank` still passes. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
+      `import harness.instance_rank` still passes, and `sys.modules` then has `harness.instance_b`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
    2. `InstanceB.__init__()`: a valid `reference` for each reference dtype of
       [test_definition_4.md](../test_definition_4.md): 4.1, and each invalid `reference` that the rules of the
       location of E32.3 name.

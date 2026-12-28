@@ -5,7 +5,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 1. **Type and goal.** `gate`. The step contains no coding. It makes sure that the specification defines the entities
    of the support checks and of the dtype audit that Steps 43, 45, 48, 49 and 84 share, and it gets the answers to
    the single-step questions of Steps 43-45.
-2. **Prerequisites.** Step 23 (E23.2: E42.1 builds on it). Step 32 (E32.2: E42.5 builds on it; E32.4: E42.6 builds
+2. **Prerequisites.** Step 23 (E23.2: E42.1 builds on it). Step 32 (E32.4: E42.6 builds
    on it). Step 17 (Q18.1: Q44.1 refers to it). Step 04 (the facts of the spike of B: if B builds and runs with the
    vendor packages blocked). The step needs no code step, so it can run ahead of the code
    ([plan_step_gate.md](../plan_step_gate.md): 3.3.6). The session of Step 23 also shows the user Q43.1, Q43.2, E42.1 and E42.5
@@ -20,7 +20,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          2. Not a point of this entity: the form of the resolved backend name, and how the class holds a backend
             that is not set and a backend name that xDiT does not know (E23.2.2.1).
          3. Not a point of this entity: the form of the `Sparsity` name (E23.2.2.1).
-         4. when `xdit_runner.py` calls `Spec.unavailable()`, and if it calls it in A. Evidence: the call has
+         4. Answered by item: 3.1.5: when `xdit_runner.py` calls `Spec.unavailable()`, and if it calls it in A. Evidence: the call has
             effects in the process. The requirements `SYMBOL`, `PARAM` and `FIRST_OF` import the vendor module with
             `importlib.import_module()` and keep the result in a cache of the process
             ([requirements.py:38-59](../../../../xfuser/core/attention/requirements.py#L38-L59),
@@ -37,12 +37,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             `load_model()` ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6.1.3, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_6_1.md](../instance_a_6_1.md): 6.1.3.3). A rank in
             CPU mode "makes no CUDA call" ([instance_a_2_8.md](../instance_a_2_8.md): 2.8.1, 2.8.2.4). In A, no
             check of [instance_a_3_4.md](../instance_a_3_4.md): 3.4.1.2 reads the result;
-         5. if the post-build facts use the result of the pre-build call or call `Spec.unavailable()` again (the
+         5. Answered by item: 3.1.5: if the post-build facts use the result of the pre-build call or call `Spec.unavailable()` again (the
             result of `ARCH` and of `CUDA_CAPABILITY` depends on the current device).
          6. Not a point of this entity: if the class also holds the result of `Spec.unavailable()` of the backend
             that `Spec.fallback` names (E23.2.2.1). E42.5 says which checks of B read the class.
-         7. the effects of the import of `xfuser.core.attention.registry` in a rank that runs in CPU mode: what do
-            the facts functions do about them, and which assertion about CUDA calls do the tests keep that start a
+         7. two sources of CUDA calls in a rank that runs in CPU mode: the import of `xfuser.core.attention.registry`, and the calls of
+            `Spec.unavailable()` for a backend that requires `PLATFORM`, `ARCH` or `CUDA_CAPABILITY` (item: 3.1.1.4). For each source: what do
+            the facts functions do about it, and which assertion about CUDA calls do the tests keep that start a
             rank with the fake runner (Steps 43, 48 and 49, and the tests of Steps 28 and 30 that Step 43 runs
             again)? Evidence from the code: `xfuser/envs.py` makes `PACKAGES_CHECKER = PackagesEnvChecker()` when
             it is imported ([envs.py:404](../../../../xfuser/envs.py#L404-L404)). When
@@ -58,8 +59,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             `pre_build_support_facts(actual)` before `build_runner()`, also a rank with a fake runner, at a time
             when the rank does not know its mode (item: 3.1.1.4). A rank in CPU mode "makes no CUDA call"
             (instance_a_2_8.md: 2.8.1, 2.8.2.4). The two texts are in conflict on such
-            a machine. No answer to item: 3.1.1.4 removes the effect, because it comes from the import and not from
-            `Spec.unavailable()`.
+            a machine. The calls of `Spec.unavailable()` are a separate source: they
+            stay also if the import makes no CUDA call. Item: 3.1.5 decides only that the calls run in A and in B, not how they agree with CPU mode.
       2. Fixed by the sources:
          1. E23.2 holds the definition of the class: the name and the type of each field, how the class holds the
             `self` backend and the `cross` backend, the form of the resolved backend name and of the `Sparsity`
@@ -67,10 +68,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             that the location of E23.2 does not answer is a change of an earlier decision: the agent reports it
             to the user (plan.md: 3.4.2).
          2. `SupportFacts` is a frozen dataclass of `harness/support.py`. It holds the xDiT metadata that `support.py`
-            and `instance_b.py` need, so that these modules import no `xfuser`. It has data for each selected
-            attention backend: `self` and, if set, `cross` (instance_a_3_4.md: 3.4.2.2).
-         3. For each backend, it holds the resolved backend name, the declared `Sparsity` name or `None`, and if its
-            `Spec` declares a fallback (instance_a_3_4.md: 3.4.2.2;
+            and `instance_b.py` need, so that these modules import no `xfuser`. It has one field for the self-attention backend
+            and one for the cross-attention backend. A field is a `BackendFacts` or `None` (instance_a_3_4.md: 3.4.2.2).
+         3. `BackendFacts` holds the member name of the backend, the names of its `Sparsity` and of its fallback backend or `None`, and
+            the result of `Spec.unavailable()` (instance_a_3_4.md: 3.4.2.2;
             [spec.py:248](../../../../xfuser/core/attention/spec.py#L248-L248),
             [spec.py:286](../../../../xfuser/core/attention/spec.py#L286-L286)).
          4. `Spec.unavailable()` returns a text that says why the backend cannot run in this process, or `None`
@@ -86,9 +87,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          uses only the class, which E23.2 covers. Step 47 uses the facts functions only through the code of Step
          43.
       5. User decisions: for each backend, `SupportFacts` holds the result of `Spec.unavailable()`, not
-         vendor package names. instance_a_3_4.md: 3.4.2.2 says "the tuple of vendor package
-         names its `Spec` requires", and [su_xdit_changes.md](../../su_xdit_changes.md): 7 says "vendor
-         packages". E23.2 owns the change of this text.
+         vendor package names, and both facts functions call `Spec.unavailable()`, in A and in B (instance_a_3_4.md: 3.4.2.2).
    2. **E42.2: the conditions of the post-build check.**
       1. Undefined:
          1. the exact list of the conditions that `unsupported_reasons(config, facts)` checks: all conditions of
@@ -111,7 +110,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             `fully_shard_degree > 1`; and the sparsity `Sparsity.VSA` or `Sparsity.H3` of each attention backend
             that the flags name (instance_a_3_4.md: 3.4.1.2;
             su_unsupported.md: 1, 9).
-         4. TD200: the ranks check "after xDiT arguments parser completes and applies all its defaults".
+         4. [requirements_TD.md](../requirements_TD.md): TD200: the ranks check "after xDiT arguments parser completes and applies all its defaults".
       3. Candidate owning file: instance_a_3_4.md: 3.4.2 (candidate; the user decides).
          su_unsupported.md: 10 names [unsupported.md](../unsupported.md) as the
          place of the list.
@@ -140,14 +139,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          1. the text of the reason of each condition of E42.2 and E42.5, and which field, flag or backend it names;
          2. how the reason of an expected setting shows the two values, for example for a value object of the
             parser such as `GemmQuantizationSpec`;
-         3. if the reason of IB80 contains the text of `Spec.unavailable()`. Evidence: that text can contain `; `
+         3. if the reason of [requirements_IB.md](../requirements_IB.md): IB80 contains the text of `Spec.unavailable()`. Evidence: that text can contain `; `
             ([requirements.py:159-166](../../../../xfuser/core/attention/requirements.py#L159-L166),
             [requirements.py:260-264](../../../../xfuser/core/attention/requirements.py#L260-L264)), which is also
             the separator of the reasons in the record, and it can differ between machines;
          4. the order of the reasons in the record. The text says only that the reasons of the extension point come
             after the reasons of `support.py` (instance_a_3_4.md: 3.4.1-3.4.2).
       2. Fixed by the sources:
-         1. The record is `status=UNSUPPORTED reason=<reasons>`, with all reasons of the stage joined by `; ` (RL40,
+         1. The record is `status=UNSUPPORTED reason=<reasons>`, with all reasons of the stage joined by `; ` ([requirements_RL.md](../requirements_RL.md): RL40,
             TD200; instance_a_3_4.md: 3.4.4).
          2. The reason of an expected setting names the field and both values
             (instance_a_3_4.md: 3.4.3).
@@ -159,7 +158,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       5. User decisions: one record with all reasons (instance_a_3_4.md: 3.4.4).
    5. **E42.5: the IB80 checks of B.**
       1. Undefined:
-         1. the predicate for "needs a blocked vendor package" on the result of `Spec.unavailable()`: each result
+         1. Answered by item: 3.5.5: the predicate for a backend that cannot run in B on the result of `Spec.unavailable()`: each result
             that is not `None`, or only a result that a blocked package causes. Evidence: the result is also not
             `None` for causes that are not packages. For example, `CUDNN` requires `PLATFORM("cuda")`
             ([spec.py:40-52](../../../../xfuser/core/attention/backends/sdpa/spec.py#L40-L52)), and `AITER_FLYDSL`
@@ -168,15 +167,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             `None` for a package that is not installed. Without a reason of IB80, xDiT raises `RuntimeError` for
             such a backend
             ([runtime_state.py:287-290](../../../../xfuser/core/distributed/runtime_state.py#L287-L290)), and B
-            ends as a crash (IA80);
-         2. if the check reads the list of the blocked vendor packages from the one place of E32.2, or uses only
+            ends as a crash ([requirements_IA.md](../requirements_IA.md): IA80);
+         2. Answered by item: 3.5.5: if the check reads the list of the blocked vendor packages from the one place of E32.2, or uses only
             the result of `Spec.unavailable()`;
          3. which backends each stage checks: in the pre-build stage, `attention_backend` and
             `cross_attention_backend` of `actual` when they are set; in the post-build stage, the two fields of
             `runner.config`. Confirm, and say if the post-build stage reports again a backend that the pre-build
             stage accepted.
       2. Fixed by the sources:
-         1. An attention backend that declares a fallback, or that needs a blocked vendor package, makes B
+         1. An attention backend that declares a fallback or a sparsity, or that xDiT reports as unavailable in B for any cause, makes B
             UNSUPPORTED (IB80, RL40; test_definition_4.md: 4).
          2. The checks run in two stages: `pre_build_support_reasons(actual, pre_facts)` for the backends that the
             flags name, before `_validate_config()` runs, and `support_reasons(config, facts)` after
@@ -194,7 +193,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       3. Candidate owning file: [instance_b.md](../instance_b.md) (candidate; the user decides).
       4. Used by: Steps 43, 49. Step 60 uses the checks only through the code of Step 43. A fault of Step 47 that a test
          of IB80 needs gets its values from that test (E46.1, Q49.1). Q49.1 (Step 46) builds on this entity.
-      5. User decisions: the two stages (su_instance_b.md: 16).
+      5. User decisions: the two stages (su_instance_b.md: 16); each result of `Spec.unavailable()` that is not `None`
+         makes B UNSUPPORTED, without a use of the list of the blocked vendor packages; each sparsity makes B UNSUPPORTED; other causes for which xDiT rejects a backend stay a crash (instance_a_3_4.md: 3.4.2.3).
    6. **E42.6: the rule of the dtype audit (IB30).**
       1. Undefined:
          1. which dtypes of an operation the audit checks: the dtypes of the tensor arguments, of the results, or of
@@ -225,34 +225,34 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          3. A data dtype "offers less precision (less mantissa bits) than the reference dtype" (IB18), and IB30
             uses the same words for the dtypes of the audit. E32.4 (Step 32) owns the helper that holds this rule
             one time in the code.
-      3. Candidate owning file: [instance_b.md](../instance_b.md) (candidate; the user decides).
+      3. Candidate owning file: instance_b.md (candidate; the user decides).
       4. Used by: Steps 45, 49; Step 84 documents the limitation that the warnings are not recorded.
       5. User decisions: the places of the audit and of its pause
          (su_instance_b.md: 17).
 4. **Single-step questions.**
    1. Step 43:
-      1. **Q43.1.** What do `pre_build_support_facts(actual)` and `support_facts(config)` do for a backend name that
+      1. **Q43.1.** Answered in Step 23: instance_a_3_4.md: 3.4.2.2.2. What do `pre_build_support_facts(actual)` and `support_facts(config)` do for a backend name that
          is not a member of `AttentionBackendType`: do they raise, or do they hold no data for that backend, so
          that the build of xDiT rejects the name? Evidence: xDiT raises `ValueError` for such a name in the build
          ([base_model.py:118-124](../../../../xfuser/model_executor/models/runner_models/base_model.py#L118-L124)).
          The harness does not check the backend names during collection, and "A wrong name thus shows only in B,
          after A ran" (test_definition_4.md: 4).
-         instance_a_3_4.md: 3.4.2.2 does not say what the two functions do. Both answers end
-         the instance as a crash (IA80); they differ in the exception that the rank log shows. E23.2.2.1
+         With the xDiT runner, both answers end
+         the instance as a crash (IA80) if no other check of the pre-build stage stops it; they differ in the exception that the rank log shows. E23.2.2.1
          owns how the class holds such a backend. An answer that needs a value that the class does not permit is
          a change of an earlier decision (plan.md: 3.4.2).
-      2. **Q43.2.** What does `support_facts(config)` hold for `self` when `config.attention_backend` is `None`?
-         Evidence: instance_a_3_4.md: 3.4.2.2 names `self` without the words "if set". A fake
+      2. **Q43.2.** Answered in Step 23: instance_a_3_4.md: 3.4.2.2.2. What does `support_facts(config)` hold for `self` when `config.attention_backend` is `None`?
+         Evidence: a fake
          runner can make `config` with `xFuserArgs.from_runner_args(args)`
          (instance_a_2_2.md: 2.2.6.1.1), without the defaults of a model, and the default of
          the field is `None` ([args.py:304](../../../../xfuser/config/args.py#L304-L304)). The limit of Q43.1 on
          the answer applies here too.
    2. Step 44:
-      1. **Q44.1.** What are the texts of the warnings of FD30.5 and of FD30.4, and can a text contain a value that
+      1. **Q44.1.** What are the texts of the warnings of [requirements_FD.md](../requirements_FD.md): FD30.5 and of FD30.4, and can a text contain a value that
          differs between the ranks, for example an address or a remainder? Evidence: the sources give the content
          of the two warnings of FD30.5 ("names the inputs on these storages"; "names both the inputs of the kept
          dtype and the inputs of each dtype that got a clone"; [instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.3, 5.3.5.4) and one example text for FD30.4 ([instance_a_7_5.md](../instance_a_7_5.md): 7.5.3), not the
-         texts. PM90 gives one pytest warning for each call, instance and warning text, and names the ranks whose
+         texts. [requirements_PM.md](../requirements_PM.md): PM90 gives one pytest warning for each call, instance and warning text, and names the ranks whose
          records have the text, so the text decides how many warnings the user sees. Q18.1 (Step 17) asks the same
          for the reason texts of `UnsupportedData`; the two answers must agree.
    3. Step 45: none. E42.6 holds the open points of IB30.

@@ -4,7 +4,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 
 1. **Type and goal.** `test`. The test runs A and then B with the fake runner on CPU, with several ranks and
    `gloo`, with torchrun started directly, and checks the best case of B from end to end.
-2. **Prerequisites.** Steps 22, 28, 29, 30, 33, 34, 35, 37, 38 and 39. Gate: Step 36 (Q40.1). Step 32 for
+2. **Prerequisites.** Steps 22, 28, 29, 30, 33, 34, 35, 37, 38 and 39. Gate: Step 23 (E23.6) and Step 36 (Q40.1, E36.6). The answers to Q29.1-Q29.8 ([step_29.md](step_29.md): 5), and the answers to Q41.2-Q41.4 ([step_41.md](step_41.md): 8.2-8.4) for the time limit, the environment and the parameters of the run of B. Step 32 for
    E32.1, E32.3, E32.5, E32.6 and E32.7. Step 17 for E17.8. Step 01 for E01.1, E01.2 and E01.4.
 3. **Target files.**
    1. `<harness tests>/test_rank_a_then_b.py` (suggested; location from Step 01).
@@ -13,17 +13,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    3. The permanent modules of E23.6.2.3 (Step 23; harness_tests.md: 4.2), which
       Step 29 creates, and the milestone driver `harness/_temp/milestone_driver.py` (mandated:
       harness_tests.md: 4.1). Step 29 builds the rank input of A only. This step adds
-      the rank input of B to these modules, and only the command-line option for B to the driver.
-   4. `xDiT/tests/component/harness/testing/instance_runs.py` (suggested), for the helper of item: 6.7.
+      the rank input of B to these modules, and to the driver only the value `B` of its argument and the settings of the run of B from the answers to Q41.2-Q41.4.
+   4. `xDiT/tests/component/harness/testing/instance_runs.py` (mandated: harness_tests.md: 7), for the helper of item: 6.7.
 4. **Authoritative references.**
    1. Requirements: [requirements_HL.md](../requirements_HL.md): HL20, HL140, [requirements_IB.md](../requirements_IB.md): IB10, IB18, IB20, IB40, IB50, [requirements_RL.md](../requirements_RL.md): RL80, RL90,
       RL100, RL120, RL130, [requirements_TD.md](../requirements_TD.md): TD115, [requirements_HLS.md](../requirements_HLS.md): HLS17.2, HLS17.5-HLS17.6, HLS17.10, HLS17.15.
-   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_9.md](../instance_a_9.md): 9.
-   3. Handover notes: [su_processes.md](../../su_processes.md): 11;
-      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 5, 11, 16.
+   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_9.md](../instance_a_9.md): 9; [processes_new.md](../processes_new.md): 1-2; harness_tests.md: 7.
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 5, 11, 16.
    4. Gate locations: E32.1, E32.3, E32.5, E32.6, E32.7 (Step 32); E17.8 (Step 17); E01.1, E01.2, E01.4
       (Step 01). The command of torchrun comes from the builder of Step 29 (E23.6, Step 23). The answers to
-      Q29.1-Q29.8 are in [step_29.md](step_29.md): 5.
+      Q29.1-Q29.8 are in step_29.md: 5.
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q40.1: not answered (asked in Step 36).
@@ -40,7 +39,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       E17.8 (Step 17).
    2. A runs first, to `finished=true` in each rank log. Then B runs in the same configuration directory, with
       the same cases (TD115, IB10.6; E32.6) and the same N (IB10, HL120; E32.5). The permanent modules of
-      E23.6.2.3 build the rank input of B with the builders of Step 33: the flags of the settings with layer 3,
+      E23.6.2.3 build the rank input of B with the interface of the location of E36.6 (Step 36) and the builders of Step 33: the flags of the settings with layer 3,
       `expected_flags`, `expected_fields` and `reference`. The additions follow the answers to Q29.1-Q29.8
       (step_29.md: 5) and add no second copy of code of these modules or of the driver. The interface of the driver for
       A does not change (Q29.2).
@@ -60,11 +59,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       this code kills the processes of torchrun and the ranks, and the test fails. The step adds no second copy of
       this code. Reason: no launcher enforces the deadlines in this test, and a hang of a rank must not block the
       test session.
-   7. The code that runs A and then B in one configuration directory is a helper in `harness/testing/instance_runs.py` (harness_tests.md: 2.5). Step 49 uses this helper.
+   7. The code that runs A and then B in one configuration directory is a helper in `harness/testing/instance_runs.py` (harness_tests.md: 2.5), with the interface of the location of E36.6. Step 49 uses this helper.
    8. The test does not cover: failures of a rank (Steps 48 and 49), the launcher and TD150 (Steps 59 and 60), the
       IB80 checks (Step 43), [requirements_FD.md](../requirements_FD.md): FD30.5 (Step 44), and the dtype audit of IB30 (Step 45).
 7. **Estimated production code lines.** About 20 lines for the rank input of B in the permanent modules of E23.6.2.3,
-   and a few lines for the command-line option for B in the driver (plan.md: 3.1.2). The additions
+   and a few lines for the run of B in the driver (plan.md: 3.1.2). The additions
    to the fake runner are test infrastructure.
 8. **Required tests.** The test of item: 6, for one configuration with at least two cases.
 9. **Verification command and reviewer checklist.**

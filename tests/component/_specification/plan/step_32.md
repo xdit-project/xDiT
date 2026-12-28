@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.3).
          2. `attention_backend` is the self-attention backend of B. `cross_attention_backend` is the cross-attention
             backend of B if the user set it. Otherwise layer 3 removes the key `cross_attention_backend` from `args`,
-            also when the entry sets it for A (IB80; test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2-4.3; [su_instance_b.md](../../su_instance_b.md): 1).
+            also when the entry sets it for A ([requirements_IB.md](../requirements_IB.md): IB80; test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2-4.3; [su_instance_b.md](../../su_instance_b.md): 1).
          3. Layer 3 resets `solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`, `sparseattn_block_size`,
             `mha_v4_kv_splits`, `use_sparseattn_head_balance`, `use_spargeattn_head_balance`, `attention_a2a`,
             `attention_a2a_hadamard`, `attention_a2a_output`, `ulysses_a2a` and `ulysses_sdma_*` (IB10.5;
@@ -48,9 +48,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             `use_fbcache`), "no FP8 communication" (`use_fp8_comms`, `fp8_comms_scale`,
             `fp8_comms_safety_factor`) and "no hybrid schedules" (`use_hybrid_attn_schedule`,
             `use_hybrid_gemm_schedule` and their options)? Step caching and hybrid schedules already make an
-            instance UNSUPPORTED in the pre-build check (TD200; instance_a_3_4.md: 3.4.1.2).
-         6. Does layer 3 change `vae_dtype`, `memory_efficient_replicated_load`
-            ([index.md](../index.md): 2.2.3.6) or `memory_efficient_sharding` (IB10.2, IB20)?
+            instance UNSUPPORTED in the pre-build check ([requirements_TD.md](../requirements_TD.md): TD200; instance_a_3_4.md: 3.4.1.2).
+         6. Does layer 3 change `memory_efficient_replicated_load`
+            ([index.md](../index.md): 2.2.3.6) or `memory_efficient_sharding` (IB10.2)? Layer 3 must not change a setting that selects a load dtype, for example `vae_dtype` (IB20; [instance_a_4.md](../instance_a_4.md): 4.2.2).
          7. The `dest` name of each setting of layer 3 for `expected_fields`.
          8. The form in which the layer-3 builder gets the parameters of B. `harness.Reference` exists only from
             Step 63 on, and Steps 40 and 41 use the builder before that step. The interface of the builder must
@@ -64,7 +64,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             layer 2. The two answers must agree.
       3. Candidate owning file (candidate; the user decides): `instance_b.md` (document map,
          index.md: 6.3.1).
-      4. Used by: Steps 33, 40, 49, 76.
+      4. Used by: Steps 33, 40, 49, 76. The entity E36.6 (Step 36) builds on this entity.
       5. User decisions: the reset list of item: 3.1.1.3
          (su_instance_b.md: 11).
    2. **E32.2: blocked vendor packages.**
@@ -85,10 +85,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             and on `importlib.util.find_spec()`. No source of plan.md: 1.1.1-1.1.3 names a mechanism.
          3. Which packages must stay importable for xDiT.
          4. What `process_setup()` does when a package of the list is in `sys.modules` before the call.
-         5. The one place of the list, so that the IB80 checks (Step 43, E42.5) use the same list.
+         5. The one place of the list in the code. The IB80 checks do not use the list (instance_a_3_4.md: 3.4.2.3).
          6. What the facts of Step 04 show for the list and the mechanism on Wan2.2.
       3. Candidate owning file (candidate; the user decides): `instance_b.md`.
-      4. Used by: Steps 34, 43, 49. The entity E42.5 (Step 42) builds on this entity.
+      4. Used by: Steps 34, 49.
       5. User decisions: none in the sources.
    3. **E32.3: `RankInput.reference`.**
       1. Fixed by the sources:
@@ -112,7 +112,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          4. Where the set of the permitted dtype names lives, so that the check during collection (Step 63) and
             `InstanceB.__init__()` (Step 34) do not keep two copies.
       3. Candidate owning file (candidate; the user decides): `instance_b.md`.
-      4. Used by: Steps 33, 34, 35, 39, 40, 49, 63, 76.
+      4. Used by: Steps 33, 34, 35, 39, 40, 49, 63, 76. The entity E36.6 (Step 36) builds on this entity.
       5. User decisions: none in the sources.
    4. **E32.4: mantissa helper (IB18).**
       1. Fixed by the sources:
@@ -142,7 +142,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    5. **E32.5: same N and parallel layout in A and B.**
       1. Fixed by the sources:
          1. B uses the same configuration, the same world size and the same parallel layout as A, with the
-            changes of IB10.1-IB10.6 (IB10). N is the same for A and B (HL120).
+            changes of IB10.1-IB10.6 (IB10). N is the same for A and B ([requirements_HL.md](../requirements_HL.md): HL120).
          2. `InstanceB.after_run_shared()` relies on it: the rank log of rank r of A exists for each rank r of B
             ([instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.2).
       2. Undefined:
@@ -155,7 +155,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             configuration fixture, or nowhere?
          3. Who gives the equality in Steps 40 and 41, which run without a launcher?
       3. Candidate owning file (candidate; the user decides): `processes.md` for item: 3.5.2.2-3.5.2.3.
-      4. Used by: Steps 40, 41, 55, 76.
+      4. Used by: Steps 40, 41, 55, 76. The entity E36.6 (Step 36) builds on this entity.
       5. User decisions: none. su_processes.md: 19 is a
          recommendation.
    6. **E32.6: the cases of B are the cases of A.**
@@ -166,13 +166,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. Which code gives the same list to A and B, and does any code check that the two lists are equal?
          2. Who gives the equality in Steps 40 and 41, which run without the configuration fixture?
       3. Candidate owning file (candidate; the user decides): `pytest_integration.md`.
-      4. Used by: Steps 40, 41, 49, 76.
+      4. Used by: Steps 40, 41, 49, 76. The entity E36.6 (Step 36) builds on this entity.
       5. User decisions: none in the sources.
    7. **E32.7: the components that the weight cast of IB20 converts.**
       1. Fixed by the sources:
          1. B converts all components at once (IB20). `after_load(runner)` does it at the end of phase=loading,
             after the check of the rank numbers and after `device.configure_mode()`
-            (instance_a_2_4.md: 2.4.1, [instance_a_4.md](../instance_a_4.md): 4.4).
+            (instance_a_2_4.md: 2.4.1, instance_a_4.md: 4.4).
          2. The contract of the runner gives `runner.model`, the runner model object
             (instance_a_2_2.md: 2.2.6.1.2; index.md: 3.1.1).
       2. Undefined:

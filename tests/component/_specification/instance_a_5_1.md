@@ -8,19 +8,22 @@ See [instance_a_5.md](instance_a_5.md)
 
 ### 5.1 Steps of the phase
 
+`run_phase(runner, input_args, cases, points, writer, instance, config_dir, rank) -> tuple[Capture, CallTracker, set[str]]` of `capture.py` does these steps in this order. `cases`, `instance` and `config_dir` are fields of the rank input ([instance_a_2_2.md](instance_a_2_2.md): 2.2.3), `points` is the object of the extension points ([instance_a_2_4.md](instance_a_2_4.md): 2.4), `writer` is the writer of the rank log ([instance_a_2_5.md](instance_a_2_5.md): 2.5), and `rank` is `int(LOCAL_RANK)`.
+
 1. **Path checks** ([requirements_RL.md](requirements_RL.md): RL60). `run_phase()` calls `resolve_paths(runner.model, cases)` of `call_tracking.py`
    ([component_paths_4.md](component_paths_4.md): 4.1). `cases` is the field `cases` of the rank input: the
-   selected cases in the order of `components` ([instance_a_2_2.md](instance_a_2_2.md): 2.2.3). For each case of `cases` that has an entry in
+   selected cases in the order of `components` (instance_a_2_2.md: 2.2.3). For each case of `cases` that has an entry in
    `PathResolution.errors`, in the order of `cases`, the rank writes
    `status=UNRESOLVABLE_PATH case=<case_id> reason=<reason>` ([requirements_CP.md](requirements_CP.md): CP140, [requirements_HLS.md](requirements_HLS.md): HLS17.18). Such a case gets no interception
    and no NOT_REACHED (RL60), because it is not in the unseen cases set ([instance_a_5_2.md](instance_a_5_2.md): 5.2.1.1).
 2. **Capture and tracker.** The rank makes the capture (instance_a_5_2.md: 5.2) with the cases without a path error and `points`
-   ([instance_a_2_4.md](instance_a_2_4.md): 2.4). Then it makes `CallTracker(resolution, capture)`, which installs the interceptions
+   (instance_a_2_4.md: 2.4). Then it makes `CallTracker(resolution, capture)`, which installs the interceptions
    ([component_paths_5.md](component_paths_5.md): 5.1.1).
 3. **Interception records** (CP85.6). For each record of `tracker.interception_records()`, in its order, the rank
    writes `call_rule=<rule> mechanism=<mechanism> element=<element> cases=<list of case identifiers>`, without `case=`
    (component_paths_5.md: 5.6). The rank with `LOCAL_RANK` 0 also prints each record to stdout
-   (component_paths_5.md: 5.6.2).
+   (component_paths_5.md: 5.6.2), as one line in this notation with the case identifiers as a JSON array, which `encode_json()` makes ([files_new.md](files_new.md): 1.2). Example:
+   `call_rule=object mechanism=hooks element=pipe.transformer cases=["pipe.transformer", "pipe.transformer.blocks[0]"]`.
 4. **Pipeline run** ([requirements_IA.md](requirements_IA.md): IA30). The rank calls `runner.run(input_args)` once, inside `with points.model_execution_context():`
    (instance_a_2_4.md: 2.4) and `with tracker.counting():`, with the `input_args` of phase=loading ([instance_a_4.md](instance_a_4.md): 4.2).
    Both contexts wrap this call only (component_paths_5.md: 5.1.3), so path resolution, hook installation, and the

@@ -25,5 +25,5 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL90, the xDi
    `setup_logging()` of `xfuser/runner.py`, `FlexibleArgumentParser`, `xFuserArgs.add_runner_args()`,
    `xFuserModelRunner` with `config`, `model`, `print_args()`, `preprocess_args()`, `initialize()`, `run()` and
    `cleanup()`, the fields of `xFuserArgs` that the support check reads ([unsupported.md](_specification/unsupported.md)), and the attention backend
-   registry and `Spec` interface in `xfuser/core/attention/registry.py` (`Sparsity`, fallback, vendor packages) used by
+   registry and `Spec` interface in `xfuser/core/attention/registry.py` (`Sparsity`, fallback, `Spec.unavailable()`) used by
    `xdit_runner.py` to build `SupportFacts`.

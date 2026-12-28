@@ -1,0 +1,16 @@
+# Processes: additions
+
+This document adds to [processes.md](processes.md). Where the two documents differ, this document applies.
+
+1. **The command of the ranks.** `torchrun_command(torchrun_options: Mapping[str, str], rank_input: RankInput) -> list[str]` of `harness/torchrun_command.py` makes the command that starts the ranks of an instance with torchrun:
+
+   `[sys.executable, "-m", "torch.distributed.run", "--nproc_per_node=<value>", "--nnodes=<value>", "--node_rank=<value>", "--master_addr=<value>", "--master_port=<value>", "-m", "harness.instance_rank", <the escaped rank input>]`
+
+   1. `torchrun_options` has a value for each key of `TORCHRUN_ARGS` of `xfuser/cli.py`, for example `"--nproc_per_node"`. This is the mapping that `extract_torchrun_args()` returns ([cli.py:114-141](../../../xfuser/cli.py#L114-L141)), with N in place of `None` for `"--nproc_per_node"`. The five options have the order and the form of the command of `main()` ([cli.py:206-210](../../../xfuser/cli.py#L206-L210)).
+   2. The escaped rank input is the text of `RankInput.to_json()` ([instance_a_2_2.md](instance_a_2_2.md): 2.2.2) with each `$` replaced by `$$`, because torchrun substitutes macros in each argument of a rank ([torchrun-macros-substitute.md](_facts/torchrun-macros-substitute.md)) (User's decision).
+2. **The print of the command.** The code that starts torchrun prints the command directly before the start: the text of `shlex.join(command)` as one line on stdout. The print is flushed before the start, so that the line comes before the output of the ranks. A user can paste the line into a POSIX shell to repeat the command, with the same environment and with a configuration directory that is prepared for the instance. Reason for stdout: stderr of the launcher has the reason of a launcher failure ([requirements_TD.md](requirements_TD.md): TD140).
+3. **Time limits on top of torchrun.** Each time limit on top of torchrun lets torchrun finish its own stop. After SIGTERM to torchrun, nothing except torchrun itself sends SIGKILL to torchrun or to its ranks during the grace period (User's decision).
+   1. The grace period is 40 seconds. If an environment variable sets the shutdown timeout of torchrun, the grace period is 1.3 times the value of this variable. The variable is `PET_SHUTDOWN_TIMEOUT` if it is set, and otherwise `TORCH_ELASTIC_SHUTDOWN_TIMEOUT`. This is the order of torchrun ([torchrun-signals-rank-cleanup.md](_facts/torchrun-signals-rank-cleanup.md): fact 11).
+   2. Reason: after SIGTERM, torchrun waits for its shutdown timeout, 30 seconds by default, before it sends SIGKILL to its ranks (torchrun-signals-rank-cleanup.md: facts 2-3, 10).
+   3. `torchrun_grace_period(environ: Mapping[str, str]) -> float` of `harness/torchrun_command.py` returns the grace period in seconds. `environ` is the environment that torchrun gets. The function reads the value with `int()`, as torchrun does. The caller calls it before it starts torchrun, so a value that is not an integer raises `ValueError` before the start. The message names the variable and its value.
+   4. The rule applies to the launcher, to the supervisor of `run_in_pty()`, to `run_torchrun()` ([harness_tests.md](harness_tests.md): 7.2), and to the tests of the harness that start torchrun. A test uses a shorter period only if a mock replaces torchrun.

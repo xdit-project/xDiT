@@ -5,7 +5,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 1. **Type and goal.** `milestone`. M2 shows that the rank program of B works on the real model: each rank of B
    captures its calls, runs its fidelity checks, and replays the inputs of A
    ([plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.5.2).
-2. **Prerequisites.** Step 31 (M1 is passed) and Step 40. Gate: Step 36 (Q41.1-Q41.6). Step 32 for E32.5 and
+2. **Prerequisites.** Step 31 (M1 is passed; the answer to Q31.1, [step_31.md](step_31.md): 8.1) and Step 40. Gate: Step 36 (Q41.1-Q41.6, E36.6). Step 32 for E32.5 and
    E32.6. Step 01 for E01.4 (the location of the milestone driver and of the data of the run). The facts of Step
    04 show if B builds and runs on this machine with the vendor packages blocked.
 3. **What runs.**
@@ -29,8 +29,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       4. the dtype audit of IB30 (Step 45);
       5. the deadlines of [requirements_TD.md](../requirements_TD.md): TD100, the records of TD120 and the deletion of TD150 (launcher, Stage 4).
 4. **Permission and command rules.**
-   1. The agent asks the user for permission for each run (plan_step_spike_milestone.md: 3.5.1). The command is
-      `/opt/brr/brr run --gpus 8 -- <the command of the driver>`.
+   1. The agent asks the user for permission for each run. The command is
+      `/opt/brr/brr run --gpus 8 -- <the command of the driver>` (plan_step_spike_milestone.md: 3.5.1).
    2. The driver uses a plain timeout (answer to Q41.2), because no launcher enforces the deadlines
       (plan_step_spike_milestone.md: 3.5.2).
    3. The agent does not change xDiT source code. If the run needs such a change, the agent stops and asks the
@@ -60,7 +60,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       them (plan.md: 3.4.2-3.4.3).
    4. If the cause is a defect of the code of an earlier step: the agent tells the user the defect and a
       correction, and it corrects the code only with the approval of the user. Then the run repeats, with a
-      permission of its own.
+      permission of its own, after the files of the failed B are out of the configuration directory (harness_tests.md: 7.3.1).
    5. The milestone is not passed until one run meets all criteria of item: 5.
 8. **Answers to single-step questions.**
    1. Q41.1: not answered (asked in Step 36).

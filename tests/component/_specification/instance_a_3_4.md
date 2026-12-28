@@ -29,13 +29,49 @@ See [instance_a_3.md](instance_a_3.md)
    1. The post-build check reads `runner.config`: the `xFuserArgs` object after `__post_init__()`, `create_config()`,
       and the constructor of the model ([instance_a_3_3.md](instance_a_3_3.md): 3.3.2), including `_customize_settings()`
       ([base_model.py:454](../../../xfuser/model_executor/models/runner_models/base_model.py#L454-L454)).
-   2. **`SupportFacts` contract.** `SupportFacts` is a frozen dataclass of `support.py` that holds the xDiT metadata
-      needed by `support.py` and `instance_b.py` without either module importing `xfuser`: for each selected attention
-      backend (`self` and, if set, `cross`), its resolved backend name, declared `Sparsity` name (or `None`), whether
-      its `Spec` declares a fallback, and the tuple of vendor package names its `Spec` requires. `support_facts(config)`
-      and `pre_build_support_facts(actual)` of `xdit_runner.py` read only `config` (or `actual`) and
-      `xfuser.core.attention.registry` — they read no private attribute of `xFuserModelRunner`, matching the fake-runner
-      contract of instance_a_2_2.md: 2.2.6.1.
+   2. **`SupportFacts` contract.** `SupportFacts` holds the xDiT metadata of the selected attention backends that
+      `support.py` and `instance_b.py` need, so that neither module imports `xfuser`. It is in `support.py`:
+
+      ```python
+      @dataclass(frozen=True)
+      class BackendFacts:
+          """What xDiT declares about one selected attention backend."""
+
+          name: str                # the member name of AttentionBackendType, for example "SDPA_EFFICIENT"
+          sparsity: str | None     # the member name of Sparsity, for example "H3"; None: the Spec declares none
+          fallback: str | None     # the member name of the backend that Spec.fallback names; None: no fallback
+          unavailable: str | None  # the result of Spec.unavailable(); None: its requirements are met in this process
+
+
+      @dataclass(frozen=True)
+      class SupportFacts:
+          self_attention_backend: BackendFacts | None
+          cross_attention_backend: BackendFacts | None
+      ```
+
+      1. `support_facts(config)` and `pre_build_support_facts(actual)` of `xdit_runner.py` make the object. They read only
+         `config` (or `actual`) and `xfuser.core.attention.registry` — they read no private attribute of
+         `xFuserModelRunner`, matching the fake-runner contract of instance_a_2_2.md: 2.2.6.1.
+      2. A field of `SupportFacts` is `None` if its setting is `None`, or if the setting is not the name of a member of
+         `AttentionBackendType`, without regard to case. No check gives a reason for `None`. If no check stops the instance, then for a name that xDiT does
+         not know, the build of the xDiT runner raises `ValueError`
+         ([base_model.py:118-124](../../../xfuser/model_executor/models/runner_models/base_model.py#L118-L124)), so the
+         instance ends as a crash. A fake runner without such a check accepts the name.
+      3. Both functions call `Spec.unavailable()` for each backend that they hold, in A and in B. A does not use the
+         result. Reason: the functions do not know the instance, and a value for "not called" would be one more state
+         for each reader.
+      4. The object does not say if the backend that `fallback` names can run. Reason: a declared fallback already makes B
+         UNSUPPORTED (IB80), and no check of A reads this information.
+   3. **The checks of IB80.** In B, `pre_build_support_reasons()` and `support_reasons()` give a reason for each backend
+      whose `sparsity`, `fallback` or `unavailable` is not `None`.
+      1. They do not compare the cause of `unavailable` with the list of the blocked vendor packages. Reason: xDiT raises
+         `RuntimeError` for a selected backend that is unavailable, for any cause
+         ([runtime_state.py:287-290](../../../xfuser/core/distributed/runtime_state.py#L287-L290)), so B would crash later.
+      2. Reason for `sparsity`: a sparse backend makes the results of B approximate, and nothing else shows it. For
+         `Sparsity.VSA` and `Sparsity.H3`, the check of item: 3.4.1.2 also gives a reason, in A and in B.
+      3. xDiT also rejects backends for other causes, for example `SDPA_MATH` with ring parallelism
+         ([runtime_state.py:306-324](../../../xfuser/core/distributed/runtime_state.py#L306-L324), [spec.py:22-29](../../../xfuser/core/attention/backends/sdpa/spec.py#L22-L29)). These checks do not
+         cover such a cause, and B ends as a crash ([requirements_IA.md](requirements_IA.md): IA80).
 3. **Expected settings** ([test_definition_3_2.md](test_definition_3_2.md): 3.2.4). `parse_flags()` of
    `xdit_runner.py` parses `expected_flags` (instance_a_2_2.md: 2.2) with the parser of instance_a_3_2.md: 3.2. For each name in
    `expected_fields`, the field with that name in `actual` must be equal (`==`) to the field with that name in
@@ -57,6 +93,6 @@ See [instance_a_3.md](instance_a_3.md)
 4. **Record.** If either stage finds at least one reason, the rank writes one instance-level record
    `status=UNSUPPORTED reason=<reasons>`, with all reasons joined by `; `, and `main()` returns 1 ([requirements_RL.md](requirements_RL.md): RL40, [instance_a_2_7.md](instance_a_2_7.md): 2.7).
    Reasons for one record with all reasons: the user can fix all of them at once, and TD120.1 copies the reason of one
-   record to the cases. On homogeneous multi-GPU nodes all ranks have the same settings and write the same record; if
+   record to the cases. On homogeneous multi-GPU nodes all ranks have the same settings, so each rank that reaches the check writes the same record. torchrun can stop a rank before it writes the record (instance_a_2_7.md: 2.7.4). If
    ranks ever differ (for example heterogeneous per-rank devices or asymmetric fake-runner tests), the launcher selects
    the reason deterministically by lowest rank number ([processes.md](processes.md)).

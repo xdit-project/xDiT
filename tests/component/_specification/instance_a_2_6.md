@@ -4,7 +4,7 @@ See [instance_a.md](instance_a.md)
 
 ## 2. The rank program
 
-See [instance_a.md](instance_a.md)
+See instance_a.md
 
 ### 2.6 Start, records and end
 
@@ -14,7 +14,10 @@ See [instance_a.md](instance_a.md)
    2. It creates its rank log ([instance_a_2_5.md](instance_a_2_5.md): 2.5) and writes `started=true world_size=<W>`, where W is
       `int(LOCAL_WORLD_SIZE)` ([requirements_RL.md](requirements_RL.md): RL30).
    3. If `XDITTEST_RUNNER_FACTORY` is present in `os.environ`, it writes `runner_factory=<value>`, and rank 0
-      (`int(LOCAL_RANK) == 0`) prints a warning to stderr (instance_a_2_2.md: 2.2.6.4).
+      (`int(LOCAL_RANK) == 0`) prints a warning to stderr (instance_a_2_2.md: 2.2.6.4). Then, with or without this variable, `main()` makes the object of
+      the extension points ([instance_a_2_4.md](instance_a_2_4.md): 2.4.1). Reason for this place: the rank log exists, so
+      an exception of the constructor, for example for an invalid `reference` in B, gets the record `exception=`
+      ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2).
    4. It runs phase=initialization ([instance_a_3.md](instance_a_3.md): 3). `process_setup()` is the first step of this phase. Directly after
       `process_setup()`, the rank enters `torch.inference_mode()`, as `main()` of the xDiT runner runs inside it
       ([runner.py:217-219](../../../xfuser/runner.py#L217-L219)). The block stays until the rank ends, so the pipeline
@@ -24,7 +27,7 @@ See [instance_a.md](instance_a.md)
       the replays run in the autograd mode in which `run()` starts the pipeline. Code inside `run()` can still change
       the mode around a call, and the rank does not restore such a change in the replay.
    5. It runs phase=loading, phase=run, phase=after_run, phase=replay and phase=cleanup ([instance_a_4.md](instance_a_4.md): 4, [instance_a_5.md](instance_a_5.md): 5, [instance_a_6.md](instance_a_6.md): 6, [instance_a_7.md](instance_a_7.md): 7, [instance_a_8.md](instance_a_8.md): 8).
-   6. It writes `finished=true` (RL130), and `main()` returns 0 ([instance_a_2_7.md](instance_a_2_7.md): 2.7, instance_a_8.md: 8).
+   6. It writes `finished=true` (RL130), and `main()` returns 0 (instance_a_2_7.md: 2.7, instance_a_8.md: 8).
 2. **Records of instance_a.md: 2, instance_a_3.md: 3, instance_a_4.md: 4, instance_a_8.md: 8.** [files_new.md](files_new.md): 2 defines the encoding, the keys and the JSON types of the fields.
 
    | Record | When | Requirement |

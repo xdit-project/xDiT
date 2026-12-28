@@ -45,17 +45,10 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL120, HL130 
       (`determine_local_world_size()` of `torch.distributed.run`, torch 2.13), are errors.
    6. Every error of these steps is a launcher failure (TD140), also the `SystemExit` of a parse error, and the
       `SystemExit(0)` of `help: true` in `args`. Its message must reach the user.
-   7. The torchrun options go to torchrun as `main()` gives them
-      ([cli.py:202-213](../../../xDiT/xfuser/cli.py#L202-L213)). The runner flags go to the ranks in the rank input
-      ([instance_a_2_2.md](_specification/instance_a_2_2.md): 2.2).
 10. TD120.2.3: condition (a) names only NOT_REACHED and UNRESOLVABLE_PATH.
     CASE_CALLS_MISMATCH is a call-level status, so one case can have calls with CASE_CALLS_MISMATCH and pending calls
     at the same time. After a crash or a hang, such a case gets FAILED_TO_START when conditions (b) and (c) hold.
-11. The command of the ranks: `[sys.executable, "-m", "torch.distributed.run", <the torchrun options as in
-    cli.py:206-210>, "-m", "harness.instance_rank", <the $-escaped rank input>]` (instance_a_2_2.md: 2.2, [instance_a_2_3.md](_specification/instance_a_2_3.md): 2.3).
-    Because `torchrun` runs `macros.substitute()` (`string.Template.safe_substitute(local_rank=...)`) on every worker
-    CLI argument, the launcher escapes every `$` in the serialized rank input JSON to `$$` when building this command
-    (User's decision). The launcher prints the command.
+11. Checks of the launcher before it starts the command of the ranks ([processes_new.md](_specification/processes_new.md): 1):
     1. If `PYTHONOPTIMIZE` is set to a non-empty value that does not parse as integer `0` in the environment of the
        launcher, the launcher fails (TD140) with a message that names the variable. Reason: the variable reaches the
        ranks through torchrun and removes the `assert` statements with which xDiT checks N (instance_a_3_3.md: 3.3.3.1). The launcher does not remove the variable (User's decision). Empty string and integer `0` are allowed
@@ -67,8 +60,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL120, HL130 
        `<instance>_rank_*.jsonl` file already exists in `config_dir`; if any exists, the launcher fails with a nonzero
        exit code and prints the reason to stderr (preventing stale `finished=true` or instance-level `UNSUPPORTED` logs
        from triggering TD120.3/TD120.1).
-12. The launcher builds the rank input (instance_a_2_2.md: 2.2) with `RankInput.to_json()` of
-    `harness/rank_input.py` (instance_a_2_3.md: 2.3), then escapes `$` to `$$` strictly on the torchrun command line.
+12. The launcher builds the `RankInput` of `harness/rank_input.py` ([instance_a_2_2.md](_specification/instance_a_2_2.md): 2.2, [instance_a_2_3.md](_specification/instance_a_2_3.md): 2.3) and gives it to `torchrun_command()`, which serializes and escapes it (processes_new.md: 1).
     Define the input of the launcher: the instance, `config_dir`, the xDiT settings of the instance, `expected_flags`,
     `expected_fields`, the selected cases, the deadlines, and in B the field `reference`.
 13. The exit codes and UNSUPPORTED tie-breaking. The launcher sees only the exit code of torchrun, and torchrun stops
@@ -104,7 +96,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL120, HL130 
     torchrun reads both variables with `int()`, so it also fails on a value that `int()` rejects, but its message does
     not name the rule of the harness. Reasons: item: 17.1-17.2. Without the check of `PET_VIRTUAL_LOCAL_RANK`, all
     ranks but one fail to create the rank log, and the reason of the crash does not name the variable.
-18. The launcher checks the size of the `$`-escaped rank input (item: 11): encoded as UTF-8, with its terminating NUL
+18. The launcher checks the size of the `$`-escaped rank input (processes_new.md: 1.2): encoded as UTF-8, with its terminating NUL
     byte, it must not be longer than `MAX_ARG_STRLEN` (instance_a_2_2.md: 2.2.2; User's decision). A longer rank
     input is a launcher failure (TD140), because the start of the rank would fail with `E2BIG`.
 19. N of A and of B. [requirements_IB.md](_specification/requirements_IB.md): IB10 and HL120 require the same N for A and B. Each launcher computes N from the flags of its own

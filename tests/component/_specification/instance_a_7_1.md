@@ -17,7 +17,7 @@ See [instance_a_7.md](instance_a_7.md)
       directly after the procedure and before the procedure of the next call:
       1. the rank writes `status=CALL_A_NOT_APPROPRIATE case=<case_id> call=<call_id> reason=<reason>`. The procedure
          ends with the status of instance_a_7_2.md: 7.2.6, or with the barrier of instance_a_7_2.md: 7.2.5 when a failure status replaced instance_a_7_2.md: 7.2.6 ([instance_a_7_3.md](instance_a_7_3.md): 7.3.3.4), so the record comes at the place that RL100 gives. `<reason>` names the ranks of A without DUMPED
-         and/or with CASE_CALLS_MISMATCH from `not_appropriate[call_id]`, for example
+         and/or with CASE_CALLS_MISMATCH from `not_appropriate[call_id]`, in the format of this example:
          `RL100: ranks of A without DUMPED: 0, 2; ranks of A with CASE_CALLS_MISMATCH: 1` (omitting an empty part);
       2. then the rank calls `dumped_call_settled(call_id, capture.dumped_paths(call_id))` ([instance_a_2_4.md](instance_a_2_4.md): 2.4).
 2. **Replays of the inputs of A** (RL90). Then, for each call of `calls`, in its order, the rank runs the procedure of

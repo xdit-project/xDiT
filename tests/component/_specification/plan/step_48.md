@@ -6,7 +6,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    ranks that torchrun starts directly: the instance-level UNSUPPORTED, the ends of a rank with the record
    `exception=`, the records of phase=after_run when the replay lists differ, and the lock step of phase=replay
    after a failure on one rank ([requirements_HL.md](../requirements_HL.md): HL140).
-2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, which starts torchrun with the code of E23.6.2.3). Step 29 (the answer to Q29.5). Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of [requirements_FD.md](../requirements_FD.md): FD30.5). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7, E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
+2. **Prerequisites.** Step 30 (the best-case test of A on several ranks, which starts torchrun with the code of E23.6.2.3). Step 28 (the answer to Q28.1). Step 29 (the answer to Q29.5). Step 37 (the reader of the rank logs). Step 43 (the support checks). Step 44 (the warnings of [requirements_FD.md](../requirements_FD.md): FD30.5). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6). Step 17 (gate: E17.8). Step 42 (gate: E42.1.1.7, E42.2, E42.4). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q48.1 and Q48.2 answered).
 3. **Target files.**
    1. `<harness tests>/test_rank_a_failures.py` (suggested; location from Step 01).
 4. **Authoritative references.**
@@ -34,9 +34,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       (instance_a_2_7.md: 2.7.4). Thus a test of an end of a rank asserts the rank log of
       the rank that ends, and requires no record in the logs of the other ranks.
    4. A test asserts the records of the rank logs, which it reads with the reader of Step 37, and the exit code of
-      torchrun. It does not compute an expected value with the logic of the implementation.
+      torchrun. It does not compute an expected value with the logic of the implementation. torchrun ends with 1 for each failed rank ([torchrun-rank-exit-code.md](../_facts/torchrun-rank-exit-code.md): fact 1), so a test
+      through torchrun cannot check the exit code 1 of a rank (instance_a_2_7.md: 2.7.3). The tests of Step 28, which start a rank directly, check it.
    5. A scenario that a test of Steps 25-28 proves in one process is not a part of this step. This step proves
-      what needs rank processes: exit codes, the top level of `instance_rank.py`, the gather, and the barriers.
+      what needs rank processes: the end of torchrun after a failed rank, the top level of `instance_rank.py`, the gather, and the barriers.
    6. The configurations of the tests have several cases, and a test of a fault asserts the records of each case
       on each rank (HL140). The rank with the fault follows the rule of E46.1.
    7. The tests run on CPU (HL140). What a test asserts about CUDA calls in a rank follows the location of E42.1.1.7.
@@ -49,10 +50,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       `--help` in the flags, for `XDITTEST_RUNNER_FACTORY` set to `""`, for a rank log that exists before the rank
       starts, and for a run without a record `exception=` after `finished=true`. This step does not repeat them.
       It tests:
-      1. an exception in each phase gives the record `exception=<type>: <message> traceback=<text>` and the exit
-         code 1. The phases that run no code of the runner use a fault that E46.1 permits;
+      1. an exception in each phase gives the record `exception=<type>: <message> traceback=<text>` and a nonzero
+         exit code of torchrun. The phases that run no code of the runner use a fault that E46.1 permits;
       2. a runner that does not initialize `torch.distributed`, or initializes it with other rank numbers or with
-         another world size: the record `exception=` with `RuntimeError`, and the exit code 1
+         another world size: the record `exception=` with `RuntimeError` and a message with the content of the answer to Q28.1 ([step_28.md](step_28.md): 5.1), and a nonzero exit code of torchrun
          (instance_a_4.md: 4.3).
    2. **Instance-level UNSUPPORTED on several ranks** (su_harness_tests_new_file.md: 12, 19; instance_a_3_4.md: 3.4). Step 43 holds the tests of
       the UNSUPPORTED end on one rank. This step runs on 2 ranks: an abbreviation of the flag of a forced setting;
@@ -62,9 +63,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       record, a nonzero exit code of torchrun, no record `exception=`, and no record `phase=loading`.
    3. **Capture in a rank process** (su_harness_tests_new_file.md: 22.5-22.6;
       instance_a_5_5.md: 5.5.5, instance_a_5_6.md: 5.6):
-      1. an exception that the pipeline does not handle: the record `exception=`, the exit code 1, and the call
+      1. an exception that the pipeline does not handle: the record `exception=`, a nonzero exit code of torchrun, and the call
          keeps CALL_EXCEPTION;
-      2. an exception of the synchronization of RL65.2: the record `exception=` and the exit code 1;
+      2. an exception of the synchronization of RL65.2: the record `exception=` and a nonzero exit code of torchrun;
       3. an exception of the synchronization of RL65.3: the same, no ABOUT_TO_START of the call, and the
          `traceback=` of the record `exception=` has the note `before the call <call_id> of the case <case_id>
          (RL65.3)`;
@@ -92,7 +93,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       3. a failure of the read on one rank (a fault that E46.1 permits): FIDELITY_READ_FAILED on that rank, no call
          of the component for this replay on that rank, and the lock step as in item: 8.5.1;
       4. an exception of the synchronization of step 3 and of step 5 (RL65.4): the record `exception=` with the
-         note of instance_a_7_3.md: 7.3.4 in `traceback=`, and the exit code 1;
+         note of instance_a_7_3.md: 7.3.4 in `traceback=`, and a nonzero exit code of torchrun;
       5. no rank log of A has PRE_REPLAY or CALL_A_NOT_APPROPRIATE.
    6. **`TORCH_FORCE_WEIGHTS_ONLY_LOAD=1`** in the environment of the ranks, which the test starts with torchrun and without the launcher, with the
       inputs file of Q48.1: the `reason=` of FIDELITY_READ_FAILED names the variable and the error of

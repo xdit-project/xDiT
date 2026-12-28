@@ -7,7 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    of the inputs of A with their failures, and the deletions of [requirements_RL.md](../requirements_RL.md): RL120 ([requirements_HL.md](../requirements_HL.md): HL140).
 2. **Prerequisites.** Step 40 (the best-case test of A then B, with its helper). Step 33 (the layer-3 settings of
    B). Step 43 (IB80). Step 45 (the audit). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6).
-   Step 17 (gate: E17.8). Step 32 (gate: E32.1, E32.2, E32.3, E32.6, E32.7). Step 42 (gate: E42.1.1.7,
+   Step 17 (gate: E17.8). Step 32 (gate: E32.1, E32.2, E32.3, E32.6, E32.7). Step 36 (gate: E36.6). Step 42 (gate: E42.1.1.7,
    E42.4, E42.5, E42.6). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q49.1 answered).
 3. **Target files.**
    1. `<harness tests>/test_rank_b.py` (suggested; location from Step 01).
@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    1. Requirements: HL140, IB10, IB30, IB50, IB80, RL80, RL90, RL100, RL120,
       [requirements_HLS.md](../requirements_HLS.md): HLS17.10-HLS17.15, HLS17.26-HLS17.27.
    2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_3.md](../instance_a_6_3.md): 6.3, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_9.md](../instance_a_9.md): 9, [instance_a_10.md](../instance_a_10.md): 10; [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4; the definitions that the location
-      tables of Steps 32, 42 and 46 name for the entities of item: 2, and the locations of E01.1 and E01.2 (Step
+      tables of Steps 32, 36, 42 and 46 name for the entities of item: 2, and the locations of E01.1 and E01.2 (Step
       01) and of E17.8 (Step 17).
    3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 2, 12-13, 16-17;
       [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2, 12, 14, 19, 23, 24.1-24.2, 24.4.
@@ -40,8 +40,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 8. **Required tests.**
    1. **IB80** (instance_a_2_4.md: 2.4.1, instance_a_3_4.md: 3.4; E42.5), with the backends of Q49.1:
       1. a self-attention backend of B that declares a fallback: B ends in the pre-build stage with the
-         instance-level UNSUPPORTED, the exit code 1 and no record `exception=`, after A ran;
-      2. a backend that needs a blocked vendor package, as E42.5 defines it: the same;
+         instance-level UNSUPPORTED, a nonzero exit code of torchrun and no record `exception=`, after A ran;
+      2. a backend that xDiT reports as unavailable in B (E42.5), for example because it needs a blocked vendor package: the same;
       3. a backend with a reason of IB80 that only the constructor of the runner sets: UNSUPPORTED in the
          post-build stage;
       4. a configuration of B without a backend that E42.5 rejects: no UNSUPPORTED.
@@ -78,8 +78,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       4. an exception of `cast_inputs_of_a()`: REPLAY_CAST_FAILED, if the definition of E46.1 permits a fault for
          it. Otherwise the test of Step 39 or of Step 27 is the only test of this status.
    8. **Read of the rank log of A** (instance_a_6_4.md: 6.4.1.2): the rank log of one rank
-      of A is missing when B starts: that rank of B ends in phase=after_run with the record `exception=` and the
-      exit code 1.
+      of A is missing when B starts: that rank of B ends in phase=after_run with the record `exception=`, and torchrun ends with a
+      nonzero exit code.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_rank_b.py`, with the packaging of Step 01 and the selection
       of E46.5.

@@ -90,3 +90,47 @@ An IPv4 probe can miss an IPv6-only listener that makes torchrun hang without `E
 
 1. A test that starts torchrun needs a time limit.
 2. An IPv4 wildcard probe finds the port of another torchrun, but not each busy port.
+
+## torchrun-signals-rank-cleanup.md
+
+SIGKILL of torchrun, also by `subprocess.run(timeout=...)`, leaves all its ranks alive, and one SIGTERM or SIGINT stops them within about 30 seconds.
+
+1. Code that stops torchrun sends SIGTERM once and waits for its end.
+2. A third signal during the stop leaves ranks alive.
+3. A command under `timeout` starts torchrun in the same process group.
+4. After `timeout` returns, ranks can use the GPUs for about 30 seconds more.
+5. A child of a rank that ignores SIGTERM, or has its own session, can stay alive.
+6. SIGKILL later than 30 seconds after SIGTERM lets torchrun finish its own stop.
+7. A test of a time limit needs a real torchrun, not a stand-in.
+8. A child subreaper around torchrun leaves no process of the run.
+9. `PET_SHUTDOWN_TIMEOUT` or `TORCH_ELASTIC_SHUTDOWN_TIMEOUT` changes the 30 seconds, so a fixed SIGKILL period can be too short.
+
+## pty-timeout-status.md
+
+After an early exit with 124 or -9, `run_in_pty()` can return after the time limit because a surviving child delays cleanup.
+
+1. Elapsed time at return can give a false timeout.
+2. A test without surviving children misses this case.
+3. Exact classification needs independent evidence that the timer expired.
+
+## torch211-no-shutdown-timeout.md
+
+torchrun of torch 2.11 ignores the shutdown timeout variables and always waits 30 seconds. Before torch 2.13, it waits without a limit for a rank that SIGKILL does not end.
+
+1. A SIGKILL period calculated from the variables can be too short in torch 2.11 and leave ranks alive.
+2. A caller of torchrun before 2.13 needs its own limit for the wait.
+
+## timeout-kill-after.md
+
+GNU `timeout --kill-after=0` disables SIGKILL, a negative delay fails, and Python `sys.exit(-9)` gives 247.
+
+1. A command that ignores SIGTERM can block a waiting supervisor indefinitely.
+2. A negative grace period prevents launch.
+3. A driver needs a rule for reporting a negative subprocess result to its parent.
+
+## torchrun-rank-exit-code.md
+
+torchrun ends with the exit code 1 for each failed rank, whatever exit code or signal ended the rank.
+
+1. A test through torchrun cannot verify the exact exit code of a rank.
+2. The launcher needs the rank logs to find the cause of a failure.

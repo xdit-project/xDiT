@@ -3,12 +3,15 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage_2_instance_b.md).
 
 1. **Type and goal.** `gate`. The step makes the contract of the shared reader of the rank logs, of the append
-   helper and of the record model complete in the specification before Step 37 and before the steps that use them.
+   helper and of the record model complete in the specification before Step 37 and before the steps that use them. It also
+   defines what Step 40 adds for B to the shared code that runs torchrun directly (E36.6).
    It contains no coding.
 2. **Prerequisites.**
    1. Step 13 is passed. Its entities E13.1-E13.5 define the format of a record, which this contract reads and
       appends.
-   2. The step depends on no code step, so it can run before the code steps of Stage 1
+   2. E36.6 needs the locations of E32.1, E32.3, E32.5 and E32.6 (Step 32), the location of E23.6 (Step 23), and the answer to Q29.2 ([step_29.md](step_29.md): 5.2; Step 23).
+      Q41.1 needs the answer to Q31.2 ([step_31.md](step_31.md): 8.2; Step 23). The other entities and questions do not wait for them.
+   3. The step depends on no code step, so it can run before the code steps of Stage 1
       ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
 3. **Shared entities.**
    1. **E36.1: API of the reader.**
@@ -143,6 +146,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          (document map, index.md: 6.3.3), `files_new.md` for the fold and the rule for N of item: 3.5.2.2-3.5.2.5.
       4. Used by: Steps 37, 56, 57, 66, 74, 76. The entities E62.6 (Step 62) and E65.7 (Step 65) build on this entity.
       5. User decisions: none in the sources.
+   6. **E36.6: the additions for B to the shared code that runs torchrun directly.**
+      1. Fixed by the sources:
+         1. `harness/testing/instance_runs.py` holds the code for A: `rank_input_a()`, `torchrun_options()` and `run_torchrun()` ([harness_tests.md](../harness_tests.md): 7.1). This interface does not change.
+         2. The rank input of B comes from the builders of Step 33: the flags of the settings with layer 3, `expected_flags`, `expected_fields` and `reference` ([step_40.md](step_40.md): 6.2).
+         3. One helper runs A and then B in one configuration directory. Steps 40 and 49 use it (step_40.md: 6.7).
+         4. The milestone driver has the positional argument `instance`. Step 40 adds the value `B` and does not change the command for A (the answer to Q29.2, step_29.md: 5.2).
+         5. Some tests of Step 49 change files between A and B, for example they delete the inputs file of one rank of A ([step_49.md](step_49.md): 8.7.1).
+      2. Undefined:
+         1. The name, the parameters and the result of the function that makes the rank input of B.
+         2. The interface of the helper that runs A and then B, and how a test does work between the two runs. Candidate: one function that runs one instance in a given configuration directory, so that a test calls it two times and does its work between the calls.
+      3. Candidate owning file: harness_tests.md: 7 (candidate; the user decides).
+      4. Used by: Steps 40, 41 and 49.
+      5. User decisions: none.
 4. **Single-step questions.**
    1. Step 37: none. All open points of Step 37 are in E36.1-E36.5.
    2. Step 38:
@@ -174,17 +190,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. **Q40.1.** The test needs a fake runner whose component has at least one floating-point parameter and gets
          at least one floating-point input with fewer mantissa bits than the reference dtype. Otherwise the test
          cannot see the effects of [requirements_IB.md](../requirements_IB.md): IB20 and of RL100.2. Does Step 40 add this to the fake runner of Step 22, and
-         how does the test see the two effects? Evidence: [harness_tests.md](../harness_tests.md): 6 gives only the topology of the fake runner and a block that draws random numbers, and no source says what its
+         how does the test see the two effects? Evidence: harness_tests.md: 6 gives only the topology of the fake runner and a block that draws random numbers, and no source says what its
          components compute. Q22.1 (Step 17) gives the components of the fake runner of Step 22, and E32.7 gives
          what the fake runner holds for the discovery; this question asks only what B adds to them. E46.4
          (Step 46) holds the content of the fake runner that the later tests need.
    5. Step 41:
-      1. **Q41.1.** Does M2 use the configuration directory of the run of A of Step 31 (the answer to Q31.2 says what
-         stays in it), or does it run A again first? Evidence: B replays the inputs of A, so it needs the rank
+      1. **Q41.1.** Does M2 use the configuration directory of M1, which stays (the answer to Q31.2)? If M2 needs a new run of A, what happens to this directory before the run, because the driver fails if it exists (harness_tests.md: 7.3.1)? Evidence: B replays the inputs of A, so it needs the rank
          logs and the data files of a complete run of A (RL80, RL100). The definition of M2 in
          [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.5.2 does not name the run of A that gives them.
-      2. **Q41.2.** The value of the plain timeout of the run of B. Evidence: the deadlines of TD100.2 are values of the
-         launcher, and M2 has no launcher. The answer to Q29.5 gives what the driver does when the timeout ends.
+      2. **Q41.2.** Is the time limit of the driver for A, 10 minutes (harness_tests.md: 7.3.2), also correct for the run of B? Evidence: the deadlines of TD100.2 are values of the
+         launcher, and M2 has no launcher. The limit of the outer `timeout` follows from the time limit (harness_tests.md: 7.3.3).
       3. **Q41.3.** Does the milestone driver set `PYTORCH_ALLOC_CONF=expandable_segments:True` for B when none of the
          three variables of TD130 is defined? Evidence: TD130 gives this duty to the launcher, M2 has no launcher,
          and Q29.6 asks about `HSA_DISABLE_COREDUMP_ON_EXCEPTION` and the environment checks, and not about
@@ -207,7 +222,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       table of item: 6. That location is authoritative for the later steps, also when the file is otherwise an
       outdated hint.
    5. The gate session asks the user each question of item: 4 and writes each answer into the step that uses it:
-      into [step_38.md](step_38.md): 5, [step_39.md](step_39.md): 5 and [step_40.md](step_40.md): 5 (`code` and `test` steps), and into [step_41.md](step_41.md): 8 (a `milestone`
+      into [step_38.md](step_38.md): 5, [step_39.md](step_39.md): 5 and step_40.md: 5 (`code` and `test` steps), and into [step_41.md](step_41.md): 8 (a `milestone`
       step).
    6. Each edit of this plan and of a specification document goes through the modification gate of the user.
 6. **Location table.**
@@ -219,6 +234,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    | E36.3 | |
    | E36.4 | |
    | E36.5 | |
+   | E36.6 | |
 
 7. **Pass criteria.**
    1. Each row of the table of item: 6 has a location, and the text at that location answers each question of the

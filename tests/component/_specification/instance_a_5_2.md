@@ -8,7 +8,7 @@ See [instance_a_5.md](instance_a_5.md)
 
 ### 5.2 Capture
 
-1. `Capture` of `capture.py` is the observer of the tracker (`CallObserver`, [component_paths_5.md](component_paths_5.md): 5.5). It keeps:
+1. `Capture` of `capture.py` is the observer of the tracker (`CallObserver`, [component_paths_5.md](component_paths_5.md): 5.5). Its constructor is `Capture(cases, points, writer, instance, config_dir, rank)`, with the parameters of `run_phase()` ([instance_a_5_1.md](instance_a_5_1.md): 5.1), but `cases` holds only the cases without a path error. It keeps:
    1. the unseen cases set ([requirements_RL.md](requirements_RL.md): RL60): at the start, the cases without a path error, in the order of `cases`;
    2. the call-to-case map (RL60.1): the call identifier and the case identifier of each call for which
       `call_started()` wrote ABOUT_TO_START;

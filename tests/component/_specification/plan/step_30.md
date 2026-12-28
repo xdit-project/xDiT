@@ -5,21 +5,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 1. **Type and goal.** `test`. Run instance A with two ranks on the fake runner, with `gloo`, on CPU, through a direct
    start of torchrun, and examine the rank logs and the data files of the best case. This test runs the complete rank
    program across ranks.
-2. **Prerequisites.** Steps 22 (the fake runner), 28 (the rank program), 29 (the command builder, and the answer to Q29.5) and 23 (gate: E23.6). Gate entities of earlier gates: E01.1 and E01.2 (Step 01), E13.1-E13.4 (Step 13) and E17.8 (Step 17).
+2. **Prerequisites.** Steps 22 (the fake runner), 28 (the rank program), 29 (the command builder, and the answers to Q29.5 and Q29.8) and 23 (gate: E23.6). Gate entities of earlier gates: E01.1 and E01.2 (Step 01), E13.1-E13.4 (Step 13) and E17.8 (Step 17).
 3. **Target files.**
    1. `<harness tests>/test_rank_program_a.py` (suggested; location from Step 01).
    2. The code of item: 6.3 is the code of E23.6.2.3 (Step 23) that Step 29 creates; this step adds no file for it.
 4. **Authoritative references.**
-   1. Requirements: HL20 ([requirements_HL.md](../requirements_HL.md)), HL120, HL140, IA20-IA40 ([requirements_IA.md](../requirements_IA.md)), RL10-RL130 ([requirements_RL.md](../requirements_RL.md)), HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HLS17
-      rows 1, 2, 5 and 6.
-   2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2.5, 2.2.6, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, [instance_a_2_6.md](../instance_a_2_6.md): 2.6, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.3, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_5.md](../instance_a_5.md): 5, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7, [instance_a_8.md](../instance_a_8.md): 8, [instance_a_10.md](../instance_a_10.md): 10; [component_paths_5.md](../component_paths_5.md): 5.6; the location of E23.6 in the table of Step
+   1. Requirements: [requirements_HL.md](../requirements_HL.md): HL20, HL120, HL140, [requirements_IA.md](../requirements_IA.md): IA20-IA40, [requirements_RL.md](../requirements_RL.md): RL10-RL130, [requirements_HLS.md](../requirements_HLS.md): HLS16,
+      HLS17.1-HLS17.2, HLS17.5-HLS17.6.
+   2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2.5-2.2.6, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, [instance_a_2_6.md](../instance_a_2_6.md): 2.6, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.3, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_5.md](../instance_a_5.md): 5, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7, [instance_a_8.md](../instance_a_8.md): 8, [instance_a_10.md](../instance_a_10.md): 10; [component_paths_5.md](../component_paths_5.md): 5.6; the location of E23.6 in the table of Step
       23; the location of E17.8 in the table of Step 17; the locations of E13.1-E13.4 (the form of the records); the
       locations of E01.1 and E01.2 in the table of Step 01.
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2, 11-12, 16, 23, 24.9.
    4. Design basis: none.
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
-   1. The test builds a `RankInput` for instance A with cases of the fake runner of Step 22, builds the command with the
+   1. The test builds a `RankInput` for instance A with cases of the fake runner of Step 22, builds the command with `torchrun_options()` and the
       builder of Step 29 for two ranks, and starts it as a subprocess, with `XDITTEST_RUNNER_FACTORY` set to the fake
       runner and the rendezvous of the location of E17.8. The ranks import `harness` and the module of the fake runner
       as the location of E01.1 says. Two ranks is the number of su_harness_tests_new_file.md: 23-24. HL20 permits the fake runner for the tests of the harness.
@@ -45,7 +45,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. The `phase=` records are initialization, loading, run, after_run, replay and cleanup, in this order; `flags=`
       is in phase=initialization; the records of phase=run have `duration_excluded`, and the other records do not
       (instance_a_2_1.md: 2.1.2, instance_a_2_5.md: 2.5.4.2, [instance_a_3_2.md](../instance_a_3_2.md): 3.2.1).
-   4. The CP85.6 ([requirements_CP.md](../requirements_CP.md)) records agree with the elements of the cases (component_paths_5.md: 5.6).
+   4. The [requirements_CP.md](../requirements_CP.md): CP85.6 records agree with the elements of the cases (component_paths_5.md: 5.6).
    5. Each call has ABOUT_TO_START and DUMPED with the same `files=`, then PRE_FIDELITY and FIDELITY_PASSED. Each
       sequence of the statuses of a call is permitted by HLS17.
    6. Both ranks have the same call identifiers in the same order in their fidelity checks ([instance_a_6_2.md](../instance_a_6_2.md): 6.2.5.1). No rank log has CASE_CALLS_MISMATCH, NOT_REACHED, UNRESOLVABLE_PATH or UNSUPPORTED.

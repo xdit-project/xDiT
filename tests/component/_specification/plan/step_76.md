@@ -3,10 +3,10 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.md](stage_7_pytest_integration.md).
 
 1. **Type and goal.** `code`. Implement the runtime code of the class-scoped fixture `xdittest_configuration`: the
-   check of a second start (TD70 ([requirements_TD.md](../requirements_TD.md))), the selected cases (TD110), and for a fresh run the configuration directory
-   (PI60.3 ([requirements_PI.md](../requirements_PI.md))), the xDiT settings of A and of B, the launcher of A, the decision of TD115, the launcher of B, and the
+   check of a second start ([requirements_TD.md](../requirements_TD.md): TD70), the selected cases (TD110), and for a fresh run the configuration directory
+   ([requirements_PI.md](../requirements_PI.md): PI60.3), the xDiT settings of A and of B, the launcher of A, the decision of TD115, the launcher of B, and the
    reason of a failed launcher (TD140). The fixture returns its results to the case fixtures (TD40).
-2. **Prerequisites.** Step 08 (layer 2, `expected_flags`, `expected_fields`), Step 33 (layer 3 of B), Step 37 (the
+2. **Prerequisites.** Step 08 (layer 2, `expected_flags`, `expected_fields`), Step 29 (`torchrun_grace_period()`), Step 33 (layer 3 of B), Step 37 (the
    reader), Step 58 (the launcher), Step 63, Step 64 (the decorator and the member `xdittest_configuration`), Step 66
    (the aggregator), Step 74 (the session fixture), Step 75 (the console functions and `selected_cases()`). For the
    tests: Step 22 (the fake runner), if the tests use the launcher of Step 58; such tests follow E17.8 (Step 17) for
@@ -19,29 +19,28 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. `xDiT/tests/component/harness/fixtures.py` (suggested).
    2. `<harness tests>/test_config_fixture.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: HL110 ([requirements_HL.md](../requirements_HL.md)), HL120, HL130, HL160, TD40, TD50, TD70, TD85, TD90,
-      TD110, TD115, TD140, IB10.6 ([requirements_IB.md](../requirements_IB.md)), PI10, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)), FD20 ([requirements_FD.md](../requirements_FD.md));
+   1. Requirements: [requirements_HL.md](../requirements_HL.md): HL110, HL120, HL130, HL160, TD40, TD50, TD70, TD85, TD90,
+      TD110, TD115, TD140, [requirements_IB.md](../requirements_IB.md): IB10.6, PI10, PI60.3, [requirements_PM.md](../requirements_PM.md): PM10, [requirements_FD.md](../requirements_FD.md): FD20;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`config_dir()`).
    2. Up-to-date specification: [index.md](../index.md): 4.3; [test_definition_1.md](../test_definition_1.md): 1.5.2, [test_definition_3_2.md](../test_definition_3_2.md): 3.2, [test_definition_6.md](../test_definition_6.md): 6.3 and [test_definition_7.md](../test_definition_7.md): 7.4.5; [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, 2.2.3, 2.2.6.3.
    3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 1-2, 5, 8, 10;
       [su_processes.md](../../su_processes.md): 9.1, 12, 22; [su_prototype_changes.md](../../su_prototype_changes.md): 1, 4-5; [su_statuses.md](../../su_statuses.md): 5; [su_files.md](../../su_files.md): 16.
-   4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 2.3, 2.4, 3.2, 3.3, 3.7 and 6.1;
-      [prototype_changes.md](../prototype_changes.md) sections 1.3-1.5, 2.1, 2.3 and 2.10;
-      [processes.md](../processes.md) sections 1.1-1.3 and 2. These parts do not apply:
+   4. Design basis: [pytest_integration.md](../pytest_integration.md): 2.3-2.4, 3.2-3.3, 3.7, 6.1;
+      [prototype_changes.md](../prototype_changes.md): 1.3-1.5, 2.1, 2.3, 2.10;
+      [processes.md](../processes.md): 1.1-1.3, 2. These parts do not apply:
       1. the indirect parameter with module scope and the rules for `make_test`
-         ([pytest_integration.md](../pytest_integration.md) section 3.1;
-         [prototype_changes.md](../prototype_changes.md) section 2.6): TD10 and TD40 apply
+         (pytest_integration.md: 3.1;
+         prototype_changes.md: 2.6): TD10 and TD40 apply
          (su_pytest_integration.md: 1; su_prototype_changes.md: 3), with the
          definition of E62.1;
       2. the lock, the marker file and the state ABOUT_TO_START that the fixture writes
-         ([pytest_integration.md](../pytest_integration.md) sections 3.4-3.6;
-         [prototype_changes.md](../prototype_changes.md) sections 2.2 and 2.8): PI60 and FD10 apply
+         (pytest_integration.md: 3.4-3.6;
+         prototype_changes.md: 2.2, 2.8): PI60 and FD10 apply
          (su_pytest_integration.md: 2; su_prototype_changes.md: 2), with
          E62.9 for the marker file;
-      3. "B only if the instance status of A is CLEAN" ([pytest_integration.md](../pytest_integration.md) section
-         3.5.3; [prototype_changes.md](../prototype_changes.md) section 2.4): TD115 applies
+      3. "B only if the instance status of A is CLEAN" (pytest_integration.md: 3.5.3; prototype_changes.md: 2.4): TD115 applies
          (su_prototype_changes.md: 1; su_statuses.md: 5);
-      4. the case IDs of [pytest_integration.md](../pytest_integration.md) section 2.2: PI50 applies
+      4. the case IDs of pytest_integration.md: 2.2: PI50 applies
          (su_pytest_integration.md: 4).
 5. **Answers to single-step questions.**
    1. Q76.1: not answered (asked in Step 73).
@@ -54,7 +53,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    2. **Second start** (TD70; test_definition_7.md: 7.4.5). The fixture keeps the names
       of the configurations that started (E62.2 says where). At its start, it raises an exception if its
       configuration is in the set. Every case of this second start then gets the outcome "error"
-      ([pytest_integration.md](../pytest_integration.md) section 3.2). The answer to Q76.2 gives the exception and
+      (pytest_integration.md: 3.2). The answer to Q76.2 gives the exception and
       its message. The check is the only handling of `--ff`, `--nf`, `pytest-xdist` and random-order plugins, which
       are not supported (TD85).
    3. **Selected cases.** The fixture gets the selected cases of its configuration with `selected_cases()` of Step 75
@@ -69,19 +68,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          `expected_fields` in the same code (su_pytest_integration.md: 8;
          instance_a_2_2.md: 2.2.3).
       3. It writes the header line of A with the console writer of Step 75. The line names the configuration, the
-         instance and the selected cases ([pytest_integration.md](../pytest_integration.md) section 3.7;
-         [prototype_changes.md](../prototype_changes.md) section 2.10). The answer to Q76.1 gives the text.
+         instance and the selected cases (pytest_integration.md: 3.7;
+         prototype_changes.md: 2.10). The answer to Q76.1 gives the text.
       4. It runs the launcher of A through `run_process()` of Step 75, so through `run_in_pty()`: the output of the
          launcher and of the ranks goes live to the console in every capture mode, and no process of the run stays
-         (HL130; [pytest_integration.md](../pytest_integration.md) section 6.1;
-         [processes.md](../processes.md) sections 1.2 and 1.3). The input of the launcher holds the instance,
+         (HL130; pytest_integration.md: 6.1;
+         processes.md: 1.2-1.3). The input of the launcher holds the instance,
          `config_dir`, the xDiT settings of the instance, `expected_flags`, `expected_fields`, the selected cases,
          the deadlines, and in B the field `reference` (su_processes.md: 12).
          The xDiT settings go to the launcher as strict JSON (`allow_nan=False`, HL160;
          su_processes.md: 9.1). E52.1 gives the schema and the transport, E52.2
          the deadlines, E52.3 the code that stops the process tree of the instance, and E52.4 the grace period.
       5. The environment of the launcher is the environment of pytest: the launchers and the ranks inherit it
-         (design basis: [processes.md](../processes.md) section 3.1). The fixture does not remove
+         (design basis: processes.md: 3.1). The fixture does not remove
          `XDITTEST_RUNNER_FACTORY` (instance_a_2_2.md: 2.2.6.3). E01.1 says how the launcher
          and the ranks import `harness`.
       6. A nonzero exit status of the launcher: the fixture takes the reason that the launcher printed to stderr
@@ -100,8 +99,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          launcher of B as item: 6.5.4-6.5.6 say. B gets the same selected cases as A (TD115, IB10.6; E32.6). E32.5 says
          where the harness checks that N of B is N of A.
    6. A and B of one configuration run one after another, and the configurations run one after another (TD110;
-      [pytest_integration.md](../pytest_integration.md) section 2.3; [prototype_changes.md](../prototype_changes.md)
-      section 1.5).
+      pytest_integration.md: 2.3; prototype_changes.md: 1.5).
    7. Not in this step: the deadlines, the kill of the instance and the records that the launcher appends (Steps
       55-58); the lock and the state ABOUT_TO_START of the design basis, which do not exist
       (su_pytest_integration.md: 2); the mapping of the statuses to outcomes
@@ -125,6 +123,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       defines, and B runs or does not run as E62.10 defines.
    7. The header line comes before the output of each launcher, with the text of Q76.1, and it is visible with the
       default capture.
+   8. The grace period: with `PET_SHUTDOWN_TIMEOUT=40` in the environment, the fixture passes `grace_period=52` to `run_process()` for A and for B. A mock replaces `run_process()`.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_config_fixture.py`, with the working directory and the options
       that Step 01 records.

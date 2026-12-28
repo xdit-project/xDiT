@@ -11,20 +11,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 3. **Shared entities.**
    1. **E23.1: the load dtype of B and the extension point of [requirements_IB.md](../requirements_IB.md): IB20.**
       1. Fixed by the sources:
-         1. IB20: B loads the model in bf16, or in the data type of A if A
-            uses a more precise one; after the load, B casts to the reference dtype where the mantissa rule applies,
+         1. IB20: B loads the model in exactly the data types in which A loads it before any quantization; after the load, B casts to the reference dtype where the mantissa rule applies,
             and it converts all components at once; it does not load a checkpoint in the reference dtype, unless this
             dtype is the one that A uses.
          2. [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1: the table has ten extension points. `after_load(runner)`
             is at the end of phase=loading, and B casts the model there (IB20). No extension point acts in the load of
             [instance_a_4.md](../instance_a_4.md): 4.2.
-         3. [su_instance_b.md](../../su_instance_b.md): 14: B builds and loads the model with the code of
-            A, so the weights load in the dtypes that the runner model uses. "[instance_a.md](../instance_a.md) has no extension point in
-            the load. If IB20 needs another load dtype, add one, and write it into the table of
-            instance_a_2_4.md: 2.4."
+         3. B builds and loads the model with the code of A, so the weights load in the dtypes that the runner model uses
+            (instance_a_4.md: 4.2.2).
          4. Facts of Step 04 ([_facts/wan22-spike-b-results.md](../_facts/wan22-spike-b-results.md),
             [_facts/inference-param-cast-outside.md](../_facts/inference-param-cast-outside.md)): after
-            `initialize()`, the weights of Wan2.2 are bf16 inference tensors. A cast with `t.data = t.data.to(...)` in
+            `initialize()`, the weights of Wan2.2 are inference tensors in bf16, and in fp32 for 125 parameters of each transformer. A cast with `t.data = t.data.to(...)` in
             the inference mode of each tensor converted all components to fp32, and the run and the replays worked. A
             cast of an inference tensor outside inference mode succeeds, but each later forward with it raises.
       2. Undefined:
@@ -59,9 +56,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          5. `rank` is `int(LOCAL_RANK)`; `final_replay_list` is `comparison.final`, a `list[str]`; `gathered_shared`
             holds the shared values of all ranks in rank order; `recorded_calls` is the set of the keys of the
             call-to-case map; `case_level_cases` is a set of case identifiers (instance_a_2_4.md: 2.4.1, [instance_a_6_1.md](../instance_a_6_1.md): 6.1.6, [instance_a_6_2.md](../instance_a_6_2.md): 6.2.2.1).
-         6. `SupportFacts` is a frozen dataclass of `support.py`. For each selected attention backend (`self` and, if
-            set, `cross`) it holds the resolved backend name, the declared `Sparsity` name or `None`, and whether the
-            `Spec` declares a fallback (instance_a_3_4.md: 3.4.2.2). `extension_points.py` depends on `support.py`
+         6. `SupportFacts` is a frozen dataclass of `support.py`. It has one field for the self-attention backend and one for the cross-attention
+            backend. A field is a `BackendFacts` or `None`. `BackendFacts` holds the member name of the backend, the names of its `Sparsity` and of its fallback backend or `None`, and the
+            result of `Spec.unavailable()` (instance_a_3_4.md: 3.4.2.2). `extension_points.py` depends on `support.py`
             for this class, and `support.py` imports no torch, no xfuser, no rank log and no pytest ([instance_a_2_3.md](../instance_a_2_3.md): 2.3).
          7. xDiT reads a backend name as the member name of `AttentionBackendType`, without regard to case
             ([test_definition_4.md](../test_definition_4.md): 4).
@@ -99,9 +96,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       4. Used by: Steps 24 (the class and the signatures) and 43 (the functions of `support.py`, the facts functions of
          `xdit_runner.py`, IB80 in `InstanceB`). E42.1 (Step 42) builds on this entity and does not ask the class again.
       5. User decisions: for each selected backend, `SupportFacts` holds the result of `Spec.unavailable()` of xDiT
-         (`xfuser/core/attention/spec.py`), not vendor package names. instance_a_3_4.md: 3.4.2.2 has the text "the
-         tuple of vendor package names its `Spec` requires", and [su_xdit_changes.md](../../su_xdit_changes.md): 7 has the text "vendor packages". Both texts differ from the decision. The entity is
-         defined only when instance_a_3_4.md: 3.4.2.2 states the decision.
+         (`xfuser/core/attention/spec.py`), not vendor package names (instance_a_3_4.md: 3.4.2.2).
    3. **E23.3: the writer in the `__main__` block, and the place where `main()` makes the extension-point object.**
       1. Fixed by the sources:
          1. `instance_rank.py` wraps its entrypoint in `if __name__ == "__main__":` and passes the open `writer`, or
@@ -111,11 +106,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          3. `instance_rank.py` makes one object: `ExtensionPoints(rank_input)` in A and `InstanceB(rank_input)` in B
             (instance_a_2_4.md: 2.4.1). `InstanceB.__init__()` validates the inner fields of `reference`
             (instance_a_2_2.md: 2.2.3).
-         4. The order of [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1 has no item for the creation of this object.
+         4. [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.3 gives the place of the creation of this object.
          5. No module imports `instance_rank.py`, and `instance_b.py` imports no torch and no xfuser at module level
             (instance_a_2_3.md: 2.3.2-2.3.3).
-         6. Q15.1 (Step 13) asks the parameters of the constructor of `RankLogWriter` and the members that tell
-            `end_rank()` that the writer is open. This entity does not ask them.
+         6. The answer to Q15.1 ([step_15.md](step_15.md): 5) gives the parameters of the constructor of `RankLogWriter` and the
+            members that tell `end_rank()` that the writer is open.
       2. Undefined:
          1. How the `__main__` block gets the writer that `main()` creates, while `main()` returns only its exit
             code.
@@ -176,16 +171,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    6. **E23.6: the builder of the torchrun command and the printed command.**
       1. Fixed by the sources:
          1. The command is `[sys.executable, "-m", "torch.distributed.run", <the torchrun options as in cli.py:206-210>,
-            "-m", "harness.instance_rank", <the $-escaped rank input>]` ([su_processes.md](../../su_processes.md): 11). The torchrun options go to torchrun as `main()` of
-            [cli.py:202-213](../../../../xfuser/cli.py#L202-L213) gives them (su_processes.md: 9.7).
+            "-m", "harness.instance_rank", <the $-escaped rank input>]` ([processes_new.md](../processes_new.md): 1). The torchrun options go to torchrun as `main()` of
+            [cli.py:202-213](../../../../xfuser/cli.py#L202-L213) gives them (processes_new.md: 1.1).
          2. The command escapes every `$` of the serialized rank input to `$$`. `RankInput.to_json()` itself stays
-            unescaped (instance_a_2_2.md: 2.2.2; su_processes.md: 12;
+            unescaped (instance_a_2_2.md: 2.2.2; processes_new.md: 1.2;
             [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md)).
-         3. "The launcher prints the command" (su_processes.md: 11).
+         3. The launcher prints the command (processes_new.md: 2).
          4. The check of the size of the escaped rank input against `MAX_ARG_STRLEN` is a check of the launcher
-            (instance_a_2_2.md: 2.2.2; su_processes.md: 18). Step 55 implements
+            (instance_a_2_2.md: 2.2.2; [su_processes.md](../../su_processes.md): 18). Step 55 implements
             it.
-         5. [processes.md](../processes.md) is the file that describes the command ([instance_a_2_1.md](../instance_a_2_1.md): 2.1.1).
+         5. processes_new.md is the file that describes the command ([instance_a_2_1.md](../instance_a_2_1.md): 2.1.1).
       2. Undefined:
          1. The interface of the builder: its name, the form of the torchrun options (the mapping that
             `extract_torchrun_args()` of `xfuser/cli.py` returns, or five values), the form of the rank input (a
@@ -194,41 +189,32 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             print.
          3. The permanent modules of the harness that hold the code that the milestone driver of Step 29 shares with
             the permanent tests: the code that builds the rank inputs, and the code that runs torchrun with a time
-            limit and stops it. Their names and their interfaces. The script `harness/_temp/milestone_driver.py`
-            holds only its command-line interface ([harness_tests.md](../harness_tests.md): 4.1-4.2).
-      3. Candidate owning file: `processes.md` (candidate; the user decides).
-      4. Used by: Steps 29, 30, 40, 47, 48, 49, 55 and 58.
-      5. User decisions: the `$` escape of item: 3.6.1.2 (su_processes.md: 11,
-         "User's decision").
+            limit and stops it. Their names and their interfaces. This entity covers only what Step 29 needs. E36.6 (Step 36) covers the additions of Step 40 for B. The script `harness/_temp/milestone_driver.py`
+            holds only the content that [harness_tests.md](../harness_tests.md): 4.2 permits.
+      3. Candidate owning file: [processes.md](../processes.md) (candidate; the user decides).
+      4. Used by: Steps 29, 30, 40, 47, 48, 49, 55 and 58. The entity E36.6 (Step 36) builds on this entity.
+      5. User decisions: the `$` escape of item: 3.6.1.2 (processes_new.md: 1.2); the start of torchrun through `run_in_pty()`, so Step 53
+         comes before Step 29 (harness_tests.md: 7.2).
 4. **Single-step questions.**
    1. Step 24: none.
    2. Step 25:
       1. **Q25.1.** The form in which rank 0 prints each CP85.6 record to stdout. Evidence:
-         component_paths_5.md: 5.6.2 says "Rank 0 also prints the records to the
-         console" and refers to instance_a_5_1.md: 5.1.3 for the format.
-         files_new.md: 2.5 gives only the fields of the record in the rank log.
-         instance_a_5_1.md: 5.1.3 says only that the rank "also prints each record to stdout".
+         component_paths_5.md: 5.6.2 refers to instance_a_5_1.md: 5.1.3, which gives the form.
       2. **Q25.2.** The text of `reason=` of a CALL_EXCEPTION record when RL60.2 found a problem, and the content of
-         `traceback=` in this case. Evidence: instance_a_5_5.md: 5.5.3 says "If step 2 found a problem, the reason
-         also names it", and RL60 says "its reason then also names that problem". No source gives the joined text or
-         the order of its two parts, and no source says if `traceback=` also holds the traceback of a problem of
-         RL60.2 that has one (instance_a_5_5.md: 5.5.2).
+         `traceback=` in this case. Evidence: instance_a_5_5.md: 5.5.3 gives both.
       3. **Q25.3.** The text of `reason=` of an UNSUPPORTED record from an exception of a save that is not
-         `UnsupportedData`. Evidence: instance_a_5_5.md: 5.5.2 says "The reason then has the type and the message
-         of the exception". The form `<type>: <message>` is given only for CALL_EXCEPTION (instance_a_5_5.md: 5.5.3), for the
-         failure statuses (instance_a_7_3.md: 7.3.2) and for `exception=` (instance_a_2_7.md: 2.7.2.1). Candidate answer: the same form.
+         `UnsupportedData`. Evidence: instance_a_5_5.md: 5.5.2 gives the form.
    3. Step 26: none.
    4. Step 27:
       1. **Q27.1.** The text of `reason=` of CALL_A_NOT_APPROPRIATE. Evidence: [instance_a_7_1.md](../instance_a_7_1.md): 7.1.1.1.1 gives
-         the text only as an example (`RL100: ranks of A without DUMPED: 0, 2; ranks of A with CASE_CALLS_MISMATCH:
-         1`, "omitting an empty part"), and RL100 says only that the reason names these ranks. Candidate answer: the
-         text of the example is the format, and a record with one part has only that part after `RL100: `.
+         the text (`RL100: ranks of A without DUMPED: 0, 2; ranks of A with CASE_CALLS_MISMATCH:
+         1`, "omitting an empty part"). Is this text the format, also for a record with only one part?
    5. Step 28:
       1. **Q28.1.** The texts that `main()` prints to stderr, and the text of the `RuntimeError` of instance_a_4.md: 4.3. Evidence: instance_a_2_2.md: 2.2.4, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1.1 say "prints the reason to stderr", instance_a_2_2.md: 2.2.6.4 says "prints a warning to stderr", and instance_a_4.md: 4.3 says "raising `RuntimeError` with these four
          values". No source gives a text, and no source gives the content of the warning. Questions: can the
          implementing agent select these texts, so that the tests check only their content? Which content must the
          warning of rank 0 have (candidate: the name of the variable and its value)?
-   6. Step 29. No specification file describes the milestone driver. [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.2 says only
+   6. Step 29. harness_tests.md: 4 describes the start, the commands, the data and the deletion of the milestone driver. [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.2 says only
       that the run command has a plain timeout, because no launcher enforces the deadlines.
       1. **Q29.1.** How the agent starts the driver: with the path of a script, or as a module with `-m`. E01.4
          (Step 01) gives the directory and the name of the driver and says if it is a module of `harness/`; this
@@ -251,7 +237,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          it, and what does the driver do when the directory holds files of an earlier run? Evidence: a rank log that
          exists makes the rank return 1 (instance_a_2_5.md: 2.5.1.1), and a data file that exists makes its call
          UNSUPPORTED ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.8.2).
-      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of [requirements_TD.md](../requirements_TD.md): TD100 are values of the launcher; no source gives a value or a stop procedure for a direct start. [step_30.md](step_30.md): 6.3, [step_40.md](step_40.md): 6.6 and [step_48.md](step_48.md): 6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
+      5. **Q29.5.** The timeout: its default value, and what the driver does when the timeout ends (which processes it stops, with which signals, and its exit code). Evidence: the deadlines of [requirements_TD.md](../requirements_TD.md): TD100 are values of the launcher; harness_tests.md: 7.2-7.3 gives the value and the stop procedure for a direct start. [step_30.md](step_30.md): 6.3, [step_40.md](step_40.md): 6.6 and [step_48.md](step_48.md): 6.2 need the code of E23.6.2.3 to kill the processes of torchrun and of the ranks when this timeout ends.
       6. **Q29.6.** The environment of the ranks. Does the driver set `HSA_DISABLE_COREDUMP_ON_EXCEPTION` (TD130 gives
          this to the launcher)? Does it do the checks of `PYTHONOPTIMIZE`, `PET_VIRTUAL_LOCAL_RANK`, `PET_MAX_RESTARTS`
          and `TORCH_FORCE_WEIGHTS_ONLY_LOAD` (su_processes.md: 11.1, 17, 24;
@@ -297,12 +283,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E23.1 | |
-   | E23.2 | |
-   | E23.3 | |
-   | E23.4 | |
-   | E23.5 | |
-   | E23.6 | |
+   | E23.1 Load dtype of B | instance_a_4.md: 4.2.2 (no extension point in the load) |
+   | E23.2 `BackendFacts` and `SupportFacts` | instance_a_3_4.md: 3.4.2.2; [step_24.md](step_24.md): 3.2, 6.6 for the step that creates the module |
+   | E23.3 Writer in the `__main__` block, and place of the extension-point object | instance_a_2_7.md: 2.7.1, instance_a_2_6.md: 2.6.1.3, and instance_a_2_3.md: 2.3.3 for the import of `harness.instance_b` at module level |
+   | E23.4 Texts of an exception | instance_a_2_7.md: 2.7.2.1 |
+   | E23.5 Interfaces of `capture.py` and `after_run.py` | instance_a_5_1.md: 5.1, instance_a_5_2.md: 5.2.1, instance_a_5_8.md: 5.8.1, instance_a_6_1.md: 6.1 |
+   | E23.6 torchrun command, its print, and the shared run code | processes_new.md: 1-3 for the command, its print and the grace period, and harness_tests.md: 7 for the shared run code |
 
 7. **Pass criteria.**
    1. Each entity E23.1-E23.6 has its location in the table of item: 6, and the specification at that location answers

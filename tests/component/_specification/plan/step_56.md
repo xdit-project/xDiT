@@ -1,23 +1,23 @@
-# Step 56: Deadline monitor (TD100, RL70)
+# Step 56: Deadline monitor ([requirements_TD.md](../requirements_TD.md): TD100, [requirements_RL.md](../requirements_RL.md): RL70)
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4_launcher.md).
 
 1. **Type and goal.** `code`. Implement the decision that tells, from the records of the N rank logs and the
-   current time, if a rank missed a deadline of TD100 ([requirements_TD.md](../requirements_TD.md)), and which one.
+   current time, if a rank missed a deadline of TD100, and which one.
 2. **Prerequisites.** Steps 02 (`rank_log_name()`), 36 (E36.1, E36.2, E36.3, E36.5), 37 (tail and record model),
    52 (E52.2, E52.8, E52.9, Q56.1, Q56.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/deadline_monitor.py` (suggested).
    2. `<harness tests>/test_deadline_monitor.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: TD100, TD110, TD120.2.1, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, RL125, RL130,
-      HLS16 ([requirements_HLS.md](../requirements_HLS.md)), HL120 ([requirements_HL.md](../requirements_HL.md)).
+   1. Requirements: TD100, TD110, TD120.2.1, RL10, RL20, RL70, RL125, RL130,
+      [requirements_HLS.md](../requirements_HLS.md): HLS16, [requirements_HL.md](../requirements_HL.md): HL120.
    2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6;
-      [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2, 2.5.4, [instance_a_5_6.md](../instance_a_5_6.md): 5.6.5, [instance_a_5_7.md](../instance_a_5_7.md): 5.7, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph "Deadlines"), 8.1, 8.5.
+      [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2, 2.5.4, [instance_a_5_6.md](../instance_a_5_6.md): 5.6.5, [instance_a_5_7.md](../instance_a_5_7.md): 5.7, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph "Deadlines"), [instance_a_8.md](../instance_a_8.md): 8.1, 8.5.
    3. Handover notes: [su_processes.md](../../su_processes.md): 3, 14-15, 20, 23, 25.
    4. The locations of E52.2, E52.8 and E52.9 in the table of Step 52, and of E36.1, E36.2, E36.3 and E36.5 in the
       table of Step 36.
-   5. Design basis: [processes.md](../processes.md) section 4.1.
+   5. Design basis: [processes.md](../processes.md): 4.1.
 5. **Answers to single-step questions.**
    1. Q56.1: not answered (asked in Step 52).
    2. Q56.2: not answered (asked in Step 52).
@@ -47,7 +47,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    6. **`since_last_record`.** It runs from the timestamp of the last record of the rank log. Before the rank
       creates its log, the instance start moment is that timestamp (TD100.4; Q56.1). It applies to the barrier at
       the end of phase=replay, because that barrier comes before the record `phase=cleanup`
-      ([instance_a_8.md](../instance_a_8.md): 8.1; su_processes.md: 14.5),
+      (instance_a_8.md: 8.1; su_processes.md: 14.5),
       and to the steps of phase=replay outside an open call (su_processes.md: 25).
    7. **Barriers under a phase deadline.** A rank that waits in the barrier before `phase=after_run` is in
       phase=run, and a rank that waits in the barrier before `phase=replay` is in phase=after_run (RL80;

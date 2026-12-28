@@ -57,7 +57,7 @@ See [instance_a_3.md](instance_a_3.md)
       running `build_runner()` first crashes inside `_validate_config()` instead of reporting `UNSUPPORTED` as required
       by [test_definition_3_2.md](test_definition_3_2.md): 3.2.4, and [requirements_IB.md](requirements_IB.md): IB80. Checking expected settings, explicit IB80
       backends, and explicit unsupported flags right after `parse_flags()` returns `UNSUPPORTED` cleanly and avoids
-      loading xDiT's runtime and initializing `torch.distributed` for those configurations.
+      the construction of the runner and the initialization of `torch.distributed` for those configurations. The functions that read the backend facts still import parts of the xDiT runtime.
    2. **Why a post-build check is still needed after `build_runner()`:** Some unsupported conditions depend on defaults
       or derived settings that only `xFuserArgs.__post_init__()` or the model constructor populates (item: 3.3.2.4) — for
       example `hybrid_gemm_schedule` loaded from a `gemm_config` file

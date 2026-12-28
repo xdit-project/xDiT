@@ -118,12 +118,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       1. Undefined:
          1. The text form of `to_json()` besides strict JSON: `ensure_ascii` (E13.3), the separators and the order
             of the keys. The launcher limits the length of the `$`-escaped text
-            (instance_a_2_2.md: 2.2.2), and the command builder prints the command
-            ([su_processes.md](../../su_processes.md): 11).
+            (instance_a_2_2.md: 2.2.2), and the code that starts torchrun prints the command
+            ([processes_new.md](../processes_new.md): 2).
          2. The exception types that `from_json()`, `__post_init__()` and `to_json()` raise for a check that fails.
             `main()` of the rank (Step 28) turns each such error into a reason on stderr and the return value `1`
-            (instance_a_2_2.md: 2.2.4), and the launcher builds the rank input with
-            `to_json()` (su_processes.md: 12).
+            (instance_a_2_2.md: 2.2.4), and the launcher gives the `RankInput` to
+            `torchrun_command()`, which calls `to_json()` (processes_new.md: 1; [su_processes.md](../../su_processes.md): 12).
          3. The strictness of the decoding (E13.5).
       2. Fixed by the sources: one JSON object, strict JSON, one command-line argument, and no `$` escaping in
          `to_json()` (instance_a_2_2.md: 2.2.2); the fields and their types (instance_a_2_2.md: 2.2.3);

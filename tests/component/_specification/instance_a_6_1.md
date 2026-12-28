@@ -8,7 +8,7 @@ See [instance_a_6.md](instance_a_6.md)
 
 ### 6.1 Steps of the phase
 
-`after_run_phase()` gets the capture with its state after the run ([instance_a_5_8.md](instance_a_5_8.md): 5.8), the `set[str]` of case identifiers of
+`after_run_phase(capture, unresolvable_cases, points, writer, rank, world_size)` of `after_run.py` gets, in this order, the capture with its state after the run ([instance_a_5_8.md](instance_a_5_8.md): 5.8), the `set[str]` of case identifiers of
 the UNRESOLVABLE_PATH records ([instance_a_5_1.md](instance_a_5_1.md): 5.1.5), the object of the extension points ([instance_a_2_4.md](instance_a_2_4.md): 2.4), the writer of the rank
 log ([instance_a_2_5.md](instance_a_2_5.md): 2.5), the rank number `int(LOCAL_RANK)`, and W ([instance_a_2_6.md](instance_a_2_6.md): 2.6.1.2). It does these steps in this order:
 
@@ -77,9 +77,8 @@ log ([instance_a_2_5.md](instance_a_2_5.md): 2.5), the rank number `int(LOCAL_RA
 10. **Errors.** An exception of these steps ends the rank as a crash (instance_a_2_4.md: 2.4.2, [instance_a_2_7.md](instance_a_2_7.md): 2.7.2, IA80), for example an
     exception of the gather, of the read of instance_a_6_4.md: 6.4.1 or of `dumped_call_settled()`. A rank that hangs, for
     example in the gather or in the end-of-`after_run` barrier, misses the deadline `after_run`, and the instance ends
-    as a hang ([requirements_TD.md](requirements_TD.md): TD120.2). Because the end-of-`after_run` barrier prevents any rank from entering phase=replay before all
-    ranks finish item: 6.1, no rank opens `PRE_FIDELITY` while another rank is still in phase=after_run: a call can
+    as a hang ([requirements_TD.md](requirements_TD.md): TD120.2). No rank opens `PRE_FIDELITY` before all ranks reach this barrier. If the instance ends before that, a call can
     be open only from phase=run in the case of [instance_a_8.md](instance_a_8.md): 8.4.2 (a non-`Exception` `BaseException` caught by the
     pipeline). Thus the launcher gives CRASHED or HANGED only to such a call (TD120.2.2), and FAILED_TO_START to the
     cases of TD120.2.3, for example a case with a DUMPED call without CASE_CALLS_MISMATCH, or an unseen case without a
-    record when the rank ends before its NOT_REACHED record.
+    record when the rank ends before its NOT_REACHED record. After the barrier, a rank can open `PRE_FIDELITY` before another rank writes `phase=replay`. If the instance ends then, TD120.2.2 also applies to this open call.

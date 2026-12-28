@@ -1,7 +1,7 @@
 # Tests of the harness
 
 This document describes where the tests of the harness are, how a pytest session runs them, where their helpers are,
-where the temporary scripts that build the harness are and where they write their data, how a test starts ranks, and what the fake runner contains.
+where the temporary scripts that build the harness are and where they write their data, how a test starts ranks, what the fake runner contains, and how the tests and the milestone driver run torchrun without the launcher.
 
 ## 1. Scope
 
@@ -10,7 +10,7 @@ where the temporary scripts that build the harness are and where they write thei
 3. The temporary scripts that build the harness, and their data.
 
 The tests of the harness are independent of the component tests `xDiT/tests/component/test_c_<model>.py`
-([test_definition_1.md](test_definition_1.md): 1.2). They run in sessions of their own (item: 3).
+([test_definition_1.md](test_definition_1.md): 1.2). They run in sessions of their own (section: 3).
 
 ## 2. Location
 
@@ -32,7 +32,8 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
       name resolves in the same way in the pytest process, in the ranks and in the other child processes.
    4. A test that needs a fake runner sets `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:FakeRunner`
       ([instance_a_2_2.md](instance_a_2_2.md): 2.2.6). A test that needs another value of the variable sets that value, for
-      example the name of a factory in its own test module.
+      example the name of a factory in its own test module. The module name starts at the root in `PYTHONPATH`, for example `harness.harness_tests.cpu.test_x:Factory`. The name that pytest
+      gives the module (item: 2.3) starts at `harness/`, so a rank cannot import it.
 
 ## 3. Sessions and commands
 
@@ -97,7 +98,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
 
    A user starts each of them as a script, not as a module of the package `harness`.
 2. **Permanent code.** Code that a permanent test of the harness uses is in a permanent module of the harness. A
-   script in `harness/_temp/` holds only its command-line interface.
+   script in `harness/_temp/` holds only its command-line interface, the constants of its run, the setup of its directories and of its environment, and the calls of the permanent code.
 3. **Commands.** A script that imports code of the harness starts in `xDiT/tests/component/` with the root in
    `PYTHONPATH`, as the helper of test_definition_1.md: 1.3.2 puts it:
    1. on CPU:
@@ -148,3 +149,32 @@ The default process group of the ranks needs a master address and a master port 
 3. **Reasons for this content.** The shared `transformer` gives calls of one object through two paths. A configuration of a best-case test lists it through only one of the pipelines, because the second path is a path error ([requirements_CP.md](requirements_CP.md): CP80.5). The two calls of `pipe` give call numbers above 1. The direct call of `decode()` gives a call without a pipeline around it.
 4. **Values.** The outputs of a component depend only on its inputs, its parameters and the random-number states. One block draws random numbers from the default CPU generator, so a replay gives the same outputs only if the rank restores the states ([requirements_RL.md](requirements_RL.md): RL100). Each rank makes the same calls in the same order.
 5. A test that needs other content, for example a fault on one rank, extends this runner. It does not add a second one.
+
+## 7. Direct runs of torchrun
+
+`harness/testing/instance_runs.py` holds the code that runs the ranks of an instance without the launcher. The tests that start torchrun and the milestone driver (item: 4.1.2) use it.
+
+1. **Functions.**
+   1. `rank_input_a(merged: Mapping[str, Any], config_dir: Path, cases: Sequence[str]) -> RankInput` makes the rank input of A from the merged xDiT settings: it applies the settings of A with `instance_settings_a()` of `harness/settings.py`, and makes `flags`, `expected_flags` and `expected_fields`. The `args` of `merged` hold no torchrun option, because the flags of all `args` go to the ranks.
+   2. `torchrun_options(nproc_per_node: int) -> dict[str, str]` makes the options for `torchrun_command()` ([processes_new.md](processes_new.md): 1): one node, `localhost`, and the port of `free_port()` (item: 5.5).
+   3. `run_torchrun(command: Sequence[str], time_limit: float) -> int` prints the command (processes_new.md: 2), runs it, writes its output to stdout as it comes, and returns its exit code. If the command does not end in `time_limit` seconds, the function stops it. It raises `subprocess.TimeoutExpired` for the results of item: 7.2.4. The caller selects a positive `time_limit`: each test selects a limit that is long enough for its ranks, and the limit of the milestone driver (item: 7.3.2) does not apply to the tests. When the function returns or raises, no process of the run is alive, except in the cases of item: 7.2.6.
+2. **Stop of a run.** `run_torchrun()` runs `timeout --kill-after=<grace period> <time_limit> <command>` through `run_in_pty()` of `harness/terminal.py`, with the same grace period as `grace_period`. The grace period is `torchrun_grace_period(os.environ)` (processes_new.md: 3).
+   1. Reason for `run_in_pty()`: torchrun stops only the process group of each rank, so a process that a rank starts in a session of its own stays alive ([torchrun-signals-rank-cleanup.md](_facts/torchrun-signals-rank-cleanup.md): facts 8-9). The supervisor of `run_in_pty()` stops these processes too.
+   2. Reason for `timeout`: `run_in_pty()` has no time limit.
+   3. After the time limit, the stop can need two grace periods: one in `timeout`, and then one in the supervisor. With the default, this is 80 seconds.
+   4. A result is a timeout if `run_in_pty()` returns 124 or -9 and at least `time_limit` seconds passed between its call and its return, measured with `time.monotonic()`. 124 is the status of `timeout` at the limit, and -9 its status after it sent SIGKILL. Reason for the time: a command that exits with 124 itself, or that gets SIGKILL from another process, gives the same status. If less time passed, `run_torchrun()` returns the status as the exit code. The measured time includes the cleanup of the supervisor. Thus a command that ends with one of these statuses shortly before the limit is also a timeout if the cleanup ends after the limit ([pty-timeout-status.md](_facts/pty-timeout-status.md): facts 2-3). This inaccuracy is accepted (User's decision), because the run fails in both cases, and an exact result needs another interface of `run_in_pty()`.
+   5. The supervisor measures one grace period for its whole cleanup, not one for each process.
+   6. Three cases stay:
+      1. processes can survive a SIGKILL of the supervisor ([prototype_changes.md](prototype_changes.md): 3.3);
+      2. `run_torchrun()` does not return while a process does not react to SIGKILL, for example in a call of a GPU driver;
+      3. a second exception in the caller during the stop, for example from a second Ctrl+C, ends the wait. The supervisor continues the stop, but processes of the run can still be alive when `run_torchrun()` raises.
+3. **Milestone driver** (item: 4.1.2).
+   1. The configuration directory is `harness/_temp/data/milestones/wan2_2.default.gfx950/` ([requirements_FD.md](requirements_FD.md): FD20). The driver finds it from its own path. For A, the driver creates it and fails if it exists. For B, it must exist. After a failed run of A, the user or the agent deletes it before the next run of A, because the driver deletes nothing (item: 4.5). After a failed run of B, the user or the agent moves all files whose names start with `B_` out of the directory before the next run of B. Reason: a rank does not start its work if its rank log exists, and an existing data file makes a call UNSUPPORTED or its replay REPLAY_WRITE_FAILED. The files of A stay in the directory, because B needs them. No script moves these files.
+   2. The time limit of a run is 10 minutes (User's decision). It is a constant of the driver. When it ends, the driver does not catch `subprocess.TimeoutExpired`, so it ends with the exit code 1.
+   3. The `<limit>` of `timeout` in item: 4.3.2 is 13 minutes (User's decision): the time limit of the run, two grace periods (item: 7.2.3), and 100 seconds for the start of the driver. If the grace period is longer than 40 seconds (processes_new.md: 3.1), the person or the agent who starts the driver calculates the `<limit>` from this sum. Reason: with a shorter `<limit>`, `timeout` can return while ranks still use the GPUs.
+   4. **Argument and constants.** The driver has one positional argument, `instance`: `A` for M1, and `B` for M2. All other values are constants, because M1 and M2 run only one configuration (User's decision):
+      1. the YAML file `/app/.ci/benchmark_configs/wan2_2.yaml`, its entry `wan2_2.default.gfx950`, and the override `num_inference_steps: 5`;
+      2. the cases `pipe.transformer`, `pipe.transformer.blocks[0]`, `pipe.transformer_2:5` and `pipe.vae.decode` ([test_definition_2_1.md](test_definition_2_1.md): 2.1);
+      3. `torchrun_options(8)`, because the entry has `ulysses_degree` 8.
+   5. **Environment.** The driver sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION` to `1` if it is not set. It does not make the environment checks of the launcher (index.md: 4.4.1), except that `run_torchrun()` reads the shutdown timeout of torchrun (processes_new.md: 3.3).
+   6. **Output and exit code.** The output of torchrun goes to stdout without a change. The driver does not examine the rank logs. It exits with the result of `run_torchrun()`. For a negative result -N, which means that signal N ended the command, it exits with 128 + N, as a shell does. Reason: `sys.exit(-9)` gives 247 to the caller ([_facts/timeout-kill-after.md](_facts/timeout-kill-after.md): fact 3), which hides the signal.

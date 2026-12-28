@@ -4,7 +4,7 @@ See [instance_a.md](instance_a.md)
 
 ## 2. The rank program
 
-See [instance_a.md](instance_a.md)
+See instance_a.md
 
 ### 2.7 End of the rank, exceptions and exit codes
 
@@ -12,8 +12,10 @@ See [instance_a.md](instance_a.md)
    of `rank_log.py`. It closes `writer` if it is not `None` and open, flushes `sys.stdout` and `sys.stderr`, and calls
    `os._exit(code)`. `end_rank()` never raises: it ignores errors of the close and of the flushes, so that `os._exit()`
    always runs. `instance_rank.py` wraps its entrypoint in `if __name__ == "__main__":` (so importing
-   `harness.instance_rank` in harness tests does not execute `main()`), passing the open `writer` (or `None` before
-   creation) into `end_rank()` and `end_with_exception()`. `main()` returns its exit code for intended ends:
+   `harness.instance_rank` in harness tests does not execute `main()`). The block makes a `RankLogHolder`, a dataclass of
+   `instance_rank.py` with the one field `writer: RankLogWriter | None = None`, and calls `main(holder)`. `main()` sets
+   `holder.writer` directly after it creates the writer, and the block passes `holder.writer` into `end_rank()` and
+   `end_with_exception()`. Reason: the block needs the writer also when `main()` raises. `main()` returns its exit code for intended ends:
    rank-input/environment/log-open validation errors ([instance_a_2_2.md](instance_a_2_2.md): 2.2.4, [instance_a_2_5.md](instance_a_2_5.md): 2.5.1, returning `1` after printing to
    stderr), instance-level UNSUPPORTED ([instance_a_3_4.md](instance_a_3_4.md): 3.4, returning `1`), and normal completion after `finished=true`
    ([instance_a_8.md](instance_a_8.md): 8, returning `0`). Other ends call `end_rank(1, writer)` (instance_a_2_5.md: 2.5.6) or `end_with_exception(exc,
@@ -26,13 +28,14 @@ See [instance_a.md](instance_a.md)
 2. **Exceptions.** The `if __name__ == "__main__":` block catches every `BaseException` that leaves `main()`, also
    `SystemExit` and `KeyboardInterrupt`, and calls `end_with_exception(exception: BaseException, writer: RankLogWriter
    | None = None)` of `rank_log.py`. `end_with_exception()` never raises:
-   1. inside independent `try ... except BaseException:` blocks, it formats `exception` as `f"{type(e).__name__}: {e}"`
-      (falling back to `type(e).__name__` if `str(e)` raises) and `"".join(traceback.format_exception(e))` (which
-      preserves Python 3.11+ `__notes__`, [instance_a_5_6.md](instance_a_5_6.md): 5.6.2.1, [instance_a_7_3.md](instance_a_7_3.md): 7.3.4), prints the traceback to stderr (ignoring stderr
+   1. inside independent `try ... except BaseException:` blocks, it gets the two texts of `exception`, prints the traceback to stderr (ignoring stderr
       errors such as `BrokenPipeError`), and, if `writer` is not `None` and open, writes the record
       `exception=<type>: <message> traceback=<text>`, without `case=` and without `status=` ([requirements_HL.md](requirements_HL.md): HL80, [requirements_HLS.md](requirements_HLS.md): HLS30). If the format of the traceback raises
       ([format-exception-failures.md](_facts/format-exception-failures.md)), the record has no `traceback=`, and stderr gets
-      `<type>: <message>`. Reason: a replacement text in `traceback=` is not a traceback;
+      `<type>: <message>`. Reason: a replacement text in `traceback=` is not a traceback.
+      The function `exception_texts(exception: BaseException) -> tuple[str, str | None]` of `rank_log.py` gives the two texts and never raises. The first is `f"{type(e).__name__}: {e}"`, or
+      `type(e).__name__` if `str(e)` raises. The second is `"".join(traceback.format_exception(e))` (which preserves Python 3.11+ `__notes__`, [instance_a_5_6.md](instance_a_5_6.md): 5.6.2.1, [instance_a_7_3.md](instance_a_7_3.md): 7.3.4), or `None` if this format raises.
+      `capture.py` and `replay.py` also use this function, so these rules apply to each `reason=<type>: <message>` and each `traceback=` of a rank log;
    2. in a `finally:` block, it unconditionally calls `end_rank(1, writer)`.
 
    The ends at once of RL65.2 ([instance_a_5.md](instance_a_5.md): 5, [instance_a_7.md](instance_a_7.md): 7), RL65.3 (instance_a_5.md: 5), RL65.4 (instance_a_7.md: 7), and capture defects ([instance_a_5_2.md](instance_a_5_2.md): 5.2.5) all call `end_with_exception(exc, writer)` with the rank's `writer`. Reason: one exception-safe

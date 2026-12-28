@@ -25,7 +25,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       [weights-only-env-override.md](../_facts/weights-only-env-override.md).
    5. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q27.1: not answered (asked in Step 23).
+   1. Q27.1: The example of instance_a_7_1.md: 7.1.1.1.1 is the format. An empty part is absent, and the text always starts with `RL100: `.
 6. **Scope and key invariants.**
    1. **Interface.** `replay_phase(lists, capture, tracker, points, writer, instance, config_dir, rank)`. `lists` is
       the 3-tuple `(final, calls, not_appropriate)` of Step 26 (instance_a_7.md: 7). The case of each call comes
@@ -122,6 +122,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       REPLAY_CAST_FAILED; FIDELITY_EXCEPTION and REPLAY_EXCEPTION, from the call and from the synchronization of RL65.1;
       REPLAY_WRITE_FAILED; REPLAYED; CALL_A_NOT_APPROPRIATE with only the first part, with only the second part, and
       with both parts. Each failure record has `reason=` and `traceback=` (su_harness_tests_new_file.md: 24.2).
+      For an exception whose traceback format raises ([format-exception-failures.md](../_facts/format-exception-failures.md)), the record has no key `traceback`, and the
+      procedure continues as after each other failure.
    2. A failure of step 2 does not run step 4, and the barriers of steps 3 and 5 still run; a failure of step 4 runs
       step 5 (su_harness_tests_new_file.md: 24.2).
    3. The random-number states after the procedure are the states before it, also after an exception of the call

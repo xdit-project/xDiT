@@ -78,6 +78,11 @@ To add facts, first read and follow `_rules.md`.
 - cpu-default-seed-random.md — `torch.rand` without a seed differs between ranks and runs, comparison of outputs across ranks, failure that does not occur again
 - tcpstore-bind-scope.md — torchrun TCPStore wildcard bind fails with EADDRINUSE despite a free localhost port, existing listener on another address
 - tcpstore-ipv6-listener-hang.md — torchrun or TCPStore hangs without EADDRINUSE on a port that an IPv4 probe calls free, IPv6-only listener, time limit
+- torchrun-signals-rank-cleanup.md — time limit, shutdown timeout variables, grace period or stop of torchrun, orphan ranks after SIGKILL, `subprocess.run(timeout)` or `timeout`, repeated SIGTERM or Ctrl+C, GPUs still busy, child processes of ranks, subreaper, test of a stop
+- torch211-no-shutdown-timeout.md — `PET_SHUTDOWN_TIMEOUT` or `TORCH_ELASTIC_SHUTDOWN_TIMEOUT` has no effect in torch 2.11, too short grace period, orphan ranks, torchrun before 2.13 hangs on a rank that SIGKILL does not end
+- pty-timeout-status.md — false timeout from exit 124 or -9, `run_in_pty()` elapsed time includes child cleanup, testing timer expiration
+- timeout-kill-after.md — zero grace disables SIGKILL and can hang supervisor, negative delay prevents launch, driver exit status for negative subprocess results
+- torchrun-rank-exit-code.md — torchrun exits with 1 for each rank failure, test cannot verify rank exit code or signal
 
 ## [precision](topics/precision.md) — Cast weights and audit dtypes
 

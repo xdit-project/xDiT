@@ -22,7 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             instance" (one object with the fields of an entry, or separate fields).
          3. The checks that the launcher does on its input, and the result of a failed check.
             instance_a_2_2.md: 2.2.4 gives only the checks of the rank input.
-         4. The fields for the grace period and the polling interval, if E52.4.1.3 or E52.6.1.2 puts
+         4. The field for the polling interval, if E52.6.1.2 puts
             a value into the input.
          5. The command line of the launcher. [processes.md](../processes.md): 1.3 says
             "`python -m harness.launcher` with the instance name, the configuration and the absolute data directory".
@@ -98,9 +98,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
             ([terminal.py:15-17](../../_prototypes/pytest_integration/terminal.py#L15-L17)). `xdit` starts torchrun
             with `start_new_session=True` ([cli.py:216-219](../../../../xfuser/cli.py#L216-L219)).
          6. The relation to the shutdown of torchrun. In the local torch 2.13 source, torchrun sends SIGTERM to its
-            workers and SIGKILL after 30 seconds (`_shutdown(death_sig=SIGTERM, timeout=30)` in
-            `torch/distributed/elastic/agent/server/local_elastic_agent.py`, lines 517-527; read in the source, not
-            verified by a run).
+            workers and SIGKILL after 30 seconds by default ([torchrun-signals-rank-cleanup.md](../_facts/torchrun-signals-rank-cleanup.md): facts 2-3, 5, 7-8, 10).
       2. Fixed by the sources:
          1. A missed deadline gives a warning message, and the launcher kills the instance and all its descendant
             processes (TD110).
@@ -119,23 +117,27 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       5. User decisions: none.
    4. **E52.4: the grace period.**
       1. Undefined:
-         1. The value. "30 seconds" is "Not confirmed" in processes.md: 4.6 and in
+         1. Answered by item: 3.4.5: the value. "30 seconds" is "Not confirmed" in processes.md: 4.6 and in
             prototype_changes.md: 2.9.2.
-         2. If one value serves the stop of the instance by the launcher (E52.3) and the cleanup of the supervisor
+         2. Answered by item: 3.4.5: if one value serves the stop of the instance by the launcher (E52.3) and the cleanup of the supervisor
             (`grace_period` of `run_in_pty()`).
-         3. Where the value lives: the constant `DEFAULT_GRACE_PERIOD` of `terminal.py`, an argument that the
+         3. Answered by item: 3.4.5: where the value lives: the constant `DEFAULT_GRACE_PERIOD` of `terminal.py`, an argument that the
             configuration fixture gives, or a field of the launcher input (E52.1). No field of `harness.Deadlines`
             (test_definition_6.md: 6.1) and no option of [requirements_PI.md](../requirements_PI.md): PI20 holds it.
-         4. The relation to the 30-second shutdown of torchrun (E52.3.1.6).
-         5. How the tests of the harness get a short value: the hang scenarios of Steps 58 and 59, and those of
-            Step 79 through pytest. A test with a process that ignores SIGTERM waits one full grace period.
+         4. Answered by item: 3.4.5: the relation to the 30-second shutdown of torchrun (E52.3.1.6).
+         5. How the tests of the harness in which a mock replaces torchrun get a short value: the hang scenarios of Step 58. A test with a process that ignores SIGTERM waits one full grace period.
+            The tests that start torchrun (Step 59, and Step 79 through pytest) use the value of item: 3.4.5.
+         6. What the configuration fixture does if `torchrun_grace_period()` raises `ValueError`. The launcher has not started then, so TD140 does not cover this error.
       2. Fixed by the sources: the order SIGTERM, then SIGKILL after the grace period (processes.md:
          4.5; [terminal.py:252-275](../../_prototypes/pytest_integration/terminal.py#L252-L275)); the default
          of the prototype is 5 seconds
          ([terminal.py:39](../../_prototypes/pytest_integration/terminal.py#L39-L39)).
       3. Candidate owning file: processes.md (candidate; the user decides).
       4. Used by: Steps 54, 58, 59, 61, 76, 79.
-      5. User decisions: none.
+      5. User decisions: the period between SIGTERM and SIGKILL is the grace period of [processes_new.md](../processes_new.md): 3 (40 seconds by default), for the stop of the instance by the
+         launcher and for the cleanup of the supervisor (`grace_period` of `run_in_pty()`). `torchrun_grace_period()` returns it (processes_new.md: 3.3). The launcher calls it with the environment that it gives to torchrun. The configuration fixture calls it with the environment that it gives to the launcher, and passes the result as `grace_period`. The launcher input has no field for it. Rationale: torchrun waits 30 seconds by default
+         after SIGTERM before it sends SIGKILL to its ranks. A shorter or equal period can kill torchrun first. Its ranks
+         can then stay alive, and the invariant of item: 3.3.1.2 delays the processing of the rank logs until they end.
    5. **E52.5: the exit codes and the processing after a defect.**
       1. Undefined:
          1. The result of a TD125 defect. TD125 says only "It's a harness bug", and TD140 does not list it. A nonzero
@@ -206,7 +208,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       1. Undefined:
          1. If the launcher does more than nothing, for example a note in the `reason=` of CRASHED, or a warning for
             a configured deadline above 10 minutes.
-         2. The document that tells the user about the limitation. su_processes.md: 20 says "Document this as a version-1 limitation".
+         2. If the documentation for the user refers to [known_limitations.md](../known_limitations.md): 28, which describes the limitation, or also explains it elsewhere. su_processes.md: 20 says "Document this as a version-1 limitation".
          3. What M3 does when B waits longer than 10 minutes in a barrier and ends as CRASHED.
       2. Fixed by the sources: a rank that waits longer than 10 minutes in a barrier or collective of the default NCCL
          process group ends as a crash before a longer deadline ends, so the instance gets CRASHED and not HANGED
@@ -281,6 +283,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          processes and the grace period (E52.4)? Evidence: [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.5.3 says only "the
          launcher runs A, then B".
       5. **Q61.5.** Which outer time limit does the command of M3 have? Evidence: plan_step_spike_milestone.md: 3.5.2 requires a timeout that bounds the launcher under test, but gives no value.
+         When `timeout` stops the command, a Python program without a handler for SIGTERM ends at once, and its ranks can still use the GPUs. The grace period is long enough for the normal stop of torchrun, but it does not limit the time that a rank needs to end after SIGKILL (processes_new.md: 3; torchrun-signals-rank-cleanup.md: facts 2, 10; [harness_tests.md](../harness_tests.md): 7.2.6). How does the command prevent that it ends while ranks still use the GPUs?
 5. **Procedure.**
    1. The agent that runs this step compares each shared entity of item: 3 with the documents of
       plan.md: 1.

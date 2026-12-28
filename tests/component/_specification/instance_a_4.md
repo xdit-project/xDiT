@@ -18,10 +18,11 @@ See [instance_a.md](instance_a.md)
       `setup_fp8_comms()` ([fp8_comms.py:532-556](../../../xfuser/core/distributed/fp8_comms.py#L532-L556)) executes a
       full eager pipeline pass during `phase=loading`, under `Deadlines.loading` (default 5 minutes in A). Such
       configurations should pass `--fp8_comms_scale` or override `Deadlines.loading` accordingly.
+   2. **Load dtype of B** ([requirements_IB.md](requirements_IB.md): IB20). B loads the model with the same call, so its weights get the data types that A gives them before any quantization. The load has no extension point: `after_load()` casts the weights to the reference dtype ([instance_a_2_4.md](instance_a_2_4.md): 2.4). For Wan2.2, the load gives bf16, and fp32 for the modules that diffusers keeps in fp32 (`_keep_in_fp32_modules`, [transformer_wan.py:549](../../../../external/diffusers/src/diffusers/models/transformers/transformer_wan.py#L549-L549)). The Wan runner gives no dtype for its transformers and bf16 for the pipeline ([wan.py:397-416](../../../xfuser/model_executor/models/runner_models/wan.py#L397-L416)), and `load_transformer()` has the default bf16 ([transformer_load.py:145-154](../../../xfuser/model_executor/models/runner_models/loading/transformer_load.py#L145-L154)). The load of replicated weights casts to the same dtypes ([meta_load.py:658-668](../../../xfuser/model_executor/models/runner_models/loading/meta_load.py#L658-L668)). A run confirmed the dtypes for `wan2_2.default.gfx950` ([wan22-spike-b-results.md](_facts/wan22-spike-b-results.md): fact 2). Layer 3 ([test_definition_3_2.md](test_definition_3_2.md): 3.2.3) must not change a setting that selects a load dtype, for example `vae_dtype`.
 3. **Check of the rank numbers, world size, and CPU mode.** Directly after `load_model()` and before `after_load()`,
-   the rank checks that `torch.distributed.is_initialized()` is true (raising `RuntimeError` if not), checks that
+   the rank checks that `torch.distributed.is_initialized()` is true (if not, it raises `RuntimeError`, whose message says that the default process group is missing), checks that
    `torch.distributed.get_rank()` is equal to `int(LOCAL_RANK)` and that `torch.distributed.get_world_size()` is equal
-   to W ([instance_a_2_6.md](instance_a_2_6.md): 2.6.1.2, raising `RuntimeError` with these four values on mismatch), and then calls
+   to W ([instance_a_2_6.md](instance_a_2_6.md): 2.6.1.2, raising `RuntimeError` with the names and the values of these four on mismatch), and then calls
    `device.configure_mode()` to decide CPU mode vs GPU mode and capture the rank's CUDA device once ([instance_a_2_8.md](instance_a_2_8.md): 2.8.1).
    Any `RuntimeError` here ends the rank as a crash ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2, [requirements_IA.md](requirements_IA.md): IA80).
    1. Reason: the contract of the runner initializes the default process group by the end of `initialize()`
@@ -57,5 +58,5 @@ See [instance_a.md](instance_a.md)
       [api.py:647](../../../../../venv/lib/python3.12/site-packages/torch/distributed/elastic/agent/server/api.py#L647-L647)).
       Thus only a defect fails the check, for example a fake runner (instance_a_2_2.md: 2.2.6) that initializes the default
       process group with other rank numbers or another world size.
-4. Then the rank calls `after_load(runner)` ([instance_a_2_4.md](instance_a_2_4.md): 2.4).
+4. Then the rank calls `after_load(runner)` (instance_a_2_4.md: 2.4).
 5. This phase has no statuses (RL50). An exception ends the rank (instance_a_2_7.md: 2.7).

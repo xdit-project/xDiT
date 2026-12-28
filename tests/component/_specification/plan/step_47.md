@@ -62,7 +62,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       master port and the environment of E17.8.
    2. Without a setting of the control, the tests of Steps 22, 30 and 40 pass without a change.
    3. The replacement of the synchronization of `device.py` works in a rank process in CPU mode: a rank with the
-      fault of RL65.3 ends with the exit code 1.
+      fault of RL65.3 ends with the exit code 1. The test starts this rank directly, as the tests of Step 28 do. Reason: the exit code of torchrun does not show the exit code of a rank ([torchrun-rank-exit-code.md](../_facts/torchrun-rank-exit-code.md): fact 1).
    4. The control rejects a setting that it does not know with an error that names the setting. Reason: a test
       with a wrong setting would pass without its fault.
 9. **Verification command and reviewer checklist.**

@@ -15,8 +15,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/instance_rank.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `<harness tests>/test_instance_rank.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30, RL40, RL50, RL80, RL90, RL125, RL130,
-      IA80 ([requirements_IA.md](../requirements_IA.md)), HL20 ([requirements_HL.md](../requirements_HL.md)), HL80, HL120, HL140.
+   1. Requirements: [requirements_RL.md](../requirements_RL.md): RL10, RL20, RL30, RL40, RL50, RL80, RL90, RL125, RL130,
+      [requirements_IA.md](../requirements_IA.md): IA80, [requirements_HL.md](../requirements_HL.md): HL20, HL80, HL120, HL140.
    2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1, [instance_a_2_2.md](../instance_a_2_2.md): 2.2, instance_a_2_3.md: 2.3, [instance_a_2_6.md](../instance_a_2_6.md): 2.6, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [instance_a_3_1.md](../instance_a_3_1.md): 3.1, [instance_a_3_2.md](../instance_a_3_2.md): 3.2, [instance_a_3_3.md](../instance_a_3_3.md): 3.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_4.md](../instance_a_4.md): 4, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_8.md](../instance_a_8.md): 8, [files_new.md](../files_new.md): 2; the locations
       of E23.1, E23.3 and E23.5 in the table of Step 23; the locations of E13.2 (the form of `started=true` and
       `finished=true`) and E13.6 (the exception types of `RankInput`) in the table of Step 13; the location of E17.8
@@ -24,7 +24,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 11-12, 16-17.
    4. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q28.1: not answered (asked in Step 23).
+   1. Q28.1: The implementing agent selects the texts, and the tests check only this content:
+      1. an error of `RankInput.from_json()` gives the message of the exception (instance_a_2_2.md: 2.2.4). An error of the number of arguments or of the environment names the number or the variable, its value or its absence, and the rule. An error of the creation of the rank log names the configuration directory, the instance and the rank, and gives the message of the exception ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1);
+      2. the warning of rank 0 names `XDITTEST_RUNNER_FACTORY` and its value, and says that the variable overrides the default runner factory (instance_a_2_2.md: 2.2.6.4);
+      3. the `RuntimeError` for a missing or wrong default process group has the content of instance_a_4.md: 4.3.
 6. **Scope and key invariants.**
    1. **Imports** (instance_a_2_3.md: 2.3.2-2.3.3). At module level, `instance_rank.py` imports no torch, no
       xfuser, and no module that imports them. It imports `xdit_runner.py`, `device.py`, `call_tracking.py`,
@@ -39,7 +42,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `RankInput.from_json()` that `main()` handles in this way.
       2. It creates its rank log with the writer of Step 15, with the constructor of the answer to Q15.1. On an
          error of the creation it prints the reason to stderr and returns 1, and it writes nothing into the file
-         ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1). Then it writes `started=true world_size=<W>`, with W equal to `int(LOCAL_WORLD_SIZE)`
+         (instance_a_2_5.md: 2.5.1). Then it writes `started=true world_size=<W>`, with W equal to `int(LOCAL_WORLD_SIZE)`
          (instance_a_2_6.md: 2.6.1.2; RL30).
       3. If the variable is present in `os.environ`, also with the value `""`, it writes `runner_factory=<value>`,
          and the rank with `int(LOCAL_RANK) == 0` prints a warning to stderr (instance_a_2_2.md: 2.2.6, instance_a_2_6.md: 2.6.1.3).
@@ -71,7 +74,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
           config_dir, rank)`; then `torch.distributed.barrier()`, while the rank is still in phase=replay ([instance_a_7.md](../instance_a_7.md): 7, instance_a_8.md: 8.1).
       14. phase=cleanup: `start_phase("cleanup")`; `runner.cleanup()`; the record `finished=true`; return 0
           (instance_a_8.md: 8.2-8.3).
-   3. If the location of E23.1 adds an extension point, `main()` calls it at the place that the location gives.
+   3. `main()` calls no extension point in the load of the model (instance_a_4.md: 4.2.2).
    4. The three barriers of item: 6.2.11-6.2.13 run outside `model_execution_context()` (instance_a_6.md: 6, instance_a_8.md: 8.1.3). For each of the three, this also follows from [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1: the context is entered only
       around `runner.run(input_args)` and around `target(*args, **kwargs)`.
    5. **Top level** (instance_a_2_7.md: 2.7.1-2.7.2). The file runs `main()` only inside `if __name__ ==
@@ -96,7 +99,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
        `instance` equal to `"B"` (instance_a_2_2.md: 2.2.3), `main()` raises `NotImplementedError` at the place of
        the creation of the extension-point object, so the rank ends through the top level of item: 6.5 with exit code
        1 and never runs B with the behavior of A. No source defines this state; it is an implementation choice of
-       this step. Step 34 puts the creation of `InstanceB(rank_input)` in the place of this line. No test of this
+       this step. Step 34 puts the creation of `InstanceB(rank_input)` in the place of this line and adds the module-level import of `harness.instance_b`. No test of this
        step starts a rank with a rank input of B.
 7. **Estimated production code lines.** About 125. The order of `main()` is one procedure, so the step stays in one
    piece.
@@ -109,13 +112,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       without their submodules, and does not run `main()` (su_harness_tests_new_file.md: 17). The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).
    2. Errors before the rank log: a wrong number of arguments; a rank input that `RankInput.from_json()` rejects;
       `LOCAL_RANK` and `LOCAL_WORLD_SIZE` that are absent, not canonical (`01`, `+1`, `1.0`) or out of range. Each
-      gives exit code 1, a reason on stderr, and no rank log.
-   3. A rank log that exists before the start: exit code 1, a reason on stderr, and the file is unchanged
+      gives exit code 1, a reason on stderr with the content of the answer to Q28.1, and no rank log.
+   3. A rank log that exists before the start: exit code 1, a reason on stderr with the content of the answer to Q28.1, and the file is unchanged
       (su_harness_tests_new_file.md: 12).
    4. The best case: exit code 0; the first record is `started=true world_size=1`; `runner_factory=<value>` follows it;
       the six `phase=` records are in order; `flags=` is in phase=initialization; the last record is `finished=true`;
       the log has no record `exception=` (su_harness_tests_new_file.md: 12).
-      Rank 0 prints the warning to stderr.
+      Rank 0 prints the warning to stderr, with the content of the answer to Q28.1.
    5. `XDITTEST_RUNNER_FACTORY=""`: the records `runner_factory=""` and `exception=`, and exit code 1 (instance_a_2_2.md: 2.2.6).
    6. `--help` in the runner flags: the record `exception=` with `SystemExit`, and exit code 1. A flag that the parser
       rejects: the same, and `flags=` is in the rank log before it (su_harness_tests_new_file.md: 12; instance_a_2_7.md: 2.7.3.2, instance_a_3_2.md: 3.2).

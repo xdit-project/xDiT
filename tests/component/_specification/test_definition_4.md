@@ -16,7 +16,7 @@ See [test_definition.md](test_definition.md)
    2. `None`: B removes `cross_attention_backend` from its `args` (IB80, [test_definition_3_2.md](test_definition_3_2.md): 3.2). This also applies when the entry
       sets the field for A, for example `aiter_bf16` in `wan2_2.quantgemm_quantattn.gfx950`
       ([wan2_2.yaml:227](../../../../.ci/benchmark_configs/wan2_2.yaml#L227-L227)).
-   3. For a model without a separate cross-attention backend, xDiT rejects a name: the check of the model capabilities
+   3. For a model without a separate cross-attention backend, xDiT rejects a name if no support check stops B before the build: the check of the model capabilities
       raises `ValueError`
       ([base_model.py:884-897](../../../xfuser/model_executor/models/runner_models/base_model.py#L884-L897)). B then
       ends as a crash ([requirements_IA.md](requirements_IA.md): IA80), after A ran.
@@ -29,5 +29,5 @@ Checks during collection: the types of the fields, the value of `dtype`, and tha
 a name as the member name of `AttentionBackendType`, without regard to case
 ([base_model.py:118-124](../../../xfuser/model_executor/models/runner_models/base_model.py#L118-L124)), and
 `AttentionBackendType` is in a module that imports torch ([spec.py:14](../../../xfuser/core/attention/spec.py#L14-L14)).
-A wrong name thus shows only in B, after A ran. B also checks that a backend declares no fallback and needs no blocked
-vendor package (IB80). [instance_b.md](instance_b.md) describes these checks.
+A wrong name thus shows only in B, after A ran. B also checks that a backend declares no fallback and no sparsity, and that xDiT does not report it as unavailable
+(IB80). [instance_a_3_4.md](instance_a_3_4.md): 3.4.2.3 describes these checks.

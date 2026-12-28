@@ -21,8 +21,8 @@ HEIGHT = WIDTH = 8
 STEPS = 4
 
 
-def _scheduler(algorithm_type):
-    scheduler = DPMSolverMultistepScheduler(algorithm_type=algorithm_type, final_sigmas_type="sigma_min")
+def _scheduler(algorithm_type, **config):
+    scheduler = DPMSolverMultistepScheduler(algorithm_type=algorithm_type, final_sigmas_type="sigma_min", **config)
     scheduler.set_timesteps(STEPS)
     return scheduler
 
@@ -33,8 +33,8 @@ def _inputs():
     return model_outputs, torch.randn(1, 4, HEIGHT, WIDTH, generator=generator)
 
 
-def _expected(algorithm_type):
-    scheduler = _scheduler(algorithm_type)
+def _expected(algorithm_type, **config):
+    scheduler = _scheduler(algorithm_type, **config)
     model_outputs, sample = _inputs()
     generator = torch.Generator().manual_seed(1)
     for timestep, model_output in zip(scheduler.timesteps, model_outputs):
@@ -155,3 +155,26 @@ def test_video_state_without_a_row_split_steps_the_whole_latent(parallel):
         sample = scheduler.step(model_output, timestep, sample, generator=generator).prev_sample
 
     torch.testing.assert_close(sample, expected)
+
+
+def test_third_order_steps_add_the_noise(parallel):
+    config = {"solver_order": 3, "lower_order_final": False}
+    expected = _expected("sde-dpmsolver++", **config)
+    parallel([[4, 8]], patch_mode=False)
+    scheduler = xFuserDPMSolverMultistepSchedulerWrapper(_scheduler("sde-dpmsolver++", **config))
+    model_outputs, sample = _inputs()
+    sample = sample[..., 4:, :]
+    generator = torch.Generator().manual_seed(1)
+    for timestep, model_output in zip(scheduler.timesteps, model_outputs):
+        sample = scheduler.step(model_output[..., 4:, :], timestep, sample, generator=generator).prev_sample
+
+    torch.testing.assert_close(sample, expected[..., 4:, :])
+
+
+def test_noise_that_does_not_match_the_local_rows_is_rejected(parallel):
+    """Rows past the latent's height slice to fewer rows than this rank holds."""
+    parallel([[6, 10]], patch_mode=False)
+    scheduler = xFuserDPMSolverMultistepSchedulerWrapper(_scheduler("sde-dpmsolver++"))
+    model_outputs, sample = _inputs()
+    with pytest.raises(RuntimeError, match="noise has shape"):
+        scheduler.step(model_outputs[0][..., 4:, :], scheduler.timesteps[0], sample[..., 4:, :])

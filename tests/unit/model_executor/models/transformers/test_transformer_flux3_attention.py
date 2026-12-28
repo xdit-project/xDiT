@@ -111,7 +111,7 @@ def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypa
     groups = []
 
     def grouped_qkv_attention(
-        attn, hidden_states, norm_rope, *, backend, attention_kwargs, group, pack=None, quant_pack=None
+        attn, hidden_states, norm_rope, *, backend, attention_kwargs, group, pack=None, quant_pack=None, beside=None
     ):
         groups.append(group)
         return torch.zeros(1, 2, 3, 4)
@@ -123,3 +123,134 @@ def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypa
 
     assert groups == [group]
     assert output.shape == (1, 3, 8)
+
+
+def _sdma_blocks():
+    """A mode block and a joint block whose attention `prepare` set up to project Q/K/V per head
+    group: the SDMA processor, and the layout mark it leaves (a stand-in, nothing reads it here)."""
+    from diffusers.models.transformers.transformer_flux3 import Flux3ModeTransformerBlock, Flux3SingleTransformerBlock
+
+    torch.manual_seed(0)
+    blocks = Flux3ModeTransformerBlock(32, 2, 16).eval(), Flux3SingleTransformerBlock(32, 2, 16).eval()
+    for block in blocks:
+        block.attn.processor = transformer_flux3.xFuserFlux3SdmaAttnProcessor()
+        block.attn._xfuser_sdma_qkv_layout = (2, ((1,),), 16)
+    return blocks
+
+
+def _grouped_in_one_piece(calls):
+    """`grouped_qkv_attention` on one process: USP's [b, H, s, d] attention output, and with
+    `beside` the output of the module it names as well; `calls` records whether it had one."""
+
+    def grouped(attn, hidden_states, norm_rope, *, beside=None, **kwargs):
+        q, k, v = (m(hidden_states).unflatten(-1, (attn.heads, -1)) for m in (attn.to_q, attn.to_k, attn.to_v))
+        q, k, v = norm_rope(q, k, v)
+        out = torch.nn.functional.scaled_dot_product_attention(*(t.transpose(1, 2) for t in (q, k, v)))
+        calls.append(beside is not None)
+        if beside is None:
+            return out
+        module, x = beside(torch.empty(0))
+        return out, module(x)
+
+    return grouped
+
+
+def test_set_up_blocks_compute_what_diffusers_blocks_do(monkeypatch):
+    """The forwards bound in `prepare` are diffusers' with the feed-forward issued beside the attention."""
+    calls = []
+    monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", _grouped_in_one_piece(calls))
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
+    mode, joint = _sdma_blocks()
+    generator = torch.Generator().manual_seed(1)
+    image, text = torch.randn(1, 6, 32, generator=generator), torch.randn(1, 3, 32, generator=generator)
+    mod, text_mod = torch.randn(1, 1, 96, generator=generator), torch.randn(1, 1, 96, generator=generator)
+    rotary = {
+        rows: (torch.randn(rows, 16, generator=generator), torch.randn(rows, 16, generator=generator))
+        for rows in (6, 9)
+    }
+
+    def run(forward_mode, forward_joint):
+        with torch.no_grad():
+            return (
+                forward_mode(image, mod, rotary[6]),
+                *forward_joint(
+                    hidden_states=image,
+                    encoder_hidden_states=text,
+                    temb_mod=mod,
+                    temb_mod_context=text_mod,
+                    image_rotary_emb=rotary[9],
+                ),
+            )
+
+    expected = run(mode, joint)
+    assert calls == [False, False]
+    assert transformer_flux3._feed_forward_beside_attention(mode)
+    assert transformer_flux3._feed_forward_beside_attention(joint)
+    calls.clear()
+    actual = run(mode, joint)
+    assert calls == [True, True], "each block hands its feed-forward to the grouped path"
+    for a, e in zip(actual, expected):
+        torch.testing.assert_close(a, e, rtol=0, atol=0)
+
+
+def _no_hook(*args):
+    return None
+
+
+# Each a change after which `prepare` leaves the block's own forward, and why.
+_REFUSALS = {
+    "base processor": lambda b: setattr(b.attn, "processor", transformer_flux3.xFuserFlux3AttnProcessor()),
+    "no grouped layout": lambda b: delattr(b.attn, "_xfuser_sdma_qkv_layout"),
+    "attention forward hook": lambda b: b.attn.register_forward_hook(_no_hook),
+    "attention pre-hook": lambda b: b.attn.register_forward_pre_hook(_no_hook),
+    "feed-forward forward hook": lambda b: b.ff.register_forward_hook(_no_hook),
+    "feed-forward pre-hook": lambda b: b.ff.register_forward_pre_hook(_no_hook),
+    # Diffusers' HookRegistry and accelerate's add_hook_to_module wrap a module's forward.
+    "diffusers hook on the block": lambda b: setattr(b, "_diffusers_hook", object()),
+    "accelerate hook on the attention": lambda b: setattr(b.attn, "_hf_hook", object()),
+    "diffusers hook on the feed-forward": lambda b: setattr(b.ff, "_diffusers_hook", object()),
+    "other feed-forward": lambda b: setattr(b.ff, "__class__", type("OtherFeedForward", (type(b.ff),), {})),
+}
+
+
+@pytest.mark.parametrize("change", list(_REFUSALS))
+def test_a_block_keeps_its_forward_unless_its_attention_is_grouped_and_nothing_hooks_it(change):
+    """The bound forward calls the processor and the feed-forward's parts itself."""
+    block, _ = _sdma_blocks()
+    _REFUSALS[change](block)
+    assert not transformer_flux3._feed_forward_beside_attention(block)
+    assert "forward" not in vars(block)
+
+
+@pytest.mark.parametrize("call", ["local", "declined"])
+def test_set_up_blocks_run_other_calls_as_diffusers_does(monkeypatch, call):
+    """A local call (the text stage, whole on every rank) never tries the grouped path, and a call
+    it declines tries it once: both then run the attention, then the feed-forward."""
+    order, attempts = [], []
+
+    def grouped(attn, hidden_states, norm_rope, *, beside=None, **kwargs):
+        attempts.append(beside is not None)
+
+    def attend(query, key, value, **kwargs):
+        order.append("attention")
+        return torch.nn.functional.scaled_dot_product_attention(query, key, value)
+
+    monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", grouped)
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
+    monkeypatch.setattr(transformer_flux3, "USP", attend)
+    monkeypatch.setattr(transformer_flux3, "attention", attend)
+    block, _ = _sdma_blocks()
+    block.attn.processor.local = call == "local"
+    generator = torch.Generator().manual_seed(1)
+    x, mod = torch.randn(1, 6, 32, generator=generator), torch.randn(1, 1, 96, generator=generator)
+    rotary = (torch.randn(6, 16, generator=generator), torch.randn(6, 16, generator=generator))
+    with torch.no_grad():
+        expected = type(block).forward(block, x, mod, rotary)
+        assert transformer_flux3._feed_forward_beside_attention(block)
+        block.ff.register_forward_hook(lambda *args: order.append("feed-forward"))
+        attempts.clear()
+        order.clear()
+        actual = block(x, mod, rotary)
+    assert attempts == ([] if call == "local" else [True])
+    assert order == ["attention", "feed-forward"]
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)

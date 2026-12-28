@@ -16,7 +16,9 @@ begin, one send per head group, and finish, which attends group by group with th
 selected backend and returns the output. The packing of each group runs in traced code
 between them, so Inductor writes it straight from the kernels producing Q/K/V; a model
 can even produce each group separately (`grouped_qkv_attention`) so a group's exchange
-overlaps the projection of the next.
+overlaps the projection of the next. Work a block runs beside its attention on the same
+input, such as FLUX.3's feed-forward, can be issued after the last send (`sdma_block`), so that
+it runs while finish would otherwise wait for the exchange with nothing queued behind it.
 
 The transport queues its copies from the host, so a CUDA graph would not replay them. The
 runner compiles the transformer without CUDA graphs (`compile_mode`); its other components
@@ -45,7 +47,7 @@ itself is the same. Where Q/K/V are projected one head group at a time, that tak
 that quantizes a group as it packs it (`grouped_qkv_attention`, `quant_pack`).
 """
 
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 import math
 import weakref
 
@@ -343,7 +345,7 @@ def _reserved(joint_rows: int, joint_strategy, tensors: int):
     return [(0, 0), kv, kv] + [(0, 0)] * (tensors - 3)
 
 
-def staged(stages, spec, *, group: dist.ProcessGroup, **finish_kwargs):
+def staged(stages, spec, *, group: dist.ProcessGroup, beside=None, **finish_kwargs):
     """A call whose packed tensors are sent stage by stage, each as soon as it exists, so its
     copies overlap what the next stage computes; returns `finish`'s output.
 
@@ -351,7 +353,12 @@ def staged(stages, spec, *, group: dist.ProcessGroup, **finish_kwargs):
     `produce(token)`) in send order. `produce` returns the stage's packed tensor in the wire's
     dtype; `token` is None for the first stage, else the previous send's, for the ops that must
     run after that send (`after`). The call is opened on the first stage's tensor:
-    under torch.compile it is armed once that exists, after the previous call."""
+    under torch.compile it is armed once that exists, after the previous call.
+
+    `beside(token)`, if given, issues work that does not need the exchange after the last send
+    (`token`), so that it runs while the inputs land. It returns (module, x) for a module `order`
+    registered, which finish runs on `x` once it has sent the outputs, so that it runs while the
+    peers' outputs land (`finish`'s `project`). The call then returns (finish's output, module(x))."""
     begin_op, send, _ = _call_ops()
     token, packed = None, []
     for g, tensors, produce in stages:
@@ -360,6 +367,8 @@ def staged(stages, spec, *, group: dist.ProcessGroup, **finish_kwargs):
             token = begin_op(part, spec, group.group_name, _config().mode)
         token = send(token, part, g, list(tensors), group.group_name)
         packed.append(part)
+    if beside is not None:
+        finish_kwargs["project"] = beside(token)
     return finish(token, packed, spec, group=group, **finish_kwargs)
 
 
@@ -379,12 +388,16 @@ def finish(
     kv_head_repeat=1,
     scales=None,
     dtype=None,
+    project=None,
 ):
     """Attend and exchange back; returns USP's [b, H, s, d] (a transposed view of [b, s, H, d]).
     `scales`: an FP8 call's Q, K, V and output scales (`packed` is then FP8); the output is
-    dequantized to `dtype`."""
+    dequantized to `dtype`. `project`: (module, x) for a module `order` registered, which the call
+    runs on `x` after it sends its last output and before it waits for the peers' outputs; it then
+    returns (its output, module(x))."""
     kwargs = attention_kwargs or {}
-    out = _call_ops()[2](
+    module, x = project if project is not None else (None, None)
+    out, *projected = _call_ops()[2](
         token,
         packed,
         joint_key,
@@ -401,10 +414,14 @@ def finish(
         int(kv_head_repeat),
         group.group_name,
         list(scales or ()),
+        x,
+        None if module is None else _anchor(module),
+        0 if module is None else module.out_features,
     )
     if scales is not None:
         out = fp8.dequantize_output(out, scales.o_scale, dtype)
-    return out.transpose(1, 2)
+    out = out.transpose(1, 2)
+    return out if project is None else (out, projected[0])
 
 
 def attention(
@@ -564,6 +581,8 @@ def _sdma_ulysses_send(
 # found by the address of a tensor its module owns: a graph input, where a key of its own would
 # be a constant that differs per block, and every block would compile again.
 _ORDERED: List[tuple] = []
+# The anchors' addresses as `_project` last saw them, each mapped to its entry's index.
+_AT: Dict[int, int] = {}
 
 
 def _order(owner: torch.nn.Module, anchor: str, project=torch.nn.Module.__call__) -> None:
@@ -571,20 +590,51 @@ def _order(owner: torch.nn.Module, anchor: str, project=torch.nn.Module.__call__
     _ORDERED.append((weakref.ref(owner), anchor, project))
 
 
+def order(module: torch.nn.Module) -> None:
+    """Register `module` for `after` and for `finish`'s `project`, which run `module(x)`."""
+    # A plain tensor of its own: a quantized weight may be a tensor subclass (torchao's
+    # Float8Tensor) that unwraps itself on its way into the op.
+    device = next(t.device for t in (*module.parameters(), *module.buffers()))
+    module.register_buffer("_xfuser_sdma_anchor", torch.empty(1, device=device), persistent=False)
+    module._xfuser_sdma_after = "_xfuser_sdma_anchor"
+    _order(module, module._xfuser_sdma_after)
+
+
+def _anchor(module: torch.nn.Module) -> torch.Tensor:
+    return getattr(module, module._xfuser_sdma_after)
+
+
 def after(token, module: torch.nn.Module, x):
     """`module(x)` after the send that returned `token` (a module `prepare` registered)."""
-    anchor = getattr(module, module._xfuser_sdma_after)
-    return torch.ops.xfuser.sdma_ulysses_after(token, x, anchor, module.out_features)
+    return torch.ops.xfuser.sdma_ulysses_after(token, x, _anchor(module), module.out_features)
+
+
+def _project(x: torch.Tensor, anchor: torch.Tensor) -> torch.Tensor:
+    """The registered projection that `anchor` finds, run on `x`."""
+    # Addresses as of this call: a loader or a move may have replaced the tensor since `prepare`.
+    # A call reads the one entry `_AT` maps the address to, not every entry. The map is rebuilt
+    # when the address is not in it, or its entry's owner is gone or its tensor has moved.
+    address = anchor.data_ptr()
+    for rebuild in (False, True):
+        if rebuild:
+            _AT.clear()
+            for index, (ref, name, _) in enumerate(_ORDERED):
+                tensor = getattr(ref(), name, None)
+                if tensor is not None:
+                    _AT.setdefault(tensor.data_ptr(), index)
+        index = _AT.get(address)
+        if index is not None and index < len(_ORDERED):
+            ref, name, project = _ORDERED[index]
+            owner = ref()
+            tensor = getattr(owner, name, None)
+            if tensor is not None and tensor.data_ptr() == address:
+                return project(owner, x)
+    raise LookupError("no SDMA projection is registered for this tensor")
 
 
 @torch.library.custom_op("xfuser::sdma_ulysses_after", mutates_args=())
 def _sdma_ulysses_after(token: torch.Tensor, x: torch.Tensor, anchor: torch.Tensor, out_features: int) -> torch.Tensor:
-    # Addresses as of this call: a loader or a move may have replaced the tensor since `prepare`.
-    for ref, name, project in _ORDERED:
-        tensor = getattr(ref(), name, None)
-        if tensor is not None and tensor.data_ptr() == anchor.data_ptr():
-            return project(ref(), x)
-    raise LookupError("no SDMA projection is registered for this tensor")
+    return _project(x, anchor)
 
 
 @_sdma_ulysses_after.register_fake
@@ -609,10 +659,16 @@ def _finish_fake(
     kv_head_repeat,
     group_name,
     wire_scales,
+    project_input,
+    project_anchor,
+    project_features,
 ):
     world, batch, head_dim = spec[0], spec[1], spec[2]
     rows, heads = spec[5], spec[6]
-    return token.new_empty(batch, rows, world * heads, head_dim)
+    out = [token.new_empty(batch, rows, world * heads, head_dim)]
+    if project_input is not None:
+        out.append(project_input.new_empty(*project_input.shape[:-1], project_features))
+    return out
 
 
 @_call_op("sdma_ulysses_finish", _finish_fake)
@@ -633,7 +689,11 @@ def _sdma_ulysses_finish(
     kv_head_repeat: int,
     group_name: str,
     wire_scales: List[torch.Tensor],
-) -> torch.Tensor:
+    project_input: Optional[torch.Tensor],
+    project_anchor: Optional[torch.Tensor],
+    project_features: int,
+) -> List[torch.Tensor]:
+    # The attention output, then that of the projection `project_anchor` finds, if any (`finish`).
     exchange = ulysses.Exchange.decode(spec, token.dtype)
     joint_front = exchange.reserved[1][0]
     attend = _attend_fn(
@@ -654,7 +714,10 @@ def _sdma_ulysses_finish(
         wire_scales,
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
-    return ulysses.finish(_group(group_name), attend, local)
+    projected = []
+    project = None if project_input is None else lambda: projected.append(_project(project_input, project_anchor))
+    out = ulysses.finish(_group(group_name), attend, local, project)
+    return [out, *projected]
 
 
 # --- SDMA attention processors -----------------------------------------------------------------
@@ -713,10 +776,29 @@ def sdma_processor(base: type):
     return register
 
 
+# A model may also register, for a block class of its, a function that sets such a block up to
+# issue work it runs beside its attention, on the same input, after the attention's last send
+# (`staged`'s `beside`): FLUX.3's feed-forward. Until then, finish's waits for the exchange have
+# nothing queued behind them. The function returns whether it set the block up.
+_BLOCKS: Dict[type, Callable[[torch.nn.Module], bool]] = {}
+
+
+def sdma_block(base: type):
+    """Decorator registering `setup(block) -> bool` for the blocks of class `base`, which
+    `prepare` calls on each after it has set up the attention modules."""
+
+    def register(setup):
+        _BLOCKS[base] = setup
+        return setup
+
+    return register
+
+
 def prepare(pipe, components, *, cpu_offload: bool) -> None:
     """Set up the attention modules of `pipe`'s `components` for --ulysses_sdma_overlap_qkv,
     before compilation sees them: swap in the registered SDMA processors, and copy the Q/K/V
-    weight rows per head group for those that project one group at a time.
+    weight rows per head group for those that project one group at a time. Then set up the
+    blocks a model registered (`sdma_block`).
 
     Not the copies under CPU offload: the offload hooks, already set up, would not move them,
     and offloading is for the memory they would spend. Those modules then project Q/K/V for
@@ -742,16 +824,20 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                     grouped += _prepare_grouped_qkv(attn, world)
             check = getattr(processor, "sdma_qk_first", None)
             if check is not None and check(attn):
-                # A plain tensor of its own: a quantized weight may be a tensor subclass
-                # (torchao's Float8Tensor) that unwraps itself on its way into the op.
-                v = attn.to_v
-                device = next(t.device for t in (*v.parameters(), *v.buffers()))
-                v.register_buffer("_xfuser_sdma_anchor", torch.empty(1, device=device), persistent=False)
-                v._xfuser_sdma_after = "_xfuser_sdma_anchor"
-                _order(v, v._xfuser_sdma_after)
+                order(attn.to_v)
                 qk_first += 1
+        beside = 0
+        for block in list(component.modules()):
+            setup = _BLOCKS.get(type(block))
+            beside += setup is not None and setup(block)
         if grouped:
             log(f"{name}: {grouped} attention modules project Q/K/V one head group at a time.")
+        if beside:
+            # From every rank: each sets its own blocks up.
+            log(
+                f"{name}: {beside} blocks issue the work beside their attention after its last SDMA send.",
+                log_from_all_processes=True,
+            )
         if offloaded:
             log(f"{name}: {offloaded} attention modules project Q/K/V for all heads at once under CPU offload.")
         if qk_first:
@@ -964,10 +1050,21 @@ def _group_projection(attn, x, g):
 
 
 def grouped_qkv_attention(
-    attn, hidden_states, norm_rope, *, backend, attention_kwargs, group: dist.ProcessGroup, pack=None, quant_pack=None
+    attn,
+    hidden_states,
+    norm_rope,
+    *,
+    backend,
+    attention_kwargs,
+    group: dist.ProcessGroup,
+    pack=None,
+    quant_pack=None,
+    beside=None,
 ):
     """Ulysses attention with Q/K/V projected one head group at a time; returns USP's [b, H, s, d],
     or None when the call cannot take this path (the processor then runs its usual one).
+    `beside` is `staged`'s, for work the block runs on `hidden_states` beside the attention: the
+    call then returns (that output, the work's output).
 
     `norm_rope(q, k, v)` takes one group's [b, s, h, d] projections, with every rank's heads of
     the group, and returns them normed and rotated, as the model does for all heads.
@@ -1028,6 +1125,7 @@ def grouped_qkv_attention(
         backend=backend,
         attention_kwargs=attention_kwargs,
         group=group,
+        beside=beside,
         scales=scales,
         dtype=hidden_states.dtype,
     )

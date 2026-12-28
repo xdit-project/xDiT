@@ -55,3 +55,10 @@ A one-element tensor with a stride other than 1 counts as contiguous, and its `.
 
 1. Byte views reshape first and clone when the stride is not 1.
 2. Real inputs have such tensors, for example an expanded `timestep` of batch size 1.
+
+## byte-view-neg-bit-clone.md
+
+The byte view of `.conj().imag` is correct without `resolve_neg()`, because its clone resolves the neg bit.
+
+1. Tests of neg-bit handling use a neg view with stride 1, such as `torch._neg_view()`.
+2. A missing `resolve_neg()` raises for that view and gives no wrong comparison result.

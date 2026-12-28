@@ -74,7 +74,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    7. The module imports torch, NumPy, PIL, `device.py` and `weights_only_env.py`. It uses no rank log, no pytest and no
       xfuser (instance_a_2_3.md: 2.3, instance_a_7_7.md: 7.7.7; HL100).
    8. Not in this step: the failure statuses of the reads (Step 27); the reads of the pytest part (Step 71); the
-      GPU tests of the reads and the comparison ([step_50.md](step_50.md): 8.1-8.2).
+      GPU tests of the reads and the comparison ([step_50.md](step_50.md): 8.1-8.3).
 7. **Estimated production code lines.** About 100.
 8. **Required tests.** All on CPU.
    1. Round trips with the saves of Step 19

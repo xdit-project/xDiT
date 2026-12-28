@@ -12,6 +12,7 @@ To add facts, first read and follow `_rules.md`.
 - tensor-subclass-compare.md — DTensor and FakeTensor pass ordinary filters
 - torch-byte-view-edge-cases.md — gradients, empty tensors, NaN payload diagnostics
 - byte-view-one-element-stride.md — batch-one timestep can fail byte view after contiguous()
+- byte-view-neg-bit-clone.md — test of the neg bit passes without `resolve_neg()`, exception of a uint8 view of a neg tensor
 
 ## [storage](topics/storage.md) — Save, load and compute metrics
 

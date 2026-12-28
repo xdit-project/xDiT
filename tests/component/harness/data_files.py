@@ -1,6 +1,9 @@
-"""The data files of a call (instance_a_2_3.md: 2.3): the saves, the filter of the tensors and the walks over the data.
+"""The data files of a call (instance_a_2_3.md: 2.3): the saves, the reads, the comparison of the outputs, the filter
+of the tensors and the walks over the data.
 
-`save_inputs()` and `save_outputs()` write the files. files_new.md: 3 gives the names and the content of the files.
+`save_inputs()` and `save_outputs()` write the files, and `read_inputs()` and `read_outputs()` read them.
+files_new.md: 3 gives the names and the content of the files. `compare_outputs()` compares the outputs of a file with a
+new result.
 
 `flatten_outputs()` is the walk over the outputs. `input_tensors()` is the walk over the inputs, and `rebuild_inputs()`
 copies the inputs with other tensors. The rules of the containers are only in this module: other code that walks or
@@ -15,6 +18,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import struct
 from typing import Any, NamedTuple
 
 import numpy
@@ -22,6 +26,7 @@ import PIL.Image
 import torch
 
 from harness.device import RngStates
+from harness.weights_only_env import forced_weights_only_value
 
 
 INPUTS_CONTENT_ID = "inputs.pt"
@@ -172,6 +177,129 @@ def _write_new_file(path: str | os.PathLike[str], payload: dict[str, Any]) -> No
         raise
 
 
+@dataclasses.dataclass
+class ReadInputs:
+    """The content of an inputs file. The fields have the names of the keys of the file (files_new.md: 3.2.1)."""
+
+    args: tuple
+    kwargs: dict[str, Any]
+    rng_states: RngStates
+    data_ptrs: dict[str, int]
+    """The data pointers of the input tensors in the run, under the names of `input_tensors()`."""
+
+
+def read_inputs(path: str | os.PathLike[str]) -> ReadInputs:
+    """Read a file of `save_inputs()`. Each tensor gets the device that it had in the run (FD30.1).
+
+    Each call makes new tensors and new objects. The content is not checked, so a damaged file can also give wrong
+    values without an exception (instance_a_7_4.md: 7.4.3.1). An exception of `open()` or `torch.load()` leaves the
+    function unchanged, except that `RuntimeError` replaces an exception of `torch.load()` while
+    `TORCH_FORCE_WEIGHTS_ONLY_LOAD` is in effect.
+    """
+    return ReadInputs(**_load(path))
+
+
+def read_outputs(path: str | os.PathLike[str]) -> dict[str, object]:
+    """Read a file of `save_outputs()`: the leaves under their output names, with each tensor on the CPU.
+
+    For the checks and the exceptions, see `read_inputs()`.
+    """
+    return _load(path, map_location="cpu")
+
+
+def _load(path: str | os.PathLike[str], map_location: str | None = None) -> dict[str, Any]:
+    with open(path, "rb") as file:
+        try:
+            return torch.load(file, map_location=map_location, weights_only=False)
+        except Exception as e:
+            forced = forced_weights_only_value(os.environ)
+            if forced is None:
+                raise
+            # The error of torch does not name the variable. A note on the exception is not enough, because the
+            # records of the rank log have only its type and message (instance_a_7_4.md: 7.4.4.1).
+            raise RuntimeError(
+                f"torch.load() failed while TORCH_FORCE_WEIGHTS_ONLY_LOAD={forced} forces weights_only=True, which "
+                f"rejects some types of the data files: {type(e).__name__}: {e}"
+            ) from e
+
+
+def alignment_warnings(read: ReadInputs, args: tuple, kwargs: dict[str, Any]) -> list[str]:
+    """Return the warnings about the alignment of the replay arguments `args` and `kwargs` (FD30.4).
+
+    The check is not implemented yet, so the list is always empty.
+    """
+    return []
+
+
+def compare_outputs(expected: Mapping[str, object], result: object) -> list[str]:
+    """Compare the outputs of `read_outputs()` with the return value of a replay, bit by bit (instance_a_7_7.md: 7.7).
+
+    Return one text for each output that differs, and an empty list if all outputs are equal. Each text starts with
+    `output <repr of the name>: `. If `flatten_outputs()` rejects `result`, the only text is the reason. A tensor of
+    `result` that the harness does not support is a difference. `expected` is not checked: `save_outputs()` writes only
+    values that this function can compare.
+
+    The layout and the device of a tensor, `requires_grad`, `torch.nn.Parameter` against `torch.Tensor`, and the types
+    of the containers do not count (instance_a_7_7.md: 7.7.3).
+    """
+    try:
+        replayed = flatten_outputs(result)
+    except UnsupportedData as e:
+        return [str(e)]
+    differences = []
+    for name, leaf in expected.items():
+        problem = _leaf_difference(leaf, replayed[name]) if name in replayed else "missing in the replay"
+        if problem is not None:
+            differences.append(_Place("output", name).describe(problem))
+    differences += [_Place("output", name).describe("missing in the run") for name in replayed if name not in expected]
+    return differences
+
+
+def _leaf_difference(run: object, replay: object) -> str | None:
+    """Return the first property that differs between two leaves of one output name, or `None` for equal leaves."""
+    if isinstance(run, torch.Tensor) and isinstance(replay, torch.Tensor):
+        return _tensor_difference(run, replay)
+    if type(run) is not type(replay):
+        return f"the type differs: {_type_name(run)} in the run, {_type_name(replay)} in the replay"
+    bytes_text = ""
+    # isinstance() and not the exact type, because numpy.float64 is a float (_facts/save-compare-type-pitfalls.md).
+    if isinstance(run, float) and isinstance(replay, float):
+        # `==` is not bitwise for NaN and for the sign of zero.
+        run_bytes, replay_bytes = struct.pack("<d", run), struct.pack("<d", replay)
+        if run_bytes == replay_bytes:
+            return None
+        if repr(run) == repr(replay):
+            bytes_text = f" (little-endian bytes {run_bytes.hex()} and {replay_bytes.hex()})"
+    elif run == replay:
+        return None
+    return f"the value differs: {run!r} in the run, {replay!r} in the replay{bytes_text}"
+
+
+def _tensor_difference(run: torch.Tensor, replay: torch.Tensor) -> str | None:
+    # First, because the byte view of such a tensor can raise or end the process (_facts/quantized-byte-view-crash.md).
+    if not is_supported_tensor(replay):
+        return f"the tensor in the replay is not supported: {_tensor_properties(replay)}"
+    if run.dtype != replay.dtype:
+        return f"the dtype differs: {run.dtype} in the run, {replay.dtype} in the replay"
+    if run.shape != replay.shape:
+        return f"the sizes differ: {tuple(run.shape)} in the run, {tuple(replay.shape)} in the replay"
+    # torch.equal() of the tensors is not bitwise (_facts/torch-bitwise-equality.md).
+    if not torch.equal(_byte_view(run), _byte_view(replay)):
+        return "the bytes differ"
+    return None
+
+
+def _byte_view(t: torch.Tensor) -> torch.Tensor:
+    """Return the values of `t` as bytes on the CPU, in the order of the elements."""
+    # The copy to the CPU comes first, so that no later copy needs device memory.
+    x = t.detach().cpu().resolve_conj().resolve_neg().reshape(-1)
+    # contiguous() keeps the stride of a tensor with one element, and view() then raises
+    # (_facts/byte-view-one-element-stride.md).
+    if x.stride(0) != 1:
+        x = x.clone(memory_format=torch.contiguous_format)
+    return x.view(torch.uint8)
+
+
 def flatten_outputs(result: object) -> dict[str, object]:
     """Return the leaves of `result` under their output names (requirements_TM.md: TM40), in the order of the walk.
 
@@ -245,7 +373,10 @@ def rebuild_inputs(
 
 @dataclasses.dataclass(frozen=True)
 class _Place:
-    """The place of a value in the inputs or in the outputs. Only this class writes the prefix of a reason."""
+    """The place of a value in the inputs or in the outputs.
+
+    Only this class writes the prefix of a reason (`UnsupportedData`) or of a difference (`compare_outputs()`).
+    """
 
     side: str  # "input" or "output"
     name: str
@@ -253,9 +384,12 @@ class _Place:
     def child(self, step: str) -> "_Place":
         return _Place(self.side, self.name + step)
 
-    def rejection(self, problem: str) -> UnsupportedData:
+    def describe(self, problem: str) -> str:
         name = repr(self.name) if self.side == "output" else self.name
-        return UnsupportedData(f"{self.side} {name}: {problem}")
+        return f"{self.side} {name}: {problem}"
+
+    def rejection(self, problem: str) -> UnsupportedData:
+        return UnsupportedData(self.describe(problem))
 
 
 _Children = list[tuple[str, object]]

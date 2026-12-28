@@ -35,7 +35,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [17](step_17.md) | gate | Specification gate: data-file format, and rank start in harness tests | 01, 03 | - | done |
 | [18](step_18.md) | code | `data_files.py`: tensor filter and walks | 01, 02, 17 | 01, 17 | done |
 | [19](step_19.md) | code | `data_files.py`: save of the inputs and the outputs (best case) | 01, 17, 18 | 01, 17 | done |
-| [20](step_20.md) | code | `data_files.py`: reads and comparison of the outputs | 01, 14, 16, 17, 18, 19 | 01, 17 | pending |
+| [20](step_20.md) | code | `data_files.py`: reads and comparison of the outputs | 01, 14, 16, 17, 18, 19 | 01, 17 | done |
 | [21](step_21.md) | code | xDiT runner adapter and factory loader | 01, 02, 17 | 01, 17 | pending |
 | [22](step_22.md) | test | Minimal fake runner | 01, 16, 17, 21 | 01, 17 | pending |
 | [23](step_23.md) | gate | Specification gate: extension-point contract | 01, 03, 04 | - | pending |

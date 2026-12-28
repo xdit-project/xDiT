@@ -5,7 +5,7 @@ See [instance_a.md](instance_a.md)
 ## 4. phase=loading
 
 1. The rank writes `phase=loading` ([requirements_RL.md](requirements_RL.md): RL20). The deadline is `loading` ([requirements_TD.md](requirements_TD.md): TD100.1, TD100.2).
-2. `load_model()` of `xdit_runner.py` does what `main()` does
+2. `load_model(runner, namespace)` of `xdit_runner.py` returns input_args. It does what `main()` does
    ([runner.py:204-205](../../../xfuser/runner.py#L204-L205)): `input_args = runner.preprocess_args(vars(namespace))`
    and `runner.initialize(input_args)`. `initialize()` ([runner.py:107-120](../../../xfuser/runner.py#L107-L120))
    calls `xFuserModel.initialize()`

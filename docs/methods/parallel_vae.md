@@ -57,7 +57,8 @@ it uses the sharded decode below.
 
 ## Sharded VAE decode
 
-For Wan's `AutoencoderKLWan` (Wan2.1 and Wan2.2 A14B), Qwen-Image-2.1's
+For Wan's `AutoencoderKLWan` (Wan2.1 and Wan2.2 A14B), Qwen-Image's
+`AutoencoderKLQwenImage` (Qwen-Image, Qwen-Image-Edit), Qwen-Image-2.1's
 `AutoencoderKLQwenImage21`, HunyuanVideo-1.5's `AutoencoderKLHunyuanVideo15`,
 `AutoencoderKL` (FLUX.1, FLUX.1 Kontext, Z-Image) and FLUX.2's `AutoencoderKLFlux2`,
 `--parallel_vae_impl sharded`

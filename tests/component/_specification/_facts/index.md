@@ -75,6 +75,7 @@ To add facts, first read and follow `_rules.md`.
 - get-backend-string-forms.md — CPU-only group not detected as `gloo`, `undefined` or `cpu:gloo` backend, fake runner lands in GPU mode
 - torchrun-master-port-zero.md — free port or port 0 for tests that start ranks, EADDRINUSE, single rank without torchrun, `MASTER_PORT` left by an import
 - cpu-rng-state-size-checks.md — valid size of a saved CPU RNG state, `set_rng_state` errors, damaged content
+- cpu-default-seed-random.md — `torch.rand` without a seed differs between ranks and runs, comparison of outputs across ranks, failure that does not occur again
 - tcpstore-bind-scope.md — torchrun TCPStore wildcard bind fails with EADDRINUSE despite a free localhost port, existing listener on another address
 - tcpstore-ipv6-listener-hang.md — torchrun or TCPStore hangs without EADDRINUSE on a port that an IPv4 probe calls free, IPv6-only listener, time limit
 

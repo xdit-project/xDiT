@@ -30,7 +30,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
       name matches `test_*.py` or `*_test.py` (test_definition_1.md: 1.3.5.2).
    3. The tests import the helpers with absolute names, for example `from harness.testing import path_fakes`. Such a
       name resolves in the same way in the pytest process, in the ranks and in the other child processes.
-   4. A test that needs a fake runner sets `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:<factory>`
+   4. A test that needs a fake runner sets `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:FakeRunner`
       ([instance_a_2_2.md](instance_a_2_2.md): 2.2.6). A test that needs another value of the variable sets that value, for
       example the name of a factory in its own test module.
 

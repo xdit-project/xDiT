@@ -70,6 +70,13 @@ The CPU RNG state of torch 2.13 is a 5056-element `uint8` tensor, and `torch.set
 1. A size check compares with `torch.get_rng_state().numel()`, not with a literal.
 2. A state of the right size can still fail to restore.
 
+## cpu-default-seed-random.md
+
+Without an explicit seed, the default CPU generator of torch has another seed in each process, so ranks and runs draw different values.
+
+1. Tests that compare drawn values between ranks or runs set the seed or restore a state.
+2. A failure that depends on drawn values needs the saved random-number state to occur again.
+
 ## tcpstore-bind-scope.md
 
 A TCP port available on localhost can give `EADDRINUSE` in torchrun even without a race.

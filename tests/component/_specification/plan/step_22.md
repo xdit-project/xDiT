@@ -9,7 +9,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 3. **Target files.**
    1. `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: harness_tests.md: 2.5.4). `XDITTEST_RUNNER_FACTORY=harness.testing.fake_runner:<factory>` names its factory.
    2. `xDiT/tests/component/harness/testing/rendezvous.py` (mandated: harness_tests.md: 5.5): `free_port()` and `single_rank_env()`.
-   3. `xDiT/tests/component/harness/harness_tests/cpu/test_fake_runner.py` (suggested; harness_tests.md: 2.1.1).
+   3. `xDiT/tests/component/harness/harness_tests/cpu/test_fake_runner.py` (suggested; harness_tests.md: 2.1.1), for the tests of item: 8.1.
+   4. `xDiT/tests/component/harness/harness_tests/cpu/test_rendezvous.py` (suggested; harness_tests.md: 2.1.1), for the tests of item: 8.2.
 4. **Authoritative references.**
    1. Requirements: [requirements_HL.md](../requirements_HL.md): HL20, HL140.
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.5-2.2.6, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_4.md](../instance_a_4.md): 4.3, [instance_a_5_1.md](../instance_a_5_1.md): 5.1.4, [instance_a_8.md](../instance_a_8.md): 8.2;
@@ -66,7 +67,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `torch.cuda.is_initialized()` is false and `sys.modules` has no `xfuser.runner`.
    2. `free_port()`: the returned port is in the range of harness_tests.md: 5.5.1, and a socket can bind it. When the first two binds fail, it returns the port of the third attempt; when three binds fail, it raises (test doubles make the failures). `single_rank_env()`: the variables and the values of harness_tests.md: 5.2.
 9. **Verification command and reviewer checklist.**
-   1. Command: `python -m pytest cpu/test_fake_runner.py`, started in `xDiT/tests/component/harness/harness_tests/` (harness_tests.md: 3.3.1).
+   1. Command: `python -m pytest cpu/test_fake_runner.py cpu/test_rendezvous.py`, started in `xDiT/tests/component/harness/harness_tests/` (harness_tests.md: 3.3.1).
    2. Checklist:
       1. the fake runner meets each item of instance_a_2_2.md: 2.2.6.1;
       2. `gloo` only, and no CUDA call;

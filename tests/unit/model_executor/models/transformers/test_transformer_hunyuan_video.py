@@ -50,8 +50,11 @@ def _inputs(frames, text_tokens=_TEXT_TOKENS):
     )
 
 
-def _build(monkeypatch, usp):
-    """The wrapper as the last of SP_DEGREE ranks, with the collectives and USP stubbed at the boundary."""
+def _build(monkeypatch, usp, checkpoint=None):
+    """The wrapper as the last of SP_DEGREE ranks, with the collectives and USP stubbed at the boundary.
+
+    With ``checkpoint``, a directory, the wrapper loads a stock model saved there with ``from_pretrained``.
+    """
     runtime = SimpleNamespace(
         increment_step_counter=lambda: None,
         split_text_embed_in_sp=False,
@@ -74,10 +77,13 @@ def _build(monkeypatch, usp):
         ),
     )
     torch.manual_seed(0)
-    model = hunyuan.xFuserHunyuanVideoTransformer3DWrapper.from_config(
-        HunyuanVideoTransformer3DModel(**_CONFIG).config
-    ).eval()
-    return model, runtime
+    reference = HunyuanVideoTransformer3DModel(**_CONFIG)
+    if checkpoint is None:
+        model = hunyuan.xFuserHunyuanVideoTransformer3DWrapper.from_config(reference.config)
+    else:
+        reference.save_pretrained(checkpoint)
+        model = hunyuan.xFuserHunyuanVideoTransformer3DWrapper.from_pretrained(checkpoint)
+    return model.eval(), runtime
 
 
 @pytest.mark.parametrize(
@@ -126,8 +132,9 @@ def _local_usp(query, key, value, *, joint_query=None, joint_key=None, joint_val
 
 
 @pytest.fixture
-def last_rank(monkeypatch):
-    model, _ = _build(monkeypatch, _local_usp)
+def last_rank(request, monkeypatch, tmp_path):
+    pretrained = getattr(request, "param", None) == "from_pretrained"
+    model, _ = _build(monkeypatch, _local_usp, checkpoint=tmp_path if pretrained else None)
     return model
 
 
@@ -151,19 +158,7 @@ def _forward(model, frames):
     return sample, outputs
 
 
-def test_every_double_and_single_block_carries_one_pad_row_hook(tmp_path):
-    reference = HunyuanVideoTransformer3DModel(**_CONFIG)
-    reference.save_pretrained(tmp_path)
-    for model in (
-        hunyuan.xFuserHunyuanVideoTransformer3DWrapper.from_config(reference.config),
-        hunyuan.xFuserHunyuanVideoTransformer3DWrapper.from_pretrained(tmp_path),
-    ):
-        blocks = _blocks(model)
-        assert len(blocks) == _CONFIG["num_layers"] + _CONFIG["num_single_layers"]
-        for block in blocks:
-            assert len(block._forward_hooks) == 1
-
-
+@pytest.mark.parametrize("last_rank", ["from_config", "from_pretrained"], indirect=True)
 def test_a_padded_forward_zeroes_only_the_video_pad_rows(last_rank):
     # 27 video tokens pad to 28: the last rank holds 13 real rows and 1 pad row; the prompt stays whole.
     sample, hooked = _forward(last_rank, frames=3)

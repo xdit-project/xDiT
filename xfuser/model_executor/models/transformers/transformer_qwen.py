@@ -14,7 +14,7 @@ from diffusers.utils import (
     scale_lora_layers,
     unscale_lora_layers,
 )
-from xfuser.model_executor.layers.attention_mask import MaskMetaCache
+from xfuser.model_executor.layers.attention_mask import MaskMetaCache, real_keys_lead
 from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 from xfuser.model_executor.layers.usp import (
     USP,
@@ -138,6 +138,8 @@ def _prompt_key_mask(prompt_mask: torch.Tensor, image_seq_len: int, sp_size: int
     text_lens = prompt_mask.sum(1).tolist()
     if min(text_lens) == text_seq_len:
         return None
+    if not real_keys_lead(prompt_mask.bool()):
+        raise ValueError("encoder_hidden_states_mask must mark each prompt's tokens first and its padding last.")
     packing = per_sample_key_packing(text_lens, text_seq_len, image_seq_len, sp_size, prompt_mask.device)
     if packing is None:
         # The replicated-prompt layout keeps the prompt out of the gathered keys, so no
@@ -418,6 +420,7 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
             "max_seqlen_k": None,
             "attn_mask": None,
             "seqlens_k": None,
+            "row_keys": None,
         }
         self._sp_pad = {"local_rows": 0}
         self._text_sp_pad = {"local_rows": 0}
@@ -574,7 +577,7 @@ class xFuserQwenImageTransformerWrapper(QwenImageTransformer2DModel):
         if key_packing["indices_k"] is not None:
             # The packing already leaves out the SP pad, row by row.
             self._self_attn_kwargs["valid_kv_len"] = None
-        self._self_attn_kwargs.update(attn_mask=None, seqlens_k=None)
+        self._self_attn_kwargs.update(attn_mask=None, seqlens_k=None, row_keys=None)
         uses_pipefusion = runtime_state_is_initialized() and get_runtime_state().num_pipeline_patch > 1
         if prompt_mask is not None and key_packing["indices_k"] is None and not uses_pipefusion:
             # Prompts of different lengths, padded to the longest: without a packing or mask from the

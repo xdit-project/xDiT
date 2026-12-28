@@ -134,6 +134,32 @@ def test_forward_hands_the_packing_to_attention_and_drops_the_uniform_pad(monkey
 
 
 @pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
+@pytest.mark.parametrize(
+    "world, prompt_mask, error, match",
+    [
+        # 5 prompt tokens pad over three of 8 ranks, so every rank keeps the whole prompt.
+        pytest.param(
+            8, [[1, 1, 1, 1, 1], [1, 1, 1, 0, 0]], NotImplementedError, "more than one of the 8 ranks", id="replicated"
+        ),
+        pytest.param(4, [[1, 1, 1, 1, 1], [0, 0, 1, 1, 1]], ValueError, "tokens first", id="padding-first"),
+    ],
+)
+def test_a_prompt_mask_the_packing_cannot_describe_is_refused(monkeypatch, world, prompt_mask, error, match):
+    monkeypatch.setattr(qwen, "get_sequence_parallel_world_size", lambda: world)
+    monkeypatch.setattr(qwen, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(qwen, "get_runtime_state", lambda: SimpleNamespace(fp8_comms=None))
+
+    with pytest.raises(error, match=match):
+        _model()(
+            torch.ones(2, 8, 16),
+            encoder_hidden_states=torch.ones(2, 5, 16),
+            encoder_hidden_states_mask=torch.tensor(prompt_mask),
+            timestep=torch.tensor([0.5, 0.5]),
+            img_shapes=[[(1, 1, 8)]] * 2,
+        )
+
+
+@pytest.mark.not_npu(reason="torch_npu routes RMSNorm to npu_rms_norm, which has no CPU backend on an NPU host")
 def test_a_prompt_mask_follows_the_backend_selected_at_each_step(monkeypatch):
     """A denoising loop passes one mask tensor at every step, and an attention schedule changes the backend."""
     model = _model()
@@ -173,5 +199,8 @@ def test_a_prompt_mask_follows_the_backend_selected_at_each_step(monkeypatch):
     assert packed["cu_seqlens_k"].tolist() == packing["cu_seqlens_k"].tolist()
     # Packing costs a host sync, so the next step on this backend reuses it.
     assert step(AttentionBackendType.FLASH_4)["indices_k"] is packed["indices_k"]
-    with pytest.raises(NotImplementedError, match="SAGE cannot be combined with batched prompts"):
-        step(AttentionBackendType.SAGE)
+    # This one is called row by row.
+    by_row = step(AttentionBackendType.SDPA_FLASH)
+    assert [keys.numel() for keys in by_row["row_keys"]] == packing["cu_seqlens_k"].diff().tolist()
+    assert by_row["indices_k"] is None and by_row["attn_mask"] is None
+    assert step(AttentionBackendType.FLASH_4)["row_keys"] is None

@@ -42,12 +42,11 @@ class CallConstraint:
         """Head dims this constraint admits, when it restricts them."""
         return None
 
-    def attends_packed_keys(self) -> bool:
-        """Whether the kernel attends over varlen packed keys itself.
+    def attends_packed_rows(self, shortest: int) -> bool:
+        """Whether one call attends over the packed keys of several rows, the shortest of ``shortest`` keys.
 
-        True unless refused, like every call a constraint does not restrict:
-        NO_VARLEN refuses them, and MASKED_VARLEN serves them through the mask
-        (``Spec.applies_attn_mask``).
+        True unless refused, like every call a constraint does not restrict. A caller that knows its
+        rows' lengths on the host asks before it packs them, and otherwise calls once per row.
         """
         return True
 
@@ -70,8 +69,8 @@ class AllConstraints(CallConstraint):
                 return dims
         return None
 
-    def attends_packed_keys(self) -> bool:
-        return all(part.attends_packed_keys() for part in self.parts)
+    def attends_packed_rows(self, shortest: int) -> bool:
+        return all(part.attends_packed_rows(shortest) for part in self.parts)
 
 
 @dataclass(frozen=True)
@@ -120,6 +119,9 @@ class MIN_KEY_LENGTH(CallConstraint):
             return None
         return f"needs at least {self.minimum} keys, got {_shown(length)}"
 
+    def attends_packed_rows(self, shortest: int) -> bool:
+        return shortest >= self.minimum
+
 
 @dataclass(frozen=True)
 class _NonCausal(CallConstraint):
@@ -148,7 +150,7 @@ class _NoVarlen(CallConstraint):
     def unmet(self, query, key, value, call) -> Optional[str]:
         return "does not support varlen packed keys" if call.varlen else None
 
-    def attends_packed_keys(self) -> bool:
+    def attends_packed_rows(self, shortest: int) -> bool:
         return False
 
 
@@ -163,7 +165,7 @@ class _MaskedVarlen(CallConstraint):
             return None
         return "does not support varlen packed keys without an attn_mask"
 
-    def attends_packed_keys(self) -> bool:
+    def attends_packed_rows(self, shortest: int) -> bool:
         return False
 
 
@@ -206,7 +208,7 @@ class _TrailingPadKeys(CallConstraint):
     their boundaries.
     """
 
-    def attends_packed_keys(self) -> bool:
+    def attends_packed_rows(self, shortest: int) -> bool:
         return False
 
     def unmet(self, query, key, value, call) -> Optional[str]:

@@ -239,6 +239,12 @@ def kv_splits_kwargs():
     return {}
 
 
+def takes_row_lengths() -> bool:
+    """Whether a BF16 Q/K launch takes a key length per row: AITER has them, and does not split keys along with them."""
+    splits = get_runtime_state().runtime_config.mha_v4_kv_splits if runtime_state_is_initialized() else 1
+    return HAS_SEQLENS_K and splits in ("auto", 1)
+
+
 def _launch(
     q, k, v, fmt: MhaV4Format, block_mask=None, block_tile=None, seqlens_k=None, return_lse=False, split_kv=False
 ):

@@ -495,7 +495,7 @@ def _parity_worker(rank, world_size, init_method, model, ulysses, ring, tokens, 
             actual = _flatten(parallel(**parallel_inputs))
         assert len(actual) == len(expected)
         assert checked, "the model must execute the blocks guarded against padding drift"
-        # bfloat16 runs on a flash backend, whose kernel rounds differently from the reference's.
+        # In bfloat16 the backend's kernel rounds differently from the reference's.
         tolerance = dict(rtol=1e-4, atol=1e-4) if dtype is None else dict(rtol=5e-2, atol=5e-2)
         for a, e in zip(actual, expected):
             torch.testing.assert_close(a, e, **tolerance)
@@ -535,9 +535,9 @@ _PARITY_CASES = [
     # Prompts of equal length: the mask is all True and masks nothing.
     pytest.param("qwen_image", 2, ((4, 6), (8, 8)), id="qwen_image-batched-equal-lengths"),
     pytest.param("qwen_image", 2, ((5, 5), (8, 5)), id="qwen_image-batched-padded-image"),
-    pytest.param("qwen_image", 2, ((4, 6), (7, 3)), id="qwen_image-batched-replicated-text"),
+    pytest.param("qwen_image", 2, ((4, 6), (7, 3)), id="qwen_image-batched-padded-text"),
     pytest.param("qwen_image", 3, ((5, 5), (9, 4)), id="qwen_image-batched-padded-image-u3"),
-    pytest.param("qwen_image", 3, ((5, 5), (7, 4)), id="qwen_image-batched-padded-image-replicated-text-u3"),
+    pytest.param("qwen_image", 3, ((5, 5), (7, 4)), id="qwen_image-batched-padded-image-text-u3"),
     # Each rank projects a share of the blocks' timestep modulation.
     pytest.param("qwen_image_sharded_modulation", 2, ((4, 6), 8), id="qwen_image-sharded-modulation-divisible"),
     pytest.param(
@@ -619,16 +619,17 @@ def test_ring_matches_single_device(accelerator_ranks, model, ulysses, ring, tok
     )
 
 
-# Batches of prompts of different lengths, on the flash backends (bfloat16, as they require): the mask reaches
-# them as packed keys. Ulysses 3 pads the sequence, and the replicated prompts join as joint keys.
-_FLASH_CASES = [
+# Batches of prompts of different lengths, in bfloat16 on the backends that get no mask: FlashAttention and
+# AITER attend over the packed keys of every row in one call, SDPA_FLASH over each row's in its own. Ulysses 3
+# pads the sequence, and a HunyuanVideo-1.5 prompt that does not divide the degree joins as joint keys.
+_BF16_CASES = [
     pytest.param("hunyuan_video15", 2, ((2, 3, 4), (10, 7)), id="hunyuan_video15-batched"),
     pytest.param("hunyuan_video15", 2, ((2, 3, 4), (11, 7)), id="hunyuan_video15-batched-joint-rear"),
     pytest.param("hunyuan_video15", 3, ((2, 3, 4), (12, 8)), id="hunyuan_video15-batched-u3"),
     pytest.param("qwen_image", 2, ((4, 6), (8, 5)), id="qwen_image-batched"),
-    pytest.param("qwen_image", 2, ((4, 6), (7, 3)), id="qwen_image-batched-joint-front"),
+    pytest.param("qwen_image", 2, ((4, 6), (7, 3)), id="qwen_image-batched-padded-text"),
     pytest.param("qwen_image", 3, ((5, 5), (9, 4)), id="qwen_image-batched-padded-image-u3"),
-    pytest.param("qwen_image", 3, ((5, 5), (7, 4)), id="qwen_image-batched-joint-front-padded-image-u3"),
+    pytest.param("qwen_image", 3, ((5, 5), (7, 4)), id="qwen_image-batched-padded-image-text-u3"),
     pytest.param("z_image", 2, ((4, 4), (10, 40)), id="z_image-batched"),
     pytest.param("z_image", 3, ((4, 4), (10, 40)), id="z_image-batched-padded-caption-u3"),
     pytest.param("z_image", 3, ((4, 4), (10, 70)), id="z_image-batched-padded-unified-u3"),
@@ -636,9 +637,9 @@ _FLASH_CASES = [
 
 
 @pytest.mark.multi_gpu
-@pytest.mark.parametrize("backend", ["FLASH", "FLASH_3", "FLASH_4"])
-@pytest.mark.parametrize("model, ulysses, tokens", _FLASH_CASES)
-def test_batched_prompts_on_a_flash_backend_match_single_device(accelerator_ranks, backend, model, ulysses, tokens):
+@pytest.mark.parametrize("backend", ["FLASH", "FLASH_3", "FLASH_4", "AITER", "SDPA_FLASH"])
+@pytest.mark.parametrize("model, ulysses, tokens", _BF16_CASES)
+def test_batched_prompts_in_bf16_match_single_device(accelerator_ranks, backend, model, ulysses, tokens):
     from xfuser.core.attention import registry
     from xfuser.core.attention.spec import AttentionBackendType
 

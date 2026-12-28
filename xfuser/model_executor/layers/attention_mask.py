@@ -21,7 +21,13 @@ class AttentionMaskWithMeta:
     indices_k: torch.Tensor  # [total_valid_k]  int64 flat valid positions
     cu_seqlens_k: torch.Tensor  # [B+1]  int32 cumulative valid-key counts
     max_seqlen_k: int
-    seqlens_k: Optional[torch.Tensor] = None  # [B]  int32 valid-key counts, only when they lead every row
+    # [B]  int32 valid-key counts, for a backend that reads leading keys in place (Spec.reads_strided_rows)
+    seqlens_k: Optional[torch.Tensor] = None
+
+
+def real_keys_lead(mask_2d: torch.Tensor) -> bool:
+    """Whether every row of a [B, S] mask has its real keys first and its padding last. Costs a host sync."""
+    return not (mask_2d[:, 1:] & ~mask_2d[:, :-1]).any()
 
 
 def make_attn_mask_with_meta(mask_2d: torch.Tensor) -> AttentionMaskWithMeta:

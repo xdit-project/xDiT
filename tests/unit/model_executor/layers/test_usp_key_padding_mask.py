@@ -2,11 +2,13 @@
 
 A backend that applies ``attn_mask`` gets the mask; one that attends over packed
 keys gets them, packed from the mask, through the same varlen path Krea-2 and
-LTX-2 use. Neither kind is ever swapped for another backend.
+LTX-2 use; any other dense backend is called once per row, over that row's keys.
+None is ever swapped for another backend.
 """
 
 import dataclasses
 import importlib
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
@@ -15,6 +17,7 @@ import torch
 import torch.nn.functional as F
 
 from xfuser.core.attention import registry as attention_registry
+from xfuser.core.attention.backends import aiter_mha_v4
 from xfuser.core.attention.requirements import ALWAYS
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.model_executor.layers import usp
@@ -34,15 +37,17 @@ PACKED_KEYS = [
     AttentionBackendType.FLASH_3,
     AttentionBackendType.FLASH_4,
     AttentionBackendType.AITER,
-    AttentionBackendType.AITER_BF16,
 ]
-NEITHER = [
+ROW_BY_ROW = [
+    # The defaults on RDNA4 and on Ascend.
+    AttentionBackendType.AITER_FLYDSL,
+    AttentionBackendType.NPU,
     AttentionBackendType.SDPA_FLASH,
-    AttentionBackendType.SAGE,
     AttentionBackendType.FLASH_3_FP8,
-    AttentionBackendType.NVTE_FP8,
-    # Its fallback is SDPA, which would apply the mask: the selection is refused all the same.
-    AttentionBackendType.SOL_ATTN,
+    # MHA v4 takes no key length per row with low-precision Q/K.
+    AttentionBackendType.AITER_MXFP6,
+    # Its kernel needs 65 keys, which the rows here do not have.
+    AttentionBackendType.AITER_BF16,
 ]
 
 
@@ -109,11 +114,11 @@ def test_a_backend_that_attends_over_packed_keys_gets_them_packed_once_per_layou
     assert padding.indices_k.tolist() == [0, 1, 2, 6, 7, 8, 9, 10]
     assert padding.cu_seqlens_k.tolist() == [0, 3, 8]
     assert padding.max_seqlen_k == 5
-    # The real keys lead both rows, so their counts describe them too.
-    assert padding.seqlens_k.tolist() == [3, 5]
+    # The real keys lead both rows, so FlashAttention 4 can read them in place by their counts.
+    counts = None if padding.seqlens_k is None else padding.seqlens_k.tolist()
+    assert counts == ([3, 5] if selected is AttentionBackendType.FLASH_4 else None)
     assert kwargs == {
         "valid_kv_len": None,
-        "attn_mask": padding.attn_mask,
         "indices_k": padding.indices_k,
         "cu_seqlens_k": padding.cu_seqlens_k,
         "max_seqlen_k": 5,
@@ -127,20 +132,27 @@ def test_without_padding_the_kwargs_are_left_alone():
     assert usp.key_padding_attention_kwargs(shared, None) is shared
 
 
-@pytest.mark.parametrize("selected", NEITHER)
-def test_a_backend_that_neither_applies_the_mask_nor_packs_is_refused_naming_those_that_do(runtime, selected):
+@pytest.mark.parametrize("selected", ROW_BY_ROW)
+def test_any_other_dense_backend_gets_the_keys_of_each_row(runtime, selected):
     runtime(backend=selected)
 
-    with pytest.raises(NotImplementedError) as refusal:
-        _padding()
+    assert usp.key_padding_attention_kwargs({"valid_kv_len": 5}, _padding()) == {
+        "valid_kv_len": None,
+        "row_keys": (3, 5),
+    }
 
-    message = str(refusal.value)
-    assert message.startswith(f"{selected.name} cannot be combined with batched prompts of different lengths")
-    # SDPA runs everywhere; the rest of the list depends on the machine.
-    backends = message.split("one of ")[1].split(",")[0]
-    assert backends == "SDPA"
-    assert selected.name not in message.split("one of ")[1]
-    assert "--use_cfg_parallel" in message
+
+def test_split_keys_keep_the_rows_of_mha_v4_apart(runtime, monkeypatch):
+    """AITER_BF16 takes a key length per row, but AITER refuses those together with --mha_v4_kv_splits."""
+    kernel = SimpleNamespace(takes_row_lengths=lambda: takes_row_lengths)
+    monkeypatch.setitem(sys.modules, f"{aiter_mha_v4.__name__}.kernel", kernel)
+    monkeypatch.setattr(aiter_mha_v4, "kernel", kernel, raising=False)
+    runtime(backend=AttentionBackendType.AITER_BF16)
+
+    takes_row_lengths = True
+    assert isinstance(_padding(lengths=(70, 90), keys=96), AttentionMaskWithMeta)
+    takes_row_lengths = False
+    assert _padding(lengths=(70, 90), keys=96) == (70, 90)
 
 
 @pytest.mark.parametrize(
@@ -152,8 +164,12 @@ def test_a_backend_that_neither_applies_the_mask_nor_packs_is_refused_naming_tho
         ),
         pytest.param(
             dict(backend=AttentionBackendType.AITER_SPARGE),
-            r"AITER_SPARGE cannot be combined with batched prompts.*only applied by dense backends",
+            r"AITER_SPARGE cannot be combined with batched prompts.*--use_cfg_parallel",
             id="sparse",
+        ),
+        # Its fallback for a row with fewer keys than queries is SDPA.
+        pytest.param(
+            dict(backend=AttentionBackendType.SOL_ATTN), r"SOL_ATTN cannot be combined with batched prompts", id="sol"
         ),
     ],
 )
@@ -278,6 +294,55 @@ def test_a_packed_key_backend_gets_the_keys_it_sees_packed_and_matches_masked_at
     # Masked keys lie between real ones in every layout, which no per-row count describes.
     assert packing.seqlens_k is None
     torch.testing.assert_close(output, expected)
+
+
+@pytest.fixture
+def one_row_backend():
+    """A dense backend that takes neither a mask nor packed keys, as AITER_FLYDSL and the NPU kernel do.
+
+    Yields the key counts of the calls it gets.
+    """
+    calls = []
+
+    def attend(query, key, value, call):
+        assert query.shape[0] == 1 and call.varlen is None
+        calls.append(key.shape[2])
+        return F.scaled_dot_product_attention(query, key, value), None
+
+    selected = attention_registry.get(AttentionBackendType.AITER_FLYDSL)
+    others = [spec for spec in attention_registry.REGISTRY.values() if spec is not selected]
+    fake = dataclasses.replace(selected, impl=attend, requires=ALWAYS, _resolved=None)
+    with attention_registry.using([*others, fake]):
+        yield calls
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_a_backend_called_row_by_row_matches_masked_attention(runtime, one_row_backend, layout):
+    runtime(backend=AttentionBackendType.AITER_FLYDSL)
+    main, joint, (query, key, value), mask = _layout_inputs(layout)
+
+    padding = usp.key_padding_mask(MaskMetaCache(), mask, lambda key: key)
+    output = usp.USP(*main, attention_kwargs=usp.key_padding_attention_kwargs(None, padding), **joint)
+
+    expected = F.scaled_dot_product_attention(query, key, value, attn_mask=mask[:, None, None, :])
+    torch.testing.assert_close(output, expected)
+    assert one_row_backend == mask.sum(dim=1).tolist()
+
+
+def test_the_token_major_exchange_calls_a_backend_row_by_row(runtime, monkeypatch, one_row_backend):
+    monkeypatch.setattr(usp, "_plain_ulysses_exchange", lambda: True)
+    monkeypatch.setattr(usp, "_sdpa_all_to_all_single", torch.clone)
+    runtime(backend=AttentionBackendType.AITER_FLYDSL)
+    generator = torch.Generator().manual_seed(0)
+    query, key, value = (torch.randn(2, 6, HEADS, HEAD_DIM, generator=generator) for _ in range(3))
+
+    kwargs = usp.key_padding_attention_kwargs(None, _padding())
+    output = usp.USP_bshd(*(to_send_layout(x, 1) for x in (query, key, value)), kwargs, batch=2, heads=HEADS)
+
+    mask = prefix_key_mask(None, (3, 5), 6, torch.device("cpu"))[:, None, None, :]
+    expected = F.scaled_dot_product_attention(*(x.transpose(1, 2) for x in (query, key, value)), attn_mask=mask)
+    torch.testing.assert_close(output, expected.transpose(1, 2).flatten(2))
+    assert one_row_backend == [3, 5]
 
 
 def test_the_mask_alone_compiles_into_one_graph(runtime):

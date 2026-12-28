@@ -19,7 +19,10 @@ def _worker(rank, world_size, init_method, ulysses, ring):
         initialize_model_parallel,
         initialize_runtime_state,
     )
-    from xfuser.model_executor.models.transformers.transformer_kandinsky_s2v import parallelize_kandinsky_s2v
+    from xfuser.model_executor.models.transformers.transformer_kandinsky_s2v import (
+        xFuserKandinskyS2VAttnProcessor,
+        xFuserKandinskyS2VTransformer3DWrapper,
+    )
 
     torch.cuda.set_device(rank)
     device = torch.device("cuda", rank)
@@ -71,8 +74,11 @@ def _worker(rank, world_size, init_method, ulysses, ring):
     )
     with torch.no_grad():
         expected = model(**inputs).sample
-        parallelize_kandinsky_s2v(model, shard=True)
-        actual = model(**inputs).sample
+        parallel = xFuserKandinskyS2VTransformer3DWrapper.from_config(model.config).to(device).eval()
+        parallel.load_state_dict(model.state_dict())
+        for block in parallel.visual_transformer_blocks:
+            block.self_attention.set_processor(xFuserKandinskyS2VAttnProcessor())
+        (actual,) = parallel(**inputs, return_dict=False)
     torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
 
 

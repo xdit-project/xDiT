@@ -121,10 +121,10 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | — | — | — | — | — | — | ✓ | ✓ |
 | [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | — | — | — | — | — | — | ✓ | ✓ |
-| [Kandinsky-S2V-1.0-Lite](#model-kandinsky-s2v-1-0-lite) | — | — | — | — | — | — | ✓ | ✓ |
-| [Kandinsky-S2V-1.0-Lite-distill](#model-kandinsky-s2v-1-0-lite-distill) | — | — | — | — | — | — | ✓ | ✓ |
-| [Kandinsky-S2V-1.0-Pro](#model-kandinsky-s2v-1-0-pro) | — | — | — | — | — | — | ✓ | ✓ |
-| [Kandinsky-S2V-1.0-Pro-distill](#model-kandinsky-s2v-1-0-pro-distill) | — | — | — | — | — | — | ✓ | ✓ |
+| [Kandinsky-S2V-1.0-Lite](#model-kandinsky-s2v-1-0-lite) | — | — | — | — | — | — | ✓ | — |
+| [Kandinsky-S2V-1.0-Lite-distill](#model-kandinsky-s2v-1-0-lite-distill) | — | — | — | — | — | — | ✓ | — |
+| [Kandinsky-S2V-1.0-Pro](#model-kandinsky-s2v-1-0-pro) | — | — | — | — | — | — | ✓ | — |
+| [Kandinsky-S2V-1.0-Pro-distill](#model-kandinsky-s2v-1-0-pro-distill) | — | — | — | — | — | — | ✓ | — |
 | [Krea-2-Raw](#model-krea-2-raw) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
@@ -152,12 +152,12 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — | — | ✓ | ✓ |
 | [VDN-H3](#model-vdn-h3) | ✓ | — | — | — | — | — | — | — |
 | [Wan2.1-I2V](#model-wan2-1-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.1-T2V](#model-wan2-1-t2v) | ✓ | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |
-| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | ✓ | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |
+| [Wan2.1-T2V](#model-wan2-1-t2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
+| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
 | [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | ✓ | ✓ | ✓ | — | — | ✓ | ✓ | ✓ |
 | [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | ROCm gfx950 | — | ✓ | ✓ |
+| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | ROCm gfx950 | ✓ | ✓ | ✓ |
 | [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | [Z-Image](#model-z-image) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |
 | [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |

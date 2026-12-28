@@ -46,7 +46,7 @@ class _KandinskyS2VModel(xFuserModel):
         use_cfg_parallel=True,
         use_parallel_vae=True,
         enable_tiling=True,
-        enable_slicing=True,
+        enable_slicing=False,
     )
     default_input_values = _BASE
     distilled = False
@@ -67,8 +67,8 @@ class _KandinskyS2VModel(xFuserModel):
         if not input_args.get("input_audio"):
             raise ValueError("Kandinsky S2V requires a speech file via --input_audio.")
         prompt = input_args.get("prompt")
-        if input_args.get("dataset_path") or (isinstance(prompt, list) and len(prompt) > 1):
-            raise ValueError("Kandinsky S2V accepts a single prompt and no dataset.")
+        if isinstance(prompt, list) and len(prompt) > 1:
+            raise ValueError("Kandinsky S2V accepts a single prompt.")
         negative = input_args.get("negative_prompt")
         if negative is not None and (not isinstance(negative, str) or not negative.strip()):
             raise ValueError("Kandinsky S2V expects one non-empty negative prompt or no --negative_prompt.")
@@ -108,37 +108,45 @@ class _KandinskyS2VModel(xFuserModel):
         if args.get("height") is None:
             args["height"], args["width"] = select_resolution(args["input_images"][0])
         waveform, _ = librosa.load(args["input_audio"], sr=_SAMPLE_RATE, mono=True)
-        args["num_frames"] = int(len(waveform) / _SAMPLE_RATE * self.settings.fps)
-        if args["num_frames"] < 1 or not np.isfinite(waveform).all():
+        if len(waveform) * self.settings.fps < _SAMPLE_RATE or not np.isfinite(waveform).all():
             raise ValueError("Kandinsky S2V needs at least 40 ms of finite audio samples.")
-        args["waveform"] = waveform
+        # Immutable float32 samples are shared across the runner's warmup deep copies.
+        args["input_audio"] = waveform.tobytes()
         return args
 
     def _load_model(self):
         from diffusers import ComponentsManager, ModularPipeline
         from diffusers.models.transformers.transformer_kandinsky_s2v import KandinskyS2VTransformer3DModel
 
-        from xfuser.model_executor.models.transformers.transformer_kandinsky_s2v import parallelize_kandinsky_s2v
+        from xfuser.model_executor.models.transformers.transformer_kandinsky_s2v import (
+            xFuserKandinskyS2VAttnProcessor,
+            xFuserKandinskyS2VTransformer3DWrapper,
+        )
 
         self.manager = ComponentsManager() if self.config.enable_model_cpu_offload else None
         pipe = ModularPipeline.from_pretrained(
             self.settings.model_name, components_manager=self.manager, **self.loader.checkpoint_request().hub_kwargs()
         )
-        transformer = self.loader.load_transformer(KandinskyS2VTransformer3DModel, torch_dtype=torch.bfloat16)
-        parallelize_kandinsky_s2v(
-            transformer, shard=(self.config.ulysses_degree or 1) * (self.config.ring_degree or 1) > 1
-        )
+        shard = (self.config.ulysses_degree or 1) * (self.config.ring_degree or 1) > 1
+        cls = xFuserKandinskyS2VTransformer3DWrapper if shard else KandinskyS2VTransformer3DModel
+        transformer = self.loader.load_transformer(cls, torch_dtype=torch.bfloat16)
+        for block in transformer.visual_transformer_blocks:
+            block.self_attention.set_processor(xFuserKandinskyS2VAttnProcessor())
         pipe.update_components(transformer=transformer)
         pipe.load_components(dtype=torch.bfloat16)
         if self.config.use_cfg_parallel:
-            from xfuser.model_executor.pipelines.pipeline_kandinsky_s2v import xFuserKandinskyS2VGuidance
+            from xfuser.model_executor.pipelines.guiders import xFuserCFGParallelGuidance
 
-            pipe.update_components(guider=xFuserKandinskyS2VGuidance.from_config(pipe.guider.config))
+            pipe.update_components(guider=xFuserCFGParallelGuidance.from_config(pipe.guider.config))
         return pipe
 
     def _enable_cpu_offload(self):
         if self.manager is not None:
-            self.manager.enable_auto_cpu_offload(device=self._local_onload_device(), memory_reserve_margin="40GiB")
+            device = self._local_onload_device()
+            # Leave half the device for activations, attention and VAE decoding.
+            reserve = torch.cuda.get_device_properties(device).total_memory // (2 * 1024**2)
+            log(f"Enabling model CPU offload on {device} with a {reserve} MiB reserve.")
+            self.manager.enable_auto_cpu_offload(device=device, memory_reserve_margin=f"{reserve}MiB")
 
     def _get_runtime_state_pipeline(self):
         config = self.pipe.transformer.config
@@ -169,7 +177,7 @@ class _KandinskyS2VModel(xFuserModel):
 
         frames = self.pipe(
             image=input_args["input_images"][0],
-            audio=input_args["waveform"],
+            audio=np.frombuffer(input_args["input_audio"], dtype=np.float32),
             prompt=input_args["prompt"],
             height=input_args["height"],
             width=input_args["width"],
@@ -179,15 +187,14 @@ class _KandinskyS2VModel(xFuserModel):
             output="videos",
             **kwargs,
         )
-        output = DiffusionOutput(videos=frames, pipe_args=input_args)
-        output.audio = input_args["waveform"][None, :]
-        output.audio_sample_rate = _SAMPLE_RATE
-        return output
+        return DiffusionOutput(videos=frames, pipe_args=input_args)
 
     def save_output(self, output):
         for i, (clip, args) in enumerate(output.get_outputs()):
             path = Path(self.config.output_directory) / f"{self.get_output_name(args)}_{i}.mp4"
-            audio = torch.from_numpy(args["waveform"])[None].repeat(2, 1)
+            # The AAC encoder expects two channels even for mono speech.
+            mono = np.frombuffer(args["input_audio"], dtype=np.float32)
+            audio = torch.from_numpy(np.stack((mono, mono)))
             encode_video(
                 clip, fps=self.settings.fps, output_path=str(path), audio=audio, audio_sample_rate=_SAMPLE_RATE
             )

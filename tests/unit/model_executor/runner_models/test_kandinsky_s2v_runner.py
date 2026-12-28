@@ -1,5 +1,6 @@
 """Offline checks for the image + speech CLI contract."""
 
+import copy
 import wave
 
 import numpy as np
@@ -86,7 +87,9 @@ def test_speech_duration_and_reference_aspect_drive_the_request(tmp_path, varian
             "prompt": ["talking"],
         }
     )
-    assert (args["height"], args["width"], args["num_frames"]) == (768, 512, 25)
+    assert (args["height"], args["width"]) == (768, 512)
     assert args["prompt"] == "talking"
-    assert args["waveform"].shape == (16000,)
-    np.testing.assert_allclose(args["waveform"][200:-200], 0.125, atol=1e-4)
+    assert copy.deepcopy(args)["input_audio"] is args["input_audio"]
+    samples = np.frombuffer(args["input_audio"], dtype=np.float32)
+    assert samples.shape == (16000,)
+    np.testing.assert_allclose(samples[200:-200], 0.125, atol=1e-4)

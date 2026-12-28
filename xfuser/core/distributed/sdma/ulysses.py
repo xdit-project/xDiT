@@ -579,6 +579,7 @@ def finish(
     process_group: dist.ProcessGroup,
     attend: Attend,
     local: Optional[Sequence[Optional[torch.Tensor]]] = None,
+    before_output_waits: Optional[Callable[[], None]] = None,
 ) -> torch.Tensor:
     """Attend group by group and exchange the output back; returns this rank's rows for every head
     as a contiguous [b, s_q, H, d].
@@ -586,6 +587,10 @@ def finish(
     `local[t]`, if given, is this rank's own
     rows for tensor t's reserved inbox rows, [b, heads[t], before + after, d], heads split by
     group like the exchanged ones.
+
+    `before_output_waits()`, if given, runs once the last group's output is sent and before the
+    waits for the peers' outputs, so that what it enqueues on the stream fills them; over RCCL,
+    after the exchanges.
     """
     state = _state(process_group)
     c = state.open
@@ -593,7 +598,7 @@ def finish(
         raise RuntimeError("SDMA Ulysses finish before every group was sent")
     state.open = None
     if c.rccl:
-        return _finish_rccl(process_group, c.exchange, c.groups, attend, local)
+        return _finish_rccl(process_group, c.exchange, c.groups, attend, local, before_output_waits)
     g = transport.group_for(process_group)
     ex, P, r, b, d, G = c.exchange, g.world, g.rank, c.exchange.batch, c.exchange.head_dim, c.exchange.groups
     inbox, outbox, elt = _buffers(g, ex)
@@ -615,6 +620,8 @@ def finish(
         h, s = ex.sizes[gi][0], ex.rows[0]
         _outbox(outbox, ex, gi, elt)[r].copy_(out.view(b, P, s, h, d)[:, r])
 
+    if before_output_waits is not None:
+        before_output_waits()
     s = ex.rows[0]
     result = torch.empty(b, s, P, ex.heads[0], d, dtype=ex.dtype, device=inbox.local.device)
     for gi in range(G):
@@ -653,7 +660,7 @@ def _dense_views(ex, gi, inbox, local):
     return views
 
 
-def _finish_rccl(process_group, ex, packed, attend, local):
+def _finish_rccl(process_group, ex, packed, attend, local, before_output_waits):
     """`finish` for a call that exchanges its packed tensors with RCCL all-to-alls."""
     P, b, d = ex.world, ex.batch, ex.head_dim
     s = ex.rows[0]
@@ -680,6 +687,8 @@ def _finish_rccl(process_group, ex, packed, attend, local):
         dist.all_to_all_single(returned, back, group=process_group)
         off = ex.head_offset(gi, 0)
         result[:, :, :, off : off + h].copy_(returned.permute(1, 2, 0, 3, 4))
+    if before_output_waits is not None:
+        before_output_waits()
     return result.view(b, s, P * ex.heads[0], d)
 
 

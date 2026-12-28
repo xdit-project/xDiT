@@ -16,7 +16,9 @@ begin, one send per head group, and finish, which attends group by group with th
 selected backend and returns the output. The packing of each group runs in traced code
 between them, so Inductor writes it straight from the kernels producing Q/K/V; a model
 can even produce each group separately (`grouped_qkv_attention`) so a group's exchange
-overlaps the projection of the next.
+overlaps the projection of the next. Work a block runs beside its attention on the same
+input, such as FLUX.3's feed-forward, can be issued after the last send (`sdma_block`), so that
+it runs while finish would otherwise wait for the exchange with nothing queued behind it.
 
 The transport queues its copies from the host, so a CUDA graph would not replay them. The
 runner compiles the transformer without CUDA graphs (`compile_mode`); its other components
@@ -26,10 +28,11 @@ compiles the transformer in Inductor's deterministic mode without persistent red
 compiled first. The ops are also tagged cudagraph_unsafe, so a model compiled with
 graphs some other way runs them between graph partitions.
 
-With --ulysses_sdma_kernel_issue a kernel on the compute stream issues the copies instead
-(sdma/transport.py). A CUDA graph then captures a call like any other kernels and replays it,
-so the transformer keeps its graphs, and the call goes through a second registration of the
-ops without the tag.
+Where a kernel on the compute stream issues the copies instead (sdma/transport.py), a CUDA
+graph captures a call like any other kernels and replays it, so the transformer keeps its
+graphs, and the call goes through a second registration of the ops without the tag.
+--ulysses_sdma_kernel_issue says who issues them: on, a kernel; off, the host; auto, the
+default, a kernel where every rank can (`resolve_kernel_issue`, at startup), else the host.
 
 The path covers Ulysses with joint tensors (front or rear), extra per-head inputs and
 grouped-query K/V, with a dense backend. Ring attention, the PipeFusion KV cache, head
@@ -44,7 +47,7 @@ itself is the same. Where Q/K/V are projected one head group at a time, that tak
 that quantizes a group as it packs it (`grouped_qkv_attention`, `quant_pack`).
 """
 
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 import math
 import weakref
 
@@ -58,12 +61,18 @@ from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_runtime_state,
     get_ulysses_parallel_world_size,
+    get_world_group,
     is_attention2d_enabled,
     runtime_state_is_initialized,
 )
 import xfuser.core.distributed.fp8_comms as fp8
-from xfuser.core.distributed.sdma import ulysses
+from xfuser.core.distributed.sdma import transport, ulysses
 from xfuser.core.utils.runner_utils import log
+from xfuser.model_executor.layers.fp8_per_token_linear import (
+    fp8_per_token_linear,
+    gather_rows,
+    xFuserFP8PerTokenLinear,
+)
 from xfuser.model_executor.layers.plain_linear import plain_linear
 from xfuser.model_executor.layers.transposed_linear import TransposedLinear
 from xfuser.logger import init_logger, warn_once
@@ -78,6 +87,9 @@ _UNFORWARDED_KWARGS = ("attn_mask", "pre_quantized", "q_descale", "k_descale", "
 
 _DEFAULT = UlyssesA2AConfig()
 _warned = set()
+# Whether a kernel can issue every rank's sends, for --ulysses_sdma_kernel_issue auto: None until
+# `resolve_kernel_issue` has asked, once per process.
+_kernel_issue_available: Optional[bool] = None
 # The same compilation without CUDA graphs.
 _WITHOUT_CUDAGRAPHS = {"reduce-overhead": "default", "max-autotune": "max-autotune-no-cudagraphs"}
 
@@ -111,19 +123,70 @@ def overlap_qkv() -> bool:
     return selected() and _config().overlap_qkv
 
 
+def _kernel_issues(a2a: UlyssesA2AConfig) -> bool:
+    """Whether a kernel issues the sends under `a2a`'s --ulysses_sdma_kernel_issue: on, or auto once
+    `resolve_kernel_issue` found that a kernel can (until it has asked, the host). Every reader of
+    the setting asks this: it is a string, and each of its values is true."""
+    return a2a.kernel_issue == "on" or (a2a.kernel_issue == "auto" and bool(_kernel_issue_available))
+
+
 def kernel_issued() -> bool:
-    """Whether a kernel on the compute stream issues the SDMA copies (--ulysses_sdma_kernel_issue),
-    so that a CUDA graph replays them, rather than the host."""
-    return uses_sdma() and _config().kernel_issue
+    """Whether a kernel on the compute stream issues the SDMA copies, so that a CUDA graph replays
+    them, rather than the host (`_kernel_issues`)."""
+    return uses_sdma() and _kernel_issues(_config())
+
+
+def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
+    """Decide --ulysses_sdma_kernel_issue auto for this process, once. The runner calls this before
+    its loader asks `issues_from_host` (xFuserModel.initialize); the runtime state, when it is
+    created, before compilation or a call reads `kernel_issued`. A kernel issues the sends
+    where it can on every rank (transport.kernel_issue_unavailable); else the host does, and each
+    rank warns once why. Only SDMA over more than one Ulysses rank sends anything, so only then does
+    it ask.
+
+    Asking is collective over all ranks; every rank asks, as the condition reads only the config.
+    The ranks agree on one way: a mix of ways across ranks is untested. transport.group_for refuses
+    a change of way only within one process, so it would not catch a mix."""
+    global _kernel_issue_available
+    if config.mode != "sdma" or config.kernel_issue != "auto" or ulysses_degree <= 1:
+        return
+    if _kernel_issue_available is not None:
+        return
+    reasons = [transport.kernel_issue_unavailable()]
+    if dist.is_initialized():
+        # Over the world's gloo group: a first collective on the default group would set up a
+        # device communicator of its own, which holds device memory for the rest of the run.
+        world = get_world_group()
+        mine, reasons = reasons[0], [None] * world.world_size
+        dist.all_gather_object(reasons, mine, group=world.cpu_group)
+    _kernel_issue_available = all(why is None for why in reasons)
+    if _kernel_issue_available:
+        log("--ulysses_sdma_kernel_issue auto: a kernel issues the SDMA sends.")
+        return
+    ranks: Dict[str, List[str]] = {}
+    for rank, why in enumerate(reasons):
+        if why is not None:
+            ranks.setdefault(why, []).append(str(rank))
+    whys = "; ".join(f"rank{'s' * (len(which) > 1)} {', '.join(which)}: {why}" for why, which in ranks.items())
+    logger.warning(f"--ulysses_sdma_kernel_issue auto: the SDMA sends are issued from the host: {whys}")
+
+
+def issues_from_host(a2a: Optional[UlyssesA2AConfig] = None, ulysses_degree: Optional[int] = None) -> bool:
+    """Whether the transport issues its copies from the host, across more than one Ulysses rank:
+    SDMA whose sends no kernel issues (`_kernel_issues`). The runtime config's options by default;
+    the runner passes its own config's before the runtime state exists, to know whether the
+    transformer will compile with CUDA graphs (xFuserModel._transformer_records_cudagraphs)."""
+    a2a = a2a or _config()
+    if a2a.mode != "sdma" or _kernel_issues(a2a):
+        return False
+    return (get_ulysses_parallel_world_size() if ulysses_degree is None else ulysses_degree) > 1
 
 
 def compile_mode(mode: str) -> str:
     """The torch.compile mode for a component whose Ulysses attention takes this path: without
     CUDA graphs when the transport issues its copies from the host. With graphs, Inductor runs
     the ops between graph partitions, which costs a step more than the graphs save."""
-    if mode not in _WITHOUT_CUDAGRAPHS or not uses_sdma() or kernel_issued():
-        return mode
-    if get_ulysses_parallel_world_size() <= 1:
+    if mode not in _WITHOUT_CUDAGRAPHS or not issues_from_host():
         return mode
     warn_once(logger, f"--ulysses_a2a sdma: compiling the transformer with mode {_WITHOUT_CUDAGRAPHS[mode]!r}.")
     return _WITHOUT_CUDAGRAPHS[mode]
@@ -282,7 +345,7 @@ def _reserved(joint_rows: int, joint_strategy, tensors: int):
     return [(0, 0), kv, kv] + [(0, 0)] * (tensors - 3)
 
 
-def staged(stages, spec, *, group: dist.ProcessGroup, **finish_kwargs):
+def staged(stages, spec, *, group: dist.ProcessGroup, beside=None, **finish_kwargs):
     """A call whose packed tensors are sent stage by stage, each as soon as it exists, so its
     copies overlap what the next stage computes; returns `finish`'s output.
 
@@ -290,7 +353,12 @@ def staged(stages, spec, *, group: dist.ProcessGroup, **finish_kwargs):
     `produce(token)`) in send order. `produce` returns the stage's packed tensor in the wire's
     dtype; `token` is None for the first stage, else the previous send's, for the ops that must
     run after that send (`after`). The call is opened on the first stage's tensor:
-    under torch.compile it is armed once that exists, after the previous call."""
+    under torch.compile it is armed once that exists, after the previous call.
+
+    `beside(token)`, if given, issues work that does not need the exchange after the last send
+    (`token`), so that it runs while the inputs land. It returns (module, x) for a module `order`
+    registered, which finish runs on `x` once it has sent the outputs, so that it runs while the
+    peers' outputs land (`finish`'s `project`). The call then returns (finish's output, module(x))."""
     begin_op, send, _ = _call_ops()
     token, packed = None, []
     for g, tensors, produce in stages:
@@ -299,6 +367,8 @@ def staged(stages, spec, *, group: dist.ProcessGroup, **finish_kwargs):
             token = begin_op(part, spec, group.group_name, _config().mode)
         token = send(token, part, g, list(tensors), group.group_name)
         packed.append(part)
+    if beside is not None:
+        finish_kwargs["project"] = beside(token)
     return finish(token, packed, spec, group=group, **finish_kwargs)
 
 
@@ -318,12 +388,16 @@ def finish(
     kv_head_repeat=1,
     scales=None,
     dtype=None,
+    project=None,
 ):
     """Attend and exchange back; returns USP's [b, H, s, d] (a transposed view of [b, s, H, d]).
     `scales`: an FP8 call's Q, K, V and output scales (`packed` is then FP8); the output is
-    dequantized to `dtype`."""
+    dequantized to `dtype`. `project`: (module, x) for a module `order` registered, which the call
+    runs on `x` after it sends its last output and before it waits for the peers' outputs; it then
+    returns (its output, module(x))."""
     kwargs = attention_kwargs or {}
-    out = _call_ops()[2](
+    module, x = project if project is not None else (None, None)
+    out, *projected = _call_ops()[2](
         token,
         packed,
         joint_key,
@@ -340,10 +414,14 @@ def finish(
         int(kv_head_repeat),
         group.group_name,
         list(scales or ()),
+        x,
+        None if module is None else _anchor(module),
+        0 if module is None else module.out_features,
     )
     if scales is not None:
         out = fp8.dequantize_output(out, scales.o_scale, dtype)
-    return out.transpose(1, 2)
+    out = out.transpose(1, 2)
+    return out if project is None else (out, projected[0])
 
 
 def attention(
@@ -503,6 +581,8 @@ def _sdma_ulysses_send(
 # found by the address of a tensor its module owns: a graph input, where a key of its own would
 # be a constant that differs per block, and every block would compile again.
 _ORDERED: List[tuple] = []
+# The anchors' addresses as `_project` last saw them, each mapped to its entry's index.
+_AT: Dict[int, int] = {}
 
 
 def _order(owner: torch.nn.Module, anchor: str, project=torch.nn.Module.__call__) -> None:
@@ -510,20 +590,51 @@ def _order(owner: torch.nn.Module, anchor: str, project=torch.nn.Module.__call__
     _ORDERED.append((weakref.ref(owner), anchor, project))
 
 
+def order(module: torch.nn.Module) -> None:
+    """Register `module` for `after` and for `finish`'s `project`, which run `module(x)`."""
+    # A plain tensor of its own: a quantized weight may be a tensor subclass (torchao's
+    # Float8Tensor) that unwraps itself on its way into the op.
+    device = next(t.device for t in (*module.parameters(), *module.buffers()))
+    module.register_buffer("_xfuser_sdma_anchor", torch.empty(1, device=device), persistent=False)
+    module._xfuser_sdma_after = "_xfuser_sdma_anchor"
+    _order(module, module._xfuser_sdma_after)
+
+
+def _anchor(module: torch.nn.Module) -> torch.Tensor:
+    return getattr(module, module._xfuser_sdma_after)
+
+
 def after(token, module: torch.nn.Module, x):
     """`module(x)` after the send that returned `token` (a module `prepare` registered)."""
-    anchor = getattr(module, module._xfuser_sdma_after)
-    return torch.ops.xfuser.sdma_ulysses_after(token, x, anchor, module.out_features)
+    return torch.ops.xfuser.sdma_ulysses_after(token, x, _anchor(module), module.out_features)
+
+
+def _project(x: torch.Tensor, anchor: torch.Tensor) -> torch.Tensor:
+    """The registered projection that `anchor` finds, run on `x`."""
+    # Addresses as of this call: a loader or a move may have replaced the tensor since `prepare`.
+    # A call reads the one entry `_AT` maps the address to, not every entry. The map is rebuilt
+    # when the address is not in it, or its entry's owner is gone or its tensor has moved.
+    address = anchor.data_ptr()
+    for rebuild in (False, True):
+        if rebuild:
+            _AT.clear()
+            for index, (ref, name, _) in enumerate(_ORDERED):
+                tensor = getattr(ref(), name, None)
+                if tensor is not None:
+                    _AT.setdefault(tensor.data_ptr(), index)
+        index = _AT.get(address)
+        if index is not None and index < len(_ORDERED):
+            ref, name, project = _ORDERED[index]
+            owner = ref()
+            tensor = getattr(owner, name, None)
+            if tensor is not None and tensor.data_ptr() == address:
+                return project(owner, x)
+    raise LookupError("no SDMA projection is registered for this tensor")
 
 
 @torch.library.custom_op("xfuser::sdma_ulysses_after", mutates_args=())
 def _sdma_ulysses_after(token: torch.Tensor, x: torch.Tensor, anchor: torch.Tensor, out_features: int) -> torch.Tensor:
-    # Addresses as of this call: a loader or a move may have replaced the tensor since `prepare`.
-    for ref, name, project in _ORDERED:
-        tensor = getattr(ref(), name, None)
-        if tensor is not None and tensor.data_ptr() == anchor.data_ptr():
-            return project(ref(), x)
-    raise LookupError("no SDMA projection is registered for this tensor")
+    return _project(x, anchor)
 
 
 @_sdma_ulysses_after.register_fake
@@ -548,10 +659,16 @@ def _finish_fake(
     kv_head_repeat,
     group_name,
     wire_scales,
+    project_input,
+    project_anchor,
+    project_features,
 ):
     world, batch, head_dim = spec[0], spec[1], spec[2]
     rows, heads = spec[5], spec[6]
-    return token.new_empty(batch, rows, world * heads, head_dim)
+    out = [token.new_empty(batch, rows, world * heads, head_dim)]
+    if project_input is not None:
+        out.append(project_input.new_empty(*project_input.shape[:-1], project_features))
+    return out
 
 
 @_call_op("sdma_ulysses_finish", _finish_fake)
@@ -572,7 +689,11 @@ def _sdma_ulysses_finish(
     kv_head_repeat: int,
     group_name: str,
     wire_scales: List[torch.Tensor],
-) -> torch.Tensor:
+    project_input: Optional[torch.Tensor],
+    project_anchor: Optional[torch.Tensor],
+    project_features: int,
+) -> List[torch.Tensor]:
+    # The attention output, then that of the projection `project_anchor` finds, if any (`finish`).
     exchange = ulysses.Exchange.decode(spec, token.dtype)
     joint_front = exchange.reserved[1][0]
     attend = _attend_fn(
@@ -593,7 +714,10 @@ def _sdma_ulysses_finish(
         wire_scales,
     )
     local: Sequence[Optional[torch.Tensor]] = [None, joint_key, joint_value] + [None] * (exchange.tensors - 3)
-    return ulysses.finish(_group(group_name), attend, local)
+    projected = []
+    project = None if project_input is None else lambda: projected.append(_project(project_input, project_anchor))
+    out = ulysses.finish(_group(group_name), attend, local, project)
+    return [out, *projected]
 
 
 # --- SDMA attention processors -----------------------------------------------------------------
@@ -652,10 +776,29 @@ def sdma_processor(base: type):
     return register
 
 
+# A model may also register, for a block class of its, a function that sets such a block up to
+# issue work it runs beside its attention, on the same input, after the attention's last send
+# (`staged`'s `beside`): FLUX.3's feed-forward. Until then, finish's waits for the exchange have
+# nothing queued behind them. The function returns whether it set the block up.
+_BLOCKS: Dict[type, Callable[[torch.nn.Module], bool]] = {}
+
+
+def sdma_block(base: type):
+    """Decorator registering `setup(block) -> bool` for the blocks of class `base`, which
+    `prepare` calls on each after it has set up the attention modules."""
+
+    def register(setup):
+        _BLOCKS[base] = setup
+        return setup
+
+    return register
+
+
 def prepare(pipe, components, *, cpu_offload: bool) -> None:
     """Set up the attention modules of `pipe`'s `components` for --ulysses_sdma_overlap_qkv,
     before compilation sees them: swap in the registered SDMA processors, and copy the Q/K/V
-    weight rows per head group for those that project one group at a time.
+    weight rows per head group for those that project one group at a time. Then set up the
+    blocks a model registered (`sdma_block`).
 
     Not the copies under CPU offload: the offload hooks, already set up, would not move them,
     and offloading is for the memory they would spend. Those modules then project Q/K/V for
@@ -681,16 +824,20 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                     grouped += _prepare_grouped_qkv(attn, world)
             check = getattr(processor, "sdma_qk_first", None)
             if check is not None and check(attn):
-                # A plain tensor of its own: a quantized weight may be a tensor subclass
-                # (torchao's Float8Tensor) that unwraps itself on its way into the op.
-                v = attn.to_v
-                device = next(t.device for t in (*v.parameters(), *v.buffers()))
-                v.register_buffer("_xfuser_sdma_anchor", torch.empty(1, device=device), persistent=False)
-                v._xfuser_sdma_after = "_xfuser_sdma_anchor"
-                _order(v, v._xfuser_sdma_after)
+                order(attn.to_v)
                 qk_first += 1
+        beside = 0
+        for block in list(component.modules()):
+            setup = _BLOCKS.get(type(block))
+            beside += setup is not None and setup(block)
         if grouped:
             log(f"{name}: {grouped} attention modules project Q/K/V one head group at a time.")
+        if beside:
+            # From every rank: each sets its own blocks up.
+            log(
+                f"{name}: {beside} blocks issue the work beside their attention after its last SDMA send.",
+                log_from_all_processes=True,
+            )
         if offloaded:
             log(f"{name}: {offloaded} attention modules project Q/K/V for all heads at once under CPU offload.")
         if qk_first:
@@ -740,22 +887,33 @@ def _qkv_parts(attn):
     return [(w, m.bias) for (w, _), m in zip(found, linears)], found[0][1]
 
 
-def _mxfp6_qkv(attn):
-    """Q, K and V as quantized MXFP6 linears of one shape, or None."""
-    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
-
+def _quantized_qkv(attn, linear_type, weight_name):
+    """Q, K and V as quantized `linear_type` linears of one shape, whose quantized weight
+    `weight_name` is whole on this rank, or None."""
     linears = [getattr(attn, name, None) for name in ("to_q", "to_k", "to_v")]
     if not all(
-        type(m) is xFuserMXFP6Linear
-        and hasattr(m, "weight_packed")
+        type(m) is linear_type
+        and hasattr(m, weight_name)
         # Sharded (FSDP) weights are DTensors with placements, as in plain_linear.
-        and not hasattr(m.weight_packed, "placements")
+        and not hasattr(getattr(m, weight_name), "placements")
         for m in linears
     ):
         return None
     if len({(m.in_features, m.out_features, m.bias is None) for m in linears}) != 1:
         return None
     return linears
+
+
+def _mxfp6_qkv(attn):
+    """Q, K and V as quantized MXFP6 linears of one shape, or None."""
+    from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
+
+    return _quantized_qkv(attn, xFuserMXFP6Linear, "weight_packed")
+
+
+def _fp8_qkv(attn):
+    """Q, K and V as AITER per-token FP8 linears of one shape, or None."""
+    return _quantized_qkv(attn, xFuserFP8PerTokenLinear, "weight_fp8")
 
 
 # --- Q/K sent before V is projected ------------------------------------------------------------
@@ -811,15 +969,21 @@ def qk_first_attention(
 
 
 def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
-    """Copy the attention module's Q/K/V weight rows (packed ones for MXFP6 linears) per head
-    group, for `world` Ulysses ranks and the configured head groups; False if its projections
-    cannot be split."""
+    """Copy the attention module's Q/K/V weight rows (packed ones for MXFP6 linears, FP8 ones with
+    their scales for per-token FP8 linears) per head group, for `world` Ulysses ranks and the
+    configured head groups; False if its projections cannot be split."""
     found = _qkv_parts(attn)
     mxfp6 = None if found is not None else _mxfp6_qkv(attn)
+    fp8 = None if found is not None or mxfp6 is not None else _fp8_qkv(attn)
     heads = getattr(attn, "heads", None)
-    if (found is None and mxfp6 is None) or not heads or heads % world:
+    if (found is None and mxfp6 is None and fp8 is None) or not heads or heads % world:
         return False
-    parts, transposed = found if found is not None else ([(m.weight_packed, m.bias) for m in mxfp6], False)
+    if found is not None:
+        parts, transposed = found
+    elif mxfp6 is not None:
+        parts, transposed = [(m.weight_packed, m.bias) for m in mxfp6], False
+    else:
+        parts, transposed = [(m.weight_fp8, m.bias) for m in fp8], False
     out_features = parts[0][0].shape[0] if mxfp6 is None else mxfp6[0].out_features
     head_dim = out_features // heads
     per_rank = heads // world
@@ -847,21 +1011,24 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
                 device=device,
             )
             bias = None if parts[0][1] is None else torch.cat([b.index_select(0, rows) for _, b in parts])
-            if mxfp6 is None:
-                weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
-                if transposed:
-                    weight = weight.t().contiguous()
-            else:
+            if mxfp6 is not None:
                 weight, scale = gather_packed_rows(
                     [(m.weight_packed, m.weight_scale, out_features, rows) for m in mxfp6]
                 )
                 attn.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
+            elif fp8 is not None:
+                weight, scale = gather_rows(fp8, rows)
+                attn.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
+            else:
+                weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
+                if transposed:
+                    weight = weight.t().contiguous()
             attn.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
             attn.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
             offset += h
     attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
     attn._xfuser_sdma_qkv_transposed = transposed
-    attn._xfuser_sdma_qkv_mxfp6 = mxfp6 is not None
+    attn._xfuser_sdma_qkv_format = "mxfp6" if mxfp6 is not None else "fp8" if fp8 is not None else None
     for g in range(len(sizes)):
         _order(attn, f"{_GROUPED}_w{g}", lambda attn, x, g=g: _group_projection(attn, x, g))
     return True
@@ -870,21 +1037,34 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
 def _group_projection(attn, x, g):
     """Head group `g`'s Q/K/V projection of `x`, from the rows `_prepare_grouped_qkv` copied."""
     weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
-    if not attn._xfuser_sdma_qkv_mxfp6:
+    if attn._xfuser_sdma_qkv_format is None:
         return torch.nn.functional.linear(x, weight.t() if attn._xfuser_sdma_qkv_transposed else weight, bias)
+    scale = getattr(attn, f"{_GROUPED}_s{g}")
+    if attn._xfuser_sdma_qkv_format == "fp8":
+        return fp8_per_token_linear(x, weight, scale, bias)
     world, sizes, head_dim = attn._xfuser_sdma_qkv_layout
     out_features = 3 * world * sizes[g][0] * head_dim
-    scale = getattr(attn, f"{_GROUPED}_s{g}")
     qkv = torch.ops.xfuser.mxfp6_gemm(x.reshape(-1, x.shape[-1]), weight, scale, out_features, x.shape[-1])
     qkv = qkv.reshape(*x.shape[:-1], out_features)
     return qkv if bias is None else qkv + bias
 
 
 def grouped_qkv_attention(
-    attn, hidden_states, norm_rope, *, backend, attention_kwargs, group: dist.ProcessGroup, pack=None, quant_pack=None
+    attn,
+    hidden_states,
+    norm_rope,
+    *,
+    backend,
+    attention_kwargs,
+    group: dist.ProcessGroup,
+    pack=None,
+    quant_pack=None,
+    beside=None,
 ):
     """Ulysses attention with Q/K/V projected one head group at a time; returns USP's [b, H, s, d],
     or None when the call cannot take this path (the processor then runs its usual one).
+    `beside` is `staged`'s, for work the block runs on `hidden_states` beside the attention: the
+    call then returns (that output, the work's output).
 
     `norm_rope(q, k, v)` takes one group's [b, s, h, d] projections, with every rank's heads of
     the group, and returns them normed and rotated, as the model does for all heads.
@@ -945,6 +1125,7 @@ def grouped_qkv_attention(
         backend=backend,
         attention_kwargs=attention_kwargs,
         group=group,
+        beside=beside,
         scales=scales,
         dtype=hidden_states.dtype,
     )

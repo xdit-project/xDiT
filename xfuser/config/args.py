@@ -17,7 +17,7 @@ from xfuser.config.attention_a2a import (
     sol_input_recipe,
 )
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
-from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+from xfuser.config.ulysses_a2a import KERNEL_ISSUE_SETTINGS, UlyssesA2AConfig, kernel_issue_setting
 from xfuser.config.gemm import (
     GemmQuantizationSpec,
     load_gemm_config,
@@ -190,7 +190,7 @@ def _add_gemm_profile_args(parser) -> None:
         "--gemm_config",
         type=nullable_str,
         default=None,
-        help="Optional YAML file with advanced GEMM target or schedule settings.",
+        help="Optional YAML file with advanced GEMM target, schedule, or FP8 backend settings.",
     )
 
 
@@ -286,7 +286,7 @@ class xFuserArgs:
     # use_cuda_graph: bool = True
     use_parallel_vae: bool = False
     # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded decode of the Wan,
-    # Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs on fused channels-last kernels,
+    # Qwen-Image, Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs on fused channels-last kernels,
     # xfuser/model_executor/layers/vae_sharded; falls back to DistVAE for other VAEs)
     parallel_vae_impl: str = "distvae"
     # halo rows of the sharded decode: "auto", "nccl", "sdma" or "sdma_kernel" (copies issued by a GPU kernel)
@@ -380,14 +380,20 @@ class xFuserArgs:
     pre_attention_monokernel: bool = False
     # Ulysses all-to-all transport (xfuser/model_executor/layers/usp_sdma.py). The head-group
     # count is None when not given (2 with --ulysses_a2a sdma), so an explicit one is checked.
+    # kernel_issue is auto, on or off; a bool, its type before auto, is on or off.
     ulysses_a2a: str = "default"
     ulysses_sdma_head_groups: Optional[int] = None
     ulysses_sdma_overlap_qkv: bool = False
-    ulysses_sdma_kernel_issue: bool = False
+    ulysses_sdma_kernel_issue: str = "auto"
     gemm_high_precision_targets: str = "model"
     gemm_high_precision_module_patterns: Optional[str] = None
     gemm_high_precision_prefix_patterns: Optional[str] = None
     gemm_high_precision_suffix_patterns: Optional[str] = None
+    # --gemm_config only: "torchao" keeps TorchAO FP8 where AITER FP8 is the default (RDNA 4, gfx950).
+    fp8_gemm_backend: str = "auto"
+    # --gemm_config only: "per_token" quantizes FP8 text encoders with AITER's per-token GEMM where the transformer
+    # runs it (gfx950); "auto" gives them TorchAO's FP8 there.
+    fp8_text_encoder_backend: str = "auto"
     # Model runner specific
     num_iterations: int = 1
     determinism_check: int = 0
@@ -628,8 +634,12 @@ class xFuserArgs:
                 "--ulysses_a2a sdma (SDMA copy engines) is ROCm-only and not supported on NPU; "
                 "use --ulysses_a2a default (hccl A2A)."
             )
+        self.ulysses_sdma_kernel_issue = kernel_issue_setting(self.ulysses_sdma_kernel_issue)
+        # auto, the default, asks for nothing: it applies only where SDMA runs.
         tuning = (
-            self.ulysses_sdma_head_groups is not None or self.ulysses_sdma_overlap_qkv or self.ulysses_sdma_kernel_issue
+            self.ulysses_sdma_head_groups is not None
+            or self.ulysses_sdma_overlap_qkv
+            or self.ulysses_sdma_kernel_issue == "on"
         )
         if tuning and self.ulysses_a2a != "sdma":
             raise ValueError("--ulysses_sdma_* options need --ulysses_a2a sdma")
@@ -938,15 +948,17 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image-2.1, "
-            "HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image, "
+            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
         )
         runtime_group.add_argument(
             "--parallel_vae_halo",
             choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
             help="Halo-row transport of --parallel_vae_impl sharded: SDMA copy engines (ROCm; sdma_kernel issues the "
-            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL). With "
+            "--ulysses_a2a sdma at --ulysses_degree 2, SDMA copies are issued as the Ulysses ones "
+            "(--ulysses_sdma_kernel_issue).",
         )
         # runtime_group.add_argument("--use_profiler", action="store_true")
         runtime_group.add_argument(
@@ -1218,10 +1230,16 @@ class xFuserArgs:
         )
         runtime_group.add_argument(
             "--ulysses_sdma_kernel_issue",
-            action="store_true",
-            help="With --ulysses_a2a sdma: issue the copies from a kernel on the compute stream instead of from "
-            "the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm "
-            "installation that ships the KFD thunk as a static library.",
+            nargs="?",
+            const="on",
+            default="auto",
+            choices=KERNEL_ISSUE_SETTINGS,
+            help="With --ulysses_a2a sdma: who issues the copies. on: a kernel on the compute stream, so that "
+            "CUDA graphs replay them and the transformer keeps its graphs. It needs a transport library built "
+            "with the KFD thunk (a ROCm installation that ships libhsakmt.a) and, without "
+            "XDIT_SDMA_ALLOW_UNTESTED=1, a gfx942 or gfx950 GPU; it fails without them. off: the host. auto: a "
+            "kernel where every rank has such a library and GPU, else the host, with a warning that says why. "
+            "The flag alone means on.",
         )
         runtime_group.add_argument(
             "--use_fp8_comms",
@@ -1348,15 +1366,17 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image-2.1, "
-            "HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image, "
+            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
         )
         parser.add_argument(
             "--parallel_vae_halo",
             choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
             help="Halo-row transport of the sharded VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
-            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL).",
+            "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL). With "
+            "--ulysses_a2a sdma at --ulysses_degree 2, SDMA copies are issued as the Ulysses ones "
+            "(--ulysses_sdma_kernel_issue).",
         )
         parser.add_argument(
             "--use_torch_compile",
@@ -1680,10 +1700,16 @@ class xFuserArgs:
         )
         parser.add_argument(
             "--ulysses_sdma_kernel_issue",
-            action="store_true",
-            help="With --ulysses_a2a sdma: issue the copies from a kernel on the compute stream instead of from "
-            "the host, so that CUDA graphs replay them and the transformer keeps its graphs. Needs a ROCm "
-            "installation that ships the KFD thunk as a static library.",
+            nargs="?",
+            const="on",
+            default="auto",
+            choices=KERNEL_ISSUE_SETTINGS,
+            help="With --ulysses_a2a sdma: who issues the copies. on: a kernel on the compute stream, so that "
+            "CUDA graphs replay them and the transformer keeps its graphs. It needs a transport library built "
+            "with the KFD thunk (a ROCm installation that ships libhsakmt.a) and, without "
+            "XDIT_SDMA_ALLOW_UNTESTED=1, a gfx942 or gfx950 GPU; it fails without them. off: the host. auto: a "
+            "kernel where every rank has such a library and GPU, else the host, with a warning that says why. "
+            "The flag alone means on.",
         )
         parser.add_argument(
             "--use_fp8_comms",
@@ -1772,7 +1798,8 @@ class xFuserArgs:
         parser.add_argument(
             "--input_audio",
             type=str,
-            help="Local speech file for Kandinsky S2V. The audio determines the video duration.",
+            default=None,
+            help="Path to an input audio file for models that accept audio conditioning.",
         )
         parser.add_argument(
             "--resize_input_images",
@@ -1946,7 +1973,7 @@ class xFuserArgs:
             help="Correct each pooled block of the AITER Sol backends with its leading RANK "
             "terms of Cov(v, k) q, on top of a second-order term on its logit, so a skipped "
             "block stands in for its keys more closely. 0 (default) keeps the block means. "
-            "Not served by aiter_mxfp6_sol, or on gfx942.",
+            "Not served by aiter_f6f8_sol, or on gfx942.",
         )
         parser.add_argument(
             "--sol_attn_tau",
@@ -2133,6 +2160,8 @@ class xFuserArgs:
             )
         if self.use_fp8_text_encoder and "fp8" not in spec.formats:
             raise ValueError("--use_fp8_text_encoder requires a gemm_quantization profile containing FP8.")
+        if self.fp8_text_encoder_backend != "auto" and not self.use_fp8_text_encoder:
+            raise ValueError("fp8_text_encoder_backend applies only with --use_fp8_text_encoder.")
         has_advanced_targets = (
             self.gemm_high_precision_targets != "model"
             or self.gemm_high_precision_module_patterns is not None
@@ -2141,6 +2170,8 @@ class xFuserArgs:
         )
         if has_advanced_targets and not spec.is_tiered:
             raise ValueError("Advanced GEMM target settings require a low/high --gemm_quantization profile.")
+        if self.fp8_gemm_backend != "auto" and not spec.is_pure("fp8"):
+            raise ValueError("fp8_gemm_backend applies only to --gemm_quantization fp8.")
         if self.use_hybrid_gemm_schedule and not spec.is_tiered:
             raise ValueError("Hybrid GEMM scheduling requires a low/high --gemm_quantization profile.")
         if self.hybrid_gemm_schedule is not None and self.num_hybrid_gemm_high_precision_steps is not None:

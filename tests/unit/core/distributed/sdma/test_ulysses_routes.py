@@ -180,3 +180,68 @@ def test_a_packed_exchange_carries_three_tensors_of_one_shape():
     wire = ulysses.PackedWire("test-two-ranges", None)
     with pytest.raises(ValueError):
         ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [3, 2, 2], [1, 1, 1], [(0, 0)] * 3, 1, wire)
+
+
+def test_a_step_runs_after_the_last_output_send_and_before_the_waits_for_the_outputs(fake):
+    transport, group = fake(0)
+    exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [2, 2, 2], [(0, 0)] * 3, 2)
+    ulysses.begin(group, exchange)
+    for gi in range(2):
+        ulysses.send(group, gi, torch.zeros(24, dtype=torch.bfloat16))
+    ulysses.finish(group, lambda q, *rest: q, before_output_waits=lambda: transport.log.append(("step",)))
+    step = transport.log.index(("step",))
+    assert transport.log[step - 1][0] == "send" and transport.log[step - 1][2:] == ("last",)
+    assert transport.log[step + 1 :] == [
+        ("wait", ulysses.MAX_HEAD_GROUPS),
+        ("wait", ulysses.MAX_HEAD_GROUPS + 1, "last"),
+        ("end",),
+    ]
+
+
+class _Group:
+    group_name = "fake"
+
+
+def test_work_beside_the_attention_runs_before_the_waits_for_the_outputs(fake, monkeypatch):
+    """`staged`'s `beside`: finish runs its module once it has sent the last output, before it
+    waits for the peers' outputs, so that the module's kernels fill those waits."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.model_executor.layers import usp_sdma
+
+    transport, _ = fake(0)
+    group = _Group()
+    monkeypatch.setattr(usp_sdma, "_group", lambda name: group)
+    # Rank 0 of 2, bf16, head dim 2, 2 rows each; 2 heads per rank in 2 head groups.
+    spec = ulysses.encode(2, 1, 2, [2, 2, 2], [2, 2, 2], [(0, 0)] * 3, 2)
+    stages = [(g, (), lambda token: torch.randn(24).bfloat16()) for g in range(2)]
+    module = torch.nn.Linear(4, 3, dtype=torch.bfloat16)
+    usp_sdma.order(module)
+    module.register_forward_hook(lambda *args: transport.log.append(("project",)))
+    x = torch.randn(1, 2, 4, dtype=torch.bfloat16)
+
+    out, projected = usp_sdma.staged(
+        stages,
+        spec,
+        group=group,
+        beside=lambda token: (module, x),
+        backend=AttentionBackendType.SDPA,
+        attention_kwargs=None,
+    )
+
+    # Inputs sent by groups 0 and 1, then each group waits for its inputs, attends and sends its
+    # output; then the waits for every group's output.
+    assert [entry[0] for entry in transport.log] == [
+        "send",
+        "send",
+        "wait",
+        "send",
+        "wait",
+        "send",
+        "project",
+        "wait",
+        "wait",
+        "end",
+    ]
+    assert transport.log[5][2:] == ("last",)
+    assert out.shape == (1, 4, 2, 2)
+    torch.testing.assert_close(projected, module(x), rtol=0, atol=0)

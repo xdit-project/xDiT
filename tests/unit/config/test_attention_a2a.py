@@ -64,7 +64,7 @@ from xfuser.core.attention.spec import AttentionBackendType
         ),
         (
             "mxfp6-e4m3",
-            "aiter_mxfp6",
+            "aiter_f6f8",
             ("mxfp6", "mxfp6", "e4m3_pc"),
             ("mxfp6", "mxfp6", "e4m3"),
             "preprocess",
@@ -73,7 +73,7 @@ from xfuser.core.attention.spec import AttentionBackendType
         ),
         (
             "mxfp6-mxfp6",
-            "aiter_f6f6",
+            "aiter_mxfp6",
             ("mxfp6", "mxfp6", "mxfp6_p"),
             ("mxfp6", "mxfp6", "mxfp6"),
             "preprocess",
@@ -130,7 +130,8 @@ def test_gfx942_serves_only_the_non_mx_profiles():
 def test_auto_infers_dense_mha_v4_profiles():
     policy = AttentionA2AConfig(profile="auto")
 
-    assert policy.resolve_for_backend("aiter_mxfp6").profile == "mxfp6-e4m3"
+    assert policy.resolve_for_backend("aiter_f6f8").profile == "mxfp6-e4m3"
+    assert policy.resolve_for_backend("aiter_mxfp6").profile == "mxfp6-mxfp6"
     assert policy.resolve_for_backend("aiter_f6f6").profile == "mxfp6-mxfp6"
     assert policy.resolve_for_backend("aiter_f6f4").profile == "mxfp6-mxfp4"
     assert policy.resolve_for_backend("aiter_mxfp4").profile == "mxfp4-mxfp4"
@@ -157,7 +158,7 @@ def test_output_hop_runs_without_the_input_hop():
 
 
 def test_auto_resolution_keeps_the_output_hop():
-    resolved = AttentionA2AConfig(profile="auto", output="mori").resolve_for_backend("aiter_mxfp6")
+    resolved = AttentionA2AConfig(profile="auto", output="mori").resolve_for_backend("aiter_f6f8")
 
     assert (resolved.profile, resolved.output) == ("mxfp6-e4m3", "mori")
     assert resolved.output_enabled
@@ -194,6 +195,7 @@ def test_auto_gives_sols_per_tensor_rows_the_dense_rows_profiles(backend, profil
     [
         ("int8-e4m3", ("aiter_i8fp8", "aiter_i8fp8_sol")),
         ("e4m3-e4m3", ("aiter_fp8", "aiter_fp8_sol")),
+        ("mxfp6-mxfp6", ("aiter_mxfp6", "aiter_f6f6")),
         ("mxfp4-mxfp4", ("aiter_mxfp4", "aiter_f4f4")),
     ],
 )
@@ -408,14 +410,18 @@ def test_attention_a2a_rejects_incompatible_parallel_modes():
         )
 
 
-def test_f6f6_is_a_dense_gfx950_mha_v4_backend():
-    backend = AttentionBackendType.AITER_F6F6
+@pytest.mark.parametrize(
+    ("backend", "v_format"),
+    [
+        (AttentionBackendType.AITER_F6F8, Fmt.NATIVE_FP8),
+        (AttentionBackendType.AITER_MXFP6, Fmt.MXFP6),
+        (AttentionBackendType.AITER_F6F6, Fmt.MXFP6),
+    ],
+)
+def test_mxfp6_backend_names_say_what_v_is(backend, v_format):
     spec = registry.get(backend)
 
     assert backend in DENSE_BACKENDS
     assert spec.impl.target == "kernel:mha_v4_dense"
-    assert (spec.impl.bound["fmt"].qk, spec.impl.bound["fmt"].v) == (
-        Fmt.MXFP6,
-        Fmt.MXFP6,
-    )
+    assert (spec.impl.bound["fmt"].qk, spec.impl.bound["fmt"].v) == (Fmt.MXFP6, v_format)
     assert spec.impl.bound["fmt"].dense_on.names == ("gfx950",)

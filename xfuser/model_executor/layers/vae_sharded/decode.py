@@ -1,5 +1,6 @@
-"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B),
-AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same design folded to one image: 2D convs, a residual up block) and
+"""Row-sharded decode for diffusers' Wan-design VAEs: AutoencoderKLWan (Wan2.1 / Wan2.2 A14B), AutoencoderKLQwenImage
+(Qwen-Image and Qwen-Image-Edit: Wan2.1's VAE on one frame), AutoencoderKLQwenImage21 (Qwen-Image-2.1, the same
+design folded to one image: 2D convs, a residual up block) and
 AutoencoderKLHunyuanVideo15 (HunyuanVideo-1.5: the whole clip at once, replicate padding, pixel-shuffle upsampling,
 frame-causal attention); and for the GroupNorm image decoders AutoencoderKL (FLUX.1, Z-Image, ...) and
 AutoencoderKLFlux2 (FLUX.2), whose norms take their statistics over the whole image (one small all-gather each).
@@ -40,7 +41,9 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
+from xfuser.core.distributed import get_ulysses_parallel_world_size
 from xfuser.logger import init_logger
+from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.vae_sharded import kernels as K
 from xfuser.model_executor.layers.vae_sharded.halo import HaloNccl, HaloSdma, auto_halo, exchange
 from xfuser.model_executor.layers.vae_sharded.layout import bands
@@ -57,13 +60,26 @@ class _Ctx:
     def __init__(self, group, halo: str, replicate: bool = False):
         self.group = group
         self.rank, self.world = dist.get_rank(group), dist.get_world_size(group)
+        asked = halo
         if halo == "auto":
             halo = auto_halo() if self.world == dist.get_world_size() else "nccl"
-        self.halo_kind = halo
         if halo.startswith("sdma"):
-            self.halo = HaloSdma(group, self.rank, self.world, kernel_issue=halo == "sdma_kernel")
+            kernel_issue = halo == "sdma_kernel"
+            # The transport keeps one peer group per set of ranks, which issues its sends one way
+            # (transport.group_for). At Ulysses degree 2 a pair of neighbouring ranks can be a Ulysses group: every
+            # pair then issues its sends as Ulysses does.
+            if usp_sdma.uses_sdma() and get_ulysses_parallel_world_size() == 2:
+                kernel_issue = usp_sdma.kernel_issued()
+            halo = "sdma_kernel" if kernel_issue else "sdma"
+            if asked != "auto" and halo != asked:
+                logger.warning(
+                    f"--parallel_vae_halo {asked}: the halo's SDMA sends are issued as the Ulysses ones at "
+                    f"--ulysses_degree 2 ({halo})"
+                )
+            self.halo = HaloSdma(group, self.rank, self.world, kernel_issue=kernel_issue)
         else:
             self.halo = HaloNccl(group, self.rank, self.world)
+        self.halo_kind = halo
         # replicate padding (HunyuanVideo-1.5): conv buffers carry their W padding, edges copy the edge pixels
         self.replicate = self.halo.replicate = replicate
         self.cols = slice(1, -1) if replicate else slice(None)  # the image columns of a conv buffer
@@ -635,6 +651,7 @@ class _Family:
 
 _FAMILIES = {
     "AutoencoderKLWan": _Family("Wan", _WAN_FORWARDS, patched=False),
+    "AutoencoderKLQwenImage": _Family("QwenImage", _WAN_FORWARDS),
     "AutoencoderKLQwenImage21": _Family("QwenImage21", _WAN_FORWARDS),
     "AutoencoderKLHunyuanVideo15": _Family("HunyuanVideo15", _HV_FORWARDS, replicate=True),
     "AutoencoderKL": _Family("", _GN_FORWARDS),

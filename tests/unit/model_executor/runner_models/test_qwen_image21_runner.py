@@ -111,3 +111,37 @@ def test_turbo_refuses_a_diffusers_that_dropped_the_saved_schedule(build_qwen_im
 
     with pytest.raises(RuntimeError, match="dropped the checkpoint's sample_sigmas"):
         model._post_load_and_state_initialization(_turbo_args(model))
+
+
+@pytest.mark.parametrize("name", ["Qwen-Image-2.1", "Qwen-Image-2.1-Turbo"])
+@pytest.mark.parametrize(("mode", "ulysses_degree", "warnings"), [("default", 8, 0), ("sdma", 1, 0), ("sdma", 8, 1)])
+def test_ulysses_a2a_sdma_warns_that_the_default_all_to_all_is_used(
+    monkeypatch, build_qwen_image21, name, mode, ulysses_degree, warnings
+):
+    """The 2.1 transformer exchanges its tensors itself, so --ulysses_a2a sdma does not reach it (#1029)."""
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed import parallel_state, runtime_state
+    from xfuser.model_executor.layers import usp_sdma
+    from xfuser.model_executor.models.runner_models import qwen
+
+    model = build_qwen_image21(name)
+    model.pipe = SimpleNamespace(
+        transformer=SimpleNamespace(transformer_blocks=[]), config=SimpleNamespace(sample_sigmas=[1.0])
+    )
+    runtime = SimpleNamespace(
+        attention_backend=AttentionBackendType.SDPA,
+        runtime_config=SimpleNamespace(ulysses_a2a=UlyssesA2AConfig(mode)),
+    )
+    monkeypatch.setattr(runtime_state, "_RUNTIME", runtime)
+    monkeypatch.setattr(qwen.xFuserModel, "_post_load_and_state_initialization", lambda self, input_args: None)
+    monkeypatch.setattr(parallel_state, "get_sp_group", lambda: SimpleNamespace(ulysses_world_size=ulysses_degree))
+    monkeypatch.setattr(usp_sdma, "_warned", set())
+    logged = []
+    monkeypatch.setattr(usp_sdma.logger, "warning", logged.append)
+    input_args = {"num_inference_steps": model.default_input_values.num_inference_steps}
+
+    model._post_load_and_state_initialization(input_args)
+
+    assert len(logged) == warnings
+    assert all("sdma" in message and "default all-to-all" in message for message in logged)

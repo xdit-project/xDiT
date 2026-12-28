@@ -12,7 +12,7 @@ extend-exclude = [
 ]
 
 [lint]
-select = ["E", "F", "W"]
+select = ["E", "F", "W", "PIE794"]
 ignore = ["E501"]
 
 [lint.per-file-ignores]

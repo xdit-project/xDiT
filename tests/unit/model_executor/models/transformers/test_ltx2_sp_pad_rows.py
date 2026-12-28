@@ -91,10 +91,12 @@ def test_each_block_clears_only_video_padding_and_resets_on_a_divisible_forward(
 @pytest.mark.parametrize("rope_type", ["interleaved", "split"])
 # 12 video tokens on 4 ranks: none padded, the last rank's half, and the whole of the last rank's.
 @pytest.mark.parametrize("valid_len", [12, 11, 9])
+@pytest.mark.parametrize("max_scores", [ltx2._MAX_SCORES, 1], ids=["at once", "query by query"])
 @torch.no_grad()
 def test_the_audio_attends_over_the_video_of_every_rank_without_its_padding(
-    monkeypatch, processor_cls, rope_type, masked, valid_len
+    monkeypatch, processor_cls, rope_type, masked, valid_len, max_scores
 ):
+    monkeypatch.setattr(ltx2, "_MAX_SCORES", max_scores)
     world, shard = 4, 3
     generator = torch.Generator().manual_seed(3)
     queries = torch.randn(2, 2, 16, generator=generator)

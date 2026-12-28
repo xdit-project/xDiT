@@ -36,6 +36,10 @@ def _get_mask_meta(cache: MaskMetaCache, mask: torch.Tensor | None) -> object | 
     return cache.get(mask, make_attn_mask_with_meta)
 
 
+# Attention scores `_attend_sharded_keys` holds at once (512 MiB in FP32); more queries take turns.
+_MAX_SCORES = 2**27
+
+
 def _attend_sharded_keys(
     query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, valid_kv_len: int | None
 ) -> torch.Tensor:
@@ -44,17 +48,23 @@ def _attend_sharded_keys(
     Each rank attends over its own keys, and the ranks exchange only the outputs. The softmax over
     all keys is the ranks' softmaxes, weighted by each rank's share of the sum of exponentials.
     ``valid_kv_len`` is the length of the whole sequence without its padding, or ``None``.
+    The scores are computed here in FP32, so the attention backend does not apply.
     """
-    scores = query.float() @ key.float().transpose(-2, -1) * query.shape[-1] ** -0.5
+    pad_rows = 0
     if valid_kv_len is not None:
         pad_rows = local_sp_pad_rows(valid_kv_len, key.shape[-2], get_sequence_parallel_rank())
+    dtype = value.dtype
+    key, value = key.float().transpose(-2, -1), value.float()
+    rows = max(1, _MAX_SCORES // (query.shape[0] * query.shape[1] * value.shape[-2]))
+    parts = []
+    for part in query.float().split(rows, dim=-2):
+        scores = part @ key * query.shape[-1] ** -0.5
         if pad_rows:
             # Finite, so that a rank with nothing but padding gets the weight 0 and not NaN.
             scores[..., -pad_rows:] = -1e9
-    output = scores.softmax(dim=-1) @ value.float()
-    share = scores.logsumexp(dim=-1, keepdim=True)
-    ranks = get_sp_group().all_gather(torch.cat([output, share], dim=-1).unsqueeze(0), dim=0)
-    return (ranks[..., -1:].softmax(dim=0) * ranks[..., :-1]).sum(dim=0).to(value.dtype)
+        parts.append(torch.cat([scores.softmax(dim=-1) @ value, scores.logsumexp(dim=-1, keepdim=True)], dim=-1))
+    ranks = get_sp_group().all_gather(torch.cat(parts, dim=-2).unsqueeze(0), dim=0)
+    return (ranks[..., -1:].softmax(dim=0) * ranks[..., :-1]).sum(dim=0).to(dtype)
 
 
 class xFuserLTX2PerturbedAttnProcessor:
@@ -411,7 +421,7 @@ class xFuserLTX2VideoTransformer3DWrapper(LTX2VideoTransformer3DModel):
 
         # Video tokens padded for sequence parallelism: the video self-attention
         # drops them after the Ulysses exchange, and the video-to-audio
-        # attention (audio queries, gathered video keys) slices them off.
+        # attention (audio queries, sharded video keys) gives them no weight.
         self._self_attn_kwargs = {"valid_kv_len": None}
         self._sp_pad = {"local_rows": 0}
         for block in self.transformer_blocks:

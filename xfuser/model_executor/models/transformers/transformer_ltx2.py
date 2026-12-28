@@ -96,18 +96,9 @@ class xFuserLTX2PerturbedAttnProcessor:
             hidden_states.shape if encoder_hidden_states is None else encoder_hidden_states.shape
         )
         valid_kv_len = self.attention_kwargs.get("valid_kv_len") if self.attention_kwargs is not None else None
-        # A mask covers the whole key sequence, so it needs the keys gathered.
-        sharded_kv = self.gather_kv and attention_mask is None and get_sequence_parallel_world_size() > 1
-        if self.gather_kv and not sharded_kv:
-            encoder_hidden_states = get_sp_group().all_gather(encoder_hidden_states, dim=1)
-            key_rotary_emb = [x.contiguous() for x in key_rotary_emb]
-            # Tokens sit second to last in both RoPE layouts: interleaved
-            # cos/sin are [B, S, D], split ones [B, H, S, D // 2].
-            key_rotary_emb = [get_sp_group().all_gather(x, dim=-2) for x in key_rotary_emb]
-            # Drop the video tokens padded for sequence parallelism.
-            if valid_kv_len is not None:
-                encoder_hidden_states = encoder_hidden_states[:, :valid_kv_len]
-                key_rotary_emb = [x[..., :valid_kv_len, :] for x in key_rotary_emb]
+        sharded_kv = self.gather_kv and get_sequence_parallel_world_size() > 1
+        if sharded_kv and attention_mask is not None:
+            raise NotImplementedError("Attention over sharded keys does not take an attention mask.")
 
         if isinstance(attention_mask, AttentionMaskWithMeta):
             attn_kw = {
@@ -220,18 +211,9 @@ class xFuserLTX2AudioVideoAttnProcessor:
         )
 
         valid_kv_len = self.attention_kwargs.get("valid_kv_len") if self.attention_kwargs is not None else None
-        # A mask covers the whole key sequence, so it needs the keys gathered.
-        sharded_kv = self.gather_kv and attention_mask is None and get_sequence_parallel_world_size() > 1
-        if self.gather_kv and not sharded_kv:
-            encoder_hidden_states = get_sp_group().all_gather(encoder_hidden_states, dim=1)
-            key_rotary_emb = [x.contiguous() for x in key_rotary_emb]
-            # Tokens sit second to last in both RoPE layouts: interleaved
-            # cos/sin are [B, S, D], split ones [B, H, S, D // 2].
-            key_rotary_emb = [get_sp_group().all_gather(x, dim=-2) for x in key_rotary_emb]
-            # Drop the video tokens padded for sequence parallelism.
-            if valid_kv_len is not None:
-                encoder_hidden_states = encoder_hidden_states[:, :valid_kv_len]
-                key_rotary_emb = [x[..., :valid_kv_len, :] for x in key_rotary_emb]
+        sharded_kv = self.gather_kv and get_sequence_parallel_world_size() > 1
+        if sharded_kv and attention_mask is not None:
+            raise NotImplementedError("Attention over sharded keys does not take an attention mask.")
 
         if isinstance(attention_mask, AttentionMaskWithMeta):
             attn_kw = {

@@ -84,7 +84,6 @@ def test_each_block_clears_only_video_padding_and_resets_on_a_divisible_forward(
             torch.testing.assert_close(audio, raw_audio)
 
 
-@pytest.mark.parametrize("masked", [False, True], ids=["sharded keys", "gathered for a mask"])
 @pytest.mark.parametrize(
     "processor_cls", [ltx2.xFuserLTX2AudioVideoAttnProcessor, ltx2.xFuserLTX2PerturbedAttnProcessor]
 )
@@ -94,7 +93,7 @@ def test_each_block_clears_only_video_padding_and_resets_on_a_divisible_forward(
 @pytest.mark.parametrize("max_scores", [ltx2._MAX_SCORES, 1], ids=["at once", "query by query"])
 @torch.no_grad()
 def test_the_audio_attends_over_the_video_of_every_rank_without_its_padding(
-    monkeypatch, processor_cls, rope_type, masked, valid_len, max_scores
+    monkeypatch, processor_cls, rope_type, valid_len, max_scores
 ):
     monkeypatch.setattr(ltx2, "_MAX_SCORES", max_scores)
     world, shard = 4, 3
@@ -136,9 +135,7 @@ def test_the_audio_attends_over_the_video_of_every_rank_without_its_padding(
         norm_q=torch.nn.Identity(),
         norm_k=torch.nn.Identity(),
         to_out=[torch.nn.Identity(), torch.nn.Identity()],
-        prepare_attention_mask=lambda mask, length, batch: mask,
     )
-    mask = torch.zeros(4, 2, valid_len) if masked else None
     query_rotary_emb = (cos[..., :2, :], sin[..., :2, :])
     for _ in range(2):
         received, sent = sent or None, []
@@ -151,7 +148,6 @@ def test_the_audio_attends_over_the_video_of_every_rank_without_its_padding(
                     attn,
                     queries,
                     encoder_hidden_states=video[:, rows],
-                    attention_mask=mask,
                     query_rotary_emb=query_rotary_emb,
                     key_rotary_emb=(cos[..., rows, :], sin[..., rows, :]),
                 )
@@ -166,6 +162,8 @@ def test_the_audio_attends_over_the_video_of_every_rank_without_its_padding(
     for output in outputs:
         torch.testing.assert_close(output, expected)
         assert torch.equal(output, outputs[0])  # the ranks' audio streams stay the same
-    if not masked:
-        # The outputs and their weights, not the video.
-        assert [tuple(x.shape) for x in sent[0]] == [(1, 2, 2, 2, 8 + 1)]
+    # The outputs and their weights, not the video.
+    assert [tuple(x.shape) for x in sent[0]] == [(1, 2, 2, 2, 8 + 1)]
+
+    with pytest.raises(NotImplementedError, match="attention mask"):
+        processor(attn, queries, encoder_hidden_states=video[:, :shard], attention_mask=torch.zeros(2, 1, shard))

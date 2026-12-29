@@ -28,5 +28,11 @@ Begin with the model's cache preset before tuning the threshold. Compare output
 quality and [timings](benchmarking.md) against a run without caching. For
 supported methods by model, see [model capabilities](models.md).
 
+Cache-DiT's `scm_policy` sets how many denoising steps the cache may skip: `ultra` the
+most, then `fast`, `medium`, and `slow`. FLUX.3 klein base's preset uses `fast` with
+TaylorSeer. For quality-sensitive runs, pass `--cache_config '{"scm_policy": "medium"}'`.
+On eight MI355X it kept more fine detail at 1024x1024, and took 8% longer per image there
+and 10% longer at 2048x2048.
+
 To combine DBCache with reduced-resolution denoising, see
 [Spectral Progressive Diffusion](spectral_progressive_diffusion.md).

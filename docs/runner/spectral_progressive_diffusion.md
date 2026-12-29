@@ -61,7 +61,7 @@ discarded frequencies and can move expansion to a later denoising step.
 
 To add DBCache, use Cache-DiT 1.5.7, `--use_cfg_parallel`, and
 `--ulysses_degree 4` with Ring and PipeFusion disabled. The preset uses two
-probe blocks, threshold `0.16`, and disables TaylorSeer.
+probe blocks, threshold `0.16`, the `fast` step mask, and TaylorSeer.
 
 ## Calibrate a spectrum preset
 

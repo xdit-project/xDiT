@@ -127,7 +127,9 @@ FORMATS = [
     # variant, and dense_on defaults to gfx950 or gfx942, so each MX row also
     # sets dense_on: AITER has no gfx942 MX kernel and aborts the process there.
     MhaV4Format("F8F6",      Fmt.NATIVE_FP8,  Fmt.MXFP6,       GFX950, dense_on=GFX950),
-    MhaV4Format("MXFP6",     Fmt.MXFP6,       Fmt.NATIVE_FP8,  GFX950, dense_on=GFX950),
+    MhaV4Format("F6F8",      Fmt.MXFP6,       Fmt.NATIVE_FP8,  GFX950, dense_on=GFX950),
+    MhaV4Format("MXFP6",     Fmt.MXFP6,       Fmt.MXFP6,       GFX950, dense_on=GFX950),
+    # The same launch as MXFP6: kept because existing configurations name it.
     MhaV4Format("F6F6",      Fmt.MXFP6,       Fmt.MXFP6, dense_on=GFX950),
     MhaV4Format("F6F4",      Fmt.MXFP6,       Fmt.MXFP4,       GFX950, dense_on=GFX950),
     # MXFP4 Q/K with FP8 V is not a row AITER has; it rejects the combination.
@@ -184,7 +186,7 @@ class _KernelRow(Requirement):
 
 # Head dims each dense row's kernel serves on this GPU, by backend name. The kernel module fills it
 # from AITER's manifest when it is imported, at backend selection: AITER ships head dim 256 for some
-# rows on some architectures only (gfx950 BF16, MXFP8, MXFP6/MXFP6 and MXFP4), and an older AITER
+# rows on some architectures only (gfx950 BF16, MXFP8, MXFP6 and MXFP4), and an older AITER
 # for none. A row it has not answered for claims 128, which every row serves.
 SERVED_HEAD_DIMS: dict[str, tuple[int, ...]] = {}
 _BASE_HEAD_DIM = (128,)

@@ -148,6 +148,9 @@ def test_initialize_sets_up_every_parallel_vae_before_enabling_options(
                 vae_parallel_size=vae_parallel_size,
                 use_torch_compile=False,
                 cache_method=None,
+                ulysses_a2a="default",
+                ulysses_sdma_kernel_issue="auto",
+                ulysses_degree=1,
                 create_config=lambda: (self.engine, None),
             )
             self.loader = mock.Mock()
@@ -213,6 +216,9 @@ def test_initialize_routes_a_single_rank_decode_without_the_parallel_vae(monkeyp
                 vae_parallel_size=0,
                 use_torch_compile=False,
                 cache_method=None,
+                ulysses_a2a="default",
+                ulysses_sdma_kernel_issue="auto",
+                ulysses_degree=1,
                 create_config=lambda: (self.engine, None),
             )
             self.loader = mock.Mock()

@@ -50,6 +50,10 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | ✓ | — | ✓ | — | D |
 | [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | ✓ | ✓ | ✓ | — | ✓ | — | — | — | D |
 | [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | ✓ | ✓ | — | — | ✓ | — | — | — | D |
+| [Kandinsky-S2V-1.0-Lite](#model-kandinsky-s2v-1-0-lite) | ✓ | ✓ | ✓ | — | — | — | — | — | D |
+| [Kandinsky-S2V-1.0-Lite-distill](#model-kandinsky-s2v-1-0-lite-distill) | ✓ | ✓ | — | — | — | — | — | — | D |
+| [Kandinsky-S2V-1.0-Pro](#model-kandinsky-s2v-1-0-pro) | ✓ | ✓ | ✓ | — | — | — | — | — | D |
+| [Kandinsky-S2V-1.0-Pro-distill](#model-kandinsky-s2v-1-0-pro-distill) | ✓ | ✓ | — | — | — | — | — | — | D |
 | [Krea-2-Raw](#model-krea-2-raw) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
 | [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | — | — | — | ✓ | — | ✓ | — | D |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | — | ✓ | — | ✓ | — | ✓ | — | D+E |
@@ -117,6 +121,10 @@ not the entire model. Text FP8 is a separate opt-in for supported encoders.
 | [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | — | — | — | — | — | — | ✓ | ✓ |
 | [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | — | — | — | — | — | — | ✓ | ✓ |
+| [Kandinsky-S2V-1.0-Lite](#model-kandinsky-s2v-1-0-lite) | — | — | — | — | — | — | ✓ | — |
+| [Kandinsky-S2V-1.0-Lite-distill](#model-kandinsky-s2v-1-0-lite-distill) | — | — | — | — | — | — | ✓ | — |
+| [Kandinsky-S2V-1.0-Pro](#model-kandinsky-s2v-1-0-pro) | — | — | — | — | — | — | ✓ | — |
+| [Kandinsky-S2V-1.0-Pro-distill](#model-kandinsky-s2v-1-0-pro-distill) | — | — | — | — | — | — | ✓ | — |
 | [Krea-2-Raw](#model-krea-2-raw) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
@@ -189,6 +197,10 @@ scales, schedule, and DBCache settings.
 | [Ideogram-4.6](#model-ideogram-4-6) | ✓ | — | ✓ | — | ✓ | — |
 | [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | — | — | — | — | — | — |
 | [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | — | — | — | — | — | — |
+| [Kandinsky-S2V-1.0-Lite](#model-kandinsky-s2v-1-0-lite) | — | — | — | — | — | — |
+| [Kandinsky-S2V-1.0-Lite-distill](#model-kandinsky-s2v-1-0-lite-distill) | — | — | — | — | — | — |
+| [Kandinsky-S2V-1.0-Pro](#model-kandinsky-s2v-1-0-pro) | — | — | — | — | — | — |
+| [Kandinsky-S2V-1.0-Pro-distill](#model-kandinsky-s2v-1-0-pro-distill) | — | — | — | — | — | — |
 | [Krea-2-Raw](#model-krea-2-raw) | — | — | — | — | — | — |
 | [Krea-2-Turbo](#model-krea-2-turbo) | — | — | — | — | — | — |
 | [LingBot-Video-Dense](#model-lingbot-video-dense) | — | — | — | — | — | — |
@@ -261,6 +273,10 @@ Optional and task-specific inputs are labeled; check the source for image counts
 | <a id="model-ideogram-4-6"></a>[Ideogram-4.6](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/ideogram4_6.py) | `Ideogram-4.6`, `ideogram-ai/Ideogram-4.6-dev`, `ideogram-ai/Ideogram-4.6-dev-fp8` | Text; optional reference images (editing) | image | `source` |
 | <a id="model-kandinsky-6-0-pro"></a>[Kandinsky-6.0-Pro](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky6.py) | `Kandinsky-6.0-Pro`, `kandinskylab/Kandinsky-6.0-Pro-5s-Diffusers` | Text; optional image | video + audio | `source` |
 | <a id="model-kandinsky-6-0-pro-distill"></a>[Kandinsky-6.0-Pro-distill](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky6.py) | `Kandinsky-6.0-Pro-distill`, `kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers` | Text; optional image | video + audio | `source` |
+| <a id="model-kandinsky-s2v-1-0-lite"></a>[Kandinsky-S2V-1.0-Lite](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky_s2v.py) | `Kandinsky-S2V-1.0-Lite`, `kandinskylab/Kandinsky-S2V-1.0-Lite-Diffusers` | Image and speech, optional text | video + audio | `source` |
+| <a id="model-kandinsky-s2v-1-0-lite-distill"></a>[Kandinsky-S2V-1.0-Lite-distill](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky_s2v.py) | `Kandinsky-S2V-1.0-Lite-distill`, `kandinskylab/Kandinsky-S2V-1.0-Lite-distill-Diffusers` | Image and speech, optional text | video + audio | `source` |
+| <a id="model-kandinsky-s2v-1-0-pro"></a>[Kandinsky-S2V-1.0-Pro](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky_s2v.py) | `Kandinsky-S2V-1.0-Pro`, `kandinskylab/Kandinsky-S2V-1.0-Pro-Diffusers` | Image and speech, optional text | video + audio | `source` |
+| <a id="model-kandinsky-s2v-1-0-pro-distill"></a>[Kandinsky-S2V-1.0-Pro-distill](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/kandinsky_s2v.py) | `Kandinsky-S2V-1.0-Pro-distill`, `kandinskylab/Kandinsky-S2V-1.0-Pro-distill-Diffusers` | Image and speech, optional text | video + audio | `source` |
 | <a id="model-krea-2-raw"></a>[Krea-2-Raw](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/krea2.py) | `Krea-2-Raw`, `krea/Krea-2-Raw`, `krea/krea-2-raw` | Text | image | `0.39.0` |
 | <a id="model-krea-2-turbo"></a>[Krea-2-Turbo](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/krea2.py) | `Krea-2-Turbo`, `krea/Krea-2-Turbo`, `krea/krea-2-turbo` | Text | image | `0.39.0` |
 | <a id="model-lingbot-video-dense"></a>[LingBot-Video-Dense](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/runner_models/lingbot_video.py) | `LingBot-Video-Dense`, `robbyant/lingbot-video-dense-1.3b` | Text; optional image | video | Not declared |

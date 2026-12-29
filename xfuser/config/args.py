@@ -14,6 +14,7 @@ from xfuser.config.attention_a2a import (
     ATTENTION_A2A_OUTPUT_HOPS,
     ATTENTION_A2A_PROFILES,
     AttentionA2AConfig,
+    sol_input_is_packed_mx,
     sol_input_recipe,
 )
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
@@ -190,7 +191,7 @@ def _add_gemm_profile_args(parser) -> None:
         "--gemm_config",
         type=nullable_str,
         default=None,
-        help="Optional YAML file with advanced GEMM target or schedule settings.",
+        help="Optional YAML file with advanced GEMM target, schedule, or FP8 backend settings.",
     )
 
 
@@ -214,7 +215,8 @@ def _add_attention_a2a_args(parser) -> None:
         default="auto",
         help=(
             "Q/K Hadamard placement for Attention A2A. 'auto' uses the recipe "
-            "default (none for INT8, preprocess for the MX/FP8 profiles)."
+            "default (none for INT8, preprocess for the MX/FP8 profiles). "
+            "--pre_attention_monokernel takes auto or preprocess."
         ),
     )
     parser.add_argument(
@@ -228,7 +230,7 @@ def _add_attention_a2a_args(parser) -> None:
             "Ulysses all-to-all through MoRI. Requires a --gemm_quantization "
             "profile built from fp8, fp4, fp6, or a6w4. It serves any attention "
             "backend: with --attention_a2a none, or under --attention_a2a auto "
-            "for a backend without an input recipe such as Sol-Attn's MX rows, "
+            "for a backend without an input recipe such as a non-MHA-v4 one, "
             "the input takes the regular all-to-all and only the output hop runs."
         ),
     )
@@ -243,6 +245,26 @@ def _add_attention_a2a_args(parser) -> None:
             "--gemm_quantization int8 or fp6 and a dense MHA v4 backend with an Attention "
             "A2A input recipe; a configuration it cannot serve in every self-attention "
             "is refused."
+        ),
+    )
+    parser.add_argument(
+        "--post_attention_monokernel",
+        action="store_true",
+        help=(
+            "With --pre_attention_monokernel and --gemm_quantization fp6, also run the rest of each "
+            "Wan2.2 T2V block on AITER's A6W6 host GEMM: the attention output's exchange "
+            "and the output projection as one GEMM that starts once every peer's part has landed, "
+            "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
+            "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
+            "the residuals in the GEMM epilogues. With --use_torch_compile, the transformers compile block by block."
+        ),
+    )
+    parser.add_argument(
+        "--text_kv_cache",
+        action="store_true",
+        help=(
+            "With --post_attention_monokernel, keep each block's cross-attention K and V "
+            "of the text across the denoising steps of a generation."
         ),
     )
 
@@ -286,7 +308,7 @@ class xFuserArgs:
     # use_cuda_graph: bool = True
     use_parallel_vae: bool = False
     # with use_parallel_vae: "distvae" (DistVAE adapters) or "sharded" (row-sharded decode of the Wan,
-    # Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs on fused channels-last kernels,
+    # Qwen-Image, Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs on fused channels-last kernels,
     # xfuser/model_executor/layers/vae_sharded; falls back to DistVAE for other VAEs)
     parallel_vae_impl: str = "distvae"
     # halo rows of the sharded decode: "auto", "nccl", "sdma" or "sdma_kernel" (copies issued by a GPU kernel)
@@ -378,6 +400,8 @@ class xFuserArgs:
     attention_a2a_hadamard: str = "auto"
     attention_a2a_output: str = "none"
     pre_attention_monokernel: bool = False
+    post_attention_monokernel: bool = False
+    text_kv_cache: bool = False
     # Ulysses all-to-all transport (xfuser/model_executor/layers/usp_sdma.py). The head-group
     # count is None when not given (2 with --ulysses_a2a sdma), so an explicit one is checked.
     # kernel_issue is auto, on or off; a bool, its type before auto, is on or off.
@@ -389,6 +413,11 @@ class xFuserArgs:
     gemm_high_precision_module_patterns: Optional[str] = None
     gemm_high_precision_prefix_patterns: Optional[str] = None
     gemm_high_precision_suffix_patterns: Optional[str] = None
+    # --gemm_config only: "torchao" keeps TorchAO FP8 where AITER FP8 is the default (RDNA 4, gfx950).
+    fp8_gemm_backend: str = "auto"
+    # --gemm_config only: "per_token" quantizes FP8 text encoders with AITER's per-token GEMM where the transformer
+    # runs it (gfx950); "auto" gives them TorchAO's FP8 there.
+    fp8_text_encoder_backend: str = "auto"
     # Model runner specific
     num_iterations: int = 1
     determinism_check: int = 0
@@ -402,6 +431,7 @@ class xFuserArgs:
     warmup_calls: int = 0
     output_directory: str = "."
     input_images: Optional[List[str]] = None
+    input_audio: Optional[str] = None
     resize_input_images: bool = False
     prompt_upsampling: bool = False
     task: Optional[str] = None
@@ -537,6 +567,7 @@ class xFuserArgs:
         self._npu_sparse_attention_value_domain()
         self._npu_fast_attn_value_domain()
         self._validate_pre_attention_monokernel()
+        self._validate_post_attention_monokernel()
         if self.cache_method is None:
             if self.use_fbcache:
                 warnings.warn(
@@ -659,10 +690,10 @@ class xFuserArgs:
         self.attention_a2a = config.profile
         self.attention_a2a_hadamard = config.hadamard
         self.attention_a2a_output = config.output
-        if self.pre_attention_monokernel and config.hadamard != "auto":
+        if self.pre_attention_monokernel and config.hadamard not in ("auto", "preprocess"):
             raise ValueError(
-                "--pre_attention_monokernel takes --attention_a2a_hadamard auto (the recipe's placement); "
-                f"got {config.hadamard}"
+                "--pre_attention_monokernel takes --attention_a2a_hadamard auto (the recipe's placement) or preprocess "
+                f"(the Hadamard on every profile); got {config.hadamard}"
             )
         if not config.any_enabled:
             return
@@ -750,6 +781,15 @@ class xFuserArgs:
             )
         else:
             config.resolve_for_backend(self.attention_backend)
+        if self.solattn_tilt_rank > 0:
+            for backend in self._scheduled_attention_backends():
+                if sol_input_is_packed_mx(backend):
+                    raise ValueError(
+                        f"--solattn_tilt_rank {self.solattn_tilt_rank} does not run on attention backend {backend} "
+                        "over Attention A2A's input hop: the tilt needs the BF16 Q and K's block variances, which "
+                        "the hop's MXFP4 and MXFP6 operands do not carry. Use --solattn_tilt_rank 0, or "
+                        "--attention_a2a none, which --attention_a2a_output mori can accompany"
+                    )
 
     def _validate_attention_a2a_output(self) -> None:
         if self.attention_a2a_output == "none":
@@ -793,6 +833,28 @@ class xFuserArgs:
             raise ValueError(
                 f"--pre_attention_monokernel does not support {', '.join(moved)}: it keeps each layer's "
                 "packed column operand by the parameters' addresses, which these free and reuse"
+            )
+
+    def _validate_post_attention_monokernel(self) -> None:
+        if self.text_kv_cache and not self.post_attention_monokernel:
+            raise ValueError("--text_kv_cache requires --post_attention_monokernel")
+        if not self.post_attention_monokernel:
+            return
+        if not self.pre_attention_monokernel:
+            raise ValueError("--post_attention_monokernel requires --pre_attention_monokernel")
+        if not self.gemm_quantization_spec.is_pure("fp6"):
+            raise ValueError(
+                f"--post_attention_monokernel requires --gemm_quantization fp6; got {self.gemm_quantization_spec}"
+            )
+        if self.attention_a2a_output != "none":
+            raise ValueError(
+                "--post_attention_monokernel exchanges the attention output itself and does not "
+                "take --attention_a2a_output"
+            )
+        if self.enable_sequential_cpu_offload:
+            raise ValueError(
+                "--post_attention_monokernel does not support --enable_sequential_cpu_offload: "
+                "its GEMMs read the packed weights outside the layers' offload hooks"
             )
 
     @property
@@ -942,8 +1004,8 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image-2.1, "
-            "HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image, "
+            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only) and Wan encode.",
         )
         runtime_group.add_argument(
             "--parallel_vae_halo",
@@ -1360,14 +1422,14 @@ class xFuserArgs:
             "--parallel_vae_impl",
             choices=("distvae", "sharded"),
             default="distvae",
-            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image-2.1, "
-            "HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
+            help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image, "
+            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only) and Wan encode.",
         )
         parser.add_argument(
             "--parallel_vae_halo",
             choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
-            help="Halo-row transport of the sharded VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
+            help="Halo-row transport of the sharded VAE: SDMA copy engines (ROCm; sdma_kernel issues the "
             "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL). With "
             "--ulysses_a2a sdma at --ulysses_degree 2, SDMA copies are issued as the Ulysses ones "
             "(--ulysses_sdma_kernel_issue).",
@@ -1790,6 +1852,12 @@ class xFuserArgs:
             help="Path(s)/URL(s) to input image(s).",
         )
         parser.add_argument(
+            "--input_audio",
+            type=str,
+            default=None,
+            help="Path to an input audio file for models that accept audio conditioning.",
+        )
+        parser.add_argument(
             "--resize_input_images",
             default=False,
             action="store_true",
@@ -1961,7 +2029,7 @@ class xFuserArgs:
             help="Correct each pooled block of the AITER Sol backends with its leading RANK "
             "terms of Cov(v, k) q, on top of a second-order term on its logit, so a skipped "
             "block stands in for its keys more closely. 0 (default) keeps the block means. "
-            "Not served by aiter_mxfp6_sol, or on gfx942.",
+            "Not served by aiter_f6f8_sol, or on gfx942.",
         )
         parser.add_argument(
             "--sol_attn_tau",
@@ -2148,6 +2216,8 @@ class xFuserArgs:
             )
         if self.use_fp8_text_encoder and "fp8" not in spec.formats:
             raise ValueError("--use_fp8_text_encoder requires a gemm_quantization profile containing FP8.")
+        if self.fp8_text_encoder_backend != "auto" and not self.use_fp8_text_encoder:
+            raise ValueError("fp8_text_encoder_backend applies only with --use_fp8_text_encoder.")
         has_advanced_targets = (
             self.gemm_high_precision_targets != "model"
             or self.gemm_high_precision_module_patterns is not None
@@ -2156,6 +2226,8 @@ class xFuserArgs:
         )
         if has_advanced_targets and not spec.is_tiered:
             raise ValueError("Advanced GEMM target settings require a low/high --gemm_quantization profile.")
+        if self.fp8_gemm_backend != "auto" and not spec.is_pure("fp8"):
+            raise ValueError("fp8_gemm_backend applies only to --gemm_quantization fp8.")
         if self.use_hybrid_gemm_schedule and not spec.is_tiered:
             raise ValueError("Hybrid GEMM scheduling requires a low/high --gemm_quantization profile.")
         if self.hybrid_gemm_schedule is not None and self.num_hybrid_gemm_high_precision_steps is not None:
@@ -2241,6 +2313,8 @@ class xFuserArgs:
                 output=self.attention_a2a_output,
             ),
             pre_attention_monokernel=self.pre_attention_monokernel,
+            post_attention_monokernel=self.post_attention_monokernel,
+            text_kv_cache=self.text_kv_cache,
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,
                 head_groups=self.ulysses_sdma_head_groups,

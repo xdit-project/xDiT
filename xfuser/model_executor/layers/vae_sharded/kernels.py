@@ -5,7 +5,8 @@ conv) and one halo row above and below (the neighbouring ranks' rows, zeros at t
 conv runs without padding in H and with zero padding in W.
 
 - `conv_halo`: 3x3x3 or 3x3 conv over such a buffer. AITER's FlyDSL implicit-GEMM conv when available (tile hints
-  for the Wan widths when it supports them), else a Triton implicit-GEMM kernel.
+  for the Wan widths when it supports them), else a Triton implicit-GEMM kernel; the encoder's stride-2 3x3 conv
+  (after a (0, 1, 0, 1) zero pad) on the Triton kernel.
 - `norm_silu_into`: Wan RMS norm (+ SiLU) of a pixel-major tensor written into a (strided) buffer view;
   `affine_silu_into` the same with a per-channel scale and shift (a GroupNorm folded by `gn_stats` / `gn_affine`).
 - `up_conv2d_halo`: nearest-exact 2x upsample + 3x3 conv read straight from a haloed source (no 4x tensor).
@@ -118,14 +119,17 @@ def _conv_halo_kernel(
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
     TH: tl.constexpr,
+    STRIDE: tl.constexpr = 1,
 ):
     """OUT[t, h, w, :] = sum over (kt, kh, kw, cin) X[t + kt, h + kh, w + kw - PAD_W, cin] * Wt[(kt, kh, kw, cin), :];
     X is [T + KT - 1, H + 2, WIN, CIN] (history frames, halo rows), K order (kt, kh, kw, cin): the (kw, cin) span is
-    contiguous in X. PAD_W=1: WIN = W, zero padded by masks; PAD_W=0: WIN = W + 2, padded by the producer."""
+    contiguous in X. PAD_W=1: WIN = W, zero padded by masks; PAD_W=0: WIN = W + 2, padded by the producer.
+    STRIDE=2 (KT=1, PAD_W=0): X is [T, 2H + 2, WIN, CIN] and OUT[t, h, w] reads X[t, 1 + 2h + kh, 2w + kw]: the band's
+    rows and the halo row below, columns past WIN zero (a (0, 1, 0, 1) zero pad before a stride-2 conv)."""
     KTOT: tl.constexpr = KT * 9 * CIN
     SPAN: tl.constexpr = 3 * CIN
     TW: tl.constexpr = BLOCK_M // TH
-    H2 = H + 2
+    H2 = H * STRIDE + 2
     pid = tl.program_id(0)
     n_n: tl.constexpr = (COUT + BLOCK_N - 1) // BLOCK_N
     n_hb = tl.cdiv(H, TH)
@@ -139,7 +143,7 @@ def _conv_halo_kernel(
     m_ok = (h < H) & (w < W)
     offs_n = pn * BLOCK_N + tl.arange(0, BLOCK_N)
     n_ok = offs_n < COUT
-    base = (((tt + i * 0).to(tl.int64) * H2 + h) * WIN + (w - PAD_W)) * CIN
+    base = (((tt + i * 0).to(tl.int64) * H2 + (STRIDE - 1) + STRIDE * h) * WIN + (STRIDE * w - PAD_W)) * CIN
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     for k0 in range(0, KTOT, BLOCK_K):
         k = k0 + tl.arange(0, BLOCK_K)
@@ -147,7 +151,7 @@ def _conv_halo_kernel(
         kt = k // (9 * CIN)
         kh = (k // SPAN) % 3
         rem = k % SPAN
-        ww = w[:, None] + (rem // CIN)[None, :] - PAD_W
+        ww = STRIDE * w[:, None] + (rem // CIN)[None, :] - PAD_W
         ok = m_ok[:, None] & k_ok[None, :] & (ww >= 0) & (ww < WIN)
         a = tl.load(X + base[:, None] + ((kt * H2 + kh) * WIN * CIN + rem)[None, :], mask=ok, other=0.0)
         b = tl.load(Wt + k[:, None] * COUT + offs_n[None, :], mask=k_ok[:, None] & n_ok[None, :], other=0.0)
@@ -191,15 +195,20 @@ def _w2(weight):
     return _gemm_weight(weight, (2, 3, 4, 1, 0) if weight.dim() == 5 else (2, 3, 1, 0))
 
 
-def conv_halo(a, weight, bias, pad_w=True):
+def conv_halo(a, weight, bias, pad_w=True, stride=1):
     """a [T + taps - 1, Hb + 2, W, Cin] bf16 -> [T, Hb, W, Cout] bf16 (contiguous NDHWC); weight [Cout, Cin, taps, 3,
     3] (a causal 3D conv) or [Cout, Cin, 3, 3] (a 2D conv, one tap). pad_w=False: `a` carries its W padding
-    ([.., W + 2, Cin], written by the producer, e.g. replicated edges), else W is zero padded."""
+    ([.., W + 2, Cin], written by the producer, e.g. replicated edges), else W is zero padded.
+    stride=2 (2D weights): a (0, 1, 0, 1) zero pad and a stride-2 conv of the band, [T, Hb + 2, W, Cin] (Hb, W even)
+    -> [T, Hb / 2, W / 2, Cout]; reads the halo row below, not the one above."""
     fn, hints = _resolve_conv()
     cout = weight.shape[0]
     taps = weight.shape[2] if weight.dim() == 5 else 1
     T2, H2, win, cin = a.shape
     T, H, W = T2 - taps + 1, H2 - 2, win if pad_w else win - 2
+    if stride == 2:
+        assert taps == 1 and H % 2 == 0 and win % 2 == 0
+        T, H, W, pad_w, fn = T2, H // 2, win // 2, False, None  # our Triton kernel only
     choice = _pick_tile(cout, T * H * W)
     if fn is not None and choice != "triton":
         # splitk=1: left unset, the conv splits K over workgroups with atomic adds for small outputs (our small
@@ -227,6 +236,7 @@ def conv_halo(a, weight, bias, pad_w=True):
         int(pad_w),
         bias is not None,
         **m,
+        STRIDE=stride,
     )
     return out
 

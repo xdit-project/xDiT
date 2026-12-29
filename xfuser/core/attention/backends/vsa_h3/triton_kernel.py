@@ -101,12 +101,14 @@ if triton is not None:
         Same gather as the attention kernel, so pooling costs one read of the
         sequence rather than a read plus a full padded-buffer write.
         """
-        tile = tl.program_id(0)
+        # Widen before multiplying by strides. A single batch can fit in
+        # int32 even when its starting offset in the packed tensor does not.
+        tile = tl.program_id(0).to(tl.int64)
         batch_head = tl.program_id(1)
-        batch = batch_head // HEADS
-        head = batch_head % HEADS
+        batch = (batch_head // HEADS).to(tl.int64)
+        head = (batch_head % HEADS).to(tl.int64)
 
-        rows = tl.load(TILED_TO_PACKED + tile * TILE + tl.arange(0, TILE))
+        rows = tl.load(TILED_TO_PACKED + tile * TILE + tl.arange(0, TILE)).to(tl.int64)
         keep = rows < packed_seq_length
         values = tl.load(
             X + batch * stride_xz + head * stride_xh + rows[:, None] * stride_xm + tl.arange(0, HEAD_DIM)[None, :],

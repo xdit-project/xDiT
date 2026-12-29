@@ -518,6 +518,35 @@ def test_q_k_first_modules_are_reported_with_their_one_head_group(monkeypatch, r
     torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
 
 
+class _Block(torch.nn.Module):
+    def __init__(self, processor):
+        super().__init__()
+        self.attn = torch.nn.Module()
+        self.attn.processor, self.attn.qk_first = processor, False
+
+
+@pytest.mark.parametrize(("overlap_qkv", "world"), [(True, 8), (False, 8), (True, 1)])
+def test_prepare_sets_up_the_blocks_a_model_registers(monkeypatch, registered, overlap_qkv, world):
+    """Each block of a registered class, after its attention: the setup sees the SDMA processor."""
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=overlap_qkv, world=world)
+    monkeypatch.setattr(usp_sdma, "_BLOCKS", {})
+    monkeypatch.setattr(usp_sdma, "_prepare_grouped_qkv", lambda attn, world: True)
+    logged, seen = [], []
+    monkeypatch.setattr(usp_sdma, "log", lambda message, **kwargs: logged.append(message))
+    usp_sdma.sdma_block(_Block)(lambda block: seen.append(type(block.attn.processor)) or len(seen) == 1)
+    transformer = torch.nn.Module()
+    transformer.blocks = torch.nn.ModuleList([_Block(_Processor("a")), _Block(_Processor("b"))])
+    # Another class, even a subclass, is not the registered one.
+    transformer.other = type("Other", (_Block,), {})(_Processor("c"))
+    usp_sdma.prepare(SimpleNamespace(transformer=transformer), ["transformer"], cpu_offload=False)
+    if overlap_qkv and world > 1:
+        assert seen == [_SdmaProcessor, _SdmaProcessor]
+        # The second setup declined its block.
+        assert any("transformer: 1 blocks issue the work beside their attention" in m for m in logged), logged
+    else:
+        assert seen == []
+
+
 def test_q_k_first_v_projection_is_found_with_a_tensor_subclass_weight(monkeypatch, registered):
     """A quantizer may swap V's weight for a tensor subclass (torchao's Float8Tensor) that unwraps
     itself on its way into an op; the op finds the projection all the same."""
@@ -534,6 +563,49 @@ def test_q_k_first_v_projection_is_found_with_a_tensor_subclass_weight(monkeypat
     torch.testing.assert_close(usp_sdma.after(torch.empty(0), v, x), v(x), rtol=0, atol=0)
 
 
+class _CountedLinear(torch.nn.Linear):
+    """Counts the reads of its SDMA anchor."""
+
+    reads = 0
+
+    def __getattr__(self, name):
+        if name == "_xfuser_sdma_anchor":
+            _CountedLinear.reads += 1
+        return super().__getattr__(name)
+
+
+def test_a_projection_is_found_without_reading_every_registered_anchor(monkeypatch):
+    """The ops look a projection up on every call: once a lookup has mapped the anchors'
+    addresses, a lookup reads the anchor it finds alone, not every registered one."""
+    monkeypatch.setattr(usp_sdma, "_ORDERED", [])
+    modules = [_CountedLinear(4, 4) for _ in range(50)]
+    for module in modules:
+        usp_sdma.order(module)
+    x = torch.randn(3, 4)
+    anchor = usp_sdma._anchor(modules[-1])
+    usp_sdma._project(x, anchor)
+    monkeypatch.setattr(_CountedLinear, "reads", 0)
+    for _ in range(3):
+        torch.testing.assert_close(usp_sdma._project(x, anchor), modules[-1](x), rtol=0, atol=0)
+    assert _CountedLinear.reads == 3
+
+
+def test_a_projection_is_found_after_its_anchor_moves(monkeypatch):
+    """A loader or a move may replace an anchor after a lookup mapped its address: the old address
+    then finds no projection, and the new one finds the module's."""
+    monkeypatch.setattr(usp_sdma, "_ORDERED", [])
+    first, second = torch.nn.Linear(4, 4), torch.nn.Linear(4, 4)
+    for module in (first, second):
+        usp_sdma.order(module)
+    x = torch.randn(3, 4)
+    old = usp_sdma._anchor(first)
+    usp_sdma._project(x, old)
+    first._xfuser_sdma_anchor = torch.empty(1)
+    with pytest.raises(LookupError):
+        usp_sdma._project(x, old)
+    torch.testing.assert_close(usp_sdma._project(x, usp_sdma._anchor(first)), first(x), rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("sharded", [False, True])
 def test_mxfp6_q_k_v_are_grouped_only_when_whole_on_this_rank(sharded):
     """Under FSDP the packed weights are DTensors: such a module keeps its one projection."""
@@ -547,6 +619,49 @@ def test_mxfp6_q_k_v_are_grouped_only_when_whole_on_this_rank(sharded):
             linear.weight_packed.placements = ()
         setattr(attn, name, linear)
     assert (usp_sdma._mxfp6_qkv(attn) is None) == sharded
+
+
+def _fp8_linear(in_features, out_features, weight, scale):
+    """An AITER per-token FP8 linear holding `weight` and `scale` as if quantized, without AITER."""
+    from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
+
+    linear = xFuserFP8PerTokenLinear(in_features, out_features, bias=False)
+    linear.weight_fp8 = torch.nn.Parameter(weight.to(torch.float8_e4m3fn), requires_grad=False)
+    linear.register_buffer("weight_scale", scale.reshape(1, -1).float())
+    return linear
+
+
+def test_fp8_q_k_v_groups_take_their_rows_and_scales_in_the_plain_layout(monkeypatch):
+    """A head group's FP8 rows and their per-channel scales are those the BF16 grouping takes
+    from the same weights, in its order."""
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    torch.manual_seed(0)
+    weights = [torch.randn(32, 32).to(torch.float8_e4m3fn).float() for _ in range(3)]
+    scales = [torch.arange(32.0) + 100 * i for i in range(3)]
+
+    def attention(linears):
+        attn = torch.nn.Module()
+        attn.heads = 16
+        attn.to_q, attn.to_k, attn.to_v = linears
+        assert usp_sdma._prepare_grouped_qkv(attn, 8)
+        return attn
+
+    def plain(columns):
+        linears = [torch.nn.Linear(c.shape[1], 32, bias=False) for c in columns]
+        for linear, c in zip(linears, columns):
+            linear.weight.data.copy_(c)
+        return attention(linears)
+
+    fp8 = attention([_fp8_linear(32, 32, w, s) for w, s in zip(weights, scales)])
+    rows, scale_rows = plain(weights), plain([s[:, None] for s in scales])
+    assert fp8._xfuser_sdma_qkv_format == "fp8"
+    for g in range(2):
+        weight = getattr(fp8, f"_xfuser_sdma_qkv_w{g}")
+        assert weight.dtype == torch.float8_e4m3fn
+        torch.testing.assert_close(weight.float(), getattr(rows, f"_xfuser_sdma_qkv_w{g}"), rtol=0, atol=0)
+        torch.testing.assert_close(
+            getattr(fp8, f"_xfuser_sdma_qkv_s{g}"), getattr(scale_rows, f"_xfuser_sdma_qkv_w{g}").t(), rtol=0, atol=0
+        )
 
 
 @pytest.mark.parametrize(

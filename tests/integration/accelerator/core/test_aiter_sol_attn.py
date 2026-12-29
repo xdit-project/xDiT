@@ -5,7 +5,7 @@ and recovers the rest from pooled per-block K/V under the same online softmax, s
 costs its higher-order terms rather than all of its mass.
 
 Ten rows are built, differing only in how Q/K/V are quantized: bf16, bf16fp8, fp8, i8fp8, mxfp8,
-mxfp6 (MXFP6 Q/K with FP8 V), and the four MX-V rows f8f6, f6f6, f6f4 and mxfp4 on gfx950's FP6-P
+f6f8 (MXFP6 Q/K with FP8 V), and the four MX-V rows f8f6, mxfp6, f6f4 and mxfp4 on gfx950's FP6-P
 kernels. Where a test is
 about the mechanism rather than one row's precision it is parametrized over all of them, because
 the rows reach the kernel by different routes: MXFP8 has no raw entry point, and the block-scaled
@@ -24,11 +24,10 @@ from xfuser.core.attention.spec import AttentionBackendType, AttnCall
 
 pytestmark = pytest.mark.rocm
 
-ALL_RECIPES = ["bf16", "bf16fp8", "fp8", "i8fp8", "mxfp8", "f8f6", "mxfp6", "f6f6", "f6f4", "mxfp4"]
+ALL_RECIPES = ["bf16", "bf16fp8", "fp8", "i8fp8", "mxfp8", "f8f6", "f6f8", "mxfp6", "f6f4", "mxfp4"]
 
 # Each recipe's dense MHA v4 row: the same quantization over every block, so what is left in the
-# gap is the routing plus the pooled correction. f6f6 has none -- the dense table's MXFP6 row keeps
-# V in FP8, which is the mxfp6 row here -- so it is graded against fp32 only.
+# gap is the routing plus the pooled correction.
 DENSE_SIBLING = {
     "bf16": "AITER_BF16",
     "bf16fp8": "AITER_BF16FP8",
@@ -36,6 +35,7 @@ DENSE_SIBLING = {
     "i8fp8": "AITER_I8FP8",
     "mxfp8": "AITER_MXFP8",
     "f8f6": "AITER_F8F6",
+    "f6f8": "AITER_F6F8",
     "mxfp6": "AITER_MXFP6",
     "f6f4": "AITER_F6F4",
     "mxfp4": "AITER_MXFP4",
@@ -189,7 +189,7 @@ def test_sol_attn_drops_a_caller_alignment_pad():
         assert torch.equal(dropped, unpadded), f"dropping a {fill} pad did not reproduce attention over the real tokens"
 
 
-@pytest.mark.parametrize("recipe", ["bf16", "fp8", "mxfp6"])
+@pytest.mark.parametrize("recipe", ["bf16", "fp8", "f6f8"])
 def test_sol_attn_drops_a_query_pad_and_returns_zero_rows_for_it(recipe):
     """MiniMax-H3 pads its packed sequence on both sides. Its pad query rows share a tile with real
     rows, and routing picks one selection per tile, so they must not take part. The real rows have
@@ -416,6 +416,7 @@ _DENSE_SIBLING_TOLERANCE = {
     "i8fp8": 2e-3,
     "mxfp8": 2e-3,
     "f8f6": 2e-3,
+    "f6f8": 2e-3,
     "mxfp6": 2e-3,
     "f6f4": 2e-2,
     "mxfp4": 2e-2,
@@ -439,7 +440,7 @@ _MX_QK_COLLAPSE = pytest.mark.xfail(
 def _sibling_cases():
     for recipe in sorted(DENSE_SIBLING):
         for sharpness in (2.0, 4.0, 8.0):
-            marks = _MX_QK_COLLAPSE if sharpness == 8.0 and recipe in ("mxfp8", "f6f4", "mxfp4") else ()
+            marks = _MX_QK_COLLAPSE if sharpness == 8.0 and recipe in ("mxfp8", "mxfp6", "f6f4", "mxfp4") else ()
             yield pytest.param(recipe, sharpness, marks=marks, id=f"{recipe}-{sharpness:g}")
 
 
@@ -489,20 +490,19 @@ def test_every_sol_row_holds_its_dense_sibling_across_cluster_separations(recipe
 
 
 def test_the_all_mxfp6_row_holds_exact_attention():
-    """f6f6 has no dense sibling to be graded against, so it is graded against fp32, at the bound
-    its neighbours on either side meet: f8f6 shares its V and f6f4 its Q/K."""
-    _require_sol_recipe("f6f6")
+    """Against fp32, no further off than f6f4, which shares its Q/K and has a coarser V."""
+    _require_sol_recipe("mxfp6")
     from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
 
     query, key, value = _operands(seqlen=2048)
     reference = _fp32_attention(query, key, value)
     with torch.no_grad():
-        f6f6, _ = sol_attn_bhsd(query, key, value, beta=0.5, recipe="f6f6")
+        mxfp6, _ = sol_attn_bhsd(query, key, value, beta=0.5, recipe="mxfp6")
         f6f4, _ = sol_attn_bhsd(query, key, value, beta=0.5, recipe="f6f4")
 
-    assert torch.isfinite(f6f6).all()
+    assert torch.isfinite(mxfp6).all()
     # Same Q/K and a finer V than f6f4, so it may not land further from the truth.
-    assert _cosine(f6f6, reference) >= _cosine(f6f4, reference) - 1e-3
+    assert _cosine(mxfp6, reference) >= _cosine(f6f4, reference) - 1e-3
 
 
 # ---------------------------------------------------------------------------
@@ -536,31 +536,57 @@ def test_sol_attn_publishes_a_head_cost_without_changing_the_output(recipe):
     assert (cost_sink <= num_q_tiles * _kv_blocks(key, recipe)).all()
 
 
-@pytest.mark.parametrize("recipe", ["fp8", "i8fp8"])
+@pytest.mark.parametrize("recipe", ["fp8", "i8fp8", "mxfp8"])
 @pytest.mark.parametrize("valid", [1024, 1001])
 def test_prequantized_operands_reproduce_the_raw_path(recipe, valid):
     """Attention A2A's input hop quantizes Q/K/V with the recipe's own quantizers before the
-    exchange. Handed those codes, the prequantized entry point has to compute exactly what the raw
-    one computes from the bf16 operands, a trailing key pad dropped by length included."""
+    exchange. Handed those codes (and MXFP8's E8M0 scales), the prequantized entry point has to
+    compute exactly what the raw one computes from the bf16 operands, a trailing key pad dropped by
+    length included."""
     _require_sol_recipe(recipe)
-    from aiter.ops.mha_v4 import quantize_fp8, quantize_fp8_rotated, quantize_int8
-
-    from xfuser.core.attention.sparsity.sol import sol_attn_bhsd, sol_attn_bshd_prequantized
+    from xfuser.core.attention.sparsity import sol
 
     query, key, value = _operands()
-    quantize_qk = quantize_int8 if recipe == "i8fp8" else quantize_fp8_rotated
 
     def bshd(tensor):
         return tensor.permute(0, 2, 1, 3).contiguous()
 
     with torch.no_grad():
-        q, q_descale = quantize_qk(bshd(query))
-        k, k_descale = quantize_qk(bshd(key)[:, :valid])
-        v, v_descale = quantize_fp8(bshd(value)[:, :valid])
-        expected, _ = sol_attn_bhsd(query, key, value, beta=0.5, recipe=recipe, key_seqlen=valid)
-        out = sol_attn_bshd_prequantized(q, k, v, q_descale, k_descale, v_descale, recipe=recipe, beta=0.5)
+        operands = sol._quantize(
+            sol._RECIPES[recipe], bshd(query), bshd(key)[:, :valid], bshd(value)[:, :valid], query.shape[-1] ** -0.5
+        )
+        (q, q_descale, _), (k, k_descale, _), (v, v_descale, _) = operands
+        expected, _ = sol.sol_attn_bhsd(query, key, value, beta=0.5, recipe=recipe, key_seqlen=valid)
+        out = sol.sol_attn_bshd_prequantized(q, k, v, q_descale, k_descale, v_descale, recipe=recipe, beta=0.5)
 
     assert torch.equal(out.permute(0, 2, 1, 3), expected)
+
+
+@pytest.mark.parametrize("recipe", ["f8f6", "f6f8", "mxfp6", "f6f4", "mxfp4"])
+@pytest.mark.parametrize("valid", [1024, 1001])
+def test_prequantized_mx_operands_take_aiters_route_as_they_came(recipe, valid):
+    """A row with an MXFP4 or MXFP6 operand routes and pools on the codes inside AITER, so xDiT's
+    part is the hand-over: the codes and scales untouched, with the call's beta, the row's tile and
+    the head dim's softmax scale, which the input hop folds into an MX Q."""
+    _require_sol_recipe(recipe)
+    from xfuser.core.attention.sparsity import sol
+
+    reason = sol.sol_attn_prequantized_unavailable(recipe)
+    if reason is not None:
+        pytest.skip(reason)
+    query, key, value = (tensor.permute(0, 2, 1, 3).contiguous() for tensor in _operands())
+    row = sol._RECIPES[recipe]
+    qk_format = sol._format(row.qk_format)
+
+    with torch.no_grad():
+        operands = sol._quantize(row, query, key[:, :valid], value[:, :valid], query.shape[-1] ** -0.5)
+        (q, q_descale, _), (k, k_descale, _), (v, v_descale, _) = operands
+        expected = sol._AITER.prequantized(
+            q, k, v, q_descale, k_descale, v_descale, qk_format, qk_format, sol._format(row.v_format), beta=0.5
+        )
+        out = sol.sol_attn_bshd_prequantized(q, k, v, q_descale, k_descale, v_descale, recipe=recipe, beta=0.5)
+
+    assert torch.equal(out, expected)
 
 
 @pytest.mark.parametrize(
@@ -708,7 +734,7 @@ def test_a_scheduled_beta_routes_exactly_as_the_same_number_would(monkeypatch):
     assert torch.equal(from_flag, from_schedule), "same threshold, so the output must be identical"
 
 
-@pytest.mark.parametrize("recipe", ["fp8", "mxfp6"])
+@pytest.mark.parametrize("recipe", ["fp8", "f6f8"])
 def test_a_scheduled_beta_reaches_the_raw_entry_point_as_the_float_would(monkeypatch, recipe):
     """With no cost sink the call goes to aiter's raw mha_v4_sol, which then takes the scheduled
     beta as a 0-d device tensor. Eager and under fullgraph it has to route as the float does, and
@@ -936,7 +962,7 @@ def test_the_capped_term_and_the_tilt_run_on_every_row_that_has_them(recipe, til
     assert out.shape == query.shape and torch.isfinite(out).all()
 
 
-@pytest.mark.parametrize("recipe", ["bf16", "fp8", "f6f6"])
+@pytest.mark.parametrize("recipe", ["bf16", "fp8", "mxfp6"])
 def test_the_tilt_recovers_what_the_capped_term_leaves(recipe):
     """With V moving with K inside a block, a block's mean value alone misses Cov(v, k) q."""
     _require_sol_recipe(recipe)
@@ -956,7 +982,7 @@ def test_the_tilt_recovers_what_the_capped_term_leaves(recipe):
 
 
 # MXFP6 K's compiled path differs from eager in the low bits even without the tilt.
-_TILT_TOLERANCE = {"f6f6": 1e-1, "f6f4": 1e-1, "mxfp4": 1e-1}
+_TILT_TOLERANCE = {"mxfp6": 1e-1, "f6f4": 1e-1, "mxfp4": 1e-1}
 
 
 @pytest.mark.parametrize("recipe", TILT_RECIPES)
@@ -984,7 +1010,7 @@ def test_the_capped_term_and_the_tilt_hold_one_graph(recipe, options):
         assert torch.equal(compiled, eager)
 
 
-@pytest.mark.parametrize("recipe", ["bf16", "fp8", "f8f6", "f6f6"])
+@pytest.mark.parametrize("recipe", ["bf16", "fp8", "f8f6", "mxfp6"])
 def test_the_compiled_tilt_is_not_the_capped_term_alone(recipe):
     """A tilt whose planes 1..rank were dropped would leave only the capped term."""
     _require_sol_recipe(recipe)
@@ -1032,7 +1058,7 @@ def _require_hd256(recipe):
 
 
 # The hd256 rows' distance from themselves with every tile exact, as _DENSE_SIBLING_TOLERANCE.
-_HD256_EXACT_TOLERANCE = {"bf16": 1e-6, "mxfp8": 2e-3, "f6f6": 2e-3, "mxfp4": 2e-2}
+_HD256_EXACT_TOLERANCE = {"bf16": 1e-6, "mxfp8": 2e-3, "mxfp6": 2e-3, "mxfp4": 2e-2}
 
 
 @pytest.mark.parametrize("recipe", HD256_RECIPES)
@@ -1142,7 +1168,7 @@ def test_an_hd256_call_is_refused_on_a_recipe_without_an_hd256_row():
         sol_attn_bhsd(query, key, value, recipe="fp8")
 
 
-@pytest.mark.parametrize("recipe", ["mxfp8", "f6f6", "mxfp4"])
+@pytest.mark.parametrize("recipe", ["mxfp8", "mxfp6", "mxfp4"])
 def test_the_hd256_block_size_is_accepted_at_selection_and_refused_by_an_hd128_call(recipe):
     """gfx950's hd256 MX rows are 256x64, their hd128 rows 256x128 and 64x64: Ideogram can name its
     rows' geometry, and a model at head dim 128 is still refused it, by its first call."""

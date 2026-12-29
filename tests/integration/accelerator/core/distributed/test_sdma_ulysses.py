@@ -979,7 +979,7 @@ def _assert_pack_engages(attn, make, generator, device, world_size, head_groups)
         assert packed is None, "the FlyDSL pack took a call on an architecture it does not serve"
 
 
-def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp6=False):
+def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, quantized=None):
     import torch.distributed as dist
     from types import SimpleNamespace
 
@@ -1014,16 +1014,18 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
         attn = Attention(256, 6 * world_size).to(device, torch.bfloat16)
         if fused:
             attn.keep_norms_in_fp32()
-        if mxfp6:
+        if quantized is not None:
+            from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
             from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
+            linear_type = {"mxfp6": xFuserMXFP6Linear, "fp8": xFuserFP8PerTokenLinear}[quantized]
             for name in ("to_q", "to_k", "to_v"):
                 linear = getattr(attn, name)
-                quantized = xFuserMXFP6Linear(linear.in_features, linear.out_features, device=device)
-                quantized.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
-                setattr(attn, name, quantized)
+                layer = linear_type(linear.in_features, linear.out_features, device=device)
+                layer.load_and_quantize_weights(linear.weight.detach(), linear.bias.detach())
+                setattr(attn, name, layer)
         generator = torch.Generator(device=device).manual_seed(rank)
-        for groups, transposed in ((2, False), (3, False)) + (() if mxfp6 else ((2, True),)):
+        for groups, transposed in ((2, False), (3, False)) + (() if quantized else ((2, True),)):
             if transposed:
                 # As the runner stores them on gfx942.
                 transpose_plain_linears(attn)
@@ -1031,7 +1033,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
                 usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
                 assert attn._xfuser_sdma_qkv_layout[0] == world_size
                 assert attn._xfuser_sdma_qkv_transposed == transposed
-                assert attn._xfuser_sdma_qkv_mxfp6 == mxfp6, "the Q/K/V linears were split as the wrong kind"
+                assert attn._xfuser_sdma_qkv_format == quantized, "the Q/K/V linears were split as the wrong kind"
                 if fused:
                     _assert_pack_engages(attn, make, generator, device, world_size, groups)
                 for compiled in (False, True):
@@ -1045,9 +1047,10 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, mxfp
                         expected = plain(attn, x, rotary)
                         _configure("sdma", groups, overlap_qkv=True)
                         # Each group's GEMM (MXFP6 too) computes its rows of the whole projection
-                        # exactly. Compiled, the norm stays in fp32 where the eager reference rounds
-                        # to bf16 in between; the FlyDSL pack rounds once, after its fp32 rotation,
-                        # with a fast rsqrt: differences of a bf16 step.
+                        # exactly; a wider FP8 group's may take another hipBLASLt kernel, with bf16
+                        # rounding differences. Compiled, the norm stays in fp32 where the eager
+                        # reference rounds to bf16 in between; the FlyDSL pack rounds once, after its
+                        # fp32 rotation, with a fast rsqrt. rtol 1.6e-2 allows two to four bf16 steps.
                         torch.testing.assert_close(
                             actual,
                             expected,
@@ -1074,7 +1077,20 @@ def test_grouped_qkv_projection_takes_mxfp6_linears(accelerator_ranks, kernel_is
     arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
     if arch != "gfx950":
         pytest.skip(f"AITER's MXFP6 GEMM requires gfx950, found {arch}")
-    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, True))
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, "mxfp6"))
+
+
+def test_grouped_qkv_projection_takes_fp8_per_token_linears(accelerator_ranks, kernel_issue):
+    import importlib.util
+
+    import torch
+
+    if importlib.util.find_spec("aiter") is None or not torch.cuda.is_available():
+        pytest.skip("requires AITER on a ROCm device")
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch != "gfx950":
+        pytest.skip(f"AITER's per-token FP8 linear is selected on gfx950, found {arch}")
+    accelerator_ranks(_grouped_qkv_worker, world_size=4, timeout=900, args=(kernel_issue, False, "fp8"))
 
 
 def _grouped_fp8_worker(rank, world_size, init_method, kernel_issue, fused):
@@ -1296,6 +1312,176 @@ def _grouped_call_order_worker(rank, world_size, init_method):
 
 def test_a_grouped_call_opens_after_the_previous_one_finishes(accelerator_ranks):
     accelerator_ranks(_grouped_call_order_worker, world_size=4, timeout=600)
+
+
+def _flux3_wrapper(stock, device):
+    import torch
+
+    from xfuser.model_executor.models.transformers.transformer_flux3 import xFuserFlux3Transformer2DWrapper
+
+    wrapper = xFuserFlux3Transformer2DWrapper.from_config(stock.config)
+    wrapper.load_state_dict(stock.state_dict())
+    return wrapper.to(device, torch.bfloat16).eval()
+
+
+def _flux3_inputs(generator, device, text_len=7, grid=(8, 12)):
+    import torch
+
+    def ids(height, width):
+        mesh = torch.meshgrid(
+            torch.arange(1), torch.arange(height), torch.arange(width), torch.tensor([0]), indexing="ij"
+        )
+        return torch.stack(mesh, dim=-1).reshape(-1, 4).float()
+
+    text_ids = torch.stack([torch.zeros(text_len)] * 3 + [torch.arange(text_len).float()], dim=-1)
+    return {
+        "hidden_states": torch.randn(1, grid[0] * grid[1], 8, generator=generator, device=device).bfloat16(),
+        "encoder_hidden_states": torch.randn(1, text_len, 32, generator=generator, device=device).bfloat16(),
+        "timestep": torch.rand(1, generator=generator, device=device),
+        "img_ids": ids(*grid).to(device),
+        "txt_ids": text_ids.to(device),
+    }
+
+
+@contextlib.contextmanager
+def _transport_log():
+    """Record the transport's sends ("send", with "last" on a call's last) and waits (with their
+    channel), as the ops issue them."""
+    from xfuser.core.distributed.sdma import transport
+
+    log, send, wait = [], transport.Call.send, transport.Call.wait
+
+    def logged_send(self, route, src, stream, last=False):
+        log.append(("send", "last") if last else ("send",))
+        return send(self, route, src, stream, last)
+
+    def logged_wait(self, channel, stream, last=False):
+        log.append(("wait", channel))
+        return wait(self, channel, stream, last)
+
+    transport.Call.send, transport.Call.wait = logged_send, logged_wait
+    try:
+        yield log
+    finally:
+        transport.Call.send, transport.Call.wait = send, wait
+
+
+def _flux3_feed_forward_worker(rank, world_size, init_method, kernel_issue):
+    from types import SimpleNamespace
+    from unittest import mock
+
+    import torch
+    import torch.distributed as dist
+    from diffusers.models.transformers.transformer_flux3 import Flux3Transformer2DModel
+
+    from xfuser.core.distributed import get_runtime_state
+    from xfuser.core.distributed.sdma.ulysses import MAX_HEAD_GROUPS
+    from xfuser.model_executor.layers import usp_sdma
+
+    with (
+        _ranks(rank, world_size, init_method, compiled=True) as device,
+        torch.no_grad(),
+        torch._dynamo.config.patch(recompile_limit=64),
+    ):
+        _OPTIONS["kernel_issue"] = kernel_issue
+        # Without a pipeline there is no denoising schedule to advance, but the wrapper's forward asks to.
+        get_runtime_state().increment_step_counter = lambda: None
+        torch.manual_seed(0)  # the same weights on every rank
+        stock = Flux3Transformer2DModel(
+            in_channels=8,
+            cond_in_channels=8,
+            num_layers=1,
+            num_single_layers=1,
+            attention_head_dim=128,
+            num_attention_heads=16,
+            joint_attention_dim=32,
+            timestep_channels=32,
+            axes_dims_rope=(32, 32, 32, 32),
+            flow_map=False,
+        )
+        # `beside`: as prepared; `after`: the attention grouped alike, the feed-forward after it.
+        models = {name: _flux3_wrapper(stock, device) for name in ("beside", "after")}
+        _configure("sdma", 2, overlap_qkv=True)
+        usp_sdma.prepare(SimpleNamespace(transformer=models["beside"]), ["transformer"], cpu_offload=False)
+        with mock.patch.object(usp_sdma, "_BLOCKS", {}):
+            usp_sdma.prepare(SimpleNamespace(transformer=models["after"]), ["transformer"], cpu_offload=False)
+        blocks = [m for m in models["beside"].modules() if type(m).__name__.startswith("Flux3") and hasattr(m, "ff")]
+        assert len(blocks) == 4 and all("forward" in vars(b) for b in blocks), "every block was set up"
+        assert not any("forward" in vars(m) for m in models["after"].modules())
+
+        # The blocks whose attention takes the grouped path; the text block's runs whole on every rank.
+        log = None
+        for block in (*models["beside"].mode_blocks["image"], *models["beside"].single_transformer_blocks):
+            block.ff.linear_in.register_forward_hook(lambda *args: None if log is None else log.append(("gate-up",)))
+            block.ff.linear_out.register_forward_hook(lambda *args: None if log is None else log.append(("down",)))
+
+        def check_order(events, call):
+            # Per such attention: the gate-up GEMM after the call's last send and before the waits
+            # for the inputs; the down GEMM after the last output send and before the waits for
+            # the peers' outputs.
+            for kind, around in (
+                ("gate-up", [("send",), ("gate-up",), ("wait", 0)]),
+                ("down", [("send", "last"), ("down",), ("wait", MAX_HEAD_GROUPS)]),
+            ):
+                found = [i for i, e in enumerate(events) if e == (kind,)]
+                assert len(found) == 2, f"{call}: {events}"
+                assert all(events[i - 1 : i + 2] == around for i in found), f"{call}: {events}"
+
+        def run(inputs, graphs=False):
+            nonlocal log
+            outputs, events = {}, []
+            for name, model in models.items():
+                with _transport_log() as transport_events:
+                    log = transport_events if name == "beside" else None
+                    if graphs:
+                        torch.compiler.cudagraph_mark_step_begin()
+                    outputs[name] = model(**inputs).sample.clone()
+                    log = None
+                if name == "beside":
+                    events = list(transport_events)
+            difference = (outputs["beside"].float() - outputs["after"].float()).abs().max().item()
+            return torch.equal(outputs["beside"], outputs["after"]), difference, events
+
+        generator = torch.Generator(device=device).manual_seed(rank)
+        # Over the default all-to-all with the same layout: no waits, the same output.
+        with _configured("packed", 2, overlap_qkv=True):
+            equal, difference, _ = run(_flux3_inputs(generator, device))
+            assert equal, f"packed: max difference {difference}"
+        options = usp_sdma.compile_kwargs("reduce-overhead", models["beside"])
+        graphs = bool((options["options"] or {}).get("triton.cudagraphs"))
+        assert graphs == kernel_issue, options
+        for compiled in (False, True):
+            if compiled:
+                # As the runner compiles FLUX.3: block by block.
+                for model in models.values():
+                    for blocks_list in (
+                        model.txt_mode_blocks,
+                        model.mode_blocks["image"],
+                        model.mode_blocks["image_cond"],
+                        model.single_transformer_blocks,
+                    ):
+                        for index in range(len(blocks_list)):
+                            blocks_list[index] = torch.compile(blocks_list[index], **options)
+            # Graphs warm up, record, then replay, each call with new data.
+            for call in range(4):
+                equal, difference, events = run(_flux3_inputs(generator, device), graphs and compiled)
+                assert equal, f"compiled {compiled}, call {call}: max difference {difference}"
+                # A warm-up run and the capture run the ops' host code; a replay runs none.
+                replayed = graphs and compiled and call >= 2
+                assert (not events) == replayed, f"compiled {compiled}, call {call}: {events}"
+                if not replayed:
+                    check_order(events, f"compiled {compiled}, call {call}")
+        dist.barrier()
+
+
+@pytest.mark.parametrize("world_size", [4, 8])
+def test_flux3_feed_forward_issued_beside_the_exchange_matches_it_issued_after(
+    accelerator_ranks, kernel_issue, world_size
+):
+    """FLUX.3 blocks set up by `prepare` issue their feed-forward after the attention's last send:
+    bit for bit the output of the feed-forward issued after the attention, eager, compiled as the
+    runner compiles them and, kernel-issued, replayed from CUDA graphs."""
+    accelerator_ranks(_flux3_feed_forward_worker, world_size=world_size, timeout=1500, args=(kernel_issue,))
 
 
 def _lost_flag_worker(rank, world_size, init_method, first_mode, kernel_issue):

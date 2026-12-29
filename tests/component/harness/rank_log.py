@@ -130,6 +130,21 @@ def end_rank(code: int, writer: RankLogWriter | None = None) -> NoReturn:
         os._exit(code)
 
 
+def exception_texts(exception: BaseException) -> tuple[str, str | None]:
+    """Return the texts of `exception` for the rank log: `<type>: <message>` and the formatted traceback with the notes.
+
+    Never raises. The first text is only `<type>` if `str()` of the exception raises. The second one is `None` if the
+    format of the traceback raises (_facts/format-exception-failures.md); the record then has no `traceback`.
+    """
+    text = type(exception).__name__
+    with suppress(BaseException):
+        text = f"{text}: {exception}"
+    traceback_text = None
+    with suppress(BaseException):
+        traceback_text = "".join(traceback.format_exception(exception))
+    return text, traceback_text
+
+
 def end_with_exception(exception: BaseException, writer: RankLogWriter | None = None) -> NoReturn:
     """Report `exception` on stderr and, if `writer` is open, in the rank log, and end the process with exit code 1.
 
@@ -137,14 +152,10 @@ def end_with_exception(exception: BaseException, writer: RankLogWriter | None = 
     (instance_a_2_7.md: 2.7.3).
     """
     try:
-        text = type(exception).__name__
-        # str() of the exception can raise, and then the type alone is the text.
-        with suppress(BaseException):
-            text = f"{text}: {exception}"
+        text, traceback_text = exception_texts(exception)
         fields = {"exception": text}
-        # The format can raise too (_facts/format-exception-failures.md), and then the record has no `traceback`.
-        with suppress(BaseException):
-            fields["traceback"] = "".join(traceback.format_exception(exception))
+        if traceback_text is not None:
+            fields["traceback"] = traceback_text
         # stderr comes before the record, because a failed write of the record ends the process.
         with suppress(BaseException):
             print(fields.get("traceback", f"{text}\n"), end="", file=sys.stderr)

@@ -10,7 +10,7 @@ import types
 import pytest
 
 from harness import rank_log
-from harness.rank_log import RankLogWriter, record_line
+from harness.rank_log import RankLogWriter, exception_texts, record_line
 from harness.testing.import_probe import probe_imports
 
 
@@ -264,6 +264,48 @@ def test_start_of_phase_run_sets_duration_excluded_to_zero(tmp_path, writer, clo
     writer.start_phase("run")
 
     assert without_timestamp(read_records(tmp_path))[-1] == {"phase": "run", "duration_excluded": 0.0}
+
+
+# exception_texts()
+
+
+def test_exception_texts_are_the_message_and_the_traceback_with_the_notes():
+    def failing_function():
+        raise RuntimeError("the message")
+
+    with pytest.raises(RuntimeError) as caught:
+        failing_function()
+    caught.value.add_note("the note")
+
+    text, traceback_text = exception_texts(caught.value)
+
+    assert text == "RuntimeError: the message"
+    assert traceback_text.startswith("Traceback (most recent call last):\n")
+    assert "in failing_function\n" in traceback_text
+    assert traceback_text.endswith("RuntimeError: the message\nthe note\n")
+
+
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+def test_exception_texts_of_an_exception_with_a_failing_str(error):
+    class Unprintable(Exception):
+        def __str__(self):
+            raise error
+
+    text, traceback_text = exception_texts(Unprintable())
+
+    assert text == "Unprintable"
+    # The format of the traceback has its own replacement for the message.
+    assert "Unprintable: " in traceback_text
+
+
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+def test_exception_texts_without_a_traceback_that_cannot_be_formatted(error):
+    class Unformattable(Exception):
+        @property
+        def __cause__(self):
+            raise error
+
+    assert exception_texts(Unformattable("the message")) == ("Unformattable: the message", None)
 
 
 # The ends of the process. They run in a child process, because os._exit() ends the process, and a replacement that

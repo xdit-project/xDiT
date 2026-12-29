@@ -135,6 +135,33 @@ def test_hybrid_schedule_starts_over_with_every_run(monkeypatch):
     assert run(4) == [bf16, bf16, mxfp8, mxfp8]
 
 
+@pytest.mark.parametrize("use_parallel_vae", [False, True])
+def test_parallel_vae_creates_its_group_and_keeps_the_generic_vae_code_out(monkeypatch, use_parallel_vae):
+    """The base runner reads the VAE group with --use_parallel_vae, and would wrap ``pipe.vae``, the encoder."""
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.distributed import parallel_state
+    from xfuser.model_executor.models.runner_models import magi2_base
+
+    class Stop(Exception):
+        pass
+
+    def initialize(**kwargs):
+        raise Stop(kwargs["use_parallel_vae"])
+
+    monkeypatch.setattr(dist, "get_world_size", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "set_device", lambda device: None)
+    monkeypatch.setattr(magi2_base, "get_world_group", lambda: type("Group", (), {"local_rank": 0}))
+    monkeypatch.setattr(parallel_state, "model_parallel_is_initialized", lambda: False)
+    monkeypatch.setattr(parallel_state, "initialize_model_parallel", initialize)
+    model = _build(use_parallel_vae=use_parallel_vae)
+    with pytest.raises(Stop, match=str(use_parallel_vae)):
+        model._load_model()
+    model.pipe = type("Pipe", (), {"vae": object()})()
+    assert model._decoding_vaes() == []
+
+
 def test_hybrid_schedule_refuses_a_backend_without_a_log_sum_exp():
     with pytest.raises(ValueError, match="does not support attention backend"):
         _hybrid(hybrid_attn_schedule="aiter_bf16,sdpa")

@@ -345,23 +345,15 @@ _SINKHORN_EPS = 1e-12
 
 
 @_pointwise
-def _mhc_mix_in(s: torch.Tensor, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Streams s [T, n, c] and logits h [T, 2n + n * n] -> (h_post [T, n], h_res [T, n, n], branch input [T, c])."""
-    T, n = s.shape[0], s.shape[1]
+def _mhc_weights(h: torch.Tensor, n: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Logits h [T, 2n + n * n] -> bf16 (h_pre [T, n], h_post [T, n], h_res [T, n, n])."""
+    T = h.shape[0]
     pre, post, res = h.split([n, n, n * n], dim=-1)
     m = torch.softmax(res.view(T, n, n), dim=-1) + _SINKHORN_EPS
     for _ in range(_SINKHORN_ITERS):
         m = m / (m.sum(dim=-2, keepdim=True) + _SINKHORN_EPS)
         m = m / (m.sum(dim=-1, keepdim=True) + _SINKHORN_EPS)
-    mixed = (torch.sigmoid(pre).to(s.dtype).float()[..., None] * s.float()).sum(1)
-    return (2 * torch.sigmoid(post)).to(s.dtype), m.to(s.dtype), mixed.to(s.dtype)
-
-
-@_pointwise
-def _mhc_mix_out(s: torch.Tensor, out: torch.Tensor, h_post: torch.Tensor, h_res: torch.Tensor) -> torch.Tensor:
-    """sum_j h_res[i, j] * s[j] + h_post[i] * out, [T, n, c]."""
-    mixed = (h_res.float()[..., None] * s.float()[:, None]).sum(2)
-    return (mixed + h_post.float()[..., None] * out.float()[:, None]).to(s.dtype)
+    return torch.sigmoid(pre).bfloat16(), (2 * torch.sigmoid(post)).bfloat16(), m.bfloat16()
 
 
 class HyperConnection(nn.Module):
@@ -378,11 +370,16 @@ class HyperConnection(nn.Module):
     def pre(self, s: torch.Tensor, ctx: ForwardContext) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Streams s [T, n, c] -> (h_post [T, n], h_res [T, n, n], branch input [T, c]), all in s's dtype."""
         x = rms_norm(s.flatten(1), None, [], 1e-6, torch.float32)
-        return _mhc_mix_in(s, self.proj(x, ctx.sizes) + self.bias)
+        from .mhc import mix_in
+
+        h_pre, h_post, h_res = _mhc_weights(self.proj(x, ctx.sizes) + self.bias, self.n)
+        return h_post, h_res, mix_in(s, h_pre)
 
     @staticmethod
     def post(s: torch.Tensor, out: torch.Tensor, h_post: torch.Tensor, h_res: torch.Tensor) -> torch.Tensor:
-        return _mhc_mix_out(s, out, h_post, h_res)
+        from .mhc import mix_out
+
+        return mix_out(s, out, h_post, h_res)
 
 
 class TransformerLayer(nn.Module):

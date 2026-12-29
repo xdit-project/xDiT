@@ -148,7 +148,9 @@ class xFuserMagi2BaseModel(xFuserModel):
         torch.cuda.set_device(device)
         if not model_parallel_is_initialized():
             # The runtime state would do it after loading, but each rank loads only its own experts.
-            initialize_model_parallel(sequence_parallel_degree=degree, ulysses_degree=degree)
+            initialize_model_parallel(
+                sequence_parallel_degree=degree, ulysses_degree=degree, use_parallel_vae=self.config.use_parallel_vae
+            )
         checkpoint = snapshot_download(self.settings.model_name)
         transformer = loading.load_model(ModelConfig(), checkpoint, device)
         video_decoder = None
@@ -198,6 +200,9 @@ class xFuserMagi2BaseModel(xFuserModel):
 
     def _set_eval_mode(self) -> None:
         pass  # the loaders do
+
+    def _decoding_vaes(self) -> list:
+        return []  # the pipeline spreads the video decoder's windows over the ranks itself
 
     def _enable_options(self) -> None:
         pass  # --enable_model_cpu_offload is applied while loading: it keeps the text encoder on the host

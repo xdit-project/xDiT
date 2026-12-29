@@ -122,17 +122,30 @@ def test_routed_experts(monkeypatch, d_head, rows):
     assert _rel(out.view_as(expected), expected) < 2e-2
 
 
-def test_compiled_pointwise_chains_match_eager():
+@pytest.mark.parametrize("width", [64, 512, 1300])
+def test_hyper_connection_kernels(width):
+    """Exactly the FP32 sums they stand for, rounded once, at widths below, at and across the kernels' tile."""
+    from xfuser.model_executor.models.magi2_base import mhc
+
     generator = torch.Generator("cuda").manual_seed(0)
-    streams = torch.randn(301, 4, 64, generator=generator, device="cuda").bfloat16()
+    s, out, pre, post, res = (
+        torch.randn(301, *shape, generator=generator, device="cuda").bfloat16()
+        for shape in ((4, width), (width,), (4,), (4,), (4, 4))
+    )
+    x = sum(pre[:, j, None].float() * s[:, j].float() for j in range(4))
+    assert _rel(mhc.mix_in(s, pre), x) < 3e-3
+    mixed = torch.einsum("tij,tjc->tic", res.double(), s.double()) + post.double()[..., None] * out.double()[:, None]
+    assert _rel(mhc.mix_out(s, out, post, res), mixed) < 3e-3
+
+
+def test_compiled_hyper_connection_weights_match_eager():
+    generator = torch.Generator("cuda").manual_seed(0)
     logits = torch.randn(301, 24, generator=generator, device="cuda") * 3
-    branch = torch.randn(301, 64, generator=generator, device="cuda").bfloat16()
     outputs = []
     try:
         for compiled in (False, True):
             transformer.compile_pointwise(compiled)
-            post, mix, mixed = transformer._mhc_mix_in(streams, logits)
-            outputs.append((post, mix, mixed, transformer._mhc_mix_out(streams, branch, post, mix)))
+            outputs.append(transformer._mhc_weights(logits, 4))
     finally:
         transformer.compile_pointwise(False)
     for eager, fused in zip(*outputs):
@@ -140,7 +153,7 @@ def test_compiled_pointwise_chains_match_eager():
         # The compiler can skip a BF16 round trip inside a chain, so the results agree to BF16 precision.
         assert _rel(fused, eager) < 5e-3
     # The residual mix is doubly stochastic.
-    torch.testing.assert_close(outputs[0][1].float().sum(-1), torch.ones(301, 4, device="cuda"), atol=1e-2, rtol=0)
+    torch.testing.assert_close(outputs[0][2].float().sum(-1), torch.ones(301, 4, device="cuda"), atol=1e-2, rtol=0)
 
 
 def _model(config, state=None):
@@ -229,6 +242,37 @@ def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
 def test_parallel_model_matches_one_device(accelerator_ranks, world_size, ulysses_a2a):
     """Row counts the degree does not divide, and 3 MoE heads the degree does not divide."""
     accelerator_ranks(_parallel_worker, world_size=world_size, args=(ulysses_a2a,))
+
+
+def _decode_worker(rank, world_size, init_method):
+    from xfuser.model_executor.models.magi2_base.pipeline import decode_video
+
+    torch.cuda.set_device(rank)
+    init_distributed_environment(world_size, rank, init_method, rank)
+    initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
+
+    class Decoder:
+        """Four frames per latent frame, one for the clip's first, 16 x 16 pixels per latent pixel."""
+
+        first_chunk_size, step_size, temporal_compression_ratio = 3, 2, 4
+        scale = (torch.zeros(4), torch.ones(4))
+
+        def decoder(self, z, is_first_chunk):
+            x = z[:, :3].repeat_interleave(4, 2).repeat_interleave(16, 3).repeat_interleave(16, 4)
+            return x[:, :, 3:] if is_first_chunk else x
+
+    for latents in (2, 3, 8, 13):  # fewer windows than ranks, and more
+        latent = torch.rand(4, latents, 2, 3, generator=torch.Generator().manual_seed(latents)).cuda() - 0.5
+        clip = decode_video(Decoder(), latent, tail=1, distributed=True)
+        assert (clip is None) == (rank != world_size - 1)
+        if clip is not None:
+            assert len(clip) == 1 + 4 * (latents - 1) + 1
+            assert (clip == decode_video(Decoder(), latent, tail=1, distributed=False)).all()
+
+
+@pytest.mark.multi_gpu
+def test_decode_on_every_rank_matches_one_rank(accelerator_ranks):
+    accelerator_ranks(_decode_worker, world_size=4)
 
 
 def _recompile_worker(rank, world_size, init_method):

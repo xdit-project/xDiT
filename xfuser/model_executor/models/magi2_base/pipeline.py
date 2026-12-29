@@ -147,8 +147,11 @@ def decode_video(decoder, latent: torch.Tensor, tail: int, distributed: bool) ->
             return None
         frames = {i: blocks[i % ws][i // ws, :n] for i, n in enumerate(lengths)}
     length = 1 + C.VAE_STRIDE[0] * (latent.shape[1] - 1)
-    video = torch.cat([frames[i].cpu() for i in sorted(frames)])[:length]
-    return torch.cat([video] + [video[-1:]] * tail).numpy()
+    video = torch.cat([frames[i] for i in sorted(frames)])[:length]
+    clip = torch.empty(length + tail, *video.shape[1:], dtype=torch.uint8, pin_memory=video.is_cuda)
+    clip[:length].copy_(video)
+    clip[length:] = clip[length - 1]
+    return clip.numpy()
 
 
 class Magi2BasePipeline:

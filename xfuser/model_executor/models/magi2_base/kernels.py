@@ -72,25 +72,28 @@ def stream_logits(s: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Te
 
 
 @triton.jit
-def _mix_in(s_ptr, pre_ptr, x_ptr, T, C, N: tl.constexpr, ROWS: tl.constexpr, STEP: tl.constexpr):
-    rows = (tl.program_id(0) * ROWS + tl.arange(0, ROWS)).to(tl.int64)[:, None]
-    for start in range(0, C, STEP):
-        cols = (start + tl.arange(0, STEP))[None, :]
-        mask = (rows < T) & (cols < C)
-        x = tl.zeros((ROWS, STEP), dtype=tl.float32)
-        for j in tl.static_range(N):
-            weight = tl.load(pre_ptr + rows * N + j, mask=rows < T, other=0.0).to(tl.float32)
-            x += weight * tl.load(s_ptr + (rows * N + j) * C + cols, mask=mask, other=0.0).to(tl.float32)
-        tl.store(x_ptr + rows * C + cols, x.to(tl.bfloat16), mask=mask)
+def _mix_in(s_ptr, pre_ptr, w_ptr, x_ptr, T, eps, N: tl.constexpr, C: tl.constexpr, COLS: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    cols = tl.arange(0, COLS)
+    x = tl.zeros((COLS,), dtype=tl.float32)
+    for j in tl.static_range(N):
+        weight = tl.load(pre_ptr + row * N + j).to(tl.float32)
+        x += weight * tl.load(s_ptr + (row * N + j) * C + cols, mask=cols < C, other=0.0).to(tl.float32)
+    x = x.to(tl.bfloat16).to(tl.float32)
+    x = x * tl.rsqrt(tl.sum(x * x, axis=0) / C + eps) * tl.load(w_ptr + cols, mask=cols < C, other=0.0)
+    tl.store(x_ptr + row * C + cols, x.to(tl.bfloat16), mask=cols < C)
 
 
-def mix_in(s: torch.Tensor, pre: torch.Tensor) -> torch.Tensor:
-    """sum_j pre[j] * s[j]: streams s [T, n, c], weights pre [T, n] -> [T, c], all bf16."""
+def mix_in(s: torch.Tensor, pre: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+    """RMSNorm, scaled by ``weight`` [c] fp32, of bf16(sum_j pre[j] * s[j]): streams s [T, n, c], weights pre [T, n] ->
+    [T, c], all bf16."""
     T, n, c = s.shape
     x = s.new_empty(T, c)
-    _mix_in[(triton.cdiv(T, _MIX_ROWS),)](
-        s.contiguous(), pre.contiguous(), x, T, c, N=n, ROWS=_MIX_ROWS, STEP=_MIX_STEP
-    )
+    if T:
+        _mix_in[(T,)](
+            s.contiguous(), pre.contiguous(), weight.contiguous(), x, T, eps,
+            N=n, C=c, COLS=triton.next_power_of_2(c), num_warps=8 if c > 2048 else 4,
+        )  # fmt: skip
     return x
 
 

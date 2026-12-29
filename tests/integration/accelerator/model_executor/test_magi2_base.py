@@ -132,8 +132,10 @@ def test_hyper_connection_kernels(width):
     """The sums they stand for, rounded once, at widths below, at and across the kernels' tile."""
     generator = torch.Generator("cuda").manual_seed(0)
     s, out, pre, post, res = (_bf16(generator, 301, *n) for n in ((4, width), (width,), (4,), (4,), (4, 4)))
-    x = sum(pre[:, j, None].float() * s[:, j].float() for j in range(4))
-    assert _rel(kernels.mix_in(s, pre), x) < 3e-3
+    scale = torch.rand(width, generator=generator, device="cuda") + 0.5
+    x = sum(pre[:, j, None].float() * s[:, j].float() for j in range(4)).bfloat16().float()
+    x = x * torch.rsqrt(x.square().mean(-1, keepdim=True) + 1e-6) * scale
+    assert _rel(kernels.mix_in(s, pre, scale, 1e-6), x) < 3e-3
     mixed = torch.einsum("tij,tjc->tic", res.double(), s.double()) + post.double()[..., None] * out.double()[:, None]
     assert _rel(kernels.mix_out(s, out, post, res), mixed) < 3e-3
 

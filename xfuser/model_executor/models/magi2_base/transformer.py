@@ -77,38 +77,13 @@ def _pointwise(fn):
     return call
 
 
-@_pointwise
-def _rms_scale(x: torch.Tensor, weight: Optional[torch.Tensor], eps: float, out_dtype: torch.dtype) -> torch.Tensor:
-    t = x.float()
-    t = t * torch.rsqrt(t.pow(2).mean(-1, keepdim=True) + eps)
-    return (t if weight is None else t * weight).to(out_dtype)
-
-
-def _row_weight(weight: torch.Tensor, sizes: list[int], x: torch.Tensor) -> torch.Tensor:
-    """A norm weight [E * dim] as fp32 that broadcasts over ``x`` [rows, ..., dim]: one row, or with several
-    modalities each modality-sorted row's own."""
-    w = weight.float().view(-1, x.shape[-1])
-    if w.shape[0] > 1:
-        w = w.repeat_interleave(torch.tensor(sizes, device=x.device), dim=0, output_size=x.shape[0])
-    return w.view(w.shape[0], *([1] * (x.dim() - 2)), x.shape[-1])
-
-
-def rms_norm(
-    x: torch.Tensor, weight: Optional[torch.Tensor], sizes: list[int], eps: float, out_dtype: torch.dtype
-) -> torch.Tensor:
-    """RMSNorm over the last dim, unscaled if ``weight`` is None; a weight of several modalities [E * dim] applies to
-    the modality-sorted rows of ``x`` by ``sizes``."""
-    return _rms_scale(x, None if weight is None else _row_weight(weight, sizes, x), eps, out_dtype)
-
-
 class RMSNorm(nn.Module):
-    def __init__(self, dim: int, num_modality: int = 1, out_dtype: Optional[torch.dtype] = None, eps: float = 1e-6):
-        super().__init__()
-        self.num_modality, self.out_dtype, self.eps = num_modality, out_dtype, eps
-        self.weight = nn.Parameter(torch.ones(num_modality * dim, dtype=torch.float32))
+    """The scale of an RMSNorm over the last dim, one row per modality; the kernels that read its input apply it."""
 
-    def forward(self, x: torch.Tensor, sizes: list[int]) -> torch.Tensor:
-        return rms_norm(x, self.weight, sizes, self.eps, self.out_dtype or x.dtype)
+    def __init__(self, dim: int, num_modality: int = 1, eps: float = 1e-6):
+        super().__init__()
+        self.num_modality, self.eps = num_modality, eps
+        self.weight = nn.Parameter(torch.ones(num_modality * dim, dtype=torch.float32))
 
 
 class GroupedLinear(nn.Module):
@@ -175,14 +150,13 @@ class Attention(nn.Module):
         self.linear_qkv = GroupedLinear(hidden, self.q_size + 2 * self.kv_size, num_modality)
         self.linear_proj = GroupedLinear(self.q_size, hidden, num_modality)
         self.sinks = nn.Parameter(torch.empty(self.num_heads_q, dtype=torch.float32))
-        self.q_norm = RMSNorm(D, num_modality, out_dtype=torch.float32)
-        self.k_norm = RMSNorm(D, num_modality, out_dtype=torch.float32)
+        self.q_norm = RMSNorm(D, num_modality)
+        self.k_norm = RMSNorm(D, num_modality)
 
     def forward(self, x: torch.Tensor, rope: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         from .kernels import merge_heads, place_heads
 
         rows, D = x.shape[0], self.head_dim
-        x = self.pre_norm(x, ctx.sizes)
         heads = [self.num_heads_q, self.num_heads_kv, self.num_heads_kv]
         qkv = self.linear_qkv(x, ctx.sizes).view(rows, sum(heads), D).split(heads, dim=1)
 
@@ -220,7 +194,6 @@ class MLP(nn.Module):
         self.down_proj = GroupedLinear(intermediate, hidden, num_modality)
 
     def forward(self, x: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
-        x = self.pre_norm(x, ctx.sizes)
         return self.down_proj(swiglu7(self.gate_up_proj(x, ctx.sizes)), ctx.sizes)
 
 
@@ -311,7 +284,6 @@ class MoELayer(nn.Module):
         self.modality_down_proj = GroupedLinear(specific, hidden, NUM_MODALITY)
 
     def forward(self, x: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
-        x = self.pre_norm(x, ctx.sizes)
         routed, shared, specific = self.moe_mlp(
             self.split_linear(x),
             during_send=lambda: self.shared_down_proj(swiglu7(self.shared_gate_up_proj(x))),
@@ -352,8 +324,11 @@ class HyperConnection(nn.Module):
         self.proj = GroupedLinear(n * c, 2 * n + n * n, num_modality, dtype=torch.float32)
         self.bias = nn.Parameter(torch.empty(2 * n + n * n, dtype=torch.float32))
 
-    def pre(self, s: torch.Tensor, ctx: ForwardContext) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Streams s [T, n, c] -> (h_post [T, n], h_res [T, n, n], branch input [T, c]), all in s's dtype."""
+    def pre(
+        self, s: torch.Tensor, norm: RMSNorm, ctx: ForwardContext
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Streams s [T, n, c] and the branch's input norm -> (h_post [T, n], h_res [T, n, n], normalized branch input
+        [T, c]), all in s's dtype."""
         from .kernels import mix_in, stream_logits
 
         flat = s.flatten(1)
@@ -361,7 +336,10 @@ class HyperConnection(nn.Module):
         weights = self.proj.weight.view(-1, self.proj.out_features, self.proj.in_features)
         logits = [stream_logits(rows, w, 1e-6) for rows, w in zip(flat.split(sizes), weights) if len(rows)]
         h_pre, h_post, h_res = _mhc_weights(torch.cat(logits) + self.bias, self.n)
-        return h_post, h_res, mix_in(s, h_pre)
+        sizes = ctx.sizes if norm.num_modality > 1 else [len(s)]
+        parts = zip(s.split(sizes), h_pre.split(sizes), norm.weight.view(-1, s.shape[-1]))
+        inputs = [mix_in(rows, pre, w, norm.eps) for rows, pre, w in parts if len(rows)]
+        return h_post, h_res, inputs[0] if len(inputs) == 1 else torch.cat(inputs)
 
     @staticmethod
     def post(s: torch.Tensor, out: torch.Tensor, h_post: torch.Tensor, h_res: torch.Tensor) -> torch.Tensor:
@@ -388,9 +366,9 @@ class TransformerLayer(nn.Module):
 
     def forward(self, x: torch.Tensor, rope: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         s = x.view(x.shape[0], self.n, -1)
-        h_post, h_res, inp = self.mhc_attn.pre(s, ctx)
+        h_post, h_res, inp = self.mhc_attn.pre(s, self.attention.pre_norm, ctx)
         s = HyperConnection.post(s, self.attention(inp, rope, ctx), h_post, h_res)
-        h_post, h_res, inp = self.mhc_mlp.pre(s, ctx)
+        h_post, h_res, inp = self.mhc_mlp.pre(s, self.mlp.pre_norm, ctx)
         s = HyperConnection.post(s, self.mlp(inp, ctx), h_post, h_res)
         return s.reshape(x.shape[0], -1)
 
@@ -442,13 +420,15 @@ class PreAdapter(nn.Module):
         # RoPE covers hidden_size / num_heads_q features of a head, fewer than head_dim: the rest stay unrotated.
         self.rope = FourierRope(config.hidden_size // config.num_heads_q)
 
-    def forward(self, x: torch.Tensor, text: torch.Tensor, modality: torch.Tensor) -> torch.Tensor:
-        """x [L, C] latent rows, text [n, text_in_channels] the features of the n TEXT rows in row order."""
-        out = torch.zeros(x.shape[0], self.width, dtype=torch.bfloat16, device=x.device)
-        out[modality == TEXT] = self.text_embedder(text.float()).to(out.dtype)
-        for m, linear in ((AUDIO, self.audio_embedder), (VIDEO, self.video_embedder)):
-            rows = (modality == m).nonzero().flatten()
-            out[rows] = linear(x[rows, : linear.in_features].float()).to(out.dtype)
+    def forward(self, x: torch.Tensor, text: torch.Tensor, sizes: list[int]) -> torch.Tensor:
+        """x [L, C] latent rows, ``sizes`` of them video, audio and text; text [n, text_in_channels] the features of the
+        text rows."""
+        out = torch.empty(x.shape[0], self.width, dtype=torch.bfloat16, device=x.device)
+        video, audio, _ = x.split(sizes)
+        inputs = (video[:, : self.video_embedder.in_features], audio[:, : self.audio_embedder.in_features], text)
+        embedders = (self.video_embedder, self.audio_embedder, self.text_embedder)
+        for rows, linear, embedded in zip(inputs, embedders, out.split(sizes)):
+            embedded.copy_(linear(rows.float()))
         return out
 
 
@@ -462,13 +442,15 @@ class PostAdapter(nn.Module):
         self.final_linear_video = nn.Linear(width, config.video_in_channels, bias=False, dtype=torch.float32)
         self.final_linear_audio = nn.Linear(width, config.audio_in_channels, bias=False, dtype=torch.float32)
 
-    def forward(self, x: torch.Tensor, modality: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, sizes: list[int]) -> torch.Tensor:
+        from .kernels import stream_logits
+
         out = torch.zeros(x.shape[0], self.out_dim, dtype=torch.float32, device=x.device)
-        for m, linear in ((VIDEO, self.final_linear_video), (AUDIO, self.final_linear_audio)):
-            rows = (modality == m).nonzero().flatten()
-            # Not compiled: a rank can hold no row of a modality, and a compiled kernel would specialize on that.
-            y = F.linear(_rms_scale.__wrapped__(x[rows], None, 1e-6, torch.float32), linear.weight.float())
-            out[rows, : linear.out_features] = y
+        for rows, y, linear in zip(
+            x.split(sizes), out.split(sizes), (self.final_linear_video, self.final_linear_audio)
+        ):
+            if len(rows):
+                y[:, : linear.out_features] = stream_logits(rows, linear.weight.float(), 1e-6)
         return out
 
 
@@ -514,17 +496,17 @@ class Magi2Transformer(nn.Module):
         if runtime_state_is_initialized():
             get_runtime_state().increment_step_counter()  # selects the attention backend of a hybrid schedule
         start, end = parallel.row_range(x.shape[0])
-        is_text = modality == TEXT
-        text = text[int(is_text[:start].sum()) : int(is_text[:end].sum())]
+        first_text = x.shape[0] - text.shape[0]
+        text = text[max(0, start - first_text) : max(0, end - first_text)]
         x, coords, modality, time_features = (t[start:end] for t in (x, coords, modality, time_features))
+        ctx = ForwardContext(modality, valid)
         rope = self.pre_adapter.rope(coords)
-        hidden = self.pre_adapter(x, text, modality)
+        hidden = self.pre_adapter(x, text, ctx.sizes)
         hidden[:, : time_features.shape[-1]] = time_features.to(hidden.dtype)
 
-        ctx = ForwardContext(modality, valid)
         for layer in self.block.layers:
             hidden = layer(hidden, rope, ctx)
-        return parallel.gather_rows(self.post_adapter(hidden, modality))
+        return parallel.gather_rows(self.post_adapter(hidden, ctx.sizes))
 
     def reset_buffers(self) -> None:
         """Recompute the non-persistent buffers (after building on the meta device)."""

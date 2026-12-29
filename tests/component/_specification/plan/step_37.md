@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       in the case of item: 6.4.3.
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HL160, HLS15, HLS16, HLS30, RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30,
-      RL70, RL130, TD100.3 ([requirements_TD.md](../requirements_TD.md)), TD100.4, TD110, TD120, TD150, PI30 ([requirements_PI.md](../requirements_PI.md)), PI60.2.2, PM90 ([requirements_PM.md](../requirements_PM.md)).
+      RL70, RL130, TD100.3 ([requirements_TD.md](../requirements_TD.md)), TD100.4, TD110, TD120, TD150, PI30 ([requirements_PI.md](../requirements_PI.md)), PI60.2.2, PM90 ([requirements_PM.md](../requirements_PM.md)), PM95.
    2. Up-to-date specification: instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1, [files_new.md](../files_new.md): 1-2;
       [index.md](../index.md): 2.1.6.
    3. Handover notes: [su_files.md](../../su_files.md): 16; [su_processes.md](../../su_processes.md): 15.
@@ -64,7 +64,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          (HLS16, TD100.3, TD120.2, TD150, PM90). The deadline of a call runs from the timestamp of the record
          that opened the call (TD100.3), and Step 56 reads this timestamp from the fold;
       6. the case-level statuses of each case and the cases with a `pass=true` record (HLS15.2, PI30);
-      7. the instance-level statuses with their reasons (HLS15.3, TD120.1).
+      7. the instance-level statuses with their reasons (HLS15.3, TD120.1);
+      8. the text of the record `audit_issues=` (PM95).
    7. The rule for N of the pytest part: N of an instance is the `world_size` value in the log of rank 0. If that
       log does not exist or has no `world_size` value, the instance has no records. A log of a rank 0 to N-1 that
       does not exist is a log without records. The code never lists a directory to find the ranks (HL120).
@@ -98,7 +99,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    5. Fold: logs with nested open calls; a call with DUMPED in A and in B; a call with a status of the fidelity
       check in A and in B; case-level and instance-level statuses; `pass=true`; `phase=` records with
       `duration_excluded`; records that the launcher appended; the timestamp of the record that opened each open
-      call.
+      call; a log with and without the record `audit_issues=`.
    6. Rule for N: the log of rank 0 with `started=true`, with `started=false`, absent, and without `world_size`;
       the log of rank 1 absent; a directory with a file of a rank above N-1, which the code ignores.
    7. In a separate interpreter, an import of each module puts no `torch`, no `xfuser` and no `pytest` module

@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    4. `<harness tests>/test_rank_log.py`, the tests of Step 15, for the direct tests of `exception_texts()` of item: 8.15. The tests of the records of the capture are in `test_capture.py`.
 4. **Authoritative references.**
    1. Requirements: [requirements_CP.md](../requirements_CP.md): CP85.6, CP140, [requirements_IA.md](../requirements_IA.md): IA20, IA30, IA80, RL60, RL65, RL70,
-      [requirements_FD.md](../requirements_FD.md): FD30.6, FD40, [requirements_HL.md](../requirements_HL.md): HL80, HL140, [requirements_HLS.md](../requirements_HLS.md): HLS17.1-HLS17.4, HLS17.18.
+      [requirements_FD.md](../requirements_FD.md): FD30.6, FD40, [requirements_HL.md](../requirements_HL.md): HL80, HL140, [requirements_HLS.md](../requirements_HLS.md): HLS17.1-HLS17.4, HLS17.18, [requirements_IB.md](../requirements_IB.md): IB35.
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, instance_a_5.md: 5, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.3.1;
       [component_paths_4.md](../component_paths_4.md): 4.1 and [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.6; [files_new.md](../files_new.md): 2; the locations of E23.4 and E23.5 in
       the table of Step 23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
@@ -42,7 +42,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          component_paths_5.md: 5.6).
       4. It calls `runner.run(input_args)` once, inside `with points.model_execution_context():` and `with
          tracker.counting():`. The two contexts wrap this call only. The call also runs when each case has a path
-         error. `run_phase()` ignores the return value (instance_a_5_1.md: 5.1.4).
+         error. `run_phase()` ignores the return value (instance_a_5_1.md: 5.1.4). It calls `points.open_audit_issues("outside of the captured calls")` before the two contexts. After them, in a `finally`, it calls `points.close_audit_issues()` and writes the record `audit_issues=<text> traceback=<text>` if `combine(None)` of the `AuditIssues` is not `None` (instance_a_5_1.md: 5.1.4.1).
       5. It returns the capture, the tracker and the `set[str]` of the case identifiers of the UNRESOLVABLE_PATH
          records. It removes no interception (instance_a_5_1.md: 5.1.5).
       6. It catches no exception of item: 6.1.1-6.1.4. Such an exception, also an exception that leaves
@@ -74,21 +74,21 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             reason with the type and the message of the exception (the answer to Q25.3) and the formatted traceback
             (the location of E23.4).
       5. `save_inputs()` returns the warnings of the call. A save that raises returns no warnings (instance_a_5_3.md: 5.3).
-      6. It returns a token with the case identifier, the call identifier, the basenames, the problem of RL60.2 or
-         `None`, and the list of the warnings of the call (instance_a_5_2.md: 5.2.3.4). The token agrees with the answer to
+      6. It calls `points.open_audit_issues("call <call_id>")`, and returns a token with the case identifier, the call identifier, the basenames, the problem of RL60.2 or
+         `None`, the list of the warnings of the call, and the `AuditIssues` of the call (instance_a_5_2.md: 5.2.3.4). The token agrees with the answer to
          Q09.2 in step_09.md: 5 (can `call_started()` return `None` as its token).
-   4. **`call_ended(token, result, exception)`** runs its body inside `with points.pause_audit():` and does these
+   4. **`call_ended(token, result, exception)`** runs its body inside `with points.pause_audit():`. First, it calls `points.close_audit_issues()` with the `AuditIssues` of the token. Then it does these
       steps (instance_a_5_2.md: 5.2.4):
       1. If `exception` is `None`, it calls `device.synchronize()` (RL65.1). An exception of this call becomes the
          exception of the call.
       2. If the call raised, or the synchronization of item: 6.4.1 raised: it writes `status=CALL_EXCEPTION
          case=<case_id> call=<call_id> reason=<type>: <message> traceback=<text>`. If RL60.2 found a problem, the
-         reason also names it, as the answer to Q25.2 says, and no UNSUPPORTED record exists for the call (instance_a_5_5.md: 5.5.3). Then it calls `device.synchronize()` (RL65.2); if this call raises, the capture calls
+         reason also names it, as the answer to Q25.2 says, and no UNSUPPORTED record exists for the call (instance_a_5_5.md: 5.5.3). `combine()` of the `AuditIssues` adds the text of the audit issues at the end of the reason and keeps the traceback of the exception (instance_a_2_4.md: 2.4.4.3). Then it calls `device.synchronize()` (RL65.2); if this call raises, the capture calls
          `end_with_exception(exc, writer)` (instance_a_5_6.md: 5.6.4). It does not do RL60.4 and RL60.5. If the call raised,
          `call_ended()` returns. If the synchronization of item: 6.4.1 raised, `call_ended()` raises that exception at
          the end of this item.
-      3. Otherwise, if RL60.2 found a problem: it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
-         reason=<reason>`, with `traceback=` only if the problem has a traceback text. It saves no outputs.
+      3. Otherwise, if `combine()` of the `AuditIssues` with the problem of RL60.2 or `None` gives a problem, that is, if RL60.2 found a problem or the call has an audit issue: it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
+         reason=<reason>`, with `traceback=` only if this problem has a traceback text. It saves no outputs.
       4. Otherwise, RL60.4, inside `writer.excluded()`: it calls `save_outputs(path, result)`. If the save raises an
          `Exception`, the capture makes the problem as item: 6.3.4.2 or 6.3.4.3 says and writes UNSUPPORTED with it.
          Otherwise, RL60.5: it writes `status=DUMPED case=<case_id> call=<call_id> files=<files>`, with the value of
@@ -161,6 +161,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    15. `exception_texts()`: an exception whose `str()` raises (only the type), and an exception whose traceback format raises
        (`None`; [format-exception-failures.md](../_facts/format-exception-failures.md)). For the second one, the records CALL_EXCEPTION and UNSUPPORTED of the capture have no key
        `traceback`. The tests of `end_with_exception()` of Step 15 pass without a change.
+   16. Audit issues, with a subclass of `ExtensionPoints` that keeps the open `AuditIssues` and whose test code adds an issue to them during the pipeline run:
+       1. an issue in a call: UNSUPPORTED with the text and the traceback of the issue, no outputs file, the call is not in the replay list, and the pipeline gets the result of the call;
+       2. an issue and a problem of RL60.2: one UNSUPPORTED that names both, with the traceback of the problem;
+       3. an issue and an exception of the call, with and without a problem of RL60.2: CALL_EXCEPTION with the reason of instance_a_5_5.md: 5.5.3 and the traceback of the exception;
+       4. nested captured calls with an issue in the inner call: the text of the issue is in the records of both calls;
+       5. an issue outside of the captured calls: the record `audit_issues=` after the run, without `case=` and `status=`, and each call gets DUMPED. The record also exists when an exception leaves the pipeline run. Without an issue, the record does not exist;
+       6. each opened `AuditIssues` is closed one time, also for a call that raises, and `open_audit_issues()` gets the texts of instance_a_2_4.md: 2.4.1.
 9. **Verification command and reviewer checklist.**
    1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_capture.py <harness tests>/test_rank_log.py`.
    2. Checklist:
@@ -171,3 +178,4 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       4. `device.*` is called through the module object.
       5. The texts of Q25.1-Q25.3 agree with the answers in item: 5.
       6. No pytest import.
+      7. The capture and `run_phase()` have no text of an audit issue of their own: each one comes from `combine()`.

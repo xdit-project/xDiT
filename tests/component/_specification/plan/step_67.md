@@ -1,4 +1,4 @@
-# Step 67: Outcome resolver (PM10-PM50, PM70-PM90)
+# Step 67: Outcome resolver (PM10-PM50, PM70-PM95)
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md).
 
@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    2. `<harness tests>/test_statuses_outcomes.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL50 ([requirements_HL.md](../requirements_HL.md)), HL60, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS40, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)), TD115 ([requirements_TD.md](../requirements_TD.md)),
-      TD140, RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10, PM20, PM30, PM40, PM50, PM70, PM80, PM85, PM90.
+      TD140, RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10, PM20, PM30, PM40, PM50, PM70, PM80, PM85, PM90, PM95.
    2. Up-to-date specification: [instance_a_9.md](../instance_a_9.md): 9;
       [test_definition_8.md](../test_definition_8.md): 8; [index.md](../index.md): 4.6-4.7.
    3. Handover notes: [su_statuses.md](../../su_statuses.md): 2-3, 6, 9-11; [su_checks.md](../../su_checks.md): 2;
@@ -29,14 +29,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       the configuration types hold that rule. E65.7 gives the signature, in agreement with the result object of
       the configuration fixture (E62.3).
    2. **Warnings.** The resolver returns the warning texts for every decision and every run mode, because the case
-      fixture issues them "whatever the pytest outcome is" (PM80, PM85, PM90;
+      fixture issues them "whatever the pytest outcome is" (PM80, PM85, PM90, PM95;
       su_pytest_integration.md: 9, 12):
       1. PM80: one text for each call and instance where the call has FIDELITY_FAILED on at least one rank of the
          instance and the flag of the instance is set. The text is that of PM80;
       2. PM85: one text for each instance whose rank logs have the instance-level CRASHED or HANGED. A crash or a
          hang in phase=cleanup gives this warning and no outcome (RL125);
       3. PM90: one text for each call, instance and warning text of the `warnings=` fields of the records of the
-         call.
+         call;
+      4. PM95: one text for each instance whose rank logs have the record `audit_issues=`. The record gives this warning
+         and no outcome (IB35.5).
    3. **Decision, in the order of PM10.**
       1. A launcher exited with a nonzero code: error, with the reason of the launcher in the text (TD140). E62.10
          says which fixture raises this error. If the configuration fixture raises it, Step 76 holds this rule, the
@@ -72,7 +74,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       pytest error, the skip and the pytest warnings. The conditions PM40.5 and PM40.6 are in Steps 69 and 71. The
       resolver needs no import of pytest or torch (same choice and reason as step_66.md: 6.7).
 7. **Estimated production code lines.** About 160.
-8. **Required tests.** The expected results are literal values that come from PM10-PM90.
+8. **Required tests.** The expected results are literal values that come from PM10-PM95.
    1. The order of PM10: a nonzero launcher exit wins over a skip, only if the resolver holds this rule (E62.10;
       item: 6.3.1); a skip wins over the error of PM20; the error of PM20 for a case without a pair; the test function
       runs when at least one pair exists while other ranks or calls failed.
@@ -91,6 +93,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       warnings (su_harness_tests_new_file.md: 21.6, the part of PM90).
    9. A case with a violation of PM40.1, a case-level status and a failed condition of PM40.4 gives three reasons.
    10. One test for each case of the answers of Q67.1 and Q67.2, and the texts of E65.1.
+   11. PM95: the record `audit_issues=` on one rank and on several ranks of B gives one text that names these ranks and the text of each record, for each case of the configuration, also in rerun mode; a case that otherwise passes still passes.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_statuses_outcomes.py`, started as the packaging of Step 01
       defines.

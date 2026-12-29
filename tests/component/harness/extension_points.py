@@ -6,11 +6,51 @@ The base class of `InstanceB` is not in `instance_rank.py`, because no module ca
 """
 
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass
 from typing import Any
 
 from harness.rank_input import RankInput
 from harness.replay_lists import ListsOfA
 from harness.support import SupportFacts
+
+
+# `eq=False`: B keeps the open objects in a list and removes one by identity. Two objects without issues would be equal.
+@dataclass(eq=False)
+class AuditIssues:
+    """The audit issues (requirements_IB.md: IB35) of one captured call, of one replay, or of the code outside of the
+    captured calls.
+
+    It holds only texts. An exception object would keep the tensors of the checked operation in memory
+    (_facts/stored-exception-keeps-locals.md).
+    """
+
+    count: int = 0
+    first: str | None = None
+    first_traceback: str | None = None
+
+    def add(self, text: str, traceback_text: str | None) -> None:
+        """Count one issue. Only the first one keeps its texts.
+
+        `text` is `<operation>: <type>: <message>`. `traceback_text` is `None` if the format of the traceback failed.
+        """
+        self.count += 1
+        if self.count == 1:
+            self.first, self.first_traceback = text, traceback_text
+
+    def combine(self, problem: tuple[str, str | None] | None) -> tuple[str, str | None] | None:
+        """Return the texts for `reason=` and `traceback=` from the issues and from another problem of the same code.
+
+        `problem` and the result are `(reason, traceback_text)`, or `None` if there is no problem. If there are issues
+        and a problem, the reason names both, and the traceback is the one of the problem, also if that is `None`:
+        a reader would take the traceback of the issue for the one of the problem.
+        """
+        if self.count == 0:
+            return problem
+        text = f"dtype audit: {self.count} issue(s), first: {self.first}"
+        if problem is None:
+            return text, self.first_traceback
+        reason, traceback_text = problem
+        return f"{reason}; {text}", traceback_text
 
 
 class ExtensionPoints:
@@ -19,8 +59,10 @@ class ExtensionPoints:
     The rank program calls the methods at fixed places and has no checks of the instance (instance_a_2_4.md: 2.4.1).
     The docstring of each method gives the place of the call and the contract for B; the code does what A does.
 
-    An exception of a method ends the rank. Only an `Exception` of `cast_inputs_of_a()` does not: it gives
-    REPLAY_CAST_FAILED to the call (instance_a_2_4.md: 2.4.2).
+    An exception of a method ends the rank, with two differences (instance_a_2_4.md: 2.4.2). An `Exception` of
+    `cast_inputs_of_a()` gives REPLAY_CAST_FAILED to the call. In a replay, an `Exception` of
+    `model_execution_context()`, or of the start or the end of its context manager, gives FIDELITY_EXCEPTION or
+    REPLAY_EXCEPTION to the call.
     """
 
     def __init__(self, rank_input: RankInput) -> None:
@@ -65,7 +107,8 @@ class ExtensionPoints:
         The rank enters it only around `runner.run(input_args)` and around the call of the target in a replay
         (requirements_RL.md: RL100.4). B enables the dtype audit in it (requirements_IB.md: IB30). The audit must not
         cover other code, because it would also report the operations of the harness
-        (_facts/dispatch-mode-harness-ops.md).
+        (_facts/dispatch-mode-harness-ops.md). An audit issue does not leave the context manager: it goes to the open
+        objects of `open_audit_issues()`. A failure to start or to stop the audit raises.
         """
         return nullcontext()
 
@@ -77,6 +120,26 @@ class ExtensionPoints:
         re-entrant.
         """
         return nullcontext()
+
+    def open_audit_issues(self, what: str) -> AuditIssues:
+        """Return a new object that collects the audit issues until `close_audit_issues()` gets it.
+
+        `run_phase()` calls it for the code outside of the captured calls, `Capture.call_started()` for its call, and
+        the procedure of a replay for its replay. `what` names this code in the messages on stderr, for example
+        `call pipe.vae:1`.
+
+        Several objects can be open, because captured calls can be nested. B adds each issue to all of them, but to the
+        one that was opened first only if no other one is open: in the pipeline run, that one is for the code outside
+        of the captured calls (requirements_IB.md: IB35.2).
+        """
+        return AuditIssues()
+
+    def close_audit_issues(self, issues: AuditIssues) -> None:
+        """End the collection in `issues`, an open object of `open_audit_issues()`. The caller then reads it.
+
+        If the object has issues, B prints their total number to stderr, with the rank and the `what` of the object
+        (requirements_IB.md: IB35.4). It ignores an error of this print, because an audit issue must not end the rank.
+        """
 
     def after_run_shared(self, rank: int) -> tuple[object, object]:
         """Return `(shared_value, local_state)`, before the gather of requirements_RL.md: RL80.

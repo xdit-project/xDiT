@@ -42,3 +42,5 @@ The configuration-(instance-)level errors are reported as case-level error.
 
 **PM90.** Whatever the pytest outcome is, the case fixture must issue one warning for each call, instance and warning text in the `warnings=` fields ([requirements_FD.md](requirements_FD.md): FD30.6) of the records of the call. The message names the call identifier, the instance, the ranks whose records have the text, and the text.
 
+**PM95.** Whatever the pytest outcome is, the case fixture must issue one warning for each instance whose rank logs have the record of audit issues outside of the captured calls (IB35.5). The message names the instance, the ranks that have the record, and the text of each of these records.
+

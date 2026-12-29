@@ -166,6 +166,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 5. **Fidelity check override flag.** A flag of one case for one instance. If it is set, the status FIDELITY_FAILED in
    that instance gives a warning instead of a failure (IA50, [requirements_PM.md](requirements_PM.md): PM80). If the flag of B is not set, B uses the flag of
    A.
+6. **Audit issue.** An `Exception` in the code of the dtype audit of B (IB30) while it checks an operation (IB35). It is a defect of the harness, not a finding of the audit. It gives UNSUPPORTED to each captured call that is open when it occurs, unless the call raises an exception (RL60), and FIDELITY_EXCEPTION or REPLAY_EXCEPTION to a replay (RL100). Outside of the captured calls of the pipeline run, it gives only a warning (PM95).
 
 ### 3.5 Records and files
 
@@ -241,7 +242,7 @@ This specification describes version 1 of a test harness for components of xDiT 
    3. phase=loading: it loads the model as the xDiT runner does (HL20). B loads the model with the changes of IB10
       and casts it to the reference dtype (IB20).
    4. phase=run: it checks the paths (RL60, CP140), intercepts the calls of the tracked elements (CP85), runs the
-      pipeline once and captures the calls of the cases (RL60).
+      pipeline once and captures the calls of the cases (RL60). B writes a record if the dtype audit has audit issues outside of the captured calls (IB35.5).
    5. phase=after_run: after a barrier of all ranks at the end of phase=run, it writes `phase=after_run`, gives
       NOT_REACHED to the cases without a path error and without a call, compares the replay lists of all ranks, builds
       the final replay list and gives CASE_CALLS_MISMATCH to its calls that are not in that list (RL80); in B, each
@@ -257,8 +258,8 @@ This specification describes version 1 of a test harness for components of xDiT 
       `cleanup()` of the xDiT runner, as the xDiT runner does at its end (RL125).
    8. It writes `finished=true` (RL130).
 6. **Case fixture**, for each selected case: it issues a warning for each accepted fidelity check failure (PM80), a
-   warning for each instance with the instance-level CRASHED or HANGED (PM85), and one warning for each call,
-   instance and text of the warnings of a call (PM90). It
+   warning for each instance with the instance-level CRASHED or HANGED (PM85), one warning for each call,
+   instance and text of the warnings of a call (PM90), and a warning for each instance with audit issues outside of the captured calls (PM95). It
    skips a case that passed in an earlier run (PM30) if it works in a rerun mode, and it gives the outcome error to a case without data (PM20).
    Otherwise the test function runs.
 7. **Test function**: it checks the records and the statuses of the case on all ranks of A and B, the output names

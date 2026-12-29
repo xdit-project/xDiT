@@ -150,3 +150,5 @@ These limitations have no future work item. Follow a title for the full descript
 ## 63 [Empty tensors lose shared zero-byte storage on read](known_limitations/63.md)
 
 ## 64 [Some torchrun shutdown timeouts make the grace period unsuitable](known_limitations/64.md)
+
+## 65 [A pipeline or component that leaves its own `TorchDispatchMode` active keeps the dtype audit of B active after its end](known_limitations/65.md)

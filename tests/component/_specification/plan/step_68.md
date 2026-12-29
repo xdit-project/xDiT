@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. `<harness tests>/test_status_permutations.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL120, HL140, HLS15-HLS17 ([requirements_HLS.md](../requirements_HLS.md)), HLS30, IA50 ([requirements_IA.md](../requirements_IA.md)), IA60, IB10.6 ([requirements_IB.md](../requirements_IB.md)),
-      TD120 ([requirements_TD.md](../requirements_TD.md)), RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10-PM50 ([requirements_PM.md](../requirements_PM.md)), PM80-PM90.
+      TD120 ([requirements_TD.md](../requirements_TD.md)), RL125 ([requirements_RL.md](../requirements_RL.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM10-PM50 ([requirements_PM.md](../requirements_PM.md)), PM80-PM95.
    2. Up-to-date specification: [instance_a_10.md](../instance_a_10.md): 10.
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2, 20.
    4. Testing skill: it does not apply ([index.md](../index.md): 1.4).
@@ -43,7 +43,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       8. a nonzero exit of the launcher of A and of the launcher of B (PM10.1), only if the resolver holds
          this rule (E62.10; [step_67.md](step_67.md): 6.3.1). If the configuration fixture holds it, the tests of Steps 76 and 79
          cover it;
-      9. `warnings=` texts on the records (PM90);
+      9. `warnings=` texts on the records (PM90), and the record `audit_issues=` on one or more ranks of B (PM95);
       10. sequences that HLS17 does not permit (PM40.1). Step 66 tests each such transition; this step needs only
           the check that a violation reaches the failure reasons.
 

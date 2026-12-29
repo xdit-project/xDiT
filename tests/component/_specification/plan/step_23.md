@@ -45,8 +45,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             `after_load(runner)`, `model_execution_context()`, `pause_audit()`,
             `after_run_shared(rank) -> tuple[object, object]`,
             `lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases) -> ListsOfA`,
-            `dumped_call_settled(call_id: str, paths: tuple[str, ...]) -> None` and
-            `cast_inputs_of_a(args, kwargs) -> tuple[tuple, dict]`.
+            `dumped_call_settled(call_id: str, paths: tuple[str, ...]) -> None`,
+            `cast_inputs_of_a(args, kwargs) -> tuple[tuple, dict]`, `open_audit_issues(what: str) -> AuditIssues` and
+            `close_audit_issues(issues: AuditIssues) -> None`. instance_a_2_4.md: 2.4.4 defines `AuditIssues`.
          2. `ExtensionPoints.__init__(self, rank_input: RankInput)` (instance_a_2_4.md: 2.4.1). [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3-2.2.4 define `RankInput` (Step 14).
          3. `ListsOfA` is a dataclass of `replay_lists.py` with the fields `calls: list[str]`, `not_appropriate:
             dict[str, tuple[list[int], list[int]]]` and `not_found: list[tuple[str, str]]` ([instance_a_6_4.md](../instance_a_6_4.md): 6.4.6; Step 07).

@@ -70,7 +70,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [42](step_42.md) | gate | Specification gate: support checks | 04, 17, 23, 32 | - | pending |
 | [43](step_43.md) | code | Support checks, their calls in the rank program, and IB80 | 01, 05, 17, 21, 22, 23, 24, 28, 30, 34, 42 | 01, 17, 23, 42 | pending |
 | [44](step_44.md) | code | Overlapping and multi-dtype storages ([requirements_FD.md](../requirements_FD.md): FD30.5) and alignment warnings (FD30.4) | 13, 16, 17, 18, 19, 20, 27, 39, 42 | 13, 17, 42 | pending |
-| [45](step_45.md) | code | Dtype audit of B (IB30) | 24, 32, 34, 35, 42 | 32, 42 | pending |
+| [45](step_45.md) | code | Dtype audit of B (IB30) | 24, 25, 27, 32, 34, 35, 42 | 32, 42 | pending |
 | [46](step_46.md) | gate | Specification gate: harness test contract | 01, 03, 04, 17, 32, 36, 42 | - | pending |
 | [47](step_47.md) | test | Fake runner: fault injection | 01, 16, 17, 22, 30, 32, 40, 46 | 01, 17, 32, 46 | pending |
 | [48](step_48.md) | test | Rank program of A on several ranks: failure paths | 01, 17, 28, 29, 30, 37, 42, 43, 44, 46, 47 | 01, 17, 42, 46 | pending |
@@ -107,7 +107,7 @@ names the gate steps that hold the shared entities and the single-step questions
 |---|---|---|---|---|---|
 | [65](step_65.md) | gate | Specification gate: outcome and metrics contract | 13, 36, 62 | - | pending |
 | [66](step_66.md) | code | [requirements_HLS.md](../requirements_HLS.md): HLS17 transition validator and log aggregate | 36, 37, 65 | 36, 65 | pending |
-| [67](step_67.md) | code | Outcome resolver ([requirements_PM.md](../requirements_PM.md): PM10-PM50, PM70-PM90) | 62, 65, 66 | 62, 65 | pending |
+| [67](step_67.md) | code | Outcome resolver ([requirements_PM.md](../requirements_PM.md): PM10-PM50, PM70-PM95) | 62, 65, 66 | 62, 65 | pending |
 | [68](step_68.md) | test | Status-permutation tests | 37, 46, 62, 65, 66, 67 | 46, 62, 65 | pending |
 | [69](step_69.md) | code | Metric computation, NaN and Inf guards, and the [requirements_TM.md](../requirements_TM.md): TM20 difference | 63, 65 | 65 | pending |
 | [70](step_70.md) | code | Metrics file writer (TM60, TM70) | 02, 13, 14, 65 | 13, 65 | pending |

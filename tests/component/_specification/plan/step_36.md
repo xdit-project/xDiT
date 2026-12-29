@@ -129,6 +129,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          5. The deadline of a call runs from the record of its starting status (ABOUT_TO_START, PRE_FIDELITY or
             PRE_REPLAY) to the record of its ending status (TD100.3). The launcher (Step 56) thus needs the
             timestamp of the record that opened each open call, and it has no decoder of its own.
+         6. The record `audit_issues=` of B has no `case=`, no `call=` and no `status=` ([instance_a_5_1.md](../instance_a_5_1.md): 5.1.4.1, files_new.md: 2.5). The pytest part needs its text for each rank ([requirements_PM.md](../requirements_PM.md): PM95).
       2. Undefined:
          1. The content of the status table: only the HLS16 class of each call status for A and for B, or also
             the columns of HLS17 that Step 66 validates (scope, writer, permitted previous statuses)?

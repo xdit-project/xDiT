@@ -8,7 +8,7 @@ See [instance_a_7.md](instance_a_7.md)
 
 ### 7.8 Limitations
 
-1. If a failure occurs on some ranks only and the call uses collectives, the other ranks wait in a collective of the
+1. If a failure on some ranks only prevents the call or stops it before its end, and the call uses collectives, the other ranks wait in a collective of the
    call until the deadline `call` ends the instance as HANGED ([requirements_RL.md](requirements_RL.md): RL100).
 2. A replay does not restore the storage sharing between the inputs and objects that are not inputs, for example the
    parameters, the buffers or the caches of the model. A replay that depends on such sharing can give FIDELITY_FAILED

@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             order, and how a rank of A is told apart from a rank of B, because PM30.2 and PM40.3 count the rank logs of
             both instances); and whether the backquotes that PI30 puts around `pass=true` are part of the text;
          3. the layout of the PM85 text, and what it shows for a rank without a `phase=` record;
-         4. the layout of the PM90 text;
+         4. the layout of the PM90 text and of the PM95 text;
          5. the text of each failure reason of PM40: a record sequence that [requirements_HLS.md](../requirements_HLS.md): HLS17 does not permit (PM40.1), a
             case-level status (PM40.2), a call that does not meet PM40.4, the names of [requirements_TM.md](../requirements_TM.md): TM20, a structure difference of
             TM35, a NaN or an Inf (TM35; whether the text for B differs from the text for A), a value outside its
@@ -29,8 +29,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          2. the PM80 text, word for word (PM80);
          3. the content of PM70 (every rank with its status and, if known, the call identifier, the reason and the
             other information that the requirements require), of PM85 (the instance, the status, its reason, the last
-            `phase=` record of each rank) and of PM90 (the call identifier, the instance, the ranks whose records have
-            the text, and the text);
+            `phase=` record of each rank), of PM90 (the call identifier, the instance, the ranks whose records have
+            the text, and the text) and of PM95 (the instance, the ranks that have the record, and the text of each record);
          4. the failure text lists all independent reasons (PM50); the TM20 text lists, for each call, the outputs
             without a name and the names without an output (TM20);
          5. the error of PM10.1 includes the reason that the launcher prints to stderr ([requirements_TD.md](../requirements_TD.md): TD140;

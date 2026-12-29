@@ -16,7 +16,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    3. `<harness tests>/test_case_fixture_wiring.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HLS40 ([requirements_HLS.md](../requirements_HLS.md)), TD10 ([requirements_TD.md](../requirements_TD.md)), TD40, TD140, IA50 ([requirements_IA.md](../requirements_IA.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PI50, PI60.3, PM10 ([requirements_PM.md](../requirements_PM.md)),
-      PM20, PM30, PM70, PM80, PM85, PM90.
+      PM20, PM30, PM70, PM80, PM85, PM90, PM95.
    2. Up-to-date specification: [index.md](../index.md): 3.6.3-3.6.4, 4.6-4.7;
       test_definition_1.md: 1.5, 1.8 and [test_definition_8.md](../test_definition_8.md): 8.5; [instance_a_9.md](../instance_a_9.md): 9.
    3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 1, 9-12;
@@ -44,7 +44,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       2. one warning for each instance of the configuration whose rank logs have the instance-level status CRASHED or
          HANGED (PM85; su_pytest_integration.md: 9);
       3. one warning for each call, instance and warning text in the `warnings=` fields of the records of the call
-         (PM90; su_pytest_integration.md: 12).
+         (PM90; su_pytest_integration.md: 12);
+      4. one warning for each instance whose rank logs have the record `audit_issues=` (PM95).
 
       E62.8 gives the channel. The fixture issues the warnings before it skips the case or raises an exception.
       Reason: a skip and an exception end the fixture, and the warnings do not depend on the outcome.
@@ -82,7 +83,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       rules apply, the earlier rule of PM10 gives the outcome.
    2. A case with the pass record on some ranks only is not skipped: the test function runs and the case fails
       (PM30.2, PI30).
-   3. The warnings of PM80, PM85 and PM90 come for a case that ends as error, skipped, passed and failed, in a fresh
+   3. The warnings of PM80, PM85, PM90 and PM95 come for a case that ends as error, skipped, passed and failed, in a fresh
       run and in a rerun, with the channel of E62.8. For the error of PM10.1 and for a second start, the test
       expects what the location of E62.10 defines.
    4. A decorated class runs through the configuration fixture, the case fixture and `test_c` to the outcome passed:

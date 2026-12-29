@@ -209,17 +209,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
       3. Candidate owning file: [harness_tests.md](../harness_tests.md) (candidate; the user decides).
       4. Used by: Steps 74, 75, 76, 77, 78, 79.
       5. User decisions: none.
-   8. **E62.8: the channel of the warnings of PM80, PM85 and PM90.**
+   8. **E62.8: the channel of the warnings of PM80, PM85, PM90 and PM95.**
       1. Undefined:
          1. how the case fixture "issues a warning": `warnings.warn()` or another channel, and the warning category;
          2. what happens when the user turns warnings into errors (`-W error`, `filterwarnings`). An exception from
             the warning call in the case fixture gives the outcome "error" and stops the other warnings, but PM80,
-            PM85 and PM90 apply "whatever the pytest outcome is".
+            PM85, PM90 and PM95 apply "whatever the pytest outcome is".
       2. Fixed by the sources:
-         1. The case fixture issues the warnings, one for each unit that PM80, PM85 and PM90 name, whatever the
-            outcome of the case is, also in a rerun (PM80, PM85, PM90;
+         1. The case fixture issues the warnings, one for each unit that PM80, PM85, PM90 and PM95 name, whatever the
+            outcome of the case is, also in a rerun (PM80, PM85, PM90, PM95;
             su_pytest_integration.md: 9, 12).
-         2. PM80 gives its message word for word. E65.1 covers the layout of the messages of PM85 and PM90.
+         2. PM80 gives its message word for word. E65.1 covers the layout of the messages of PM85, PM90 and PM95.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 77, 78, 79. E65.1 (Step 65) names this entity for the channel and does not ask it again.
       5. User decisions: none.
@@ -247,11 +247,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
              configuration fixture ([pytest_integration.md](../pytest_integration.md) section 3.6;
              [prototype_changes.md](../prototype_changes.md) section 2.1.3). pytest then does not run the case
              fixture, so the warnings that "the case fixture must issue" "whatever the pytest outcome is" (PM80,
-             PM85, PM90) do not come. The other form: the configuration fixture keeps the reason in its result
+             PM85, PM90, PM95) do not come. The other form: the configuration fixture keeps the reason in its result
              (E62.3), and the case fixture raises after the warnings;
           2. if the configuration fixture runs the launcher of B after a nonzero exit of the launcher of A when the
              rank logs of A have a DUMPED record. TD115 states only the DUMPED condition;
-          3. confirmation that the cases of a second start (TD70) get no warning of PM80, PM85 and PM90, because the
+          3. confirmation that the cases of a second start (TD70) get no warning of PM80, PM85, PM90 and PM95, because the
              configuration fixture stops the configuration;
           4. confirmation that PM10.1 applies only in the session that ran the launcher. A rerun runs no
              launcher (PI10.2), and no source defines a record of the failure of a launcher.

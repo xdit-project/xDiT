@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 3. **Target files.**
    1. `<harness tests>/test_rank_b.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: HL140, IB10, IB30, IB50, IB80, RL80, RL90, RL100, RL120,
+   1. Requirements: HL140, IB10, IB30, IB35, IB50, IB80, RL80, RL90, RL100, RL120,
       [requirements_HLS.md](../requirements_HLS.md): HLS17.10-HLS17.15, HLS17.26-HLS17.27.
    2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_3.md](../instance_a_6_3.md): 6.3, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_9.md](../instance_a_9.md): 9, [instance_a_10.md](../instance_a_10.md): 10; [test_definition_3_2.md](../test_definition_3_2.md): 3.2 and [test_definition_4.md](../test_definition_4.md): 4; the definitions that the location
       tables of Steps 32, 36, 42 and 46 name for the entities of item: 2, and the locations of E01.1 and E01.2 (Step
@@ -52,7 +52,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    3. **Dtype audit** (su_harness_tests_new_file.md: 12; su_instance_b.md: 17):
       in a full run of B, the output of the ranks has the warning of E42.6 for the operation of the fake component that
       E46.4 defines, and no warning for an operation of the harness: the saves, the reads, the casts, the comparisons,
-      `all_gather_object()` and the barriers. In the run of A, the output has no warning of the audit.
+      `all_gather_object()` and the barriers. In the run of A, the output has no warning of the audit. The rank logs of B have no record `audit_issues=` and no reason with the text `dtype audit:` (IB35), so the code of the audit raised no exception.
    4. **CALL_A_NOT_FOUND** (HLS17.26; instance_a_6_1.md: 6.1.7, instance_a_6_4.md: 6.4.2.2): for a call that
       rank r of A dumped and that has no record in the log of rank r of B, when the case has no case-level status in that log, rank r of B writes the record after all other records of
       phase=after_run (su_harness_tests_new_file.md: 23). The record also comes

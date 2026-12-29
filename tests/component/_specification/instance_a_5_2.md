@@ -35,18 +35,19 @@ See [instance_a_5.md](instance_a_5.md)
       the problem as `(reason: str, traceback_text: str | None)` inside the `except` clause, and never stores the
       `Exception` object itself (so `e.__traceback__` cannot keep cloned device storages or input frames alive across
       RL60.3). The rank writes the UNSUPPORTED record of the problem when the call returns (RL60).
-   4. It returns a token with the case identifier, the call identifier, the basenames, the formatted step-2 problem
-      `(reason, traceback_text)` or `None`, and the list of the warnings of the call ([requirements_FD.md](requirements_FD.md): FD30.6).
+   4. It calls `points.open_audit_issues("call <call_id>")` (instance_a_2_4.md: 2.4), and returns a token with the case identifier, the call identifier, the basenames, the formatted step-2 problem
+      `(reason, traceback_text)` or `None`, the list of the warnings of the call ([requirements_FD.md](requirements_FD.md): FD30.6), and the `AuditIssues` of the call.
+      If a `BaseException` that is not an `Exception` leaves the call and the pipeline catches it, `call_ended()` does not run (component_paths_5.md: 5.5.6), so the call and this object stay open. The object then also gets the later audit issues of the code outside of the captured calls: the messages on stderr name this call, no message gives its total, and the record of instance_a_5_1.md: 5.1.4.1 does not have these issues. The case cannot pass, because the call stays open ([known_limitations.md](known_limitations.md): 18).
 4. **`call_ended(token, result, exception)`** runs its body inside `with points.pause_audit():` (instance_a_2_4.md: 2.4; User's
-   decision) and does these steps:
+   decision). First, it calls `points.close_audit_issues()` with the `AuditIssues` of the token. Then it does these steps:
    1. If the call returned (`exception` is `None`), it synchronizes the device (RL60.3, RL65.1, instance_a_5_6.md: 5.6.3). An
       exception of this synchronization becomes the exception of the call.
    2. If the call raised, or the synchronization of item: 5.2.4.1 raised, it writes CALL_EXCEPTION (instance_a_5_5.md: 5.5.3) and
       then synchronizes the device (RL65.2, instance_a_5_6.md: 5.6.4). It does not do RL60.4 and RL60.5. If the call
       raised, `call_ended()` returns, and the exception of the call goes on to the caller (component_paths_5.md: 5.2.4, 5.3.4, 5.4.3). If the synchronization of item: 5.2.4.1 raised, `call_ended()`
       raises that exception, and the interception raises it to the caller (component_paths_5.md: 5.5.5).
-   3. Otherwise, if item: 5.2.3.3 found a problem, it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
-      reason=<problem>`, with `traceback=` as instance_a_5_5.md: 5.5.2 says, and does not save the outputs (RL60).
+   3. Otherwise, if item: 5.2.3.3 found a problem or the call has an audit issue (IB35), it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
+      reason=<problem>`, with `traceback=` as instance_a_5_5.md: 5.5.2 says, and does not save the outputs (RL60). `combine()` of the `AuditIssues` gives both texts from the problem of item: 5.2.3.3 or `None` (instance_a_2_4.md: 2.4.4).
    4. Otherwise, RL60.4: inside `excluded()`, it saves the outputs ([instance_a_5_4.md](instance_a_5_4.md): 5.4). If the save finds a problem,
       it formats `(reason, traceback_text)` inside the `except` clause (never retaining the `Exception` object) and
       writes UNSUPPORTED with that problem. Otherwise, RL60.5: it writes

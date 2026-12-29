@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    2. `<harness tests>/test_statuses_graph.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HLS15, HLS16, HLS17, HLS20, HLS30, HLS40, RL10 ([requirements_RL.md](../requirements_RL.md)),
-      TD120 ([requirements_TD.md](../requirements_TD.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM40.1 ([requirements_PM.md](../requirements_PM.md)), PM40.2, PM85, PM90, FD30.6 ([requirements_FD.md](../requirements_FD.md)).
+      TD120 ([requirements_TD.md](../requirements_TD.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM40.1 ([requirements_PM.md](../requirements_PM.md)), PM40.2, PM85, PM90, PM95, FD30.6 ([requirements_FD.md](../requirements_FD.md)).
    2. Up-to-date specification: [instance_a_2_5.md](../instance_a_2_5.md): 2.5.5, [instance_a_9.md](../instance_a_9.md): 9, [instance_a_10.md](../instance_a_10.md): 10;
       [index.md](../index.md): 3.5.
    3. Handover notes: [su_statuses.md](../../su_statuses.md): 1, 7-12; [su_files.md](../../su_files.md): 16.
@@ -59,8 +59,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          `warnings=` texts with the rank (FD30.6, PM90);
       4. the violations of item: 6.3;
 
-      and, for each instance and each rank, the instance-level status records with their reasons (HLS15.3) and the
-      last `phase=` record (PM85). E65.7 gives the types and the names.
+      and, for each instance and each rank, the instance-level status records with their reasons (HLS15.3), the
+      last `phase=` record (PM85) and the text of the record `audit_issues=` (PM95). E65.7 gives the types and the names.
    6. **Limits of the step.** The step holds no rule of an outcome; Step 67 has them. It writes nothing.
    7. The module needs no import of torch, xfuser or pytest, because it works on records only. Keep it free of them,
       so that the tests of Steps 66-68 start no model code. This is an implementation choice, not a rule of a source.
@@ -75,7 +75,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    3. A status of rows 10-15, 26 and 27 in a log of A is a violation; a status name that HLS17 does not list is a
       violation.
    4. The rules of item: 6.3.4 for the case-level records, one accepted and one rejected sequence for each row.
-   5. The aggregate: the two basenames, the reasons, `pass=true`, the last `phase=` record, the instance-level
+   5. The aggregate: the two basenames, the reasons, `pass=true`, the last `phase=` record, the text of the record `audit_issues=`, the instance-level
       statuses, and the warnings: two texts in one record and no text in the next record of the call give two texts
       for the first record only ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, the
       part of the rank log).

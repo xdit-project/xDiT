@@ -225,6 +225,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          3. A data dtype "offers less precision (less mantissa bits) than the reference dtype" (IB18), and IB30
             uses the same words for the dtypes of the audit. E32.4 (Step 32) owns the helper that holds this rule
             one time in the code.
+         4. An `Exception` of the code of the audit itself is an audit issue, not a warning of IB30. IB35 and
+            instance_a_2_4.md: 2.4.1, 2.4.4 say what the rank does with it and what it prints to stderr. This entity asks only about
+            the warnings of IB30.
       3. Candidate owning file: instance_b.md (candidate; the user decides).
       4. Used by: Steps 45, 49; Step 84 documents the limitation that the warnings are not recorded.
       5. User decisions: the places of the audit and of its pause

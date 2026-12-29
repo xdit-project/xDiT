@@ -35,7 +35,7 @@ See instance_a.md
       `<type>: <message>`. Reason: a replacement text in `traceback=` is not a traceback.
       The function `exception_texts(exception: BaseException) -> tuple[str, str | None]` of `rank_log.py` gives the two texts and never raises. The first is `f"{type(e).__name__}: {e}"`, or
       `type(e).__name__` if `str(e)` raises. The second is `"".join(traceback.format_exception(e))` (which preserves Python 3.11+ `__notes__`, [instance_a_5_6.md](instance_a_5_6.md): 5.6.2.1, [instance_a_7_3.md](instance_a_7_3.md): 7.3.4), or `None` if this format raises.
-      `capture.py` and `replay.py` also use this function, so these rules apply to each `reason=<type>: <message>` and each `traceback=` of a rank log;
+      `capture.py`, `replay.py` and `instance_b.py` (for the audit issues of [instance_a_2_4.md](instance_a_2_4.md): 2.4.4) also use this function, so these rules apply to each `reason=<type>: <message>`, to the text of an audit issue and to each `traceback=` of a rank log;
    2. in a `finally:` block, it unconditionally calls `end_rank(1, writer)`.
 
    The ends at once of RL65.2 ([instance_a_5.md](instance_a_5.md): 5, [instance_a_7.md](instance_a_7.md): 7), RL65.3 (instance_a_5.md: 5), RL65.4 (instance_a_7.md: 7), and capture defects ([instance_a_5_2.md](instance_a_5_2.md): 5.2.5) all call `end_with_exception(exc, writer)` with the rank's `writer`. Reason: one exception-safe

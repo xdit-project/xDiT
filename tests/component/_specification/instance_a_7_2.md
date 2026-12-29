@@ -41,18 +41,24 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
    failure = None
    try:
        device.set_rng_states(rng_states)
+       problem = None
+       issues = points.open_audit_issues(<what>)   # IB35, instance_a_2_4.md: 2.4.1
        try:
            with points.model_execution_context():  # IB30 audit wraps component call only
                result = target(*args, **kwargs)
            device.synchronize()                    # RL65.1
        except Exception as e:
-           failure = (<FIDELITY_EXCEPTION or REPLAY_EXCEPTION>, <the texts of e>)
-       else:
-           if <a replay of the inputs of A>:
-               try:
-                   save_outputs(path, result)      # instance_a_5_4.md: 5.4
-               except Exception as e:
-                   failure = (REPLAY_WRITE_FAILED, <the texts of e>)
+           problem = <the texts of e>
+       finally:
+           points.close_audit_issues(issues)
+       problem = issues.combine(problem)           # instance_a_2_4.md: 2.4.4.3
+       if problem is not None:
+           failure = (<FIDELITY_EXCEPTION or REPLAY_EXCEPTION>, problem)
+       elif <a replay of the inputs of A>:
+           try:
+               save_outputs(path, result)          # instance_a_5_4.md: 5.4
+           except Exception as e:
+               failure = (REPLAY_WRITE_FAILED, <the texts of e>)
        if failure is not None:
            <write the failure record>              # instance_a_7_3.md: 7.3.3.1
            <device.synchronize(); on error call end_with_exception(err, writer)>  # RL65.2, instance_a_7_3.md: 7.3.3.2
@@ -64,11 +70,11 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
 
    `args` and `kwargs` are the arguments of item: 7.2.2: of the read in a fidelity check, and of the cast in a replay of the
    inputs of A. `rng_states` is `read.rng_states` of item: 7.2.2 (item: 7.2.9). `path` is `config_dir` joined with the basename
-   of item: 7.2.1. The failure record and the RL65.2 synchronization come before the restore of the states (RL100, RL65.2):
+   of item: 7.2.1. `<what>` is the text of instance_a_2_4.md: 2.4.1 for the kind of the replay. The failure record and the RL65.2 synchronization come before the restore of the states (RL100, RL65.2):
    on a healthy device `finally` restores the states and then `dumped_call_settled()` deletes B's DUMPED files, while on
    a broken device `end_with_exception()` ends the rank at once before touching the device again (and [requirements_TD.md](requirements_TD.md): TD150 deletes B's
-   remaining DUMPED files after B ends). `<the texts of e>` are the values of `reason=` and `traceback=` of instance_a_7_3.md: 7.3.2: `failure` keeps these texts and not the exception. Reason: the traceback of the exception refers to the frame
-   of the procedure, which refers to `failure`. [This reference cycle](_facts/stored-exception-keeps-locals.md) would
+   remaining DUMPED files after B ends). `<the texts of e>` are the values of `reason=` and `traceback=` of instance_a_7_3.md: 7.3.2: `problem` and `failure` keep these texts and not the exception. Reason: the traceback of the exception refers to the frame
+   of the procedure, which refers to `problem` and `failure`. [This reference cycle](_facts/stored-exception-keeps-locals.md) would
    keep the inputs, the result and the frames of the component in memory until the garbage collector of Python runs
    (item: 7.2.9).
 5. **Step 5.** As item: 7.2.3.

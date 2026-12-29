@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from harness.extension_points import ExtensionPoints
+from harness.extension_points import AuditIssues, ExtensionPoints
 from harness.rank_input import RankInput
 from harness.replay_lists import ListsOfA
 from harness.support import BackendFacts, SupportFacts
@@ -108,6 +108,65 @@ def test_pause_audit_is_reentrant(points):
             steps.append("outer")
 
     assert steps == ["inner", "outer"]
+
+
+def test_each_open_gives_new_empty_audit_issues(points):
+    first, second = points.open_audit_issues("outside of the captured calls"), points.open_audit_issues("call pipe:1")
+
+    assert first is not second
+    for issues in (second, first):
+        assert points.close_audit_issues(issues) is None
+        assert (issues.count, issues.first, issues.first_traceback) == (0, None, None)
+
+
+# `AuditIssues`.
+
+
+ISSUE = ("aten::add: AssertionError: no dtype", "Traceback of the issue")
+PROBLEM = ("OSError: disk full", "Traceback of the problem")
+
+
+def test_audit_issues_keep_the_first_issue_and_count_all():
+    issues = AuditIssues()
+
+    issues.add(*ISSUE)
+    issues.add("aten::mul: ValueError: later", "Traceback of a later issue")
+
+    assert (issues.count, issues.first, issues.first_traceback) == (2, *ISSUE)
+
+
+def test_combine_without_issues_returns_the_problem():
+    assert AuditIssues().combine(None) is None
+    assert AuditIssues().combine(PROBLEM) == PROBLEM
+
+
+@pytest.mark.parametrize("traceback_text", ["Traceback of the issue", None])
+def test_combine_of_issues_without_a_problem(traceback_text):
+    issues = AuditIssues()
+    issues.add(ISSUE[0], traceback_text)
+    issues.add("aten::mul: ValueError: later", "Traceback of a later issue")
+
+    text = "dtype audit: 2 issue(s), first: aten::add: AssertionError: no dtype"
+    assert issues.combine(None) == (text, traceback_text)
+
+
+@pytest.mark.parametrize("traceback_text", ["Traceback of the problem", None])
+def test_combine_names_both_and_keeps_the_traceback_of_the_problem(traceback_text):
+    issues = AuditIssues()
+    issues.add(*ISSUE)
+
+    text = "OSError: disk full; dtype audit: 1 issue(s), first: aten::add: AssertionError: no dtype"
+    assert issues.combine((PROBLEM[0], traceback_text)) == (text, traceback_text)
+
+
+def test_empty_audit_issues_are_not_equal():
+    # The open objects are in a list, and `list.remove()` uses the equality.
+    issues = [AuditIssues(), AuditIssues()]
+    last = issues[1]
+
+    issues.remove(last)
+
+    assert issues[0] is not last
 
 
 # The dataclasses of support.py.

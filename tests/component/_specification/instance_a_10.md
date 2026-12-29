@@ -34,4 +34,4 @@ A rank writes the statuses of these rows of [requirements_HLS.md](requirements_H
    calls for CALL_A_NOT_FOUND ([instance_a_6_1.md](instance_a_6_1.md): 6.1.6, [instance_a_7_1.md](instance_a_7_1.md): 7.1.4). The shared rank program has no check of the instance for them
    ([instance_a_2_4.md](instance_a_2_4.md): 2.4.1).
 2. The launcher writes the statuses of HLS17.16-HLS17.17, HLS17.21-HLS17.22, HLS17.24-HLS17.25 ([processes.md](processes.md)).
-3. The record `exception=` of [instance_a_2_7.md](instance_a_2_7.md): 2.7.2 has no status (HLS30).
+3. The record `exception=` of [instance_a_2_7.md](instance_a_2_7.md): 2.7.2 and the record `audit_issues=` of [instance_a_5_1.md](instance_a_5_1.md): 5.1.4.1 have no status (HLS30).

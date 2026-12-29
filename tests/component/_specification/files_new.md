@@ -43,6 +43,7 @@ This document defines the JSON text that the harness writes and reads, the recor
    | `flags` | array of strings | `flags=<list of str>` ([instance_a_3_2.md](instance_a_3_2.md): 3.2.1). |
    | `finished` | boolean, always `true` | The last record of the rank (RL130). |
    | `exception` | string, `<type>: <message>`, or only `<type>` if `str()` of the exception raises | An exception ends the rank ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2.1). |
+   | `audit_issues` | string, the first text of `AuditIssues.combine()` ([instance_a_2_4.md](instance_a_2_4.md): 2.4.4.3) | The audit issues of B outside of the captured calls (instance_a_5_1.md: 5.1.4.1). The record has no `case`, no `call` and no `status`. |
    | `traceback` | string, the formatted traceback | The records of item: 2.7. |
    | `status` | string, a status name of [requirements_HLS.md](requirements_HLS.md): HLS15 | Each status record (HLS30). |
    | `reason` | string | The status records of item: 2.6. |
@@ -67,8 +68,9 @@ This document defines the JSON text that the harness writes and reads, the recor
 7. **Records with `traceback=`,** except when the format of the traceback fails (instance_a_2_7.md: 2.7.2.1):
    1. `exception=`;
    2. CALL_EXCEPTION ([instance_a_5_5.md](instance_a_5_5.md): 5.5.3);
-   3. UNSUPPORTED of a call, only for an exception that is not a problem of the data (instance_a_5_5.md: 5.5.2);
-   4. the failure statuses of instance_a_7_3.md: 7.3.1 (instance_a_7_3.md: 7.3.2).
+   3. UNSUPPORTED of a call, only for an exception that is not a problem of the data, or for a call that has only audit issues (instance_a_5_5.md: 5.5.2);
+   4. the failure statuses of instance_a_7_3.md: 7.3.1 (instance_a_7_3.md: 7.3.2);
+   5. `audit_issues=`.
 
 ## 3. Data files of a call
 

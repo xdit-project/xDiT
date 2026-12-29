@@ -48,8 +48,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       the handling of an exception of `InstanceB.__init__()` that the location of E23.3 gives. It also adds the import of
       `harness.instance_b` to `instance_rank.py`, at module level (instance_a_2_3.md: 2.3.3).
    6. The step does not implement: `pre_build_support_reasons()` and `support_reasons()` (IB80, Step 43; until
-      then they return `[]` as in the base class), `after_load()` (Step 35), `model_execution_context()` and
-      `pause_audit()` (Step 45), `after_run_shared()`, `lists_of_a()` and `dumped_call_settled()` (Step 38), and
+      then they return `[]` as in the base class), `after_load()` (Step 35), `model_execution_context()`,
+      `pause_audit()`, `open_audit_issues()` and `close_audit_issues()` (Step 45), `after_run_shared()`, `lists_of_a()` and `dumped_call_settled()` (Step 38), and
       `cast_inputs_of_a()` (Step 39).
 7. **Estimated production code lines.** About 60 (`InstanceB.__init__()` with the validation: about 25;
    `process_setup()`: about 25; the object of B in `instance_rank.py`: about 10).

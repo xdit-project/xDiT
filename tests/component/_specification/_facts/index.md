@@ -92,6 +92,7 @@ To add facts, first read and follow `_rules.md`.
 - dispatch-mode-composite-ops.md — inference hides inner operations and SDPA kernel selection
 - dispatch-mode-thread-local.md — dtype audit misses worker threads
 - dispatch-mode-exception-type.md — tell a defect of a dtype audit from a component error, component errors mislabeled by a wrapper, audit error swallowed by a component
+- dispatch-mode-exit-pops-top.md — audit stays active or sees operations two times after its `with` block, silent failure to stop, `trying to pop from empty mode stack`
 
 ## [interception](topics/interception.md) — Capture, count, copy and pickle objects
 

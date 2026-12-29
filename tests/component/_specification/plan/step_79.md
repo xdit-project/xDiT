@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.md](stage_7_pytest_integration.md).
 
 1. **Type and goal.** `test`. Test, in full sessions, that a fault on one rank gives the correct pytest outcome to
-   every case of the configuration (HL140 ([requirements_HL.md](../requirements_HL.md))), with the warnings of PM80 ([requirements_PM.md](../requirements_PM.md)), PM85 and PM90 and the errors of TD140 ([requirements_TD.md](../requirements_TD.md)) and
+   every case of the configuration (HL140 ([requirements_HL.md](../requirements_HL.md))), with the warnings of PM80 ([requirements_PM.md](../requirements_PM.md)), PM85, PM90 and PM95 and the errors of TD140 ([requirements_TD.md](../requirements_TD.md)) and
    TD115.
 2. **Prerequisites.** Step 47 (the fault injection of the fake runner), Step 58, Step 77, Step 78 (the form of the
    tests and the shared support code). Step 01 (gate, passed: E01.1, E01.2), Step 17 (gate, passed: E17.8), Step 46
@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    1. `<harness tests>/test_pytest_faults.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: UC2 ([requirements_UC.md](../requirements_UC.md)), UC10, HL50, HL60, HL130, HL140, HLS17 ([requirements_HLS.md](../requirements_HLS.md)), IA50 ([requirements_IA.md](../requirements_IA.md)), IA60,
-      IA80, TD100, TD115, TD120, TD140, TD200, RL125 ([requirements_RL.md](../requirements_RL.md)), FD30.5 ([requirements_FD.md](../requirements_FD.md)), FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90.
+      IA80, TD100, TD115, TD120, TD140, TD200, RL125 ([requirements_RL.md](../requirements_RL.md)), FD30.5 ([requirements_FD.md](../requirements_FD.md)), FD30.6, PM10, PM20, PM40, PM50, PM70, PM80, PM85, PM90, PM95, IB35 ([requirements_IB.md](../requirements_IB.md)).
    2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6 and [test_definition_8.md](../test_definition_8.md): 8;
       [instance_a_2_2.md](../instance_a_2_2.md): 2.2.6, [instance_a_9.md](../instance_a_9.md): 9.
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2, 15-16, 20, 21.6, 24.1; [su_statuses.md](../../su_statuses.md): 2, 9-11; [su_pytest_integration.md](../../su_pytest_integration.md): 9-10, 12; [su_processes.md](../../su_processes.md): 17, 22.
@@ -27,7 +27,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       a scenario has more than one case, and the test asserts the outcome of every case of the configuration
       (HL140). E46.1 gives the control of the faults, also how a test selects the "random rank" and how a failed test
       runs again with the same rank.
-   2. **Source of the list.** The list of E46.2 is authoritative for the `pytester` tests that it names. item: 6.4-6.10
+   2. **Source of the list.** The list of E46.2 is authoritative for the `pytester` tests that it names. item: 6.4-6.10, 6.15
       are the scenarios that the requirements and [spec_update.md](../../spec_update.md) state. HL140 names the
       events (a failed fidelity check, a crash, a hang) and not each phase; the step does not test every phase and
       not every combination. The permutations of the statuses belong to Step 68.
@@ -72,8 +72,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    14. Not in this step: the records of single ranks in these scenarios (Steps 48 and 49); the launcher in these
        scenarios (Steps 59 and 60); every permutation of logged statuses (HL140, Step 68), unless the location of
        E46.3 (Step 46) puts a part of them into a pytest session and gives that part to this step.
+   15. **Audit issues outside of the captured calls** (PM95, IB35.5): a fresh run without a fault gives no warning of PM95. Then the test appends the record `audit_issues=` ([files_new.md](../files_new.md): 2.5) to the log of one rank of B, and starts a session with `--xdit_allow_rerun`. Each case of the configuration gets one warning with the instance, the rank and the text of the record, and keeps the outcome that it has without the record: skipped, or passed if `--xdit_no_cache_passed` is set in both sessions. Reason for the prepared record: the fault injection of Step 47 acts in the fake runner and not in the code of the audit.
 7. **Estimated production code lines.** 0. The step is test code, about 350-500 lines.
-8. **Required tests.** The tests of item: 6.4-6.13.
+8. **Required tests.** The tests of item: 6.4-6.13, 6.15.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_pytest_faults.py`, with the working directory and the options
       that Step 01 records.
@@ -81,7 +82,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       1. each scenario asserts the outcome of every case of its configuration, and the rank with the fault follows
          E46.1;
       2. no test gets its expected outcome from the outcome resolver;
-      3. the message of PM80 is compared word for word, and the messages of PM85 and PM90 have the parts that the
+      3. the message of PM80 is compared word for word, and the messages of PM85, PM90 and PM95 have the parts that the
          requirements name;
       4. each `pytester` fault test of the list of E46.2 has a test;
       5. the tests run on CPU, use only temporary directories, carry the marker that E01.2.1.6 gives, follow

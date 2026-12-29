@@ -42,3 +42,11 @@ An exception raised in `__torch_dispatch__()` reaches the caller of the torch op
 1. The exception type can tell an audit defect from a component error.
 2. A translation that also covers the operation call mislabels component errors as audit defects.
 3. A component that catches `Exception` hides the audit defect from the code around the mode.
+
+## dispatch-mode-exit-pops-top.md
+
+`TorchDispatchMode.__exit__()` pops the top of the mode stack without a check, so a mode that the wrapped code leaves active keeps the outer mode active silently.
+
+1. An end without an exception does not prove that an audit stopped.
+2. The audit then also reports later harness operations, and a second entry reports each operation two times.
+3. An extra pop in the wrapped code makes the end of the audit raise `RuntimeError`.

@@ -118,7 +118,7 @@ class PowerLawPlanner(StagePlanner):
         def move(index: int, old: Grid, new: Grid) -> None:
             change = transition(index, values[index], old, new)
             values[index:steps] = respace(change.aligned_sigma, steps - index, shift)
-            plan.append(replace(change, tail=tuple(values[index + 1 : steps])))
+            plan.append(replace(change, tail=tuple(values[index + 1 : steps]), last=new == stages[-1]))
 
         if first:
             stage = next((k for k, grid in enumerate(stages[:-1]) if aligned(first, full, grid) > leave[k]), None)

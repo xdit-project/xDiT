@@ -78,6 +78,7 @@ def test_full_size_first_steps_drop_to_the_smallest_stage_the_noise_covers():
     assert all(aligned[k] <= leave[k] for k in range(stage))
     assert growth[0].index > drop.index + 1
     assert [t.new_grid for t in growth] == grids[stage + 1 :]
+    assert [t.last for t in (drop, *growth)] == [False] * len(growth) + [True]
 
 
 def test_run_stays_at_full_size_when_no_stage_fits_after_the_first_steps():

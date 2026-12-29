@@ -25,7 +25,8 @@ See the [CLI reference](cli.md#spectral-progressive-diffusion) for defaults.
 Each stage needs a distinct grid. `--spd_scales 1` keeps the native run. Use
 Ulysses with Ring and PipeFusion disabled. To use [step caching](caching.md) with SPD,
 select `--cache_method dbcache`. A change of grid forces DBCache to compute
-fresh residuals on the new grid.
+fresh residuals on the new grid. On a grid between the first and the last, every
+step computes.
 
 ## Wan2.2 image-to-video
 

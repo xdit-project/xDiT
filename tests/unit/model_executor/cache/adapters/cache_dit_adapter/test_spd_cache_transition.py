@@ -11,6 +11,7 @@ cache_dit = pytest.importorskip("cache_dit")
 from cache_dit.caching.cache_contexts import CachedContextManager  # noqa: E402
 
 PREFIX = "blocks_Fn_residual"
+SETTLED, INTERMEDIATE = SimpleNamespace(last=True), SimpleNamespace(last=False)
 
 
 def cached_transformer(manager, name, config, calibrator=None):
@@ -52,7 +53,7 @@ def test_transition_forces_recompute_and_keeps_counters():
     calibrator_state.update(torch.ones(2), name="x")
     cached_steps, executed = context.get_cached_steps(), context.executed_steps
 
-    hook(None)
+    hook(SETTLED)
 
     assert before == [False, False, True, True, True]
     assert manager.get_context("blocks") is context
@@ -83,7 +84,7 @@ def test_separate_cfg_keeps_static_mask_outside_the_window():
     assert context.executed_steps == 4
     assert context.transformer_executed_steps == 8
 
-    hook(None)
+    hook(SETTLED)
 
     assert context.cache_config.steps_computation_mask == [1, 0, 0, 1, 1, 0, 0, 0, 1, 1]
     assert context.cache_config.steps_computation_policy == "static"
@@ -107,13 +108,29 @@ def test_each_expert_rewarms_at_its_own_next_invocation():
     for _ in range(2):
         step(manager, "low")
 
-    hook(None)
+    hook(SETTLED)
 
     # The high-noise expert re-enters after the transition, then the low-noise expert resumes.
     assert [step(manager, "high")[0] for _ in range(3)] == [False, False, True]
     assert [step(manager, "low")[0] for _ in range(2)] == [False, True]
     assert manager.get_context("high").executed_steps == 7
     assert manager.get_context("low").executed_steps == 4
+
+
+@pytest.mark.parametrize("mask", [None, [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]])
+def test_intermediate_grids_compute_every_step(mask):
+    manager = CachedContextManager(name="pipe")
+    config = cache_dit.DBCacheConfig(
+        max_warmup_steps=2, residual_diff_threshold=0.5, num_inference_steps=12, steps_computation_mask=mask
+    )
+    hook = spd_cache_transition_hook(cached_transformer(manager, "blocks", config))
+
+    assert [step(manager, "blocks")[0] for _ in range(3)] == [False, False, True]
+    for _ in range(2):
+        hook(INTERMEDIATE)
+        assert [step(manager, "blocks")[0] for _ in range(3)] == [False] * 3
+    hook(SETTLED)
+    assert [step(manager, "blocks")[0] for _ in range(3)] == [False, False, True]
 
 
 def test_uncached_transformers_need_no_hook():

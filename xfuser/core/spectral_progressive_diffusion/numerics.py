@@ -240,6 +240,7 @@ class Transition:
     """A change of grid before step ``index``, whose flow time moves from ``sigma`` to ``aligned_sigma``.
 
     ``tail`` holds new flow times for the steps after ``index``; ``None`` keeps the native ones.
+    ``last`` tells whether the run stays on ``new_grid``.
     """
 
     index: int
@@ -248,6 +249,7 @@ class Transition:
     sigma: float
     aligned_sigma: float
     tail: Optional[tuple[float, ...]] = None
+    last: bool = True
 
 
 def transition(index: int, sigma: float, old: tuple[int, int], new: tuple[int, int]) -> Transition:

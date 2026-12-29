@@ -623,6 +623,7 @@ def _per_token_fp8_runner(
     monkeypatch.setattr(runner_utils, "aiter_fp8_per_token_reason", lambda: None)
     runner = SimpleNamespace(
         CUDAGRAPH_COMPILE_MODES=base_model.xFuserModel.CUDAGRAPH_COMPILE_MODES,
+        _spd_settings=base_model.xFuserModel._spd_settings,
         _get_compile_mode=lambda: compile_mode,
         config=SimpleNamespace(
             fully_shard_degree=1,

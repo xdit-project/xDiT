@@ -1541,10 +1541,12 @@ class xFuserModel(abc.ABC):
         self._disable_reduction_autotuning()
         for name, module in components.items():
             kwargs = compile_kwargs
-            if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
-                kwargs = {**compile_kwargs, **usp_sdma.compile_kwargs(compile_kwargs["mode"], module)}
-            if spd_stages and name in self.settings.transformer_attr_names:
-                kwargs = {**kwargs, "dynamic": False}
+            if (spd_stages or usp_sdma.uses_sdma()) and name in self.settings.transformer_attr_names:
+                if spd_stages:
+                    # One graph per grid; recording CUDA graphs for every grid saves no time.
+                    kwargs = {"mode": "default", "dynamic": False}
+                if usp_sdma.uses_sdma():
+                    kwargs = {**kwargs, **usp_sdma.compile_kwargs(kwargs["mode"], module)}
             blockwise = name in stages or name in sharded or name in cache_targets or self._prefer_blockwise_compile()
             if not blockwise:
                 setattr(self.pipe, name, self._compile_whole(module, kwargs))
@@ -1753,14 +1755,16 @@ class xFuserModel(abc.ABC):
 
         Asked from the config, with --ulysses_sdma_kernel_issue auto as initialize resolved it: the
         loader asks it to choose the FP8 backend before the runtime state, which usp_sdma.compile_mode
-        reads, exists. No graphs without --use_torch_compile, in a mode that records none, or where the
-        transport issues its SDMA copies from the host. Override where _compile_model compiles the
+        reads, exists. No graphs without --use_torch_compile, in a mode that records none, with SPD's
+        reduced stages, or where the transport issues its SDMA copies from the host. Override where _compile_model compiles the
         transformer in a mode other than _get_compile_mode's. Two runners do and keep this answer, so
         TorchAO FP8 when compiled: MiniMax-H3, whose transformer takes graphs from
         _transformer_compile_mode, and LTX, which keeps them under host-issued SDMA copies.
         """
         config = self.config
         if not config.use_torch_compile or self._get_compile_mode() not in self.CUDAGRAPH_COMPILE_MODES:
+            return False
+        if self._spd_settings(config) is not None:
             return False
         a2a = UlyssesA2AConfig(mode=config.ulysses_a2a, kernel_issue=config.ulysses_sdma_kernel_issue)
         return not usp_sdma.issues_from_host(a2a, config.ulysses_degree or 1)

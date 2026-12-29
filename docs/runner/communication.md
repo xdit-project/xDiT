@@ -37,7 +37,8 @@ so CUDA graphs replay the exchange and the transformer keeps its graphs.
 the kernel where the kernel can issue them (see the options below).
 FLUX.3-klein-base on eight MI355X (`gfx950`), CFG parallel with `--ulysses_degree 4`,
 latency against the default all-to-all, with host-issued sends
-(`--ulysses_sdma_kernel_issue off`) and kernel-issued sends (`on`):
+(`--ulysses_sdma_kernel_issue off`) and kernel-issued sends (`on`), measured before
+[both branches shared the image-only blocks](../methods/cfg_parallel.md#flux3-image-blocks-shared-by-both-branches):
 
 | Size | Host-issued | Host-issued, with `--ulysses_sdma_overlap_qkv` | Kernel-issued | Kernel-issued, with `--ulysses_sdma_overlap_qkv` |
 | --- | --- | --- | --- | --- |

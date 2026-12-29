@@ -306,6 +306,23 @@ def test_an_unwrapped_transformer_is_left_alone(build_flux3):
     assert "forward" not in vars(transformer)
 
 
+@pytest.mark.parametrize("cfg_parallel", [False, True])
+def test_the_branches_of_cfg_parallel_share_the_image_blocks(build_flux3, monkeypatch, cfg_parallel):
+    from xfuser.model_executor.models.runner_models.base_model import xFuserModel
+
+    model, calls = build_flux3("FLUX.3-image-klein-base", use_cfg_parallel=cfg_parallel), []
+    transformer = _Transformer()
+    transformer.share_image_blocks = lambda: calls.append("share")
+    model.pipe = SimpleNamespace(transformer=_OpaqueWrapper(transformer))
+    monkeypatch.setattr(
+        xFuserModel, "_post_load_and_state_initialization", lambda self, input_args: calls.append("load")
+    )
+
+    model._post_load_and_state_initialization({})
+
+    assert calls == (["load", "share"] if cfg_parallel else ["load"])
+
+
 @pytest.mark.parametrize(
     ("guidance_scale", "cfg_parallel", "forwards"),
     [(3.5, False, 2), (3.5, True, 1), (1.0, False, 1)],

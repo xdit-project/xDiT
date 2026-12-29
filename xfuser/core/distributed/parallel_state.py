@@ -270,6 +270,9 @@ def init_shared_sp_group() -> bool:
     """Make one Ulysses group of the ranks of all CFG-parallel branches, for work whose inputs, and so its results, are
     the same in every branch (``shared_sequence_parallel``). Collective over the DiT ranks; a later call does nothing.
 
+    An attention module that runs in it carries its size as ``shared_ulysses_degree``, for what is set up per module and
+    group: FP8 communication's scales, and the weights that ``--ulysses_sdma_overlap_qkv`` splits.
+
     Returns whether the group exists: not without CFG parallelism, with ring, Attention2D, tensor or pipeline
     parallelism, or with ranks outside the DiT."""
     global _SHARED_SP
@@ -283,7 +286,7 @@ def init_shared_sp_group() -> bool:
         return False
     # A replica's ranks follow one another, branch by branch, each in the order of its sequence-parallel group.
     group_ranks = [list(range(start, start + size)) for start in range(0, get_dit_world_size(), size)]
-    backend = envs.get_torch_distributed_backend()
+    backend = torch.distributed.get_backend(sp.device_group)
     ulysses_group, ring_group = _new_sequence_parallel_subgroups(group_ranks, size, 1, backend)
     _SHARED_SP = init_model_parallel_group(
         group_ranks=group_ranks,

@@ -1,8 +1,7 @@
 """FLUX.3's image blocks run once for both guidance branches under CFG parallelism.
 
 Over gloo, two branches of two sequence-parallel ranks each: every rank's output must be the one-process output of its
-branch's prompt, with the image blocks shared and without. The attention is a plain Ulysses exchange around SDPA on the
-group xDiT's getters name, since xDiT's own exchange needs an accelerator.
+branch's prompt, with the image blocks shared and without.
 """
 
 import traceback
@@ -30,6 +29,7 @@ TINY = {
     "timestep_channels": 32,
     "axes_dims_rope": (4, 4, 4, 4),
 }
+LOCAL = "an attention that takes blocks of neighbouring tokens"
 # (text tokens of each branch, image grid, reference grid, whether the image blocks are shared)
 CASES = {
     "even": ((4, 4), (2, 4), None, True),
@@ -37,6 +37,7 @@ CASES = {
     "an image of 6 tokens": ((4, 4), (2, 3), None, False),
     "references": ((4, 4), (2, 4), (1, 4), False),
     "one branch's text sharded": ((6, 4), (2, 4), None, False),
+    LOCAL: ((4, 4), (2, 4), None, False),
 }
 
 
@@ -67,33 +68,14 @@ def _inputs(branch, text_lens, image_grid, reference_grid):
     return inputs
 
 
-def _ulysses(worlds):
-    """Ulysses attention over the group of the moment; records its size in `worlds`."""
-    import torch
-    import torch.distributed as dist
-    import torch.nn.functional as F
+def _usp(worlds):
+    """USP, recording in `worlds` how many ranks each call exchanges over."""
+    from xfuser.core.distributed import get_ulysses_parallel_world_size
+    from xfuser.model_executor.layers.usp import USP
 
-    from xfuser.core.distributed import get_ulysses_parallel_group
-
-    def exchange(x, group):
-        """[1, heads, rows, d] to [1, heads / n, rows * n, d]."""
-        n = dist.get_world_size(group)
-        parts = torch.stack(x[0].chunk(n)).contiguous()
-        out = torch.empty_like(parts)
-        dist.all_to_all_single(out, parts, group=group)
-        return torch.cat(out.unbind(), dim=1)[None]
-
-    def attention(query, key, value, attention_kwargs=None, **kwargs):
-        group = get_ulysses_parallel_group()
-        n = dist.get_world_size(group)
-        worlds.append(n)
-        valid = (attention_kwargs or {}).get("valid_kv_len")
-        q, k, v = (exchange(x, group) for x in (query, key, value))
-        out = F.scaled_dot_product_attention(q, k[:, :, :valid], v[:, :, :valid])
-        parts = torch.stack(out[0].chunk(n, dim=1)).contiguous()
-        back = torch.empty_like(parts)
-        dist.all_to_all_single(back, parts, group=group)
-        return torch.cat(back.unbind(), dim=0)[None]
+    def attention(*args, **kwargs):
+        worlds.append(get_ulysses_parallel_world_size())
+        return USP(*args, **kwargs)
 
     return attention
 
@@ -106,6 +88,7 @@ def _worker(rank, world_size, init_method, result_queue):
 
         from xfuser.core.attention.spec import AttentionBackendType
         from xfuser.core.distributed import parallel_state
+        from xfuser.model_executor.layers import usp
         from xfuser.model_executor.models.transformers import transformer_flux3
 
         with patch.object(parallel_state, "set_device"):
@@ -120,17 +103,24 @@ def _worker(rank, world_size, init_method, result_queue):
             increment_step_counter=lambda: None,
             step_counter=None,
             attention_backend=AttentionBackendType.SDPA,
+            fp8_comms=None,
+            runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
+            current_step=lambda: None,
         )
         worlds, facts = [], {}
         names = {
             "get_runtime_state": lambda: runtime,
-            "USP": _ulysses(worlds),
+            "USP": _usp(worlds),
             "attention": lambda q, k, v, **kwargs: F.scaled_dot_product_attention(q, k, v),
         }
+
+        def registry(local):
+            return SimpleNamespace(get=lambda backend: SimpleNamespace(type=backend, prefers_local_token_order=local))
+
         branch = parallel_state.get_classifier_free_guidance_rank()
         with (
             patch.multiple(transformer_flux3, **names),
-            patch.object(parallel_state.envs, "get_torch_distributed_backend", lambda: "gloo"),
+            patch.object(usp, "get_runtime_state", lambda: runtime),
             torch.inference_mode(),
         ):
             for case, (text_lens, image_grid, reference_grid, _) in CASES.items():
@@ -145,8 +135,11 @@ def _worker(rank, world_size, init_method, result_queue):
                     if share:
                         assert wrapper.share_image_blocks()
                     worlds.clear()
-                    actual = wrapper(**inputs).sample
+                    with patch.object(transformer_flux3, "attention_registry", registry(case == LOCAL)):
+                        actual = wrapper(**inputs).sample
                     facts[case, share] = (float((actual - expected).abs().max()), tuple(worlds))
+        parallel_state.destroy_model_parallel()
+        assert parallel_state._SHARED_SP is None
         result_queue.put(("returned", rank, facts))
     except Exception:  # noqa: BLE001 - report arbitrary child failures to the parent
         result_queue.put(("error", rank, traceback.format_exc()))

@@ -386,11 +386,15 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         """Have the ranks of all CFG-parallel branches run the image blocks together where a call allows it
         (``_dealt_txt_lens``). Collective over the DiT ranks, before ``usp_sdma.prepare`` and compilation.
         Returns whether they will."""
-        world_size = get_classifier_free_guidance_world_size() * get_sequence_parallel_world_size()
+        sp_world_size = get_sequence_parallel_world_size()
+        world_size = get_classifier_free_guidance_world_size() * sp_world_size
+        # At Ulysses degree 1 nothing else sends over SDMA, so nothing has set it up.
+        if sp_world_size == 1 and usp_sdma.selected():
+            return False
         if self.config.num_attention_heads % world_size or not init_shared_sp_group():
             return False
         for block in self.mode_blocks["image"]:
-            block.attn.sdma_ulysses_degree = world_size
+            block.attn.shared_ulysses_degree = world_size
         self._shares_image_blocks = True
         return True
 

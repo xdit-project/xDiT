@@ -459,6 +459,28 @@ def test_prepare_swaps_registered_processors_in_place(monkeypatch, registered):
     assert type(other) is SimpleNamespace
 
 
+def test_a_module_that_runs_on_two_groups_projects_head_groups_for_either(monkeypatch, registered):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True, world=4)
+    torch.manual_seed(0)
+    pipe = _pipe((_Processor("a"), False))
+    attn, x = pipe.transformer.attn0, torch.randn(3, 32)
+    attn.heads, attn.shared_ulysses_degree = 16, 8
+    attn.to_q, attn.to_k, attn.to_v = (torch.nn.Linear(32, 32, bias=False) for _ in range(3))
+
+    usp_sdma.prepare(pipe, ["transformer"], cpu_offload=False)
+
+    for world in (4, 8):
+        held, alone = usp_sdma._held_for(attn, world), torch.nn.Module()
+        assert usp_sdma._prepare_grouped_qkv(attn, world, alone)
+        assert (
+            held._xfuser_sdma_qkv_layout == alone._xfuser_sdma_qkv_layout and alone._xfuser_sdma_qkv_layout[0] == world
+        )
+        for g in range(len(alone._xfuser_sdma_qkv_layout[1])):
+            assert torch.equal(usp_sdma._group_projection(held, x, g), usp_sdma._group_projection(alone, x, g))
+    assert usp_sdma._held_for(attn, 2) is None
+    assert not any("sdma" in name for name in attn.state_dict())
+
+
 def test_sdma_processors_add_no_state():
     class WithState(_Processor):
         def __init__(self):

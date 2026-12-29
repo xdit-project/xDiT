@@ -245,9 +245,18 @@ class Fp8CommsState:
             ],
             dim=0,
         )
-        from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group
+        from xfuser.core.distributed.parallel_state import get_ulysses_parallel_group, shared_sequence_parallel
 
         dist.all_reduce(maxes, op=dist.ReduceOp.MAX, group=get_ulysses_parallel_group())
+        # Every rank of an exchange needs its scales: those of a module that the guidance branches run
+        # together count the maxima of all their ranks.
+        modules = resolve_fp8_comms_eligible_modules(model)
+        shared = [i for i, attn in enumerate(modules) if hasattr(attn, "shared_ulysses_degree")]
+        if shared:
+            with shared_sequence_parallel():
+                over_all = maxes[:, shared]
+                dist.all_reduce(over_all, op=dist.ReduceOp.MAX, group=get_ulysses_parallel_group())
+                maxes[:, shared] = over_all
         # A smaller safety_factor enlarges the scale so live values above the
         # calibrated amax still map below FP8_MAX -> no clipping. Free for fp8.
         scales = maxes.clamp(min=1e-6) / (dtype_max * self.safety_factor)

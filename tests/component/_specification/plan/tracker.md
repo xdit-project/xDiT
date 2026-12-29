@@ -39,7 +39,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [21](step_21.md) | code | xDiT runner adapter and factory loader | 01, 02, 17 | 01, 17 | done |
 | [22](step_22.md) | test | Minimal fake runner | 01, 16, 17, 21 | 01, 17 | done |
 | [23](step_23.md) | gate | Specification gate: extension-point contract | 01, 03, 04 | - | done |
-| [24](step_24.md) | code | `ExtensionPoints` base class | 07, 14, 23 | 23 | pending |
+| [24](step_24.md) | code | `ExtensionPoints` base class | 07, 14, 23 | 23 | done |
 | [25](step_25.md) | code | `phase=run` capture | 01, 02, 10, 11, 12, 13, 14, 15, 16, 17, 19, 23, 24 | 01, 13, 17, 23 | pending |
 | [26](step_26.md) | code | `phase=after_run` | 07, 13, 15, 23, 24, 25 | 13, 23 | pending |
 | [27](step_27.md) | code | `phase=replay` | 02, 12, 13, 15, 16, 17, 19, 20, 23, 24, 25 | 13, 17, 23 | pending |

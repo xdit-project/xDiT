@@ -91,6 +91,7 @@ To add facts, first read and follow `_rules.md`.
 - inference-param-cast-outside.md — weight cast succeeds but later forwards fail
 - dispatch-mode-composite-ops.md — inference hides inner operations and SDPA kernel selection
 - dispatch-mode-thread-local.md — dtype audit misses worker threads
+- dispatch-mode-exception-type.md — tell a defect of a dtype audit from a component error, component errors mislabeled by a wrapper, audit error swallowed by a component
 
 ## [interception](topics/interception.md) — Capture, count, copy and pickle objects
 

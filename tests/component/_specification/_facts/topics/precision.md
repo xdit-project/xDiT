@@ -34,3 +34,11 @@ A `TorchDispatchMode` active in one thread does not see the operations that a pl
 
 1. A dispatch-mode dtype audit misses torch work that the code under test runs in its own threads.
 2. An audit result is complete only after the code under test is checked for such threads.
+
+## dispatch-mode-exception-type.md
+
+An exception raised in `__torch_dispatch__()` reaches the caller of the torch operation with its type and cause, unless code in between catches it.
+
+1. The exception type can tell an audit defect from a component error.
+2. A translation that also covers the operation call mislabels component errors as audit defects.
+3. A component that catches `Exception` hides the audit defect from the code around the mode.

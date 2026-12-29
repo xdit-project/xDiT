@@ -131,8 +131,7 @@ def _pack_launcher(rows: int, heads: int, world: int, eps: float, waves: int = 3
         inbox: fx.Tensor,
         wq: fx.Tensor,  # [D] fp32: Q's norm weight, then K's
         wk: fx.Tensor,
-        cos: fx.Tensor,  # [rows, D] fp32, each value twice in a row, as sin's
-        sin: fx.Tensor,
+        rope: fx.Tensor,  # [rows, D / 2, 2] fp32, `rope_pairs`
         stride: fx.Int32,
         rank: fx.Int32,
     ):
@@ -163,7 +162,7 @@ def _pack_launcher(rows: int, heads: int, world: int, eps: float, waves: int = 3
             return [v[i] for v in loaded for i in range(4)]
 
         q = quarter(0)
-        cosines, sines = (table(t, r * D + group * 32) for t in (cos, sin))
+        turn = table(rope, r * D + group * 32)
 
         def norm_rope(x, weight):
             weight = table(weight, group * 32)
@@ -177,7 +176,7 @@ def _pack_launcher(rows: int, heads: int, world: int, eps: float, waves: int = 3
             y = [(x[i] * weight[i]) * scale for i in range(32)]
             z = []
             for i in range_constexpr(0, 32, 2):
-                c, s = cosines[i], sines[i]
+                c, s = turn[i], turn[i + 1]
                 z += [fx.fma(y[i], c, -(y[i + 1] * s)), fx.fma(y[i + 1], c, y[i] * s)]
             return z
 
@@ -226,13 +225,12 @@ def _pack_launcher(rows: int, heads: int, world: int, eps: float, waves: int = 3
         inbox: fx.Tensor,
         wq: fx.Tensor,
         wk: fx.Tensor,
-        cos: fx.Tensor,
-        sin: fx.Tensor,
+        rope: fx.Tensor,
         stride: fx.Int32,
         rank: fx.Int32,
         stream: fx.Stream,
     ):
-        kernel(qkv, image, inbox, wq, wk, cos, sin, stride, rank).launch(
+        kernel(qkv, image, inbox, wq, wk, rope, stride, rank).launch(
             grid=(G * cdiv(rows, CHUNK), 1, 1), block=(THREADS, 1, 1), stream=stream
         )
 
@@ -287,7 +285,7 @@ def _tail_launcher(rows: int, heads: int, world: int, groups: int, waves: int = 
     return _launcher(launch, waves)
 
 
-def pack(qkv, image, inbox, wq, wk, cos, sin, *, heads: int, world: int, rank: int, eps: float) -> None:
+def pack(qkv, image, inbox, wq, wk, rope, *, heads: int, world: int, rank: int, eps: float) -> None:
     """Launch the packing kernel on `qkv` [rows, 3 * world * heads * D]: into `image` (`Layout.stage_bytes` a peer) and
     `inbox` (`Layout.inbox_bytes`), both bytes."""
     _run_compiled(
@@ -297,8 +295,7 @@ def pack(qkv, image, inbox, wq, wk, cos, sin, *, heads: int, world: int, rank: i
         inbox.view(-1),
         wq,
         wk,
-        cos.view(-1),
-        sin.view(-1),
+        rope.view(-1),
         qkv.stride(0),
         rank,
         current_stream_arg(qkv.device),

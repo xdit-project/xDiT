@@ -64,7 +64,7 @@ def test_the_operands_are_those_of_aiters_quantizers(device, rows, heads, world)
     inboxes = [torch.zeros(at.inbox_bytes, dtype=torch.uint8, device=device) for _ in range(world)]
     for rank in range(world):
         kernels.pack(
-            *(projections[rank], images[rank], inboxes[rank], *weights, *rotary[rank]),
+            *(projections[rank], images[rank], inboxes[rank], *weights, flux3_mxfp6_wire.rope_pairs(rotary[rank])),
             **dict(heads=heads, world=world, rank=rank, eps=EPS),
         )
     receiver = world - 1

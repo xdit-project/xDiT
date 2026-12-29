@@ -78,8 +78,7 @@ def _pack(
     qkv: torch.Tensor,  # [S, 3 * G * D] bf16, rows may be strided
     wq: torch.Tensor,
     wk: torch.Tensor,
-    cos: torch.Tensor,
-    sin: torch.Tensor,
+    rope: torch.Tensor,
     eps: float,
     spec: list[int],
     g: int,
@@ -88,12 +87,12 @@ def _pack(
     """Head group g's image from its projection; this rank's own part goes into its region of the inbox."""
     log_once(logger, WIRE, "FLUX.3 sends Q, K and V as the MXFP6 operands of its attention.")
     group, exchange = usp_sdma._group(group_name), ulysses.Exchange.decode(spec, qkv.dtype)
-    image = _pack_fake(qkv, wq, wk, cos, sin, eps, spec, g, group_name)
+    image = _pack_fake(qkv, wq, wk, rope, eps, spec, g, group_name)
     kernels.pack(
         qkv,
         image.view(torch.uint8),
         ulysses.own_region(group, exchange, g),
-        *(wq, wk, cos, sin),
+        *(wq, wk, rope),
         heads=exchange.sizes[g][0],
         world=exchange.world,
         rank=group.rank(),
@@ -103,29 +102,41 @@ def _pack(
 
 
 @_pack.register_fake
-def _pack_fake(qkv, wq, wk, cos, sin, eps, spec, g, group_name):
+def _pack_fake(qkv, wq, wk, rope, eps, spec, g, group_name):
     exchange = ulysses.Exchange.decode([int(n) for n in spec], qkv.dtype)  # the row count may be symbolic
     at = layout_of(exchange.rows[0], exchange.sizes[g][0], exchange.world)
     # In the dtype of the exchange's output, which it takes from what it sends.
     return qkv.new_empty(at.world * at.stage_bytes // 2)
 
 
-def operands(attn, rotary_emb, batch, rows, backend, attention_kwargs, scales):
-    """`usp_sdma.grouped_qkv_attention`'s `operands` for a FLUX.3 attention: None for a call that sends bf16 or FP8."""
+def serves(tensor) -> bool:
+    """Whether attention calls on `tensor`'s device may send operands."""
+    return usp_sdma.kernel_issued() and has_kernels() and _arch(tensor) == "gfx950"
+
+
+def rope_pairs(tables):
+    """FLUX.3's RoPE tables, cos and sin with every value twice in a row, as one table of (cos, sin) pairs. The kernel
+    reads the table for every head, and reading half the bytes makes it a fifth faster."""
+    return torch.stack([table[:, ::2] for table in tables], dim=-1)
+
+
+def operands(attn, rope, batch, rows, backend, attention_kwargs, scales):
+    """`usp_sdma.grouped_qkv_attention`'s `operands` for a FLUX.3 attention with `rope_pairs` tables: None for a call that
+    sends bf16 or FP8."""
     weights = [_rmsnorm_weight(norm, D) for norm in (attn.norm_q, attn.norm_k)]
     if (
         backend not in BACKENDS
-        or not usp_sdma.kernel_issued()
         or scales is not None  # FP8 communication
         or any(value is not None for value in (attention_kwargs or {}).values())
         or batch != 1
         or rows < TILE
-        or rotary_emb is None
-        or any(t.dtype != torch.float32 or tuple(t.shape) != (rows, D) or not t.is_contiguous() for t in rotary_emb)
+        or rope is None
+        or rope.dtype != torch.float32
+        or tuple(rope.shape) != (rows, D // 2, 2)
+        or not rope.is_contiguous()
         or any(w is None or w.dtype != torch.float32 for w in weights)
         or attn.norm_q.eps != attn.norm_k.eps
-        or not has_kernels()
-        or _arch(rotary_emb[0]) != "gfx950"
+        or not serves(rope)
         or torch.is_grad_enabled()
     ):
         return None
@@ -133,6 +144,6 @@ def operands(attn, rotary_emb, batch, rows, backend, attention_kwargs, scales):
 
     def image(qkv, spec, g, group_name):
         rows = qkv.flatten(0, 1)
-        return torch.ops.xfuser.flux3_qkv_mxfp6_pack(rows, *weights, *rotary_emb, eps, spec, g, group_name)
+        return torch.ops.xfuser.flux3_qkv_mxfp6_pack(rows, *weights, rope, eps, spec, g, group_name)
 
     return ulysses.PackedWire(WIRE), image

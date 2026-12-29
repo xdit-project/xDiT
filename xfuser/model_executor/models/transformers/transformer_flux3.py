@@ -128,8 +128,8 @@ class xFuserFlux3AttnProcessor:
         key = attn.norm_k(key.float())
 
         if image_rotary_emb is not None:
-            query = apply_rotary_emb(query, image_rotary_emb, sequence_dim=1)
-            key = apply_rotary_emb(key, image_rotary_emb, sequence_dim=1)
+            query = apply_rotary_emb(query, image_rotary_emb[:2], sequence_dim=1)
+            key = apply_rotary_emb(key, image_rotary_emb[:2], sequence_dim=1)
         return query.to(value.dtype), key.to(value.dtype), value
 
 
@@ -196,14 +196,14 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             attention_kwargs=self._attention_kwargs(),
             group=get_ulysses_parallel_group(),
             pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
-                qkv, attn.norm_q, attn.norm_k, image_rotary_emb, world=world, head_dim=head_dim
+                qkv, attn.norm_q, attn.norm_k, image_rotary_emb[:2], world=world, head_dim=head_dim
             ),
             quant_pack=(
                 lambda qkv, world, head_dim, scales, dtype: qkv_norm_rope_pack(
                     qkv,
                     attn.norm_q,
                     attn.norm_k,
-                    image_rotary_emb,
+                    image_rotary_emb[:2],
                     world=world,
                     head_dim=head_dim,
                     scales=scales,
@@ -212,7 +212,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             )
             if serves_fp8(hidden_states)
             else None,
-            operands=lambda *call: flux3_mxfp6_wire.operands(attn, image_rotary_emb, *call),
+            operands=lambda *call: flux3_mxfp6_wire.operands(attn, *(image_rotary_emb[2:] or (None,)), *call),
             beside=beside,
         )
         if grouped is None:
@@ -400,8 +400,17 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             return self._modulation(f"joint.content_mod{index}", mod_row, length)
         return torch.cat([mod_row.expand(-1, overlap, -1) for _, mod_row, overlap in pieces], dim=1)
 
-    def _rotary(self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
-        return self._block_inputs(f"{name}.cos", rotary_emb[0]), self._block_inputs(f"{name}.sin", rotary_emb[1])
+    def _rotary(
+        self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor], processor: xFuserFlux3AttnProcessor
+    ) -> Tuple[torch.Tensor, ...]:
+        """The cos and sin tables as block inputs, and for a processor that may send MXFP6 operands
+        their `flux3_mxfp6_wire.rope_pairs`, made once per call."""
+        tables = self._block_inputs(f"{name}.cos", rotary_emb[0]), self._block_inputs(f"{name}.sin", rotary_emb[1])
+        sends = isinstance(processor, xFuserFlux3SdmaAttnProcessor) and not processor.local
+        if not sends or not flux3_mxfp6_wire.serves(rotary_emb[0]):
+            return tables
+        pairs = self._step_constants(f"{name}.rope_pairs", tuple(rotary_emb), flux3_mxfp6_wire.rope_pairs)
+        return *tables, self._block_inputs(f"{name}.pairs", pairs)
 
     def _rotary_chunk(
         self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor], sp_rank: int, sp_world_size: int, pad: int
@@ -498,7 +507,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             rotary_emb = self._rotary_chunk(name, rotary_emb, sp_rank, sp_world_size, pad)
 
         temb_mod = self._modulation(f"{name}.mod", mod_row, hidden_states.shape[1])
-        rotary_emb = self._rotary(name, rotary_emb)
+        rotary_emb = self._rotary(name, rotary_emb, processor)
         for block in blocks:
             hidden_states = block(hidden_states, temb_mod, rotary_emb)
         return hidden_states if local or not gather else gather_and_unpad(hidden_states, pad, dim=1)
@@ -674,7 +683,9 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             # trees track which outputs of a recorded graph stay alive.
             hidden_states = streams = None
         joint_rotary_emb = self._rotary(
-            "joint", self._rotary_chunk("joint", joint_rotary_emb, sp_rank, sp_world_size, pad)
+            "joint",
+            self._rotary_chunk("joint", joint_rotary_emb, sp_rank, sp_world_size, pad),
+            self._joint_processor,
         )
 
         # Text tokens of this rank's chunk: the leading part, possibly none.

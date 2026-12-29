@@ -26,6 +26,7 @@ from xfuser.core.distributed import (
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.logger import init_logger, log_once
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.fp8_per_token_linear import FP8PerTokenSwiGLU, xFuserFP8PerTokenLinear
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
 from xfuser.model_executor.models.transformers.transformers_utils import (
@@ -179,6 +180,9 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
 
             def beside(token):
                 # Flux3FeedForward.forward: the gate-up GEMM after the last send, the down GEMM in finish.
+                fused = getattr(ff, "_xfuser_swiglu", None)
+                if fused is not None and fused.takes(hidden_states):
+                    return ff.linear_out, usp_sdma.after(token, fused, hidden_states)
                 return ff.linear_out, ff.act_fn(usp_sdma.after(token, ff.linear_in, hidden_states))
 
             grouped = self._grouped(attn, hidden_states, image_rotary_emb, beside)
@@ -295,6 +299,10 @@ def _feed_forward_beside_attention(block) -> bool:
         return False
     usp_sdma.order(ff.linear_in)
     usp_sdma.order(ff.linear_out)
+    if type(ff.linear_in) is xFuserFP8PerTokenLinear and ff.linear_in.bias is None:
+        # Not a submodule: its linear is the feed-forward's own.
+        ff.__dict__["_xfuser_swiglu"] = FP8PerTokenSwiGLU(ff.linear_in)
+        usp_sdma.order(ff._xfuser_swiglu)
     forward = _mode_block_forward if type(block) is Flux3ModeTransformerBlock else _single_block_forward
     # Bound per instance, as FLUX.1's fused single blocks: Module.__call__ resolves `self.forward` per call.
     block.forward = forward.__get__(block, type(block))

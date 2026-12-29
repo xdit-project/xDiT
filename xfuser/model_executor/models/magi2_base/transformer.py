@@ -47,13 +47,11 @@ NUM_MODALITY = 3
 
 
 class ForwardContext:
-    """This rank's rows of one forward. Inside the layers the rows are sorted by modality (video, audio, text), so a
-    per-modality weight applies to a contiguous slice; ``sizes`` are the slice lengths. The first ``valid`` rows of
-    the whole sequence are tokens, the rest padding."""
+    """This rank's rows of one forward. The sequence is video, then audio, then text, so a per-modality weight applies to
+    a contiguous slice of the rows; ``sizes`` are the slice lengths. The first ``valid`` rows of the whole sequence are
+    tokens, the rest padding."""
 
     def __init__(self, modality: torch.Tensor, valid: int) -> None:
-        self.perm = torch.argsort(modality, stable=True)
-        self.inv_perm = torch.argsort(self.perm)
         self.sizes = torch.bincount(modality, minlength=NUM_MODALITY).tolist()
         self.valid = valid
 
@@ -140,36 +138,9 @@ def swiglu7(x: torch.Tensor) -> torch.Tensor:
     return (gate * torch.sigmoid(1.702 * gate) * (linear + 1)).to(x.dtype)
 
 
-@_pointwise
-def norm_rope(
-    x: torch.Tensor, weight: torch.Tensor, eps: float, order: torch.Tensor, rope: torch.Tensor
-) -> torch.Tensor:
-    """RMSNorm of ``x`` [rows, heads, head_dim] with per-row weights, its rows in ``order``, and the first
-    ``rope.shape[-1]`` features rotated by each row's [sin | cos]; fp32 throughout, rounded once to bf16."""
-    x = x.float()
-    x = (x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps) * weight)[order]
-    half = rope.shape[-1] // 2
-    sin, cos = rope.float()[:, None].tensor_split(2, -1)
-    x1, x2, rest = x[..., :half], x[..., half : 2 * half], x[..., 2 * half :]
-    return torch.cat([x1 * cos - x2 * sin, x2 * cos + x1 * sin, rest], -1).bfloat16()
-
-
 # ---------------------------------------------------------------------------
 # Attention
 # ---------------------------------------------------------------------------
-
-
-@_pointwise
-def _scale_by_sinks(out: torch.Tensor, lse: torch.Tensor, sinks: torch.Tensor) -> torch.Tensor:
-    """out [H, S, D] of the softmax without sinks, lse [H, S] -> [S, H, D] with them."""
-    weight = torch.sigmoid(lse - sinks.float()[:, None])
-    return (out.float() * weight[..., None]).to(out.dtype).transpose(0, 1).contiguous()
-
-
-@_pointwise
-def _gate(out: torch.Tensor, order: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
-    """The attention output [rows, H, D] in ``order``, each head scaled by the sigmoid of its gate logit g [rows, H]."""
-    return (out[order].float() * torch.sigmoid(g)[..., None]).flatten(1).bfloat16()
 
 
 def attention_with_sinks(
@@ -181,17 +152,16 @@ def attention_with_sinks(
 
     A sink only rescales a row's output: by softmax mass ``exp(lse) / (exp(lse) + exp(sink))``, i.e.
     ``sigmoid(lse - sink)``, from the log-sum-exp the attention backend returns."""
-    S, H, D = q.shape
+    S = q.shape[0]
     attend = _get_attention_function(needs_lse=True)
     out, lse = attend(
         *(t[None, :valid].transpose(1, 2) for t in (q, k, v)), dropout_p=0.0, is_causal=False, attention_kwargs={}
     )
     if lse is None:
         raise NotImplementedError("MAGI-2 needs an attention backend that returns the log-sum-exp of the logits")
-    out = _scale_by_sinks(out[0], lse[0], sinks)
-    if valid == S:
-        return out
-    return torch.cat([out, out.new_zeros(S - valid, H, D)])
+    from .kernels import scale_by_sinks
+
+    return scale_by_sinks(out[0].transpose(0, 1), lse[0], sinks, S)
 
 
 class Attention(nn.Module):
@@ -209,22 +179,32 @@ class Attention(nn.Module):
         self.k_norm = RMSNorm(D, num_modality, out_dtype=torch.float32)
 
     def forward(self, x: torch.Tensor, rope: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
-        rows, H, G, D = x.shape[0], self.num_heads_q, self.num_heads_kv, self.head_dim
+        from .kernels import merge_heads, place_heads
+
+        rows, D = x.shape[0], self.head_dim
         x = self.pre_norm(x, ctx.sizes)
-        q, k, v = self.linear_qkv(x, ctx.sizes).split([self.q_size, self.kv_size, self.kv_size], dim=1)
-        # Norms run in the modality order, RoPE and attention in the sequence order.
-        q, k = q.reshape(rows, H, D), k.reshape(rows, G, D)
-        q = norm_rope(q, _row_weight(self.q_norm.weight, ctx.sizes, q), self.q_norm.eps, ctx.inv_perm, rope)
-        k = norm_rope(k, _row_weight(self.k_norm.weight, ctx.sizes, k), self.k_norm.eps, ctx.inv_perm, rope)
-        v = v.reshape(rows, G, D)[ctx.inv_perm]
+        heads = [self.num_heads_q, self.num_heads_kv, self.num_heads_kv]
+        qkv = self.linear_qkv(x, ctx.sizes).view(rows, sum(heads), D).split(heads, dim=1)
+
+        def fill(q, k, v):
+            for x, out, norm in ((qkv[0], q, self.q_norm), (qkv[1], k, self.k_norm)):
+                sizes = ctx.sizes if norm.num_modality > 1 else [rows]
+                parts = zip(x.split(sizes), out.split(sizes, dim=1), norm.weight.view(-1, D), rope.split(sizes))
+                for x_part, out_part, weight, rope_part in parts:
+                    place_heads(x_part, out_part, weight, rope_part, norm.eps)
+            place_heads(qkv[2], v)
 
         sinks = self.sinks.chunk(parallel.world_size(), dim=-1)[parallel.rank()]
         out, _, g = parallel.round_trip(
-            [q, k, v],
+            heads,
+            rows,
+            D,
+            fill,
             lambda q, k, v: attention_with_sinks(q, k, v, sinks, ctx.valid),
+            x.device,
             during_return=lambda: self.linear_g(x.float(), ctx.sizes),
         )
-        return self.linear_proj(_gate(out, ctx.perm, g), ctx.sizes)
+        return self.linear_proj(merge_heads(out, g), ctx.sizes)
 
 
 # ---------------------------------------------------------------------------
@@ -275,14 +255,10 @@ class MultiHeadMoE(nn.Module):
 
     def _route(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """x [S, lH, d] -> per local head the top-k (probs, expert ids), each [lH, S, top_k]."""
-        lH, E = self.local_heads, self.num_experts
-        rows = slice(self.head_start * E, (self.head_start + lH) * E)
-        gate = self.router.weight[rows].view(lH, E, self.d_head).float()
-        scores = torch.sigmoid(torch.einsum("shd,hed->hse", x.float(), gate))
-        biased = scores + self.router.expert_bias[rows].view(lH, 1, E)
-        ids = biased.topk(self.top_k, dim=-1).indices
-        probs = F.normalize(scores.gather(-1, ids), p=1, dim=-1, eps=1e-12) * self.route_scale
-        return probs, ids
+        from .kernels import route
+
+        rows = slice(self.head_start * self.num_experts, (self.head_start + self.local_heads) * self.num_experts)
+        return route(x, self.router.weight[rows], self.router.expert_bias[rows], self.top_k, self.route_scale)
 
     def _experts(self, x: torch.Tensor, probs: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
         """Weighted sum of every token's routed experts, x [S, lH, d]."""
@@ -297,14 +273,23 @@ class MultiHeadMoE(nn.Module):
 
     def forward(self, x: torch.Tensor, during_send=None, during_return=None) -> tuple:
         """The routed experts' output, and the results of the two callables (see :func:`parallel.round_trip`)."""
+        from .kernels import merge_heads, place_heads
+
         s = x.shape[0]
         heads = x.view(s, self.num_heads, self.d_head)
         if self.padded_heads > self.num_heads:
             heads = torch.cat([heads, heads.new_zeros(s, self.padded_heads - self.num_heads, self.d_head)], dim=1)
         out, sent, returned = parallel.round_trip(
-            [heads], lambda h: self._experts(h, *self._route(h)), during_send, during_return
+            [self.padded_heads],
+            s,
+            self.d_head,
+            lambda send: place_heads(heads, send),
+            lambda h: self._experts(h, *self._route(h)),
+            x.device,
+            during_send,
+            during_return,
         )
-        return out[:, : self.num_heads].reshape(s, -1), sent, returned
+        return merge_heads(out)[:, : self.num_heads * self.d_head].contiguous(), sent, returned
 
 
 class MoELayer(nn.Module):
@@ -369,15 +354,18 @@ class HyperConnection(nn.Module):
 
     def pre(self, s: torch.Tensor, ctx: ForwardContext) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Streams s [T, n, c] -> (h_post [T, n], h_res [T, n, n], branch input [T, c]), all in s's dtype."""
-        x = rms_norm(s.flatten(1), None, [], 1e-6, torch.float32)
-        from .mhc import mix_in
+        from .kernels import mix_in, stream_logits
 
-        h_pre, h_post, h_res = _mhc_weights(self.proj(x, ctx.sizes) + self.bias, self.n)
+        flat = s.flatten(1)
+        sizes = ctx.sizes if self.proj.num_modality > 1 else [len(s)]
+        weights = self.proj.weight.view(-1, self.proj.out_features, self.proj.in_features)
+        logits = [stream_logits(rows, w, 1e-6) for rows, w in zip(flat.split(sizes), weights) if len(rows)]
+        h_pre, h_post, h_res = _mhc_weights(torch.cat(logits) + self.bias, self.n)
         return h_post, h_res, mix_in(s, h_pre)
 
     @staticmethod
     def post(s: torch.Tensor, out: torch.Tensor, h_post: torch.Tensor, h_res: torch.Tensor) -> torch.Tensor:
-        from .mhc import mix_out
+        from .kernels import mix_out
 
         return mix_out(s, out, h_post, h_res)
 
@@ -534,10 +522,8 @@ class Magi2Transformer(nn.Module):
         hidden[:, : time_features.shape[-1]] = time_features.to(hidden.dtype)
 
         ctx = ForwardContext(modality, valid)
-        hidden = hidden[ctx.perm]
         for layer in self.block.layers:
             hidden = layer(hidden, rope, ctx)
-        hidden = hidden[ctx.inv_perm]
         return parallel.gather_rows(self.post_adapter(hidden, modality))
 
     def reset_buffers(self) -> None:

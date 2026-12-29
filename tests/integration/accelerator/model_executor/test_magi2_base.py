@@ -19,6 +19,8 @@ from xfuser.model_executor.models.magi2_base import parallel, transformer
 from xfuser.model_executor.models.magi2_base.config import ModelConfig, MoEConfig
 from xfuser.model_executor.models.magi2_base.sequence import Sequence
 
+kernels = pytest.importorskip("xfuser.model_executor.models.magi2_base.kernels")
+
 _BACKENDS = ("AITER_BF16", "AITER", "FLASH")
 
 # 3 MoE heads: padded with zero heads at every degree above 1 but 3.
@@ -60,7 +62,6 @@ def _rel(value, reference):
 def _device():
     if not torch.cuda.is_available():
         pytest.skip("requires an accelerator")
-    pytest.importorskip("triton")
 
 
 @pytest.mark.parametrize("name", _BACKENDS)
@@ -122,20 +123,64 @@ def test_routed_experts(monkeypatch, d_head, rows):
     assert _rel(out.view_as(expected), expected) < 2e-2
 
 
+def _bf16(generator, *shape):
+    return torch.randn(*shape, generator=generator, device="cuda").bfloat16()
+
+
 @pytest.mark.parametrize("width", [64, 512, 1300])
 def test_hyper_connection_kernels(width):
-    """Exactly the FP32 sums they stand for, rounded once, at widths below, at and across the kernels' tile."""
-    from xfuser.model_executor.models.magi2_base import mhc
-
+    """The sums they stand for, rounded once, at widths below, at and across the kernels' tile."""
     generator = torch.Generator("cuda").manual_seed(0)
-    s, out, pre, post, res = (
-        torch.randn(301, *shape, generator=generator, device="cuda").bfloat16()
-        for shape in ((4, width), (width,), (4,), (4,), (4, 4))
-    )
+    s, out, pre, post, res = (_bf16(generator, 301, *n) for n in ((4, width), (width,), (4,), (4,), (4, 4)))
     x = sum(pre[:, j, None].float() * s[:, j].float() for j in range(4))
-    assert _rel(mhc.mix_in(s, pre), x) < 3e-3
+    assert _rel(kernels.mix_in(s, pre), x) < 3e-3
     mixed = torch.einsum("tij,tjc->tic", res.double(), s.double()) + post.double()[..., None] * out.double()[:, None]
-    assert _rel(mhc.mix_out(s, out, post, res), mixed) < 3e-3
+    assert _rel(kernels.mix_out(s, out, post, res), mixed) < 3e-3
+
+    weight = torch.randn(24, 4 * width, generator=generator, device="cuda") * 1.2345678
+    flat = s.flatten(1).double()
+    logits = flat * torch.rsqrt(flat.square().mean(-1, keepdim=True) + 1e-6) @ weight.double().T
+    assert ((kernels.stream_logits(s.flatten(1), weight, 1e-6) - logits).norm() / logits.norm()).item() < 1e-5
+
+
+@pytest.mark.parametrize(("ranks", "heads"), [(1, 8), (4, 8), (2, 6), (1, 3)])
+def test_head_kernels(ranks, heads):
+    """Q / K norm, scale and rotation into a strided send buffer, and heads by rank back into rows with a gate."""
+    generator = torch.Generator("cuda").manual_seed(0)
+    rows, d = 301, 128
+    x = _bf16(generator, rows, heads + 2, d)[:, 1:-1]  # part of a wider row
+    weight = torch.rand(d, generator=generator, device="cuda") + 0.5
+    rope = torch.randn(rows, 96, generator=generator, device="cuda")
+    send = torch.zeros(ranks, rows, heads // ranks + 2, d, dtype=torch.bfloat16, device="cuda")
+    kernels.place_heads(x, send[:, :, : heads // ranks], weight, rope)
+    y = x.float() * torch.rsqrt(x.float().square().mean(-1, keepdim=True) + 1e-6) * weight
+    sin, cos = rope[:, None, :48], rope[:, None, 48:]
+    a, b, rest = y[..., :48], y[..., 48:96], y[..., 96:]
+    expected = torch.cat([a * cos - b * sin, b * cos + a * sin, rest], -1)
+    assert _rel(send[:, :, : heads // ranks].transpose(0, 1).reshape(rows, heads, d), expected) < 3e-3
+    assert not send[:, :, heads // ranks :].any()
+
+    kernels.place_heads(x, send[:, :, : heads // ranks])
+    assert torch.equal(kernels.merge_heads(send[:, :, : heads // ranks]), x.flatten(1))
+    g = torch.randn(rows, heads, generator=generator, device="cuda")
+    gated = kernels.merge_heads(send[:, :, : heads // ranks], g)
+    expected = (x.float() * torch.sigmoid(g)[..., None]).bfloat16().flatten(1)
+    assert _rel(gated, expected) < 5e-4  # the two sigmoids can differ in the last bit
+
+
+@pytest.mark.parametrize("experts", [6, 256])
+def test_router(experts):
+    generator = torch.Generator("cuda").manual_seed(0)
+    rows, heads, d, top_k = 301, 2, 128, 5
+    x = _bf16(generator, rows, heads, d)
+    weight = torch.randn(heads * experts, d, generator=generator, device="cuda") * 0.123456789
+    bias = torch.randn(heads * experts, generator=generator, device="cuda") * 0.2
+    probs, ids = kernels.route(x, weight, bias, top_k, 2.0)
+    scores = torch.sigmoid(torch.einsum("shd,hed->hse", x.float(), weight.view(heads, experts, d)))
+    expected = (scores + bias.view(heads, 1, experts)).topk(top_k, dim=-1).indices
+    assert (ids == expected).float().mean().item() > 0.999  # near ties
+    chosen = scores.gather(-1, ids)
+    torch.testing.assert_close(probs, chosen / chosen.sum(-1, keepdim=True) * 2.0, atol=1e-5, rtol=1e-5)
 
 
 def test_compiled_hyper_connection_weights_match_eager():

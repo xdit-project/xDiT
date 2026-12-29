@@ -174,7 +174,7 @@ def test_sequence_parallel_matches_single_gpu_diffusers(accelerator_ranks, ulyss
     )
 
 
-def _cfg_worker(rank, world_size, init_method, transposed):
+def _cfg_worker(rank, world_size, init_method, transposed, shared):
     import torch
     from diffusers.guiders import ClassifierFreeGuidance
     from diffusers.modular_pipelines.flux3.denoise import Flux3LoopDenoiser
@@ -191,6 +191,10 @@ def _cfg_worker(rank, world_size, init_method, transposed):
         if transposed:
             # As the FLUX.3-klein-base runner does on gfx942 once the weights are placed.
             assert transpose_plain_linears(wrapper) > 0
+        # As the runner does: the image blocks run once, on the ranks of both branches.
+        image_grid = EVEN_SHAPES[1] if shared else IMAGE_GRID
+        if shared:
+            assert wrapper.share_image_blocks()
 
         # The branches differ in text length, as a prompt and an empty negative prompt do,
         # so they cannot simply be batched.
@@ -201,10 +205,10 @@ def _cfg_worker(rank, world_size, init_method, transposed):
             "negative_prompt_embeds": torch.randn(1, negative_len, 32, generator=generator),
             "txt_ids": _txt_ids(TEXT_LEN),
             "negative_txt_ids": _txt_ids(negative_len),
-            "img_ids": _ids(*IMAGE_GRID, 0),
+            "img_ids": _ids(*image_grid, 0),
         }
         fields = {name: value.to(device) for name, value in fields.items()}
-        latents = torch.randn(1, IMAGE_GRID[0] * IMAGE_GRID[1], 8, generator=generator).to(device)
+        latents = torch.randn(1, image_grid[0] * image_grid[1], 8, generator=generator).to(device)
 
         def noise_pred(transformer, guider):
             # The stock denoise step, as in the pipeline: only the guider differs.
@@ -224,15 +228,91 @@ def _cfg_worker(rank, world_size, init_method, transposed):
         destroy_distributed_environment()
 
 
-@pytest.mark.parametrize("transposed", [False, True], ids=["default", "transposed"])
-@pytest.mark.parametrize("world_size", [2, 4])
-def test_cfg_parallel_matches_single_gpu_diffusers(accelerator_ranks, world_size, transposed):
-    accelerator_ranks(_cfg_worker, world_size=world_size, timeout=300, args=(transposed,))
+@pytest.mark.parametrize(
+    ("transposed", "shared"),
+    [(False, False), (True, False), (False, True)],
+    ids=["default", "transposed", "shared image blocks"],
+)
+@pytest.mark.parametrize("world_size", [2, 4, 8])
+def test_cfg_parallel_matches_single_gpu_diffusers(accelerator_ranks, world_size, transposed, shared):
+    accelerator_ranks(_cfg_worker, world_size=world_size, timeout=300, args=(transposed, shared))
 
 
 # 16 text and 8x16 image tokens: neither stream needs SP padding at degrees 2, 4 and 8, and each
 # rank's joint chunk is text, the previous rank's last image rows and its own first ones.
 CALL_TEXT_LEN, CALL_IMAGE_GRID, CALL_STEPS = 16, (8, 16), 3
+
+
+def _shared_call_worker(rank, world_size, init_method, compiled):
+    """A call's steps with the image blocks run on the ranks of both branches, against each step computed from scratch."""
+    import torch
+
+    from xfuser.core.distributed.parallel_state import destroy_distributed_environment, destroy_model_parallel
+
+    try:
+        device = _setup(rank, world_size, init_method, ulysses_degree=world_size // 2, cfg_degree=2)
+        wrapper = _wrapper_of(_tiny_model(device, flow_map=False), device)
+        assert wrapper.share_image_blocks()
+        if compiled:
+            _compile_blocks(wrapper)
+        forwards = _call_forwards(device)
+
+        def run(release_every_step):
+            outputs = []
+            with torch.inference_mode():
+                for forward in forwards:
+                    if release_every_step:
+                        wrapper.release_step_constants()
+                    outputs.append(wrapper(**forward).sample.clone())
+                wrapper.release_step_constants()
+            return outputs
+
+        # Compiled, the first run records the graphs; the later ones replay them.
+        for _ in range(2 if compiled else 1):
+            actual = run(release_every_step=False)
+        expected = run(release_every_step=True)
+        for step, (a, e) in enumerate(zip(actual, expected)):
+            assert torch.equal(a, e), f"compiled={compiled}, step {step}"
+        assert not torch.equal(actual[0], actual[1])
+    finally:
+        torch._dynamo.reset()
+        destroy_model_parallel()
+        destroy_distributed_environment()
+
+
+@pytest.mark.parametrize("compiled", [False, True], ids=["eager", "compiled"])
+def test_shared_image_blocks_give_every_step_its_own_output(accelerator_ranks, compiled):
+    accelerator_ranks(_shared_call_worker, world_size=8, timeout=600, args=(compiled,))
+
+
+def _compile_blocks(wrapper):
+    """As the runner compiles FLUX.3: block by block, CUDA graphs, a step boundary per forward."""
+    import torch
+
+    for blocks in (wrapper.txt_mode_blocks, wrapper.mode_blocks["image"], wrapper.single_transformer_blocks):
+        for index in range(len(blocks)):
+            blocks[index] = torch.compile(blocks[index], mode="reduce-overhead", dynamic=False)
+    wrapper.register_forward_pre_hook(lambda *_: torch.compiler.cudagraph_mark_step_begin())
+
+
+def _call_forwards(device):
+    """The forwards of one call: new latents and a new timestep on every step."""
+    import torch
+
+    generator = torch.Generator().manual_seed(1)
+    image_len = CALL_IMAGE_GRID[0] * CALL_IMAGE_GRID[1]
+    prompt_embeds = torch.randn(1, CALL_TEXT_LEN, 32, generator=generator).to(device)
+    txt_ids, img_ids = _txt_ids(CALL_TEXT_LEN).to(device), _ids(*CALL_IMAGE_GRID, 0).to(device)
+    return [
+        {
+            "hidden_states": torch.randn(1, image_len, 8, generator=generator).to(device),
+            "encoder_hidden_states": prompt_embeds,
+            "timestep": torch.tensor([1.0 - step / CALL_STEPS], device=device),
+            "img_ids": img_ids,
+            "txt_ids": txt_ids,
+        }
+        for step in range(CALL_STEPS)
+    ]
 
 
 def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg_degree, compiled):
@@ -248,26 +328,8 @@ def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg
         device = _setup(rank, world_size, init_method, ulysses_degree, ring_degree, cfg_degree)
         wrapper = _wrapper_of(_tiny_model(device, flow_map=False), device)
         if compiled:
-            # As the runner compiles FLUX.3: block by block, CUDA graphs, a step boundary per forward.
-            for blocks in (wrapper.txt_mode_blocks, wrapper.mode_blocks["image"], wrapper.single_transformer_blocks):
-                for index in range(len(blocks)):
-                    blocks[index] = torch.compile(blocks[index], mode="reduce-overhead", dynamic=False)
-            wrapper.register_forward_pre_hook(lambda *_: torch.compiler.cudagraph_mark_step_begin())
-
-        generator = torch.Generator().manual_seed(1)
-        image_len = CALL_IMAGE_GRID[0] * CALL_IMAGE_GRID[1]
-        prompt_embeds = torch.randn(1, CALL_TEXT_LEN, 32, generator=generator).to(device)
-        txt_ids, img_ids = _txt_ids(CALL_TEXT_LEN).to(device), _ids(*CALL_IMAGE_GRID, 0).to(device)
-        forwards = [
-            {
-                "hidden_states": torch.randn(1, image_len, 8, generator=generator).to(device),
-                "encoder_hidden_states": prompt_embeds,
-                "timestep": torch.tensor([1.0 - step / CALL_STEPS], device=device),
-                "img_ids": img_ids,
-                "txt_ids": txt_ids,
-            }
-            for step in range(CALL_STEPS)
-        ]
+            _compile_blocks(wrapper)
+        forwards = _call_forwards(device)
         counts = {}
 
         def counted(*args):

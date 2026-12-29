@@ -1,5 +1,6 @@
+import functools
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import torch
 import torch.distributed as dist
@@ -242,6 +243,92 @@ def halo_chunk(
     for part in parts:
         out[:, start : start + part.shape[1]].copy_(part)
         start += part.shape[1]
+    return out
+
+
+@dataclass(frozen=True)
+class DealtChunk:
+    """Where one rank's chunk of ``[prefix, sequence]`` comes from, when every rank holds its guidance branch's whole
+    prefix and the sequence, the same in every branch, is dealt row by row over the ranks of all branches: prefix rows
+    ``[prefix_start, prefix_stop)``, then the sequence's rows ``[start, stop)``, ``received[j]`` of them from rank j. The
+    rank sends ``sent[j]`` rows of its shard to rank j; those to one branch's ranks are the shard, front to back."""
+
+    prefix_start: int
+    prefix_stop: int
+    start: int
+    stop: int
+    received: tuple[int, ...]
+    sent: tuple[int, ...]
+
+
+def dealt_chunk_rows(prefix_lens: Sequence[int], seq_len: int, sp_world_size: int, rank: int) -> DealtChunk:
+    """The :class:`DealtChunk` of rank ``rank`` of all branches' ranks, which follow one another branch by branch.
+    ``prefix_lens``: each branch's prefix length. A chunk is an even share of ``[prefix, sequence]`` and its SP pad."""
+    world_size = len(prefix_lens) * sp_world_size
+
+    def held(dealt_to: int, row: int) -> int:
+        """How many of the rows before `row` rank `dealt_to` holds."""
+        return max(row - dealt_to + world_size - 1, 0) // world_size
+
+    chunks = [-(-(prefix_len + seq_len) // sp_world_size) for prefix_len in prefix_lens]
+    spans = [
+        tuple(min(max(chunk * (r + end) - prefix_len, 0), seq_len) for end in (0, 1))
+        for prefix_len, chunk in zip(prefix_lens, chunks)
+        for r in range(sp_world_size)
+    ]
+    branch, sp_rank = divmod(rank, sp_world_size)
+    start, stop = spans[rank]
+    return DealtChunk(
+        prefix_start=min(chunks[branch] * sp_rank, prefix_lens[branch]),
+        prefix_stop=min(chunks[branch] * (sp_rank + 1), prefix_lens[branch]),
+        start=start,
+        stop=stop,
+        received=tuple(held(j, stop) - held(j, start) for j in range(world_size)),
+        sent=tuple(held(rank, b) - held(rank, a) for a, b in spans),
+    )
+
+
+@functools.lru_cache(maxsize=8)
+def _dealt_order(start: int, stop: int, world_size: int, device: torch.device) -> torch.Tensor:
+    """Where rows ``[start, stop)`` are among those that rank 0, then rank 1 and so on send of them."""
+    rows = torch.arange(start, stop)
+    order = torch.empty_like(rows)
+    order[torch.cat([torch.nonzero(rows % world_size == j).flatten() for j in range(world_size)])] = rows - start
+    return order.to(device)
+
+
+def dealt_chunk(
+    prefix: torch.Tensor, shard: torch.Tensor, prefix_lens: Sequence[int], group: dist.ProcessGroup
+) -> torch.Tensor:
+    """This rank's chunk of ``[prefix, sequence]`` along dim 1, from its guidance branch's whole ``prefix`` and the
+    shards ``sequence[:, rank::world]`` that the ranks of ``group``, all branches' ranks, hold (:class:`DealtChunk`).
+
+    One all-to-all brings the rows. Dealt row by row they come from every rank, over every link. The chunk equals
+    ``chunk_and_pad_sequence(torch.cat([prefix, sequence], dim=1), sp_rank, sp_world_size, pad, dim=1)``, and is the
+    same view of a buffer of the whole length, as ``halo_chunk``'s.
+    """
+    world, rank = dist.get_world_size(group), dist.get_rank(group)
+    branches = len(prefix_lens)
+    sp_world_size = world // branches
+    batch, shard_len, channels = shard.shape
+    prefix_len, seq_len = prefix.shape[1], shard_len * world
+    rows = dealt_chunk_rows(prefix_lens, seq_len, sp_world_size, rank)
+    received = torch.empty((rows.stop - rows.start, batch, channels), dtype=shard.dtype, device=shard.device)
+    dist.all_to_all_single(
+        received,
+        torch.cat([shard.transpose(0, 1)] * branches),
+        output_split_sizes=list(rows.received),
+        input_split_sizes=list(rows.sent),
+        group=group,
+    )
+    pad = -(prefix_len + seq_len) % sp_world_size
+    joint = torch.empty((batch, prefix_len + seq_len + pad, channels), dtype=shard.dtype, device=shard.device)
+    out = chunk_and_pad_sequence(joint, rank % sp_world_size, sp_world_size, 0, dim=1)
+    prefix_rows, end = rows.prefix_stop - rows.prefix_start, rows.prefix_stop - rows.prefix_start + len(received)
+    out[:, :prefix_rows].copy_(prefix[:, rows.prefix_start : rows.prefix_stop])
+    order = _dealt_order(rows.start, rows.stop, world, shard.device)
+    out[:, prefix_rows:end].copy_(received.index_select(0, order).transpose(0, 1))
+    out[:, end:].zero_()
     return out
 
 

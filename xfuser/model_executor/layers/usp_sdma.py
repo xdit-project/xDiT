@@ -821,7 +821,8 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                 if cpu_offload:
                     offloaded += 1
                 else:
-                    grouped += _prepare_grouped_qkv(attn, world)
+                    # A model may run an attention on another Ulysses group than its others.
+                    grouped += _prepare_grouped_qkv(attn, getattr(attn, "sdma_ulysses_degree", world))
             check = getattr(processor, "sdma_qk_first", None)
             if check is not None and check(attn):
                 order(attn.to_v)

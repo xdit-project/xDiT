@@ -16,14 +16,18 @@ from diffusers.models.transformers.transformer_flux3 import (
     _get_qkv_projections,
 )
 
+from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
 from xfuser.core.distributed import (
+    get_cfg_group,
+    get_classifier_free_guidance_world_size,
     get_runtime_state,
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_ulysses_parallel_group,
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
+from xfuser.core.distributed.parallel_state import init_shared_sp_group, shared_sequence_parallel
 from xfuser.logger import init_logger, log_once
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
@@ -32,6 +36,7 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
     StaticBlockInputs,
     chunk_and_pad_sequence,
+    dealt_chunk,
     gather_and_unpad,
     halo_chunk,
     halo_chunks,
@@ -332,6 +337,12 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
       rows and its own first ones, so the image stays sharded and only those rows
       are exchanged (``halo_chunk``).
 
+    Under CFG parallelism the image blocks compute the same in every guidance branch:
+    they read the latents, the timestep and the image ids, not the prompt. The ranks of
+    all branches then run them together, once, as one Ulysses group
+    (``share_image_blocks``), and each rank gets its joint chunk's image rows from all of
+    them (``dealt_chunk``).
+
     The text and the references run at timestep 0, so a call's steps share their
     conditioning, and the steps share the RoPE tables of the call's ids. Each is
     computed on the call's first step, once per CFG branch, and reused by its later
@@ -369,6 +380,44 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         # prompt embeddings, which its steps share.
         self._block_inputs = StaticBlockInputs()
         self._step_constants = PerCallCache()
+        self._shares_image_blocks = False
+
+    def share_image_blocks(self) -> bool:
+        """Have the ranks of all CFG-parallel branches run the image blocks together where a call allows it
+        (``_deals_image_rows``). Collective over the DiT ranks, before ``usp_sdma.prepare`` and compilation.
+        Returns whether they will."""
+        world_size = get_classifier_free_guidance_world_size() * get_sequence_parallel_world_size()
+        if self.config.num_attention_heads % world_size or not init_shared_sp_group():
+            return False
+        for block in self.mode_blocks["image"]:
+            block.attn.sdma_ulysses_degree = world_size
+        self._shares_image_blocks = True
+        return True
+
+    def _deals_image_rows(self, image_seq_len: int, text_is_whole: bool, references: bool) -> bool:
+        """Whether this call's image blocks run on the ranks of all guidance branches, its rows dealt over them. The
+        answer is the same on all of them: the branches differ in the prompt alone."""
+        if not self._shares_image_blocks:
+            return False
+        world_size = get_classifier_free_guidance_world_size() * get_sequence_parallel_world_size()
+        backend = attention_registry.get(get_runtime_state().attention_backend)
+        reason = None
+        if references:
+            reason = "reference images follow the image in the joint sequence"
+        elif not text_is_whole:
+            reason = "the text is sharded over the SP ranks"
+        elif image_seq_len % world_size:
+            reason = f"{image_seq_len} image tokens do not divide over {world_size} ranks"
+        elif backend is not None and backend.prefers_local_token_order:
+            reason = f"{backend.type.value} attention takes its blocks from neighbouring tokens"
+        log_once(
+            logger,
+            ("shared_image_blocks", reason),
+            f"FLUX.3 runs its image blocks once for all guidance branches, on {world_size} ranks."
+            if reason is None
+            else f"FLUX.3 runs its image blocks in each guidance branch: {reason}.",
+        )
+        return reason is None
 
     def release_step_constants(self) -> None:
         """Drop the per-call cache, and with it the prompt embeddings and ids it holds, and the
@@ -458,6 +507,12 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             return "a Diffusers hook, such as group offloading's, wraps the text blocks"
         return None
 
+    @staticmethod
+    def _branch_txt_lens(prompt_embeds: torch.Tensor) -> Tuple[int, ...]:
+        """The text length of every CFG-parallel branch: a prompt and its negative prompt may differ."""
+        length = torch.tensor([prompt_embeds.shape[1]], device=prompt_embeds.device)
+        return tuple(get_cfg_group().all_gather(length).tolist())
+
     def _joint_exact_tokens(self, txt_seq_len: int, padded_len: int, device: torch.device) -> torch.Tensor:
         # The prompt is a few percent of the joint sequence. A backend that selects KV blocks keeps
         # its keys exact for every query, and computes its own rows exactly: they become the text
@@ -484,14 +539,24 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         rotary_emb: Tuple[torch.Tensor, torch.Tensor],
         local: bool = False,
         gather: bool = True,
+        dealt: bool = False,
     ) -> torch.Tensor:
-        """The blocks' output: the whole stream, or with ``gather`` False this rank's shard."""
+        """The blocks' output: the whole stream, or with ``gather`` False this rank's shard. With ``dealt`` the stream's
+        rows are dealt over the ranks one by one, not in chunks, and the output is the shard (``dealt_chunk``)."""
         processor.local = local
         sp_world_size = get_sequence_parallel_world_size()
         seq_len = hidden_states.shape[1]
         pad = 0 if local else (sp_world_size - seq_len % sp_world_size) % sp_world_size
         processor.valid_kv_len = seq_len if pad else None
-        if not local:
+        if dealt:
+            sp_rank = get_sequence_parallel_rank()
+            hidden_states = hidden_states[:, sp_rank::sp_world_size].contiguous()
+            rotary_emb = self._step_constants(
+                f"{name}.rotary_dealt",
+                tuple(rotary_emb),
+                lambda tables: tuple(table[sp_rank::sp_world_size].contiguous() for table in tables),
+            )
+        elif not local:
             sp_rank = get_sequence_parallel_rank()
             hidden_states = chunk_and_pad_sequence(hidden_states, sp_rank, sp_world_size, pad, dim=1)
             rotary_emb = self._rotary_chunk(name, rotary_emb, sp_rank, sp_world_size, pad)
@@ -500,7 +565,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         rotary_emb = self._rotary(name, rotary_emb)
         for block in blocks:
             hidden_states = block(hidden_states, temb_mod, rotary_emb)
-        return hidden_states if local or not gather else gather_and_unpad(hidden_states, pad, dim=1)
+        return hidden_states if local or dealt or not gather else gather_and_unpad(hidden_states, pad, dim=1)
 
     def forward(
         self,
@@ -598,7 +663,14 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         # the last image rows of the previous rank's shard and the first of its own: it needs
         # those rows, not the whole image (halo_chunks).
         halo = None
-        if replicate_text and image_cond_hidden_states is None:
+        dealt = self._deals_image_rows(
+            image_seq_len,
+            text_is_whole=replicate_text or get_sequence_parallel_world_size() == 1,
+            references=image_cond_hidden_states is not None,
+        )
+        if dealt:
+            pass  # From the ranks of every branch (dealt_chunk).
+        elif replicate_text and image_cond_hidden_states is None:
             halo = halo_chunks(encoder_hidden_states.shape[1], image_seq_len, get_sequence_parallel_world_size())
             if halo is None:
                 log_once(
@@ -618,15 +690,18 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
                 )
         elif replicate_text:
             log_once(logger, "joint_halo_references", "FLUX.3 gathers the image and references for its joint blocks.")
-        hidden_states = self._run_mode_blocks(
-            "image",
-            self.mode_blocks["image"],
-            self._image_processor,
-            hidden_states,
-            image_early_mod,
-            image_rotary_emb,
-            gather=halo is None,
-        )
+        with shared_sequence_parallel(dealt):
+            image_group = get_ulysses_parallel_group() if dealt else None
+            hidden_states = self._run_mode_blocks(
+                "image",
+                self.mode_blocks["image"],
+                self._image_processor,
+                hidden_states,
+                image_early_mod,
+                image_rotary_emb,
+                gather=halo is None,
+                dealt=dealt,
+            )
         streams = [
             (encoder_hidden_states, txt_single_mod, txt_rotary_emb),
             (hidden_states, image_single_mod, image_rotary_emb),
@@ -664,11 +739,15 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         self._joint_processor.exact_tokens = self._joint_exact_tokens(
             txt_seq_len, joint_seq_len + pad, encoder_hidden_states.device
         )
-        if halo is None:
+        if halo is None and not dealt:
             joint_states = torch.cat([s[0] for s in streams], dim=1)
             joint_states = chunk_and_pad_sequence(joint_states, sp_rank, sp_world_size, pad, dim=1)
         else:
-            joint_states = halo_chunk(encoder_hidden_states, hidden_states, halo, sp_rank)
+            if dealt:
+                txt_lens = self._step_constants("branch_txt_lens", prompt_embeds, self._branch_txt_lens)
+                joint_states = dealt_chunk(encoder_hidden_states, hidden_states, txt_lens, image_group)
+            else:
+                joint_states = halo_chunk(encoder_hidden_states, hidden_states, halo, sp_rank)
             # Nothing refers to the image blocks' output any more, as after a gather: CUDA graph
             # trees track which outputs of a recorded graph stay alive.
             hidden_states = streams = None

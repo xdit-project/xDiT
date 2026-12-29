@@ -3,6 +3,7 @@
 # https://github.com/vllm-project/vllm/blob/main/vllm/distributed/parallel_state.py
 # Copyright 2023 The vLLM team.
 # Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
+import contextlib
 import sys
 from typing import List, Optional, Tuple
 
@@ -36,6 +37,7 @@ _WORLD: Optional[GroupCoordinator] = None
 _TP: Optional[GroupCoordinator] = None
 _SP: Optional[SequenceParallelGroupCoordinator] = None
 _PP: Optional[PipelineGroupCoordinator] = None
+_SHARED_SP: Optional[SequenceParallelGroupCoordinator] = None
 _CFG: Optional[GroupCoordinator] = None
 _DP: Optional[GroupCoordinator] = None
 _FS: Optional[GroupCoordinator] = None
@@ -261,6 +263,53 @@ def get_classifier_free_guidance_world_size():
 def get_classifier_free_guidance_rank():
     """Return my rank for the classifier_free_guidance parallel group."""
     return get_cfg_group().rank_in_group
+
+
+# Sequence parallelism over every guidance branch
+def init_shared_sp_group() -> bool:
+    """Make one Ulysses group of the ranks of all CFG-parallel branches, for work whose inputs, and so its results, are
+    the same in every branch (``shared_sequence_parallel``). Collective over the DiT ranks; a later call does nothing.
+
+    Returns whether the group exists: not without CFG parallelism, with ring, Attention2D, tensor or pipeline
+    parallelism, or with ranks outside the DiT."""
+    global _SHARED_SP
+    if _SHARED_SP is not None:
+        return True
+    branches, sp = get_classifier_free_guidance_world_size(), get_sp_group()
+    if branches == 1 or sp.ulysses_world_size != sp.world_size:
+        return False
+    size = branches * sp.world_size
+    if get_model_replica_group().world_size != size or get_world_group().world_size != get_dit_world_size():
+        return False
+    # A replica's ranks follow one another, branch by branch, each in the order of its sequence-parallel group.
+    group_ranks = [list(range(start, start + size)) for start in range(0, get_dit_world_size(), size)]
+    backend = envs.get_torch_distributed_backend()
+    ulysses_group, ring_group = _new_sequence_parallel_subgroups(group_ranks, size, 1, backend)
+    _SHARED_SP = init_model_parallel_group(
+        group_ranks=group_ranks,
+        local_rank=get_world_group().local_rank,
+        backend=backend,
+        parallel_mode="sequence",
+        ulysses_group=ulysses_group,
+        ring_group=ring_group,
+    )
+    return True
+
+
+@contextlib.contextmanager
+def shared_sequence_parallel(enabled: bool = True):
+    """Inside, the sequence-parallel getters above answer for the group ``init_shared_sp_group`` made: what runs there is
+    sharded over the ranks of every guidance branch and computed once for all of them."""
+    global _SP
+    if not enabled:
+        yield
+        return
+    assert _SHARED_SP is not None, "init_shared_sp_group made no group"
+    branch, _SP = _SP, _SHARED_SP
+    try:
+        yield
+    finally:
+        _SP = branch
 
 
 # DP
@@ -707,6 +756,11 @@ def destroy_model_parallel():
     if _SP:
         _SP.destroy()
     _SP = None
+
+    global _SHARED_SP
+    if _SHARED_SP:
+        _SHARED_SP.destroy()
+    _SHARED_SP = None
 
     global _TP
     if _TP:

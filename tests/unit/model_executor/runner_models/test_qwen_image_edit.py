@@ -258,7 +258,7 @@ def test_qwen_runner_accepts_no_output_on_non_owner_rank(runner_cls, extra_args)
 )
 def test_pipefusion_load_uses_stage_local_component_plan(monkeypatch, runner_cls, pipeline_path):
     runner = object.__new__(runner_cls)
-    runner.config = SimpleNamespace(pipefusion_parallel_degree=4)
+    runner.config = SimpleNamespace(pipefusion_parallel_degree=4, use_tiny_vae=False)
     runner.settings = copy.deepcopy(runner_cls.settings)
     runner.engine_config = SimpleNamespace(runtime_config=SimpleNamespace(dtype=None))
     source_transformer = object()

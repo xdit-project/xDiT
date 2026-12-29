@@ -88,6 +88,7 @@ class xFuserPrismModel(xFuserModel):
     settings = ModelSettings(
         model_name=PRISM_REPO,
         output_name="prism_preview_alpha",
+        tiny_vae="taew2_1",
         model_output_type="video",
         fps=24,
         # VAE stride 8 times patch size 2.
@@ -154,6 +155,7 @@ class xFuserPrismModel(xFuserModel):
         return snapshot_download(
             self.settings.model_name,
             allow_patterns=[f"{_BASE_SUBFOLDER}/*", f"{self.checkpoint_subfolder}/*"],
+            ignore_patterns=f"{_BASE_SUBFOLDER}/video_vae/*" if self.config.use_tiny_vae else None,
         )
 
     def _load_model(self):
@@ -191,9 +193,12 @@ class xFuserPrismModel(xFuserModel):
             "bsa_chunk_thw": _BSA_CHUNK_THW,
         }
 
+        vae = self._tiny_vae_kwargs(dtype=torch.bfloat16).get("vae")
+        if vae is None:
+            vae = AutoencoderKLWan.from_pretrained(base, subfolder="video_vae", torch_dtype=torch.bfloat16)
         return PrismPipeline(
             transformer=transformer,
-            vae=AutoencoderKLWan.from_pretrained(base, subfolder="video_vae", torch_dtype=torch.bfloat16),
+            vae=vae,
             audio_vae=DAC.from_pretrained(base, subfolder="audio_vae", torch_dtype=torch.bfloat16),
             text_encoder=UMT5EncoderModel.from_pretrained(base, subfolder="text_encoder", torch_dtype=torch.bfloat16),
             tokenizer=T5TokenizerFast.from_pretrained(base, subfolder="tokenizer"),

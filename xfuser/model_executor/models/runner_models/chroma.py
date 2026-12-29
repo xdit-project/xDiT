@@ -57,6 +57,7 @@ class xFuserChromaModel(xFuserModel):
     )
     settings = ModelSettings(
         model_name="lodestones/Chroma1-HD",
+        tiny_vae="taef1",
         output_name="chroma1_hd",
         model_output_type="image",
         default_attention_backend="SDPA",
@@ -86,6 +87,7 @@ class xFuserChromaModel(xFuserModel):
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:

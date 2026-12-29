@@ -78,7 +78,10 @@ def test_sd35_pipeline_loading_preserves_eager_and_marks_meta_stage(monkeypatch,
 
     runner = object.__new__(xFuserStableDiffusionModel)
     runner.config = SimpleNamespace(
-        pipefusion_parallel_degree=pp_degree, memory_efficient_replicated_load=flag, use_fp8_gemms=False
+        pipefusion_parallel_degree=pp_degree,
+        memory_efficient_replicated_load=flag,
+        use_fp8_gemms=False,
+        use_tiny_vae=False,
     )
     runner.settings = copy.deepcopy(xFuserStableDiffusionModel.settings)
     runner.engine_config = object()

@@ -69,6 +69,7 @@ class xFuserCausalWanModel(xFuserModel):
         model_output_type="video",
         model_name="FastVideo/CausalWan2.2-I2V-A14B-Preview-Diffusers",
         output_name="causal_wan_i2v",
+        tiny_vae="taew2_1",
         fp8_gemm_module_list=["transformer.blocks"],
         valid_tasks=["t2v", "i2v"],
         fsdp_strategy={
@@ -165,6 +166,7 @@ class xFuserCausalWanModel(xFuserModel):
         pipe = xFuserCausalWanPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             transformer_2=transformer_2,
             scheduler=scheduler,

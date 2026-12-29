@@ -64,6 +64,7 @@ class xFuserMOSSImageModel(xFuserModel):
         output_name="moss_image",
         model_output_type="image",
         resolution_divisor=16,
+        tiny_vae="taef2",
     )
 
     def _get_compile_mode(self) -> str:
@@ -84,6 +85,7 @@ class xFuserMOSSImageModel(xFuserModel):
             # q/k all-to-all; the serial CFG pair shares one exchange, so fusing all three wins.
             fuse_projections=("q", "k") if self.config.use_cfg_parallel else ("q", "k", "v"),
             cache_dir=self.config.download_dir,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
 
     def _get_compiled_pipe_components(self):

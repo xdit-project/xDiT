@@ -136,6 +136,7 @@ class _Krea2BaseModel(xFuserModel):
             transformer=transformer,
             torch_dtype=torch.bfloat16,
             **pipeline_kwargs,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
         # DiTRuntimeState reads backbone_patch_size from transformer.config.patch_size.
         pipe.transformer.config.patch_size = pipe.patch_size
@@ -201,6 +202,7 @@ class xFuserKrea2RawModel(_Krea2BaseModel):
 
     settings = ModelSettings(
         model_name="krea/krea-2-raw",
+        tiny_vae="taew2_1",
         output_name="krea2_raw",
         model_output_type="image",
         mod_value=16,
@@ -248,6 +250,7 @@ class xFuserKrea2TurboModel(_Krea2BaseModel):
 
     settings = ModelSettings(
         model_name="krea/krea-2-turbo",
+        tiny_vae="taew2_1",
         output_name="krea2_turbo",
         model_output_type="image",
         mod_value=16,

@@ -27,6 +27,23 @@ def _model(**config):
     return xFuserPrismModel(xFuserArgs(model="Prism", **config))
 
 
+@pytest.mark.parametrize("use_tiny_vae", [False, True])
+def test_snapshot_keeps_audio_vae_and_downloads_video_vae_only_when_needed(monkeypatch, use_tiny_vae):
+    from huggingface_hub.utils import filter_repo_objects
+
+    audio = "pretrained_models/MOVA-360p/audio_vae/diffusion_pytorch_model.safetensors"
+    video = "pretrained_models/MOVA-360p/video_vae/diffusion_pytorch_model.safetensors"
+    downloaded = []
+
+    def snapshot_download(repo_id, **patterns):
+        downloaded.extend(filter_repo_objects([audio, video], **patterns))
+        return "/cached/prism"
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot_download)
+    _model(use_tiny_vae=use_tiny_vae)._checkpoint_dir()
+    assert downloaded == ([audio] if use_tiny_vae else [audio, video])
+
+
 @pytest.mark.parametrize("ulysses_degree", [1, 2, 4, 5, 8])
 def test_ulysses_degrees_that_divide_the_video_heads_are_accepted(ulysses_degree):
     _model(ulysses_degree=ulysses_degree)

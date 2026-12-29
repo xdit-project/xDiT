@@ -87,6 +87,7 @@ class xFuserHunyuanvideoModel(xFuserModel):
         num_hybrid_attn_high_precision_steps=5,
     )
     settings = ModelSettings(
+        tiny_vae="taehv",
         model_name="tencent/HunyuanVideo",
         output_name="hunyuan_video",
         model_output_type="video",
@@ -148,6 +149,7 @@ class xFuserHunyuanvideoModel(xFuserModel):
             quantization_config=te_quant,
             **te_kwargs,
             **request.from_pretrained_kwargs(include_subfolder=False),
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
         fix_llama_tokenizer_pretokenizer(pipe, self.settings.model_name, revision=request.revision)
         return pipe
@@ -230,6 +232,7 @@ class xFuserHunyuanvideo15Model(xFuserModel):
     )
     settings = ModelSettings(
         output_name="hunyuan_video_1_5",
+        tiny_vae="taehv1_5",
         model_output_type="video",
         fps=24,
         fp8_gemm_module_list=["transformer.transformer_blocks"],
@@ -291,6 +294,7 @@ class xFuserHunyuanvideo15Model(xFuserModel):
             pretrained_model_name_or_path=self.settings.model_name,
             transformer=transformer,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
         return pipe
 
@@ -351,6 +355,10 @@ class xFuserHunyuanvideo15Model(xFuserModel):
         return {"nhwc_convs": True, "static_shapes": True, "tile_parallel": True}
 
     def _compile_vae_decoder(self, mode: str = "default") -> None:
+        if self.config.use_tiny_vae:
+            super()._compile_vae_decoder(mode)
+            return
+
         from diffusers.models.autoencoders.autoencoder_kl_hunyuanvideo15 import (
             HunyuanVideo15AttnBlock,
             HunyuanVideo15Upsample,
@@ -554,5 +562,6 @@ class xFuserHunyuanvideo15SparseModel(xFuserHunyuanvideo15Model):
             pretrained_model_name_or_path=self.pipe_name,
             transformer=transformer,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
         return pipe

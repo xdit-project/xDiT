@@ -71,6 +71,7 @@ def _load_qwen_pipefusion_pipeline(model, pipeline_cls):
         torch_dtype=torch.bfloat16,
         engine_config=model.engine_config,
         **pipeline_kwargs,
+        **model._tiny_vae_kwargs(dtype=torch.bfloat16),
     )
     if transformer is not None:
         model.loader.mark_pipeline_stage_blockwise(pipe.transformer, transformer)
@@ -152,6 +153,7 @@ class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
     settings = ModelSettings(
         model_name="Qwen/Qwen-Image-Edit",
         output_name="qwen_image_edit",
+        tiny_vae="taew2_1",
         model_output_type="image",
         fsdp_strategy={
             "transformer": {
@@ -228,6 +230,7 @@ class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
             pretrained_model_name_or_path=self.settings.model_name,
             transformer=transformer,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             quantization_config=te_quant,
             **te_kwargs,
         )
@@ -334,6 +337,7 @@ class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
     )
     settings = ModelSettings(
         model_name="Qwen/Qwen-Image",
+        tiny_vae="taew2_1",
         output_name="qwen_image",
         model_output_type="image",
         fp8_gemm_module_list=["transformer.transformer_blocks"],
@@ -393,6 +397,7 @@ class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
             pretrained_model_name_or_path=self.settings.model_name,
             transformer=transformer,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             quantization_config=te_quant,
             **te_kwargs,
         )
@@ -460,6 +465,7 @@ class xFuserQwenImage21Model(xFuserModel):
         model_name="Qwen/Qwen-Image-2.1",
         output_name="qwen_image_21",
         model_output_type="image",
+        tiny_vae="taeqi2_1",
         fp8_gemm_module_list=["transformer.transformer_blocks"],
         fsdp_strategy={
             "transformer": {
@@ -507,6 +513,7 @@ class xFuserQwenImage21Model(xFuserModel):
             transformer=transformer,
             torch_dtype=torch.bfloat16,
             quantization_config=te_quant,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             **te_kwargs,
         )
         return pipe

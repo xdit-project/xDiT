@@ -137,6 +137,7 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
     settings = ModelSettings(
         model_name="robbyant/lingbot-video-moe-30b-a3b",
         output_name="lingbot_video_moe",
+        tiny_vae="taew2_1",
         model_output_type="video",
         fps=24,
         fp8_gemm_module_list=["transformer.blocks"],
@@ -285,11 +286,13 @@ class xFuserLingBotVideoMoEModel(xFuserModel):
             torch_dtype=torch.bfloat16,
             **self.loader.checkpoint_request(transformer_subfolder).from_pretrained_kwargs(),
         )
-        vae = AutoencoderKLWan.from_pretrained(
-            model_name,
-            torch_dtype=torch.float32,
-            **self.loader.checkpoint_request("vae").from_pretrained_kwargs(),
-        )
+        vae = self._tiny_vae_kwargs(dtype=torch.float32).get("vae")
+        if vae is None:
+            vae = AutoencoderKLWan.from_pretrained(
+                model_name,
+                torch_dtype=torch.float32,
+                **self.loader.checkpoint_request("vae").from_pretrained_kwargs(),
+            )
         text_encoder = Qwen3VLForConditionalGeneration.from_pretrained(
             model_name,
             torch_dtype=torch.bfloat16,
@@ -506,6 +509,7 @@ class xFuserLingBotVideoDenseModel(xFuserLingBotVideoMoEModel):
     settings = ModelSettings(
         model_name="robbyant/lingbot-video-dense-1.3b",
         output_name="lingbot_video_dense",
+        tiny_vae="taew2_1",
         model_output_type="video",
         fps=24,
         fp8_gemm_module_list=["transformer.blocks"],

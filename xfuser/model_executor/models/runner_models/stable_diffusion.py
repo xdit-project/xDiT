@@ -56,6 +56,7 @@ class xFuserStableDiffusionModel(xFuserModel):
     )
     settings = ModelSettings(
         model_name="stabilityai/stable-diffusion-3.5-large",
+        tiny_vae="taesd3",
         output_name="stable_diffusion_3_5_large",
         model_output_type="image",
         fsdp_strategy={
@@ -108,6 +109,7 @@ class xFuserStableDiffusionModel(xFuserModel):
             engine_config=self.engine_config,
             torch_dtype=dtype,
             **pipeline_kwargs,
+            **self._tiny_vae_kwargs(dtype=dtype),
         )
         if transformer is not None:
             self.loader.mark_pipeline_stage_blockwise(pipe.transformer, transformer)

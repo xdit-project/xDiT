@@ -89,6 +89,7 @@ class xFuserCosmos3SuperModel(Cosmos3TypedModel, xFuserModel):
     settings = ModelSettings(
         model_name="nvidia/Cosmos3-Super",
         output_name="cosmos3_super",
+        tiny_vae="taew2_2",
         model_output_type="video",
         fps=24,
         mod_value=16,
@@ -117,6 +118,7 @@ class xFuserCosmos3SuperModel(Cosmos3TypedModel, xFuserModel):
             transformer=transformer,
             torch_dtype=torch.bfloat16,
             enable_safety_checker=False,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
         return pipe
 
@@ -210,6 +212,7 @@ class xFuserCosmos3NanoModel(xFuserCosmos3SuperModel):
     settings = ModelSettings(
         model_name="nvidia/Cosmos3-Nano",
         output_name="cosmos3_nano",
+        tiny_vae="taew2_2",
         model_output_type="video",
         fps=24,
         mod_value=16,

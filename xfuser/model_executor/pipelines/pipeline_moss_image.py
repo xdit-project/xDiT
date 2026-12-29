@@ -88,6 +88,7 @@ class xFuserMOSSImagePipeline(DiffusionPipeline):
         torch_dtype=torch.bfloat16,
         vae_dtype=torch.float32,
         fuse_projections=None,
+        vae=None,
         **kwargs,
     ):
         """``fuse_projections`` names the DiT projections merged into one GEMM, e.g. ``("q", "k", "v")``."""
@@ -105,7 +106,8 @@ class xFuserMOSSImagePipeline(DiffusionPipeline):
         transformer.register_to_config(num_attention_heads=transformer.config.num_heads)
         tokenizer = _load_tokenizer(pretrained_model_name_or_path, cache_dir)
         text_encoder = _load_text_encoder(pretrained_model_name_or_path, torch_dtype, cache_dir).eval()
-        vae = _load_vae(pretrained_model_name_or_path, vae_dtype, cache_dir).eval()
+        if vae is None:
+            vae = _load_vae(pretrained_model_name_or_path, vae_dtype, cache_dir).eval()
         return cls(transformer, MOSSImageScheduler(), text_encoder, tokenizer, vae)
 
     @torch.no_grad()

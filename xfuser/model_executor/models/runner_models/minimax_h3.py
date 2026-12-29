@@ -142,10 +142,12 @@ TURBO_ADAPTERS = {
 }
 
 
-def _load_minimax_h3_components(pipe, model_name: str = "MiniMax-H3") -> None:
+def _load_minimax_h3_components(pipe, model_name: str = "MiniMax-H3", *, runner=None) -> None:
     """Load H3 components without requiring online metadata or a processor model config."""
     from huggingface_hub.constants import HF_HUB_OFFLINE
 
+    if runner is not None and getattr(runner.config, "use_tiny_vae", False):
+        pipe.update_components(**runner._tiny_vae_kwargs(dtype=torch.bfloat16))
     specs = {
         name: pipe.get_component_spec(name)
         for name in pipe.pretrained_component_names
@@ -714,6 +716,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
             },
         },
         valid_tasks=["t2va", "i2va", "l2va", "fl2va"],
+        tiny_vae="taeh3",
     )
 
     load_support = LoadSupport(
@@ -773,7 +776,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         if config.task is None:
             if self.settings.valid_tasks == ["ref2va"]:
                 config.task = "ref2va"
-            elif len(config.input_images) == 0:
+            elif not config.input_images:
                 config.task = "t2va"
             elif len(config.input_images) == 1:
                 config.task = "i2va"
@@ -873,7 +876,7 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
                 **init_kwargs,
             )
         pipe.update_components(transformer=transformer)
-        _load_minimax_h3_components(pipe)
+        _load_minimax_h3_components(pipe, runner=self)
         if self.config.lora_path:
             _merge_lora_into_transformer(
                 pipe.transformer,
@@ -955,6 +958,9 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         return "reduce-overhead"
 
     def _compile_vae_decoder_blocks(self, vae) -> None:
+        if getattr(self.config, "use_tiny_vae", False):
+            self._vae_manager.compile_decoders([vae])
+            return
         mode = self._get_vae_compile_mode()
         vae.compile_repeated_blocks(mode=mode, fullgraph=False)
         if mode in self.CUDAGRAPH_COMPILE_MODES:
@@ -1413,7 +1419,7 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
             ),
         )
         pipe.update_components(transformer=transformer)
-        _load_minimax_h3_components(pipe)
+        _load_minimax_h3_components(pipe, runner=self)
         pipe.transformer.fuse_qkv_projections()
         # The fused to_qkv projections are new modules, created in training mode.
         pipe.transformer.eval()
@@ -1435,8 +1441,11 @@ class xFuserVDNMiniMaxH3Model(xFuserMiniMaxH3Model):
         mode = self._get_compile_mode()
         vae = getattr(self.pipe, "vae", None)
         if vae is not None:
-            vae.compile_repeated_blocks(mode=mode, fullgraph=False)
-            log("VDN-H3: compiled video VAE decoder blocks.")
+            if getattr(self.config, "use_tiny_vae", False):
+                self._compile_vae_decoder_blocks(vae)
+            else:
+                vae.compile_repeated_blocks(mode=mode, fullgraph=False)
+                log("VDN-H3: compiled video VAE decoder blocks.")
 
         if self.config.fully_shard_degree > 1:
             # Sharded compile path not validated for VDN yet; keep transformer
@@ -1487,6 +1496,7 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
             },
         },
         valid_tasks=["ref2va"],
+        tiny_vae="taeh3",
     )
 
     def _load_model(self):
@@ -1512,7 +1522,7 @@ class xFuserMiniMaxH3Ref2VAModel(xFuserMiniMaxH3Model):
             ),
         )
         pipe.update_components(transformer_ref=transformer)
-        _load_minimax_h3_components(pipe)
+        _load_minimax_h3_components(pipe, runner=self)
         pipe.transformer_ref.fuse_qkv_projections()
         pipe.text_encoder.lm_head = None
         self._parallelize_text_encoder(pipe.text_encoder)

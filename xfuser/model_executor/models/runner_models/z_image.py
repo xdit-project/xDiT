@@ -198,6 +198,7 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
     )
     settings = ModelSettings(
         model_name="Tongyi-MAI/Z-Image",
+        tiny_vae="taef1",
         output_name="z_image",
         model_output_type="image",
         fsdp_strategy={
@@ -256,6 +257,7 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
             pretrained_model_name_or_path=self.settings.model_name,
             transformer=transformer,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             quantization_config=te_quant,
             **te_kwargs,
         )
@@ -312,6 +314,7 @@ class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
     )
     settings = ModelSettings(
         model_name="Tongyi-MAI/Z-Image-Turbo",
+        tiny_vae="taef1",
         output_name="z_image_turbo",
         model_output_type="image",
         fsdp_strategy={
@@ -354,6 +357,7 @@ class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
             pretrained_model_name_or_path=self.settings.model_name,
             transformer=transformer,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             quantization_config=te_quant,
             **te_kwargs,
         )

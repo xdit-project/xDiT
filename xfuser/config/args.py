@@ -255,7 +255,7 @@ def _add_attention_a2a_args(parser) -> None:
             "and the output projection as one GEMM that starts once every peer's part has landed, "
             "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
             "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
-            "the residuals in the GEMM epilogues. The transformers compile block by block."
+            "the residuals in the GEMM epilogues. With --use_torch_compile, the transformers compile block by block."
         ),
     )
     parser.add_argument(

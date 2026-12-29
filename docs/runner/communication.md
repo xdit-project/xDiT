@@ -289,8 +289,8 @@ AITER's A6W6 host GEMM:
 - AITER's post-attention monokernel quantizes the attention output to MXFP6 once and
   sends each peer its rows on the SDMA engines. The output projection runs as one
   persistent GEMM that starts once every peer's rows have landed, with the bias and
-  the gated residual in its epilogue, so the output exchange and the projection's own
-  quantization are gone.
+  the gated residual in its epilogue, so the separate output all-to-all collective and
+  the projection's own quantization are gone.
 - Each LayerNorm and modulation writes the next GEMM's MXFP6 input directly: the
   pre-attention monokernel's, the cross-attention Q projection's and the FFN's.
 - The cross-attention's Q and output projections and the FFN's two projections run
@@ -304,9 +304,10 @@ xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
 
 It requires `--pre_attention_monokernel` and `--gemm_quantization fp6`. It does not
 combine with `--attention_a2a_output mori`, whose output exchange it replaces, or with
-`--enable_sequential_cpu_offload`. With it, the transformers compile block by block.
-`--text_kv_cache` also keeps each block's cross-attention K and V of the text across
-the denoising steps of a generation.
+`--enable_sequential_cpu_offload`. The sequence is padded to a multiple of 256 tokens
+per rank, the GEMM's row blocks. With `--use_torch_compile`, the transformers compile
+block by block. `--text_kv_cache` also keeps each block's cross-attention K and V of
+the text across the denoising steps of a generation.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

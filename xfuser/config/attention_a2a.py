@@ -145,6 +145,14 @@ def sol_input_recipe(backend) -> str | None:
     return None if entry is None else entry[1]
 
 
+def sol_input_is_packed_mx(backend) -> bool:
+    """Whether the input hop hands ``backend``'s Sol-Attn row an MXFP4 or MXFP6 operand, whose codes
+    AITER's mha_v4_sol_prequantized routes and pools on (SOL_ATTN_PREQUANTIZED_MX_RECIPES)."""
+    name = backend.name.lower() if hasattr(backend, "name") else str(backend).strip().lower()
+    entry = _SOL_INPUT_RECIPES.get(name)
+    return entry is not None and not {"mxfp4", "mxfp6"}.isdisjoint(_PROFILE_RECIPES[entry[0]]["consumer_codecs"])
+
+
 def sol_input_scales_span_kv_pad(backend) -> bool:
     """Whether the input hop takes one of ``backend``'s Sol-Attn K/V scales over the whole exchanged
     sequence, trailing pad included, which Sol-Attn's own quantization never sees: a per-tensor or

@@ -212,7 +212,8 @@ takes from the received codes rather than the BF16 input; with an AITER without
 it, their steps keep the output hop alone. The means then carry the codes'
 rounding: a few blocks near the routing threshold land differently, at the same
 accuracy against dense attention. Over the hop, `--solattn_tilt_rank` is served
-by the FP8, INT8 and MXFP8 rows only.
+by the FP8, INT8 and MXFP8 rows only; with another row on any step, the runner
+refuses it at startup.
 
 An explicit profile requires a matching attention backend from this table.
 For hybrid attention, set `--attention_a2a auto`. Every scheduled backend must

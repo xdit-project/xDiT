@@ -5,6 +5,7 @@ from xfuser.config.attention_a2a import (
     ATTENTION_A2A_PROFILES,
     AttentionA2AConfig,
     attention_a2a_profiles_for_arch,
+    sol_input_is_packed_mx,
     sol_input_recipe,
     sol_input_scales_span_kv_pad,
 )
@@ -260,6 +261,14 @@ def test_the_sol_rows_with_a_k_or_v_scale_along_the_sequence_take_it_over_the_pa
     assert sol_input_scales_span_kv_pad(backend) is spans
 
 
+@pytest.mark.parametrize("backend", [backend for backend, _, _ in _SOL_PROFILES])
+def test_the_packed_mx_sol_rows_are_those_aiter_routes_on_the_codes(backend):
+    from xfuser.core.attention.sparsity.sol import SOL_ATTN_PREQUANTIZED_MX_RECIPES
+
+    assert sol_input_is_packed_mx(backend) is (sol_input_recipe(backend) in SOL_ATTN_PREQUANTIZED_MX_RECIPES)
+    assert not sol_input_is_packed_mx(backend.removesuffix("_sol"))
+
+
 def test_an_output_only_policy_serves_every_backend():
     policy = AttentionA2AConfig(output="mori")
 
@@ -267,11 +276,11 @@ def test_an_output_only_policy_serves_every_backend():
     assert policy.resolve_for_backend("aiter_mxfp6") is policy
 
 
-def _output_hop_args(gemm_quantization, **kwargs):
+def _output_hop_args(gemm_quantization, attention_backend="aiter_fp8", **kwargs):
     return xFuserArgs(
         model="test",
         ulysses_degree=8,
-        attention_backend="aiter_fp8",
+        attention_backend=attention_backend,
         attention_a2a="auto",
         attention_a2a_output="mori",
         gemm_quantization=gemm_quantization,
@@ -327,6 +336,29 @@ def test_a_sol_hybrid_schedule_without_the_output_hop_takes_the_input_hop_alone(
     args = _sol_hybrid_args(attention_a2a_output="none", hybrid_attn_low_precision_backend=low)
 
     assert (args.attention_a2a, args.attention_a2a_output) == ("auto", "none")
+
+
+_PACKED_MX_SOL_ROWS = [backend for backend, _, _ in _SOL_PROFILES if sol_input_is_packed_mx(backend)]
+
+
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
+@pytest.mark.parametrize("backend", _PACKED_MX_SOL_ROWS)
+def test_a_tilt_is_refused_at_startup_on_a_packed_mx_sol_row_over_the_input_hop(backend):
+    match = f"--solattn_tilt_rank 1 does not run on attention backend {backend} over Attention A2A's input hop"
+    with pytest.raises(ValueError, match=match):
+        _output_hop_args("fp4", attention_backend=backend, solattn_tilt_rank=1)
+    with pytest.raises(ValueError, match=match):
+        _sol_hybrid_args(hybrid_attn_low_precision_backend=backend, solattn_tilt_rank=1)
+    with pytest.raises(ValueError, match=match):
+        _sol_hybrid_args(hybrid_attn_schedule=f"aiter_i8fp8_sol,{backend}", solattn_tilt_rank=1)
+
+
+@pytest.mark.not_npu(reason="--attention_a2a is rejected on an effective NPU")
+def test_a_tilt_is_accepted_where_the_sol_row_can_serve_it():
+    """On the rows with addressable codes over the input hop, and on an MX row that keeps its BF16 input."""
+    assert _sol_hybrid_args(hybrid_attn_low_precision_backend="aiter_mxfp8_sol", solattn_tilt_rank=1)
+    assert _sol_hybrid_args(attention_a2a="none", solattn_tilt_rank=1)
+    assert _sol_hybrid_args(attention_a2a="none", attention_a2a_output="none", solattn_tilt_rank=1)
 
 
 @pytest.mark.parametrize(

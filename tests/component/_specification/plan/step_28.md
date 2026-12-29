@@ -2,7 +2,7 @@
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
-1. **Type and goal.** `code`. Implement `harness/instance_rank.py`: `main()` with the complete order of the phases, the
+1. **Type and goal.** `code`. Implement `harness/instance_rank.py`: `main(holder)` with the complete order of the phases, the
    barriers between the phases, the read of `XDITTEST_RUNNER_FACTORY`, and the top level of the exceptions and exit
    codes. The calls of the support checks are not in this step; Step 43 adds them at the two places that this step
    prepares.
@@ -33,14 +33,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       xfuser, and no module that imports them. It imports `xdit_runner.py`, `device.py`, `call_tracking.py`,
       `capture.py`, `data_files.py`, `after_run.py`, `replay.py`, `torch` and `torch.distributed` only inside
       functions, after `points.process_setup()`. No module imports `instance_rank.py`.
-   2. **`main()`** does these steps in this order and returns its exit code:
+   2. **`main(holder)`** does these steps in this order and returns its exit code. `holder` is the `RankLogHolder` of instance_a_2_7.md: 2.7.1:
       1. It checks that `len(sys.argv) == 2`, reads the rank input with `RankInput.from_json(sys.argv[1])`, checks
          that `LOCAL_RANK` matches `0|[1-9][0-9]*` and `LOCAL_WORLD_SIZE` matches `[1-9][0-9]*`, and that `W >= 1`
          and `0 <= rank < W`. It reads the factory variable only as `os.environ.get("XDITTEST_RUNNER_FACTORY")`. On
          an error of these checks it prints the reason to stderr and returns 1, and it creates no rank log
          (instance_a_2_2.md: 2.2.4, 2.2.6.2, instance_a_2_6.md: 2.6.1.1). The location of E13.6 gives the exception types of
          `RankInput.from_json()` that `main()` handles in this way.
-      2. It creates its rank log with the writer of Step 15, with the constructor of the answer to Q15.1. On an
+      2. It creates its rank log with the writer of Step 15, with the constructor of the answer to Q15.1, and directly after that sets `holder.writer`. On an
          error of the creation it prints the reason to stderr and returns 1, and it writes nothing into the file
          (instance_a_2_5.md: 2.5.1). Then it writes `started=true world_size=<W>`, with W equal to `int(LOCAL_WORLD_SIZE)`
          (instance_a_2_6.md: 2.6.1.2; RL30).
@@ -77,10 +77,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. `main()` calls no extension point in the load of the model (instance_a_4.md: 4.2.2).
    4. The three barriers of item: 6.2.11-6.2.13 run outside `model_execution_context()` (instance_a_6.md: 6, instance_a_8.md: 8.1.3). For each of the three, this also follows from [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1: the context is entered only
       around `runner.run(input_args)` and around `target(*args, **kwargs)`.
-   5. **Top level** (instance_a_2_7.md: 2.7.1-2.7.2). The file runs `main()` only inside `if __name__ ==
-      "__main__":`. The block calls `end_rank(code, writer)` with the return code of `main()`. It catches each
+   5. **Top level** (instance_a_2_7.md: 2.7.1-2.7.2). The file runs `main(holder)` only inside `if __name__ ==
+      "__main__":`. The block makes `holder = RankLogHolder()` and calls `end_rank(code, holder.writer)` with the return code of `main(holder)`. It catches each
       `BaseException` that leaves `main()`, also `SystemExit` and `KeyboardInterrupt`, and calls
-      `end_with_exception(exc, writer)`. The block gets the writer as the location of E23.3 says.
+      `end_with_exception(exc, holder.writer)`.
    6. **Exit codes** (instance_a_2_7.md: 2.7.3). The exit code is 0 only after `finished=true`. The returns of
       item: 6.2.1-6.2.2, 6.2.7, 6.2.9 write no record `exception=`.
    7. `main()` has no check of the instance besides the selection of the class of the extension-point object

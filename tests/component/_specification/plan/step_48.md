@@ -51,7 +51,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       starts, and for a run without a record `exception=` after `finished=true`. This step does not repeat them.
       It tests:
       1. an exception in each phase gives the record `exception=<type>: <message> traceback=<text>` and a nonzero
-         exit code of torchrun. The phases that run no code of the runner use a fault that E46.1 permits;
+         exit code of torchrun. The phases that run no code of the runner use a fault that E46.1 permits. After an exception in
+         phase=cleanup, the log of the rank has no record `finished=true` (RL130; instance_a_2_7.md: 2.7.3);
       2. a runner that does not initialize `torch.distributed`, or initializes it with other rank numbers or with
          another world size: the record `exception=` with `RuntimeError` and a message with the content of the answer to Q28.1 ([step_28.md](step_28.md): 5.1), and a nonzero exit code of torchrun
          (instance_a_4.md: 4.3).

@@ -161,6 +161,19 @@ def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, tex
     assert hasattr(torch.ops.xfuser, "adaln_modulation") and hasattr(torch.ops.xfuser, "norm_quant")
 
 
+def test_the_fused_block_gets_its_norm_weights_in_fp32():
+    _, wrapper = _models()
+    wrapper.to(torch.bfloat16)
+
+    wrapper.keep_fp32_norm_weights()
+
+    for block in wrapper.blocks:
+        for name in ("weight", "bias"):
+            kept = getattr(block.norm2, f"{name}_fp32")
+            assert kept.dtype == torch.float32 and torch.equal(kept, getattr(block.norm2, name).float())
+    assert not any(key.endswith("_fp32") for key in wrapper.state_dict())
+
+
 @pytest.mark.parametrize(("post_attention", "rows_per_rank"), [(False, 73 * 128), (True, 37 * 256)])
 def test_the_post_attention_monokernel_gets_whole_256_row_blocks_per_rank(monkeypatch, post_attention, rows_per_rank):
     """Wan2.2 at 720x1264 with 81 frames on 8 ranks: 74655 tokens, an odd 73 tiles of 128 rows per rank."""

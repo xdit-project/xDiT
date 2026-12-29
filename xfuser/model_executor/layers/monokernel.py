@@ -39,7 +39,6 @@ _HOST_STATE = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_uns
 _SESSIONS = {}
 _POST_SESSIONS = {}
 _COLUMNS = {}
-_BIASES = {}
 
 
 @functools.cache
@@ -230,23 +229,12 @@ def _post_session(rows, heads_local, out_features):
     return session
 
 
-def _bias(bias):
-    """``bias`` as the FP32 the post-attention monokernel takes; a parameter's copy is made once and kept."""
-    key = (bias.data_ptr(), bias.numel(), bias.dtype)
-    got = _BIASES.get(key)
-    if got is None:
-        got = _BIASES[key] = bias.float().contiguous()
-    return got
-
-
 def shutdown_monokernel() -> None:
-    """Collective: close every cached session, as each rank's last call, and drop the packed columns
-    and biases."""
+    """Collective: close every cached session, as each rank's last call, and drop the packed columns."""
     sessions = [*_SESSIONS.values(), *_POST_SESSIONS.values()]
     _SESSIONS.clear()
     _POST_SESSIONS.clear()
     _COLUMNS.clear()
-    _BIASES.clear()
     first_error = None
     for session in sessions:
         try:
@@ -453,7 +441,7 @@ def monokernel_attention_projected(
     out_gate: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """``monokernel_attention``, then the post-attention monokernel: the output exchange and
-    the output projection (``xFuserMXFP6Linear.weight_packed_host``, ``weight_scale_host``, its bias):
+    the output projection (``xFuserMXFP6Linear.weight_packed_host``, ``weight_scale_host``, ``bias_host``):
     [1, rows, out_features] BF16; with ``out_residual`` and ``out_gate``, ``bf16(out_residual + out_gate * out)``."""
     from xfuser.core.distributed.attention_a2a import launch_attention_a2a_packed
 
@@ -483,7 +471,7 @@ def monokernel_attention_projected(
         residual = out_residual.reshape(rows, n).contiguous()
         gate = None if out_gate is None else out_gate.float().reshape(-1).contiguous()
     session = _post_session(rows, heads // world, n)
-    out = session(attention, out_weight, out_weight_scale, _bias(out_bias), residual, gate)
+    out = session(attention, out_weight, out_weight_scale, out_bias, residual, gate)
     return out.view(1, rows, n)
 
 

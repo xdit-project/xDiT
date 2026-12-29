@@ -4,24 +4,13 @@
 FFN up applies its bias and the tanh GELU in its epilogue and stores the result straight
 as FFN down's MXFP6 A (bit for bit ``quant_mxfp6_gemm`` of the BF16 GELU output); FFN
 down applies its bias. This replaces the up GEMM, the bias + GELU kernel and the
-quantize between them. Both projections are packed in the host's row order
-(``xFuserMXFP6Linear.weight_packed_host``).
+quantize between them. Both projections are packed in the host's row order, with their
+biases in FP32 (``xFuserMXFP6Linear.weight_packed_host``, ``bias_host``).
 """
 
 from typing import Optional
 
 import torch
-
-_COLUMNS = {}
-
-
-def _columns(bias):
-    """``bias`` as the FP32 the host GEMM takes; a parameter's copy is made once and kept."""
-    key = (bias.data_ptr(), bias.numel(), bias.dtype)
-    cols = _COLUMNS.get(key)
-    if cols is None:
-        cols = _COLUMNS[key] = bias.float().contiguous()
-    return cols
 
 
 def _gate(gate):
@@ -51,14 +40,14 @@ def fused_ffn_a6w6(
 def _ffn(a, a_scale, rows, k, w_up, s_up, b_up, w_down, s_down, b_down, residual=None, gate=None):
     from aiter.ops.flydsl.a6w6_host_ops import a6w6_host_linear, a6w6_host_linear_to_a
 
-    h, h_scale = a6w6_host_linear_to_a(a, a_scale, w_up, s_up, _columns(b_up), rows=rows, in_features=k, gelu=True)
+    h, h_scale = a6w6_host_linear_to_a(a, a_scale, w_up, s_up, b_up, rows=rows, in_features=k, gelu=True)
     # With a residual: out = bf16(residual + gate * bf16(FFN)), the block's gated residual in the epilogue.
     return a6w6_host_linear(
         h,
         h_scale,
         w_down,
         s_down,
-        _columns(b_down),
+        b_down,
         rows=rows,
         in_features=b_up.numel(),
         residual=None if residual is None else residual.contiguous(),
@@ -81,10 +70,10 @@ def fused_ffn_forward(ffn, hidden_states):
         hidden_states.to(torch.bfloat16),
         up.weight_packed_host,
         up.weight_scale_host,
-        up.bias,
+        up.bias_host,
         down.weight_packed_host,
         down.weight_scale_host,
-        down.bias,
+        down.bias_host,
     )
     return out.to(hidden_states.dtype)
 
@@ -128,10 +117,10 @@ def fused_ffn_prequantized(ffn, a, a_scale, like, residual=None, gate=None):
         up.in_features,
         up.weight_packed_host,
         up.weight_scale_host,
-        up.bias,
+        up.bias_host,
         down.weight_packed_host,
         down.weight_scale_host,
-        down.bias,
+        down.bias_host,
         None if residual is None else residual.reshape(rows, -1),
         gate,
     )
@@ -150,7 +139,7 @@ def a6w6_host_linear(
     residual: Optional[torch.Tensor] = None,
     gate: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """A projection on its input packed as ``quant_mxfp6_gemm`` packs it, on the A6W6 host with the bias in
+    """A projection on its input packed as ``quant_mxfp6_gemm`` packs it, on the A6W6 host with the FP32 bias in
     the epilogue (weight in the host's row order): [rows, out]; with ``residual`` ([rows, out] BF16) and
     ``gate`` ([out] FP32, or None for ones), ``bf16(residual + gate * out)``."""
     from aiter.ops.flydsl.a6w6_host_ops import a6w6_host_linear as linear
@@ -161,7 +150,7 @@ def a6w6_host_linear(
         a_scale,
         weight,
         weight_scale,
-        _columns(bias),
+        bias,
         rows=rows,
         in_features=in_features,
         residual=None if residual is None else residual.reshape(rows, n).contiguous(),
@@ -185,7 +174,7 @@ def host_linear(linear, quantized, like, residual=None, gate=None):
         linear.in_features,
         linear.weight_packed_host,
         linear.weight_scale_host,
-        linear.bias,
+        linear.bias_host,
         None if residual is None else residual.reshape(rows, -1),
         gate,
     )

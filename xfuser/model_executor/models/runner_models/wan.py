@@ -958,6 +958,9 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
 
             for name in self.settings.transformer_attr_names:
                 require_monokernel_qkv(getattr(self.pipe, name), name)
+        if getattr(self.config, "post_attention_monokernel", False):
+            for name in self.settings.transformer_attr_names:
+                getattr(self.pipe, name).keep_fp32_norm_weights()
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         try:

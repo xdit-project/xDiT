@@ -158,8 +158,9 @@ def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary
     )
 
     # 2. Cross-attention: norm2 -> the Q projection's MXFP6 input.
-    if getattr(self.norm2, "weight", None) is not None and getattr(self.norm2, "bias", None) is not None:
-        a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, self.norm2.weight, self.norm2.bias, self.norm2.eps)
+    weight, bias = getattr(self.norm2, "weight_fp32", None), getattr(self.norm2, "bias_fp32", None)
+    if weight is not None and bias is not None:
+        a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, weight, bias, self.norm2.eps)
     else:
         mul, add = _norm_affine(self.norm2, ones, zeros)
         a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm2.eps)
@@ -481,7 +482,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
                     mono_gemm,
                     out.weight_packed_host,
                     out.weight_scale_host,
-                    out.bias,
+                    out.bias_host,
                     x_packed,
                     x_packed_scale,
                     *(residual_gate if residual_gate is not None else (None, None)),
@@ -935,6 +936,15 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
                 cross_kv_cache.register(block.attn2)
                 block.attn2.processor.text_kv_cache = True
         self._text_kv_cache = text_kv_cache
+
+    def keep_fp32_norm_weights(self) -> None:
+        """--post_attention_monokernel, once the weights are loaded: each block's norm2 weight and bias also in
+        FP32 as ``norm_quant`` takes them (``weight_fp32``, ``bias_fp32``), buffers that move with the module."""
+        for block in self.blocks:
+            for name in ("weight", "bias"):
+                value = getattr(block.norm2, name, None)
+                if value is not None:
+                    block.norm2.register_buffer(f"{name}_fp32", value.detach().float().contiguous(), persistent=False)
 
     def _update_vsa_attention_kwargs(self, timestep: torch.LongTensor) -> None:
         """Publish the current AITER VSA schedule values to its backend."""

@@ -253,14 +253,13 @@ def test_shutdown_closes_every_session_and_drops_the_columns(monkeypatch):
     monkeypatch.setattr(monokernel, "_SESSIONS", sessions)
     monkeypatch.setattr(monokernel, "_POST_SESSIONS", {"post": Session("post")})
     monkeypatch.setattr(monokernel, "_COLUMNS", {"key": torch.zeros(1)})
-    monkeypatch.setattr(monokernel, "_BIASES", {"key": torch.zeros(1)})
 
     with pytest.raises(RuntimeError, match="failed to close a monokernel session") as error:
         monokernel.shutdown_monokernel()
 
     assert closed == ["a", "b", "post"] and isinstance(error.value.__cause__, ValueError)
     assert monokernel._SESSIONS == {} and monokernel._POST_SESSIONS == {}
-    assert monokernel._COLUMNS == {} and monokernel._BIASES == {}
+    assert monokernel._COLUMNS == {}
     monokernel.shutdown_monokernel()
     assert closed == ["a", "b", "post"]
 
@@ -406,11 +405,10 @@ def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
     monkeypatch.setattr(distributed, "get_ulysses_parallel_rank", lambda: 3)
     monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: world)
     monkeypatch.setattr(monokernel, "_POST_SESSIONS", {})
-    monkeypatch.setattr(monokernel, "_BIASES", {})
     monkeypatch.setattr(monokernel, "_attention_inputs", lambda *args: (None, None, None, (None,) * 3, world))
     monkeypatch.setattr(attention_a2a, "launch_attention_a2a_packed", lambda *args: attention)
     t = torch.zeros(4)
-    out_weight, out_scale, out_bias = torch.zeros(2), torch.zeros(3), torch.rand(n).to(torch.bfloat16)
+    out_weight, out_scale, out_bias = torch.zeros(2), torch.zeros(3), torch.rand(n)
     residual, gate = torch.rand(1, rows, n).to(torch.bfloat16), torch.rand(1, 1, n).to(torch.bfloat16)
 
     def project(**epilogue):
@@ -442,7 +440,7 @@ def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
     assert kwargs == dict(rank=3, world_size=world, rows=rows, heads_local=heads // world, out_features=n, group=group)
     (got, weight, weight_scale, bias, no_residual, no_gate), (_, _, _, bias2, got_residual, got_gate) = calls
     assert torch.equal(got, attention) and weight is out_weight and weight_scale is out_scale
-    assert bias.dtype == torch.float32 and torch.equal(bias, out_bias.float()) and bias2 is bias
+    assert bias is out_bias and bias2 is out_bias
     assert no_residual is None and no_gate is None
     assert torch.equal(got_residual, residual.reshape(rows, n)) and got_gate.dtype == torch.float32
     assert torch.equal(got_gate, gate.float().reshape(-1))

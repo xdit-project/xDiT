@@ -167,6 +167,7 @@ class _HostProjection(_Projection):
         super().__init__()
         self.weight_packed_host = torch.zeros(1, dtype=torch.uint8)
         self.weight_scale_host = torch.zeros(1, dtype=torch.uint8)
+        self.bias_host = self.bias.float()
 
 
 def _monokernel_layer(

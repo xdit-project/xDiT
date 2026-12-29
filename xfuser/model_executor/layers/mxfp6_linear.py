@@ -182,8 +182,9 @@ class xFuserMXFP6Linear(nn.Module):
 
     ``host_layout`` also packs the weight's rows in the order AITER's A6W6 monokernel host
     takes them (``weight_packed_host``, ``weight_scale_host``), for a fused Q/K/V
-    projection the pre-attention monokernel runs. It needs the full-precision weight, so
-    it is packed when the weight is quantized.
+    projection the pre-attention monokernel runs, and keeps the bias in FP32 as the host's
+    epilogue takes it (``bias_host``). It needs the full-precision weight, so it is packed
+    when the weight is quantized.
     """
 
     prequantized_input_codec = MXFP6
@@ -236,7 +237,7 @@ class xFuserMXFP6Linear(nn.Module):
         return incoming.device if current.device.type == "meta" else current.device
 
     def _remove_packed_state(self) -> None:
-        for name in ("weight_packed", "weight_scale", "weight_packed_host", "weight_scale_host"):
+        for name in ("weight_packed", "weight_scale", "weight_packed_host", "weight_scale_host", "bias_host"):
             if hasattr(self, name):
                 delattr(self, name)
 
@@ -306,6 +307,8 @@ class xFuserMXFP6Linear(nn.Module):
         if host is not None:
             self.register_buffer("weight_packed_host", host[0], persistent=False)
             self.register_buffer("weight_scale_host", host[1], persistent=False)
+            if self.bias is not None:
+                self.register_buffer("bias_host", self.bias.detach().float().contiguous(), persistent=False)
 
     def _load_from_state_dict(
         self,

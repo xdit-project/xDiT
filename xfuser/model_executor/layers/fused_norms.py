@@ -11,28 +11,16 @@ GEMMs that precede them.
 
 import torch
 
-_F32 = {}
-
-
-def _f32(t):
-    """``t`` as contiguous FP32; a parameter's copy (BF16 norm weights) is made once and kept."""
-    if t.dtype == torch.float32:
-        return t.contiguous()
-    key = (t.data_ptr(), t.numel(), t.dtype)
-    got = _F32.get(key)
-    if got is None:
-        got = _F32[key] = t.float().contiguous()
-    return got
-
 
 @torch.library.custom_op("xfuser::norm_quant", mutates_args=())
 def norm_quant(
     res: torch.Tensor, mul: torch.Tensor, add: torch.Tensor, eps: float, add_one: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """MXFP6 A of ``bf16(LayerNorm(res) * m + add)``, ``m = 1 + mul`` with ``add_one`` (AdaLN's scale as is)."""
+    """MXFP6 A of ``bf16(LayerNorm(res) * m + add)``, ``m = 1 + mul`` with ``add_one`` (AdaLN's scale as is).
+    ``mul`` and ``add`` are FP32; the block passes its norm weights' FP32 buffers (``keep_fp32_norm_weights``)."""
     from aiter.ops.flydsl.a6w6_host_ops import norm_quant as quantize
 
-    return quantize(res.contiguous(), _f32(mul), _f32(add), eps=eps, add_one=add_one)
+    return quantize(res.contiguous(), mul.float().contiguous(), add.float().contiguous(), eps=eps, add_one=add_one)
 
 
 @norm_quant.register_fake

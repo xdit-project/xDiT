@@ -335,6 +335,14 @@ def test_mxfp6_host_layout_also_packs_the_rows_in_the_hosts_order(monkeypatch):
     assert "weight_packed_host" not in layer.state_dict()
     assert not hasattr(plain, "weight_packed_host")
 
+    # The host's epilogue takes the bias in FP32, kept with the host pack.
+    bias = torch.arange(4, dtype=torch.bfloat16) / 3
+    biased = mxfp6_linear.xFuserMXFP6Linear(3, 4, host_layout=True)
+    biased.load_and_quantize_weights(weight, bias)
+    assert biased.bias_host.dtype == torch.float32 and torch.equal(biased.bias_host, bias.float())
+    assert "bias_host" not in biased.state_dict()
+    assert not hasattr(layer, "bias_host") and not hasattr(plain, "bias_host")
+
 
 class _StubMXFP6Linear(torch.nn.Module):
     def __init__(self, in_features, out_features, bias=True, device=None, dtype=None, host_layout=False):

@@ -351,9 +351,7 @@ def test_spd_warns_only_about_options_that_an_active_schedule_ignores(
 
 
 def test_wan_spd_refuses_more_than_one_reduced_stage(tmp_path):
-    config = xFuserArgs(
-        model="Wan2.2-I2V", output_directory=str(tmp_path), use_spd=True, spd_scales=(0.5, 0.75, 1.0)
-    )
+    config = xFuserArgs(model="Wan2.2-I2V", output_directory=str(tmp_path), use_spd=True, spd_scales=(0.5, 0.75, 1.0))
     with pytest.raises(ValueError, match="one reduced stage"):
         base_model.MODEL_REGISTRY["Wan2.2-I2V"](config)
 

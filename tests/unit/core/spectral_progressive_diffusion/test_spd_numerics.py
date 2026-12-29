@@ -278,7 +278,10 @@ def test_reset_solver_matches_fresh_scheduler_from_aligned_sigma(solver, make, r
         assert torch.equal(native.sigmas[index + 1 :], tail_sigmas)
         assert torch.equal(native.timesteps[index + 1 :], tail_timesteps)
     assert torch.equal(native.sigmas[index:], fresh.sigmas)
-    assert torch.equal(native.timesteps[index:] if respaced else native.timesteps[index], fresh.timesteps[: None if respaced else 1].squeeze())
+    assert torch.equal(
+        native.timesteps[index:] if respaced else native.timesteps[index],
+        fresh.timesteps[: None if respaced else 1].squeeze(),
+    )
     assert native.timesteps.dtype == fresh.timesteps.dtype
     torch.testing.assert_close(result, run_steps(fresh, state, 0), rtol=0, atol=1e-6)
 

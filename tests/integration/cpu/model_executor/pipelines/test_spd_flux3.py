@@ -134,9 +134,7 @@ def inputs(route, **overrides):
 
 def spd(**kwargs):
     """One change to full size at step INDEX, on the native schedule."""
-    return dict(
-        spd_planner=ScheduledPlanner(lambda pipe: INDEX), spd_settings=StageSettings((0.5, 1.0)), **kwargs
-    )
+    return dict(spd_planner=ScheduledPlanner(lambda pipe: INDEX), spd_settings=StageSettings((0.5, 1.0)), **kwargs)
 
 
 def run(pipe, route, **kwargs):

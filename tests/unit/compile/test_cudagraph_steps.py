@@ -203,7 +203,12 @@ def test_cuda_graphs_named_in_the_options_still_copy_a_whole_components_outputs(
 def test_only_the_transformer_of_a_staged_spd_run_compiles_without_cuda_graphs(monkeypatch, scales, staged):
     model, _ = _model("reduce-overhead", fully_shard_degree=1)
     model.config = SimpleNamespace(
-        **vars(model.config), use_torch_compile=True, use_spd=True, spd_scales=scales, spd_tolerance=0.01, spd_full_steps=5
+        **vars(model.config),
+        use_torch_compile=True,
+        use_spd=True,
+        spd_scales=scales,
+        spd_tolerance=0.01,
+        spd_full_steps=5,
     )
     model.config.ulysses_a2a, model.config.ulysses_sdma_kernel_issue, model.config.ulysses_degree = "default", "auto", 1
     model.pipe.text_encoder = torch.nn.Linear(4, 4)

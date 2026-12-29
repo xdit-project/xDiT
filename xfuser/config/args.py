@@ -264,10 +264,7 @@ def _add_spd_args(parser) -> None:
         "--spd_tolerance",
         type=float,
         default=xFuserArgs.spd_tolerance,
-        help=(
-            "Error tolerance in (0, 1) for leaving a reduced stage; a larger one stays there longer. "
-            "Default: 0.01."
-        ),
+        help=("Error tolerance in (0, 1) for leaving a reduced stage; a larger one stays there longer. Default: 0.01."),
     )
     parser.add_argument(
         "--spd_full_steps",

@@ -36,6 +36,37 @@ def _get_mask_meta(cache: MaskMetaCache, mask: torch.Tensor | None) -> object | 
     return cache.get(mask, make_attn_mask_with_meta)
 
 
+# Attention scores `_attend_sharded_keys` holds at once (512 MiB in FP32); more queries take turns.
+_MAX_SCORES = 2**27
+
+
+def _attend_sharded_keys(
+    query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, valid_kv_len: int | None
+) -> torch.Tensor:
+    """Attention of queries that every rank holds over keys and values sharded by sequence parallelism.
+
+    Each rank attends over its own keys, and the ranks exchange only the outputs. The softmax over
+    all keys is the ranks' softmaxes, weighted by each rank's share of the sum of exponentials.
+    ``valid_kv_len`` is the length of the whole sequence without its padding, or ``None``.
+    The scores are computed here in FP32, so the attention backend does not apply.
+    """
+    pad_rows = 0
+    if valid_kv_len is not None:
+        pad_rows = local_sp_pad_rows(valid_kv_len, key.shape[-2], get_sequence_parallel_rank())
+    dtype = value.dtype
+    key, value = key.float().transpose(-2, -1), value.float()
+    rows = max(1, _MAX_SCORES // (query.shape[0] * query.shape[1] * value.shape[-2]))
+    parts = []
+    for part in query.float().split(rows, dim=-2):
+        scores = part @ key * query.shape[-1] ** -0.5
+        if pad_rows:
+            # Finite, so that a rank with nothing but padding gets the weight 0 and not NaN.
+            scores[..., -pad_rows:] = -1e9
+        parts.append(torch.cat([scores.softmax(dim=-1) @ value, scores.logsumexp(dim=-1, keepdim=True)], dim=-1))
+    ranks = get_sp_group().all_gather(torch.cat(parts, dim=-2).unsqueeze(0), dim=0)
+    return (ranks[..., -1:].softmax(dim=0) * ranks[..., :-1]).sum(dim=0).to(dtype)
+
+
 class xFuserLTX2PerturbedAttnProcessor:
     def __init__(
         self,
@@ -64,17 +95,10 @@ class xFuserLTX2PerturbedAttnProcessor:
         batch_size, sequence_length, _ = (
             hidden_states.shape if encoder_hidden_states is None else encoder_hidden_states.shape
         )
-        if self.gather_kv:
-            encoder_hidden_states = get_sp_group().all_gather(encoder_hidden_states, dim=1)
-            key_rotary_emb = [x.contiguous() for x in key_rotary_emb]
-            # Tokens sit second to last in both RoPE layouts: interleaved
-            # cos/sin are [B, S, D], split ones [B, H, S, D // 2].
-            key_rotary_emb = [get_sp_group().all_gather(x, dim=-2) for x in key_rotary_emb]
-            # Drop the video tokens padded for sequence parallelism.
-            valid_kv_len = self.attention_kwargs.get("valid_kv_len") if self.attention_kwargs is not None else None
-            if valid_kv_len is not None:
-                encoder_hidden_states = encoder_hidden_states[:, :valid_kv_len]
-                key_rotary_emb = [x[..., :valid_kv_len, :] for x in key_rotary_emb]
+        valid_kv_len = self.attention_kwargs.get("valid_kv_len") if self.attention_kwargs is not None else None
+        sharded_kv = self.gather_kv and get_sequence_parallel_world_size() > 1
+        if sharded_kv and attention_mask is not None:
+            raise NotImplementedError("Attention over sharded keys does not take an attention mask.")
 
         if isinstance(attention_mask, AttentionMaskWithMeta):
             attn_kw = {
@@ -129,15 +153,18 @@ class xFuserLTX2PerturbedAttnProcessor:
             if self.attention_kwargs is not None and not self.gather_kv:
                 # Sharded video keys: USP drops the padding after its exchange.
                 attn_kw = {**self.attention_kwargs, **(attn_kw or {})}
-            hidden_states = self.attention_method(
-                query,
-                key,
-                value,
-                dropout_p=0.0,
-                is_causal=False,
-                attention_kwargs=attn_kw,
-                backend=masked_attention_backend(query, key, value, attn_kw),
-            )
+            if sharded_kv:
+                hidden_states = _attend_sharded_keys(query, key, value, valid_kv_len)
+            else:
+                hidden_states = self.attention_method(
+                    query,
+                    key,
+                    value,
+                    dropout_p=0.0,
+                    is_causal=False,
+                    attention_kwargs=attn_kw,
+                    backend=masked_attention_backend(query, key, value, attn_kw),
+                )
             hidden_states = hidden_states.transpose(1, 2).flatten(2, 3)
             hidden_states = hidden_states.to(query.dtype)
 
@@ -183,17 +210,10 @@ class xFuserLTX2AudioVideoAttnProcessor:
             hidden_states.shape if encoder_hidden_states is None else encoder_hidden_states.shape
         )
 
-        if self.gather_kv:
-            encoder_hidden_states = get_sp_group().all_gather(encoder_hidden_states, dim=1)
-            key_rotary_emb = [x.contiguous() for x in key_rotary_emb]
-            # Tokens sit second to last in both RoPE layouts: interleaved
-            # cos/sin are [B, S, D], split ones [B, H, S, D // 2].
-            key_rotary_emb = [get_sp_group().all_gather(x, dim=-2) for x in key_rotary_emb]
-            # Drop the video tokens padded for sequence parallelism.
-            valid_kv_len = self.attention_kwargs.get("valid_kv_len") if self.attention_kwargs is not None else None
-            if valid_kv_len is not None:
-                encoder_hidden_states = encoder_hidden_states[:, :valid_kv_len]
-                key_rotary_emb = [x[..., :valid_kv_len, :] for x in key_rotary_emb]
+        valid_kv_len = self.attention_kwargs.get("valid_kv_len") if self.attention_kwargs is not None else None
+        sharded_kv = self.gather_kv and get_sequence_parallel_world_size() > 1
+        if sharded_kv and attention_mask is not None:
+            raise NotImplementedError("Attention over sharded keys does not take an attention mask.")
 
         if isinstance(attention_mask, AttentionMaskWithMeta):
             attn_kw = {
@@ -243,15 +263,18 @@ class xFuserLTX2AudioVideoAttnProcessor:
         if self.attention_kwargs is not None and not self.gather_kv:
             # Sharded video keys: USP drops the padding after its exchange.
             attn_kw = {**self.attention_kwargs, **(attn_kw or {})}
-        hidden_states = self.attention_method(
-            query,
-            key,
-            value,
-            dropout_p=0.0,
-            is_causal=False,
-            attention_kwargs=attn_kw,
-            backend=masked_attention_backend(query, key, value, attn_kw),
-        )
+        if sharded_kv:
+            hidden_states = _attend_sharded_keys(query, key, value, valid_kv_len)
+        else:
+            hidden_states = self.attention_method(
+                query,
+                key,
+                value,
+                dropout_p=0.0,
+                is_causal=False,
+                attention_kwargs=attn_kw,
+                backend=masked_attention_backend(query, key, value, attn_kw),
+            )
         hidden_states = hidden_states.transpose(1, 2).flatten(2, 3)
         hidden_states = hidden_states.to(query.dtype)
 
@@ -380,7 +403,7 @@ class xFuserLTX2VideoTransformer3DWrapper(LTX2VideoTransformer3DModel):
 
         # Video tokens padded for sequence parallelism: the video self-attention
         # drops them after the Ulysses exchange, and the video-to-audio
-        # attention (audio queries, gathered video keys) slices them off.
+        # attention (audio queries, sharded video keys) gives them no weight.
         self._self_attn_kwargs = {"valid_kv_len": None}
         self._sp_pad = {"local_rows": 0}
         for block in self.transformer_blocks:

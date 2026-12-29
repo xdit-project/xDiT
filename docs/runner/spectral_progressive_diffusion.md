@@ -76,7 +76,9 @@ more. The run needs at least two more steps than `--spd_full_steps`.
 
 A higher `--spd_tolerance` accepts more estimated error from discarded
 frequencies and ends each stage later. SPD changes the image. Compare outputs
-on your own prompts before you use it.
+on your own prompts before you use it. SPD pays off on high-resolution grids
+(for example `2048x4096` and `4096x4096`), where attention dominates; on small
+grids such as `1024x1024`, compiled dense runs with CUDA graphs are faster.
 
 To add DBCache, use Cache-DiT 1.5.7, `--use_cfg_parallel`, and
 `--ulysses_degree 4` with Ring and PipeFusion disabled. The preset uses two
@@ -85,7 +87,9 @@ probe blocks, threshold `0.16`, the `fast` step mask, and TaylorSeer.
 ## Fit a power law
 
 A checkpoint whose stages follow a power law needs two numbers, which belong to
-its VAE: the `amplitude` and `beta` of `PowerLaw`.
+its VAE: the `amplitude` and `beta` of `PowerLaw` (`amplitude * f**-beta`, with
+frequency `f` in cycles per full-grid cell, so one law covers every output size
+and aspect ratio).
 
 ### Capture native sampler cells
 

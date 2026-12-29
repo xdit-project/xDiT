@@ -16,10 +16,13 @@ def fit_script():
 
 
 def capture(path, hw, amplitude, beta, *, channels=(16,), terminal_sigma=0.0, excluded_frames=()):
-    """Gaussian latents whose DCT coefficients have the power ``amplitude * cycles**-beta``."""
+    """Gaussian latents whose DCT coefficients have the power ``amplitude * frequency**-beta``."""
     h, w = hw
-    cycles = torch.hypot(torch.arange(h).double()[:, None], torch.arange(w).double()[None]) / 2
-    scale = (amplitude * cycles.clamp(min=0.5) ** -beta).sqrt()
+    frequency = torch.hypot(
+        torch.arange(h).double()[:, None] / (2 * h),
+        torch.arange(w).double()[None] / (2 * w),
+    )
+    scale = (amplitude * frequency.clamp(min=0.5 / max(h, w)) ** -beta).sqrt()
     noise = torch.randn(1, *channels, h, w, generator=torch.Generator().manual_seed(h), dtype=torch.float64)
     cells = idct_2d(noise * scale).float()
     for frame in excluded_frames:
@@ -36,16 +39,16 @@ def capture(path, hw, amplitude, beta, *, channels=(16,), terminal_sigma=0.0, ex
 
 def test_fit_recovers_the_law_from_square_wide_and_video_latents(fit_script, tmp_path, capsys):
     paths = [
-        capture(tmp_path / "square.pt", (96, 96), 700.0, 1.5),
-        capture(tmp_path / "wide.pt", (64, 128), 700.0, 1.5),
-        capture(tmp_path / "video.pt", (64, 64), 700.0, 1.5, channels=(16, 3), excluded_frames=(0,)),
+        capture(tmp_path / "square.pt", (96, 96), 0.064, 1.5),
+        capture(tmp_path / "wide.pt", (64, 128), 0.064, 1.5),
+        capture(tmp_path / "video.pt", (64, 64), 0.064, 1.5, channels=(16, 3), excluded_frames=(0,)),
     ]
 
     fit_script.main(paths)
 
     result = json.loads(capsys.readouterr().out)
     for law in (result, *result["captures"]):
-        assert law["amplitude"] == pytest.approx(700.0, rel=0.1)
+        assert law["amplitude"] == pytest.approx(0.064, rel=0.1)
         assert law["beta"] == pytest.approx(1.5, abs=0.05)
         assert law["rms_log_error"] < 0.1
     assert [law["grid"] for law in result["captures"]] == [[96, 96], [64, 128], [64, 64]]

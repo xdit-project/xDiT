@@ -347,8 +347,8 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         _Flux3Model.capabilities, use_cfg_parallel=True, supports_step_caching=True, supports_spd=True
     )
     default_input_values = DefaultInputValues(num_inference_steps=50, guidance_scale=3.5)
-    # The fit of Coarse-to-Sparse Diffusion (arXiv 2612.10446) for this VAE's image latents.
-    spd_planner = PowerLawPlanner(PowerLaw(amplitude=698.33, beta=1.48))
+    # Fit of scripts/diagnostics/fit_spd_power_law.py on clean FLUX.3 latents across 1024²-4096² and non-square sizes.
+    spd_planner = PowerLawPlanner(PowerLaw(amplitude=0.064, beta=1.48))
     features = ModelFeatures(transposes_linears=True)
 
     settings = replace(

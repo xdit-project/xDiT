@@ -1,9 +1,9 @@
 """Fit the power law of a VAE's clean latents, which plans the stages of Spectral Progressive Diffusion.
 
 Reads sampler cells from capture_spd_latents.py on CPU and prints the ``amplitude`` and ``beta`` of
-``PowerLaw`` as JSON: the mean power per DCT coefficient is ``amplitude * w**-beta``, with ``w`` in
-cycles per image side and unit noise variance. ``captures`` has the fit of every capture alone;
-compare them to see how well one law covers the captured prompts and sizes.
+``PowerLaw`` as JSON: the mean power per DCT coefficient is ``amplitude * f**-beta``, with ``f`` in
+cycles per full-grid cell and unit noise variance. ``captures`` has the fit of every capture alone;
+compare them to see how well one law covers the captured prompts, sizes and aspect ratios.
 """
 
 import argparse
@@ -15,29 +15,40 @@ import torch
 
 from xfuser.core.spectral_progressive_diffusion import dct_2d
 
-LOWEST_CYCLES = 2.0  # below it a shell holds a few coefficients and shows the layout, not the detail
+LOWEST_FREQUENCY = 0.03  # cycles per cell; below it shells reflect composition rather than detail
+LOWEST_CYCLES = 2.0  # also skip shells with fewer than two cycles across the short axis
 
 
 def shell_power(cells):
-    """Frequency (cycles per side) and mean power of every shell of DCT coefficients up to the grid's limit."""
+    """Frequency (cycles per cell) and mean power of every shell of DCT coefficients up to 0.5."""
     h, w = cells.shape[-2:]
     power = dct_2d(cells.double()).square().flatten(0, -3).mean(0)
-    # Coefficient k along an axis has k / 2 cycles per side.
-    cycles = torch.hypot(torch.arange(h).double()[:, None], torch.arange(w).double()[None]) / 2
-    shells = cycles.round().long()
-    keep = (cycles >= LOWEST_CYCLES) & (cycles <= min(h, w) / 2)
+    # Coefficient k along an axis of length n has k / (2 * n) cycles per cell.
+    frequency = torch.hypot(
+        torch.arange(h).double()[:, None] / (2 * h),
+        torch.arange(w).double()[None] / (2 * w),
+    )
+    bins = min(h, w)
+    shells = (frequency * bins).round().long()
+    lowest = max(LOWEST_FREQUENCY, LOWEST_CYCLES / bins)
+    keep = (frequency >= lowest) & (frequency <= 0.5)
     count = torch.bincount(shells[keep])
     total = torch.bincount(shells[keep], power[keep])
-    mean_cycles = torch.bincount(shells[keep], cycles[keep])
+    mean_frequency = torch.bincount(shells[keep], frequency[keep])
     used = count > 0
-    return mean_cycles[used] / count[used], total[used] / count[used]
+    return mean_frequency[used] / count[used], total[used] / count[used]
 
 
 def fit(profiles):
-    """Least-squares line through log power over log frequency; every octave weighs the same."""
-    x = torch.cat([cycles.log() for cycles, _ in profiles])
-    y = torch.cat([power.log() for _, power in profiles])
-    weight = (-x).exp()  # shells are evenly spaced in frequency
+    """Least-squares line through log power over log frequency; every capture and octave weighs the same."""
+    xs, ys, weights = [], [], []
+    for frequency, power in profiles:
+        x, y = frequency.log(), power.log()
+        weight = (-x).exp()  # shells are evenly spaced in frequency
+        xs.append(x)
+        ys.append(y)
+        weights.append(weight / weight.sum())
+    x, y, weight = torch.cat(xs), torch.cat(ys), torch.cat(weights)
     mean_x, mean_y = ((weight * v).sum() / weight.sum() for v in (x, y))
     slope = (weight * (x - mean_x) * (y - mean_y)).sum() / (weight * (x - mean_x).square()).sum()
     error = y - mean_y - slope * (x - mean_x)

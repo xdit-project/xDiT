@@ -48,9 +48,11 @@ class StagePlanner(abc.ABC):
 
 @dataclass(frozen=True)
 class PowerLaw:
-    """Mean clean-latent power ``amplitude * w**-beta`` per DCT coefficient, relative to unit noise variance.
+    """Mean clean-latent power ``amplitude * f**-beta`` per DCT coefficient, relative to unit noise variance.
 
-    ``w`` is in cycles per image side, so a grid with ``n`` cells per side holds frequencies up to ``n / 2``.
+    ``f`` is in cycles per full-grid cell, in ``(0, 0.5]``: a stage whose grid is ``scale`` of the
+    full grid holds frequencies up to ``scale / 2``, so one law covers every output size and aspect
+    ratio of a VAE.
     """
 
     amplitude: float
@@ -61,8 +63,8 @@ class PowerLaw:
             if _finite(name, getattr(self, name)) <= 0:
                 raise ValueError(f"{name} must be positive, got {getattr(self, name)}")
 
-    def power(self, cycles: float) -> float:
-        return self.amplitude * cycles**-self.beta
+    def power(self, frequency: float) -> float:
+        return self.amplitude * frequency**-self.beta
 
 
 def respace(sigma: float, steps: int, shift: float) -> list[float]:
@@ -109,7 +111,10 @@ class PowerLawPlanner(StagePlanner):
         values = schedule_values(pipe.scheduler.sigmas)
         steps, first, full = len(values) - 1, settings.full_steps, stages[-1]
         self.check(settings, steps)
-        leave = [transition_time(self.spectrum.power(min(grid) / 2), settings.tolerance) for grid in stages[:-1]]
+        leave = [
+            transition_time(self.spectrum.power(min(grid[0] / full[0], grid[1] / full[1]) / 2), settings.tolerance)
+            for grid in stages[:-1]
+        ]
         plan, stage = [], 0
 
         def aligned(index: int, old: Grid, new: Grid) -> float:

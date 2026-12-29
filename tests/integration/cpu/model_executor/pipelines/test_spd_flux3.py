@@ -203,7 +203,7 @@ def test_each_cfg_branch_follows_the_plan_with_native_ids_and_time(route):
 def test_power_law_request_runs_full_steps_then_stages_on_its_respaced_times():
     pipe, calls = make("text")
     cells, grid = grids("text")
-    planner = PowerLawPlanner(PowerLaw(amplitude=0.05, beta=1.0))  # weak detail: the noise covers it until late
+    planner = PowerLawPlanner(PowerLaw(amplitude=0.005, beta=1.0))  # weak detail: the noise covers it until late
     settings = dict(spd_planner=planner, spd_settings=StageSettings((0.5, 1.0), full_steps=2))
 
     first = run(pipe, "text", **settings)

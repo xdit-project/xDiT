@@ -30,6 +30,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
 from xfuser.model_executor.layers.usp import _get_attention_function
 from xfuser.model_executor.models.magi2.flash_mh_moe.route import flash_mh_moe_global_sort
 
@@ -518,6 +519,8 @@ class Magi2Transformer(nn.Module):
         padding), coords [L, 10], modality [L], time_features [L, time_channel_dim] written over the first
         channels of the embedding; the first ``valid`` rows are tokens, the rest padding. Returns [L, 64] fp32 (video
         rows use the first ``video_in_channels``)."""
+        if runtime_state_is_initialized():
+            get_runtime_state().increment_step_counter()  # selects the attention backend of a hybrid schedule
         start, end = parallel.row_range(x.shape[0])
         is_text = modality == TEXT
         text = text[int(is_text[:start].sum()) : int(is_text[:end].sum())]

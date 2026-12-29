@@ -2017,7 +2017,7 @@ class xFuserModel(abc.ABC):
         Setup hybrid attention schedule: high precision backend at start/end, low precision backend in the middle,
         or a custom schedule provided by the user.
         """
-        if input_args["num_hybrid_attn_high_precision_steps"] is None:
+        if not self.config.hybrid_attn_schedule and input_args["num_hybrid_attn_high_precision_steps"] is None:
             raise ValueError(
                 "You must provide 'num_hybrid_attn_high_precision_steps' to use the hybrid attention schedule."
             )

@@ -96,3 +96,44 @@ def test_batched_prompts_on_ranks_with_and_without_output(monkeypatch, decodes):
     output, timings = model._run_pipe_batched(_inputs(prompt=["a", "b"], seed=0))
     assert [video[0] for video, _ in output.get_outputs()] == (["a", "b"] if decodes else [])
     assert len(timings) == 2
+
+
+def _hybrid(**kwargs):
+    return _build(use_hybrid_attn_schedule=True, **kwargs)
+
+
+def test_hybrid_schedule_starts_over_with_every_run(monkeypatch):
+    """BF16 attention for the first steps only, and again at the start of the next run."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed.attention_schedule import AttentionSchedule
+    from xfuser.core.distributed.runtime_state import DiTRuntimeState
+    from xfuser.model_executor.models.runner_models import magi2_base
+
+    state = DiTRuntimeState.__new__(DiTRuntimeState)
+    state.attention_schedule = state.gemm_schedule = state.gemm_schedule_total_steps = None
+    state.runtime_config = type("Config", (), {"attention_a2a": type("A2A", (), {"enabled": False})})
+    monkeypatch.setattr(state, "_check_if_backend_compatible_with_current_configuration", lambda backend: None)
+    monkeypatch.setattr(magi2_base, "get_runtime_state", lambda: state)
+    monkeypatch.setattr("xfuser.model_executor.models.runner_models.base_model.get_runtime_state", lambda: state)
+
+    model = _hybrid(hybrid_attn_schedule="aiter_bf16,aiter_bf16,aiter_mxfp8,aiter_mxfp8")
+    model._post_load_and_state_initialization({"num_inference_steps": 4, "num_hybrid_attn_high_precision_steps": None})
+    assert isinstance(state.attention_schedule, AttentionSchedule)
+
+    def run(steps):
+        model.prepare_run({})
+        used = []
+        for _ in range(steps):
+            state.increment_step_counter()
+            used.append(state.attention_backend)
+        return used
+
+    bf16, mxfp8 = AttentionBackendType.AITER_BF16, AttentionBackendType.AITER_MXFP8
+    assert run(1) == [bf16]  # a one-step compile warmup
+    assert run(4) == [bf16, bf16, mxfp8, mxfp8]
+    assert run(4) == [bf16, bf16, mxfp8, mxfp8]
+
+
+def test_hybrid_schedule_refuses_a_backend_without_a_log_sum_exp():
+    with pytest.raises(ValueError, match="does not support attention backend"):
+        _hybrid(hybrid_attn_schedule="aiter_bf16,sdpa")

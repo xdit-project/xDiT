@@ -9,6 +9,7 @@ share of the 16 MoE heads, so ``--ulysses_degree`` is the world size and divides
 """
 
 import os
+from types import SimpleNamespace
 
 import torch
 import torch.distributed as dist
@@ -17,10 +18,11 @@ from diffusers.utils import load_image
 
 from xfuser.config import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
-from xfuser.core.distributed import get_world_group
+from xfuser.core.distributed import get_runtime_state, get_world_group
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video
 from xfuser.envs import _is_cuda
+from xfuser.model_executor.models.magi2_base.config import VAE_STRIDE
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -73,6 +75,7 @@ class xFuserMagi2BaseModel(xFuserModel):
         ring_degree=False,
         data_parallel_degree=False,
         use_vae_channels_last_format=False,
+        use_hybrid_attn_schedule=True,
     )
     default_input_values = DefaultInputValues(height=720, width=1280, num_frames=250, num_inference_steps=16)
     settings = ModelSettings(
@@ -140,7 +143,7 @@ class xFuserMagi2BaseModel(xFuserModel):
         device = torch.device("cuda", rank)
         torch.cuda.set_device(device)
         if not model_parallel_is_initialized():
-            # A diffusers pipeline gets these from DiTRuntimeState; this runner's runtime state is external.
+            # The runtime state would do it after loading, but each rank loads only its own experts.
             initialize_model_parallel(sequence_parallel_degree=degree, ulysses_degree=degree)
         checkpoint = snapshot_download(self.settings.model_name)
         transformer = loading.load_model(ModelConfig(), checkpoint, device)
@@ -165,10 +168,23 @@ class xFuserMagi2BaseModel(xFuserModel):
         )
 
     def _get_runtime_state_pipeline(self):
-        return None  # not a diffusers pipeline; xDiT keeps an external runtime state
+        # Not a diffusers pipeline: report the geometry the runtime state reads.
+        config = self.pipe.transformer.config
+        return SimpleNamespace(
+            transformer=SimpleNamespace(
+                config=SimpleNamespace(
+                    num_attention_heads=config.num_heads_q,
+                    attention_head_dim=config.head_dim,
+                    patch_size=1,
+                    in_channels=config.video_in_channels,
+                )
+            ),
+            vae_scale_factor=VAE_STRIDE[-1],
+        )
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
-        pass
+        if self.config.use_hybrid_attn_schedule:
+            self._setup_hybrid_attn_schedule(input_args)
 
     def _set_eval_mode(self) -> None:
         pass  # the loaders do
@@ -185,7 +201,7 @@ class xFuserMagi2BaseModel(xFuserModel):
         return []
 
     def prepare_run(self, input_args: dict) -> None:
-        pass  # no xDiT step schedule or VAE manager state to reset
+        get_runtime_state().reset_step_counter()  # each run starts the attention schedule at its first step
 
     def _preprocess_args_images(self, input_args: dict) -> dict:
         self._validate_args(input_args)

@@ -25,7 +25,7 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.logger import init_logger, log_once
-from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers import flux3_mxfp6_wire, usp_sdma
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
 from xfuser.model_executor.models.transformers.transformers_utils import (
@@ -140,8 +140,8 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
     The QK norm and RoPE act per head, so Q/K/V are projected one head group at a time and
     each group's exchange overlaps the next group's projection
     (usp_sdma.grouped_qkv_attention). With FlyDSL, one kernel per group norms and rotates Q/K
-    and writes them, with V, straight into the group's send buffer. Calls that path does not
-    cover take the base path.
+    and writes them, with V, straight into the group's send buffer: for AITER's MXFP6 attention
+    as the operands it reads (flux3_mxfp6_wire). Calls that path does not cover take the base path.
 
     The block's feed-forward reads the attention's input, so a block that `prepare` set up
     (`_feed_forward_beside_attention`) issues it during the exchange
@@ -212,6 +212,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             )
             if serves_fp8(hidden_states)
             else None,
+            operands=lambda *call: flux3_mxfp6_wire.operands(attn, image_rotary_emb, *call),
             beside=beside,
         )
         if grouped is None:

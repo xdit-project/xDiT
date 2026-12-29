@@ -18,11 +18,11 @@
 // completion signal of the call's slot, so the slot always knows how many its call used.
 //
 // That is a plan issued from the host (sx_plan_issue). A kernel can issue it instead
-// (sx_plan_launch): on the compute stream, one thread per peer, it writes the copy packets,
-// and a fence packet that sets the flag word, into an SDMA queue of this process's own on the
-// peer's engine (sx_rings_create) and rings its doorbell. The host queues nothing, so a
-// captured graph replays the send. Built only where the KFD thunk is at hand as a static
-// library (XDIT_SDMA_THUNK, see build.py): ROCr keeps its own to itself.
+// (sx_plan_launch): on the compute stream, one thread per peer (one wave for a plan of many
+// copies), it writes the copy packets, and a fence packet that sets the flag word, into an SDMA
+// queue of this process's own on the peer's engine (sx_rings_create) and rings its doorbell. The
+// host queues nothing, so a captured graph replays the send. Built only where the KFD thunk is at
+// hand as a static library (XDIT_SDMA_THUNK, see build.py): ROCr keeps its own to itself.
 //
 // The compute stream waits for flags with sx_wait_flags, a one-thread kernel whose wait is
 // bounded: a flag that never lands is recorded (sx_peek_error / sx_take_error), and the stream
@@ -250,6 +250,8 @@ struct IssuePeer {
   uint32_t packets;       // the packets they take: a copy is cut into packets of kPacketBytes
   uint32_t unused;
 };
+// For a plan of many copies, issue_many, the list holds a packet an entry: peer i's are the first
+// `packets` of the `stride` entries from i * stride on.
 
 Ring g_rings[kMaxEngines] = {};  // by engine; no ring where `words` is null
 bool g_thunk = false;
@@ -302,8 +304,12 @@ void* template_take(size_t bytes) {
 
 void template_give(void* p, size_t bytes) { g_template_free.emplace((bytes + 63) & ~(size_t)63, p); }
 
-__device__ inline void ring_put(const Ring& r, uint64_t& at, uint32_t word) {
+__device__ inline void ring_set(const Ring& r, uint64_t at, uint32_t word) {
   __hip_atomic_store(r.words + ((at & (kRingBytes - 1)) >> 2), word, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+}
+
+__device__ inline void ring_put(const Ring& r, uint64_t& at, uint32_t word) {
+  ring_set(r, at, word);
   at += 4;
 }
 
@@ -374,6 +380,97 @@ __global__ void issue_plan(const IssuePeer* peers, const IssueCopy* copies, uint
   __hip_atomic_store(p.ring.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
   __hip_atomic_store(p.ring.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
   __hip_atomic_store(p.ring.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+}
+
+// A fence packet that writes 1 to `address`.
+__device__ inline void ring_set_fence(const Ring& r, uint64_t at, uint64_t address) {
+  ring_set(r, at, kOpFence);
+  ring_set(r, at + 4, (uint32_t)address);
+  ring_set(r, at + 8, (uint32_t)(address >> 32));
+  ring_set(r, at + 12, 1);
+}
+
+// The first lane's `v`, for every lane of the wave.
+__device__ inline uint64_t from_first_lane(uint64_t v) {
+  return (uint64_t)(uint32_t)__builtin_amdgcn_readfirstlane((int)(v >> 32)) << 32 |
+         (uint32_t)__builtin_amdgcn_readfirstlane((int)v);
+}
+
+// issue_plan for a plan of many copies, whose reads of the plan, uncached memory, one after the
+// other would be most of its time. A block is one wave (64 lanes on every GPU this is built for):
+// lane c reads packet c of its peer and writes its command, all lanes at once. What does not depend
+// on each other is read together: the peer and its packets, and the three words of the ring's
+// state. The first lane reserves the room, writes the fences and hands the commands over, as
+// issue_plan does; the release waits for the wave's stores, so also for the other lanes' commands.
+// For a few copies issue_plan is the faster one.
+constexpr int kLanes = 64;
+
+__launch_bounds__(kLanes) __global__ void issue_many(const IssuePeer* peers, const IssueCopy* packets,
+                                                     uint32_t stride, uint64_t src_base, int drop, uint64_t scratch,
+                                                     uint64_t own) {
+  const int i = blockIdx.x;
+  const uint32_t lane = threadIdx.x;
+  const IssueCopy* mine = packets + (uint64_t)stride * i;
+  IssueCopy copy = {0, 0, 0};
+  if (lane < stride) copy = mine[lane];
+  const IssuePeer p = peers[i];
+  const uint64_t flag = i == drop ? scratch : p.flag;
+  const uint64_t own_flag = own ? own + 4ull * i : 0;
+  const uint64_t need = 28ull * p.packets + (flag ? 16 : 0) + (own_flag ? 16 : 0);
+  if (need == 0) return;
+  uint64_t base = 0, pad = 0, handed = 0;
+  if (lane == 0) {
+    base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+    // An older value of either is safe: the read index only grows, and the index handed over
+    // is this block's base once every earlier block is through, and stays so until this one is.
+    handed = __hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+    const uint64_t bound = __hip_atomic_load(p.ring.state + 2, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+    uint64_t end;
+    do {
+      uint64_t offset = base & (kRingBytes - 1);
+      pad = offset + need > kRingBytes ? kRingBytes - offset : 0;
+      end = base + pad + need;
+    } while (!__hip_atomic_compare_exchange_strong(p.ring.state, &base, end, __ATOMIC_RELAXED, __ATOMIC_RELAXED,
+                                                   __HIP_MEMORY_SCOPE_SYSTEM));
+    // The engine must have read what this overwrites, and has unless it is a ring behind.
+    if (end - bound >= kRingBytes) {
+      uint64_t read;
+      while (end - (read = __hip_atomic_load(p.ring.rptr, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) >= kRingBytes)
+        __builtin_amdgcn_s_sleep(2);
+      __hip_atomic_store(p.ring.state + 2, read, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+    }
+  }
+  base = from_first_lane(base);
+  pad = from_first_lane(pad);
+  for (uint64_t b = 4ull * lane; b < pad; b += 4ull * kLanes) ring_set(p.ring, base + b, 0);
+  const uint64_t start = base + pad;
+  for (uint64_t c = lane; c < p.packets; c += kLanes) {
+    if (c >= kLanes) copy = mine[c];
+    const uint64_t src = src_base + copy.src_offset, at = start + 28ull * c;
+    ring_set(p.ring, at, kOpCopy);  // sub-op 0: linear
+    ring_set(p.ring, at + 4, (uint32_t)(copy.bytes - 1));
+    ring_set(p.ring, at + 8, 0);
+    ring_set(p.ring, at + 12, (uint32_t)src);
+    ring_set(p.ring, at + 16, (uint32_t)(src >> 32));
+    ring_set(p.ring, at + 20, (uint32_t)copy.dst);
+    ring_set(p.ring, at + 24, (uint32_t)(copy.dst >> 32));
+  }
+  const uint64_t fences = start + 28ull * p.packets;
+  if (lane == 0) {
+    if (flag) ring_set_fence(p.ring, fences, flag);
+    if (own_flag) ring_set_fence(p.ring, fences + (flag ? 16 : 0), own_flag);
+  }
+  __syncthreads();
+  if (lane == 0) {
+    const uint64_t end = start + need;
+    while (handed != base) {
+      __builtin_amdgcn_s_sleep(1);
+      handed = __hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+    }
+    __hip_atomic_store(p.ring.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+    __hip_atomic_store(p.ring.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+    __hip_atomic_store(p.ring.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  }
 }
 
 // Opens the KFD thunk linked into this library and finds the local GPU's node in it.
@@ -628,6 +725,8 @@ struct Plan {
   std::vector<std::vector<PlanCopy>> peers;  // per peer, in issue order
   std::vector<uint64_t> flags;               // per peer: the flag word set behind its copies; none if empty
   int copies = 0;
+  bool many = false;      // issued by issue_many, not issue_plan
+  uint32_t stride = 0;    // issue_many's
   void* issue = nullptr;  // GPU memory: an IssuePeer per peer, then the IssueCopy list; null if host-issued
   size_t issue_bytes = 0;
 };
@@ -639,14 +738,23 @@ std::vector<Plan> g_plans;
 int plan_template(Plan& plan) {
   std::vector<IssuePeer> peers;
   std::vector<IssueCopy> copies;
+  if (plan.many)
+    for (const std::vector<PlanCopy>& peer : plan.peers) {
+      uint64_t packets = 0;
+      for (const PlanCopy& copy : peer) packets += (copy.bytes + kPacketBytes - 1) / kPacketBytes;
+      plan.stride = std::max(plan.stride, (uint32_t)packets);
+    }
   for (size_t i = 0; i < plan.peers.size(); ++i) {
     int engine = plan.engines[i];
     if (engine < 0 || engine >= kMaxEngines || g_rings[engine].words == nullptr) return 0;
     uint32_t first = (uint32_t)copies.size(), packets = 0;
     for (const PlanCopy& copy : plan.peers[i]) {
-      copies.push_back({copy.src_offset, copy.dst, copy.bytes});
+      const uint64_t entry = plan.many ? kPacketBytes : copy.bytes;
+      for (uint64_t done = 0; done < copy.bytes; done += entry)
+        copies.push_back({copy.src_offset + done, copy.dst + done, std::min(copy.bytes - done, entry)});
       packets += (uint32_t)((copy.bytes + kPacketBytes - 1) / kPacketBytes);
     }
+    if (plan.many) copies.resize((i + 1) * plan.stride, IssueCopy{0, 0, 0});
     uint64_t flag = plan.flags.empty() ? 0 : plan.flags[i];
     peers.push_back({g_rings[engine], flag, first, (uint32_t)copies.size() - first, packets, 0});
   }
@@ -669,12 +777,13 @@ extern "C" {
 // Registers a plan for `n` peers: peer i's copies are the next counts[i] entries of
 // src_offsets / dsts / bytes, on SDMA engine engines[i], followed on that engine by a 4-byte
 // flag write to flag_dsts[i]. With flag_dsts null the plan writes no flags: its copies are
-// covered by a later plan's flag on the same engines. Returns the plan id (>= 0), or a
-// negative code.
+// covered by a later plan's flag on the same engines. `many`: a kernel issues it with
+// issue_many. Returns the plan id (>= 0), or a negative code.
 int sx_plan_create(int n, const int* engines, const int* counts, const uint64_t* src_offsets, const uint64_t* dsts,
-                   const uint64_t* bytes, const uint64_t* flag_dsts) {
+                   const uint64_t* bytes, const uint64_t* flag_dsts, int many) {
   Plan plan;
   plan.live = true;
+  plan.many = many != 0;
   int c = 0;
   for (int i = 0; i < n; ++i) {
     if (counts[i] < 0) return -1;
@@ -781,9 +890,14 @@ int sx_plan_launch(int id, uint64_t src_base, hipStream_t stream, uint64_t own) 
   }
   ++g_issues;
   if (n == 0) return 0;
-  hipLaunchKernelGGL(issue_plan, dim3(n), dim3(1), 0, stream, (const IssuePeer*)plan.issue,
-                     (const IssueCopy*)((const char*)plan.issue + n * sizeof(IssuePeer)), src_base, drop,
-                     (uint64_t)g_scratch, own);
+  const IssuePeer* peers = (const IssuePeer*)plan.issue;
+  const IssueCopy* copies = (const IssueCopy*)(peers + n);
+  if (plan.many)
+    hipLaunchKernelGGL(issue_many, dim3(n), dim3(kLanes), 0, stream, peers, copies, plan.stride, src_base, drop,
+                       (uint64_t)g_scratch, own);
+  else
+    hipLaunchKernelGGL(issue_plan, dim3(n), dim3(1), 0, stream, peers, copies, src_base, drop, (uint64_t)g_scratch,
+                       own);
   return hipGetLastError() == hipSuccess ? 0 : -1;
 #else
   return -20;

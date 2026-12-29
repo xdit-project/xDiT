@@ -1258,6 +1258,91 @@ def test_kernel_issued_grouped_qkv_replays_in_cuda_graphs(accelerator_ranks, ker
     accelerator_ranks(_captured_grouped_worker, world_size=world_size, timeout=900, args=(fused,))
 
 
+def _mxfp6_operands_worker(rank, world_size, init_method, compiled):
+    import torch.distributed as dist
+    from types import SimpleNamespace
+
+    import torch
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed import get_ulysses_parallel_group
+
+    from xfuser.model_executor.layers import flux3_mxfp6_wire, usp_sdma
+    from xfuser.model_executor.layers.usp import USP
+
+    head_dim, backend = 128, AttentionBackendType.AITER_F6F6
+    Attention, make = _grouped_model(fused=True, head_dim=head_dim)
+
+    def attend(attn, x, rotary, packed):
+        def operands(*call):
+            taken = flux3_mxfp6_wire.operands(attn, rotary, *call)
+            assert taken is not None, "the call left the packed path"
+            return taken
+
+        norm_rope, pack = make(attn, rotary)
+        return usp_sdma.grouped_qkv_attention(
+            attn,
+            x,
+            norm_rope,
+            backend=backend,
+            attention_kwargs={"valid_kv_len": None},
+            group=get_ulysses_parallel_group(),
+            pack=pack,
+            operands=operands if packed else None,
+        )
+
+    def exact(attn, x, rotary):
+        q, k, v = (m(x).unflatten(-1, (-1, head_dim)) for m in (attn.to_q, attn.to_k, attn.to_v))
+        q, k, v = make(attn, rotary)[0](q, k, v)
+        return USP(*(t.transpose(1, 2) for t in (q, k, v)))
+
+    with (
+        _ranks(rank, world_size, init_method, compiled=compiled) as device,
+        torch.no_grad(),
+        torch._dynamo.config.patch(recompile_limit=64),
+    ):
+        _OPTIONS["kernel_issue"] = True
+        torch.manual_seed(0)  # the same weights on every rank
+        # Three heads a rank: head groups of two and one.
+        attn = Attention(256, 3 * world_size).to(device, torch.bfloat16).keep_norms_in_fp32()
+        generator = torch.Generator(device=device).manual_seed(rank)
+        with _configured("sdma", 2, overlap_qkv=True):
+            usp_sdma.prepare(SimpleNamespace(attn=attn), ["attn"], cpu_offload=False)
+            fn = torch.compile(attend, options={"triton.cudagraphs": True}, dynamic=False) if compiled else attend
+            # Rows that fill whole records of 128, and rows that leave some to the receiver. Compiled, each
+            # shape has a warm-up run, the capture and then replays, each with new data.
+            for step, rows in enumerate([192, 256] * (4 if compiled else 1)):
+                x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
+                rotary = _rotary(generator, device, rows, head_dim)
+                packed = fn(attn, x, rotary, True).clone()
+                converted = attend(attn, x, rotary, False)
+                _configure("default", 1)
+                expected = exact(attn, x, rotary)
+                _configure("sdma", 2, overlap_qkv=True)
+                error, reference = (
+                    ((out.float() - expected.float()).norm() / expected.float().norm()).item()
+                    for out in (packed, converted)
+                )
+                assert error <= 1.05 * reference + 1e-3, (
+                    f"step {step}, {rows} rows: {error:.4f} against {reference:.4f}"
+                )
+        dist.barrier()
+
+
+@pytest.mark.parametrize("compiled", [False, True], ids=["eager", "cuda graphs"])
+@pytest.mark.parametrize("world_size", [4, 8])
+def test_mxfp6_operands_on_the_wire_attend_as_closely_as_bf16_ones(
+    accelerator_ranks, kernel_issued, world_size, compiled
+):
+    """FLUX.3's Q, K and V converted at the sender: the attention is as close to a bf16 one as when AITER's MXFP6
+    attention converts them itself."""
+    import torch
+
+    arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
+    if arch != "gfx950" or not _flydsl_installed():
+        pytest.skip(f"requires FlyDSL and AITER's MXFP6 attention on gfx950, found {arch}")
+    accelerator_ranks(_mxfp6_operands_worker, world_size=world_size, timeout=900, args=(compiled,))
+
+
 def _grouped_call_order_worker(rank, world_size, init_method):
     import torch.distributed as dist
     from types import SimpleNamespace

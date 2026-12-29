@@ -1059,6 +1059,7 @@ def grouped_qkv_attention(
     group: dist.ProcessGroup,
     pack=None,
     quant_pack=None,
+    operands=None,
     beside=None,
 ):
     """Ulysses attention with Q/K/V projected one head group at a time; returns USP's [b, H, s, d],
@@ -1075,6 +1076,10 @@ def grouped_qkv_attention(
     the FP8 quantization and the packing of a group, for a backend whose Q/K rotation is
     hadamard.rotate_qk (`scales`: Q's, K's and V's; `dtype`: the FP8 one); a group it returns None
     for is quantized after `norm_rope`.
+    `operands(batch, rows, backend, attention_kwargs, scales)`, if given, may take the call from the
+    projection to the attention: it returns None, or the group format the call travels in
+    (`ulysses.PackedWire`) and `image(qkv, spec, g, group_name)`, which makes head group g's image
+    from its projection.
     """
     if not overlap_qkv():
         return None
@@ -1098,7 +1103,9 @@ def grouped_qkv_attention(
     groups = _head_groups(per_rank)
     if sizes != ulysses.head_split((per_rank,), groups):
         return None
-    spec = ulysses.encode(world, batch, head_dim, [rows] * 3, [per_rank] * 3, [(0, 0)] * 3, groups)
+    taken = None if operands is None else operands(batch, rows, backend, attention_kwargs, scales)
+    wire, image = (None, None) if taken is None else taken
+    spec = ulysses.encode(world, batch, head_dim, [rows] * 3, [per_rank] * 3, [(0, 0)] * 3, groups, wire)
 
     def produce(token, g):
         if token is None:
@@ -1107,6 +1114,8 @@ def grouped_qkv_attention(
             anchor = getattr(attn, f"{_GROUPED}_w{g}")
             out_features = 3 * world * sizes[g][0] * head_dim
             qkv = torch.ops.xfuser.sdma_ulysses_after(token, hidden_states, anchor, out_features)
+        if image is not None:
+            return image(qkv, spec, g, group.group_name)
         if scales is None:
             group_packed = None if pack is None else pack(qkv, world, head_dim)
         else:

@@ -14,6 +14,7 @@ from xfuser.config.attention_a2a import (
     ATTENTION_A2A_OUTPUT_HOPS,
     ATTENTION_A2A_PROFILES,
     AttentionA2AConfig,
+    sol_input_is_packed_mx,
     sol_input_recipe,
 )
 from xfuser.config.defaults import DEFAULT_FP8_COMMS_SAFETY_FACTOR
@@ -229,7 +230,7 @@ def _add_attention_a2a_args(parser) -> None:
             "Ulysses all-to-all through MoRI. Requires a --gemm_quantization "
             "profile built from fp8, fp4, fp6, or a6w4. It serves any attention "
             "backend: with --attention_a2a none, or under --attention_a2a auto "
-            "for a backend without an input recipe such as Sol-Attn's MX rows, "
+            "for a backend without an input recipe such as a non-MHA-v4 one, "
             "the input takes the regular all-to-all and only the output hop runs."
         ),
     )
@@ -780,6 +781,15 @@ class xFuserArgs:
             )
         else:
             config.resolve_for_backend(self.attention_backend)
+        if self.solattn_tilt_rank > 0:
+            for backend in self._scheduled_attention_backends():
+                if sol_input_is_packed_mx(backend):
+                    raise ValueError(
+                        f"--solattn_tilt_rank {self.solattn_tilt_rank} does not run on attention backend {backend} "
+                        "over Attention A2A's input hop: the tilt needs the BF16 Q and K's block variances, which "
+                        "the hop's MXFP4 and MXFP6 operands do not carry. Use --solattn_tilt_rank 0, or "
+                        "--attention_a2a none, which --attention_a2a_output mori can accompany"
+                    )
 
     def _validate_attention_a2a_output(self) -> None:
         if self.attention_a2a_output == "none":

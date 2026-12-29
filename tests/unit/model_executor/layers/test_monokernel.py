@@ -106,11 +106,12 @@ def test_monokernel_refuses_gemms_without_its_host(gemm):
         (dict(attention_backend="aiter_fp8_sol"), "aiter_fp8_sol: Sol-Attn routes on Attention A2A's input hop"),
         (dict(attention_backend="aiter_i8fp8_sol"), "aiter_i8fp8_sol: Sol-Attn routes on Attention A2A's input hop"),
         (
-            dict(attention_backend="aiter_mxfp6_sol", attention_a2a_output="mori"),
-            "aiter_mxfp6_sol: it has no Attention A2A input recipe for the monokernel to write. "
+            dict(attention_backend="aiter_mxfp4_sparge", attention_a2a_output="mori"),
+            "aiter_mxfp4_sparge: it has no Attention A2A input recipe for the monokernel to write. "
             "Attention A2A serves only its output",
         ),
-        (dict(attention_backend="aiter_mxfp6_sol"), "aiter_mxfp6_sol: it has no Attention A2A input recipe"),
+        (dict(attention_backend="aiter_mxfp4_sparge"), "aiter_mxfp4_sparge: it has no Attention A2A input recipe"),
+        (dict(attention_backend="aiter_mxfp6_sol"), "aiter_mxfp6_sol: Sol-Attn routes on Attention A2A's input hop"),
         (
             dict(
                 use_hybrid_attn_schedule=True,

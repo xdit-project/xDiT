@@ -196,15 +196,18 @@ class xFuserFP8PerTokenLinear(nn.Module):
 
 class FP8PerTokenSwiGLU(nn.Module):
     """A gate-up FP8 linear and the SwiGLU after it, `silu(gate) * up`, in one launch of AITER's 4-wave GEMM,
-    on the linear's own weight. For the rows that `takes` accepts."""
+    on the linear's own weight. For the calls that `takes` accepts."""
 
     def __init__(self, linear: xFuserFP8PerTokenLinear) -> None:
         super().__init__()
         self.linear, self.out_features = linear, linear.out_features // 2
 
     def takes(self, input: torch.Tensor) -> bool:
-        rows = input.shape[:-1].numel()
-        return input.dtype == torch.bfloat16 and takes_four_waves(rows, self.linear.weight_fp8)
+        """Whether this launch computes the call; the linear's hooks and a wrapped forward would not run in it."""
+        linear = self.linear
+        if linear._forward_hooks or linear._forward_pre_hooks or "forward" in vars(linear):
+            return False
+        return input.dtype == torch.bfloat16 and takes_four_waves(input.shape[:-1].numel(), linear.weight_fp8)
 
     def forward(self, input: torch.Tensor) -> torch.Tensor:
         x = input.reshape(-1, input.shape[-1]).contiguous()

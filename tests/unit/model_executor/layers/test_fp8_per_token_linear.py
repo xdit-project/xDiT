@@ -1,0 +1,43 @@
+"""Which per-token FP8 GEMMs run on AITER's 4-wave kernel."""
+
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from xfuser.model_executor.layers import fp8_per_token_linear
+
+
+@pytest.mark.parametrize(
+    ("rows", "out_features", "fills"),
+    [
+        (4096, 4096, True),  # one full round of 256 blocks
+        (4352, 4096, False),  # 16 blocks more, in a second round
+        (4116, 3072, True),  # one round, 204 blocks
+        (4116, 5120, False),  # two rounds, 340 blocks
+        (4116, 12288, True),  # four rounds, 816 blocks
+        (1044, 3072, False),  # one round, 60 blocks
+    ],
+)
+def test_a_product_fills_the_gpu_when_its_last_round_of_blocks_does(rows, out_features, fills):
+    assert fp8_per_token_linear.fills_the_gpu(rows, out_features, cus=256) is fills
+
+
+@pytest.mark.parametrize(
+    ("in_features", "is_cuda", "kernel", "takes"),
+    [
+        (4096, True, object(), True),
+        (4096, True, None, False),
+        (4096, False, object(), False),
+        (4160, True, object(), False),
+        (128, True, object(), False),
+    ],
+)
+def test_the_four_wave_kernel_needs_aiters_kernel_and_an_inner_size_it_reads(
+    monkeypatch, in_features, is_cuda, kernel, takes
+):
+    monkeypatch.setattr(fp8_per_token_linear, "_four_wave_gemm", lambda: kernel)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(multi_processor_count=256))
+    weight = SimpleNamespace(shape=(4096, in_features), is_cuda=is_cuda, device="cuda:0")
+
+    assert fp8_per_token_linear.takes_four_waves(4096, weight) is takes

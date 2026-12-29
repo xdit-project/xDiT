@@ -28,8 +28,6 @@ from .sequence import Sequence
 from .transformer import Magi2Transformer
 
 FRAME_RATES = (25.0, 12.5)
-# Frames of the uint8 conversion per GPU chunk after the decode.
-_DECODE_CHUNK = 16
 
 
 def tail_frames(fps: float) -> int:
@@ -104,14 +102,67 @@ def denoise(
     return video, audio
 
 
+def decode_windows(decoder, latent: torch.Tensor, rank: int, world_size: int) -> dict[int, torch.Tensor]:
+    """The windows of :meth:`TurboVAED.decode` that ``rank`` decodes, by index: [t, H, W, 3] uint8 frames without the
+    frames they share with their neighbours. latent [C, T, H, W].
+
+    The decoder has no state between windows: a first one of ``first_chunk_size`` latent frames, then one per
+    ``step_size``, each with one more latent frame of context on every side that has a neighbour."""
+    first, step, ratio = decoder.first_chunk_size, decoder.step_size, decoder.temporal_compression_ratio
+    mean, inverse_std = (t.to(latent.device).view(-1, 1, 1, 1) for t in decoder.scale)
+    z = (latent / inverse_std + mean).to(latent.dtype)
+    T = z.shape[1]
+    padded = first + max(0, math.ceil((T - first) / step)) * step
+    z = torch.cat([z, z[:, -1:].expand(-1, padded - T, -1, -1)], dim=1)
+    starts = [0, *range(first, padded, step)]
+    frames = {}
+    for index in range(rank, len(starts), world_size):
+        start, end = starts[index], (starts + [padded])[index + 1]
+        left, right = int(start > 0), int(end < padded)
+        out = decoder.decoder(z[None, :, start - left : end + right], is_first_chunk=start == 0)[0]
+        out = out[:, left * ratio : out.shape[1] - right * ratio]
+        out = out.float().mul(0.5).add(0.5).clamp(0, 1).mul(255)
+        frames[index] = out.permute(1, 2, 3, 0).to(torch.uint8)
+    return frames
+
+
+def decode_video(decoder, latent: torch.Tensor, tail: int, distributed: bool) -> Optional[np.ndarray]:
+    """[C, T, H, W] latent -> [1 + 4 (T - 1) + tail, H', W', 3] uint8, ending in ``tail`` copies of the last frame, on
+    the last rank. ``distributed`` spreads the windows over the ranks, which must all call this."""
+    ws, rank = (parallel.world_size(), parallel.rank()) if distributed else (1, 0)
+    frames = decode_windows(decoder, latent, rank, ws)
+    if ws > 1:
+        # Equal blocks for the gather: a rank's windows one after another, each as long as the longest.
+        first, step, ratio = decoder.first_chunk_size, decoder.step_size, decoder.temporal_compression_ratio
+        count = 1 + max(0, math.ceil((latent.shape[1] - first) / step))
+        lengths = [1 + ratio * (first - 1), *[ratio * step] * (count - 1)]
+        size = [latent.shape[2] * C.VAE_STRIDE[1], latent.shape[3] * C.VAE_STRIDE[2], 3]
+        block = torch.zeros(math.ceil(count / ws), max(lengths), *size, dtype=torch.uint8, device=latent.device)
+        for index, out in frames.items():
+            block[index // ws, : out.shape[0]] = out
+        group = get_ulysses_parallel_group()
+        blocks = [torch.empty_like(block) for _ in range(ws)] if parallel.is_main() else None
+        dist.gather(block, blocks, dst=dist.get_global_rank(group, ws - 1), group=group)
+        if blocks is None:
+            return None
+        frames = {i: blocks[i % ws][i // ws, :n] for i, n in enumerate(lengths)}
+    length = 1 + C.VAE_STRIDE[0] * (latent.shape[1] - 1)
+    video = torch.cat([frames[i].cpu() for i in sorted(frames)])[:length]
+    return torch.cat([video] + [video[-1:]] * tail).numpy()
+
+
 class Magi2BasePipeline:
     """The transformer on every rank; ``text_encoder``, ``vae`` (Wan2.2, encodes the first frame), ``video_decoder``
-    (Turbo-VAED) and ``audio_decoder`` on the last rank, None on the others."""
+    (Turbo-VAED) and ``audio_decoder`` on the last rank, None on the others. With ``parallel_decode`` every rank has
+    the video decoder and decodes a share of the clip."""
 
-    def __init__(self, transformer, text_encoder, vae, video_decoder, audio_decoder, device: torch.device) -> None:
+    def __init__(
+        self, transformer, text_encoder, vae, video_decoder, audio_decoder, device: torch.device, parallel_decode=False
+    ) -> None:
         self.transformer, self.text_encoder, self.vae = transformer, text_encoder, vae
         self.video_decoder, self.audio_decoder = video_decoder, audio_decoder
         self._execution_device = device
+        self.parallel_decode = parallel_decode
 
     @property
     def components(self) -> dict:
@@ -151,15 +202,6 @@ class Magi2BasePipeline:
             raise box[0]
         return box[0]
 
-    def _decode_video(self, latent: torch.Tensor, tail: int) -> np.ndarray:
-        """[C, T, H, W] latent -> [T' + tail, H', W', 3] uint8, ending in ``tail`` copies of the last frame."""
-        video = self.video_decoder.decode(latent[None].to(self._execution_device, torch.bfloat16))[0]
-        chunks = []
-        for start in range(0, video.shape[1], _DECODE_CHUNK):
-            chunk = video[:, start : start + _DECODE_CHUNK].float().mul(0.5).add(0.5).clamp(0, 1).mul(255)
-            chunks.append(chunk.permute(1, 2, 3, 0).to(torch.uint8).cpu())
-        return torch.cat(chunks + [chunks[-1][-1:]] * tail).numpy()
-
     @torch.no_grad()
     def __call__(
         self,
@@ -188,6 +230,11 @@ class Magi2BasePipeline:
             steps=num_inference_steps,
         )
         del seq
+        frames = None
+        if self.video_decoder is not None:  # on every rank with --use_parallel_vae, else on the last
+            frames = decode_video(
+                self.video_decoder, video.to(torch.bfloat16), tail_frames(fps), distributed=self.parallel_decode
+            )
         if not parallel.is_main():
             return None
-        return self._decode_video(video, tail_frames(fps)), self.audio_decoder(audio).float().cpu()
+        return frames, self.audio_decoder(audio).float().cpu()

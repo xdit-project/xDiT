@@ -40,7 +40,8 @@ def test_refuses_degrees_that_do_not_divide_the_kv_heads(degree):
         ({"attention_backend": "SDPA"}, "does not support attention backend"),
         ({"ring_degree": 2}, "ring_degree"),
         ({"gemm_quantization": "fp8"}, "does not support use_fp8_gemms"),
-        ({"ulysses_a2a": "sdma"}, "--ulysses_a2a sdma"),
+        ({"ulysses_a2a": "sdma", "ulysses_sdma_overlap_qkv": True}, "--ulysses_sdma_overlap_qkv"),
+        ({"ulysses_a2a": "sdma", "ulysses_sdma_head_groups": 2}, "--ulysses_sdma_head_groups"),
         ({"enable_sequential_cpu_offload": True}, "--enable_sequential_cpu_offload"),
     ],
 )

@@ -211,7 +211,6 @@ class Attention(nn.Module):
     def forward(self, x: torch.Tensor, rope: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         rows, H, G, D = x.shape[0], self.num_heads_q, self.num_heads_kv, self.head_dim
         x = self.pre_norm(x, ctx.sizes)
-        g = self.linear_g(x.float(), ctx.sizes)
         q, k, v = self.linear_qkv(x, ctx.sizes).split([self.q_size, self.kv_size, self.kv_size], dim=1)
         # Norms run in the modality order, RoPE and attention in the sequence order.
         q, k = q.reshape(rows, H, D), k.reshape(rows, G, D)
@@ -219,10 +218,12 @@ class Attention(nn.Module):
         k = norm_rope(k, _row_weight(self.k_norm.weight, ctx.sizes, k), self.k_norm.eps, ctx.inv_perm, rope)
         v = v.reshape(rows, G, D)[ctx.inv_perm]
 
-        q, k, v = parallel.seq_to_head(q, k, v)
         sinks = self.sinks.chunk(parallel.world_size(), dim=-1)[parallel.rank()]
-        out = parallel.head_to_seq(attention_with_sinks(q, k, v, sinks, ctx.valid))
-
+        out, _, g = parallel.round_trip(
+            [q, k, v],
+            lambda q, k, v: attention_with_sinks(q, k, v, sinks, ctx.valid),
+            during_return=lambda: self.linear_g(x.float(), ctx.sizes),
+        )
         return self.linear_proj(_gate(out, ctx.perm, g), ctx.sizes)
 
 
@@ -267,11 +268,10 @@ class MultiHeadMoE(nn.Module):
         self.router = nn.Module()
         self.router.weight = nn.Parameter(torch.empty(self.padded_heads * E, d, dtype=torch.float32))
         self.router.register_buffer("expert_bias", torch.zeros(self.padded_heads * E, dtype=torch.float32))
-        # The MoE kernel's layout: input features first. The checkpoint holds the transposes, gate and up rows in one
-        # tensor (see loading.py).
-        self.W_gate = nn.Parameter(torch.empty(lE, d, f, dtype=torch.bfloat16))
-        self.W_up = nn.Parameter(torch.empty(lE, d, f, dtype=torch.bfloat16))
-        self.W_down = nn.Parameter(torch.empty(lE, f, d, dtype=torch.bfloat16))
+        # Per expert, gate and up rows interleaved: the MoE kernel's order. The checkpoint holds the gate rows first
+        # (see loading.py).
+        self.W_gate_up = nn.Parameter(torch.empty(lE, 2 * f, d, dtype=torch.bfloat16))
+        self.W_down = nn.Parameter(torch.empty(lE, d, f, dtype=torch.bfloat16))
 
     def _route(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """x [S, lH, d] -> per local head the top-k (probs, expert ids), each [lH, S, top_k]."""
@@ -286,20 +286,25 @@ class MultiHeadMoE(nn.Module):
 
     def _experts(self, x: torch.Tensor, probs: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
         """Weighted sum of every token's routed experts, x [S, lH, d]."""
-        from xfuser.model_executor.models.magi2.flash_mh_moe.triton import mh_moe_fwd_func
+        from xfuser.model_executor.models.magi2.flash_mh_moe.triton import mh_moe_fwd_func, mh_moe_two_pass
 
+        x = x.contiguous()
+        if torch.version.hip is not None:
+            return mh_moe_two_pass(x, ids, probs, self.W_gate_up, self.W_down)
         tokens, weights, offsets = flash_mh_moe_global_sort(probs, ids, self.num_experts)
-        return mh_moe_fwd_func(x.contiguous(), tokens, weights, offsets, self.W_gate, self.W_up, self.W_down)
+        gate, up = (self.W_gate_up[:, i::2].transpose(1, 2) for i in range(2))
+        return mh_moe_fwd_func(x, tokens, weights, offsets, gate, up, self.W_down.transpose(1, 2))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, during_send=None, during_return=None) -> tuple:
+        """The routed experts' output, and the results of the two callables (see :func:`parallel.round_trip`)."""
         s = x.shape[0]
         heads = x.view(s, self.num_heads, self.d_head)
         if self.padded_heads > self.num_heads:
             heads = torch.cat([heads, heads.new_zeros(s, self.padded_heads - self.num_heads, self.d_head)], dim=1)
-        (heads,) = parallel.seq_to_head(heads)
-        out = self._experts(heads, *self._route(heads))
-        out = parallel.head_to_seq(out)
-        return out[:, : self.num_heads].reshape(s, -1)
+        out, sent, returned = parallel.round_trip(
+            [heads], lambda h: self._experts(h, *self._route(h)), during_send, during_return
+        )
+        return out[:, : self.num_heads].reshape(s, -1), sent, returned
 
 
 class MoELayer(nn.Module):
@@ -322,10 +327,12 @@ class MoELayer(nn.Module):
 
     def forward(self, x: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         x = self.pre_norm(x, ctx.sizes)
-        routed = self.merge_linear(self.moe_mlp(self.split_linear(x)))
-        shared = self.shared_down_proj(swiglu7(self.shared_gate_up_proj(x)))
-        specific = swiglu7(self.modality_gate_up_proj(x, ctx.sizes))
-        return routed + (shared + self.modality_down_proj(specific, ctx.sizes))
+        routed, shared, specific = self.moe_mlp(
+            self.split_linear(x),
+            during_send=lambda: self.shared_down_proj(swiglu7(self.shared_gate_up_proj(x))),
+            during_return=lambda: self.modality_down_proj(swiglu7(self.modality_gate_up_proj(x, ctx.sizes)), ctx.sizes),
+        )
+        return self.merge_linear(routed) + (shared + specific)
 
 
 # ---------------------------------------------------------------------------

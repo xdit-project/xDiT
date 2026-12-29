@@ -123,12 +123,11 @@ def test_each_rank_loads_its_moe_heads(monkeypatch, tmp_path, world_size, rank, 
 
     moe, E, f = model.block.layers[1].mlp.moe_mlp, 4, 8
     rows, prefix = slice(first * E, (first + real) * E), "block.layers.1.mlp.moe_mlp."
-    gate, up = saved[prefix + "W_gate_up"][rows].transpose(1, 2).split(f, dim=2)
-    for weight, expected in (
-        (moe.W_gate, gate),
-        (moe.W_up, up),
-        (moe.W_down, saved[prefix + "W_down"][rows].transpose(1, 2)),
-    ):
+    gate_up = saved[prefix + "W_gate_up"][rows]
+    assert torch.equal(moe.W_gate_up[: real * E, 0::2], gate_up[:, :f])
+    assert torch.equal(moe.W_gate_up[: real * E, 1::2], gate_up[:, f:])
+    assert not moe.W_gate_up[real * E :].any()
+    for weight, expected in ((moe.W_down, saved[prefix + "W_down"][rows]),):
         assert torch.equal(weight[: real * E], expected)
         assert not weight[real * E :].any()
     router = saved[prefix + "router.weight"]
@@ -192,3 +191,38 @@ def test_prompt_tokens_follow_the_label_unmerged():
     assert inputs["mm_token_type_ids"].tolist() == [[0] * len(ids)]
     with pytest.raises(ValueError, match="prompt tokens"):
         encoder._inputs("")
+
+
+def _window_decoder():
+    """TurboVAED with a decoder whose frames depend on the whole window it gets, first frame rule included."""
+    from types import SimpleNamespace
+
+    def decoder(z, is_first_chunk):
+        frames = z.repeat_interleave(4, dim=2)[:, :3]
+        frames = frames[:, :, 3:] if is_first_chunk else frames
+        return frames + torch.linspace(0, 0.1, frames.shape[2]).view(1, 1, -1, 1, 1) + is_first_chunk * 0.05
+
+    scale = [torch.linspace(-0.2, 0.2, 48), torch.linspace(1.0, 2.0, 48)]
+    return SimpleNamespace(
+        decoder=decoder, scale=scale, z_dim=48, first_chunk_size=7, step_size=7, temporal_compression_ratio=4
+    )
+
+
+@pytest.mark.parametrize("latents", [1, 7, 8, 14, 20, 32, 63])
+@pytest.mark.parametrize("world_size", [1, 4, 8])
+def test_decode_windows_cover_the_clip_like_the_whole_decode(latents, world_size):
+    from xfuser.model_executor.models.magi2.model.turbo_vaed import TurboVAED
+    from xfuser.model_executor.models.magi2_base.pipeline import decode_windows
+
+    vae, latent = _window_decoder(), torch.rand(48, latents, 2, 3) - 0.5
+    expected = TurboVAED._sliding_window_decode(vae, latent[None])[0]
+    expected = expected.mul(0.5).add(0.5).clamp(0, 1).mul(255).permute(1, 2, 3, 0).to(torch.uint8)
+    windows = {}
+    for rank in range(world_size):
+        mine = decode_windows(vae, latent, rank, world_size)
+        assert not windows.keys() & mine.keys()
+        windows.update(mine)
+    frames = torch.cat([windows[i] for i in sorted(windows)])
+    length = 1 + 4 * (latents - 1)
+    assert len(expected) == length
+    assert torch.equal(frames[:length], expected)

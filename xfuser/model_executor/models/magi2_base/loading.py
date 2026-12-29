@@ -2,7 +2,7 @@
 #
 # Licensed under the MAGI Model Community License Agreement v1.0 (LICENSE in this directory), not under the
 # license of the xDiT repository.
-# Modified for xDiT: expert weights are transposed into the MoE kernel's layout on the GPU while loading, and tensors
+# Modified for xDiT: the gate and up rows of the experts are interleaved for the MoE kernel while loading, and tensors
 # the model does not expect are an error.
 
 """Building the MAGI-2 transformer from the released checkpoint.
@@ -35,14 +35,6 @@ def _checkpoint_index(ckpt_dir: str) -> dict[str, str]:
     return {name: os.path.join(ckpt_dir, shard) for name, shard in weight_map.items()}
 
 
-def _checkpoint_name(name: str) -> str:
-    """The checkpoint tensor a parameter is read from: gate and up expert weights share one."""
-    for part in ("W_gate", "W_up"):
-        if name.endswith(_MOE + part):
-            return name[: -len(part)] + "W_gate_up"
-    return name
-
-
 def _copy(target: torch.Tensor, value: torch.Tensor, name: str) -> None:
     if value.shape != target.shape or value.dtype != target.dtype:
         raise ValueError(
@@ -63,14 +55,14 @@ def _load_moe(f, name: str, moe: MultiHeadMoE, device: torch.device) -> None:
         return
     first, last = moe.head_start, min(moe.head_start + moe.local_heads, moe.num_heads)
     heads = max(last - first, 0)
-    targets = (moe.W_gate, moe.W_up) if local == "W_gate_up" else (moe.W_down,)
-    # One head at a time: the transposes below need a device copy of what they read.
+    target = getattr(moe, local)
+    # One head at a time: interleaving needs a device copy of what it reads.
     for h in range(heads):
         value = rows[(first + h) * E : (first + h + 1) * E].to(device)
-        for target, part in zip(targets, value.chunk(len(targets), dim=1)):
-            _copy(target[h * E : (h + 1) * E], part.transpose(1, 2), name)
-    for target in targets:
-        target[heads * E :].zero_()
+        if local == "W_gate_up":  # gate rows, then up rows -> gate and up rows in turn
+            value = value.unflatten(1, (2, -1)).transpose(1, 2).flatten(1, 2)
+        _copy(target[h * E : (h + 1) * E], value, name)
+    target[heads * E :].zero_()
 
 
 @torch.no_grad()
@@ -79,7 +71,7 @@ def load_model(config: ModelConfig, ckpt_dir: str, device: torch.device) -> Magi
     with torch.device("meta"):
         model = Magi2Transformer(config)
     index = _checkpoint_index(ckpt_dir)
-    wanted = {_checkpoint_name(name) for name in model.state_dict()}
+    wanted = set(model.state_dict())
     missing, unexpected = sorted(wanted - set(index)), sorted(set(index) - wanted)
     if missing or unexpected:
         raise ValueError(

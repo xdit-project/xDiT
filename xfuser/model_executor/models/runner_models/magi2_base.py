@@ -76,6 +76,7 @@ class xFuserMagi2BaseModel(xFuserModel):
         data_parallel_degree=False,
         use_vae_channels_last_format=False,
         use_hybrid_attn_schedule=True,
+        use_parallel_vae=True,
     )
     default_input_values = DefaultInputValues(height=720, width=1280, num_frames=250, num_inference_steps=16)
     settings = ModelSettings(
@@ -95,8 +96,11 @@ class xFuserMagi2BaseModel(xFuserModel):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
-        if config.ulysses_a2a != "default":
-            raise ValueError(f"MAGI-2 does not support --ulysses_a2a {config.ulysses_a2a}.")
+        if config.ulysses_sdma_overlap_qkv or (config.ulysses_sdma_head_groups or 1) != 1:
+            raise ValueError(
+                "MAGI-2 has one key/value head per rank at --ulysses_degree 8, so it does not support "
+                "--ulysses_sdma_overlap_qkv or more than one of --ulysses_sdma_head_groups."
+            )
         for flag in ("enable_sequential_cpu_offload", "enable_group_cpu_offload"):
             if getattr(config, flag, False):
                 raise ValueError(f"MAGI-2 does not support --{flag}.")
@@ -147,8 +151,13 @@ class xFuserMagi2BaseModel(xFuserModel):
             initialize_model_parallel(sequence_parallel_degree=degree, ulysses_degree=degree)
         checkpoint = snapshot_download(self.settings.model_name)
         transformer = loading.load_model(ModelConfig(), checkpoint, device)
+        video_decoder = None
+        if parallel.is_main() or self.config.use_parallel_vae:
+            video_decoder = loading.load_video_decoder(snapshot_download(_VIDEO_DECODER_REPO), device)
         if not parallel.is_main():
-            return Magi2BasePipeline(transformer, None, None, None, None, device)
+            return Magi2BasePipeline(
+                transformer, None, None, video_decoder, None, device, parallel_decode=self.config.use_parallel_vae
+            )
 
         from xfuser.model_executor.models.magi2.model.vae2_2 import get_vae2_2
         from xfuser.model_executor.models.magi2_base.ear_vae import AudioDecoder
@@ -160,11 +169,12 @@ class xFuserMagi2BaseModel(xFuserModel):
                 snapshot_download(_TEXT_ENCODER_REPO), device, offload=bool(self.config.enable_model_cpu_offload)
             ),
             get_vae2_2(hf_hub_download(*_VAE), device, weight_dtype=torch.float32),
-            loading.load_video_decoder(snapshot_download(_VIDEO_DECODER_REPO), device),
+            video_decoder,
             AudioDecoder(hf_hub_download(*_AUDIO_VAE), os.path.join(checkpoint, "audio_latent_stats.safetensors")).to(
                 device
             ),
             device,
+            parallel_decode=self.config.use_parallel_vae,
         )
 
     def _get_runtime_state_pipeline(self):

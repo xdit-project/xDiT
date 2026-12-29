@@ -6,6 +6,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 from xfuser.core.attention import registry
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import (
@@ -87,23 +88,24 @@ def test_grouped_query_attention_with_sinks(monkeypatch, name, valid):
     assert not out[valid:].any()
 
 
+@pytest.mark.parametrize("rows", [1, 301, 20000])
 @pytest.mark.parametrize("d_head", [128, 256, 512])
-def test_routed_experts(monkeypatch, d_head):
+def test_routed_experts(monkeypatch, d_head, rows):
     """The MoE kernel against one dense GEMM per expert, at the head widths of MAGI-2 (512), MAGI-2-preview (256) and
     the parallel test."""
     monkeypatch.setattr(parallel, "world_size", lambda: 1)
     monkeypatch.setattr(parallel, "rank", lambda: 0)
-    rows, heads, experts, inner = 301, 2, 6, 64
+    heads, experts, inner = 2, 6, 128  # 20000 rows reach the wide tiles
     config = MoEConfig(num_experts=experts, top_k=3, num_heads=heads, expert_intermediate_size=inner)
     generator = torch.Generator("cuda").manual_seed(0)
     moe = transformer.MultiHeadMoE(heads * d_head, config).cuda()
     for parameter in moe.parameters():
-        parameter.data.normal_(0, parameter.shape[-2] ** -0.5, generator=generator)
+        parameter.data.normal_(0, parameter.shape[-1] ** -0.5, generator=generator)
     moe.router.expert_bias.normal_(0, 0.1, generator=generator)
     x = torch.randn(rows, heads * d_head, generator=generator, device="cuda").bfloat16()
 
     with torch.no_grad():
-        out = moe(x)
+        out, _, _ = moe(x)
 
         expected = torch.zeros(rows, heads, d_head, device="cuda")
         for h in range(heads):
@@ -114,9 +116,9 @@ def test_routed_experts(monkeypatch, d_head):
             mask = torch.zeros_like(scores).scatter_(1, chosen, 1.0)
             weights = F.normalize(scores * mask, p=1, dim=-1) * config.route_scale
             for e in range(experts):
-                gate, up, down = (w[h * experts + e].float() for w in (moe.W_gate, moe.W_up, moe.W_down))
-                gate, up = (tokens @ gate).clamp(max=7), (tokens @ up).clamp(-7, 7)
-                expected[:, h] += weights[:, e, None] * ((gate * torch.sigmoid(1.702 * gate) * (up + 1)) @ down)
+                gate_up, down = (w[h * experts + e].float() for w in (moe.W_gate_up, moe.W_down))
+                gate, up = (tokens @ gate_up[0::2].T).clamp(max=7), (tokens @ gate_up[1::2].T).clamp(-7, 7)
+                expected[:, h] += weights[:, e, None] * ((gate * torch.sigmoid(1.702 * gate) * (up + 1)) @ down.T)
     assert _rel(out.view_as(expected), expected) < 2e-2
 
 
@@ -189,11 +191,16 @@ def _single_rank_state():
         return _model(_CONFIG).state_dict()
 
 
-def _parallel_worker(rank, world_size, init_method):
+def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
     torch.cuda.set_device(rank)
     init_distributed_environment(world_size, rank, init_method, rank)
     initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
     initialize_runtime_state()
+    get_runtime_state().runtime_config.ulysses_a2a = UlyssesA2AConfig(mode=ulysses_a2a)
+    used = []
+    if ulysses_a2a == "sdma":
+        finish = parallel.ulysses.finish
+        parallel.ulysses.finish = lambda *args, **kwargs: used.append(1) or finish(*args, **kwargs)
     names = [name for name in _available() if name != "FLASH" or torch.version.hip is None]
     assert names, "no attention backend with a log-sum-exp is available"
     with pytest.MonkeyPatch.context() as patch:
@@ -213,13 +220,15 @@ def _parallel_worker(rank, world_size, init_method):
             error = _rel(out, expected)
             assert error < 1.5e-2, f"{name}, {text_len} text rows, {pad} padded: {error}"
     assert max(pads) > 0
+    assert bool(used) == (ulysses_a2a == "sdma")
 
 
 @pytest.mark.multi_gpu
 @pytest.mark.parametrize("world_size", [2, 4])
-def test_parallel_model_matches_one_device(accelerator_ranks, world_size):
+@pytest.mark.parametrize("ulysses_a2a", ["default", pytest.param("sdma", marks=pytest.mark.rocm)])
+def test_parallel_model_matches_one_device(accelerator_ranks, world_size, ulysses_a2a):
     """Row counts the degree does not divide, and 3 MoE heads the degree does not divide."""
-    accelerator_ranks(_parallel_worker, world_size=world_size)
+    accelerator_ranks(_parallel_worker, world_size=world_size, args=(ulysses_a2a,))
 
 
 def _recompile_worker(rank, world_size, init_method):

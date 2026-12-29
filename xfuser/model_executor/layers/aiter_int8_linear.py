@@ -67,6 +67,20 @@ def _quantize_rows_int8(tensor: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     return quantized, scale
 
 
+@torch.library.custom_op("xfuser::int8_quantize", mutates_args=())
+def int8_quantize(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """``input_2d`` as the INT8 GEMMs take their A: codes, and one FP32 scale per row."""
+    return _quantize_rows_int8(input_2d)
+
+
+@int8_quantize.register_fake
+def _(input_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    return (
+        input_2d.new_empty(input_2d.shape, dtype=torch.int8),
+        input_2d.new_empty(input_2d.shape[:1], dtype=torch.float32),
+    )
+
+
 # AITER adds a bias in the INT8 GEMM's epilogue, before the BF16 rounding. Releases without
 # it reject the bias; after the first rejection the bias is added to the output instead.
 _FUSES_BIAS = True
@@ -118,7 +132,11 @@ def _(
 
 
 class xFuserAiterInt8Linear(nn.Module):
-    """Drop-in BF16 Linear backed by the gfx950 4-wave true-INT8 GEMM."""
+    """Drop-in BF16 Linear backed by the gfx950 4-wave true-INT8 GEMM.
+
+    ``host_layout`` also keeps the weight's scales and then the bias, FP32, as one tensor
+    (``columns_host``): the column operand of AITER's INT8 host ops, which take the same
+    weight (``weight_int8``). Only a layer with a bias has it."""
 
     def __init__(
         self,
@@ -127,6 +145,7 @@ class xFuserAiterInt8Linear(nn.Module):
         bias: bool = True,
         device=None,
         dtype=None,
+        host_layout: bool = False,
     ) -> None:
         super().__init__()
         dtype = torch.bfloat16 if dtype is None else dtype
@@ -139,6 +158,7 @@ class xFuserAiterInt8Linear(nn.Module):
 
         self.in_features = in_features
         self.out_features = out_features
+        self.host_layout = host_layout
         factory_kwargs = {"device": device, "dtype": dtype}
         self.weight = nn.Parameter(torch.empty((out_features, in_features), **factory_kwargs))
         if bias:
@@ -212,6 +232,9 @@ class xFuserAiterInt8Linear(nn.Module):
         self._install_quantized_state(weight_preshuffled, weight_scale)
         if bias is not None and self.bias is not None:
             self.bias = nn.Parameter(bias.detach().to(target))
+        if self.host_layout and self.bias is not None:
+            columns = torch.cat([weight_scale, self.bias.detach().float()])
+            self.register_buffer("columns_host", columns, persistent=False)
 
     def forward(self, input: torch.Tensor) -> torch.Tensor:
         if input.shape[-1] != self.in_features:

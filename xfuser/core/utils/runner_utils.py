@@ -483,7 +483,7 @@ def quantize_linear_layers_to_int8(
 
 def _replace_linear_leaves(
     model: torch.nn.Module,
-    make_layer: Callable[[torch.nn.Linear], torch.nn.Module],
+    make_layer: Callable[[torch.nn.Linear, str], torch.nn.Module],
     select: Callable[[torch.nn.Linear, str], bool],
     device: torch.device | str | None,
     offload_to_cpu: bool = False,
@@ -502,7 +502,7 @@ def _replace_linear_leaves(
                 continue
             weight = module.weight.data
             bias = module.bias.data if module.bias is not None else None
-            layer = make_layer(module)
+            layer = make_layer(module, full_name)
             # Free BF16 weight before quantization to avoid holding two copies on GPU
             module.weight = None
             if module.bias is not None:
@@ -541,11 +541,14 @@ def quantize_linear_layers_to_aiter_int8(
     filter_fn: Optional[Callable[[torch.nn.Module, str], bool]] = None,
     device: torch.device | str | None = None,
     fuse_qkv: bool = False,
+    post_attention: bool = False,
 ) -> int:
     """Replace the Linear leaves AITER's INT8 GEMM supports with xFuserAiterInt8Linear.
 
     ``fuse_qkv`` first fuses Wan's self-attention Q/K/V projections, which the
-    pre-attention monokernel runs as one.
+    pre-attention monokernel runs as one. ``post_attention`` also gives the Wan block's
+    other projections that ``--post_attention_monokernel`` runs on the INT8 host the
+    host's column operand.
     """
     from aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave import supports_4wave_int8_shape
 
@@ -562,13 +565,14 @@ def quantize_linear_layers_to_aiter_int8(
             and supports_4wave_int8_shape(0, module.out_features, module.in_features)
         )
 
-    def make_layer(module: torch.nn.Linear) -> torch.nn.Module:
+    def make_layer(module: torch.nn.Linear, name: str) -> torch.nn.Module:
         layer = xFuserAiterInt8Linear(
             module.in_features,
             module.out_features,
             bias=module.bias is not None,
             device="meta",
             dtype=module.weight.dtype,
+            host_layout=post_attention and name.endswith(_POST_ATTENTION_HOST_PROJECTIONS),
         )
         return layer.train(module.training)
 
@@ -625,7 +629,7 @@ def quantize_linear_layers_to_fp8_blockscale(
             return filter_fn(module, name)
         return not include_suffixes or name.endswith(include_suffixes)
 
-    def make_layer(module: torch.nn.Linear) -> torch.nn.Module:
+    def make_layer(module: torch.nn.Linear, name: str) -> torch.nn.Module:
         return xFuserFP8BlockScaleLinear(
             module.in_features,
             module.out_features,
@@ -658,7 +662,7 @@ def quantize_linear_layers_to_fp8_per_token(
             and supports_shape(module.in_features, module.out_features)
         )
 
-    def make_layer(module: torch.nn.Linear) -> torch.nn.Module:
+    def make_layer(module: torch.nn.Linear, name: str) -> torch.nn.Module:
         layer = xFuserFP8PerTokenLinear(
             module.in_features,
             module.out_features,
@@ -705,7 +709,7 @@ def _layer_uses_fp8_override(
     return False
 
 
-# The Wan block's projections --post_attention_monokernel runs on the A6W6 host: the self-attention's
+# The Wan block's projections --post_attention_monokernel runs on the A6W6 or INT8 host: the self-attention's
 # output projection (the post-attention monokernel), the cross-attention's Q and output projections,
 # and the FFN's two.
 _POST_ATTENTION_HOST_PROJECTIONS = ("attn1.to_out.0", "attn2.to_q", "attn2.to_out.0", "ffn.net.0.proj", "ffn.net.2")

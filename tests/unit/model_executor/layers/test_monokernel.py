@@ -286,7 +286,6 @@ def test_post_attention_monokernel_and_the_text_kv_cache_reach_the_runtime_confi
     ("change", "message"),
     [
         (dict(pre_attention_monokernel=False), "--post_attention_monokernel requires --pre_attention_monokernel"),
-        (dict(gemm_quantization="int8"), "--post_attention_monokernel requires --gemm_quantization fp6"),
         (dict(attention_a2a_output="mori"), "does not take --attention_a2a_output"),
         (dict(enable_sequential_cpu_offload=True), "does not support --enable_sequential_cpu_offload"),
     ],
@@ -296,6 +295,26 @@ def test_post_attention_monokernel_requirements(change, message):
 
     with pytest.raises(ValueError, match=message):
         xFuserArgs(post_attention_monokernel=True, **{**_FP6_MONOKERNEL, **change})
+
+
+def test_post_attention_monokernel_refuses_a_gemm_format_without_a_host(monkeypatch):
+    """Its own check, whatever --pre_attention_monokernel takes: another format would pick the A6W6 host."""
+    from xfuser.config.args import xFuserArgs
+
+    monkeypatch.setattr(xFuserArgs, "_validate_pre_attention_monokernel", lambda self: None)
+    options = {**_FP6_MONOKERNEL, "gemm_quantization": "fp4"}
+    with pytest.raises(ValueError, match="--post_attention_monokernel requires --gemm_quantization fp6 or int8"):
+        xFuserArgs(post_attention_monokernel=True, **options)
+
+
+@pytest.mark.parametrize(("gemm_quantization", "gemm"), [("fp6", "a6w6"), ("int8", "int8")])
+def test_the_gemm_format_picks_the_post_attention_host(gemm_quantization, gemm):
+    from xfuser.config.args import xFuserArgs
+
+    options = {**_FP6_MONOKERNEL, "gemm_quantization": gemm_quantization}
+    runtime = xFuserArgs(post_attention_monokernel=True, **options)._build_runtime_config()
+
+    assert runtime.post_attention_monokernel and runtime.post_attention_gemm == gemm
 
 
 def test_text_kv_cache_requires_the_post_attention_monokernel():
@@ -312,10 +331,13 @@ def test_post_attention_monokernel_fails_fast_without_aiters_monokernel(monkeypa
         monokernel.require_post_attention_monokernel()
 
 
-def _post_attention_aiter(monkeypatch, **missing):
-    """AITER's post-attention stack as stubs, without the functions named in ``missing``."""
-    for name, functions in monokernel._POST_ATTENTION_AITER:
+def _post_attention_aiter(monkeypatch, gemm="a6w6", gemms=None, **missing):
+    """AITER's post-attention stack on the ``gemm`` host as stubs, without the functions named in ``missing``; its
+    session lists ``gemms`` where given."""
+    for name, functions in monokernel._POST_ATTENTION_AITER[gemm]:
         stubs = {function: lambda **_: None for function in functions if function not in missing}
+        if gemms is not None:
+            stubs["GEMMS"] = gemms
         monkeypatch.setitem(sys.modules, name, SimpleNamespace(**stubs))
 
 
@@ -330,6 +352,20 @@ def test_post_attention_monokernel_checks_everything_it_calls_in_aiter(monkeypat
     _post_attention_aiter(monkeypatch, host_weight_order=True)
     with pytest.raises(RuntimeError, match="aiter.ops.flydsl.pre_attention_monokernel lacks host_weight_order"):
         monokernel.require_post_attention_monokernel()
+
+
+def test_post_attention_monokernel_on_int8_needs_an_aiter_that_runs_it(monkeypatch):
+    """An AITER from before the INT8 host has no int8_host_ops, and one whose session lists no GEMMS runs MXFP6 only."""
+    _post_attention_aiter(monkeypatch, "int8", gemms=("a6w6", "int8"))
+    monokernel.require_post_attention_monokernel("int8")
+
+    _post_attention_aiter(monkeypatch, "int8")
+    with pytest.raises(RuntimeError, match="post_attention_monokernel runs a6w6, not int8"):
+        monokernel.require_post_attention_monokernel("int8")
+
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.int8_host_ops", None)
+    with pytest.raises(RuntimeError, match="needs AITER's post-attention monokernel and INT8 host ops"):
+        monokernel.require_post_attention_monokernel("int8")
 
 
 def test_every_rank_raises_where_one_rank_lacks_the_post_attention_stack(monkeypatch):
@@ -369,16 +405,21 @@ def test_post_attention_session_is_refused_before_it_is_built(monkeypatch):
     monkeypatch.setattr(monokernel, "_POST_SESSIONS", {})
 
     with pytest.raises(RuntimeError, match="refuses 9344 rows per rank.*multiple of 256, got 9344"):
-        monokernel._post_session(9344, 5, 5120)
+        monokernel._post_session(9344, 5, 5120, "a6w6")
+    with pytest.raises(RuntimeError, match="on the int8 host"):
+        monokernel._post_session(9344, 5, 5120, "int8")
 
-    assert asked == [dict(world_size=8, rows=9344, heads_local=5, out_features=5120)]
+    # The A6W6 session of an AITER from before the INT8 host takes no gemm.
+    shape = dict(world_size=8, rows=9344, heads_local=5, out_features=5120)
+    assert asked == [shape, {**shape, "gemm": "int8"}]
     assert monokernel._POST_SESSIONS == {}
 
 
 class _StubInt8Linear(torch.nn.Module):
-    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None):
+    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None, host_layout=False):
         super().__init__()
         self.out_features = out_features
+        self.host_layout = host_layout
 
     def load_and_quantize_weights(self, weight, bias=None, *, device=None):
         self.quantized = weight
@@ -404,6 +445,31 @@ def test_int8_conversion_fuses_wan_self_attention_qkv(monkeypatch):
     assert isinstance(block.attn1.to_qkv, _StubInt8Linear) and block.attn1.to_qkv.out_features == 384
     assert isinstance(block.attn2.to_q, _StubInt8Linear)
     assert not hasattr(block.attn2, "to_qkv")
+
+
+@pytest.mark.parametrize("post_attention", [False, True])
+def test_int8_conversion_prepares_the_post_attention_projections_for_the_host(monkeypatch, post_attention):
+    """--post_attention_monokernel runs the output projections, the cross-attention's Q and the FFN on the INT8
+    host; the cross-attention's K and V keep the plain GEMM."""
+    from diffusers.models.attention import FeedForward
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.layers import aiter_int8_linear
+
+    shapes = SimpleNamespace(supports_4wave_int8_shape=lambda m, n, k: True)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave", shapes)
+    monkeypatch.setattr(aiter_int8_linear, "xFuserAiterInt8Linear", _StubInt8Linear)
+    block = torch.nn.Module()
+    block.attn1 = WanAttention(dim=128, heads=1, dim_head=128)
+    block.attn2 = WanAttention(dim=128, heads=1, dim_head=128, cross_attention_dim_head=128)
+    block.ffn = FeedForward(128, inner_dim=256, activation_fn="gelu-approximate")
+
+    runner_utils.quantize_linear_layers_to_aiter_int8(block, fuse_qkv=True, post_attention=post_attention)
+
+    host = [block.attn1.to_out[0], block.attn2.to_q, block.attn2.to_out[0], block.ffn.net[0].proj, block.ffn.net[2]]
+    assert [layer.host_layout for layer in host] == [post_attention] * 5
+    assert not any(layer.host_layout for layer in (block.attn1.to_qkv, block.attn2.to_k, block.attn2.to_v))
 
 
 def test_monokernel_fails_fast_without_aiters_monokernel(monkeypatch):
@@ -507,6 +573,46 @@ def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
     assert no_residual is None and no_gate is None
     assert torch.equal(got_residual, residual.reshape(rows, n)) and got_gate.dtype == torch.float32
     assert torch.equal(got_gate, gate.float().reshape(-1))
+
+
+def test_post_attention_session_takes_int8s_scales_and_bias_as_one_operand(monkeypatch):
+    """On the INT8 host the session is built for it, apart from a MXFP6 one of the same shape, and a call gets
+    the projection's columns and no bias."""
+    from xfuser.core import distributed
+    from xfuser.core.distributed import attention_a2a
+
+    made, calls = [], []
+    rows, heads, world, n = 256, 16, 8, 8
+
+    class Session:
+        def __init__(self, **kwargs):
+            made.append(kwargs.get("gemm", "a6w6"))
+
+        def __call__(self, *args):
+            calls.append(args)
+            return torch.zeros(rows, n, dtype=torch.bfloat16)
+
+    aiter = SimpleNamespace(PostAttentionMonokernel=Session, post_attention_monokernel_unsupported=lambda **_: None)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.post_attention_monokernel", aiter)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda group=object(): group)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_rank", lambda: 3)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: world)
+    monkeypatch.setattr(monokernel, "_POST_SESSIONS", {})
+    monkeypatch.setattr(monokernel, "_attention_inputs", lambda *args: (None, None, None, (None,) * 3, world))
+    attention = torch.zeros(1, world * rows, heads // world, monokernel.HEAD_DIM, dtype=torch.bfloat16)
+    monkeypatch.setattr(attention_a2a, "launch_attention_a2a_packed", lambda *args: attention)
+    linear = SimpleNamespace(weight_int8=torch.zeros(n, 4, dtype=torch.int8), columns_host=torch.rand(2 * n))
+    t = torch.zeros(4)
+    fixed = (torch.zeros(rows, 8), t, t, t, [t], None, heads, "rms_across_heads", "interleaved", False, 1e-6)
+
+    operands = monokernel.output_projection_operands(linear, "int8")
+    out = torch.ops.xfuser.monokernel_attention_projected(*fixed, None, "e4m3-e4m3", "int8", *operands, out_gemm="int8")
+    monokernel._post_session(rows, heads // world, n, "a6w6")
+
+    assert out.shape == (1, rows, n) and made == ["int8", "a6w6"]
+    ((_, weight, columns, bias, residual, gate),) = calls
+    assert weight is linear.weight_int8 and columns is linear.columns_host
+    assert bias is None and residual is None and gate is None
 
 
 def test_rope_tables_keep_one_value_per_rotation_pair():

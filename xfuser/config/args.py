@@ -251,11 +251,11 @@ def _add_attention_a2a_args(parser) -> None:
         "--post_attention_monokernel",
         action="store_true",
         help=(
-            "With --pre_attention_monokernel and --gemm_quantization fp6, also run the rest of each "
-            "Wan2.2 T2V block on AITER's A6W6 host GEMM: the attention output's exchange "
+            "With --pre_attention_monokernel and --gemm_quantization fp6 or int8, also run the rest of "
+            "each Wan2.2 T2V block on AITER's A6W6 or INT8 host GEMM: the attention output's exchange "
             "and the output projection as one GEMM that starts once every peer's part has landed, "
             "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
-            "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
+            "LayerNorm and modulation straight into the next GEMM's quantized input, with "
             "the residuals in the GEMM epilogues. With --use_torch_compile, the transformers compile block by block."
         ),
     )
@@ -842,10 +842,9 @@ class xFuserArgs:
             return
         if not self.pre_attention_monokernel:
             raise ValueError("--post_attention_monokernel requires --pre_attention_monokernel")
-        if not self.gemm_quantization_spec.is_pure("fp6"):
-            raise ValueError(
-                f"--post_attention_monokernel requires --gemm_quantization fp6; got {self.gemm_quantization_spec}"
-            )
+        spec = self.gemm_quantization_spec
+        if not (spec.is_pure("fp6") or spec.is_pure("int8")):
+            raise ValueError(f"--post_attention_monokernel requires --gemm_quantization fp6 or int8; got {spec}")
         if self.attention_a2a_output != "none":
             raise ValueError(
                 "--post_attention_monokernel exchanges the attention output itself and does not "
@@ -2314,6 +2313,7 @@ class xFuserArgs:
             ),
             pre_attention_monokernel=self.pre_attention_monokernel,
             post_attention_monokernel=self.post_attention_monokernel,
+            post_attention_gemm="int8" if self.gemm_quantization_spec.is_pure("int8") else "a6w6",
             text_kv_cache=self.text_kv_cache,
             ulysses_a2a=UlyssesA2AConfig(
                 mode=self.ulysses_a2a,

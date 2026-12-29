@@ -335,6 +335,14 @@ def test_mxfp6_host_layout_also_packs_the_rows_in_the_hosts_order(monkeypatch):
     assert "weight_packed_host" not in layer.state_dict()
     assert not hasattr(plain, "weight_packed_host")
 
+    # The host's epilogue takes the bias in FP32, kept with the host pack.
+    bias = torch.arange(4, dtype=torch.bfloat16) / 3
+    biased = mxfp6_linear.xFuserMXFP6Linear(3, 4, host_layout=True)
+    biased.load_and_quantize_weights(weight, bias)
+    assert biased.bias_host.dtype == torch.float32 and torch.equal(biased.bias_host, bias.float())
+    assert "bias_host" not in biased.state_dict()
+    assert not hasattr(layer, "bias_host") and not hasattr(plain, "bias_host")
+
 
 class _StubMXFP6Linear(torch.nn.Module):
     def __init__(self, in_features, out_features, bias=True, device=None, dtype=None, host_layout=False):
@@ -371,3 +379,26 @@ def test_fp6_conversion_fuses_wan_self_attention_qkv_for_the_monokernel(monkeypa
     assert not block.attn1.to_out[0].host_layout
     assert not block.attn2.to_q.host_layout
     assert not hasattr(block.attn2, "to_qkv")
+
+
+def test_fp6_conversion_packs_the_post_attention_projections_for_the_host(monkeypatch):
+    """--post_attention_monokernel runs the output projections, the cross-attention's Q and the
+    FFN on the A6W6 host; the cross-attention's K and V keep the plain GEMM."""
+    from diffusers.models.attention import FeedForward
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    from xfuser.core.utils import runner_utils
+    from xfuser.model_executor.layers import mxfp6_linear
+
+    monkeypatch.setattr(mxfp6_linear, "xFuserMXFP6Linear", _StubMXFP6Linear)
+    block = torch.nn.Module()
+    block.attn1 = WanAttention(dim=128, heads=1, dim_head=128)
+    block.attn2 = WanAttention(dim=128, heads=1, dim_head=128, cross_attention_dim_head=128)
+    block.ffn = FeedForward(128, inner_dim=256, activation_fn="gelu-approximate")
+
+    runner_utils.quantize_linear_layers_to_fp6(block, fuse_qkv=True, post_attention=True)
+
+    host = [block.attn1.to_qkv, block.attn1.to_out[0], block.attn2.to_q, block.attn2.to_out[0]]
+    host += [block.ffn.net[0].proj, block.ffn.net[2]]
+    assert all(layer.host_layout for layer in host)
+    assert not block.attn2.to_k.host_layout and not block.attn2.to_v.host_layout

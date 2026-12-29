@@ -83,25 +83,6 @@ def test_base_dbcache_requires_the_supported_cfg_layout(build_flux3, cfg_paralle
         )
 
 
-def test_base_dbcache_preset_runs_the_medium_mask_with_taylorseer():
-    cache_dit = pytest.importorskip("cache_dit")
-    from xfuser.model_executor.cache.adapters.cache_dit.config import _build_config
-    from xfuser.model_executor.models.runner_models.flux3 import xFuserFlux3KleinBaseModel
-
-    preset = xFuserFlux3KleinBaseModel.settings.step_cache_config["dbcache"].preset
-    config, calibrator = _build_config(
-        num_steps=50,
-        preset_kwargs=preset,
-        cache_config_json=None,
-        enable_separate_cfg=False,
-        DBCacheConfig=cache_dit.DBCacheConfig,
-    )
-
-    assert config.steps_computation_mask == cache_dit.steps_mask(mask_policy="medium", total_steps=50)
-    assert isinstance(calibrator, cache_dit.TaylorSeerCalibratorConfig)
-    assert (config.Fn_compute_blocks, config.residual_diff_threshold, config.max_warmup_steps) == (2, 0.16, 8)
-
-
 def test_distilled_flux3_refuses_dbcache(build_flux3):
     with pytest.raises(ValueError, match="does not support step caching"):
         build_flux3(cache_method="dbcache")

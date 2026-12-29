@@ -61,14 +61,7 @@ discarded frequencies and can move expansion to a later denoising step.
 
 To add DBCache, use Cache-DiT 1.5.7, `--use_cfg_parallel`, and
 `--ulysses_degree 4` with Ring and PipeFusion disabled. The preset uses two
-probe blocks, threshold `0.16`, the `medium` step mask (`scm_policy`), and the
-TaylorSeer calibrator. Expansion also clears the calibrator history.
-
-The preset was measured without SPD on eight MI355X with `--use_torch_compile`,
-over 32 prompts and four seeds. Its median time per image was 79% of the
-uncached time at 2048x2048 and 84% at 1024x1024. At both sizes, its images
-passed every layer of an image-quality gate against uncached BF16 images:
-CLIP score, VQA accuracy, HPSv2.1, CMMD, and a sharpness ratio.
+probe blocks, threshold `0.16`, the `fast` step mask, and TaylorSeer.
 
 ## Calibrate a spectrum preset
 

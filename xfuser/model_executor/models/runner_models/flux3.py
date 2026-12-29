@@ -365,12 +365,11 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         step_cache_config={
             "dbcache": DBCacheSettings(
                 adapter=CacheDitAdapterConfig(blocks=(("single_transformer_blocks", "Pattern_1"),)),
-                # The medium mask with TaylorSeer passed every layer of an image-quality gate at 1024² and
-                # 2048²; "ultra" without TaylorSeer lost fine detail at 1024².
+                # "ultra" without TaylorSeer takes about 5 % less time but left visible faults in some images.
                 preset=DBCachePreset(
                     Fn_compute_blocks=2,
                     residual_diff_threshold=0.16,
-                    scm_policy="medium",
+                    scm_policy="fast",
                     enable_taylorseer=True,
                 ),
             ),

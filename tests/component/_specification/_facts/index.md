@@ -36,6 +36,7 @@ To add facts, first read and follow `_rules.md`.
 - pytest-subsumed-arguments.md — parent argument can drop explicit ignored tests
 - pytest-package-local-session.md — local ini, mixed roots, duplicate names, markers, lazy exports
 - pytest-subdir-conftest-import.md — ini location controls package visibility
+- pytest-capture-hides-flush.md — `capfd` test passes without a flush, live output or line order on a pipe untested, log lines late or out of order
 
 ## [imports](topics/imports.md) — Resolve packages in parents and workers
 

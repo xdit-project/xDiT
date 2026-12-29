@@ -42,3 +42,10 @@ A `pytest.ini` and a `conftest.py` in a package directory give each run with pat
 When a package directory holds the ini file and a `conftest.py`, a `conftest.py` in a test subdirectory of that package can import the package, in importlib and prepend mode.
 
 1. The rationale "a test-subdirectory conftest cannot import the package" holds only with the ini file in that subdirectory.
+
+## pytest-capture-hides-flush.md
+
+Under `capfd` or `capfdbinary`, `sys.stdout` of the test process is unbuffered, so a test passes although the tested code does not flush stdout.
+
+1. A test of a flush or of live output runs the code in a child interpreter with a pipe.
+2. A captured order of lines does not prove the order that a user sees through a pipe.

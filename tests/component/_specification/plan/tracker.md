@@ -42,7 +42,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [24](step_24.md) | code | `ExtensionPoints` base class | 07, 14, 23 | 23 | done |
 | [25](step_25.md) | code | `phase=run` capture | 01, 02, 10, 11, 12, 13, 14, 15, 16, 17, 19, 23, 24 | 01, 13, 17, 23 | done |
 | [26](step_26.md) | code | `phase=after_run` | 07, 13, 15, 23, 24, 25 | 13, 23 | done |
-| [27](step_27.md) | code | `phase=replay` | 02, 12, 13, 15, 16, 17, 19, 20, 23, 24, 25 | 13, 17, 23 | pending |
+| [27](step_27.md) | code | `phase=replay` | 02, 12, 13, 15, 16, 17, 19, 20, 23, 24, 25 | 13, 17, 23 | done |
 | [28](step_28.md) | code | Rank entrypoint `harness/instance_rank.py` | 01, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25, 26, 27 | 01, 13, 17, 23 | pending |
 | [29](step_29.md) | code | torchrun command builder and milestone driver | 01, 05, 08, 13, 14, 22, 23, 28 (driver run), 53 (must be done before this step can start) | 01, 13, 23 | pending |
 | [30](step_30.md) | test | A on the fake runner: several ranks, best case | 01, 13, 17, 22, 23, 28, 29 | 01, 13, 17, 23 | pending |

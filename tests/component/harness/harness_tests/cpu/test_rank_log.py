@@ -10,7 +10,7 @@ import types
 import pytest
 
 from harness import rank_log
-from harness.rank_log import RankLogWriter, exception_texts, record_line
+from harness.rank_log import RankLogWriter, exception_texts, problem_fields, record_line
 from harness.testing.import_probe import probe_imports
 
 
@@ -299,13 +299,73 @@ def test_exception_texts_of_an_exception_with_a_failing_str(error):
 
 
 @pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
-def test_exception_texts_without_a_traceback_that_cannot_be_formatted(error):
+@pytest.mark.parametrize("attribute", ["__cause__", "__context__", "__traceback__"])
+def test_exception_texts_keep_the_stack_and_the_notes_if_the_full_format_fails(error, attribute):
+    def fail(self):
+        raise error
+
+    def failing_function():
+        raise unformattable
+
+    unformattable = type("Unformattable", (Exception,), {attribute: property(fail)})("the message")
+    unformattable.add_note("the note")
+    try:
+        failing_function()
+    except Exception as e:
+        text, traceback_text = exception_texts(e)
+
+    assert text == "Unformattable: the message"
+    first_line, stack = traceback_text.split("\n", 1)
+    assert error.__name__ in first_line
+    assert stack.startswith("Traceback (most recent call last):\n")
+    assert "in failing_function\n" in stack
+    assert stack.endswith("Unformattable: the message\nthe note\n")
+
+
+def test_exception_texts_keep_the_stack_if_the_notes_cannot_be_read_either():
+    def fail(self):
+        raise RuntimeError
+
+    unformattable = type("Unformattable", (Exception,), {"__cause__": property(fail), "__notes__": property(fail)})
+    try:
+        raise unformattable("the message")
+    except Exception as e:
+        _, traceback_text = exception_texts(e)
+
+    assert "in test_exception_texts_keep_the_stack_if_the_notes_cannot_be_read_either\n" in traceback_text
+    assert traceback_text.endswith("Unformattable: the message\n")
+
+
+def test_exception_texts_keep_the_notes_before_one_that_cannot_be_read():
+    class BadNote:
+        def __str__(self):
+            raise RuntimeError
+
     class Unformattable(Exception):
+        __notes__ = ["the note", BadNote()]
+
         @property
         def __cause__(self):
-            raise error
+            raise RuntimeError
 
-    assert exception_texts(Unformattable("the message")) == ("Unformattable: the message", None)
+    _, traceback_text = exception_texts(Unformattable("the message"))
+
+    assert traceback_text.endswith("Unformattable: the message\nthe note\n")
+
+
+def test_exception_texts_without_a_traceback_if_the_stack_cannot_be_formatted(monkeypatch):
+    def fail(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(rank_log.traceback, "format_exception", fail)
+    monkeypatch.setattr(rank_log.traceback, "format_tb", fail)
+
+    assert exception_texts(ValueError("the message")) == ("ValueError: the message", None)
+
+
+def test_problem_fields():
+    assert problem_fields(("text", "traceback text")) == {"reason": "text", "traceback": "traceback text"}
+    assert problem_fields(("text", None), "exception") == {"exception": "text"}
 
 
 # The ends of the process. They run in a child process, because os._exit() ends the process, and a replacement that
@@ -548,7 +608,7 @@ end_with_exception(Unprintable(), writer)
 
 
 @pytest.mark.parametrize("error", ["RuntimeError", "KeyboardInterrupt"])
-def test_failing_format_of_the_traceback_gives_a_record_without_traceback(tmp_path, error):
+def test_failing_format_of_the_traceback_gives_a_record_with_the_stack(tmp_path, error):
     completed = run_child(
         tmp_path,
         f"""
@@ -556,13 +616,38 @@ class Unformattable(Exception):
     @property
     def __cause__(self):
         raise {error}
-end_with_exception(Unformattable("the message"), writer)
+def failing_function():
+    raise Unformattable("the message")
+try:
+    failing_function()
+except Exception as e:
+    end_with_exception(e, writer)
 """,
     )
 
     assert completed.returncode == 1
-    assert without_timestamp(read_records(tmp_path)) == [{"exception": "Unformattable: the message"}]
-    assert completed.stderr == "Unformattable: the message\n"
+    [record] = without_timestamp(read_records(tmp_path))
+    assert record.keys() == {"exception", "traceback"}
+    assert record["exception"] == "Unformattable: the message"
+    assert "in failing_function\n" in record["traceback"]
+    assert completed.stderr == record["traceback"]
+
+
+def test_exception_without_any_traceback_has_its_message_in_the_record_and_on_stderr(tmp_path):
+    completed = run_child(
+        tmp_path,
+        """
+import traceback
+def fail(*args, **kwargs):
+    raise MemoryError
+traceback.format_exception = traceback.format_tb = fail
+end_with_exception(ValueError("the message"), writer)
+""",
+    )
+
+    assert completed.returncode == 1
+    assert without_timestamp(read_records(tmp_path)) == [{"exception": "ValueError: the message"}]
+    assert completed.stderr == "ValueError: the message\n"
 
 
 def test_end_with_exception_writes_the_record_with_a_broken_stderr(tmp_path):

@@ -646,29 +646,23 @@ class Unformattable(Exception):
 
 
 @pytest.mark.parametrize("name", ["save_inputs", "save_outputs"])
-def test_unsupported_without_a_traceback_that_cannot_be_formatted(rank, monkeypatch, name):
+def test_unsupported_has_the_stack_of_an_exception_that_cannot_be_formatted(rank, monkeypatch, name):
     monkeypatch.setattr(capture_module, name, save_that_raises(Unformattable("message")))
 
     rank.run(call_a, ["a"], a=Component())
 
-    assert rank.end_record() == {
-        "status": "UNSUPPORTED",
-        "case": "a",
-        "call": "a:1",
-        "reason": "Unformattable: message",
-    }
+    record = rank.end_record()
+    assert (record["status"], record["reason"]) == ("UNSUPPORTED", "Unformattable: message")
+    assert "in problem_of_the_save\n" in record["traceback"]
 
 
-def test_call_exception_without_a_traceback_that_cannot_be_formatted(rank):
+def test_call_exception_has_the_stack_of_an_exception_that_cannot_be_formatted(rank):
     with pytest.raises(Unformattable):
         rank.run(call_a, ["a"], a=Component(raising(Unformattable("message"))))
 
-    assert rank.end_record() == {
-        "status": "CALL_EXCEPTION",
-        "case": "a",
-        "call": "a:1",
-        "reason": "Unformattable: message",
-    }
+    record = rank.end_record()
+    assert (record["status"], record["reason"]) == ("CALL_EXCEPTION", "Unformattable: message")
+    assert "in body\n" in record["traceback"]
 
 
 @pytest.mark.parametrize("error", [OSError("disk full"), UnsupportedData("no")])

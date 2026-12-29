@@ -66,7 +66,7 @@ To add facts, first read and follow `_rules.md`.
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 
 - stored-exception-keeps-locals.md — keeping exceptions retains device tensors
-- format-exception-failures.md — broken `__str__`, notes or `__cause__` while formatting a traceback, testing the fallback
+- format-exception-failures.md — broken `__str__`, notes, `__cause__` or `__context__`, `SyntaxError` or `ExceptionGroup` while formatting a traceback, stack lost in the fallback, testing the fallback
 - failed-flush-partial-line.md — full disk leaves a truncated log line, close() after a failed write
 - finally-exit-recursion-limit.md — RecursionError near the limit, exit helper in `finally` does not end the process, direct `os._exit()`
 - cuda-rng-set-state-host-only.md — RNG restore cannot confirm device health

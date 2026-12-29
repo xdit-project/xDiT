@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 3. **Target files.**
    1. `xDiT/tests/component/harness/capture.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `<harness tests>/test_capture.py` (suggested; location from Step 01).
-   3. `xDiT/tests/component/harness/rank_log.py` (mandated: instance_a_2_3.md: 2.3), only for `exception_texts()` of item: 6.13.
+   3. `xDiT/tests/component/harness/rank_log.py` (mandated: instance_a_2_3.md: 2.3), only for `exception_texts()`, `Problem` and `problem_fields()` of item: 6.13.
    4. `<harness tests>/test_rank_log.py`, the tests of Step 15, for the direct tests of `exception_texts()` of item: 8.15. The tests of the records of the capture are in `test_capture.py`.
 4. **Authoritative references.**
    1. Requirements: [requirements_CP.md](../requirements_CP.md): CP85.6, CP140, [requirements_IA.md](../requirements_IA.md): IA20, IA30, IA80, RL60, RL65, RL70,
@@ -118,7 +118,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
        (item: 6.3.4.3; instance_a_5_3.md: 5.3.5.1, instance_a_5_5.md: 5.5.2).
    13. **`exception_texts()`.** The step moves the code that makes the two texts from `end_with_exception()` of `rank_log.py` into
        `exception_texts()`, with the contract of instance_a_2_7.md: 2.7.2.1. `end_with_exception()` calls it, and its
-       interface and its behavior do not change. The capture uses the same function.
+       interface and its behavior do not change. The capture uses the same function. `Problem` and `problem_fields()` of `rank_log.py` (instance_a_2_7.md: 2.7.2.1) make the fields of the records from the two texts, also for the capture.
 7. **Estimated production code lines.** About 160. The procedure is cohesive, so the step stays in one piece.
 8. **Required tests.** The tests run in the test process on CPU, with stand-ins that the test makes: a runner object
    with `model` (a small tree of `torch.nn.Module` objects; HL20 permits this for the tests of the harness) and
@@ -158,9 +158,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    13. The token holds only texts for a problem of RL60.2, and no exception object.
    14. An exception that the stand-in pipeline does not handle leaves `run_phase()` after the CALL_EXCEPTION record
        (su_harness_tests_new_file.md: 22.5, the part without a rank process).
-   15. `exception_texts()`: an exception whose `str()` raises (only the type), and an exception whose traceback format raises
-       (`None`; [format-exception-failures.md](../_facts/format-exception-failures.md)). For the second one, the records CALL_EXCEPTION and UNSUPPORTED of the capture have no key
-       `traceback`. The tests of `end_with_exception()` of Step 15 pass without a change.
+   15. `exception_texts()`: an exception whose `str()` raises (only the type), and an exception for which `traceback.format_exception()` raises
+       (the reduced form of instance_a_2_7.md: 2.7.2.1, with the stack and the notes, and `None` if this form also raises; [format-exception-failures.md](../_facts/format-exception-failures.md)). For the second one, `traceback=` of the records CALL_EXCEPTION and UNSUPPORTED of the capture has the
+       stack. The tests of `end_with_exception()` of Step 15 pass without a change.
    16. Audit issues, with a subclass of `ExtensionPoints` that keeps the open `AuditIssues` and whose test code adds an issue to them during the pipeline run:
        1. an issue in a call: UNSUPPORTED with the text and the traceback of the issue, no outputs file, the call is not in the replay list, and the pipeline gets the result of the call;
        2. an issue and a problem of RL60.2: one UNSUPPORTED that names both, with the traceback of the problem;

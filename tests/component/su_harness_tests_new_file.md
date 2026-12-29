@@ -157,7 +157,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
        of all cases of the configuration are correct. A failure on one rank in a call without collectives keeps the
        lock step: the other rank continues with the next call ([instance_a_7_3.md](_specification/instance_a_7_3.md): 7.3.3.4);
     2. the failures of instance_a_7_3.md: 7.3.1: a missing file, a file that `torch.load()` rejects, an exception of `cast_inputs_of_a()`, and an exception of
-       `save_outputs()`. Each gives its failure status with `reason=` and `traceback=` (without `traceback=` if the format of the traceback raises, instance_a_2_7.md: 2.7.2.1); a failure in [instance_a_7_2.md](_specification/instance_a_7_2.md): 7.2.2 skips instance_a_7_2.md: 7.2.4, and the barriers of instance_a_7_2.md: 7.2.3, 7.2.5 still run;
+       `save_outputs()`. Each gives its failure status with `reason=` and `traceback=` (with the stack in `traceback=` also if `traceback.format_exception()` raises, instance_a_2_7.md: 2.7.2.1); a failure in [instance_a_7_2.md](_specification/instance_a_7_2.md): 7.2.2 skips instance_a_7_2.md: 7.2.4, and the barriers of instance_a_7_2.md: 7.2.3, 7.2.5 still run;
     3. the random-number states after the procedure are the states before it, also after an exception of the call
        ([instance_a_7_6.md](_specification/instance_a_7_6.md): 7.6);
     4. the order of the records: in B, all fidelity checks come before the first PRE_REPLAY; CALL_A_NOT_APPROPRIATE

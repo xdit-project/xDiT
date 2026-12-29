@@ -22,3 +22,30 @@ for cls in (BadStr, BadNotes, BadNote, BadCause):
 ```
 
 Output: `BadStr formatted 'BadStr: <exception str() failed>'`; `  str() raises RuntimeError`; `BadNotes formatted "Ignored error getting __notes__: RuntimeError('no notes')"`; `BadNote formatted '<note str() failed>'`; `BadCause raises RuntimeError`.
+
+Second probe (item: facts 5-7 of the description):
+
+```python
+import traceback
+def failing(name):
+    def get(self): raise RuntimeError(name)
+    return type("Bad" + name, (Exception,), {name: property(get)})("m")
+bad_text = SyntaxError("m")
+bad_text.filename, bad_text.lineno, bad_text.offset, bad_text.text = "f", 1, 1, 5
+names = ("__cause__", "__context__", "__suppress_context__", "__traceback__")
+def f(e): raise e
+group = ExceptionGroup("g", [ValueError("good"), failing("__cause__")])
+for error in (*map(failing, names), bad_text, group):
+    try: f(error)
+    except Exception as e:
+        for name, call in (
+            ("format_exception", lambda: traceback.format_exception(e)),
+            ("chain=False", lambda: traceback.format_exception(e, chain=False)),
+            ("format_tb", lambda: traceback.format_tb(e.__traceback__)),
+            ("format_tb, base", lambda: traceback.format_tb(BaseException.__traceback__.__get__(e))),
+        ):
+            try: print(type(e).__name__, name, "in f" in "".join(call()))
+            except Exception as e2: print(type(e).__name__, name, "raises", type(e2).__name__)
+```
+
+Output: `format_exception` and `chain=False` raise for all six exceptions (`AttributeError` for the `SyntaxError`, otherwise `RuntimeError`). `format_tb` prints `True`, but raises for `Bad__traceback__`. `format_tb, base` prints `True` for all six.

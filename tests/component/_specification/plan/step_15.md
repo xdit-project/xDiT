@@ -23,7 +23,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       (instance_a_2_5.md: 2.5.1.2).
    2. Q15.2: For a name that is not one of the six phase names, `start_phase()` raises `ValueError` to the caller before
       it changes the phase, the counter or the file. The error path of item: 6.1.8 does not apply (instance_a_2_5.md: 2.5.2).
-   3. Q15.3: If the format of the traceback raises, `end_with_exception()` writes the record `exception=<type>: <message>` without the key `traceback`, and prints
+   3. Q15.3: If `traceback.format_exception()` raises, `traceback=` and stderr get the reduced form of the traceback. If this form also raises, `end_with_exception()` writes the record `exception=<type>: <message>` without the key `traceback`, and prints
       `<type>: <message>` to stderr (instance_a_2_7.md: 2.7.2.1).
 6. **Scope and key invariants.**
    1. `RankLogWriter` (instance_a_2_5.md: 2.5):

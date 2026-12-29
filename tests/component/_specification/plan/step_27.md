@@ -8,7 +8,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    [instance_a_7.md](../instance_a_7.md): 7 and stays in one piece.
 2. **Prerequisites.** Steps 02 (`data_file_name()`), 12 (`replay_target()`), 15 (the writer, `end_with_exception()`),
    16 (`device.py`), 19 (`save_outputs()`), 20 (`read_inputs()`, `read_outputs()`, `compare_outputs()` and
-   `alignment_warnings()`), 24 (`ExtensionPoints`), 25 (`Capture`) and 23
+   `alignment_warnings()`), 24 (`ExtensionPoints`), 25 (`Capture`, `exception_texts()`, `Problem` and `problem_fields()`) and 23
    (gate: E23.4, E23.5, Q27.1). Gate entities and questions of earlier gates: E13.1 (the keys of the records) and
    E13.4 (Step 13), and E17.1 (Step 17).
 3. **Target files.**
@@ -106,8 +106,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `device.set_rng_states()` through the module object `device`, and it does not test `is_cpu_mode()` at these
       calls (instance_a_2_8.md: 2.8.3).
    10. `replay.py` imports no pytest. Its dependencies are those of its row in instance_a_2_3.md: 2.3.
-   11. This step does not implement: the check inside `alignment_warnings()` (Step 44); `InstanceB.cast_inputs_of_a()` and the deletion in
-       `dumped_call_settled()` (Steps 38 and 39); the barrier at the end of phase=replay (Step 28); the tests with
+   11. This step does not implement: the check inside `alignment_warnings()` (Step 44); the deletion in
+       `InstanceB.dumped_call_settled()` (Step 38) and `InstanceB.cast_inputs_of_a()` (Step 39); the barrier at the end of phase=replay (Step 28); the tests with
        `gloo` and two ranks (Steps 30, 48 and 49).
 7. **Estimated production code lines.** About 160. The procedure is cohesive, so the step stays in one piece.
 8. **Required tests.** The tests run in the test process on CPU, with stand-ins that the test makes: a replacement of
@@ -122,7 +122,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       REPLAY_CAST_FAILED; FIDELITY_EXCEPTION and REPLAY_EXCEPTION, from the call and from the synchronization of RL65.1;
       REPLAY_WRITE_FAILED; REPLAYED; CALL_A_NOT_APPROPRIATE with only the first part, with only the second part, and
       with both parts. Each failure record has `reason=` and `traceback=` (su_harness_tests_new_file.md: 24.2).
-      For an exception whose traceback format raises ([format-exception-failures.md](../_facts/format-exception-failures.md)), the record has no key `traceback`, and the
+      For an exception for which `traceback.format_exception()` raises ([format-exception-failures.md](../_facts/format-exception-failures.md)), `traceback=` has the stack (instance_a_2_7.md: 2.7.2.1), and the
       procedure continues as after each other failure.
    2. A failure of step 2 does not run step 4, and the barriers of steps 3 and 5 still run; a failure of step 4 runs
       step 5 (su_harness_tests_new_file.md: 24.2).

@@ -8,10 +8,11 @@ Keeping a caught exception after its `except` clause keeps the locals of the fun
 
 ## format-exception-failures.md
 
-`traceback.format_exception()` replaces a failing `__str__()` or note with a marker text, but it raises when reading `__cause__` raises.
+`traceback.format_exception()` replaces a failing `__str__()` or note with a marker text, but it raises when reading `__cause__` or `__context__` raises.
 
 1. Only the `<type>: <message>` text needs a fallback for a failing `__str__()`.
 2. A test triggers a failing traceback format with a raising `__cause__` property.
+3. A fallback for a failed format keeps the stack with `traceback.format_tb()`.
 
 ## failed-flush-partial-line.md
 

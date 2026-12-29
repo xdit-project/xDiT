@@ -65,7 +65,7 @@ This document defines the JSON text that the harness writes and reads, the recor
    5. CASE_CALLS_MISMATCH, only in the record of the current call of the rank ([instance_a_6_3.md](instance_a_6_3.md): 6.3.1-6.3.2).
 
    The records of the other statuses, and CRASHED and HANGED of a call (TD120.2.2), have no `reason=`.
-7. **Records with `traceback=`,** except when the format of the traceback fails (instance_a_2_7.md: 2.7.2.1):
+7. **Records with `traceback=`,** except when the format of the traceback fails, also in its reduced form (instance_a_2_7.md: 2.7.2.1):
    1. `exception=`;
    2. CALL_EXCEPTION ([instance_a_5_5.md](instance_a_5_5.md): 5.5.3);
    3. UNSUPPORTED of a call, only for an exception that is not a problem of the data, or for a call that has only audit issues (instance_a_5_5.md: 5.5.2);

@@ -16,6 +16,12 @@ from typing import NoReturn
 from harness.json_codec import encode_json
 from harness.names import rank_log_name
 
+Problem = tuple[str, str | None]
+"""The text of a problem for the rank log and the formatted traceback, or `None` if there is no traceback to show.
+
+Only texts: an exception object would keep the tensors of a call in memory (_facts/stored-exception-keeps-locals.md).
+"""
+
 PHASES = ("initialization", "loading", "run", "after_run", "replay", "cleanup")
 
 
@@ -130,19 +136,58 @@ def end_rank(code: int, writer: RankLogWriter | None = None) -> NoReturn:
         os._exit(code)
 
 
-def exception_texts(exception: BaseException) -> tuple[str, str | None]:
+def exception_texts(exception: BaseException) -> Problem:
     """Return the texts of `exception` for the rank log: `<type>: <message>` and the formatted traceback with the notes.
 
-    Never raises. The first text is only `<type>` if `str()` of the exception raises. The second one is `None` if the
-    format of the traceback raises (_facts/format-exception-failures.md); the record then has no `traceback`.
+    Never raises. The first text is only `<type>` if `str()` of the exception raises. If Python cannot format the
+    exception (_facts/format-exception-failures.md), the second text has only the stack, the first text and the notes.
+    It is `None` if that also fails.
     """
     text = type(exception).__name__
     with suppress(BaseException):
         text = f"{text}: {exception}"
     traceback_text = None
     with suppress(BaseException):
-        traceback_text = "".join(traceback.format_exception(exception))
+        try:
+            traceback_text = "".join(traceback.format_exception(exception))
+        except BaseException as error:
+            traceback_text = _reduced_traceback(exception, text, type(error).__name__)
     return text, traceback_text
+
+
+def _reduced_traceback(exception: BaseException, text: str, error_name: str) -> str:
+    """Return a traceback with only the stack of `exception`, `text` and the notes.
+
+    Everything else of the full format is missing, for example the causes and the exceptions of an `ExceptionGroup`.
+    `text` is `<type>: <message>`, and `error_name` is the type of the error of the full format.
+    """
+    # The descriptor of the base class, because the class of the exception can override the attribute.
+    stack = traceback.format_tb(BaseException.__traceback__.__get__(exception))
+    notes = []
+    # Without a note, the attribute does not exist. The notes before one that cannot be read stay.
+    with suppress(BaseException):
+        for note in exception.__notes__:
+            notes.append(f"{note}\n")
+    return "".join(
+        [
+            f"The full traceback cannot be formatted ({error_name}). "
+            "Only the stack, the message and the notes follow.\n",
+            "Traceback (most recent call last):\n",
+            *stack,
+            f"{text}\n",
+            *notes,
+        ]
+    )
+
+
+def problem_fields(problem: Problem, text_key: str = "reason") -> dict[str, object]:
+    """Return the fields of a record for `problem`: its text under `text_key`, and `traceback` if it has one."""
+    text, traceback_text = problem
+    fields = {text_key: text}
+    # A field that does not apply is absent and never null (files_new.md: 2.3).
+    if traceback_text is not None:
+        fields["traceback"] = traceback_text
+    return fields
 
 
 def end_with_exception(exception: BaseException, writer: RankLogWriter | None = None) -> NoReturn:
@@ -152,13 +197,10 @@ def end_with_exception(exception: BaseException, writer: RankLogWriter | None = 
     (instance_a_2_7.md: 2.7.3).
     """
     try:
-        text, traceback_text = exception_texts(exception)
-        fields = {"exception": text}
-        if traceback_text is not None:
-            fields["traceback"] = traceback_text
+        fields = problem_fields(exception_texts(exception), "exception")
         # stderr comes before the record, because a failed write of the record ends the process.
         with suppress(BaseException):
-            print(fields.get("traceback", f"{text}\n"), end="", file=sys.stderr)
+            print(fields.get("traceback", f"{fields['exception']}\n"), end="", file=sys.stderr)
         with suppress(BaseException):
             if writer is not None and not writer.closed:
                 writer.write(fields)

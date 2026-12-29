@@ -16,15 +16,7 @@ from harness.data_files import INPUTS_CONTENT_ID, OUTPUTS_CONTENT_ID, Unsupporte
 from harness.extension_points import AuditIssues, ExtensionPoints
 from harness.json_codec import encode_json
 from harness.names import check_basename_length, data_file_name
-from harness.rank_log import RankLogWriter, end_with_exception, exception_texts
-
-
-Problem = tuple[str, str | None]
-"""The reason why the harness cannot use a call, and the formatted traceback or `None`.
-
-Only texts: an exception object would keep the tensors of the call in memory
-(_facts/stored-exception-keeps-locals.md).
-"""
+from harness.rank_log import Problem, RankLogWriter, end_with_exception, exception_texts, problem_fields
 
 
 def run_phase(
@@ -69,8 +61,7 @@ def run_phase(
         points.close_audit_issues(issues)
         problem = issues.combine(None)
         if problem is not None:
-            text, traceback_text = problem
-            writer.write({"audit_issues": text, **_traceback_field(traceback_text)})
+            writer.write(problem_fields(problem, "audit_issues"))
     return capture, tracker, set(unresolvable)
 
 
@@ -219,7 +210,7 @@ class Capture:
                 except Exception as e:
                     problem = _save_problem(e)
         if problem is not None:
-            self._write_end(call, "UNSUPPORTED", _problem_fields(problem))
+            self._write_end(call, "UNSUPPORTED", problem_fields(problem))
             return
         self._write_end(call, "DUMPED", {"files": _files_field(call.basenames)})
         self.replay_list.append(call.call_id)
@@ -229,7 +220,7 @@ class Capture:
         if call.inputs_problem is not None:
             text = f"{text}; inputs not saved: {call.inputs_problem[0]}"
         problem = call.audit_issues.combine((text, traceback_text))
-        self._write_end(call, "CALL_EXCEPTION", _problem_fields(problem))
+        self._write_end(call, "CALL_EXCEPTION", problem_fields(problem))
         # After the record, because this can hang on a broken device. An exception ends the rank (RL65.2).
         device.synchronize()
 
@@ -256,13 +247,3 @@ def _save_problem(exception: Exception) -> Problem:
 def _files_field(basenames: tuple[str, str]) -> list[list[str]]:
     """Return the value of `files=`: the list of the inputs files and the list of the outputs files (RL60.1)."""
     return [[basename] for basename in basenames]
-
-
-def _problem_fields(problem: Problem) -> dict[str, object]:
-    reason, traceback_text = problem
-    return {"reason": reason, **_traceback_field(traceback_text)}
-
-
-def _traceback_field(traceback_text: str | None) -> dict[str, object]:
-    # A field that does not apply is absent and never null (files_new.md: 2.3).
-    return {} if traceback_text is None else {"traceback": traceback_text}

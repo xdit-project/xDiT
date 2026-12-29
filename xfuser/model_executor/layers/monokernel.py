@@ -52,23 +52,67 @@ def monokernel_profiles() -> tuple[str, ...]:
     return tuple(ATTENTION_A2A_PROFILES)
 
 
+def _gather_failures(error: Optional[str], group=None) -> Optional[str]:
+    """Every rank's ``error`` in ``group`` as one message, or None where no rank has one. Collective
+    where torch.distributed is initialized, so that every rank raises together rather than one
+    rank raising while its peers wait for it in the next collective."""
+    import torch.distributed as dist
+
+    if not dist.is_initialized():
+        return error
+    errors = [None] * dist.get_world_size(group)
+    dist.all_gather_object(errors, error, group=group)
+    return "; ".join(f"rank {rank}: {message}" for rank, message in enumerate(errors) if message is not None) or None
+
+
 def require_pre_attention_monokernel() -> None:
-    if not monokernel_profiles():
+    """Collective: raise on every rank where any rank lacks AITER's pre-attention monokernel."""
+    error = None if monokernel_profiles() else "aiter.ops.flydsl.pre_attention_monokernel does not import"
+    failures = _gather_failures(error)
+    if failures:
         raise RuntimeError(
             "--pre_attention_monokernel needs AITER's pre-attention monokernel "
-            "(aiter.ops.flydsl.pre_attention_monokernel)"
+            f"(aiter.ops.flydsl.pre_attention_monokernel): {failures}"
         )
 
 
+# What --post_attention_monokernel calls in AITER, by module.
+_POST_ATTENTION_AITER = (
+    (
+        "aiter.ops.flydsl.a6w6_host_ops",
+        ("a6w6_host_ops_unsupported", "a6w6_host_linear", "a6w6_host_linear_to_a", "norm_quant"),
+    ),
+    (
+        "aiter.ops.flydsl.post_attention_monokernel",
+        ("PostAttentionMonokernel", "post_attention_monokernel_unsupported"),
+    ),
+    ("aiter.ops.flydsl.pre_attention_monokernel", ("host_weight_order",)),
+)
+
+
+def _post_attention_aiter_missing() -> Optional[str]:
+    """What this rank's AITER lacks of the post-attention stack, or why its host ops cannot run here; None if nothing."""
+    import importlib
+
+    for name, functions in _POST_ATTENTION_AITER:
+        try:
+            module = importlib.import_module(name)
+        except ImportError as error:
+            return f"{name} does not import: {error}"
+        missing = [function for function in functions if not hasattr(module, function)]
+        if missing:
+            return f"{name} lacks {', '.join(missing)}"
+    return importlib.import_module("aiter.ops.flydsl.a6w6_host_ops").a6w6_host_ops_unsupported()
+
+
 def require_post_attention_monokernel() -> None:
-    try:
-        from aiter.ops.flydsl.a6w6_host_ops import a6w6_host_linear  # noqa: F401
-        from aiter.ops.flydsl.post_attention_monokernel import PostAttentionMonokernel  # noqa: F401
-    except ImportError as error:
+    """Collective: raise on every rank where any rank lacks AITER's post-attention stack."""
+    failures = _gather_failures(_post_attention_aiter_missing())
+    if failures:
         raise RuntimeError(
-            "--post_attention_monokernel needs AITER's post-attention monokernel "
-            "(aiter.ops.flydsl.post_attention_monokernel, aiter.ops.flydsl.a6w6_host_ops)"
-        ) from error
+            "--post_attention_monokernel needs AITER's post-attention monokernel and A6W6 host ops "
+            f"(aiter.ops.flydsl.post_attention_monokernel, aiter.ops.flydsl.a6w6_host_ops): {failures}"
+        )
 
 
 def rope_tables(freqs_cos: torch.Tensor, freqs_sin: torch.Tensor, head_dim: int):
@@ -209,11 +253,24 @@ def _post_session(rows, heads_local, out_features):
     key = (id(group), rows, heads_local, out_features)
     session = _POST_SESSIONS.get(key)
     if session is None:
-        from aiter.ops.flydsl.post_attention_monokernel import PostAttentionMonokernel
+        from aiter.ops.flydsl.post_attention_monokernel import (
+            PostAttentionMonokernel,
+            post_attention_monokernel_unsupported,
+        )
 
+        world = get_ulysses_parallel_world_size()
+        reason = post_attention_monokernel_unsupported(
+            world_size=world, rows=rows, heads_local=heads_local, out_features=out_features
+        )
+        failures = _gather_failures(reason, group)
+        if failures:
+            raise RuntimeError(
+                f"AITER's post-attention monokernel refuses {rows} rows per rank, {heads_local} heads per rank "
+                f"and {out_features} output features: {failures}"
+            )
         session = PostAttentionMonokernel(
             rank=get_ulysses_parallel_rank(),
-            world_size=get_ulysses_parallel_world_size(),
+            world_size=world,
             rows=rows,
             heads_local=heads_local,
             out_features=out_features,

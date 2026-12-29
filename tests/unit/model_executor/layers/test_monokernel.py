@@ -311,6 +311,69 @@ def test_post_attention_monokernel_fails_fast_without_aiters_monokernel(monkeypa
         monokernel.require_post_attention_monokernel()
 
 
+def _post_attention_aiter(monkeypatch, **missing):
+    """AITER's post-attention stack as stubs, without the functions named in ``missing``."""
+    for name, functions in monokernel._POST_ATTENTION_AITER:
+        stubs = {function: lambda **_: None for function in functions if function not in missing}
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace(**stubs))
+
+
+def test_post_attention_monokernel_checks_everything_it_calls_in_aiter(monkeypatch):
+    _post_attention_aiter(monkeypatch)
+    monokernel.require_post_attention_monokernel()
+
+    _post_attention_aiter(monkeypatch, norm_quant=True)
+    with pytest.raises(RuntimeError, match="aiter.ops.flydsl.a6w6_host_ops lacks norm_quant"):
+        monokernel.require_post_attention_monokernel()
+
+    _post_attention_aiter(monkeypatch, host_weight_order=True)
+    with pytest.raises(RuntimeError, match="aiter.ops.flydsl.pre_attention_monokernel lacks host_weight_order"):
+        monokernel.require_post_attention_monokernel()
+
+
+def test_every_rank_raises_where_one_rank_lacks_the_post_attention_stack(monkeypatch):
+    """This rank has the stack and its peer does not: both raise, rather than this one waiting for the peer."""
+    import torch.distributed as dist
+
+    _post_attention_aiter(monkeypatch)
+    monkeypatch.setattr(dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(dist, "get_world_size", lambda group=None: 2)
+
+    def all_gather_object(out, error, group=None):
+        out[:] = [error, "aiter.ops.flydsl.a6w6_host_ops lacks norm_quant"]
+
+    monkeypatch.setattr(dist, "all_gather_object", all_gather_object)
+
+    with pytest.raises(RuntimeError, match="rank 1: aiter.ops.flydsl.a6w6_host_ops lacks norm_quant"):
+        monokernel.require_post_attention_monokernel()
+
+
+def test_post_attention_session_is_refused_before_it_is_built(monkeypatch):
+    from xfuser.core import distributed
+
+    asked = []
+
+    def unsupported(**shape):
+        asked.append(shape)
+        return "rows per rank must be a positive multiple of 256, got 9344"
+
+    def build(**_):
+        raise AssertionError("a refused session is not built")
+
+    aiter = SimpleNamespace(PostAttentionMonokernel=build, post_attention_monokernel_unsupported=unsupported)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.post_attention_monokernel", aiter)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: object())
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: 8)
+    monkeypatch.setattr(monokernel, "_POST_SESSIONS", {})
+
+    with pytest.raises(RuntimeError, match="refuses 9344 rows per rank.*multiple of 256, got 9344"):
+        monokernel._post_session(9344, 5, 5120)
+
+    assert asked == [dict(world_size=8, rows=9344, heads_local=5, out_features=5120)]
+    assert monokernel._POST_SESSIONS == {}
+
+
 class _StubInt8Linear(torch.nn.Module):
     def __init__(self, in_features, out_features, bias=True, device=None, dtype=None):
         super().__init__()
@@ -398,9 +461,8 @@ def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
             calls.append(args)
             return torch.zeros(rows, n, dtype=torch.bfloat16)
 
-    monkeypatch.setitem(
-        sys.modules, "aiter.ops.flydsl.post_attention_monokernel", SimpleNamespace(PostAttentionMonokernel=Session)
-    )
+    aiter = SimpleNamespace(PostAttentionMonokernel=Session, post_attention_monokernel_unsupported=lambda **_: None)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.post_attention_monokernel", aiter)
     monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: group)
     monkeypatch.setattr(distributed, "get_ulysses_parallel_rank", lambda: 3)
     monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: world)

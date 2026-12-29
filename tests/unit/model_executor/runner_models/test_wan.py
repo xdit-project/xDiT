@@ -23,6 +23,25 @@ def _build(model_name="Wan2.1-T2V-1.3B", **config):
     return MODEL_REGISTRY[model_name](xFuserArgs(model=model_name, **config))
 
 
+@pytest.fixture
+def cpu_gemm_probes(monkeypatch):
+    """The runner's GEMM checks as on a CPU host, whatever GPU this host has: the MXFP6 runners
+    below are refused on CUDA and on ROCm without AITER."""
+    from xfuser.model_executor.models.runner_models import base_model
+
+    monkeypatch.setattr(base_model, "_is_cuda", lambda: False)
+    monkeypatch.setattr(base_model, "_is_hip", lambda: False)
+
+
+_POST_ATTENTION = dict(
+    ulysses_degree=8,
+    attention_backend="aiter_fp8",
+    gemm_quantization="fp6",
+    pre_attention_monokernel=True,
+    post_attention_monokernel=True,
+)
+
+
 @pytest.mark.parametrize(
     "parallel",
     [
@@ -124,6 +143,7 @@ def test_int8_gemms_are_rejected_for_unvalidated_wan_runners():
         _build("Wan2.1-T2V", gemm_quantization="int8")
 
 
+@pytest.mark.usefixtures("cpu_gemm_probes")
 def test_monokernel_is_enabled_for_wan22_t2v():
     _build(
         "Wan2.2-T2V",
@@ -134,6 +154,7 @@ def test_monokernel_is_enabled_for_wan22_t2v():
     )
 
 
+@pytest.mark.usefixtures("cpu_gemm_probes")
 @pytest.mark.parametrize("model_name", ["Wan2.1-I2V", "Wan2.2-I2V"])
 def test_monokernel_is_rejected_for_unvalidated_wan_runners(model_name):
     with pytest.raises(ValueError, match="does not support pre_attention_monokernel"):
@@ -202,21 +223,15 @@ def test_wan22_compile_warmup_runs_the_full_schedule_under_vsa(model_name, backe
     assert (model._compile_warmup_steps({"num_inference_steps": 40}) is None) == full_cycle
 
 
+@pytest.mark.usefixtures("cpu_gemm_probes")
 @pytest.mark.parametrize("text_kv_cache", [False, True])
 def test_post_attention_monokernel_is_enabled_for_wan22_t2v(text_kv_cache):
-    runner = _build(
-        "Wan2.2-T2V",
-        ulysses_degree=8,
-        attention_backend="aiter_fp8",
-        gemm_quantization="fp6",
-        pre_attention_monokernel=True,
-        post_attention_monokernel=True,
-        text_kv_cache=text_kv_cache,
-    )
+    runner = _build("Wan2.2-T2V", **_POST_ATTENTION, text_kv_cache=text_kv_cache)
 
     assert runner._prefer_blockwise_compile()
 
 
+@pytest.mark.usefixtures("cpu_gemm_probes")
 def test_wan22_t2v_compiles_whole_transformers_without_the_post_attention_monokernel(monkeypatch):
     monkeypatch.delenv("XDIT_BLOCKWISE_COMPILE", raising=False)
     runner = _build(

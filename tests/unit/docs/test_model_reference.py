@@ -15,11 +15,12 @@ def test_collect_models_groups_aliases_and_keeps_distinct_adapters():
 
     class BaseAdapter:
         capabilities = Capabilities()
-        settings = SimpleNamespace(model_output_type="image", step_cache_config={"dbcache": None})
+        settings = SimpleNamespace(model_output_type="image", step_cache_config={"dbcache": None}, tiny_vae=None)
         min_diffusers_version = "source"
 
     class GuidedAdapter(BaseAdapter):
         capabilities = Capabilities(use_cfg_parallel=True)
+        settings = SimpleNamespace(model_output_type="image", step_cache_config={"dbcache": None}, tiny_vae="taef2")
 
     entries = collect_models(
         {"org/base": BaseAdapter, "Base": BaseAdapter, "Guided": GuidedAdapter},
@@ -41,6 +42,8 @@ def test_collect_models_groups_aliases_and_keeps_distinct_adapters():
     assert entries[1].inputs == "Text + image"
     assert entries[0].output == "image"
     assert entries[1].output == "video + audio"
+    assert "| [Base](#model-base) | — | — | — | — | — | — | — | — | — |" in render_models(entries)
+    assert "| [Guided](#model-guided) | — | — | — | — | — | — | — | — | `taef2` |" in render_models(entries)
 
 
 def test_render_models_preserves_support_and_escapes_names():
@@ -88,7 +91,7 @@ def test_collect_models_resolves_alias_presets_without_changing_class_settings()
 
     class Adapter:
         capabilities = Capabilities()
-        settings = SimpleNamespace(model_output_type="video", step_cache_config={"dbcache": None})
+        settings = SimpleNamespace(model_output_type="video", step_cache_config={"dbcache": None}, tiny_vae=None)
         min_diffusers_version = None
 
         def __init__(self, config):

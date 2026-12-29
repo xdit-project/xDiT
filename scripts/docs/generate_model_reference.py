@@ -31,6 +31,7 @@ class ModelEntry:
     capabilities: Mapping[str, bool]
     cache_methods: tuple[str, ...]
     inputs: str = "Not declared"
+    tiny_vae_codecs: tuple[str, ...] = ()
 
 
 def resolve_model_settings(model: type, config: object) -> object:
@@ -80,6 +81,7 @@ def collect_models(
                 capabilities=asdict(model.capabilities),
                 cache_methods=tuple(sorted(methods)),
                 inputs=io["input"] if model_io is not None else "Not declared",
+                tiny_vae_codecs=tuple(sorted({setting.tiny_vae for setting in settings if setting.tiny_vae})),
             )
         )
     return sorted(entries, key=lambda entry: (entry.name.casefold(), entry.name))
@@ -175,9 +177,10 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
             "[GEMM formats](quantization.md) apply to declared linear-layer targets,",
             "not the entire model. Text FP8 is a separate opt-in for supported encoders.",
             "[VAE tiling and slicing](../methods/parallel_vae.md) are independent memory controls.",
+            "Tiny VAE lists the codec available with [`--use_tiny_vae`](cli.md).",
             "",
-            "| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text FP8 | Tiling | Slicing |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text FP8 | Tiling | Slicing | Tiny VAE |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
     precision_flags = (
@@ -192,7 +195,8 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
     )
     for index, entry in enumerate(entries):
         values = [_int8(entry) if flag == "use_int8_gemms" else _flag(entry, flag) for flag in precision_flags]
-        lines.append("| " + " | ".join([_model_link(entry, index), *values]) + " |")
+        codecs = ", ".join(_code(codec) for codec in entry.tiny_vae_codecs) or "—"
+        lines.append("| " + " | ".join([_model_link(entry, index), *values, codecs]) + " |")
     lines.extend(
         [
             "",

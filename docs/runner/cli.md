@@ -118,6 +118,8 @@ enable a setting and their `--no-...` spellings disable it.
 | <a id="-vae_tile_overlap_width"></a><a id="--vae_tile_overlap_width"></a>`--vae_tile_overlap_width` `INT` | `None` | Exact VAE tile overlap along the width axis, in output pixels. Requires --enable\_tiling. Must be used with --vae\_tile\_overlap\_height. Height and width may differ; use 0 for an inactive strip axis. |
 | <a id="-use_vae_channels_last_format"></a><a id="--use_vae_channels_last_format"></a>`--use_vae_channels_last_format` | `False` | Use channels last memory format for the VAE. |
 | <a id="-vae_dtype"></a><a id="--vae_dtype"></a>`--vae_dtype` `{bf16,fp32}` | `None` | Load the VAE in this dtype instead of the model's default. Faster in bf16, at some image fidelity. Only for models that list it. |
+| <a id="-use_tiny_vae"></a><a id="--use_tiny_vae"></a>`--use_tiny_vae` | `False` | Use a Tiny VAE for encoding and decoding on supported models. Incompatible with --use\_parallel\_vae, --enable\_tiling, --vae\_tile\_\* and --enable\_slicing. Downloads pinned MIT-licensed checkpoints and caches them under $HF\_HOME. Set HF\_HUB\_OFFLINE=1 or TRANSFORMERS\_OFFLINE=1 to require cached weights. |
+| <a id="-tiny_vae_variant"></a><a id="--tiny_vae_variant"></a>`--tiny_vae_variant` `TEXT` | `None` | Tiny VAE variant (requires --use\_tiny\_vae). All codecs support standard. The tinier variant is available for taeqi2\_1 (Qwen-Image 2.1). The super variant is available for taehv1\_5 and taew2\_2 and is selected by default for those codecs. Other codecs default to standard. |
 
 ## Compilation and GEMM quantization
 

@@ -72,6 +72,8 @@ def _category(action: argparse.Action) -> str:
     }:
         return "Loading and CPU offload"
     if name.startswith(("vae_", "use_vae_")) or name in {
+        "use_tiny_vae",
+        "tiny_vae_variant",
         "use_parallel_vae",
         "parallel_vae_impl",
         "parallel_vae_halo",

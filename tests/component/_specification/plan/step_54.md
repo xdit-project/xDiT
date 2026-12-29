@@ -3,7 +3,7 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4_launcher.md).
 
 1. **Type and goal.** `code`. Change `harness/terminal.py` only where the definitions of E52.3, E52.4 and E52.7
-   need it, and keep every guarantee of the prototype ([requirements_HL.md](../requirements_HL.md): HL130).
+   need it, correct the code problems of item: 6.7, and keep every guarantee of the prototype ([requirements_HL.md](../requirements_HL.md): HL130).
 2. **Prerequisites.** Steps 29 (the tests of `run_torchrun()`, for item: 8.4), 52 (E52.3, E52.4, E52.7), 53.
 3. **Target files.**
    1. `xDiT/tests/component/harness/terminal.py` (mandated: [harness_tests.md](../harness_tests.md): 7.2).
@@ -28,11 +28,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       supervisor, if any.
    4. Each change keeps the guarantees of [step_53.md](step_53.md): 6.2 and the rule of step_53.md: 6.3 (HL130;
       su_prototype_changes.md: 5).
-   5. If the definitions of E52.3, E52.4 and E52.7 need no change of `terminal.py`, the step has no code. The
-      implementing agent tells the user and proposes to close the step as "not needed".
+   5. If the definitions of E52.3, E52.4 and E52.7 need no change of `terminal.py`, the step has only the corrections of item: 6.7 and the tests of item: 8.5-8.8.
+      The implementing agent tells the user.
    6. Not in this step: the use of the interfaces by the launcher (Step 58) and by the configuration fixture
       (Step 76).
-7. **Estimated production code lines.** 0 to about 80: about 30 to 50 for a stop interface, about 15 to 30 for a
+   7. **Code problems to correct.** They are in the module that Step 53 copies from the prototype.
+      1. **An exception during the start of the supervisor skips the cleanup.** `run_in_pty()` starts the supervisor with `subprocess.Popen()`, but the `try` block that calls `_stop_supervisor()` starts a few statements later ([terminal.py:88-107](../../harness/terminal.py#L88-L107)). If an exception, for example `KeyboardInterrupt` from Ctrl+C, occurs after `Popen()` made the supervisor process and before this `try` block, `run_in_pty()` raises and does not stop the supervisor. The program and its descendants then stay alive until the program ends or the calling thread ends. This breaks the contract in the docstring: the whole tree is stopped before the exception propagates. Most of this time is inside `Popen()`, where the caller has no `Popen` object yet. Thus a `try` block around `Popen()` is not sufficient ([popen-interrupt-leaks-child.md](../_facts/popen-interrupt-leaks-child.md): facts 2-3, consequence 1).
+      2. **The docstring of `run_in_pty()` is wrong about ignored signals.** It says that the program starts with default signal dispositions, "except the ones that the caller ignores" ([terminal.py:66-67](../../harness/terminal.py#L66-L67)). But the program always gets the default dispositions of SIGPIPE and SIGXFSZ, also if the caller ignores them, because the supervisor resets them ([terminal.py:221](../../harness/terminal.py#L221)). This behavior is intended: correct the docstring, not the code.
+      3. **A live process can count as dead.** If the main thread of a process ended and another thread still runs, Linux shows the state `Z` for the process. `_live_descendants()` treats each process in this state as dead ([terminal.py:305-313](../../harness/terminal.py#L305-L313)), so `run_in_pty()` can return or raise while the process runs ([zombie-leader-live-threads.md](../_facts/zombie-leader-live-threads.md): facts 1-3). This breaks the contract in the docstring: the program and all its descendants are dead. The correction treats a process as dead only by the rule of zombie-leader-live-threads.md: consequence 1. `_alive()` of `test_terminal.py` has the same defect and gets the same correction. The docstring of `_forward_output()` must agree with the corrected behavior.
+7. **Estimated production code lines.** A few to about 80: a few lines or more for item: 6.7.1, depending on its design, a few lines for item: 6.7.3, about 30 to 50 for a stop interface, about 15 to 30 for a
    reason channel through the supervisor, and a few lines for the grace period.
 8. **Required tests.**
    1. All tests of Step 53 pass with their assertions. One exception: if `DEFAULT_GRACE_PERIOD` changes, the test of
@@ -44,8 +48,18 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    3. For a reason channel: the caller gets the reason of a program that exits with a nonzero status, separate from
       the output of the program, and the output on the pseudo-terminal stays complete.
    4. The tests of `run_torchrun()` ([step_29.md](step_29.md): 8.3, 8.6-8.7, 8.9) pass with the changed module.
+   5. For item: 6.7.1: if a signal handler raises an exception during the start of the supervisor, the program and its descendants are dead when `run_in_pty()` raises. The test covers a signal inside `Popen()` after the supervisor process exists, and a signal after `Popen()` returned.
+   6. For item: 6.7.3: a descendant whose main thread ended and whose other thread still runs is dead when `run_in_pty()` returns.
+   7. A descendant that is alive when the program ends gets SIGTERM before SIGKILL: it handles SIGTERM, writes a file and ends, and the file exists when `run_in_pty()` returns.
+   8. Behavior of `run_in_pty()` and of the supervisor:
+      1. The program gets the given `env` and starts in the given `cwd`.
+      2. stdin of the program is `/dev/null`, also if stdin of the caller is open and has data.
+      3. During a stop, a process that writes more than the terminal buffer holds is not blocked: it finishes its writes and its own shutdown before the grace period ends.
+      4. If the supervisor gets SIGKILL while a descendant holds the terminal open, `run_in_pty()` raises `RuntimeError` and does not wait for the end of the descendant. The test stops the descendant itself.
+      5. If the parent of the supervisor is already dead when the supervisor starts, the supervisor does not start the program.
+      6. The program does not inherit the status pipe: its only inherited descriptors are 0, 1 and 2.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_terminal.py <harness tests>/test_instance_runs.py`, from the directory and with the import mechanism
       of E01.1.
-   2. Checklist: each change maps to a location of E52.3, E52.4 or E52.7; no guarantee of the prototype is weaker;
+   2. Checklist: each change maps to a location of E52.3, E52.4 or E52.7, or to item: 6.7; no guarantee of the prototype is weaker;
       the module imports only the standard library.

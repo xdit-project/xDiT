@@ -135,3 +135,26 @@ torchrun ends with the exit code 1 for each failed rank, whatever exit code or s
 
 1. A test through torchrun cannot verify the exact exit code of a rank.
 2. The launcher needs the rank logs to find the cause of a failure.
+
+## zombie-leader-live-threads.md
+
+A process whose main thread ended shows state `Z` while its other threads run, and the supervisor of `run_in_pty()` then leaves it alive.
+
+1. Code that checks for dead processes also reads the states of all threads.
+2. `run_in_pty()` can return, or raise `RuntimeError`, while a descendant is alive.
+3. A test that reads only the process state misses the defect.
+4. GPU memory can possibly still be in use after such a check (not tested).
+
+## popen-interrupt-leaks-child.md
+
+An exception from a signal handler inside `subprocess.Popen()` leaves the child alive, and the caller has no object to stop it.
+
+1. A `try` block around `Popen()` does not make Ctrl+C safe.
+2. A test that raises after `Popen()` returned misses almost all cases.
+
+## ignored-sigchld-hides-status.md
+
+`run_in_pty()` never returns if the calling process inherited "ignore" for SIGCHLD.
+
+1. Code that waits for children sets SIGCHLD to its default first.
+2. A hang after the program ended can come from the parent of the session.

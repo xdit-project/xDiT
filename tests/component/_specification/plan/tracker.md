@@ -83,7 +83,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | Step | Type | Title | Prerequisites | Gate | Status |
 |---|---|---|---|---|---|
 | [52](step_52.md) | gate | Specification gate: launcher contract | - | - | pending |
-| [53](step_53.md) | code | `terminal.py`: port of the prototype with its tests | 01, 02 | 01 | pending |
+| [53](step_53.md) | code | `terminal.py`: port of the prototype with its tests | 01, 02 | 01 | done |
 | [54](step_54.md) | code | `terminal.py`: adaptations | 29, 52, 53 | 52 | pending |
 | [55](step_55.md) | code | Launcher pre-flight checks and environment | 05, 13, 14, 23, 29, 32, 37 (if E32.5), 52 | 13, 23, 32, 52 | pending |
 | [56](step_56.md) | code | Deadline monitor ([requirements_TD.md](../requirements_TD.md): TD100, RL70) | 02, 36, 37, 52 | 36, 52 | pending |

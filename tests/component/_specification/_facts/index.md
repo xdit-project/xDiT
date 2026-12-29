@@ -83,6 +83,9 @@ To add facts, first read and follow `_rules.md`.
 - pty-timeout-status.md — false timeout from exit 124 or -9, `run_in_pty()` elapsed time includes child cleanup, testing timer expiration
 - timeout-kill-after.md — zero grace disables SIGKILL and can hang supervisor, negative delay prevents launch, driver exit status for negative subprocess results
 - torchrun-rank-exit-code.md — torchrun exits with 1 for each rank failure, test cannot verify rank exit code or signal
+- zombie-leader-live-threads.md — process in state `Z` still runs, `/proc/<pid>/stat` check for dead processes, descendant or GPU memory left after cleanup, `RuntimeError` of `run_in_pty()` that processes hold the terminal open, test of a stop
+- popen-interrupt-leaks-child.md — Ctrl+C or a raising signal handler during `subprocess.Popen()`, child left alive despite `try`, testing the interrupt
+- ignored-sigchld-hides-status.md — `run_in_pty()` or a wait for children hangs after the program ended, SIGCHLD ignored by the parent of the session
 
 ## [precision](topics/precision.md) — Cast weights and audit dtypes
 

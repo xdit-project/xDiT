@@ -236,7 +236,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       5. User decisions: none.
 4. **Single-step questions.**
    1. Step 53: none.
-   2. Step 54: none. Its content follows from E52.3, E52.4 and E52.7.
+   2. Step 54: none. Its content follows from E52.3, E52.4 and E52.7, and step_54.md: 6.7.
    3. Step 55:
       1. **Q55.1.** What is the reason of the launcher failure for an exit of the argument parser? Evidence: HL120
          and su_processes.md: 9.6 say that the exit is a launcher failure

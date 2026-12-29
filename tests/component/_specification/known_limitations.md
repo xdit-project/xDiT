@@ -152,3 +152,5 @@ These limitations have no future work item. Follow a title for the full descript
 ## 64 [Some torchrun shutdown timeouts make the grace period unsuitable](known_limitations/64.md)
 
 ## 65 [A pipeline or component that leaves its own `TorchDispatchMode` active keeps the dtype audit of B active after its end](known_limitations/65.md)
+
+## 66 [`run_in_pty()` hangs without a message if its caller ignores SIGCHLD](known_limitations/66.md)

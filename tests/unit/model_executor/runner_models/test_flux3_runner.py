@@ -321,68 +321,16 @@ def test_the_distilled_model_runs_one_forward_per_step(build_flux3):
     assert build_flux3()._calculate_hybrid_attention_step_multiplier({"guidance_scale": None}) == 1
 
 
-@pytest.mark.parametrize(
-    ("variable", "autotune", "sdma", "seen", "message"),
-    [
-        ("1", False, False, None, "3 of 3 blocks LayerNorm-modulate and FP8-quantize their input in one kernel."),
-        ("1", False, True, {"deterministic": True}, "3 of 3 blocks"),
-        ("1", True, False, "unasked", "the others do not: --inductor_autotune_reductions is set."),
-        ("0", False, False, "unasked", None),
-        (None, False, False, "unasked", None),
-    ],
-    ids=["set", "set-with-the-overlap", "autotuned", "off", "unset"],
-)
-def test_the_fp8_input_kernel_is_set_up_before_compilation(
-    build_flux3, monkeypatch, variable, autotune, sdma, seen, message
-):
-    """XFUSER_FLUX3_LN_MOD_FP8=1: with the options the transformer compiles with, before the blocks are compiled."""
-    from xfuser.model_executor.models.runner_models import base_model, flux3
+def test_the_blocks_take_the_fp8_input_kernel_after_cpu_offload_is_set_up(build_flux3, monkeypatch):
+    """A block with an offload hook keeps its forward, so the hooks come first."""
+    from xfuser.model_executor.models.runner_models import base_model
     from xfuser.model_executor.models.transformers import transformer_flux3
 
-    if variable is None:
-        monkeypatch.delenv("XFUSER_FLUX3_LN_MOD_FP8", raising=False)
-    else:
-        monkeypatch.setenv("XFUSER_FLUX3_LN_MOD_FP8", variable)
-    model = build_flux3("FLUX.3-image-klein-base")
-    monkeypatch.setattr(model.config, "inductor_autotune_reductions", autotune)
-    blocks = [object() for _ in range(3)]
-    transformer = SimpleNamespace(
-        txt_mode_blocks=blocks[:1],
-        mode_blocks={"image": blocks[1:2], "image_cond": []},
-        single_transformer_blocks=blocks[2:],
-    )
-    model.pipe = SimpleNamespace(transformer=transformer)
-    steps, logged = [], []
-    monkeypatch.setattr(model, "_get_compile_mode", lambda: "reduce-overhead")
-    monkeypatch.setattr(flux3.usp_sdma, "uses_sdma", lambda: sdma)
-    monkeypatch.setattr(
-        flux3.usp_sdma, "compile_kwargs", lambda mode, module: {"mode": None, "options": {"deterministic": True}}
-    )
-    monkeypatch.setattr(
-        transformer_flux3, "use_fp8_input_kernel", lambda b, options: steps.append((b, options)) or (len(b), None)
-    )
-    monkeypatch.setattr(base_model.xFuserModel, "_compile_model", lambda self, input_args: steps.append("compile"))
-    monkeypatch.setattr(flux3, "log", lambda text, **kwargs: logged.append(text))
-    monkeypatch.setattr(flux3.logger, "warning", logged.append)
+    model, steps = build_flux3(), []
+    model.pipe = SimpleNamespace(transformer="transformer")
+    monkeypatch.setattr(base_model.xFuserModel, "_enable_options", lambda self: steps.append("offload"))
+    monkeypatch.setattr(transformer_flux3, "use_fp8_input_kernel", lambda transformer: steps.append(transformer) or 3)
 
-    model._compile_model({})
+    model._enable_options()
 
-    assert steps == ([] if seen == "unasked" else [(blocks, seen)]) + ["compile"]
-    assert [message in text for text in logged] == ([] if message is None else [True])
-
-
-@pytest.mark.parametrize("compiled", [False, True])
-def test_the_fp8_input_kernel_warns_without_torch_compile(build_flux3, monkeypatch, compiled):
-    from xfuser.model_executor.models.runner_models import base_model, flux3
-
-    monkeypatch.setenv("XFUSER_FLUX3_LN_MOD_FP8", "1")
-    model = build_flux3("FLUX.3-image-klein-base")
-    monkeypatch.setattr(model.config, "use_torch_compile", compiled)
-    monkeypatch.setattr(model, "_expose_transformer_signature", lambda: None)
-    monkeypatch.setattr(base_model.xFuserModel, "_post_load_and_state_initialization", lambda self, input_args: None)
-    logged = []
-    monkeypatch.setattr(flux3.logger, "warning", logged.append)
-
-    model._post_load_and_state_initialization({})
-
-    assert ["does nothing without --use_torch_compile" in text for text in logged] == ([] if compiled else [True])
+    assert steps == ["offload", "transformer"]

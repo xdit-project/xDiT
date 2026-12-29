@@ -13,10 +13,9 @@ from xfuser.core.spectral_progressive_diffusion.hooks import (
     current_grid_metadata,
     patch_token_cells,
 )
-from xfuser.core.utils.runner_utils import log, logger, resize_and_crop_image
+from xfuser.core.utils.runner_utils import log, resize_and_crop_image
 from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.cache.presets import CacheDitAdapterConfig, DBCachePreset, DBCacheSettings
-from xfuser.model_executor.layers import fp8_per_token_ln_modulate, usp_sdma
 from xfuser.model_executor.models.runner_models.base_model import (
     DIFFUSERS_FROM_SOURCE,
     DefaultInputValues,
@@ -161,44 +160,15 @@ class _Flux3Model(xFuserModel):
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
         self._expose_transformer_signature()
-        if fp8_per_token_ln_modulate.requested() and not self.config.use_torch_compile:
-            logger.warning(f"{fp8_per_token_ln_modulate.GATE} is set, but does nothing without --use_torch_compile.")
 
-    def _compile_model(self, input_args: dict) -> None:
-        # Here: after usp_sdma.prepare, which decides the transformer's compile options, and before compilation
-        # sees the blocks.
-        if fp8_per_token_ln_modulate.requested():
-            self._use_fp8_input_kernel()
-        super()._compile_model(input_args)
+    def _enable_options(self) -> None:
+        super()._enable_options()
+        from xfuser.model_executor.models.transformers.transformer_flux3 import use_fp8_input_kernel
 
-    def _use_fp8_input_kernel(self) -> None:
-        """XFUSER_FLUX3_LN_MOD_FP8=1: the blocks on per-token FP8 linears LayerNorm-modulate and quantize their
-        input in one kernel (fp8_per_token_ln_modulate), where it gives the bits of the path it replaces. Not under
-        --inductor_autotune_reductions, whose LayerNorm sums in an order that Inductor picks by timing. Logged by
-        every rank: each checks the kernel on its own GPU."""
-        from xfuser.model_executor.models.transformers.transformer_flux3 import (
-            flux3_block_lists,
-            use_fp8_input_kernel,
-        )
-
-        transformer = self.pipe.transformer
-        blocks = [block for blocks in flux3_block_lists(transformer) for block in blocks]
-        if self.config.inductor_autotune_reductions:
-            taken, reason = 0, "--inductor_autotune_reductions is set"
-        else:
-            options = None
-            if usp_sdma.uses_sdma():
-                options = usp_sdma.compile_kwargs(self._get_compile_mode(), transformer)["options"]
-            taken, reason = use_fp8_input_kernel(blocks, options)
-        rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
-        message = (
-            f"rank {rank}: transformer: {taken} of {len(blocks)} blocks LayerNorm-modulate and FP8-quantize their "
-            "input in one kernel"
-        )
-        if reason is None:
-            log(message + ".", log_from_all_processes=True)
-        else:
-            logger.warning(f"{message}; {fp8_per_token_ln_modulate.GATE} is set, but the others do not: {reason}.")
+        # After CPU offload: a block with an offload hook keeps its own forward.
+        blocks = use_fp8_input_kernel(self.pipe.transformer)
+        if blocks:
+            log(f"FLUX.3: {blocks} blocks LayerNorm-modulate and FP8-quantize their input in one kernel.")
 
     def _expose_transformer_signature(self) -> None:
         """Show the denoise step the transformer's real forward parameters.

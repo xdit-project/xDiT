@@ -146,7 +146,7 @@ def test_forward_matches_diffusers_on_one_rank(single_rank):
 def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, text_kv_cache):
     from xfuser.model_executor.layers import cross_kv_cache, fused_ffn
 
-    monkeypatch.setattr(cross_kv_cache, "_MODULES", {})
+    monkeypatch.setattr(cross_kv_cache, "_MODULES", [])
     _, wrapper = _models()
 
     wrapper.use_post_attention_monokernel(text_kv_cache=text_kv_cache)
@@ -154,7 +154,7 @@ def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, tex
     for block in wrapper.blocks:
         assert block.forward.__func__ is transformer_wan.fused_block_forward
         assert block.ffn.forward.__func__ is fused_ffn.fused_ffn_forward
-        assert (id(block.attn2) in cross_kv_cache._MODULES) == block.attn2.processor.text_kv_cache == text_kv_cache
+        assert cross_kv_cache.is_registered(block.attn2) == block.attn2.processor.text_kv_cache == text_kv_cache
         assert not block.attn1.processor.text_kv_cache
     assert wrapper._text_kv_cache == text_kv_cache
     # The ops the fused block calls are registered.

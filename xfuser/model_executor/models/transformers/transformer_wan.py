@@ -317,8 +317,10 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         )
         if self.text_kv_cache and self.is_cross_attention and encoder_hidden_states is not None and rotary_emb is None:
             # --text_kv_cache: the text K (normalized) and V are the same every step.
+            from xfuser.model_executor.layers.cross_kv_cache import cached_kv
+
             query = self._project_query(attn, hidden_states, prequantized)
-            key, value = torch.ops.xfuser.cross_kv_cached(encoder_hidden_states, id(attn))
+            key, value = cached_kv(attn, encoder_hidden_states)
             query = attn.norm_q(query).unflatten(2, (attn.heads, -1))
             key = key.unflatten(2, (attn.heads, -1))
             value = value.unflatten(2, (attn.heads, -1))

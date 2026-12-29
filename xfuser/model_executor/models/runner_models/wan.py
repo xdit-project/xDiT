@@ -959,6 +959,15 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
             for name in self.settings.transformer_attr_names:
                 require_monokernel_qkv(getattr(self.pipe, name), name)
 
+    def _run_pipe(self, input_args: dict) -> DiffusionOutput:
+        try:
+            return super()._run_pipe(input_args)
+        finally:
+            if getattr(self.config, "text_kv_cache", False):
+                from xfuser.model_executor.layers import cross_kv_cache
+
+                cross_kv_cache.clear()  # a generation's text K/V does not outlive it, even when it raises
+
     def _get_compiled_pipe_components(self):
         return ["transformer", "transformer_2"]
 

@@ -232,6 +232,26 @@ def test_post_attention_monokernel_is_enabled_for_wan22_t2v(text_kv_cache):
 
 
 @pytest.mark.usefixtures("cpu_gemm_probes")
+def test_the_text_kv_cache_is_cleared_after_a_generation_even_when_it_raises(monkeypatch):
+    from xfuser.model_executor.layers import cross_kv_cache
+    from xfuser.model_executor.models.runner_models.wan import xFuserWan21T2VModel
+
+    runner = _build("Wan2.2-T2V", **_POST_ATTENTION, text_kv_cache=True)
+    monkeypatch.setattr(cross_kv_cache, "_TEXT", {"prompt": "text states"})
+    monkeypatch.setattr(cross_kv_cache, "_KV", {"block": "K and V"})
+
+    def generation(self, input_args):
+        raise RuntimeError("the generation failed")
+
+    monkeypatch.setattr(xFuserWan21T2VModel, "_run_pipe", generation)
+
+    with pytest.raises(RuntimeError, match="the generation failed"):
+        runner._run_pipe({})
+
+    assert cross_kv_cache._TEXT == {} and cross_kv_cache._KV == {}
+
+
+@pytest.mark.usefixtures("cpu_gemm_probes")
 def test_wan22_t2v_compiles_whole_transformers_without_the_post_attention_monokernel(monkeypatch):
     monkeypatch.delenv("XDIT_BLOCKWISE_COMPILE", raising=False)
     runner = _build(

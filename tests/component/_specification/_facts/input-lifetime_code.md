@@ -7,9 +7,17 @@ import gc, weakref, sys, torch, tempfile
 from pathlib import Path
 from harness.data_files import rebuild_inputs, save_inputs
 print(sys.version, torch.__version__)
-def copy_test():
+def nested_copy(args, kwargs, replace):
+    memo = {}
+    def copy(value):
+        if id(value) not in memo:
+            new = replace(value) if isinstance(value, torch.Tensor) else tuple(map(copy, value))
+            memo[id(value)] = (value, new)
+        return memo[id(value)][1]
+    return copy(args), kwargs
+def copy_test(rebuild):
     x = torch.ones(3)
-    (y,), _ = rebuild_inputs((x,), {}, lambda t: t.double())
+    (y,), _ = rebuild((x,), {}, lambda t: t.double())
     return weakref.ref(x), weakref.ref(y)
 def save_test(path, fail):
     x = torch.ones(3)
@@ -22,7 +30,7 @@ def save_test(path, fail):
 with torch.inference_mode(), tempfile.TemporaryDirectory() as d:
     gc.collect()
     gc.disable()
-    for test in (copy_test, lambda: save_test(Path(d)/'good',False), lambda: save_test(Path(d)/'bad',True)):
+    for test in (lambda: copy_test(nested_copy), lambda: copy_test(rebuild_inputs), lambda: save_test(Path(d)/'good',False), lambda: save_test(Path(d)/'bad',True)):
         refs = test()
         print([r() is not None for r in refs])
         gc.collect()

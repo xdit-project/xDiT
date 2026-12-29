@@ -97,4 +97,4 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
    `kwargs` and stores only exception text (never the exception object) before entering item: 7.2.3, 7.2.5. The procedure
    keeps no reference to the inputs, to the outputs of the read or to the result after it ends, also not through an
    exception object: the traceback of an exception refers to the frames with their local variables (item: 7.2.4). Thus the
-   memory of one call is free before the procedure of the next call starts.
+   memory of one call is free before the procedure of the next call starts. [known_limitations.md](known_limitations.md): 68 gives an exception after a failed save.

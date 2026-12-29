@@ -154,3 +154,7 @@ These limitations have no future work item. Follow a title for the full descript
 ## 65 [A pipeline or component that leaves its own `TorchDispatchMode` active keeps the dtype audit of B active after its end](known_limitations/65.md)
 
 ## 66 [`run_in_pty()` hangs without a message if its caller ignores SIGCHLD](known_limitations/66.md)
+
+## 67 [A tensor subclass that rejects property reads (`__torch_function__`) can end the rank during fidelity comparison](known_limitations/67.md)
+
+## 68 [A failed `torch.save()` can keep tensor storages in memory until garbage collection (mixed dtypes, unpicklable objects)](known_limitations/68.md)

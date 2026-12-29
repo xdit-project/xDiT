@@ -348,27 +348,43 @@ def rebuild_inputs(
     Each container is new, except for an empty `tuple`. A tensor or a container at several places is one object in the
     copy. The leaves that are not tensors stay the same objects. The arguments do not change.
 
+    After the return or an exception, the function itself keeps no tensor alive.
+
     `input_tensors()` must accept the arguments. Otherwise, a value of a type that is not permitted raises
     `UnsupportedData`, and a container that contains itself raises `RecursionError`.
     """
-    # id(original) -> (original, copy). The original is there to keep it alive: a field with a getter can give a
-    # temporary object, and Python could give its id to a later object.
     copies: dict[int, tuple[object, Any]] = {}
+    new_args = _copy_input(args, _Place("input", "args"), replace, copies)
+    return new_args, _copy_input(kwargs, _Place("input", "kwargs"), replace, copies)
 
-    def copy(value: object, place: _Place) -> Any:
-        is_tensor = isinstance(value, torch.Tensor)
-        if _is_input_leaf(value) and not is_tensor:
-            return value
-        if id(value) not in copies:
-            if is_tensor:
-                new = replace(value)
-            else:
-                container = _input_container(value, place)
-                new = container.make([copy(child, place.child(step)) for step, child in container.children])
-            copies[id(value)] = (value, new)
-        return copies[id(value)][1]
 
-    return copy(args, _Place("input", "args")), copy(kwargs, _Place("input", "kwargs"))
+def _copy_input(
+    value: object,
+    place: "_Place",
+    replace: Callable[[torch.Tensor], torch.Tensor],
+    copies: dict[int, tuple[object, Any]],
+) -> Any:
+    """Return the copy of `value` for `rebuild_inputs()`, and add it to `copies`: id(original) -> (original, copy).
+
+    The original is in `copies` to keep it alive: a field with a getter can give a temporary object, and Python could
+    give its id to a later object.
+    """
+    # Not a nested function of rebuild_inputs(): a nested function that calls itself is in a reference cycle with its
+    # closure, which would keep `copies`, and thus all tensors, alive until the garbage collector runs
+    # (_facts/input-lifetime.md).
+    is_tensor = isinstance(value, torch.Tensor)
+    if _is_input_leaf(value) and not is_tensor:
+        return value
+    if id(value) not in copies:
+        if is_tensor:
+            new = replace(value)
+        else:
+            container = _input_container(value, place)
+            new = container.make(
+                [_copy_input(child, place.child(step), replace, copies) for step, child in container.children]
+            )
+        copies[id(value)] = (value, new)
+    return copies[id(value)][1]
 
 
 @dataclasses.dataclass(frozen=True)

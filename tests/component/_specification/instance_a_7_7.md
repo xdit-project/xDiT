@@ -23,7 +23,7 @@ each difference, and an empty list when the outputs are bitwise equal.
    from `expected`). For each name that both have:
    1. Both leaves must be tensors (`isinstance()` of `torch.Tensor`), or both must be other leaves of the same type
       (`type(a) is type(b)`). Otherwise, the leaves differ.
-   2. The function checks `is_supported_tensor()` (instance_a_5_4.md: 5.4.1) on the tensor of `result`. If the tensor of `result` fails `is_supported_tensor()`, it is a difference. Reason: its
+   2. The function checks `is_supported_tensor()` (instance_a_5_4.md: 5.4.1) on the tensor of `result`. If the tensor of `result` fails `is_supported_tensor()`, it is a difference ([known_limitations.md](known_limitations.md): 67 gives an exception). Reason: its
       byte view or `torch.equal()` can raise or end the process (instance_a_5_4.md: 5.4.1), and the outputs file of the capture
       cannot hold such a tensor.
    3. Two tensors are equal when they have the same dtype, the same sizes and the same byte view. The function

@@ -74,8 +74,10 @@ def path(tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def no_forced_weights_only(monkeypatch):
+def default_load_mode(monkeypatch):
+    # Both: torch rejects each load if a test sets one of them and the caller of pytest set the other.
     monkeypatch.delenv("TORCH_FORCE_WEIGHTS_ONLY_LOAD", raising=False)
+    monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -214,10 +216,16 @@ def test_error_of_the_load_leaves_the_read_unchanged(path, read, monkeypatch):
     assert caught.value.__cause__ is None
 
 
-@READS
-def test_error_of_the_load_names_the_variable_that_forces_weights_only(path, read, monkeypatch):
-    # The weights-only unpickler rejects a generator (_facts/weights-only-env-override.md: fact 3).
-    save_inputs(path, (torch.Generator(),), {}, RNG_STATES)
+@pytest.mark.parametrize(
+    ("save", "read"),
+    [
+        pytest.param(lambda path: save_inputs(path, (torch.Generator(),), {}, RNG_STATES), read_inputs, id="inputs"),
+        pytest.param(lambda path: save_outputs(path, numpy.float64(2.5)), read_outputs, id="outputs"),
+    ],
+)
+def test_error_of_the_load_names_the_variable_that_forces_weights_only(path, save, read, monkeypatch):
+    # Each file is valid, but has a type that the weights-only unpickler rejects.
+    save(path)
     monkeypatch.setenv("TORCH_FORCE_WEIGHTS_ONLY_LOAD", "Yes")
 
     with pytest.raises(RuntimeError) as caught:

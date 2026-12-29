@@ -55,6 +55,13 @@ def path(tmp_path):
     return tmp_path / "data.pt"
 
 
+@pytest.fixture(autouse=True)
+def default_load_mode(monkeypatch):
+    # Both: torch rejects each load if a test sets one of them and the caller of pytest set the other.
+    monkeypatch.delenv("TORCH_FORCE_WEIGHTS_ONLY_LOAD", raising=False)
+    monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
+
+
 @pytest.fixture
 def save_calls(monkeypatch):
     """The payloads of the `torch.save()` calls, which still write their files."""

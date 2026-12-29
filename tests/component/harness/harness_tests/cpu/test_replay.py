@@ -16,7 +16,7 @@ import torch
 
 from harness import device, rank_log
 from harness import replay as replay_module
-from harness.data_files import read_outputs, save_inputs, save_outputs
+from harness.data_files import read_outputs, rebuild_inputs, save_inputs, save_outputs
 from harness.extension_points import ExtensionPoints
 from harness.rank_input import RankInput
 from harness.rank_log import RankLogWriter
@@ -513,6 +513,8 @@ def test_failed_cast(rank):
 def test_failed_read_with_forced_weights_only_names_the_variable(rank, monkeypatch, kind):
     # The weights-only unpickler rejects a generator (_facts/weights-only-env-override.md: fact 3).
     rank.dump("a:1", lambda generator: 1, args=(torch.Generator(),))
+    # Of the caller of pytest: torch rejects each load if both variables are set.
+    monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
     monkeypatch.setenv("TORCH_FORCE_WEIGHTS_ONLY_LOAD", "1")
 
     rank.replay_as(kind, "a:1")
@@ -520,6 +522,7 @@ def test_failed_read_with_forced_weights_only_names_the_variable(rank, monkeypat
     record = rank.records()[-1]
     assert record["status"] == READ_FAILED_STATUS[kind]
     assert "TORCH_FORCE_WEIGHTS_ONLY_LOAD" in record["reason"]
+    assert "UnpicklingError" in record["reason"]
 
 
 # Failures of step 4
@@ -895,21 +898,69 @@ def test_inputs_are_free_before_the_barriers_after_a_failure_of_step_2(rank, mon
     assert alive == [False, False]
 
 
-def test_tensors_that_the_cast_replaced_are_free_before_the_call(rank, no_gc):
+class RecordingCast:
+    """A cast with `rebuild_inputs()`, as in B, that keeps weak references to the tensors.
+
+    `failing_call` is the number of the replacement that raises, from 1.
+    """
+
+    def __init__(self, failing_call=None):
+        self.originals = []
+        self.replacements = []
+        self.failing_call = failing_call
+
+    def __call__(self, args, kwargs):
+        return rebuild_inputs(args, kwargs, self.replace)
+
+    def replace(self, tensor):
+        self.originals.append(weakref.ref(tensor))
+        if len(self.originals) == self.failing_call:
+            raise ValueError("broken cast")
+        replacement = tensor.double()
+        self.replacements.append(weakref.ref(replacement))
+        return replacement
+
+
+def are_alive(references):
+    return [reference() is not None for reference in references]
+
+
+def test_tensors_of_the_cast_are_free_as_soon_as_they_are_not_needed(rank, no_gc):
     rank.dump("a:1", add_one)
-    references = []
-    alive = []
-
-    def cast(args, kwargs):
-        references.append(weakref.ref(args[0]))
-        return (args[0].double(),), kwargs
-
+    rank.dump("b:1", add_one)
+    cast = RecordingCast()
     rank.points.cast = cast
-    rank.targets["a"] = lambda x: alive.append(references[0]() is not None) or x
+    alive = {}
+
+    def first(x):
+        alive["originals in the call"] = are_alive(cast.originals)
+        return x + 1
+
+    def second(x):
+        alive["replacements in the next call"] = are_alive(cast.replacements)
+        return x + 1
+
+    rank.targets.update(a=first, b=second)
+
+    rank.replay(calls=["a:1", "b:1"])
+
+    # The second replacement is the argument of the second call.
+    assert alive == {"originals in the call": [False], "replacements in the next call": [False, True]}
+
+
+def test_tensors_of_a_cast_that_fails_midway_are_free_before_the_barriers(rank, monkeypatch, no_gc):
+    rank.dump("a:1", lambda x, y: x, args=(torch.ones(2), torch.ones(3)))
+    cast = RecordingCast(failing_call=2)
+    rank.points.cast = cast
+    alive = []
+    monkeypatch.setattr(
+        torch.distributed, "barrier", lambda: alive.append(are_alive(cast.originals + cast.replacements))
+    )
 
     rank.replay(calls=["a:1"])
 
-    assert alive == [False]
+    assert rank.statuses()[-1] == ("REPLAY_CAST_FAILED", "a:1")
+    assert alive == [[False, False, False]] * 2
 
 
 # Imports

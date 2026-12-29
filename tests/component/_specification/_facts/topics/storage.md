@@ -93,7 +93,22 @@ On a full disk, `torch.save()` to a file object can raise `RuntimeError` "unexpe
 
 ## input-lifetime.md
 
-A recursive copy retained both tensors, and a failed mixed-dtype save retained storage after the tensor died, until cyclic garbage collection.
+A copy by a recursive nested function retained both tensors, and a failed mixed-dtype save retained storage after the tensor died, until cyclic garbage collection.
 
-1. A recursive closure can retain the copy memo after a cast.
+1. A recursive closure can retain the copy memo after a cast. A module-level function does not.
 2. Storage lifetime after a pickling error needs a separate weak reference.
+
+## failed-save-storage-cycle.md
+
+If pickle raises inside `torch.save()`, storages that it already reached stay alive until garbage collection. After the tested write error, they do not.
+
+1. A mixed-dtype check before the save does not remove every cause.
+2. An unpicklable object after a tensor retains the storage of the tensor.
+3. For GPU tensors, the retained storage is probably device memory, which no probe measured.
+
+## numpy-scalar-weights-only.md
+
+A forced weights-only load rejects a valid outputs file that holds a `numpy.float64`.
+
+1. A test of the forced mode needs no injected error for the outputs reader.
+2. Round-trip tests with NumPy scalars fail if the caller of pytest sets the variable.

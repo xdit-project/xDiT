@@ -28,7 +28,9 @@ To add facts, first read and follow `_rules.md`.
 - cuda-save-load-cross-process.md — `torch.Generator` or PIL image in saved inputs, device index, replay in another process, fp32 cast that keeps the layout, wrong size of an RNG state
 - save-implicit-state.md — live dataclass defaults, repeated descriptor writes, missing tensor aliases, zero-pointer storage sharing and mixed dtypes, PIL mode 1 boolean bytes
 - save-error-hides-oserror.md — full disk or failed write during `torch.save()`, RuntimeError `unexpected pos`, missing OSError or errno, cleanup of a partial file
-- input-lifetime.md — rebuild_inputs recursive closure retains originals and casts, failed mixed-dtype torch.save retains storage despite dead tensor weak reference until garbage collection
+- input-lifetime.md — recursive nested function or closure retains tensors of its memo, originals and casts of an input copy, failed mixed-dtype torch.save retains storage despite dead tensor weak reference until garbage collection
+- failed-save-storage-cycle.md — memory or GPU storage retained after a failed torch.save, unpicklable object vs mixed dtypes vs write error
+- numpy-scalar-weights-only.md — TORCH_FORCE_WEIGHTS_ONLY_LOAD rejects a valid outputs file with numpy.float64, round-trip test fails under an inherited variable
 
 ## [pytest](topics/pytest.md) — Configure and collect tests
 

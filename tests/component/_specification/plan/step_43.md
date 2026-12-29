@@ -22,6 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    5. `<harness tests>/test_support.py` (suggested; location from Step 01).
    6. `<harness tests>/test_support_facts.py` (suggested; location from Step 01).
    7. `<harness tests>/test_support_rank.py` (suggested; location from Step 01).
+   8. `xDiT/tests/component/harness/extension_points.py` (mandated: instance_a_2_3.md: 2.3), only the docstrings of item: 6.14.
 4. **Authoritative references.**
    1. Requirements: RL40, TD90, TD200, IB80, [requirements_IA.md](../requirements_IA.md): IA80, [requirements_HL.md](../requirements_HL.md): HL100, HL140.
    2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.2, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.1, 2.7.3, [instance_a_3_2.md](../instance_a_3_2.md): 3.2.4, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4; [test_definition_3_2.md](../test_definition_3_2.md): 3.2.4 and [test_definition_4.md](../test_definition_4.md): 4; the definitions that
@@ -63,7 +64,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       E42.1.1.7.
    7. `main()` of `instance_rank.py` holds the two places of the support check from Step 28. Each place has a
       list of reasons that is empty there, the record of item: 6.9 and the return code 1. This step fills the two
-      lists and changes no other line of `main()`. The pre-build stage, directly after the parse of the runner
+      lists and changes no other line of `main()`, except the comments of item: 6.14. The pre-build stage, directly after the parse of the runner
       flags and before `build_runner()` (instance_a_3_2.md: 3.2.4, instance_a_3_4.md: 3.4.1):
       1. `actual` is `vars()` of the parse of the runner flags. `expected` is `vars()` of the parse of
          `expected_flags` with `parse_flags()`. `expected_fields` comes from the rank input;
@@ -93,6 +94,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
        `expected_flags` and `expected_fields` (Step 33); the case statuses that the launcher appends for an
        UNSUPPORTED instance (TD120.1; Step 57); the pytest outcome (Step 67); the tests on several ranks (Steps 48
        and 49).
+   14. **Descriptions of the support checks.** The docstrings of `pre_build_support_reasons()` and `support_reasons()` ([extension_points.py:78-95](../../harness/extension_points.py#L78-L95)) describe their calls, and the docstring of `support.py` ([support.py:1-7](../../harness/support.py#L1-L7)) describes how `xdit_runner.py` makes its objects. These calls exist only after this step. The step compares the docstrings with the calls that it adds, and corrects each difference. It also removes the sentence "No check exists yet." from the two comments in `main()` ([instance_rank.py:87-99](../../harness/instance_rank.py#L87-L100)).
 7. **Estimated production code lines.** About 165: the two functions of `support.py` about 95, the two functions of
    `xdit_runner.py` about 30, the calls in `instance_rank.py` about 20, the two methods of `InstanceB` about 20.
    The step is above the target of about 150 lines (plan.md: 2.7), because the check, its
@@ -160,4 +162,5 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       5. the facts functions read no private attribute of the runner;
       6. no test asserts a result that depends on the installed vendor packages or on a GPU, and the assertions
          about CUDA calls are those of the location of E42.1.1.7;
-      7. the tests of item: 8.5 do not change the fake runner.
+      7. the tests of item: 8.5 do not change the fake runner;
+      8. the docstrings and the comments of item: 6.14 agree with the calls.

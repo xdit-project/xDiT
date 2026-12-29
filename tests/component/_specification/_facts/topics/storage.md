@@ -90,3 +90,10 @@ On a full disk, `torch.save()` to a file object can raise `RuntimeError` "unexpe
 2. A useful report of a failed save has the traceback, not only the message.
 3. The process survives, and the partial file can be removed.
 4. The close of the file can raise again and replace the first exception.
+
+## input-lifetime.md
+
+A recursive copy retained both tensors, and a failed mixed-dtype save retained storage after the tensor died, until cyclic garbage collection.
+
+1. A recursive closure can retain the copy memo after a cast.
+2. Storage lifetime after a pickling error needs a separate weak reference.

@@ -42,6 +42,13 @@ Comparing or cloning the `uint8` view of a quantized tensor kills the process wi
 
 1. A bitwise comparison permits only exact `torch.Tensor`/`torch.nn.Parameter` or handles subclasses explicitly.
 
+## tensor-rejection.md
+
+Access to a rejected tensor subclass's layout can raise through `__torch_function__` during input validation or output comparison.
+
+1. Report type rejections without reading tensor properties.
+2. Exercise rejection diagnostics that could otherwise end the rank during replay.
+
 ## torch-byte-view-edge-cases.md
 
 The byte view works for autograd, view, empty-shape and new-dtype edge cases; different NaN payloads of Python floats all print as `nan`.

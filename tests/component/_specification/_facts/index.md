@@ -10,6 +10,7 @@ To add facts, first read and follow `_rules.md`.
 - quantized-byte-view-crash.md — comparing or cloning quantized byte views can segfault
 - xfuser-no-quantized-dtypes.md — dtype checks miss quantization packed into ordinary tensors
 - tensor-subclass-compare.md — DTensor and FakeTensor pass ordinary filters
+- tensor-rejection.md — tensor subclass property access can break input rejection and crash replay during comparison
 - torch-byte-view-edge-cases.md — gradients, empty tensors, NaN payload diagnostics
 - byte-view-one-element-stride.md — batch-one timestep can fail byte view after contiguous()
 - byte-view-neg-bit-clone.md — test of the neg bit passes without `resolve_neg()`, exception of a uint8 view of a neg tensor
@@ -27,6 +28,7 @@ To add facts, first read and follow `_rules.md`.
 - cuda-save-load-cross-process.md — `torch.Generator` or PIL image in saved inputs, device index, replay in another process, fp32 cast that keeps the layout, wrong size of an RNG state
 - save-implicit-state.md — live dataclass defaults, repeated descriptor writes, missing tensor aliases, zero-pointer storage sharing and mixed dtypes, PIL mode 1 boolean bytes
 - save-error-hides-oserror.md — full disk or failed write during `torch.save()`, RuntimeError `unexpected pos`, missing OSError or errno, cleanup of a partial file
+- input-lifetime.md — rebuild_inputs recursive closure retains originals and casts, failed mixed-dtype torch.save retains storage despite dead tensor weak reference until garbage collection
 
 ## [pytest](topics/pytest.md) — Configure and collect tests
 

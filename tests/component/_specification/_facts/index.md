@@ -139,6 +139,7 @@ To add facts, first read and follow `_rules.md`.
 
 - wan22-spike-a-results.md — Wan2.2 capture, decode signature, replay, types, strides, disk
 - wan22-spike-b-results.md — Wan2.2 vendor blocking, fp32 audit, memory, deviations, replay casts lose storage offsets, sizes and sharing
+- wan22-m1-harness-run.md — Wan2.2 run of A by the harness, phase and call durations against deadlines, slow fidelity check, replay of a block before its transformer, disk
 - ltx2-scheduler-deepcopy.md — LTX-2 audio steps use copies, current Cosmos3 runner unaffected
 - component-argument-types.md — argument types of pipelines, blocks and schedulers, images, generators, dtype and device leaves, input dataclasses, caches, NumPy pipeline outputs, image helpers with PIL or NumPy results, in-place changes
 - set-timesteps-encoder-types.md — `set_timesteps()` with NumPy sigmas or a device, `vae.encode()` distribution objects, text encoders that return or take a `DynamicCache`, rejected component inputs and outputs

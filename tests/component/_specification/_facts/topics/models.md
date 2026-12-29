@@ -19,6 +19,16 @@ On Wan2.2 I2V with 8 Ulysses ranks, B builds and runs with blocked vendor packag
 4. A plain cast of A's inputs loses storage offsets, sizes and sharing; [requirements_RL.md](../../requirements_RL.md): RL100.2 needs its own cast.
 5. A-vs-B deviations reach relative L2 about 1 % and cosine 0.99994 for these elements.
 
+## wan22-m1-harness-run.md
+
+On Wan2.2 I2V with 8 Ulysses ranks, the harness captures and replays all selected calls of A bitwise equal, also blocks replayed before their transformer call.
+
+1. The rank program of A needs no xDiT change for this configuration.
+2. State that a parent call sets for its blocks can matter when it changes between calls.
+3. The default deadlines of A have a large reserve for this configuration.
+4. One fidelity check can take ten times longer than a similar one, without a known cause.
+5. Four cases at 5 steps need about 36 GB of disk space.
+
 ## ltx2-scheduler-deepcopy.md
 
 The diffusers LTX-2 pipelines of the xDiT LTX-2.x runners deep-copy the scheduler in each call and step the copy.

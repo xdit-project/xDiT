@@ -46,7 +46,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [28](step_28.md) | code | Rank entrypoint `harness/instance_rank.py` | 01, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25, 26, 27 | 01, 13, 17, 23 | done |
 | [29](step_29.md) | code | torchrun command builder and milestone driver | 01, 05, 08, 13, 14, 22, 23, 28 (driver run), 53 (must be done before this step can start) | 01, 13, 23 | done |
 | [30](step_30.md) | test | A on the fake runner: several ranks, best case | 01, 13, 17, 22, 23, 28, 29 | 01, 13, 17, 23 | done |
-| [31](step_31.md) | milestone | Milestone M1: A on Wan2.2 | 01, 03, 23, 28, 29, 30 | 01, 23 | pending |
+| [31](step_31.md) | milestone | Milestone M1: A on Wan2.2 | 01, 03, 23, 28, 29, 30 | 01, 23 | done |
 
 ## Stage 2: path to milestone M2 (instance B) ([stage_2_instance_b.md](stage_2_instance_b.md))
 

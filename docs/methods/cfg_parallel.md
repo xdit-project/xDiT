@@ -26,3 +26,23 @@ instead of two branches and does not support CFG parallelism.
 
 Ordinary CFG also works on one rank. Parallelism benefits depend on the workload
 and communication cost.
+
+## FLUX.3: image blocks shared by both branches
+
+FLUX.3's image-only blocks read the latents, the timestep, and the image positions, but
+not the prompt, so both branches would compute the same. With `--use_cfg_parallel`, the
+ranks of both branches run these blocks once, as one Ulysses group:
+
+```bash
+xdit --model flux-3-image-klein-base --use_cfg_parallel --ulysses_degree 4 \
+    --prompt "A lighthouse on a rocky coast"
+```
+
+Here, the image-only blocks run on eight ranks and the joint blocks on four per branch.
+There is no option to set. Each branch runs its own image-only blocks when the run uses:
+
+- Ring, or a number of ranks that does not divide FLUX.3's 24 attention heads
+- reference images
+- a prompt or negative prompt of more than 512 tokens with sequence parallelism
+- an image whose tokens do not divide over all ranks
+- a sparse attention backend that selects blocks of neighbouring tokens

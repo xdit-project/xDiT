@@ -948,7 +948,7 @@ class xFuserArgs:
             choices=("distvae", "sharded"),
             default="distvae",
             help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image, "
-            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
+            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only) and Wan encode.",
         )
         runtime_group.add_argument(
             "--parallel_vae_halo",
@@ -1366,13 +1366,13 @@ class xFuserArgs:
             choices=("distvae", "sharded"),
             default="distvae",
             help="With --use_parallel_vae: DistVAE adapters, or the row-sharded VAE decode (Wan, Qwen-Image, "
-            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only).",
+            "Qwen-Image-2.1, HunyuanVideo-1.5, AutoencoderKL and FLUX.2 VAEs only) and Wan encode.",
         )
         parser.add_argument(
             "--parallel_vae_halo",
             choices=("auto", "nccl", "sdma", "sdma_kernel"),
             default="auto",
-            help="Halo-row transport of the sharded VAE decode: SDMA copy engines (ROCm; sdma_kernel issues the "
+            help="Halo-row transport of the sharded VAE: SDMA copy engines (ROCm; sdma_kernel issues the "
             "copies from a GPU kernel), NCCL, or auto (sdma_kernel where validated, else sdma, else NCCL). With "
             "--ulysses_a2a sdma at --ulysses_degree 2, SDMA copies are issued as the Ulysses ones "
             "(--ulysses_sdma_kernel_issue).",

@@ -135,18 +135,18 @@ def test_scheduled_planner_expands_once_on_the_native_schedule():
 
 
 def test_window_is_the_wavelength_of_the_highest_resolved_frequency():
-    law, uncertainty = PowerLaw(698.33, 1.48), 0.3
-    widths = [law.window(sigma, 256, uncertainty) for sigma in (0.93, 0.9, 0.5, 0.1)]
+    law, uncertainty = FLUX3, 0.3
+    widths = [law.window(sigma, 256, uncertainty, full_cells=512) for sigma in (0.93, 0.9, 0.5, 0.1)]
     assert widths == sorted(widths, reverse=True) and widths[-1] < widths[0]
     for sigma, width in zip((0.93, 0.9, 0.5, 0.1), widths):
-        power, noise = law.power(256 / width), (sigma / (1 - sigma)) ** 2
+        power, noise = law.power(256 / (512 * width)), (sigma / (1 - sigma)) ** 2
         assert noise / (power + noise) == pytest.approx(uncertainty)
-    assert law.window(1.0, 256, uncertainty) == 256
-    assert law.window(0.0, 256, uncertainty) == 0
-    assert law.window(0.9999, 256, uncertainty) == 256
+    assert law.window(1.0, 256, uncertainty, full_cells=512) == 256
+    assert law.window(0.0, 256, uncertainty, full_cells=512) == 0
+    assert law.window(0.9999, 256, uncertainty, full_cells=512) == 256
 
 
 @pytest.mark.parametrize("uncertainty", [0, 1, -0.1, float("nan")])
 def test_power_law_planner_rejects_an_uncertainty_outside_its_range(uncertainty):
     with pytest.raises(ValueError, match="uncertainty"):
-        PowerLawPlanner(PowerLaw(698.33, 1.48), uncertainty)
+        PowerLawPlanner(FLUX3, uncertainty)

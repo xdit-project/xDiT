@@ -216,7 +216,8 @@ def image_window(pipe, request, token_grid, tokens="hidden_states", ids="img_ids
             return None
         index, sigma = request.step
         lines, length = (w, h) if index % 2 else (h, w)
-        width = planner.spectrum.window(sigma, min(h, w), planner.uncertainty)
+        full_cells = request.full_grid[1] if index % 2 else request.full_grid[0]
+        width = planner.spectrum.window(sigma, lines, planner.uncertainty, full_cells=full_cells)
         width = min(lines, round(scale * max(width, fewest / length)))
         if width == lines:
             return None

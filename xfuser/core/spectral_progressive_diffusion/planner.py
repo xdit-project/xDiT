@@ -68,8 +68,8 @@ class PowerLaw:
     def power(self, frequency: float) -> float:
         return self.amplitude * frequency**-self.beta
 
-    def window(self, sigma: float, side: int, uncertainty: float) -> float:
-        """Tokens per axis to attend to at flow time ``sigma``, on an image of ``side`` tokens per side.
+    def window(self, sigma: float, side: int, uncertainty: float, *, full_cells: int) -> float:
+        """Tokens per axis to attend to at flow time ``sigma``, on ``side`` tokens across ``full_cells`` full-grid cells.
 
         It is the wavelength of the highest resolved frequency: one whose posterior variance is below
         the share ``uncertainty`` of its power.
@@ -80,7 +80,7 @@ class PowerLaw:
         if noise == 0:
             return 0.0
         resolved = (self.amplitude * uncertainty / (noise * (1 - uncertainty))) ** (1 / self.beta)
-        return min(float(side), side / resolved)
+        return min(float(side), side / (full_cells * resolved))
 
 
 def respace(sigma: float, steps: int, shift: float) -> list[float]:

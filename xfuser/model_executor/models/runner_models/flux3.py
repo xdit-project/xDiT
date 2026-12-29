@@ -408,11 +408,12 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         step_cache_config={
             "dbcache": DBCacheSettings(
                 adapter=CacheDitAdapterConfig(blocks=(("single_transformer_blocks", "Pattern_1"),)),
+                # "ultra" without TaylorSeer takes about 5 % less time but left visible faults in some images.
                 preset=DBCachePreset(
                     Fn_compute_blocks=2,
                     residual_diff_threshold=0.16,
-                    scm_policy="ultra",
-                    enable_taylorseer=False,
+                    scm_policy="fast",
+                    enable_taylorseer=True,
                 ),
             ),
         },

@@ -158,3 +158,11 @@ An exception from a signal handler inside `subprocess.Popen()` leaves the child 
 
 1. Code that waits for children sets SIGCHLD to its default first.
 2. A hang after the program ended can come from the parent of the session.
+
+## environ-marker-search.md
+
+`/proc/<pid>/environ` can be empty directly after `Popen()` returns, and it raises for a live process whose main thread ended.
+
+1. A control process started directly before the search can make a cleanup test fail seldom.
+2. A search for surviving processes reads the environment of each thread, not only of the process.
+3. An empty environment does not show that the variable is absent.

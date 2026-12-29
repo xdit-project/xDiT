@@ -87,6 +87,7 @@ To add facts, first read and follow `_rules.md`.
 - zombie-leader-live-threads.md — process in state `Z` still runs, `/proc/<pid>/stat` check for dead processes, descendant or GPU memory left after cleanup, `RuntimeError` of `run_in_pty()` that processes hold the terminal open, test of a stop
 - popen-interrupt-leaks-child.md — Ctrl+C or a raising signal handler during `subprocess.Popen()`, child left alive despite `try`, testing the interrupt
 - ignored-sigchld-hides-status.md — `run_in_pty()` or a wait for children hangs after the program ended, SIGCHLD ignored by the parent of the session
+- environ-marker-search.md — find surviving processes of a run by an environment variable, `/proc/<pid>/environ` empty after `Popen()` or `ProcessLookupError` for a live process, seldom failure of a cleanup test with a control process, small container
 
 ## [precision](topics/precision.md) — Cast weights and audit dtypes
 

@@ -84,6 +84,25 @@ xdit --model MAGI-2-preview-1080p --ulysses_degree 4 --ring_degree 1 \
     --prompt "A red fox crosses a snowy field" --output_directory ./refined
 ```
 
+### On ROCm (MI355X)
+
+On ROCm the same model names select a separate runner: SandAI's inference code vendored under
+`xfuser/model_executor/models/magi2/`, with AITER attention in place of FA3 and MagiAttention, run eagerly.
+It needs no SandAI checkout or MagiCompiler; install its dependencies with `pip install "xfuser[magi2]"` and
+have `ffmpeg` on the `PATH` for the audio track. Set `MAGI2_CKPT_ROOT` to a local checkpoint directory, or leave it
+unset to load `sand-ai/MAGI-2-preview` from the Hugging Face cache. Components stay on the GPU unless
+`MAGI2_*_OFFLOAD_MODE` says otherwise. Ulysses runs over every rank, and the multi-head MoE runs expert parallel
+over the largest divisor of the world size that divides its 12 heads. `--height` / `--width` above 512x896 run
+the refiner to that size; `MAGI-2-preview-1080p` defaults to 1088x1920. The clip is 10 s with the checkpoint's
+own negative prompt and guidance, so `--negative_prompt`, `--guidance_scale` and `--num_frames` are refused.
+
+```bash
+xdit --model MAGI-2-preview-1080p --ulysses_degree 8 \
+    --prompt "A red fox crosses a snowy field" --output_directory ./refined
+```
+
+The default attention backend is `AITER_BF16` (MHA v4); `AITER` selects MHA v3.
+
 ## Distilled image-to-video
 
 ```bash
@@ -139,6 +158,41 @@ xdit --model Kandinsky-6.0-Pro-distill \
     --use_torch_compile \
     --use_parallel_vae --enable_tiling
 ```
+
+## Speech and image to video (Kandinsky S2V 1.0)
+
+Use Diffusers with `KandinskyS2VModularPipeline` and
+`KandinskyS2VDistilledModularPipeline`, Transformers with Qwen2.5-Omni, and
+`librosa`. Supply one reference image and a local speech recording. The runner
+converts the recording to 16 kHz mono and includes it in the MP4. It uses the
+model's prompt unless you set `--prompt`.
+
+Run Lite distill on two GPUs (omit `--ulysses_degree 2` for one GPU).
+
+```bash
+xdit --model Kandinsky-S2V-1.0-Lite-distill \
+    --input_images portrait.png --input_audio speech.wav \
+    --ulysses_degree 2 --seed 42
+```
+
+The runner selects 512x512, 512x768, or 768x512 pixels from the image aspect
+ratio. To override this, set both `--height` and `--width`. The pipeline generates
+five-second chunks and trims to the speech duration at 25 fps. Omit
+`--num_frames`. Each request takes one recording and one prompt.
+
+`Kandinsky-S2V-1.0-Lite-distill` and `Kandinsky-S2V-1.0-Pro-distill` use 16
+PiFlow steps without guidance. For Pro on an 80 GB GPU, add
+`--enable_model_cpu_offload` to move components between CPU and GPU.
+
+`Kandinsky-S2V-1.0-Lite` and `Kandinsky-S2V-1.0-Pro` use 50 schedule points
+(49 Euler updates) and guidance scale 3. Use `--negative_prompt` to change the
+unconditional prompt. Use `--use_cfg_parallel` to split the two predictions
+across two GPU groups.
+
+Ulysses and ring split the visual tokens. Each rank keeps complete latent
+frames and the corresponding speech groups. The product of the two degrees
+must divide 32 and the number of reference and memory tokens. Ulysses must
+also divide the attention head count (28 for Lite, 32 for Pro).
 
 ## Text-to-video with audio (VDN-H3)
 

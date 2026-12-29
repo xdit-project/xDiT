@@ -492,14 +492,14 @@ def test_an_output_only_policy_runs_the_output_hop_without_the_input_hop(backend
 
 
 def test_auto_alternates_between_both_hops_and_the_output_hop_alone():
-    _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+    _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_f6f8")
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
 
     fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sol")
     assert fused_a2a_integration.get_fused_a2a_profile() == "none"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
 
-    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp6")
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_f6f8")
     assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
 
@@ -510,7 +510,7 @@ def test_output_hop_follows_the_active_recipe():
         mock.patch.object(fused_a2a_integration, "_tier1_support_status", return_value=(True, None)),
         mock.patch.object(fused_a2a_integration, "preflight_attention_a2a"),
     ):
-        fused_a2a_integration.configure_attention_a2a(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+        fused_a2a_integration.configure_attention_a2a(AttentionA2AConfig(profile="auto", output="mori"), "aiter_f6f8")
 
     assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
     assert fused_a2a_integration.use_fused_a2a_output()

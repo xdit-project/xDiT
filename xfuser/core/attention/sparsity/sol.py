@@ -317,7 +317,7 @@ _RECIPES = {
             tilt="fp8_k_mx_v_planes",
         ),
         _Recipe(
-            "mxfp6",
+            "f6f8",
             "MXFP6",
             "block",
             "quantize_mxfp6_q",
@@ -327,7 +327,7 @@ _RECIPES = {
             k_packed="mxfp6",
         ),
         _Recipe(
-            "f6f6",
+            "mxfp6",
             "MXFP6",
             "block",
             "quantize_mxfp6_q",
@@ -383,7 +383,7 @@ _HD256_RECIPES = {
             tilt="packed_mxfp8_planes",
             head_dim=256,
         ),
-        _RECIPES["f6f6"]._replace(
+        _RECIPES["mxfp6"]._replace(
             quantize_q="quantize_mxfp6_q_hd256",
             quantize_k="quantize_mxfp6_k_hd256",
             quantize_v="quantize_v_mxfp6_fp6_p_hd256",
@@ -682,8 +682,7 @@ def _with_scale_lookahead(scale):
     return backed
 
 
-# The recipes whose Sol rows take the pooled value tilt: every row but f6f8 (MXFP6 Q/K, FP8 V),
-# which is the mxfp6 recipe.
+# The recipes whose Sol rows take the pooled value tilt: every row but f6f8 (MXFP6 Q/K, FP8 V).
 _TILT_RECIPES = frozenset(r.id for r in _RECIPES.values() if r.tilt is not None)
 
 

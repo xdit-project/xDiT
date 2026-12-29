@@ -38,6 +38,14 @@ def _cleanup_hang(rank, world_size, init_method, result_queue):
     multiprocessing.Event().wait()
 
 
+def _recognizable_blocked_function():
+    multiprocessing.Event().wait()
+
+
+def _blocked_worker(rank, world_size, init_method, result_queue):
+    _recognizable_blocked_function()
+
+
 def _missing_or_duplicate_result(rank, world_size, init_method, result_queue, count):
     for _ in range(count):
         result_queue.put(("returned", rank, "value"))
@@ -74,10 +82,30 @@ def test_success_result_does_not_hide_cleanup_exception(tmp_path, run_spawned):
     assert "worker exit codes: [1]" in str(failure.value)
 
 
-def test_success_result_does_not_hide_cleanup_hang(tmp_path, run_spawned):
-    with pytest.raises(pytest.fail.Exception, match="workers still running at the timeout"):
+def test_success_result_does_not_hide_cleanup_hang(tmp_path, run_spawned, capfd):
+    with pytest.raises(pytest.fail.Exception, match="workers still running at the timeout") as failure:
         run_spawned(_cleanup_hang, str(tmp_path), world_size=1, timeout=10)
     assert (tmp_path / "cleanup-started").exists()
+    assert "stack dump requested for ranks [0]" in str(failure.value)
+    captured = capfd.readouterr()
+    assert "CPU rank 0 (pid" in captured.err
+    assert "_cleanup_hang" in captured.err
+
+
+def test_timeout_dumps_stack_for_worker_without_result(tmp_path, run_spawned, capfd):
+    with pytest.raises(pytest.fail.Exception, match="workers still running at the timeout"):
+        run_spawned(_blocked_worker, str(tmp_path), world_size=1, timeout=3)
+    captured = capfd.readouterr()
+    assert "CPU rank 0 (pid" in captured.err
+    assert "_recognizable_blocked_function" in captured.err
+
+
+def test_stack_dump_candidates_skip_workers_without_handlers():
+    from tests.integration.cpu._processes import _stack_dump_candidates
+
+    ready = threading.Event()
+    ready.set()
+    assert _stack_dump_candidates([ready, threading.Event()], [0, 1]) == [0]
 
 
 @pytest.mark.parametrize("count", [0, 2])

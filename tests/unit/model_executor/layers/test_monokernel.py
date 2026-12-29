@@ -70,9 +70,25 @@ def test_monokernel_refuses_the_modes_that_move_its_parameters(option, message):
         )
 
 
-@pytest.mark.parametrize("gemm", [None, "fp8", "fp4", "low=fp4,high=fp6"])
+@pytest.mark.parametrize("gemm", ["int8", "fp6", "fp4", "low=fp4,high=fp6"])
+def test_monokernel_runs_on_each_host_gemm(gemm):
+    """The FP4/FP6 pair too: each of its tiers has a host."""
+    from xfuser.config.args import xFuserArgs
+
+    args = xFuserArgs(
+        model="test",
+        ulysses_degree=8,
+        attention_backend="aiter_fp8",
+        gemm_quantization=gemm,
+        pre_attention_monokernel=True,
+    )
+
+    assert args.pre_attention_monokernel and args.attention_a2a == "auto"
+
+
+@pytest.mark.parametrize("gemm", [None, "fp8", "a6w4", "low=fp4,high=fp8", "low=fp4,high=a6w4"])
 def test_monokernel_refuses_gemms_without_its_host(gemm):
-    """Tiered GEMMs too: their FP4 adapter does not fuse Q/K/V, so no self-attention would run it."""
+    """Pairs too, where one tier's GEMM has no host."""
     from xfuser.config.args import xFuserArgs
 
     with pytest.raises(ValueError) as error:
@@ -85,8 +101,8 @@ def test_monokernel_refuses_gemms_without_its_host(gemm):
         )
 
     assert str(error.value).startswith(
-        "--pre_attention_monokernel runs on AITER's INT8 or MXFP6 GEMM in every self-attention: use "
-        "--gemm_quantization int8 or fp6, got "
+        "--pre_attention_monokernel runs on AITER's INT8, MXFP6 or MXFP4 GEMMs in every self-attention: "
+        "use --gemm_quantization int8, fp6, fp4 or low=fp4,high=fp6, got "
     )
     assert str(error.value).endswith(
         "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
@@ -335,10 +351,10 @@ def test_rope_tables_keep_one_value_per_rotation_pair():
     assert torch.equal(tables[:, 4:], sin.reshape(2, 8)[:, 1::2])
 
 
-@pytest.mark.parametrize("gemm", ["int8", "a6w6"])
+@pytest.mark.parametrize("gemm", ["int8", "a6w6", "a4w4"])
 def test_columns_give_the_spec_scales_biases_and_each_roles_vectors(monkeypatch, gemm):
-    """INT8 scales its columns in the epilogue; the A6W6 host's MFMA applies the block scales,
-    so its operand holds none. Q's and K's vectors split by the spec's column names, and the
+    """INT8 scales its columns in the epilogue; the MX hosts' MFMA applies the block scales,
+    so their operand holds none. Q's and K's vectors split by the spec's column names, and the
     packed operand is kept."""
     monkeypatch.setattr(monokernel, "_COLUMNS", {})
     calls = []
@@ -360,7 +376,7 @@ def test_columns_give_the_spec_scales_biases_and_each_roles_vectors(monkeypatch,
 
     assert monokernel._columns(spec, weight_scale, bias, vectors, heads, gemm) is packed
     ((scales, passed_bias, roles, passed_heads, n),) = calls
-    if gemm == "a6w6":
+    if gemm != "int8":
         assert scales is None and n == width
     else:
         assert scales is weight_scale
@@ -369,3 +385,20 @@ def test_columns_give_the_spec_scales_biases_and_each_roles_vectors(monkeypatch,
         {"weight": id(vectors[0]), "shift": id(vectors[1])},
         {"weight": id(vectors[2]), "shift": id(vectors[3])},
     ]
+
+
+def test_a4w4_activations_quantize_as_the_mxfp4_linear_does(monkeypatch):
+    """Per-1x32 with shuffled scales, as the A4W4 host and ``xFuserMXFP4Linear``'s GEMM take them."""
+    asked = []
+
+    def get_hip_quant(quant_type):
+        asked.append(quant_type)
+        return lambda x, shuffle: (x, shuffle)
+
+    quant_type = SimpleNamespace(per_1x32=object())
+    monkeypatch.setitem(sys.modules, "aiter", SimpleNamespace(QuantType=quant_type, get_hip_quant=get_hip_quant))
+    x = torch.zeros(2, 64)
+
+    quantized, shuffled = monokernel._quantize(x, "a4w4")
+
+    assert quantized is x and shuffled and asked == [quant_type.per_1x32]

@@ -169,6 +169,29 @@ class _HostProjection(_Projection):
         self.weight_scale_host = torch.zeros(1, dtype=torch.uint8)
 
 
+class _A4W4Projection(_Projection):
+    """Quantized for the A4W4 monokernel host."""
+
+    def __init__(self):
+        super().__init__()
+        self.weight_shuffle_host = torch.zeros(1, dtype=torch.uint8)
+        self.weight_scale_host = torch.zeros(1, dtype=torch.uint8)
+
+
+class _HybridProjection:
+    """The hybrid GEMM schedule's two linears of one fused projection."""
+
+    def __init__(self, high_precision_linear, low_precision_linear, high=True):
+        self.high_precision_linear, self.low_precision_linear, self.high = (
+            high_precision_linear,
+            low_precision_linear,
+            high,
+        )
+
+    def active_linear(self):
+        return self.high_precision_linear if self.high else self.low_precision_linear
+
+
 def _monokernel_layer(
     monkeypatch, projection, pre_attention, output_hop=False, attention_backend="aiter_fp8", refusal=None
 ):
@@ -177,6 +200,8 @@ def _monokernel_layer(
     monkeypatch.setattr(transformer_wan, "use_fused_a2a_output", lambda: output_hop)
     monkeypatch.setattr(transformer_wan, "xFuserAiterInt8Linear", _Int8Projection)
     monkeypatch.setattr(transformer_wan, "xFuserMXFP6Linear", _HostProjection)
+    monkeypatch.setattr(transformer_wan, "xFuserMXFP4Linear", _A4W4Projection)
+    monkeypatch.setattr(transformer_wan, "xFuserHybridMXFP4Linear", _HybridProjection)
     monkeypatch.setattr(transformer_wan, "has_flydsl", lambda: True)
     monkeypatch.setattr(transformer_wan, "get_ulysses_parallel_world_size", lambda: 8)
     monkeypatch.setattr(transformer_wan, "get_ring_parallel_world_size", lambda: 1)
@@ -210,9 +235,17 @@ def _monokernel_layer(
 _ROTARY = (torch.ones(1, 4, 1, 128), torch.zeros(1, 4, 1, 128))
 
 
-@pytest.mark.parametrize(("projection", "gemm"), [(_Int8Projection, "int8"), (_HostProjection, "a6w6")])
-def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, projection, gemm):
-    attn = _monokernel_layer(monkeypatch, projection(), pre_attention=True)
+@pytest.mark.parametrize(
+    ("projection", "gemm", "weights"),
+    [
+        (_Int8Projection, "int8", ("weight_int8", "weight_scale")),
+        (_HostProjection, "a6w6", ("weight_packed_host", "weight_scale_host")),
+        (_A4W4Projection, "a4w4", ("weight_shuffle_host", "weight_scale_host")),
+    ],
+)
+def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, projection, gemm, weights):
+    qkv = projection()
+    attn = _monokernel_layer(monkeypatch, qkv, pre_attention=True)
     processor = transformer_wan.xFuserWanAttnProcessor()
     calls = []
 
@@ -228,6 +261,7 @@ def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, proj
 
     (args,) = calls
     assert args[0].shape == (4, 16)
+    assert all(arg is getattr(qkv, name) for arg, name in zip(args[1:3], weights))
     assert args[4][0] is attn.norm_q.weight and args[4][1] is attn.norm_k.weight
     assert args[5].shape == (4, 128)
     assert args[6:11] == (2, "rms_across_heads", "interleaved", True, 1e-6)
@@ -246,6 +280,30 @@ def test_wan_self_attention_runs_the_monokernel_with_wans_prep(monkeypatch, proj
         1e-6,
     )
     assert (valid_kv_len, profile, asked, sol) == (None, "e4m3-e4m3", gemm, None)
+
+
+@pytest.mark.parametrize("high", [True, False])
+def test_wan_self_attention_runs_the_monokernel_on_the_hybrid_schedules_active_linear(monkeypatch, high):
+    """The FP4/FP6 pair's steps alternate between its MXFP6 and MXFP4 linears."""
+    qkv = _HybridProjection(_HostProjection(), _A4W4Projection(), high=high)
+    attn = _monokernel_layer(monkeypatch, qkv, pre_attention=True)
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    calls = []
+    monkeypatch.setattr(
+        torch.ops.xfuser, "monokernel_attention", lambda *args: calls.append(args) or torch.zeros(1, 32, 1, 128)
+    )
+    monkeypatch.setattr(transformer_wan, "_ft_c_output_all_to_all", lambda output: output)
+    monkeypatch.setattr(processor, "_finish_attention", lambda attn, output, dtype: output)
+
+    processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
+
+    (args,) = calls
+    linear = qkv.active_linear()
+    assert args[1] is (linear.weight_packed_host if high else linear.weight_shuffle_host)
+    assert args[2] is linear.weight_scale_host and args[3] is linear.bias
+    assert args[-1] == ("a6w6" if high else "a4w4")
+    (refusal,) = attn.refusals
+    assert refusal[-2] == args[-1]
 
 
 @pytest.mark.parametrize(
@@ -281,9 +339,10 @@ def test_wan_self_attention_raises_without_a_monokernel_host_gemm(monkeypatch):
         processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY)
 
     assert str(error.value) == (
-        "--pre_attention_monokernel needs a fused AITER INT8 or MXFP6 Q/K/V projection in every self-attention, "
-        "and this self-attention has a fused _Projection: use --gemm_quantization int8 or fp6. "
-        "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
+        "--pre_attention_monokernel needs a fused AITER INT8, MXFP6 or MXFP4 Q/K/V projection in every "
+        "self-attention, and this self-attention has a fused _Projection: use --gemm_quantization int8, fp6, "
+        "fp4 or low=fp4,high=fp6. Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep "
+        "--attention_a2a auto"
     )
     assert attn.refusals == []
 
@@ -328,6 +387,39 @@ def test_wan22_t2v_refuses_a_self_attention_without_a_monokernel_host_gemm(monke
     transformer.blocks[1].attn1.to_qkv = torch.nn.Linear(128, 384)
     with pytest.raises(ValueError, match="and transformer.blocks.1.attn1 has a fused Linear: use --gemm_quantization"):
         transformer_wan.require_monokernel_qkv(transformer, "transformer")
+
+
+def test_wan22_t2v_refuses_a_hybrid_projection_with_a_linear_without_a_monokernel_host_gemm(monkeypatch):
+    """The hybrid GEMM schedule runs each of its linears on some step."""
+    from diffusers.models.transformers.transformer_wan import WanAttention
+
+    class A6W6Linear(torch.nn.Module):
+        weight_packed_host = None
+
+    class A4W4Linear(torch.nn.Module):
+        weight_shuffle_host = None
+
+    class Hybrid(torch.nn.Module):
+        def __init__(self, high_precision_linear, low_precision_linear):
+            super().__init__()
+            self.high_precision_linear, self.low_precision_linear = high_precision_linear, low_precision_linear
+
+    monkeypatch.setattr(transformer_wan, "xFuserMXFP6Linear", A6W6Linear)
+    monkeypatch.setattr(transformer_wan, "xFuserMXFP4Linear", A4W4Linear)
+    monkeypatch.setattr(transformer_wan, "xFuserHybridMXFP4Linear", Hybrid)
+    transformer = torch.nn.Module()
+    transformer.blocks = torch.nn.ModuleList([torch.nn.Module()])
+    attn = transformer.blocks[0].attn1 = WanAttention(dim=128, heads=1, dim_head=128)
+    attn.fuse_projections()
+    attn.to_qkv = Hybrid(A6W6Linear(), A4W4Linear())
+    transformer_wan.require_monokernel_qkv(transformer, "transformer")
+
+    for linears in ((A6W6Linear(), torch.nn.Linear(128, 384)), (torch.nn.Linear(128, 384), A4W4Linear())):
+        attn.to_qkv = Hybrid(*linears)
+        with pytest.raises(
+            ValueError, match="and transformer.blocks.0.attn1 has a fused Hybrid: use --gemm_quantization"
+        ):
+            transformer_wan.require_monokernel_qkv(transformer, "transformer")
 
 
 def test_wan_monokernel_sends_its_attention_output_through_the_output_hop(monkeypatch):

@@ -1,9 +1,9 @@
 """Self-attention input through AITER's pre-attention monokernel (``--pre_attention_monokernel``).
 
-With a fused AITER INT8 or MXFP6 Q/K/V projection and Attention A2A active, one persistent
-launch per call runs the projection with the model's Q/K prep, quantizes into the Attention
-A2A profile and sends the Ulysses all-to-all from inside the kernel
-(``PreAttentionMonokernel``, on its INT8 or A6W6 host GEMM). The packed MHA then reads the
+With a fused AITER INT8, MXFP6 or MXFP4 Q/K/V projection and Attention A2A active, one
+persistent launch per call runs the projection with the model's Q/K prep, quantizes into the
+Attention A2A profile and sends the Ulysses all-to-all from inside the kernel
+(``PreAttentionMonokernel``, on its INT8, A6W6 or A4W4 host GEMM). The packed MHA then reads the
 received buffers as it reads Attention A2A's.
 
 A model supplies its Q/K prep as the fields of AITER's ``PrepSpec`` (norm, RoPE, Hadamard
@@ -197,7 +197,7 @@ def shutdown_monokernel() -> None:
 
 def _columns(prep, weight_scale, bias, columns, heads, gemm):
     """The fused Q/K/V weight's column operand, as ``PrepSpec.pack_columns`` packs it: the
-    INT8 column scales (none for the A6W6 host, whose MFMA applies the block scales), the
+    INT8 column scales (none for the MX hosts, whose MFMA applies the block scales), the
     biases, then the prep's column vectors, Q's and K's from ``columns`` (Q's, then K's, each
     in the spec's order) and ones for V. The parameters stay at their addresses for the life of
     the model, so the addresses name the module; xFuserArgs refuses the CPU offload and FSDP
@@ -210,18 +210,23 @@ def _columns(prep, weight_scale, bias, columns, heads, gemm):
         if len(columns) != 2 * len(names):
             raise ValueError(f"the prep's column vectors {names} need Q's and K's, got {len(columns)} tensors")
         roles = [dict(zip(names, columns[r * len(names) : (r + 1) * len(names)])) for r in range(2)]
-        scales = None if gemm == "a6w6" else weight_scale
+        scales = weight_scale if gemm == "int8" else None
         packed = prep.pack_columns(scales, bias, roles, heads, n=3 * heads * HEAD_DIM)
         _COLUMNS[key] = packed
     return packed
 
 
 def _quantize(x_2d: torch.Tensor, gemm: str):
-    """The activations as the host GEMM takes them: INT8 with row scales, or MXFP6 packed."""
+    """The activations as the host GEMM takes them: INT8 with row scales, MXFP6 packed, or
+    MXFP4 with shuffled block scales as ``xFuserMXFP4Linear`` quantizes them."""
     if gemm == "a6w6":
         from aiter.ops.gemm_op_a6w6 import quant_mxfp6_gemm
 
         return quant_mxfp6_gemm(x_2d)
+    if gemm == "a4w4":
+        from aiter import QuantType, get_hip_quant
+
+        return get_hip_quant(QuantType.per_1x32)(x_2d, shuffle=True)
     from xfuser.model_executor.layers.aiter_int8_linear import _quantize_rows_int8
 
     return _quantize_rows_int8(x_2d)
@@ -252,7 +257,8 @@ def monokernel_attention(
     the spec's tables side by side, FP32 [rows, table width]. ``gemm``: "int8" takes the
     INT8 weight with its row scales (``xFuserAiterInt8Linear``); "a6w6" takes the weight
     packed in the A6W6 host's row order (``xFuserMXFP6Linear.weight_packed_host``,
-    ``weight_scale_host``).
+    ``weight_scale_host``); "a4w4" takes it quantized in the A4W4 host's row order
+    (``xFuserMXFP4Linear.weight_shuffle_host``, ``weight_scale_host``).
     """
     from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
         packed_output_views,
@@ -275,7 +281,7 @@ def monokernel_attention(
         weight,
         packed,
         None if tables is None else tables.reshape(-1),
-        weight_scale=weight_scale if gemm == "a6w6" else None,
+        weight_scale=None if gemm == "int8" else weight_scale,
     )
     shape = (1, world * rows, heads // world, HEAD_DIM)
     (query, key, value), scales = packed_output_views(

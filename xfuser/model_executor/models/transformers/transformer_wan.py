@@ -61,17 +61,25 @@ from xfuser.model_executor.layers.monokernel import (
     require_monokernel,
     rope_tables,
 )
+from xfuser.model_executor.layers.mxfp4_linear import xFuserHybridMXFP4Linear, xFuserMXFP4Linear
 from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
 env_info = PACKAGES_CHECKER.get_packages_info()
 
 
+def monokernel_qkv_linear(qkv):
+    """The linear a fused Q/K/V projection runs this step: a hybrid's active one, or itself."""
+    return qkv.active_linear() if isinstance(qkv, xFuserHybridMXFP4Linear) else qkv
+
+
 def monokernel_qkv_gemm(qkv) -> Optional[str]:
-    """The host GEMM of the pre-attention monokernel for a fused Q/K/V projection, or None if it has none."""
+    """The host GEMM of the pre-attention monokernel for a fused Q/K/V linear, or None if it has none."""
     if isinstance(qkv, xFuserAiterInt8Linear) and hasattr(qkv, "weight_int8"):
         return "int8"
     if isinstance(qkv, xFuserMXFP6Linear) and hasattr(qkv, "weight_packed_host"):
         return "a6w6"
+    if isinstance(qkv, xFuserMXFP4Linear) and hasattr(qkv, "weight_shuffle_host"):
+        return "a4w4"
     return None
 
 
@@ -79,17 +87,23 @@ def _monokernel_qkv_refusal(where: str, attn: WanAttention) -> str:
     projection = getattr(attn, "to_qkv", None)
     found = f"a fused {type(projection).__name__}" if projection is not None else f"{type(attn.to_q).__name__} Q/K/V"
     return (
-        f"--pre_attention_monokernel needs a fused AITER INT8 or MXFP6 Q/K/V projection in every "
-        f"self-attention, and {where} has {found}: use --gemm_quantization int8 or fp6. "
+        f"--pre_attention_monokernel needs a fused AITER INT8, MXFP6 or MXFP4 Q/K/V projection in every "
+        f"self-attention, and {where} has {found}: use --gemm_quantization int8, fp6, fp4 or low=fp4,high=fp6. "
         "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
     )
 
 
 def require_monokernel_qkv(transformer: torch.nn.Module, name: str) -> None:
-    """Raise where a self-attention of ``transformer`` gives the pre-attention monokernel no host GEMM."""
+    """Raise where a self-attention of ``transformer`` gives the pre-attention monokernel no host
+    GEMM, on any step of a hybrid GEMM schedule."""
     for path, module in transformer.named_modules():
         if isinstance(module, WanAttention) and not module.is_cross_attention:
-            if monokernel_qkv_gemm(getattr(module, "to_qkv", None)) is None:
+            qkv = getattr(module, "to_qkv", None)
+            if isinstance(qkv, xFuserHybridMXFP4Linear):
+                linears = (qkv.high_precision_linear, qkv.low_precision_linear)
+            else:
+                linears = (qkv,)
+            if any(monokernel_qkv_gemm(linear) is None for linear in linears):
                 raise ValueError(_monokernel_qkv_refusal(f"{name}.{path}", module))
 
 
@@ -264,7 +278,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         interleave = use_fused_a2a_interleave() and not attn.fused_projections
 
         if getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False):
-            qkv = getattr(attn, "to_qkv", None)
+            qkv = monokernel_qkv_linear(getattr(attn, "to_qkv", None))
             mono_gemm = monokernel_qkv_gemm(qkv)
             if mono_gemm is None:
                 raise RuntimeError(_monokernel_qkv_refusal("this self-attention", attn))
@@ -297,6 +311,8 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             output_codec = output_hop_codec(attn.to_out[0]) if use_fused_a2a_output() else None
             if mono_gemm == "a6w6":
                 weight, weight_scale = qkv.weight_packed_host, qkv.weight_scale_host
+            elif mono_gemm == "a4w4":
+                weight, weight_scale = qkv.weight_shuffle_host, qkv.weight_scale_host
             else:
                 weight, weight_scale = qkv.weight_int8, qkv.weight_scale
             tables = self.attention_kwargs.get("rope_tables")

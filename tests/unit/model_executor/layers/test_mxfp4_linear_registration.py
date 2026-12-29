@@ -163,6 +163,37 @@ def test_managed_packed_parameter_rejects_both_state_layout_transitions(runtime,
         destination.load_state_dict(full_source.state_dict())
 
 
+def test_host_layout_also_quantizes_the_rows_in_the_hosts_order(runtime, monkeypatch):
+    torch = runtime.torch
+    order = torch.tensor([2, 0, 3, 1])
+
+    def get_hip_quant(_):
+        return lambda weight, shuffle: (weight.clone(), weight[:, 0].clone())
+
+    quant_type = SimpleNamespace(per_1x32=object())
+    monkeypatch.setitem(sys.modules, "aiter", SimpleNamespace(QuantType=quant_type, get_hip_quant=get_hip_quant))
+    monkeypatch.setitem(
+        sys.modules, "aiter.ops.shuffle", SimpleNamespace(shuffle_weight=lambda weight, layout: weight + 1)
+    )
+    host = SimpleNamespace(host_weight_order=lambda rows: order[:rows])
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.pre_attention_monokernel", host)
+    weight = torch.arange(12, dtype=torch.float32).reshape(4, 3)
+
+    layer = runtime.module.xFuserMXFP4Linear(3, 4, bias=False, host_layout=True)
+    layer.load_and_quantize_weights(weight)
+    plain = runtime.module.xFuserMXFP4Linear(3, 4, bias=False)
+    plain.load_and_quantize_weights(weight)
+
+    assert torch.equal(layer.weight_shuffle, weight + 1)
+    assert torch.equal(layer.weight_shuffle_host, weight[order] + 1)
+    assert torch.equal(layer.weight_scale_host, weight[order][:, 0])
+    assert set(layer.state_dict()) == {"weight_shuffle", "weight_scale"}
+    assert not hasattr(plain, "weight_shuffle_host")
+
+    layer.load_state_dict(plain.state_dict())
+    assert not hasattr(layer, "weight_shuffle_host") and not hasattr(layer, "weight_scale_host")
+
+
 def test_unquantized_state_dict_still_loads_strictly(runtime):
     torch = runtime.torch
     source = runtime.module.xFuserMXFP4Linear(8, 4, bias=True)

@@ -19,7 +19,7 @@ from torch.library import custom_op, register_fake
 from xfuser.core.attention.numerics import hadamard
 from xfuser.core.attention.numerics.layout import from_bshd, pack_kv, to_bshd
 from xfuser.core.attention.requirements import ARCH, SYMBOL
-from xfuser.core.attention.spec import AttnCall
+from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttnCall
 from xfuser.envs import environment_variables
 
 
@@ -78,6 +78,7 @@ if _USE_MHA_V4:
     )
 
     from xfuser.core.attention.backends.aiter_mha_v4.kernel import kv_splits_kwargs
+    from xfuser.core.attention.backends.aiter_mha_v4.window import mha_v4_window
 
 
 def _mha_v4_eligible(query, call: AttnCall) -> bool:
@@ -250,7 +251,21 @@ def _fold_trailing_pad(key, value, call: AttnCall):
     return key[:, :, :valid], value[:, :, :valid], replace(call, varlen=None)
 
 
+def _windowed(query, key, value, call: AttnCall):
+    if not _mha_v4_eligible(query, call):
+        raise NotImplementedError("AITER_FP8 serves an attention window at head dimension 128 only")
+    kwargs = call.attention_kwargs
+    window = kwargs[ATTENTION_WINDOW_KEY]
+    descales = []
+    if kwargs.get("pre_quantized", False):
+        descales = [kwargs["q_descale"], kwargs["k_descale"], kwargs["v_descale"]]
+    q, k, v = to_bshd(query, key, value, contiguous=True)
+    return from_bshd(mha_v4_window(q, k, v, descales, window.half, window.text, "FP8")), None
+
+
 def aiter_fp8(query, key, value, call: AttnCall):
+    if call.attention_kwargs.get(ATTENTION_WINDOW_KEY) is not None:
+        return _windowed(query, key, value, call)
     key, value, call = _fold_trailing_pad(key, value, call)
     if call.attention_kwargs.get("pre_quantized", False):
         return _pre_quantized(query, key, value, call)

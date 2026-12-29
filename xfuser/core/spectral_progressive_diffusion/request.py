@@ -138,6 +138,7 @@ class SpdRequest:
         self.transitions = self.planner.plan(self.pipe, self.stages, self.settings)
         self._pending = {transition.index: transition for transition in self.transitions}
         self._schedule = self.scheduler.sigmas
+        self._times = schedule_values(self._schedule)
         self._noise = noise
         if self.transitions:
             self.grid = self.transitions[0].old_grid
@@ -161,10 +162,18 @@ class SpdRequest:
             noise = dct_resize(self._noise, transition.new_grid).to(state.dtype)
             state, _ = expand_state(state, transition.new_grid, transition.sigma, noise)
         reset_solver(self.scheduler, self.solver, index, transition.aligned_sigma, transition.tail)
+        moved = [transition.aligned_sigma, *(transition.tail or ())]
+        self._times[index : index + len(moved)] = moved
         self.grid = transition.new_grid
         if self.on_transition is not None:
             self.on_transition(transition)
         return state
+
+    @property
+    def step(self) -> tuple[int, float]:
+        """The index and flow time of the step that the native loop runs, without reading the device."""
+        index = self.scheduler.step_index or 0
+        return index, self._times[index]
 
     @property
     def finished(self) -> bool:

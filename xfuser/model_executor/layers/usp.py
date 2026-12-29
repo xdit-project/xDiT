@@ -30,7 +30,7 @@ from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
 from xfuser.logger import init_logger
 from xfuser.core.attention import registry as attention_registry
-from xfuser.core.attention.spec import AttentionBackendType, VarlenPacking
+from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionBackendType, VarlenPacking
 from xfuser.core.attention.spec import AttnCall
 from xfuser.core.attention.spec import Sparsity
 from xfuser.core.distributed.fp8_comms import (
@@ -851,6 +851,8 @@ def _attention_a2a_mha(
         unsupported.append("causal masking")
     if (attention_kwargs or {}).get("indices_k") is not None:
         unsupported.append("arbitrary varlen key packing")
+    if (attention_kwargs or {}).get(ATTENTION_WINDOW_KEY) is not None:
+        unsupported.append("an attention window")
     if unsupported:
         raise NotImplementedError("packed Attention A2A does not support " + ", ".join(unsupported))
 

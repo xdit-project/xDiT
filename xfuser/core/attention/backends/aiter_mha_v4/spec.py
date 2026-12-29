@@ -226,11 +226,29 @@ class _ServedHeadDim(CallConstraint):
         return self._dims()
 
 
+@dataclass(frozen=True)
+class _WindowRow(Requirement):
+    fmt: str
+
+    def unmet(self) -> Optional[str]:
+        from .window import window_tile
+
+        if window_tile(self.fmt) is None:
+            return f"the installed AITER has no {self.fmt} block-sparse kernel for this GPU that takes any key length"
+        return None
+
+
+def window_row(fmt: str) -> Requirement:
+    """The installed AITER can serve an attention window in ``fmt`` on this GPU."""
+    return SYMBOL(_MHA_V4) & GFX950_OR_GFX942 & _WindowRow(fmt)
+
+
 def _dense_spec(fmt: MhaV4Format) -> Spec:
     return Spec(
         AttentionBackendType[f"AITER_{fmt.name}"],
         impl=Impl("kernel:mha_v4_dense", {"fmt": fmt}),
         ring=DENSE_RING,
+        windowed=window_row(fmt.name) if fmt.name == "BF16" else NEVER,
         low_precision=fmt.qk is not Fmt.BF16,
         accepts=(
             DENSE_CALLS & _ServedHeadDim(f"AITER_{fmt.name}") & MIN_KEY_LENGTH(fmt.min_keys)

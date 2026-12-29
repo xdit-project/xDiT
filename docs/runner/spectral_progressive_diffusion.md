@@ -20,6 +20,7 @@ Use SPD with [Wan2.2 I2V](#wan22-image-to-video) or
 | `--spd_scales` | Increasing spatial scales ending at `1.0`. The default is `0.75 1.0`. The runner rounds each scale to a supported grid. |
 | `--spd_tolerance` | Error tolerance for leaving a reduced stage. Use a value strictly between zero and one. FLUX.3 only. |
 | `--spd_full_steps` | Steps at full size before the reduced stages. The default is `5`. FLUX.3 only. |
+| `--spd_window` | Scale of the attention window. The default `0` keeps the backend's own attention. FLUX.3 only. |
 
 See the [CLI reference](cli.md#spectral-progressive-diffusion) for defaults.
 Each stage needs a distinct grid. `--spd_scales 1` keeps the native run. Use
@@ -35,8 +36,8 @@ Use a schedule with at least two high-noise steps and one low-noise step.
 Expansion occurs on the last high-noise step. At 40 steps and flow shift 5,
 the high-noise expert runs at full resolution on step 14 (zero-based), and
 the low-noise expert starts on step 15. The expert boundary sets the expansion
-step, so the runner ignores `--spd_tolerance` and `--spd_full_steps` and warns
-if you change them.
+step, so the runner ignores `--spd_tolerance`, `--spd_full_steps` and
+`--spd_window`, and warns if you change them.
 
 The pipeline derives effective dimensions from the reference. Use a reference
 with the desired aspect ratio or add `--resize_input_images`.
@@ -80,6 +81,21 @@ frequencies and ends each stage later. SPD changes the image. Compare outputs
 on your own prompts before you use it. SPD pays off on high-resolution grids
 (for example `2048x4096` and `4096x4096`), where attention dominates; on small
 grids such as `1024x1024`, compiled dense runs with CUDA graphs are faster.
+
+### Attention window
+
+`--spd_window 1` also limits attention to a window that shrinks as the noise
+falls, as in the paper. It needs `--attention_backend aiter_bf16` or
+`aiter_fp8`, on a GPU for which AITER has a block-sparse MHA v4 kernel. The
+prompt attends everywhere, and every token attends to the prompt.
+
+The window covers whole rows of the image. Odd steps pass the image column by
+column, so that both axes stay local. Attention stays dense while the window
+covers most of the image, and on grids of up to 128x128 tokens (2048x2048
+pixels), where the sparse kernels save no time. The window does not support
+reference images or `--cache_method`.
+
+### Step caching
 
 To add DBCache, use Cache-DiT 1.5.7, `--use_cfg_parallel`, and
 `--ulysses_degree 4` with Ring and PipeFusion disabled. The preset uses two

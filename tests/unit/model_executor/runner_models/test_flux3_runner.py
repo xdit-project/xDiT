@@ -1,3 +1,4 @@
+import functools
 import inspect
 from types import SimpleNamespace
 
@@ -355,3 +356,39 @@ def test_the_blocks_take_the_fp8_input_kernel_after_cpu_offload_is_set_up(build_
     model._enable_options()
 
     assert steps == ["offload", "transformer"]
+
+
+def test_the_window_needs_a_backend_that_serves_it(build_flux3, monkeypatch):
+    from dataclasses import replace
+
+    from xfuser.core.attention import registry
+    from xfuser.core.attention.requirements import ALWAYS, NEVER
+
+    get = registry.get
+    served = {"AITER_BF16", "AITER_FP8"}
+
+    def on_this_gpu(backend):
+        return replace(get(backend), windowed=ALWAYS if backend.name in served else NEVER)
+
+    monkeypatch.setattr(registry, "get", on_this_gpu)
+    base = functools.partial(build_flux3, "FLUX.3-image-klein-base", use_spd=True, spd_window=1.0)
+    for backend in ("AITER_BF16", "aiter_bf16", "aiter_fp8"):
+        base(attention_backend=backend)
+    with pytest.raises(ValueError, match="cannot use AITER_MXFP4"):
+        base(attention_backend="aiter_mxfp4")
+    with pytest.raises(ValueError, match="needs --attention_backend"):
+        base()
+    base(attention_backend="aiter_mxfp4", spd_scales=(1.0,))
+
+
+def test_the_window_refuses_step_caching(build_flux3):
+    with pytest.raises(ValueError, match="spd_window does not support --cache_method"):
+        build_flux3(
+            "FLUX.3-image-klein-base",
+            use_spd=True,
+            spd_window=1.0,
+            attention_backend="aiter_bf16",
+            cache_method="dbcache",
+            use_cfg_parallel=True,
+            ulysses_degree=4,
+        )

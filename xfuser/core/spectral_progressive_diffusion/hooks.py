@@ -17,8 +17,11 @@ position IDs or a schedule shift that the native loop derives from the latents).
 
 import contextlib
 import inspect
+import math
 
 import torch
+
+from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionWindow
 
 from .numerics import dct_resize
 from .request import SpdRequest
@@ -182,6 +185,66 @@ def current_grid_metadata(pipe, request, current_grid, key, build):
         return args, kw
 
     return transformer_pre_hook(pipe, current_metadata)
+
+
+# Up to this many image tokens (2048x2048 pixels at 16 per token), launching the kernels takes longer
+# than the work that a window saves.
+_DENSE_TOKENS = 128 * 128
+
+
+@contextlib.contextmanager
+def image_window(pipe, request, token_grid, tokens="hidden_states", ids="img_ids"):
+    """Attend at every step within the window of the request's ``PowerLawPlanner``, for a row-major image.
+
+    ``token_grid(grid)`` is the (h, w) token grid of an integration grid. A window over the flattened
+    tokens is local along one axis only, so odd steps pass the image column by column: its tokens and
+    position ids are transposed on entry and the output back. The window never holds fewer tokens
+    than the first stage's grid. The transformer applies ``attention_kwargs[ATTENTION_WINDOW_KEY]``.
+    """
+    planner, scale = request.planner, request.settings.window
+    fewest = math.prod(token_grid(request.stages[0]))
+    transposed_ids, transposed = {}, None
+
+    def transpose(tensor, h, w, dim):
+        return tensor.unflatten(dim, (h, w)).transpose(dim, dim + 1).flatten(dim, dim + 1).contiguous()
+
+    def enter(_module, args, kw):
+        nonlocal transposed
+        transposed = None
+        h, w = token_grid(request.grid)
+        if h * w <= _DENSE_TOKENS:
+            return None
+        index, sigma = request.step
+        lines, length = (w, h) if index % 2 else (h, w)
+        width = planner.spectrum.window(sigma, min(h, w), planner.uncertainty)
+        width = min(lines, round(scale * max(width, fewest / length)))
+        if width == lines:
+            return None
+        window = AttentionWindow(torch.tensor(width * length // 2))
+        kw["attention_kwargs"] = {**(kw.get("attention_kwargs") or {}), ATTENTION_WINDOW_KEY: window}
+        if index % 2:
+            transposed = (h, w)
+            kw[tokens] = transpose(kw[tokens], h, w, 1)
+            if transposed not in transposed_ids:
+                transposed_ids[transposed] = transpose(kw[ids], h, w, kw[ids].dim() - 2)
+            kw[ids] = transposed_ids[transposed]
+        return args, kw
+
+    def leave(_module, _args, output):
+        if transposed is None:
+            return None
+        h, w = transposed
+        if isinstance(output, tuple):
+            return (transpose(output[0], w, h, 1), *output[1:])
+        output.sample = transpose(output.sample, w, h, 1)
+        return output
+
+    with transformer_pre_hook(pipe, enter):
+        handle = pipe.transformer.register_forward_hook(leave)
+        try:
+            yield
+        finally:
+            handle.remove()
 
 
 @contextlib.contextmanager

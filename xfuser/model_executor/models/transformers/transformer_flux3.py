@@ -16,7 +16,12 @@ from diffusers.models.transformers.transformer_flux3 import (
     _get_qkv_projections,
 )
 
-from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
+from xfuser.core.attention.spec import (
+    ATTENTION_WINDOW_KEY,
+    EXACT_KV_TOKENS_KEY,
+    EXACT_Q_TOKENS_KEY,
+    AttentionWindow,
+)
 from xfuser.core.distributed import (
     get_runtime_state,
     get_sequence_parallel_rank,
@@ -57,7 +62,8 @@ class xFuserFlux3AttnProcessor:
     ``--cross_attention_backend`` names another. ``exact_tokens`` marks the joint
     stage's prompt tokens, over the padded sequence, for backends that select KV
     blocks: their keys and their own query rows are computed exactly. Every other
-    backend ignores it.
+    backend ignores it. ``window`` limits the image and joint stages' attention when
+    the caller passes one in ``attention_kwargs``.
     """
 
     def __init__(self, text_only: bool = False):
@@ -65,6 +71,7 @@ class xFuserFlux3AttnProcessor:
         self.local = False
         self.text_only = text_only
         self.exact_tokens: Optional[torch.Tensor] = None
+        self.window: Optional[AttentionWindow] = None
 
     def _backend(self):
         # The prompt is 80-512 tokens: too few KV blocks for a backend that selects blocks, so a
@@ -72,12 +79,13 @@ class xFuserFlux3AttnProcessor:
         return get_runtime_state().get_cross_attention_backend() if self.text_only else None
 
     def _attention_kwargs(self) -> Optional[Dict[str, Any]]:
-        if self.valid_kv_len is None and self.exact_tokens is None:
+        if self.valid_kv_len is None and self.exact_tokens is None and self.window is None:
             return None
         return {
             "valid_kv_len": self.valid_kv_len,
             EXACT_KV_TOKENS_KEY: self.exact_tokens,
             EXACT_Q_TOKENS_KEY: self.exact_tokens,
+            ATTENTION_WINDOW_KEY: self.window,
         }
 
     def __call__(
@@ -617,6 +625,10 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         if (target_timestep is not None) != bool(self.config.flow_map):
             raise ValueError("`target_timestep` is required by, and only by, a flow-map transformer (`flow_map=True`).")
 
+        window = (attention_kwargs or {}).get(ATTENTION_WINDOW_KEY)
+        if window is not None and image_cond_hidden_states is not None:
+            raise ValueError("FLUX.3 attends within a window over the target image only, without reference images.")
+
         batch_size, image_seq_len = hidden_states.shape[:2]
         dtype = hidden_states.dtype
         prompt_embeds = encoder_hidden_states
@@ -713,6 +725,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
                 )
         elif replicate_text:
             log_once(logger, "joint_halo_references", "FLUX.3 gathers the image and references for its joint blocks.")
+        self._image_processor.window = window
         hidden_states = self._run_mode_blocks(
             "image",
             self.mode_blocks["image"],
@@ -756,6 +769,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         sp_world_size = get_sequence_parallel_world_size()
         pad = (sp_world_size - joint_seq_len % sp_world_size) % sp_world_size
         self._joint_processor.valid_kv_len = joint_seq_len if pad else None
+        self._joint_processor.window = None if window is None else window._replace(text=txt_seq_len)
         self._joint_processor.exact_tokens = self._joint_exact_tokens(
             txt_seq_len, joint_seq_len + pad, encoder_hidden_states.device
         )

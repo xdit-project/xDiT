@@ -6,10 +6,12 @@ from types import SimpleNamespace
 import torch
 
 from xfuser.config.args import xFuserArgs
+from xfuser.core.attention import registry as attention_registry
 from xfuser.core.spectral_progressive_diffusion import PowerLaw, PowerLawPlanner
 from xfuser.core.spectral_progressive_diffusion.hooks import (
     cell_patch_tokens,
     current_grid_metadata,
+    image_window,
     patch_token_cells,
 )
 from xfuser.core.utils.runner_utils import log, resize_and_crop_image
@@ -25,6 +27,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     prefer_mha_v4,
     register_model,
     xFuserModel,
+    _selected_attention_backends,
 )
 from xfuser.model_executor.models.runner_models.text_encoder_utils import trim_text_encoder
 from xfuser.model_executor.models.runner_models.loading.contracts import (
@@ -339,7 +342,13 @@ def _flux3_spd_hooks(pipe, arguments, request, current_grid):
         ids = img_ids.view(*patch_hw, img_ids.shape[-1])
         return ids[: grid[0] // 2, : grid[1] // 2].reshape(-1, img_ids.shape[-1])
 
-    return [current_grid_metadata(pipe, request, current_grid, "img_ids", target_ids)]
+    contexts = [current_grid_metadata(pipe, request, current_grid, "img_ids", target_ids)]
+    if request.settings.window:
+        if arguments.get("image_cond_latents") is not None:
+            raise ValueError("--spd_window does not support reference images; set it to 0.")
+        # After the position ids are cut to the stage.
+        contexts.append(image_window(pipe, request, lambda grid: (grid[0] // 2, grid[1] // 2)))
+    return contexts
 
 
 @register_model("black-forest-labs/flux-3-image-klein-base")
@@ -394,10 +403,25 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
             blocks=(Flux3SetTimestepsStep, Flux3LoopAfterDenoiser),
         )
 
+    def _validate_spd_window(self, config: xFuserArgs) -> None:
+        if config.cache_method:
+            # Odd steps run on the transposed image, so no residual matches the one before it.
+            raise ValueError("--spd_window does not support --cache_method; set one of them.")
+        backends = _selected_attention_backends(config, include_cross=False)
+        for backend in backends:
+            reason = attention_registry.get(backend).windowed.unmet()
+            if reason is not None:
+                raise ValueError(f"--spd_window cannot use {backend.name}: {reason}. Try aiter_bf16 or aiter_fp8.")
+        if not backends:
+            raise ValueError("--spd_window needs --attention_backend aiter_bf16 or aiter_fp8.")
+
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
         if config.use_spd and config.spd_scales[0] < 0.25:
             raise ValueError("FLUX.3 base SPD supports --spd_scales from 0.25.")
+        stages = self._spd_settings(config)
+        if stages is not None and stages.window:
+            self._validate_spd_window(config)
         if config.cache_method and (
             config.cache_method != "dbcache"
             or not config.use_cfg_parallel

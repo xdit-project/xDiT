@@ -434,14 +434,14 @@ class DiffusionOutput:
             args_list = []
             all_images = []
             for out in outputs:
-                all_images.extend(out.images)
+                all_images.extend(out.images or [])  # a rank without output has none
                 args_list.extend(out.pipe_args)
             return DiffusionOutput(images=all_images, pipe_args=args_list)
         elif output_type == "video":
             all_videos = []
             args_list = []
             for out in outputs:
-                all_videos.extend(out.videos)
+                all_videos.extend(out.videos or [])
                 args_list.extend(out.pipe_args)
             return DiffusionOutput(videos=all_videos, pipe_args=args_list)
         else:

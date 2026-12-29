@@ -20,6 +20,7 @@ from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_world_group
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video
+from xfuser.envs import _is_cuda
 from xfuser.model_executor.models.runner_models.base_model import (
     DefaultInputValues,
     DiffusionOutput,
@@ -85,6 +86,9 @@ class xFuserMagi2BaseModel(xFuserModel):
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)
         prefer_mha_v4(self.settings, "auto")
+        if self.settings.default_attention_backend is None and _is_cuda():
+            # The platform default there is a backend that this model has not been run with.
+            self.settings.default_attention_backend = AttentionBackendType.FLASH.name
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
@@ -97,6 +101,13 @@ class xFuserMagi2BaseModel(xFuserModel):
     @staticmethod
     def _check_inputs(input_args: dict) -> None:
         """What the model cannot honour, checked before any download."""
+        if not input_args["prompt"]:
+            raise ValueError("MAGI-2 needs a prompt.")
+        for key in ("num_frames", "num_inference_steps"):
+            if input_args[key] < 1:
+                raise ValueError(f"--{key} must be at least 1, got {input_args[key]}.")
+        if input_args.get("audio_prompt"):
+            raise ValueError("MAGI-2 does not take --audio_prompt: describe the sound in --prompt.")
         for key in ("negative_prompt", "guidance_scale", "guidance_scale_2", "flow_shift", "max_sequence_length"):
             if input_args.get(key) is not None:
                 raise ValueError(f"MAGI-2 does not take --{key}: it samples without guidance on its own schedule.")
@@ -122,7 +133,9 @@ class xFuserMagi2BaseModel(xFuserModel):
         from xfuser.model_executor.models.magi2_base import loading, parallel
         from xfuser.model_executor.models.magi2_base.config import ModelConfig
         from xfuser.model_executor.models.magi2_base.pipeline import Magi2BasePipeline
+        from xfuser.model_executor.models.magi2_base.transformer import compile_pointwise
 
+        compile_pointwise(self.config.use_torch_compile)
         rank = get_world_group().local_rank
         device = torch.device("cuda", rank)
         torch.cuda.set_device(device)
@@ -164,10 +177,8 @@ class xFuserMagi2BaseModel(xFuserModel):
         pass  # --enable_model_cpu_offload is applied while loading: it keeps the text encoder on the host
 
     def _compile_model(self, input_args: dict) -> None:
-        """Fuse the transformer's pointwise chains. The GEMMs, attention and MoE kernels between them stay as they are."""
-        from xfuser.model_executor.models.magi2_base.transformer import compile_pointwise
-
-        compile_pointwise(True)
+        """Compile the transformer's pointwise chains in a one-step run. The GEMMs, attention and MoE kernels between
+        them stay as they are."""
         self._run_timed_pipe({**input_args, "num_inference_steps": 1})
 
     def _decoding_vaes(self):
@@ -211,5 +222,6 @@ class xFuserMagi2BaseModel(xFuserModel):
         for index, ((frames, waveform), pipe_args) in enumerate(output.get_outputs()):
             path = f"{self.config.output_directory}/{self.get_output_name(pipe_args)}_{index}.mp4"
             fps = float(pipe_args.get("frame_rate") or self.settings.fps)
+            waveform = waveform[:, : round(len(frames) / fps * SAMPLE_RATE)]  # the audio latents overshoot the clip
             encode_video(frames, fps=fps, output_path=path, audio=waveform, audio_sample_rate=SAMPLE_RATE)
             log(f"Output video saved to {path}", log_from_all_processes=True)  # only the decoding rank runs this

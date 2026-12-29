@@ -473,7 +473,8 @@ class PostAdapter(nn.Module):
         out = torch.zeros(x.shape[0], self.out_dim, dtype=torch.float32, device=x.device)
         for m, linear in ((VIDEO, self.final_linear_video), (AUDIO, self.final_linear_audio)):
             rows = (modality == m).nonzero().flatten()
-            y = F.linear(rms_norm(x[rows], None, [], 1e-6, torch.float32), linear.weight.float())
+            # Not compiled: a rank can hold no row of a modality, and a compiled kernel would specialize on that.
+            y = F.linear(_rms_scale.__wrapped__(x[rows], None, 1e-6, torch.float32), linear.weight.float())
             out[rows, : linear.out_features] = y
         return out
 

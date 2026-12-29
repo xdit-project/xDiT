@@ -87,9 +87,10 @@ def test_grouped_query_attention_with_sinks(monkeypatch, name, valid):
     assert not out[valid:].any()
 
 
-@pytest.mark.parametrize("d_head", [128, 512])
+@pytest.mark.parametrize("d_head", [128, 256, 512])
 def test_routed_experts(monkeypatch, d_head):
-    """The MoE kernel against one dense GEMM per expert, at MAGI-2's head width and at the parallel test's."""
+    """The MoE kernel against one dense GEMM per expert, at the head widths of MAGI-2 (512), MAGI-2-preview (256) and
+    the parallel test."""
     monkeypatch.setattr(parallel, "world_size", lambda: 1)
     monkeypatch.setattr(parallel, "rank", lambda: 0)
     rows, heads, experts, inner = 301, 2, 6, 64
@@ -181,6 +182,13 @@ def _forward(model, text_len):
     return torch.cat([t.flatten() for t in out]), seq.total - seq.valid
 
 
+def _single_rank_state():
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(parallel, "world_size", lambda: 1)
+        patch.setattr(parallel, "rank", lambda: 0)
+        return _model(_CONFIG).state_dict()
+
+
 def _parallel_worker(rank, world_size, init_method):
     torch.cuda.set_device(rank)
     init_distributed_environment(world_size, rank, init_method, rank)
@@ -212,3 +220,29 @@ def _parallel_worker(rank, world_size, init_method):
 def test_parallel_model_matches_one_device(accelerator_ranks, world_size):
     """Row counts the degree does not divide, and 3 MoE heads the degree does not divide."""
     accelerator_ranks(_parallel_worker, world_size=world_size)
+
+
+def _recompile_worker(rank, world_size, init_method):
+    from torch._dynamo.utils import counters
+
+    torch.cuda.set_device(rank)
+    init_distributed_environment(world_size, rank, init_method, rank)
+    initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
+    initialize_runtime_state()
+    _use_backend(next(name for name in _available() if name != "FLASH" or torch.version.hip is None))
+    model = _model(_CONFIG, _single_rank_state())
+    transformer.compile_pointwise(True)
+    try:
+        _forward(model, 90)  # the last rank holds text rows only
+        compiled = counters["stats"]["unique_graphs"]
+        assert compiled > 0
+        for text_len in (7, 10, 33, 91):  # and here video rows too
+            _forward(model, text_len)
+            assert counters["stats"]["unique_graphs"] == compiled, f"{text_len} text rows compiled a new graph"
+    finally:
+        transformer.compile_pointwise(False)
+
+
+@pytest.mark.multi_gpu
+def test_new_prompt_lengths_do_not_recompile(accelerator_ranks):
+    accelerator_ranks(_recompile_worker, world_size=2)

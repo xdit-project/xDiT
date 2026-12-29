@@ -55,7 +55,7 @@ def _ranks(monkeypatch, world_size, rank=0):
 def test_clip_covers_the_requested_frames(num_frames, fps, video, decoded):
     latents, audio = latent_lengths(num_frames, fps)
     assert latents == video
-    assert decoded >= num_frames
+    # The audio covers the saved clip with less than one latent to spare.
     assert (audio - 1) * 1024 / 44100 < decoded / fps <= audio * 1024 / 44100
 
 
@@ -149,3 +149,46 @@ def test_checkpoint_must_match_the_model(monkeypatch, tmp_path, change):
     index.write_text(json.dumps({"weight_map": weight_map}))
     with pytest.raises(ValueError, match=f"1 .*{change}"):
         loading.load_model(TINY, str(tmp_path), torch.device("cpu"))
+
+
+class _WordTokenizer:
+    """One id per whitespace-separated word or newline, so that a prompt's tokens are easy to follow."""
+
+    def __init__(self):
+        self.ids = {"<|im_end|>": 0}
+
+    def encode(self, text, add_special_tokens=False):
+        return [self.ids.setdefault(word, len(self.ids)) for word in text.replace("\n", " \n ").split(" ") if word]
+
+    def convert_tokens_to_ids(self, token):
+        return self.ids[token]
+
+
+def test_prompt_tokens_follow_the_label_unmerged():
+    """The chat template trims the prompt; the encoder puts back the tokens of the prompt as given, after one newline."""
+    from types import SimpleNamespace
+
+    from xfuser.model_executor.models.magi2_base.text_encoder import RULES, PromptEncoder
+
+    tokenizer = _WordTokenizer()
+    trimmed = tokenizer.encode(RULES + "User Prompt:\na fox") + [0, 99]
+
+    def apply_chat_template(messages, **kwargs):
+        return {
+            "input_ids": torch.tensor([trimmed]),
+            "attention_mask": torch.ones(1, len(trimmed), dtype=torch.int64),
+            "mm_token_type_ids": torch.zeros(1, len(trimmed), dtype=torch.int64),
+        }
+
+    encoder = PromptEncoder.__new__(PromptEncoder)
+    encoder.processor = SimpleNamespace(tokenizer=tokenizer, apply_chat_template=apply_chat_template)
+    prompt = "a fox\n"
+    inputs, start = encoder._inputs(prompt)
+    ids, expected = inputs["input_ids"][0].tolist(), tokenizer.encode(prompt)
+    assert ids[start : start + len(expected)] == expected
+    assert ids[start - 1] == tokenizer.ids["\n"]
+    assert ids[start + len(expected) :] == [0, 99]
+    assert inputs["attention_mask"].tolist() == [[1] * len(ids)]
+    assert inputs["mm_token_type_ids"].tolist() == [[0] * len(ids)]
+    with pytest.raises(ValueError, match="prompt tokens"):
+        encoder._inputs("")

@@ -407,6 +407,7 @@ class xFuserArgs:
     warmup_calls: int = 0
     output_directory: str = "."
     input_images: Optional[List[str]] = None
+    input_audio: Optional[str] = None
     resize_input_images: bool = False
     prompt_upsampling: bool = False
     task: Optional[str] = None
@@ -1793,6 +1794,12 @@ class xFuserArgs:
             default=[],
             nargs="+",
             help="Path(s)/URL(s) to input image(s).",
+        )
+        parser.add_argument(
+            "--input_audio",
+            type=str,
+            default=None,
+            help="Path to an input audio file for models that accept audio conditioning.",
         )
         parser.add_argument(
             "--resize_input_images",

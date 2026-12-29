@@ -48,6 +48,7 @@ def _category(action: argparse.Action) -> str:
         "guidance_scale_2",
         "flow_shift",
         "input_images",
+        "input_audio",
         "resize_input_images",
         "prompt_upsampling",
         "audio_prompt",

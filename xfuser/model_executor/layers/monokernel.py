@@ -31,6 +31,8 @@ MONOKERNEL_HADAMARD = ("preprocess", "none")
 HEAD_DIM = 128
 # AITER's tiled K/V layouts take each rank's rows in 128-token tiles.
 ROWS_MULTIPLE = 128
+# The post-attention monokernel's GEMM takes them in 256-row blocks.
+POST_ATTENTION_ROWS_MULTIPLE = 256
 # The session's call counter is host state, so Inductor runs the op between CUDA graph
 # partitions instead of capturing it.
 _HOST_STATE = (torch.Tag.cudagraph_unsafe,) if hasattr(torch.Tag, "cudagraph_unsafe") else ()

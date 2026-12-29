@@ -161,6 +161,17 @@ def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, tex
     assert hasattr(torch.ops.xfuser, "adaln_modulation") and hasattr(torch.ops.xfuser, "norm_quant")
 
 
+@pytest.mark.parametrize(("post_attention", "rows_per_rank"), [(False, 73 * 128), (True, 37 * 256)])
+def test_the_post_attention_monokernel_gets_whole_256_row_blocks_per_rank(monkeypatch, post_attention, rows_per_rank):
+    """Wan2.2 at 720x1264 with 81 frames on 8 ranks: 74655 tokens, an odd 73 tiles of 128 rows per rank."""
+    monkeypatch.setattr(transformer_wan, "fused_a2a_pad_multiple", lambda world_size: world_size)
+    tokens, world = 21 * 45 * 79, 8
+
+    multiple = transformer_wan.sp_pad_multiple(world, True, True, post_attention)
+
+    assert -(-tokens // multiple) * multiple // world == rows_per_rank
+
+
 def test_sdma_processor_passes_the_fused_blocks_inputs_on():
     """The fused block's packed input and residual reach the base path under the SDMA processor."""
     from xfuser.model_executor.layers import usp_sdma

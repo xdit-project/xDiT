@@ -56,6 +56,7 @@ from xfuser.core.attention.requirements import device_arch
 from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
 from xfuser.model_executor.layers.monokernel import (
     MONOKERNEL_HADAMARD,
+    POST_ATTENTION_ROWS_MULTIPLE,
     ROWS_MULTIPLE,
     monokernel_profiles,
     require_monokernel,
@@ -91,6 +92,17 @@ def require_monokernel_qkv(transformer: torch.nn.Module, name: str) -> None:
         if isinstance(module, WanAttention) and not module.is_cross_attention:
             if monokernel_qkv_gemm(getattr(module, "to_qkv", None)) is None:
                 raise ValueError(_monokernel_qkv_refusal(f"{name}.{path}", module))
+
+
+def sp_pad_multiple(sp_world_size: int, attention_a2a: bool, pre_attention: bool, post_attention: bool) -> int:
+    """The multiple the global sequence is padded to before it is split into the ranks' chunks:
+    whole tiles of Attention A2A's layout per rank, 128-row tiles for the pre-attention
+    monokernel, and 256-row blocks when the post-attention monokernel also runs."""
+    multiple = fused_a2a_pad_multiple(sp_world_size) if attention_a2a else sp_world_size
+    if pre_attention:
+        rows = POST_ATTENTION_ROWS_MULTIPLE if post_attention else ROWS_MULTIPLE
+        multiple = math.lcm(multiple, sp_world_size * rows)
+    return multiple
 
 
 def _norm_affine(norm, mul, add):
@@ -1036,12 +1048,14 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
             and not is_attention2d_enabled()
             and not get_runtime_state().runtime_config.use_sparseattn_head_balance
         )
-        pre_attention_monokernel = attention_a2a_padding and getattr(
-            get_runtime_state().runtime_config, "pre_attention_monokernel", False
+        runtime_config = get_runtime_state().runtime_config
+        pre_attention_monokernel = attention_a2a_padding and getattr(runtime_config, "pre_attention_monokernel", False)
+        pad_multiple = sp_pad_multiple(
+            sp_world_size,
+            attention_a2a_padding,
+            pre_attention_monokernel,
+            pre_attention_monokernel and getattr(runtime_config, "post_attention_monokernel", False),
         )
-        pad_multiple = fused_a2a_pad_multiple(sp_world_size) if attention_a2a_padding else sp_world_size
-        if pre_attention_monokernel:
-            pad_multiple = math.lcm(pad_multiple, sp_world_size * ROWS_MULTIPLE)
         pad_amount = (pad_multiple - (hidden_states.shape[1] % pad_multiple)) % pad_multiple
         # Padded keys would act as an attention sink. Publish the real global
         # length for ordinary USP slicing or direct packed K/V output.

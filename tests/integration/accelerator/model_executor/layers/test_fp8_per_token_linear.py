@@ -2,6 +2,7 @@ import pytest
 import torch
 
 from xfuser.core.utils.runner_utils import aiter_fp8_per_token_reason, quantize_linear_layers_to_fp8_per_token
+from xfuser.model_executor.layers import fp8_per_token_linear
 from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
 
 pytestmark = pytest.mark.rocm
@@ -48,6 +49,31 @@ def test_fp8_per_token_linear_matches_bf16_linear(per_token_fp8):
     assert layer(x[:, :0]).shape == (2, 0, n)
     assert torch.equal(torch.compile(layer, fullgraph=True)(x), output)
     torch._dynamo.reset()
+
+
+@torch.no_grad()
+def test_the_four_wave_kernel_gives_hipblaslts_product(per_token_fp8, monkeypatch):
+    """Rows and columns that end inside a block, and a gate-up GEMM with its SwiGLU in the same launch."""
+    if fp8_per_token_linear._four_wave_gemm() is None:
+        pytest.skip("AITER has no 4-wave GEMM of plain FP8 weights")
+    generator = torch.Generator(device="cuda").manual_seed(17)
+    m, k, n = 4116, 1536, 12256
+    x, weight = (torch.randn(shape, device="cuda", generator=generator).bfloat16() for shape in ((1, m, k), (n, k)))
+    layer = xFuserFP8PerTokenLinear(k, n, bias=False, device="meta", dtype=torch.bfloat16)
+    layer.load_and_quantize_weights(weight, device="cuda")
+    assert fp8_per_token_linear.takes_four_waves(m, layer.weight_fp8)
+    swiglu = fp8_per_token_linear.FP8PerTokenSwiGLU(layer)
+    assert swiglu.takes(x) and not swiglu.takes(x[:, :64])
+
+    four_wave, fused = layer(x), swiglu(x)
+    monkeypatch.setattr(fp8_per_token_linear, "takes_four_waves", lambda rows, weight: False)
+    hipblaslt = layer(x)
+
+    gate, up = hipblaslt.float().chunk(2, dim=-1)
+    for actual, expected in ((four_wave, hipblaslt.float()), (fused, torch.nn.functional.silu(gate) * up)):
+        assert actual.shape == expected.shape and actual.dtype == torch.bfloat16
+        assert _relative_l2(actual.float()[0], expected[0], dim=1) < 5e-3
+        assert _relative_l2(actual.float()[0], expected[0], dim=0) < 5e-3
 
 
 @pytest.mark.parametrize("offload_to_cpu", [False, True])

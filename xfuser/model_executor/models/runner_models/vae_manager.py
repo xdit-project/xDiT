@@ -54,6 +54,27 @@ def validate_vae_config(config, capabilities, settings) -> None:
     _validate_vae_tile_pair(config, capabilities, settings, "overlap", 0, "non-negative")
 
 
+def validate_tiny_vae_config(config, settings) -> None:
+    if not config.use_tiny_vae:
+        if config.tiny_vae_variant is not None:
+            raise ValueError("--tiny_vae_variant requires --use_tiny_vae.")
+        return
+
+    if settings.tiny_vae is None:
+        raise ValueError(f"Model {settings.model_name} does not support --use_tiny_vae.")
+    for flag in ("use_parallel_vae", "enable_tiling", "enable_slicing"):
+        if getattr(config, flag):
+            raise ValueError(f"--use_tiny_vae cannot be combined with --{flag}.")
+    for kind in ("size", "overlap"):
+        for axis in ("height", "width"):
+            name = f"vae_tile_{kind}_{axis}"
+            if getattr(config, name) is not None:
+                raise ValueError(f"--use_tiny_vae cannot be combined with --{name}.")
+    from .loading.tiny_vae import resolve_tiny_vae_variant
+
+    resolve_tiny_vae_variant(settings.tiny_vae, config.tiny_vae_variant)
+
+
 def _single_frame_forward(conv, forward_3d, x, cache_x=None):
     """A causal convolution's forward: one uncached frame as a 2D convolution, the rest as before."""
     if cache_x is not None or x.shape[2] != 1:
@@ -782,6 +803,8 @@ class VAEManager:
         return f"{message} {', '.join(actions[:-1])}, or {actions[-1]}."
 
     def _vae_decode_oom_hint(self, vae) -> str:
+        if getattr(self.config, "use_tiny_vae", False):
+            return "Tiny VAE decode ran out of memory. Reduce the output resolution, frame count, or batch size."
         if not getattr(vae, "use_tiling", False):
             if self.capabilities.enable_tiling:
                 return (

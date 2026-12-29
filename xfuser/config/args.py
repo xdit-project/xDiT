@@ -42,6 +42,19 @@ if TYPE_CHECKING:
 
 logger = init_logger(__name__)
 
+USE_TINY_VAE_HELP = (
+    "Use a Tiny VAE for encoding and decoding on supported models. Incompatible with "
+    "--use_parallel_vae, --enable_tiling, --vae_tile_* and --enable_slicing. "
+    "Downloads pinned MIT-licensed checkpoints and caches them under $HF_HOME. "
+    "Set HF_HUB_OFFLINE=1 or TRANSFORMERS_OFFLINE=1 to require cached weights."
+)
+TINY_VAE_VARIANT_HELP = (
+    "Tiny VAE variant (requires --use_tiny_vae). All codecs support standard. "
+    "The tinier variant is available for taeqi2_1 (Qwen-Image 2.1). "
+    "The super variant is available for taehv1_5 and taew2_2 and is selected by default for those codecs. "
+    "Other codecs default to standard."
+)
+
 
 class FlexibleArgumentParser(argparse.ArgumentParser):
     """ArgumentParser that allows both underscore and dash in names."""
@@ -445,6 +458,8 @@ class xFuserArgs:
     memory_efficient_replicated_load: bool = False
     use_vae_channels_last_format: bool = False
     vae_dtype: Optional["torch.dtype"] = None
+    use_tiny_vae: bool = False
+    tiny_vae_variant: Optional[str] = None
     # Hybrid attention schedule
     use_hybrid_attn_schedule: bool = False
     hybrid_attn_low_precision_backend: Optional[str] = None
@@ -1948,6 +1963,12 @@ class xFuserArgs:
             help="Load the VAE in this dtype instead of the model's default. Faster in bf16, "
             "at some image fidelity. Only for models that list it.",
         )
+        parser.add_argument(
+            "--use_tiny_vae",
+            action="store_true",
+            help=USE_TINY_VAE_HELP,
+        )
+        parser.add_argument("--tiny_vae_variant", help=TINY_VAE_VARIANT_HELP)
         parser.add_argument(
             "--use_ssta_sparse_text_to_image",
             action="store_true",

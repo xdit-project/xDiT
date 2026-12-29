@@ -16,6 +16,8 @@ from typing import Any, Dict, Literal, Optional, Union
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from xfuser.config.args import TINY_VAE_VARIANT_HELP, USE_TINY_VAE_HELP
+
 
 class _Section(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, protected_namespaces=())
@@ -43,6 +45,8 @@ class RuntimeSection(_Section):
     gemm_quantization: Optional[str] = Field(None, description="GEMM precision: none, fp8, fp4, fp6, a6w4, int8.")
     use_torch_compile: Optional[bool] = Field(None, description="Compile the model with torch.compile.")
     use_parallel_vae: Optional[bool] = Field(None, description="Split the VAE decode over the processes.")
+    use_tiny_vae: Optional[bool] = Field(None, description=USE_TINY_VAE_HELP)
+    tiny_vae_variant: Optional[str] = Field(None, description=TINY_VAE_VARIANT_HELP)
     seed: Optional[int] = Field(None, description="Seed for requests that do not set one.")
 
 

@@ -41,6 +41,7 @@ from xfuser.model_executor.layers.transposed_linear import prefers_untransposed_
 from xfuser.model_executor.pipelines.base_pipeline import xFuserPipelineBaseWrapper
 from xfuser.model_executor.models.runner_models.vae_manager import (
     VAEManager,
+    validate_tiny_vae_config,
     validate_vae_config,
 )
 
@@ -375,6 +376,7 @@ class ModelSettings:
     default_mha_v4_kv_splits: Optional[Union[str, int]] = None
     resolution_divisor: Optional[int] = None
     transformer_attr_names: List[str] = field(default_factory=lambda: ["transformer"])
+    tiny_vae: Optional[str] = None
 
 
 _MHA_V4_KV_SPLITS = PARAM("aiter.ops.mha_v4:mha_v4", "kv_splits")
@@ -1040,6 +1042,7 @@ class xFuserModel(abc.ABC):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         """Validate if the model supports requested config"""
+        validate_tiny_vae_config(config, self.settings)
         if config.use_spd:
             if not self.capabilities.supports_spd:
                 raise ValueError(f"Model {self.settings.model_name} does not support --use_spd yet.")
@@ -2173,6 +2176,14 @@ class xFuserModel(abc.ABC):
     def _load_model(self) -> DiffusionPipeline:
         """Load the model. Must be implemented by subclasses."""
         pass
+
+    def _tiny_vae_kwargs(self, *, dtype: torch.dtype) -> dict:
+        if not self.config.use_tiny_vae:
+            return {}
+
+        from .loading.tiny_vae import build_tiny_vae
+
+        return {"vae": build_tiny_vae(self.settings.tiny_vae, variant=self.config.tiny_vae_variant, dtype=dtype)}
 
     def _split_prompts_for_dp(self, input_args: dict) -> dict:
         """Shard prompts across data-parallel groups so each group processes a subset."""

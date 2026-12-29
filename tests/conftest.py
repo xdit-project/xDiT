@@ -1,4 +1,5 @@
 import os
+from unittest.mock import Mock
 
 import pytest
 
@@ -36,3 +37,37 @@ def pytest_collection_modifyitems(config, items):
         marker = item.get_closest_marker("not_npu")
         reason = marker.kwargs.get("reason") or "cannot run when an Ascend NPU is the effective device"
         item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.fixture
+def tiny_vae_module(monkeypatch):
+    import torch
+
+    from xfuser.envs import _TORCH_GROUPNORM
+    from xfuser.model_executor.models.runner_models.loading import tiny_vae
+
+    monkeypatch.setattr(torch.nn, "GroupNorm", _TORCH_GROUPNORM)
+    for downloader in ("hf_hub_download", "urlopen"):
+        monkeypatch.setattr(tiny_vae, downloader, Mock(side_effect=AssertionError("unexpected download")))
+    return tiny_vae
+
+
+@pytest.fixture
+def tiny_vae_checkpoint(tiny_vae_module, tmp_path, monkeypatch):
+    from _tiny_vae import make_tiny_vae_checkpoint
+
+    return make_tiny_vae_checkpoint(tiny_vae_module, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def build_tiny_vae_runner(monkeypatch, tmp_path):
+    from xfuser import xFuserArgs
+    from xfuser.model_executor.models.runner_models.base_model import MODEL_REGISTRY
+
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("WORLD_SIZE", "1")
+
+    def build(name="flux-3-image-klein", **kwargs):
+        return MODEL_REGISTRY[name](xFuserArgs(model=name, output_directory=str(tmp_path), **kwargs))
+
+    return build

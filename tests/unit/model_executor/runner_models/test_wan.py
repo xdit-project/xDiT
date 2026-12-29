@@ -143,10 +143,14 @@ def test_int8_gemms_are_rejected_for_unvalidated_wan_runners():
         _build("Wan2.1-T2V", gemm_quantization="int8")
 
 
+_MONOKERNEL_RUNNERS = ["Wan2.2-T2V", "Wan2.1-I2V", "Wan2.2-I2V"]
+
+
 @pytest.mark.usefixtures("cpu_gemm_probes")
-def test_monokernel_is_enabled_for_wan22_t2v():
+@pytest.mark.parametrize("model_name", _MONOKERNEL_RUNNERS)
+def test_monokernel_is_enabled_for_validated_wan_runners(model_name):
     _build(
-        "Wan2.2-T2V",
+        model_name,
         ulysses_degree=8,
         attention_backend="aiter_fp8",
         gemm_quantization="fp6",
@@ -155,9 +159,10 @@ def test_monokernel_is_enabled_for_wan22_t2v():
 
 
 @pytest.mark.usefixtures("cpu_gemm_probes")
-@pytest.mark.parametrize("model_name", ["Wan2.1-I2V", "Wan2.2-I2V"])
+@pytest.mark.parametrize("model_name", ["Wan2.1-T2V", "Wan2.2-Distilled-I2V"])
 def test_monokernel_is_rejected_for_unvalidated_wan_runners(model_name):
-    with pytest.raises(ValueError, match="does not support pre_attention_monokernel"):
+    # The flag implies Attention A2A, which these runners do not take either and which is checked first.
+    with pytest.raises(ValueError, match="does not support --attention_a2a"):
         _build(
             model_name,
             ulysses_degree=8,
@@ -229,6 +234,52 @@ def test_post_attention_monokernel_is_enabled_for_wan22_t2v(text_kv_cache):
     runner = _build("Wan2.2-T2V", **_POST_ATTENTION, text_kv_cache=text_kv_cache)
 
     assert runner._prefer_blockwise_compile()
+
+
+@pytest.mark.usefixtures("cpu_gemm_probes")
+@pytest.mark.parametrize("model_name", ["Wan2.1-I2V", "Wan2.2-I2V"])
+def test_post_attention_monokernel_is_enabled_for_wan_i2v_without_the_text_kv_cache(model_name):
+    assert _build(model_name, **_POST_ATTENTION)._prefer_blockwise_compile()
+
+    with pytest.raises(ValueError, match="does not support text_kv_cache"):
+        _build(model_name, **_POST_ATTENTION, text_kv_cache=True)
+
+
+@pytest.mark.usefixtures("cpu_gemm_probes")
+@pytest.mark.parametrize("model_name", _MONOKERNEL_RUNNERS)
+@pytest.mark.parametrize("post_attention", [False, True])
+def test_monokernel_runners_set_up_every_transformer(monkeypatch, model_name, post_attention):
+    """Each loaded expert runs the post-attention stack with the flag, and has its Q/K/V checked and its
+    norm weights kept in FP32 once the weights are loaded."""
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from xfuser.model_executor.models.runner_models.base_model import xFuserModel
+    from xfuser.model_executor.models.runner_models import wan
+    from xfuser.model_executor.models.transformers import transformer_wan
+
+    runner = _build(model_name, **{**_POST_ATTENTION, "post_attention_monokernel": post_attention})
+    names = ["transformer"] if model_name == "Wan2.1-I2V" else ["transformer", "transformer_2"]
+    experts = {name: mock.Mock() for name in names}
+    runner.loader = SimpleNamespace(
+        load_transformer=lambda cls, subfolder="transformer", **_: experts[subfolder],
+        plan_text_encoders=lambda: ({}, None),
+    )
+    pipe = SimpleNamespace(scheduler=SimpleNamespace(config=SimpleNamespace(flow_shift=None)), **experts)
+    pipeline = SimpleNamespace(from_pretrained=lambda **_: pipe)
+    monkeypatch.setattr(wan, "xFuserWanImageToVideoPipeline", pipeline)
+    monkeypatch.setattr("diffusers.WanPipeline", pipeline)
+    monkeypatch.setattr(xFuserModel, "_post_load_and_state_initialization", lambda self, input_args: None)
+    checked = []
+    monkeypatch.setattr(transformer_wan, "require_monokernel_qkv", lambda module, name: checked.append((module, name)))
+
+    runner.pipe = runner._load_model()
+    runner._post_load_and_state_initialization({"flow_shift": 5})
+
+    assert checked == [(experts[name], name) for name in names]
+    for expert in experts.values():
+        assert expert.use_post_attention_monokernel.call_count == int(post_attention)
+        assert expert.keep_fp32_norm_weights.call_count == int(post_attention)
 
 
 @pytest.mark.usefixtures("cpu_gemm_probes")

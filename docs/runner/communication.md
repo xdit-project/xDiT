@@ -12,7 +12,7 @@ path and measure your workload before changing the transport.
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V, and a quantized output-projection GEMM profile (`fp8` only on `gfx942`) |
-| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
+| `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V or Wan2.1/2.2 I2V, MXFP6 GEMMs (or INT8 on Wan2.2 T2V), and the Attention A2A requirements |
 | `--post_attention_monokernel` | Also runs the output exchange and the rest of each block on AITER's A6W6 GEMM, with the norms and residuals fused into it | `--pre_attention_monokernel` and MXFP6 GEMMs |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
@@ -284,8 +284,8 @@ no-FP8-communication requirements above still apply.
 
 ## Pre-attention monokernel
 
-On Wan2.2 T2V, `--pre_attention_monokernel` runs each self-attention's input as one
-AITER kernel: the fused Q/K/V projection, the Q/K RMSNorm, RoPE and Hadamard, the
+On Wan2.2 T2V, Wan2.1 I2V and Wan2.2 I2V, `--pre_attention_monokernel` runs each
+self-attention's input as one AITER kernel: the fused Q/K/V projection, the Q/K RMSNorm, RoPE and Hadamard, the
 quantization into the Attention A2A profile, and the input exchange. The attention
 that follows reads the same packed buffers as with Attention A2A.
 
@@ -303,8 +303,9 @@ The monokernel runs in every self-attention or the run stops: a configuration it
 cannot serve is refused with the reason, and with Attention A2A as the alternative
 where Attention A2A serves it. It needs:
 
-- `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
-  one GEMM; other formats, `low=...,high=...` pairs included, are refused.
+- `--gemm_quantization fp6`, or `int8` on Wan2.2 T2V, whose Q/K/V projections the
+  runner fuses into one GEMM; other formats, `low=...,high=...` pairs included, are
+  refused.
 - a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
   schedules included. Sol-Attn backends are refused: they run on Attention A2A's
   input hop.
@@ -322,8 +323,8 @@ self-attention, with AITER's reason.
 
 ## Post-attention monokernel
 
-With `--post_attention_monokernel`, the rest of each Wan2.2 T2V block also runs on
-AITER's A6W6 host GEMM:
+With `--post_attention_monokernel`, the rest of each block of the same Wan models also
+runs on AITER's A6W6 host GEMM:
 
 - AITER's post-attention monokernel quantizes the attention output to MXFP6 once and
   sends each peer its rows on the SDMA engines. The output projection runs as one
@@ -345,7 +346,7 @@ It requires `--pre_attention_monokernel` and `--gemm_quantization fp6`. It does 
 combine with `--attention_a2a_output mori`, whose output exchange it replaces, or with
 `--enable_sequential_cpu_offload`. The sequence is padded to a multiple of 256 tokens
 per rank, the GEMM's row blocks. With `--use_torch_compile`, the transformers compile
-block by block. `--text_kv_cache` also keeps each block's cross-attention K and V of
+block by block. On Wan2.2 T2V, `--text_kv_cache` also keeps each block's cross-attention K and V of
 the text across the denoising steps of a generation.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,

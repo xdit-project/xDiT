@@ -238,11 +238,11 @@ def _add_attention_a2a_args(parser) -> None:
         "--pre_attention_monokernel",
         action="store_true",
         help=(
-            "Run Wan2.2 T2V's self-attention input through AITER's pre-attention "
+            "Run the self-attention input of Wan2.2 T2V or Wan2.1/2.2 I2V through AITER's pre-attention "
             "monokernel: one kernel for the fused Q/K/V projection, the Q/K prep, the "
             "quantization into the Attention A2A profile and the Ulysses all-to-all. "
             "Implies --attention_a2a auto unless a profile is given. It needs "
-            "--gemm_quantization int8 or fp6 and a dense MHA v4 backend with an Attention "
+            "--gemm_quantization fp6 (or int8 on Wan2.2 T2V) and a dense MHA v4 backend with an Attention "
             "A2A input recipe; a configuration it cannot serve in every self-attention "
             "is refused."
         ),
@@ -252,7 +252,7 @@ def _add_attention_a2a_args(parser) -> None:
         action="store_true",
         help=(
             "With --pre_attention_monokernel and --gemm_quantization fp6, also run the rest of each "
-            "Wan2.2 T2V block on AITER's A6W6 host GEMM: the attention output's exchange "
+            "Wan block on AITER's A6W6 host GEMM: the attention output's exchange "
             "and the output projection as one GEMM that starts once every peer's part has landed, "
             "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
             "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
@@ -263,7 +263,7 @@ def _add_attention_a2a_args(parser) -> None:
         "--text_kv_cache",
         action="store_true",
         help=(
-            "With --post_attention_monokernel, keep each block's cross-attention K and V "
+            "With --post_attention_monokernel on Wan2.2 T2V, keep each block's cross-attention K and V "
             "of the text across the denoising steps of a generation."
         ),
     )

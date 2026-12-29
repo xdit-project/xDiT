@@ -161,6 +161,31 @@ def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, tex
     assert hasattr(torch.ops.xfuser, "adaln_modulation") and hasattr(torch.ops.xfuser, "norm_quant")
 
 
+def test_the_fused_blocks_cross_attention_keeps_wan21_i2vs_image_context(single_rank, monkeypatch):
+    """The fused block hands cross-attention a packed Q input and takes the residual back with the output;
+    Wan2.1 I2V's image context still adds its attention before the output projection."""
+    torch.manual_seed(0)
+    wrapper = xFuserWanTransformer3DWrapper(**_CONFIG, image_dim=24, added_kv_proj_dim=24).eval()
+    attn = wrapper.blocks[0].attn2
+    attn.processor.attention_function = _dense_attention
+    residual, normed = torch.randn(1, 6, 24), torch.randn(1, 6, 24)
+    image, text = torch.randn(1, 5, 24), torch.randn(1, 512, 24)
+    context = torch.cat([image, text], dim=1)
+    monkeypatch.setattr(
+        attn.processor, "_project_query", lambda attn, hidden_states, prequantized=None: attn.to_q(normed)
+    )
+
+    with torch.no_grad():
+        expected = residual + attn.processor(attn, normed, context)
+        without_image = residual + attn.processor(attn, normed, torch.cat([torch.zeros_like(image), text], dim=1))
+        actual = attn.processor(
+            attn, residual, context, None, None, prequantized=("packed", "scale"), residual_gate=(residual, None)
+        )
+
+    torch.testing.assert_close(actual, expected)
+    assert not torch.allclose(actual, without_image)
+
+
 def test_the_fused_block_gets_its_norm_weights_in_fp32():
     _, wrapper = _models()
     wrapper.to(torch.bfloat16)

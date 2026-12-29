@@ -18,6 +18,7 @@ pytest.importorskip(
 )
 
 BRANCHES, SP = 2, 2
+WHOLE_TEXT = 5  # Text of more tokens is sharded over the SP ranks.
 TINY = {
     "in_channels": 8,
     "cond_in_channels": 8,
@@ -35,6 +36,7 @@ CASES = {
     "SP pad and other text lengths": ((5, 3), (4, 4), None, True),
     "an image of 6 tokens": ((4, 4), (2, 3), None, False),
     "references": ((4, 4), (2, 4), (1, 4), False),
+    "one branch's text sharded": ((6, 4), (2, 4), None, False),
 }
 
 
@@ -139,6 +141,7 @@ def _worker(rank, world_size, init_method, result_queue):
                 for share in (False, True):
                     wrapper = transformer_flux3.xFuserFlux3Transformer2DWrapper(**TINY, flow_map=False).eval()
                     wrapper.load_state_dict(stock.state_dict())
+                    wrapper.replicate_text_max_tokens = WHOLE_TEXT
                     if share:
                         assert wrapper.share_image_blocks()
                     worlds.clear()
@@ -158,5 +161,7 @@ def test_both_branches_get_their_one_process_output(tmp_path, run_spawned):
             assert error < 1e-5, (rank, case, share)
             shared = share and CASES[case][3]
             image_blocks = (BRANCHES * SP,) * TINY["num_layers"] if shared else (SP,) * TINY["num_layers"]
+            if CASES[case][0][rank // SP] > WHOLE_TEXT:  # Its text blocks come first.
+                worlds = worlds[TINY["num_layers"] :]
             assert worlds[: TINY["num_layers"]] == image_blocks, (rank, case, share, worlds)
             assert set(worlds[TINY["num_layers"] :]) == {SP}, (rank, case, share, worlds)

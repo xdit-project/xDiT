@@ -384,7 +384,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
 
     def share_image_blocks(self) -> bool:
         """Have the ranks of all CFG-parallel branches run the image blocks together where a call allows it
-        (``_deals_image_rows``). Collective over the DiT ranks, before ``usp_sdma.prepare`` and compilation.
+        (``_dealt_txt_lens``). Collective over the DiT ranks, before ``usp_sdma.prepare`` and compilation.
         Returns whether they will."""
         world_size = get_classifier_free_guidance_world_size() * get_sequence_parallel_world_size()
         if self.config.num_attention_heads % world_size or not init_shared_sp_group():
@@ -394,18 +394,23 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         self._shares_image_blocks = True
         return True
 
-    def _deals_image_rows(self, image_seq_len: int, text_is_whole: bool, references: bool) -> bool:
-        """Whether this call's image blocks run on the ranks of all guidance branches, its rows dealt over them. The
-        answer is the same on all of them: the branches differ in the prompt alone."""
+    def _dealt_txt_lens(
+        self, prompt_embeds: torch.Tensor, image_seq_len: int, references: bool
+    ) -> Optional[Tuple[int, ...]]:
+        """The text length of every guidance branch, where this call's image blocks run on the ranks of all of them and
+        its image rows are dealt over those (``dealt_chunk``); else None. The branches differ in the prompt alone, and
+        all their ranks must decide alike, so the prompts of all of them count here."""
         if not self._shares_image_blocks:
-            return False
-        world_size = get_classifier_free_guidance_world_size() * get_sequence_parallel_world_size()
+            return None
+        txt_lens = self._step_constants("branch_txt_lens", prompt_embeds, self._branch_txt_lens)
+        sp_world_size = get_sequence_parallel_world_size()
+        world_size = get_classifier_free_guidance_world_size() * sp_world_size
         backend = attention_registry.get(get_runtime_state().attention_backend)
         reason = None
         if references:
             reason = "reference images follow the image in the joint sequence"
-        elif not text_is_whole:
-            reason = "the text is sharded over the SP ranks"
+        elif sp_world_size > 1 and max(txt_lens) > self.replicate_text_max_tokens:
+            reason = f"a branch shards its text of more than {self.replicate_text_max_tokens} tokens over its SP ranks"
         elif image_seq_len % world_size:
             reason = f"{image_seq_len} image tokens do not divide over {world_size} ranks"
         elif backend is not None and backend.prefers_local_token_order:
@@ -417,7 +422,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             if reason is None
             else f"FLUX.3 runs its image blocks in each guidance branch: {reason}.",
         )
-        return reason is None
+        return txt_lens if reason is None else None
 
     def release_step_constants(self) -> None:
         """Drop the per-call cache, and with it the prompt embeddings and ids it holds, and the
@@ -663,11 +668,8 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         # the last image rows of the previous rank's shard and the first of its own: it needs
         # those rows, not the whole image (halo_chunks).
         halo = None
-        dealt = self._deals_image_rows(
-            image_seq_len,
-            text_is_whole=replicate_text or get_sequence_parallel_world_size() == 1,
-            references=image_cond_hidden_states is not None,
-        )
+        dealt_txt_lens = self._dealt_txt_lens(prompt_embeds, image_seq_len, image_cond_hidden_states is not None)
+        dealt = dealt_txt_lens is not None
         if dealt:
             pass  # From the ranks of every branch (dealt_chunk).
         elif replicate_text and image_cond_hidden_states is None:
@@ -744,8 +746,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             joint_states = chunk_and_pad_sequence(joint_states, sp_rank, sp_world_size, pad, dim=1)
         else:
             if dealt:
-                txt_lens = self._step_constants("branch_txt_lens", prompt_embeds, self._branch_txt_lens)
-                joint_states = dealt_chunk(encoder_hidden_states, hidden_states, txt_lens, image_group)
+                joint_states = dealt_chunk(encoder_hidden_states, hidden_states, dealt_txt_lens, image_group)
             else:
                 joint_states = halo_chunk(encoder_hidden_states, hidden_states, halo, sp_rank)
             # Nothing refers to the image blocks' output any more, as after a gather: CUDA graph

@@ -50,7 +50,7 @@ from xfuser.model_executor.cache.presets import (
     ModelCacheConfig,
 )
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
-from xfuser.core.spectral_progressive_diffusion import PowerLaw
+from xfuser.core.spectral_progressive_diffusion import StagePlanner, StageSettings
 from xfuser.core.spectral_progressive_diffusion.hooks import spd_request
 from xfuser.core.distributed import (
     get_world_group,
@@ -540,10 +540,9 @@ class xFuserModel(abc.ABC):
     settings: ModelSettings = ModelSettings()
     checkpoint_request_defaults: dict = {}
 
+    # SPD: what differs between native pipelines (spd_request), and when the grid changes.
     spd_integration: Optional[dict] = None
-    spd_power: Optional[Callable[[float, Tuple[int, int]], float]] = None
-    spd_transition_step: Optional[Callable] = None
-    spd_c2s: Optional[PowerLaw] = None
+    spd_planner: Optional[StagePlanner] = None
 
     # Attention heads of the model's transformer(s). When set, a --ulysses_degree that
     # does not divide it is refused while validating the config, before any weights are
@@ -913,7 +912,7 @@ class xFuserModel(abc.ABC):
             cache_config=self.config.cache_config,
             transformer_attr=self.settings.transformer_attr_names[0],
         )
-        if getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,):
+        if self._spd_settings(self.config) is not None:
             if self._spd_cache_transition_hook() is None:
                 raise RuntimeError("SPD found no Cache-DiT context to reset after applying the step cache.")
         log(
@@ -1000,14 +999,20 @@ class xFuserModel(abc.ABC):
                 f"{backend.name}.{reason} Supported backends: {supported}."
             )
 
+    @staticmethod
+    def _spd_settings(config) -> Optional[StageSettings]:
+        """The reduced stages that ``config`` asks for, or None without SPD and with ``--spd_scales 1``."""
+        if not getattr(config, "use_spd", False):
+            return None
+        settings = StageSettings(config.spd_scales, config.spd_tolerance, config.spd_full_steps)
+        return settings if settings.reduced else None
+
     def _validate_config(self, config: xFuserArgs) -> None:
         """Validate if the model supports requested config"""
         if config.use_spd:
             if not self.capabilities.supports_spd:
                 raise ValueError(f"Model {self.settings.model_name} does not support --use_spd yet.")
-            if config.spd_schedule == "c2s" and self.spd_c2s is None:
-                raise ValueError(f"Model {self.settings.model_name} does not support --spd_schedule c2s.")
-            if self.spd_power is None and self.spd_transition_step is None:
+            if self.spd_planner is None:
                 raise ValueError(f"Model {self.settings.model_name} has no SPD transition planner.")
             if (config.ring_degree or 1) > 1:
                 raise ValueError("--use_spd does not support Ring attention yet; set --ring_degree 1.")
@@ -1017,13 +1022,18 @@ class xFuserModel(abc.ABC):
                 raise ValueError(f"--use_spd supports --cache_method dbcache only, got {config.cache_method}.")
             if config.profile_capture_phase:
                 raise ValueError("--use_spd does not support --profile_capture_phase; disable capture-phase profiling.")
-            if self.spd_transition_step is not None and config.spd_tolerance != xFuserArgs.spd_tolerance:
-                warn_once(
-                    logger,
-                    "%s ignores --spd_tolerance=%s because the native schedule determines the SPD transition.",
-                    self.settings.model_name,
-                    config.spd_tolerance,
-                )
+            stages = self._spd_settings(config)
+            if stages is not None:
+                self.spd_planner.check(stages)
+                for name in self.spd_planner.ignored_settings:
+                    if getattr(config, f"spd_{name}") != getattr(xFuserArgs, f"spd_{name}"):
+                        warn_once(
+                            logger,
+                            "%s ignores --spd_%s=%s because the native schedule determines the SPD transition.",
+                            self.settings.model_name,
+                            name,
+                            getattr(config, f"spd_{name}"),
+                        )
         config._validate_gemm_quantization_flags()
         if config.lora_path:
             if not self.capabilities.supports_lora:
@@ -1376,7 +1386,7 @@ class xFuserModel(abc.ABC):
         after its last step, so a shortened warmup would leave every later call starting
         partway through the schedule, and some of its backend paths uncompiled.
         """
-        if getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,):
+        if self._spd_settings(self.config) is not None:
             return None  # Reach every SPD grid and expert before timed requests.
         if runtime_state_is_initialized():
             runtime_state = get_runtime_state()
@@ -1484,7 +1494,7 @@ class xFuserModel(abc.ABC):
             self._get_compile_dynamic(input_args) if pp_degree > 1 else self._get_compile_dynamic()
         )
         cache_targets = set(self.settings.transformer_attr_names if self.config.cache_method else ())
-        spd_stages = getattr(self.config, "use_spd", False) and self.config.spd_scales != (1.0,)
+        spd_stages = self._spd_settings(self.config) is not None
         requested_shards = getattr(self.config, "fully_shard_components", None)
         compile_args = copy.deepcopy(input_args)
         warmup_steps = self._compile_warmup_steps(input_args)
@@ -2101,23 +2111,18 @@ class xFuserModel(abc.ABC):
         return torch.Generator(device=self.pipe._execution_device).manual_seed(seed)
 
     def _install_spd_hooks(self, pipe_kwargs):
+        settings = self._spd_settings(self.config)
         on_transition = None
-        if self.config.cache_method and self.config.spd_scales != (1.0,):
+        if self.config.cache_method and settings is not None:
             # Compile warmup can run before the cache is attached.
             on_transition = self._spd_cache_transition_hook()
 
-        c2s = getattr(self.config, "spd_schedule", "spectrum") == "c2s"
         return spd_request(
             self.pipe,
             **self.spd_integration,
-            spd_scales=self.config.spd_scales,
-            spd_tolerance=self.config.spd_tolerance,
-            spd_power=None if c2s else self.spd_power,
-            spd_c2s=self.spd_c2s if c2s else None,
-            spd_window=self.config.spd_window if c2s else 0,
-            spd_full_steps=self.config.spd_full_steps if c2s else 0,
+            spd_planner=self.spd_planner,
+            spd_settings=settings,
             spd_on_transition=on_transition,
-            spd_transition_step=self.spd_transition_step,
             **pipe_kwargs,
         )
 
@@ -2216,6 +2221,10 @@ class xFuserModel(abc.ABC):
         """Validate input arguments. Can be overridden by subclasses."""
         if input_args["prompt"] is None and input_args["dataset_path"] is None:
             raise ValueError("Either 'prompt' or 'dataset_path' must be provided in input arguments.")
+
+        spd_stages = self._spd_settings(self.config)
+        if spd_stages is not None:
+            self.spd_planner.check(spd_stages, input_args["num_inference_steps"])
 
         if self.settings.resolution_divisor:
             if (

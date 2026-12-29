@@ -247,9 +247,6 @@ def _add_attention_a2a_args(parser) -> None:
     )
 
 
-SPD_SCHEDULES = ("spectrum", "c2s")
-
-
 def _add_spd_args(parser) -> None:
     parser.add_argument(
         "--use_spd",
@@ -266,30 +263,18 @@ def _add_spd_args(parser) -> None:
     parser.add_argument(
         "--spd_tolerance",
         type=float,
-        default=0.01,
-        help="Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01.",
-    )
-    parser.add_argument(
-        "--spd_schedule",
-        choices=SPD_SCHEDULES,
-        default=xFuserArgs.spd_schedule,
+        default=xFuserArgs.spd_tolerance,
         help=(
-            "How SPD plans its stages: the checkpoint's calibrated 'spectrum', or 'c2s' for Coarse-to-Sparse "
-            "Diffusion, which stays longer on the reduced grids and shrinks the attention window at each step."
+            "Error tolerance in (0, 1) for leaving a reduced stage; a larger one stays there longer. "
+            "Default: 0.01."
         ),
-    )
-    parser.add_argument(
-        "--spd_window",
-        type=float,
-        default=xFuserArgs.spd_window,
-        help="Scale of the c2s attention window; 0 keeps the backend's own attention. Default: 1.",
     )
     parser.add_argument(
         "--spd_full_steps",
         type=int,
         default=xFuserArgs.spd_full_steps,
         help=(
-            "Denoising steps that c2s runs at full size before its reduced stages. More steps keep the image "
+            "Denoising steps at full size before the reduced stages. More steps keep the image "
             "closer to the one without SPD, and take longer. Default: 5."
         ),
     )
@@ -325,8 +310,6 @@ class xFuserArgs:
     use_spd: bool = False
     spd_scales: Tuple[float, ...] = (0.75, 1.0)
     spd_tolerance: float = 0.01
-    spd_schedule: str = "spectrum"
-    spd_window: float = 1.0
     spd_full_steps: int = 5
     # Parallel arguments
     # data parallel
@@ -506,10 +489,6 @@ class xFuserArgs:
     def __post_init__(self):
         if not math.isfinite(self.spd_tolerance) or not 0 < self.spd_tolerance < 1:
             raise ValueError("--spd_tolerance must be finite and in (0, 1)")
-        if self.spd_schedule not in SPD_SCHEDULES:
-            raise ValueError(f"--spd_schedule must be one of {SPD_SCHEDULES}, got {self.spd_schedule!r}")
-        if not math.isfinite(self.spd_window) or self.spd_window < 0:
-            raise ValueError("--spd_window must be finite and at least 0")
         if self.spd_full_steps < 0:
             raise ValueError("--spd_full_steps must be at least 0")
         if not self.spd_scales or any(

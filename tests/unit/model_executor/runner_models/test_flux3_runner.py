@@ -93,14 +93,35 @@ def test_distilled_flux3_refuses_spd(build_flux3):
         build_flux3(use_spd=True)
 
 
-def test_base_flux3_spd_requires_a_calibrated_scale_and_grid(build_flux3):
+def test_base_flux3_spd_checks_its_smallest_stage_and_its_step_count(build_flux3):
     name = "FLUX.3-image-klein-base"
-    with pytest.raises(ValueError, match="requires --spd_scales"):
-        build_flux3(name, use_spd=True, spd_scales=(0.5, 0.75, 1.0))
+    with pytest.raises(ValueError, match="supports --spd_scales from 0.25"):
+        build_flux3(name, use_spd=True, spd_scales=(0.2, 1.0))
 
-    model = build_flux3(name, use_spd=True, spd_scales=(0.75, 1.0))
-    with pytest.raises(ValueError, match="requires an effective output"):
-        model.spd_power(0.375, (128, 512))
+    model = build_flux3(name, use_spd=True, spd_scales=(0.25, 0.5, 0.75, 1.0), spd_full_steps=5)
+    model._validate_args(_args(num_inference_steps=7))
+    with pytest.raises(ValueError, match="at most 4 of them at full size first, got 5"):
+        model._validate_args(_args(num_inference_steps=6))
+
+
+def test_base_flux3_spd_at_full_scale_only_is_off(build_flux3):
+    name = "FLUX.3-image-klein-base"
+    off, on = build_flux3(name), build_flux3(name, use_spd=True, spd_scales=(1.0,))
+
+    on._validate_args(_args(num_inference_steps=1))
+    assert on._compile_warmup_steps({"num_inference_steps": 50}) == off._compile_warmup_steps(
+        {"num_inference_steps": 50}
+    )
+
+
+def test_base_flux3_spd_accepts_the_supported_dbcache_layout(build_flux3):
+    build_flux3(
+        "FLUX.3-image-klein-base",
+        use_spd=True,
+        cache_method="dbcache",
+        use_cfg_parallel=True,
+        ulysses_degree=4,
+    )
 
 
 def test_cfg_parallel_without_guidance_is_refused(build_flux3):

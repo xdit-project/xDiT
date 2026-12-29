@@ -5,7 +5,7 @@ is observed on its native step boundary without SPD: the
 prepared noise and the state after the last native step, both converted to integration cells
 with the runner's SPD integration at its full grid. Refiners, upsamplers, decoders and audio stay
 native and unobserved. Each call writes ``sampler_cells_dp<rank>_call<ordinal>.pt`` (representation
-``sampler_cells``, read by analyze_spd_spectra.py) on the source rank of its model replica.
+``sampler_cells``, read by fit_spd_power_law.py) on the source rank of its model replica.
 Capture adds device-to-CPU copies and serialization; these runs are not performance results.
 """
 
@@ -32,7 +32,7 @@ def parse_arguments(argv=None):
         type=int,
         nargs="*",
         default=[],
-        help="Diagnostic only: latent frame indices the analysis drops from cells and noise cells (default none).",
+        help="Diagnostic only: latent frame indices the fit drops from the cells (default none).",
     )
     args = vars(parser.parse_args(argv))
     exclude_frames = args.pop("exclude_frames")

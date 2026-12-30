@@ -110,6 +110,26 @@ class xFuserWanModel(xFuserModel):
             return None
         return super()._compile_warmup_steps(input_args)
 
+    def _post_load_and_state_initialization(self, input_args: dict) -> None:
+        super()._post_load_and_state_initialization(input_args)
+        if getattr(self.config, "pre_attention_monokernel", False):
+            from xfuser.model_executor.models.transformers.transformer_wan import require_monokernel_qkv
+
+            for name in self.settings.transformer_attr_names:
+                require_monokernel_qkv(getattr(self.pipe, name), name)
+        if getattr(self.config, "post_attention_monokernel", False):
+            for name in self.settings.transformer_attr_names:
+                transformer = getattr(self.pipe, name)
+                transformer.use_post_attention_monokernel(text_kv_cache=self.config.text_kv_cache)
+                transformer.keep_fp32_norm_weights()
+
+    def _prefer_blockwise_compile(self) -> bool:
+        # The post-attention stack compiles block by block: torch 2.14's Inductor makes the whole
+        # transformer about 0.8 s per video slower with aiter_fp8 attention. The text K/V cache
+        # also needs it, as it keys on the text states each transformer's own forward, left
+        # eager, keeps per prompt.
+        return getattr(self.config, "post_attention_monokernel", False) or super()._prefer_blockwise_compile()
+
     def _compiles_vae_decoder(self) -> bool:
         """Compile the Wan VAE decoder alongside the transformers, also as DistVAE shards it."""
         return True
@@ -239,6 +259,8 @@ class xFuserWan21I2VModel(xFuserWanModel):
         supports_step_caching=True,
         supports_attention_a2a=True,
         supports_attention_a2a_output=True,
+        pre_attention_monokernel=True,
+        post_attention_monokernel=True,
     )
     default_input_values = DefaultInputValues(
         height=720,
@@ -933,9 +955,6 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         transformer_2 = self.loader.load_transformer(
             xFuserWanTransformer3DWrapper, subfolder="transformer_2", init_kwargs=attn_kwargs
         )
-        if getattr(self.config, "post_attention_monokernel", False):
-            for expert in (transformer, transformer_2):
-                expert.use_post_attention_monokernel(text_kv_cache=self.config.text_kv_cache)
         te_kwargs, te_quant = self.loader.plan_text_encoders()
         pipe = WanPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
@@ -946,17 +965,6 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
             **te_kwargs,
         )
         return pipe
-
-    def _post_load_and_state_initialization(self, input_args: dict) -> None:
-        super()._post_load_and_state_initialization(input_args)
-        if self.config.pre_attention_monokernel:
-            from xfuser.model_executor.models.transformers.transformer_wan import require_monokernel_qkv
-
-            for name in self.settings.transformer_attr_names:
-                require_monokernel_qkv(getattr(self.pipe, name), name)
-        if getattr(self.config, "post_attention_monokernel", False):
-            for name in self.settings.transformer_attr_names:
-                getattr(self.pipe, name).keep_fp32_norm_weights()
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         try:
@@ -972,13 +980,6 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
 
     def _get_compile_warmup_steps(self, input_args: dict) -> Optional[int]:
         return _steps_reaching_low_noise_expert(self.pipe, input_args["num_inference_steps"])
-
-    def _prefer_blockwise_compile(self) -> bool:
-        # The post-attention stack compiles block by block: torch 2.14's Inductor makes the whole
-        # transformer about 0.8 s per video slower with aiter_fp8 attention. The text K/V cache
-        # also needs it, as it keys on the text states each transformer's own forward, left
-        # eager, keeps per prompt.
-        return getattr(self.config, "post_attention_monokernel", False) or super()._prefer_blockwise_compile()
 
 
 @register_model("Wan-AI/Wan2.2-TI2V-5B-Diffusers")

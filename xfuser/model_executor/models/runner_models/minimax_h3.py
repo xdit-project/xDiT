@@ -18,6 +18,7 @@ from xfuser.core.attention.backends.aiter_mha_v4.spec import (
 )
 from xfuser.core.attention.spec import AttentionBackendType, Sparsity
 from xfuser.core.distributed import (
+    flydsl_ulysses,
     get_runtime_state,
     get_vae_parallel_group,
     get_world_group,
@@ -1012,10 +1013,11 @@ class xFuserMiniMaxH3Model(MiniMaxH3TextEncoderMixin, xFuserModel):
         return self._warmup_num_inference_steps
 
     def _transformer_compile_mode(self, mode: str, use_hybrid: bool) -> str:
-        """CUDA graphs for the transformer; the video VAE decoder's mode comes from _get_vae_compile_mode."""
+        """CUDA graphs for the transformer, unless its Ulysses all-to-alls are issued from the host
+        (SDMA, FlyDSL); the video VAE decoder's mode comes from _get_vae_compile_mode."""
         if not self.transformer_cudagraphs or use_hybrid or PACKAGES_CHECKER._on_rdna4():
             return mode
-        return usp_sdma.compile_mode("reduce-overhead")
+        return flydsl_ulysses.compile_mode(usp_sdma.compile_mode("reduce-overhead"))
 
     def _records_cudagraphs(self) -> bool:
         if self.config.fully_shard_degree > 1:

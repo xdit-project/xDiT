@@ -92,8 +92,8 @@ def test_monokernel_refuses_gemms_without_its_host(gemm):
         )
 
     assert str(error.value).startswith(
-        "--pre_attention_monokernel runs on AITER's INT8 or MXFP6 GEMM in every self-attention: use "
-        "--gemm_quantization int8 or fp6, got "
+        "--pre_attention_monokernel runs on AITER's MXFP6 or INT8 GEMM in every self-attention: use "
+        "--gemm_quantization fp6, or int8 where the model supports it, got "
     )
     assert str(error.value).endswith(
         "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"

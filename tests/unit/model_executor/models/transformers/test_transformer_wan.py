@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
@@ -159,6 +160,169 @@ def test_post_attention_monokernel_runs_the_fused_block_and_ffn(monkeypatch, tex
     assert wrapper._text_kv_cache == text_kv_cache
     # The ops the fused block calls are registered.
     assert hasattr(torch.ops.xfuser, "adaln_modulation") and hasattr(torch.ops.xfuser, "norm_quant")
+
+
+class _ExactA6W6:
+    """AITER's A6W6 ops in PyTorch, for the CPU. An operand is packed as its BF16 bytes, so nothing is quantized.
+    The host GEMM takes a weight's rows in an order of its own, reversed here, so that a weight packed for the
+    plain GEMM gives other values. ``residuals`` counts the outputs that took their residual in the epilogue."""
+
+    def __init__(self):
+        self.residuals = 0
+
+    @staticmethod
+    def host_weight_order(rows):
+        return torch.arange(rows - 1, -1, -1)
+
+    @staticmethod
+    def quant_mxfp6_gemm(x):
+        return x.contiguous().view(torch.uint8).flatten().clone(), torch.zeros(1, dtype=torch.uint8)
+
+    @staticmethod
+    def _unpack(packed, width):
+        return packed.view(torch.bfloat16).view(-1, width).float()
+
+    def gemm_a6w6(self, a, b, a_scale, b_scale, rows, out_features, in_features, *, dtype):
+        return (self._unpack(a, in_features) @ self._unpack(b, in_features).T).to(dtype)
+
+    def _host_gemm(self, a, weight, bias, in_features):
+        return self._unpack(a, in_features) @ self._unpack(weight, in_features).flip(0).T + bias
+
+    def a6w6_host_linear(self, a, a_scale, weight, weight_scale, bias, *, rows, in_features, residual=None, gate=None):
+        out = self._host_gemm(a, weight, bias, in_features).bfloat16()
+        if residual is None:
+            return out
+        self.residuals += 1
+        return (residual.float() + (1.0 if gate is None else gate) * out.float()).bfloat16()
+
+    def a6w6_host_linear_to_a(self, a, a_scale, weight, weight_scale, bias, *, rows, in_features, gelu=False):
+        out = self._host_gemm(a, weight, bias, in_features)
+        return self.quant_mxfp6_gemm((F.gelu(out, approximate="tanh") if gelu else out).bfloat16())
+
+    def norm_quant(self, x, mul, add, *, eps, add_one=False):
+        width = x.shape[-1]
+        normed = F.layer_norm(x.float().reshape(-1, width), (width,), eps=eps)
+        return self.quant_mxfp6_gemm((normed * (1 + mul if add_one else mul) + add).bfloat16())
+
+    def monokernel_attention_projected(
+        self,
+        x_2d,
+        weight,
+        weight_scale,
+        bias,
+        columns,
+        tables,
+        heads,
+        norm,
+        rope,
+        hadamard,
+        eps,
+        valid_kv_len,
+        profile,
+        gemm,
+        out_weight,
+        out_weight_scale,
+        out_bias,
+        x_packed,
+        x_packed_scale,
+        out_residual,
+        out_gate,
+    ):
+        """xFuser's op over both monokernels, on one rank. The Hadamard on Q and K cancels in their product."""
+        rows, width = x_2d.shape
+        query, key, value = self._host_gemm(x_packed, weight, bias, width).chunk(3, dim=-1)
+        cos, sin = tables[:, None].chunk(2, dim=-1)
+
+        def prepare(role, norm_weight):
+            normed = F.rms_norm(role, (width,), norm_weight.float(), eps)
+            first, second = normed.view(rows, heads, -1, 2).unbind(-1)
+            return torch.stack((first * cos - second * sin, first * sin + second * cos), dim=-1).flatten(-2)
+
+        query, key = prepare(query, columns[0]), prepare(key, columns[1])
+        value = value.view(rows, heads, -1)
+        attention = F.scaled_dot_product_attention(
+            query.transpose(0, 1), key[:valid_kv_len].transpose(0, 1), value[:valid_kv_len].transpose(0, 1)
+        )
+        packed, scale = self.quant_mxfp6_gemm(attention.transpose(0, 1).flatten(1).bfloat16())
+        out = self.a6w6_host_linear(
+            packed,
+            scale,
+            out_weight,
+            out_weight_scale,
+            out_bias,
+            rows=rows,
+            in_features=width,
+            residual=out_residual.reshape(rows, -1),
+            gate=out_gate,
+        )
+        return out[None]
+
+
+@pytest.fixture
+def exact_a6w6(single_rank, monkeypatch):
+    """One rank with both monokernels on, whose accelerator ops run in PyTorch (``_ExactA6W6``)."""
+    a6w6 = _ExactA6W6()
+    for module in ("gemm_op_a6w6", "flydsl.a6w6_host_ops", "flydsl.pre_attention_monokernel"):
+        monkeypatch.setitem(sys.modules, f"aiter.ops.{module}", a6w6)
+    monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention_projected", a6w6.monokernel_attention_projected)
+    runtime_state = transformer_wan.get_runtime_state()
+    runtime_state.attention_backend = "aiter_fp8"
+    runtime_state.runtime_config = SimpleNamespace(
+        pre_attention_monokernel=True, post_attention_monokernel=True, use_sparseattn_head_balance=False
+    )
+    returns = dict(
+        has_flydsl=True,
+        get_fused_a2a_mode=1,
+        get_fused_a2a_profile="e4m3-e4m3",
+        get_fused_a2a_hadamard_placement="preprocess",
+        use_fused_a2a_interleave=False,
+        use_fused_a2a_output=False,
+        get_ulysses_parallel_world_size=2,
+        get_ring_parallel_world_size=1,
+        monokernel_profiles=("e4m3-e4m3",),
+        require_monokernel=None,
+    )
+    for name, value in returns.items():
+        monkeypatch.setattr(transformer_wan, name, lambda *_, value=value: value)
+    return a6w6
+
+
+def test_the_fused_blocks_match_diffusers_on_wan21_i2v(exact_a6w6):
+    """Wan2.1 I2V's cross-attention adds a second attention, over the image tokens, before the output projection
+    that the fused block runs on the A6W6 host together with the residual."""
+    from xfuser.core.utils.runner_utils import quantize_linear_layers_to_fp6
+
+    config = dict(_CONFIG, attention_head_dim=64, ffn_dim=256, image_dim=24, added_kv_proj_dim=128)
+    torch.manual_seed(0)
+    stock = WanTransformer3DModel(**config).to(torch.bfloat16).eval()
+    wrapper = xFuserWanTransformer3DWrapper(**config).to(torch.bfloat16).eval()
+    wrapper.load_state_dict(stock.state_dict())
+    quantize_linear_layers_to_fp6(wrapper.blocks, "blocks", fuse_qkv=True, post_attention=True)
+    wrapper.use_post_attention_monokernel()
+    wrapper.keep_fp32_norm_weights()
+    for block in wrapper.blocks:
+        block.attn2.processor.attention_function = _dense_attention
+    hidden_states, timestep, _ = _inputs()
+    generator = torch.Generator().manual_seed(2)
+    text = torch.randn(1, 512, 16, generator=generator).bfloat16()
+    images = [torch.randn(1, 5, 24, generator=generator).bfloat16() for _ in range(2)]
+
+    def outputs(model):
+        with torch.no_grad():
+            return [
+                model(hidden_states.bfloat16(), timestep, text, image, return_dict=False)[0].float() for image in images
+            ]
+
+    def distance(actual, expected):
+        return float((actual - expected).norm() / expected.norm())
+
+    expected, actual = outputs(stock), outputs(wrapper)
+
+    # The fused block rounds to BF16 at other points than Diffusers; another image moves the output much further.
+    assert max(distance(got, want) for got, want in zip(actual, expected)) < 0.015
+    assert distance(actual[1], expected[0]) > 0.1
+    # In every block, the self-attention's, the cross-attention's and the FFN's.
+    assert exact_a6w6.residuals == 3 * len(wrapper.blocks) * len(images)
 
 
 def test_the_fused_block_gets_its_norm_weights_in_fp32():

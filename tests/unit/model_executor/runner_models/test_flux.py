@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from xfuser import xFuserArgs
+from xfuser.config.args import FlexibleArgumentParser
 from xfuser.model_executor.models.runner_models import flux
 from xfuser.model_executor.models.runner_models.flux import (
     xFuserFluxKontextModel,
@@ -56,6 +57,41 @@ def test_ulysses_runs_record_the_requested_size(monkeypatch, flux_runtime_state,
 def single_process(monkeypatch):
     monkeypatch.setenv("RANK", "0")
     monkeypatch.setenv("WORLD_SIZE", "1")
+
+
+@pytest.mark.parametrize("cache_flags", [("--cache_method", "teacache"), ("--use_teacache",)])
+def test_flux1_rejects_teacache_with_block_level_group_offload(single_process, tmp_path, cache_flags):
+    parser = xFuserArgs.add_runner_args(FlexibleArgumentParser())
+    config = xFuserArgs.from_cli_args(
+        parser.parse_args(
+            [
+                "--model",
+                "FLUX.1-dev",
+                "--output_directory",
+                str(tmp_path),
+                "--enable_group_cpu_offload",
+                "--use_torch_compile",
+                *cache_flags,
+            ]
+        )
+    )
+
+    with pytest.raises(ValueError, match=r"TeaCache.*block-level.*--enable_group_cpu_offload"):
+        xFuserFluxModel(config)
+
+
+@pytest.mark.parametrize("group_offload", [False, True], ids=["no-offload", "leaf-level"])
+def test_flux1_accepts_teacache_without_block_level_group_offload(single_process, tmp_path, monkeypatch, group_offload):
+    if group_offload:
+        monkeypatch.setattr(xFuserFluxModel, "_block_level_offload_components", lambda self: [])
+    config = xFuserArgs(
+        model="FLUX.1-dev",
+        output_directory=str(tmp_path),
+        cache_method="teacache",
+        enable_group_cpu_offload=group_offload,
+    )
+
+    assert xFuserFluxModel(config).pipe is None
 
 
 @pytest.mark.parametrize(

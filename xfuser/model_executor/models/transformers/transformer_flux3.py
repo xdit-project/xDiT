@@ -12,6 +12,7 @@ from diffusers.models.transformers.transformer_flux3 import (
     Flux3FeedForward,
     Flux3ModeTransformerBlock,
     Flux3SingleTransformerBlock,
+    Flux3SwiGLU,
     Flux3Transformer2DModel,
     _get_qkv_projections,
 )
@@ -181,7 +182,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             def beside(token):
                 # Flux3FeedForward.forward: the gate-up GEMM after the last send, the down GEMM in finish.
                 fused = getattr(ff, "_xfuser_swiglu", None)
-                if fused is not None and fused.takes(hidden_states):
+                if fused is not None and fused.takes(hidden_states, ff.linear_in, ff.act_fn):
                     return ff.linear_out, usp_sdma.after(token, fused, hidden_states)
                 return ff.linear_out, ff.act_fn(usp_sdma.after(token, ff.linear_in, hidden_states))
 
@@ -299,9 +300,10 @@ def _feed_forward_beside_attention(block) -> bool:
         return False
     usp_sdma.order(ff.linear_in)
     usp_sdma.order(ff.linear_out)
-    if type(ff.linear_in) is xFuserFP8PerTokenLinear and ff.linear_in.bias is None:
+    gate_up, swiglu = ff.linear_in, ff.act_fn
+    if type(gate_up) is xFuserFP8PerTokenLinear and gate_up.bias is None and type(swiglu) is Flux3SwiGLU:
         # Not a submodule: its linear and activation are the feed-forward's own.
-        ff.__dict__["_xfuser_swiglu"] = FP8PerTokenSwiGLU(ff.linear_in, ff.act_fn)
+        ff.__dict__["_xfuser_swiglu"] = FP8PerTokenSwiGLU(gate_up, swiglu)
         usp_sdma.order(ff._xfuser_swiglu)
     forward = _mode_block_forward if type(block) is Flux3ModeTransformerBlock else _single_block_forward
     # Bound per instance, as FLUX.1's fused single blocks: Module.__call__ resolves `self.forward` per call.

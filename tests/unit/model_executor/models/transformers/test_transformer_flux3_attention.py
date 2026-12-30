@@ -5,6 +5,7 @@ runs on the cross-attention backend. The joint stage marks the prompt's keys and
 such a backend, with one mask tensor per shape. Each forward advances the per-step schedules once.
 """
 
+import copy
 from types import SimpleNamespace
 
 import pytest
@@ -198,12 +199,15 @@ _HOOKS = {
     "a pre-hook on the linear": lambda ff: ff.linear_in.register_forward_pre_hook(_no_hook),
     "a wrapped forward of the linear": lambda ff: setattr(ff.linear_in, "forward", ff.linear_in.forward),
     "a hook on the activation": lambda ff: ff.act_fn.register_forward_hook(_no_hook),
+    "a hook inside the activation": lambda ff: ff.act_fn.gate_fn.register_forward_hook(_no_hook),
+    "another linear": lambda ff: setattr(ff, "linear_in", copy.copy(ff.linear_in)),
+    "another activation": lambda ff: setattr(ff, "act_fn", copy.copy(ff.act_fn)),
 }
 
 
 @pytest.mark.parametrize("hooked", [None, *_HOOKS])
 def test_a_set_up_block_runs_its_fp8_gate_up_and_swiglu_in_one_launch(monkeypatch, hooked):
-    """The launch replaces the linear and the activation after it, unless something hooks one of them."""
+    """The launch replaces the linear and the activation after it, unless something hooks or replaces one of them."""
     from xfuser.model_executor.layers import fp8_per_token_linear as fp8
 
     launches = []

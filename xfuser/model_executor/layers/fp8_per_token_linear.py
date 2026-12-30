@@ -152,7 +152,7 @@ def gather_rows(linears, rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor
 
 class xFuserFP8PerTokenLinear(nn.Module):
     """Drop-in BF16 nn.Linear: FP8 weight with a scale per output channel, FP8 input with a scale per
-    row, hipBLASLt GEMM.
+    row, on hipBLASLt or AITER's 4-wave kernel.
 
     ``weight`` is a 0-element sentinel of the original dtype outside the parameters and buffers, as in
     xFuserFP8BlockScaleLinear: code that reads ``linear.weight.dtype`` sees bf16.
@@ -212,9 +212,12 @@ class FP8PerTokenSwiGLU(nn.Module):
         super().__init__()
         self.linear, self.activation, self.out_features = linear, activation, linear.out_features // 2
 
-    def takes(self, input: torch.Tensor) -> bool:
-        """Whether this launch computes the call; a hook or a wrapped forward of the two modules would not run in it."""
-        for module in (self.linear, self.activation):
+    def takes(self, input: torch.Tensor, linear: nn.Module, activation: nn.Module) -> bool:
+        """Whether this launch computes `activation(linear(input))`. It would run no hook, no wrapped forward and
+        no module put in the place of the two it was made for."""
+        if linear is not self.linear or activation is not self.activation:
+            return False
+        for module in (linear, *activation.modules()):
             if module._forward_hooks or module._forward_pre_hooks or "forward" in vars(module):
                 return False
         rows = input.shape[:-1].numel()

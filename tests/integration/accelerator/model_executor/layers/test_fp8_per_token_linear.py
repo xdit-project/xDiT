@@ -62,8 +62,10 @@ def test_the_four_wave_kernel_gives_hipblaslts_product(per_token_fp8, monkeypatc
     layer = xFuserFP8PerTokenLinear(k, n, bias=False, device="meta", dtype=torch.bfloat16)
     layer.load_and_quantize_weights(weight, device="cuda")
     assert fp8_per_token_linear.takes_four_waves(m, layer.weight_fp8)
-    swiglu = fp8_per_token_linear.FP8PerTokenSwiGLU(layer, torch.nn.Identity())
-    assert swiglu.takes(x) and not swiglu.takes(x[:, :64]) and not swiglu.takes(x.float())
+    activation = torch.nn.Identity()
+    swiglu = fp8_per_token_linear.FP8PerTokenSwiGLU(layer, activation)
+    assert swiglu.takes(x, layer, activation)
+    assert not swiglu.takes(x[:, :64], layer, activation) and not swiglu.takes(x.float(), layer, activation)
 
     four_wave, fused = layer(x), swiglu(x)
     monkeypatch.setattr(fp8_per_token_linear, "takes_four_waves", lambda rows, weight: False)

@@ -450,7 +450,7 @@ AITER_PER_TOKEN_STREAMING_FALLBACK = (
 
 
 class AiterPerTokenFp8BackendAdapter(Fp8BackendAdapter):
-    """AITER's per-token FP8 GEMM on hipBLASLt: one scale per activation row and weight output channel."""
+    """AITER's per-token FP8 GEMMs: one scale per activation row and weight output channel."""
 
     storage_semantics = "rowwise_dynamic"
     converts_before_device_move = True

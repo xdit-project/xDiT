@@ -22,8 +22,8 @@ MAGI-2 has 482B parameters. In BF16 it runs on eight accelerators with 288 GB of
 holds the text encoder and the decoders. For less memory or longer clips, add `--enable_model_cpu_offload`. The release
 gives about 240 GB for each accelerator with that placement.
 
-The model code in `xfuser/model_executor/models/magi2_base/` and the weights are under the
-[MAGI Model Community License Agreement](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/magi2_base/LICENSE),
+The model code in `xfuser/model_executor/models/customized/magi2_base/` and the weights are under the
+[MAGI Model Community License Agreement](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/customized/magi2_base/LICENSE),
 not under the license of xDiT.
 
 ```bash

@@ -6,11 +6,11 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-from xfuser.model_executor.models.magi2_base import loading, parallel
-from xfuser.model_executor.models.magi2_base.config import ModelConfig, MoEConfig
-from xfuser.model_executor.models.magi2_base.pipeline import latent_lengths, sample_noise
-from xfuser.model_executor.models.magi2_base.sequence import Sequence
-from xfuser.model_executor.models.magi2_base.transformer import AUDIO, TEXT, VIDEO, Magi2Transformer
+from xfuser.model_executor.models.customized.magi2_base import loading, parallel
+from xfuser.model_executor.models.customized.magi2_base.config import ModelConfig, MoEConfig
+from xfuser.model_executor.models.customized.magi2_base.pipeline import latent_lengths, sample_noise
+from xfuser.model_executor.models.customized.magi2_base.sequence import Sequence
+from xfuser.model_executor.models.customized.magi2_base.transformer import AUDIO, TEXT, VIDEO, Magi2Transformer
 
 TINY = ModelConfig(
     num_layers=3,
@@ -151,6 +151,50 @@ def test_checkpoint_must_match_the_model(monkeypatch, tmp_path, change):
         loading.load_model(TINY, str(tmp_path), torch.device("cpu"))
 
 
+@pytest.mark.parametrize("rows", [-4, 4], ids=["one head short", "one head more"])
+@pytest.mark.parametrize("tensor", ["W_gate_up", "W_down", "router.weight", "router.expert_bias"])
+def test_checkpoint_tensors_must_have_every_head_and_no_more(monkeypatch, tmp_path, tensor, rows):
+    """Rank 0 of 4 reads the first head only, so it would not notice the last one missing or an extra one."""
+    _ranks(monkeypatch, 1)
+    tensors = _checkpoint(tmp_path, TINY)
+    name = "block.layers.1.mlp.moe_mlp." + tensor
+    value = tensors[name]
+    tensors[name] = value[:rows].clone() if rows < 0 else torch.cat([value, value[:rows]])
+    save_file(tensors, tmp_path / "model-00001-of-00001.safetensors")
+    _ranks(monkeypatch, 4, 0)
+    with pytest.raises(ValueError, match=rf"{tensor}: checkpoint \({12 + rows},.*model \(12,"):
+        loading.load_model(TINY, str(tmp_path), torch.device("cpu"))
+
+
+def test_prompt_features_come_from_the_same_layer_as_a_full_capture():
+    """The transformer was trained on hidden_states[-3] of a capture of every layer. Transformers releases differ in how
+    they select and return single hidden states."""
+    from xfuser.model_executor.models.customized.magi2_base import text_encoder
+
+    qwen = pytest.importorskip("transformers.models.qwen3_5")
+    text = dict(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=32,
+        num_hidden_layers=64,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        head_dim=16,
+        layer_types=["full_attention"] * 64,
+    )
+    vision = dict(depth=1, hidden_size=16, intermediate_size=16, num_heads=2, out_hidden_size=32)
+    torch.manual_seed(0)
+    encoder = text_encoder.PromptEncoder.__new__(text_encoder.PromptEncoder)
+    encoder.model = qwen.Qwen3_5Model(qwen.Qwen3_5Config(text_config=text, vision_config=vision)).eval()
+    ids = torch.randint(0, 64, (1, 9))
+    with torch.no_grad():
+        feature = encoder._feature(input_ids=ids, use_cache=False)
+        every = encoder.model(input_ids=ids, use_cache=False, output_hidden_states=True).hidden_states
+    assert len(every) == 65  # the embeddings and every layer
+    assert torch.equal(feature, every[-3])
+    assert not torch.equal(feature, every[-2]) and not torch.equal(feature, every[-4])
+
+
 class _WordTokenizer:
     """One id per whitespace-separated word or newline, so that a prompt's tokens are easy to follow."""
 
@@ -168,7 +212,7 @@ def test_prompt_tokens_follow_the_label_unmerged():
     """The chat template trims the prompt; the encoder puts back the tokens of the prompt as given, after one newline."""
     from types import SimpleNamespace
 
-    from xfuser.model_executor.models.magi2_base.text_encoder import RULES, PromptEncoder
+    from xfuser.model_executor.models.customized.magi2_base.text_encoder import RULES, PromptEncoder
 
     tokenizer = _WordTokenizer()
     trimmed = tokenizer.encode(RULES + "User Prompt:\na fox") + [0, 99]

@@ -14,9 +14,9 @@ from xfuser.core.distributed import (
     initialize_model_parallel,
     initialize_runtime_state,
 )
-from xfuser.model_executor.models.magi2_base import parallel, transformer
-from xfuser.model_executor.models.magi2_base.config import ModelConfig, MoEConfig
-from xfuser.model_executor.models.magi2_base.sequence import Sequence
+from xfuser.model_executor.models.customized.magi2_base import parallel, transformer
+from xfuser.model_executor.models.customized.magi2_base.config import ModelConfig, MoEConfig
+from xfuser.model_executor.models.customized.magi2_base.sequence import Sequence
 
 _BACKENDS = ("AITER_BF16", "AITER", "FLASH")
 
@@ -45,6 +45,17 @@ _CONFIG = ModelConfig(
 
 def _available():
     return [name for name in _BACKENDS if registry.available(AttentionBackendType[name]) is None]
+
+
+def _parallel_backends():
+    """The backends the multi-rank tests run: FLASH is for CUDA."""
+    return [name for name in _available() if name != "FLASH" or torch.version.hip is None]
+
+
+@pytest.fixture
+def _needs_a_backend():
+    if not _parallel_backends():
+        pytest.skip("no attention backend that returns a log-sum-exp is available")
 
 
 def _use_backend(name):
@@ -194,8 +205,7 @@ def _parallel_worker(rank, world_size, init_method):
     init_distributed_environment(world_size, rank, init_method, rank)
     initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
     initialize_runtime_state()
-    names = [name for name in _available() if name != "FLASH" or torch.version.hip is None]
-    assert names, "no attention backend with a log-sum-exp is available"
+    names = _parallel_backends()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(parallel, "world_size", lambda: 1)
         patch.setattr(parallel, "rank", lambda: 0)
@@ -217,7 +227,7 @@ def _parallel_worker(rank, world_size, init_method):
 
 @pytest.mark.multi_gpu
 @pytest.mark.parametrize("world_size", [2, 4])
-def test_parallel_model_matches_one_device(accelerator_ranks, world_size):
+def test_parallel_model_matches_one_device(accelerator_ranks, _needs_a_backend, world_size):
     """Row counts the degree does not divide, and 3 MoE heads the degree does not divide."""
     accelerator_ranks(_parallel_worker, world_size=world_size)
 
@@ -229,7 +239,7 @@ def _recompile_worker(rank, world_size, init_method):
     init_distributed_environment(world_size, rank, init_method, rank)
     initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
     initialize_runtime_state()
-    _use_backend(next(name for name in _available() if name != "FLASH" or torch.version.hip is None))
+    _use_backend(_parallel_backends()[0])
     model = _model(_CONFIG, _single_rank_state())
     transformer.compile_pointwise(True)
     try:
@@ -244,5 +254,5 @@ def _recompile_worker(rank, world_size, init_method):
 
 
 @pytest.mark.multi_gpu
-def test_new_prompt_lengths_do_not_recompile(accelerator_ranks):
+def test_new_prompt_lengths_do_not_recompile(accelerator_ranks, _needs_a_backend):
     accelerator_ranks(_recompile_worker, world_size=2)

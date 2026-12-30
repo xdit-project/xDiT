@@ -1,6 +1,6 @@
 """MAGI-2 (sand-ai/MAGI-2): text or text + first frame to video with synchronized audio.
 
-The model code in ``xfuser.model_executor.models.magi2_base`` and the weights are under the MAGI Model Community
+The model code in ``xfuser.model_executor.models.customized.magi2_base`` and the weights are under the MAGI Model Community
 License Agreement, which restricts commercial use; see the LICENSE file there. MAGI-2-preview is a different, smaller
 model with its own runners (magi2.py on ROCm, magi2_usp.py on CUDA).
 
@@ -16,8 +16,10 @@ import torch.distributed as dist
 from diffusers.utils import load_image
 
 from xfuser.config import xFuserArgs
+from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed import get_world_group
+from xfuser.core.distributed.runtime_state import select_default_attention_backend
 from xfuser.core.utils.runner_utils import log
 from xfuser.core.utils.video_utils import encode_video
 from xfuser.envs import _is_cuda
@@ -26,6 +28,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
     DiffusionOutput,
     ModelCapabilities,
     ModelSettings,
+    _selected_attention_backends,
     prefer_mha_v4,
     register_model,
     xFuserModel,
@@ -123,6 +126,21 @@ class xFuserMagi2BaseModel(xFuserModel):
         super()._validate_args(input_args)
         self._check_inputs(input_args)
 
+    def _check_attention_backends(self) -> None:
+        """Refuse, before the checkpoint is downloaded, a run whose attention could not return the log-sum-exp or could
+        not run here. Without a named backend the runtime takes the platform's, which can be SDPA."""
+        backends = _selected_attention_backends(self.config, include_cross=False)
+        for backend in backends or [select_default_attention_backend()]:
+            if backend not in self.supported_attn_backends:
+                supported = ", ".join(sorted(b.name for b in self.supported_attn_backends))
+                raise ValueError(
+                    f"No attention backend is set, and the default here is {backend.name}. "
+                    f"{self.unsupported_attn_backend_reason} Install AITER or FlashAttention. Supported backends: {supported}."
+                )
+            unavailable = attention_registry.get(backend).unavailable()
+            if unavailable is not None:
+                raise ValueError(f"Attention backend {backend.name} cannot run here: {unavailable}")
+
     def _load_model(self):
         world, degree = dist.get_world_size(), self.config.ulysses_degree or 1
         if degree != world:
@@ -130,10 +148,10 @@ class xFuserMagi2BaseModel(xFuserModel):
         from huggingface_hub import hf_hub_download, snapshot_download
 
         from xfuser.core.distributed.parallel_state import initialize_model_parallel, model_parallel_is_initialized
-        from xfuser.model_executor.models.magi2_base import loading, parallel
-        from xfuser.model_executor.models.magi2_base.config import ModelConfig
-        from xfuser.model_executor.models.magi2_base.pipeline import Magi2BasePipeline
-        from xfuser.model_executor.models.magi2_base.transformer import compile_pointwise
+        from xfuser.model_executor.models.customized.magi2_base import loading, parallel
+        from xfuser.model_executor.models.customized.magi2_base.config import ModelConfig
+        from xfuser.model_executor.models.customized.magi2_base.pipeline import Magi2BasePipeline
+        from xfuser.model_executor.models.customized.magi2_base.transformer import compile_pointwise
 
         compile_pointwise(self.config.use_torch_compile)
         rank = get_world_group().local_rank
@@ -142,21 +160,22 @@ class xFuserMagi2BaseModel(xFuserModel):
         if not model_parallel_is_initialized():
             # A diffusers pipeline gets these from DiTRuntimeState; this runner's runtime state is external.
             initialize_model_parallel(sequence_parallel_degree=degree, ulysses_degree=degree)
+        self._check_attention_backends()
         checkpoint = snapshot_download(self.settings.model_name)
         transformer = loading.load_model(ModelConfig(), checkpoint, device)
         if not parallel.is_main():
             return Magi2BasePipeline(transformer, None, None, None, None, device)
 
         from xfuser.model_executor.models.magi2.model.vae2_2 import get_vae2_2
-        from xfuser.model_executor.models.magi2_base.ear_vae import AudioDecoder
-        from xfuser.model_executor.models.magi2_base.text_encoder import PromptEncoder
+        from xfuser.model_executor.models.customized.magi2_base.ear_vae import AudioDecoder
+        from xfuser.model_executor.models.customized.magi2_base.text_encoder import PromptEncoder
 
         return Magi2BasePipeline(
             transformer,
             PromptEncoder(
                 snapshot_download(_TEXT_ENCODER_REPO), device, offload=bool(self.config.enable_model_cpu_offload)
             ),
-            get_vae2_2(hf_hub_download(*_VAE), device, weight_dtype=torch.float32),
+            lambda: get_vae2_2(hf_hub_download(*_VAE), device, weight_dtype=torch.float32),
             loading.load_video_decoder(snapshot_download(_VIDEO_DECODER_REPO), device),
             AudioDecoder(hf_hub_download(*_AUDIO_VAE), os.path.join(checkpoint, "audio_latent_stats.safetensors")).to(
                 device
@@ -217,7 +236,7 @@ class xFuserMagi2BaseModel(xFuserModel):
     def save_output(self, output: DiffusionOutput) -> None:
         if not output.videos:
             return
-        from xfuser.model_executor.models.magi2_base.config import SAMPLE_RATE
+        from xfuser.model_executor.models.customized.magi2_base.config import SAMPLE_RATE
 
         for index, ((frames, waveform), pipe_args) in enumerate(output.get_outputs()):
             path = f"{self.config.output_directory}/{self.get_output_name(pipe_args)}_{index}.mp4"

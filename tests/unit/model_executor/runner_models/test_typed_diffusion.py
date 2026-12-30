@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 from PIL import Image
 
@@ -83,3 +84,14 @@ def test_generation_request_runs_the_flag_path():
 
     assert runner.calls == [("prepare", 256, 832), ("run", "a boat", 7, 50, 256)]
     assert [(item.name, item.fps) for item in output] == [("video", 16)]
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_joined_outputs_keep_their_own_arguments(kind):
+    """A rank or a batch without output gives none of the items, so its arguments must not reach the next one's."""
+    field = kind + "s"
+    batches = [([], "a"), (["b0", "b1"], "b"), (None, "c"), (["d0"], "d")]
+    outputs = [DiffusionOutput(**{field: items}, pipe_args={"prompt": prompt}) for items, prompt in batches]
+    joined = DiffusionOutput.from_outputs(outputs, kind)
+    assert [(item, args["prompt"]) for item, args in joined.get_outputs()] == [("b0", "b"), ("b1", "b"), ("d0", "d")]
+    assert list(DiffusionOutput.from_outputs(outputs[:1], kind).get_outputs()) == []

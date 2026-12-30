@@ -51,10 +51,24 @@ def _copy(target: torch.Tensor, value: torch.Tensor, name: str) -> None:
     target.copy_(value)
 
 
+def _check_shape(shape: list[int], expected: tuple[int, ...], name: str) -> None:
+    if tuple(shape) != expected:
+        raise ValueError(f"{name}: checkpoint {tuple(shape)}, model {expected}")
+
+
 def _load_moe(f, name: str, moe: MultiHeadMoE, device: torch.device) -> None:
     """Fill the parameters of ``moe`` that checkpoint tensor ``name`` holds."""
     local, E = name.partition(_MOE)[2], moe.num_experts
     rows = f.get_slice(name)
+    # The whole tensor's shape: a rank reads only some rows, and would not notice missing or extra ones elsewhere.
+    whole, d, inner = moe.num_heads * E, moe.d_head, moe.d_expert
+    expected = {
+        "router.weight": (whole, d),
+        "router.expert_bias": (whole,),
+        "W_gate_up": (whole, 2 * inner, d),
+        "W_down": (whole, d, inner),
+    }
+    _check_shape(rows.get_shape(), expected[local], name)
     if local in ("router.weight", "router.expert_bias"):  # every head, on every rank
         target = getattr(moe.router, local.rpartition(".")[2])
         real = moe.num_heads * E

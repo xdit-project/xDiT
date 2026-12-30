@@ -825,13 +825,13 @@ class xFuserModel(abc.ABC):
                     continue
                 offload_type = "block_level" if name in block_level_names else "leaf_level"
                 kwargs = self._group_offload_kwargs(offload_type)
+                untraced = False
                 if offload_type == "leaf_level" and (name == "vae" or name.endswith("_vae")):
                     from diffusers.models.autoencoders.vae import Decoder, Encoder
 
                     # encode/decode bypass the VAE's forward, where Diffusers finalizes prefetch tracing.
                     # Trace the standard 2D encoder/decoder separately. Temporal decoders can skip leaves
                     # on their first call, leaving Diffusers' trackers attached to those leaves.
-                    leaf_kwargs = dict(kwargs, use_stream=False, record_stream=False)
                     if (
                         isinstance(getattr(component, "encoder", None), Encoder)
                         and isinstance(getattr(component, "decoder", None), Decoder)
@@ -839,16 +839,21 @@ class xFuserModel(abc.ABC):
                         and next(component.parameters(recurse=False), None) is None
                         and next(component.buffers(recurse=False), None) is None
                     ):
+                        leaf_kwargs = dict(kwargs, use_stream=False, record_stream=False)
                         for child_name, child in component.named_children():
                             # Keep quant convolutions and FLUX.2's BatchNorm covered without tracing them.
                             child_kwargs = kwargs if child_name in ("encoder", "decoder") else leaf_kwargs
                             apply_group_offloading(module=child, **child_kwargs)
                         continue
-                    kwargs = leaf_kwargs
+                    untraced = True
                 if hasattr(component, "enable_group_offload"):
                     component.enable_group_offload(**kwargs)
                 else:
                     apply_group_offloading(module=component, **kwargs)
+                if untraced and hasattr(component, "_diffusers_hook"):
+                    # No forward() of this VAE ends the trace: each leaf loads itself, still from pinned memory.
+                    component._diffusers_hook.remove_hook("lazy_prefetch_group_offloading", recurse=False)
+                    component._diffusers_hook.remove_hook("layer_execution_tracker", recurse=True)
         elif self.config.enable_sequential_cpu_offload:
             log("Enabling sequential CPU offload...")
             # Diffusers defaults the onload device to cuda:0, which every rank would

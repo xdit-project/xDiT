@@ -162,7 +162,17 @@ def cpu_group_offload(monkeypatch):
                 cpu, cpu, group_offloading.GroupOffloadingType.LEAF_LEVEL, False, False, False
             )
             group_offloading._apply_lazy_group_offloading_hook(module, group, config=config)
-            trackers[module] = module._diffusers_hook.get_hook("lazy_prefetch_group_offloading")
+            tracker = module._diffusers_hook.get_hook("lazy_prefetch_group_offloading")
+            assert isinstance(tracker, group_offloading.LazyPrefetchGroupOffloadingHook)
+            assert any(
+                isinstance(
+                    submodule._diffusers_hook.get_hook("layer_execution_tracker"),
+                    group_offloading.LayerExecutionTrackerHook,
+                )
+                for submodule in module.modules()
+                if hasattr(submodule, "_diffusers_hook")
+            )
+            trackers[module] = tracker
 
     # ModelMixin.enable_group_offload and the runner import this public entry point.
     monkeypatch.setattr("diffusers.hooks.apply_group_offloading", apply_on_cpu)
@@ -214,9 +224,11 @@ def test_direct_vae_calls_finalize_leaf_prefetch(cpu_group_offload, vae_class):
             assert not first_leaf.next_group.onload_self
 
     for conv in (vae.quant_conv, vae.post_quant_conv):
+        assert conv not in trackers
         group = conv._diffusers_hook.get_hook("group_offloading").group
         assert any(weight is conv.weight for module in group.modules for weight in module.parameters())
     if vae_class == "AutoencoderKLFlux2":
+        assert vae.bn not in trackers
         group = vae.bn._diffusers_hook.get_hook("group_offloading").group
         assert any(buffer is vae.bn.running_mean for buffer in group.buffers)
         assert any(buffer is vae.bn.running_var for buffer in group.buffers)
@@ -238,7 +250,7 @@ def test_vae_without_group_offload_support_is_rejected(cpu_group_offload, monkey
 def test_temporal_vae_offloads_leaves_with_frame_dependent_execution(cpu_group_offload, vae_class):
     import diffusers
 
-    model, _ = cpu_group_offload
+    model, trackers = cpu_group_offload
     vae_type = getattr(diffusers, vae_class, None)
     if vae_type is None:
         pytest.skip(f"Diffusers does not provide {vae_class}")
@@ -250,9 +262,11 @@ def test_temporal_vae_offloads_leaves_with_frame_dependent_execution(cpu_group_o
         expected_video = vae.decode(latents).sample
         expected_latents = vae.encode(video).latent_dist.mode()
         xFuserModel._enable_options(model)
+        assert vae in trackers, "Temporal VAE must request streamed offload"
+        assert vae._diffusers_hook.get_hook("lazy_prefetch_group_offloading") is None
         for module in vae.modules():
             registry = getattr(module, "_diffusers_hook", None)
-            assert registry is None or registry.get_hook("lazy_prefetch_group_offloading") is None
+            assert registry is None or registry.get_hook("layer_execution_tracker") is None
         for _ in range(2):
             torch.testing.assert_close(vae.decode(latents).sample, expected_video)
             torch.testing.assert_close(vae.encode(video).latent_dist.mode(), expected_latents)

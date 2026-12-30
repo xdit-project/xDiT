@@ -3,8 +3,8 @@
 Under --ulysses_sdma_overlap_qkv FLUX.3 projects and sends Q, K and V one head group at a time, in bf16, and AITER's
 MXFP6 attention converts them on the receiver. All of it can happen before the send instead:
 
-    in bf16     projection | norm, RoPE, pack          | send, 2 bytes a value   | wait | seven conversions | attention
-    as MXFP6    projection | norm, RoPE, convert, pack | send, 0.9 bytes a value | wait | rest of the rows  | attention
+    in bf16     projection | norm, RoPE, pack          | send, 2 bytes a value   | wait | 6 or 7 conversions | attention
+    as MXFP6    projection | norm, RoPE, convert, pack | send, 0.9 bytes a value | wait | rest of the rows   | attention
 
 The projection may come from any linear. A head group's operands are those AITER's own quantizers make, up to the order
 of the keys (`layout.py`) and the roundings of today's path to bf16, which the fused kernel leaves out. AITER's

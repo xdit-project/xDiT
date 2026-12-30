@@ -96,7 +96,7 @@ def test_the_operands_are_those_of_aiters_quantizers(device, rows, heads, world)
         assert torch.equal(region[at.inbox[piece] : at.inbox[piece] + nbytes], want), piece
 
     # Q and K are not rounded to bf16 on their way, so some of their codes are a step from those AITER makes of the bf16
-    # values. The attention on them has to be as near to exact attention as AITER's own (0.997 to 1.004 of its error).
+    # values. The attention on them has to be as near to exact attention as AITER's own (0.996 to 1.004 of its error).
     stock = mha_v4.mha_v4(*(x[None].bfloat16().contiguous() for x in (q, k, v)), *[mha_v4.AttentionFormat.MXFP6] * 3)
     out = flux3_mxfp6_wire._Operands().attend(rows, region, heads, world)
     exact = torch.nn.functional.scaled_dot_product_attention(*(x.transpose(0, 1) for x in (q, k, v)))

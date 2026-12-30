@@ -28,7 +28,7 @@ def _written(at, rank, peer):
 
 @pytest.mark.parametrize(("rows", "heads", "world"), SHAPES)
 def test_a_peers_part_lands_where_the_receiver_would_write_it(rows, heads, world):
-    """Every byte of the inbox has one writer, and holds what that rank wrote for this receiver."""
+    """Every byte of the first and the last rank's inbox has one writer, and holds what that rank wrote for it."""
     at = wire.Layout(rows, heads, world)
     for receiver in (0, world - 1):
         filled, inbox = torch.zeros(at.inbox_bytes, dtype=torch.int8), torch.zeros(at.inbox_bytes, dtype=torch.int64)

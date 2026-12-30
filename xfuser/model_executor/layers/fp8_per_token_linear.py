@@ -53,14 +53,18 @@ def quantize_weight(weight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 @torch.library.custom_op("xfuser::fp8_per_token_gemm", mutates_args=())
-def _fp8_per_token_gemm(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
-    """x [M, K] bf16, weight [N, K] FP8, weight_scale [1, N] float32 -> [M, N] bf16."""
+def _fp8_per_token_gemm(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
+    """x [M, K] bf16, or with x_scale [M, 1] float32 its FP8 codes and row scales; weight [N, K] FP8,
+    weight_scale [1, N] float32 -> [M, N] bf16."""
     if x.shape[0] == 0:
-        return x.new_empty((0, weight.shape[0]))
+        return x.new_empty((0, weight.shape[0]), dtype=torch.bfloat16)
     aiter = _hipblaslt()
-    x_fp8, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
+    if x_scale is None:
+        x, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
     return aiter.hipb_mm(
-        x_fp8,
+        x,
         weight.t(),
         solution_index=-1,
         out_dtype=torch.bfloat16,
@@ -70,22 +74,30 @@ def _fp8_per_token_gemm(x: torch.Tensor, weight: torch.Tensor, weight_scale: tor
 
 
 @_fp8_per_token_gemm.register_fake
-def _(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
+def _(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
     return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.bfloat16)
 
 
 def fp8_per_token_linear(
-    input: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, bias: Optional[torch.Tensor] = None
+    input: torch.Tensor,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    bias: Optional[torch.Tensor] = None,
+    input_scale: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """F.linear of ``input`` with an FP8 [N, K] weight and its [1, N] scales; the result in ``input``'s dtype."""
-    original_shape = input.shape
-    x = input.reshape(-1, original_shape[-1])
-    if x.dtype != torch.bfloat16:
+    """F.linear of ``input`` with an FP8 [N, K] weight and its [1, N] scales; the result in ``input``'s dtype.
+    With ``input_scale``, ``input`` is the FP8 codes [..., K] of a bf16 tensor, its rows already quantized as this
+    function quantizes them, and ``input_scale`` their float32 scales [M, 1]; the result is bf16."""
+    x = input.reshape(-1, input.shape[-1])
+    if input_scale is None and x.dtype != torch.bfloat16:
         x = x.to(torch.bfloat16)
-    output = torch.ops.xfuser.fp8_per_token_gemm(x.contiguous(), weight, weight_scale)
+    output = torch.ops.xfuser.fp8_per_token_gemm(x.contiguous(), weight, weight_scale, input_scale)
     if bias is not None:
         output = output + bias
-    return output.to(input.dtype).view(*original_shape[:-1], weight.shape[0])
+    dtype = input.dtype if input_scale is None else torch.bfloat16
+    return output.to(dtype).view(*input.shape[:-1], weight.shape[0])
 
 
 def gather_rows(linears, rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -135,8 +147,8 @@ class xFuserFP8PerTokenLinear(nn.Module):
         self._parameters.pop("weight", None)
         self.__dict__["weight"] = torch.empty(0, dtype=self._compute_dtype, device=target)
 
-    def forward(self, input: torch.Tensor) -> torch.Tensor:
-        return fp8_per_token_linear(input, self.weight_fp8, self.weight_scale, self.bias)
+    def forward(self, input: torch.Tensor, input_scale: Optional[torch.Tensor] = None) -> torch.Tensor:
+        return fp8_per_token_linear(input, self.weight_fp8, self.weight_scale, self.bias, input_scale)
 
     def _apply(self, fn, *args, **kwargs):
         """Carry the ``weight`` sentinel along with module moves (see xFuserFP8BlockScaleLinear._apply)."""

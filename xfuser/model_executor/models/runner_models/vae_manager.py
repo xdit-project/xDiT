@@ -146,6 +146,10 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
 _MIOPEN_SUGGEST_NHWC = "PYTORCH_MIOPEN_SUGGEST_NHWC"
 
 
+def _decoder_uses_nhwc(vae, user_value) -> bool:
+    return bool(torch.version.hip) and user_value in (None, "1") and not getattr(vae, "_xfuser_distvae_decoder", False)
+
+
 def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
     """Set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` for the duration of each call of `module`.
 
@@ -206,16 +210,21 @@ def _patch_compile_config_while_running(module: torch.nn.Module, dynamo: dict, i
 
 
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
-    """Replace every torch GroupNorm in `model` by `group_norm_cls` (torch's constructor) holding the same parameters.
-
-    Returns the number replaced: none without a class (AITER missing) or without a GroupNorm.
-    """
+    """Replace unhooked torch GroupNorms with group_norm_cls and return the number swapped."""
     if group_norm_cls is None:
         return 0
     swapped = 0
     for parent in list(model.modules()):
         for name, child in parent.named_children():
             if type(child) is not _TORCH_GROUPNORM:
+                continue
+            # Replacing a GroupNorm would discard hooks attached to it.
+            if (
+                hasattr(child, "_diffusers_hook")
+                or hasattr(child, "_hf_hook")
+                or child._forward_pre_hooks
+                or child._forward_hooks
+            ):
                 continue
             norm = group_norm_cls(child.num_groups, child.num_channels, child.eps, child.affine)
             norm.weight, norm.bias = child.weight, child.bias
@@ -356,13 +365,16 @@ class VAEManager:
                 # without calling them.
                 leaf_offload = self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload
                 if vae_sharded.supports(vae) and not self._tiles(vae) and not leaf_offload:
-                    halo = vae_sharded.install(vae, vae_group, halo=getattr(self.config, "parallel_vae_halo", "auto"))
+                    encoder = self.capabilities.use_parallel_vae_encoder and vae_sharded.supports_encoder(vae)
+                    halo = vae_sharded.install(
+                        vae, vae_group, halo=getattr(self.config, "parallel_vae_halo", "auto"), encoder=encoder
+                    )
                     log(
-                        f"Parallel VAE decode on {type(vae).__name__}: row-sharded over "
-                        f"{coordinator.world_size} ranks, halo rows over {halo}."
+                        f"Parallel VAE {'decode and encode' if encoder else 'decode'} on {type(vae).__name__}: "
+                        f"row-sharded over {coordinator.world_size} ranks, halo rows over {halo}."
                     )
                     # the decoder only: a GroupNorm encoder runs whole on AITER (faster than DistVAE's split)
-                    if self.capabilities.use_parallel_vae_encoder:
+                    if self.capabilities.use_parallel_vae_encoder and not encoder:
                         swapped = _swap_group_norms(vae.encoder, aiter_group_norm())
                         if swapped:
                             log(
@@ -510,6 +522,13 @@ class VAEManager:
                 continue
             yield vae, decoder
 
+    def prepare_nhwc_decoder_weights(self, vaes, *, distvae: bool = False, tile_parallel: bool = False) -> None:
+        """Convert eligible weights before offload hooks capture their CPU copies."""
+        user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
+        for vae, decoder in self._compilable_decoders(vaes, distvae=distvae, tile_parallel=tile_parallel):
+            if _decoder_uses_nhwc(vae, user_value):
+                convert_model_convs_to_channels_last(decoder)
+
     def compile_decoders(
         self,
         vaes,
@@ -561,7 +580,7 @@ class VAEManager:
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
         for vae, decoder in self._compilable_decoders(vaes, distvae=distvae, tile_parallel=tile_parallel):
             distvae_decoder = getattr(vae, "_xfuser_distvae_decoder", False)
-            nhwc = nhwc_convs and torch.version.hip and not distvae_decoder and user_value in (None, "1")
+            nhwc = nhwc_convs and _decoder_uses_nhwc(vae, user_value)
             if nhwc:
                 convert_model_convs_to_channels_last(decoder)
             vae.decoder = torch.compile(decoder, mode=mode, **kwargs)

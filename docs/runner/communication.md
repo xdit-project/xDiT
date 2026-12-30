@@ -9,10 +9,12 @@ path and measure your workload before changing the transport.
 | --- | --- | --- |
 | Default | Regular Ulysses collectives | A supported model, layout, and device backend |
 | `--ulysses_a2a sdma` | Uses SDMA copy engines for eligible input and output exchanges | ROCm, one node, and supported dense attention calls |
+| `--ulysses_a2a flydsl` | Uses AITER's FlyDSL attention all-to-all for eligible bf16 input and output exchanges | ROCm/AITER, one node, Ulysses degree 2 or 4 |
 | `--use_fp8_comms` | Quantizes eligible Q/K/V and attention-output exchanges | Model support and a pre-quantization attention backend; current kernels use ROCm/AITER |
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V, and a quantized output-projection GEMM profile (`fp8` only on `gfx942`) |
 | `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
+| `--post_attention_monokernel` | Also runs the output exchange and the rest of each block on AITER's A6W6 GEMM, with the norms and residuals fused into it | `--pre_attention_monokernel` and MXFP6 GEMMs |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
 use the default HCCL all-to-all. The AITER transport options above stay unavailable
@@ -139,6 +141,41 @@ which drops a flush of the host data path that ROCr otherwise queues before ever
 copy in the process; the transport's GPU-to-GPU copies do not need it. Set the variable
 to `1` to keep ROCr's default.
 
+## FlyDSL Ulysses transport
+
+On ROCm, `--ulysses_a2a flydsl` moves both Ulysses exchanges onto AITER's FlyDSL
+attention all-to-all, which writes straight into peer GPUs' receive buffers. The data
+stays bf16, so the output matches the default path bit for bit. It was measured on
+MI350P (PCIe only) with MiniMax-H3, where it helps most at Ulysses degree 2; measure
+your workload.
+
+```bash
+xdit --model MiniMax-H3 --prompt "A lighthouse on a rocky coast" \
+    --ulysses_degree 2 --attention_backend aiter_bf16 \
+    --ulysses_a2a flydsl --use_torch_compile
+```
+
+A call takes this path when Q, K and V share one shape with batch size 1, head dim 128,
+dtype bf16 and heads divisible by the Ulysses degree. Ring attention, joint tensors,
+grouped-query K/V, extra Ulysses inputs and head balancing stay on regular collectives
+with a warning. `--attention_a2a`, `--use_fp8_comms` and Attention2D are mutually exclusive
+with it.
+At startup every rank checks for ROCm on `gfx942` or `gfx950`, AITER's FlyDSL attention
+all-to-all as of ROCm/aiter#7469, Ulysses groups within one host, and the same
+`XDIT_FLYDSL_ULYSSES_MAX_SHAPES` on all ranks of a group; the run stops if any check fails.
+The transport is benchmarked on PCIe only. On xGMI links it runs with a warning: the output
+still matches the default path, but it may be slower there, so measure your workload.
+
+The transport keeps receive buffers for up to four attention shapes per Ulysses group, each
+with one input and one output exchange; `XDIT_FLYDSL_ULYSSES_MAX_SHAPES` changes that limit.
+Further shapes, and shapes that AITER rejects, use regular collectives with a warning.
+Any other failure to build an exchange, such as a rank running out of memory for its
+receive buffers, stops the run. The exchanges are issued from the host, so each exchange
+splits a CUDA graph.
+MiniMax-H3 therefore compiles its transformer without CUDA graphs under this transport.
+Other models that compile with CUDA graphs run the exchanges between graph partitions.
+An exchange that runs during CUDA graph capture uses regular collectives and warns.
+
 ## FP8 communication
 
 Q, K, and V are the attention queries, keys, and values.
@@ -196,17 +233,23 @@ Auto selects a recipe from the attention backend:
 | --- | --- |
 | `aiter_fp8`, `aiter_fp8_sol` | `e4m3-e4m3` |
 | `aiter_i8fp8`, `aiter_i8fp8_sol` | `int8-e4m3` |
-| `aiter_mxfp8` | `mxfp8-e4m3` |
-| `aiter_f8f6` | `e4m3-mxfp6` |
-| `aiter_f6f8` | `mxfp6-e4m3` |
-| `aiter_mxfp6`, `aiter_f6f6` | `mxfp6-mxfp6` |
-| `aiter_f6f4` | `mxfp6-mxfp4` |
-| `aiter_mxfp4`, `aiter_f4f4` | `mxfp4-mxfp4` |
+| `aiter_mxfp8`, `aiter_mxfp8_sol` | `mxfp8-e4m3` |
+| `aiter_f8f6`, `aiter_f8f6_sol` | `e4m3-mxfp6` |
+| `aiter_f6f8`, `aiter_f6f8_sol` | `mxfp6-e4m3` |
+| `aiter_mxfp6`, `aiter_f6f6`, `aiter_mxfp6_sol`, `aiter_f6f6_sol` | `mxfp6-mxfp6` |
+| `aiter_f6f4`, `aiter_f6f4_sol` | `mxfp6-mxfp4` |
+| `aiter_mxfp4`, `aiter_f4f4`, `aiter_mxfp4_sol` | `mxfp4-mxfp4` |
 
-Sol-Attn's per-tensor rows take the dense rows' profiles: they route and pool on
-the quantized codes, so the operands the hop delivers serve them directly. Its MX
-rows route on BF16 block means, which the hop does not carry, so they have no
-input recipe.
+Sol-Attn's rows take the dense rows' profiles. The FP8, INT8 and MXFP8 rows
+route and pool on the quantized codes (MXFP8's under their block scales), so the
+operands the hop delivers serve them directly. The rows with an MXFP4 or MXFP6
+operand route and pool on block means, which AITER's `mha_v4_sol_prequantized`
+takes from the received codes rather than the BF16 input; with an AITER without
+it, their steps keep the output hop alone. The means then carry the codes'
+rounding: a few blocks near the routing threshold land differently, at the same
+accuracy against dense attention. Over the hop, `--solattn_tilt_rank` is served
+by the FP8, INT8 and MXFP8 rows only; with another row on any step, the runner
+refuses it at startup.
 
 An explicit profile requires a matching attention backend from this table.
 For hybrid attention, set `--attention_a2a auto`. Every scheduled backend must
@@ -257,8 +300,9 @@ Wan2.1/2.2 I2V support the output hop.
 
 The output hop serves any attention backend, because it starts from the attention
 output. Without the input hop, Q/K/V take the regular Ulysses exchange and the
-attention backend runs as usual. In this Sol-Attn schedule the INT8 steps take
-both hops and the MXFP4 steps, which have no input recipe, the output hop alone:
+attention backend runs as usual. In this Sol-Attn schedule every step takes both
+hops, and the MXFP4 steps the output hop alone with an AITER that cannot serve
+their input:
 
 ```bash
 xdit --model Wan2.2-I2V --prompt "A cat on a surfboard" --ulysses_degree 8 \
@@ -298,9 +342,12 @@ where Attention A2A serves it. It needs:
 - `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
   one GEMM; other formats, `low=...,high=...` pairs included, are refused.
 - a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
-  schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
-  `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.
-- `--attention_a2a_hadamard auto`, since it applies each profile's own Q/K Hadamard.
+  schedules included. Sol-Attn backends are refused: they run on Attention A2A's
+  input hop.
+- `--attention_a2a_hadamard auto` or `preprocess`; the monokernel applies the Q/K
+  Hadamard in its GEMM epilogue. `auto` follows each profile's recipe, so `int8-e4m3`
+  runs without the rotation; `preprocess` rotates Q and K on every profile,
+  `int8-e4m3` included, as on the Attention A2A path.
 - no `--enable_sequential_cpu_offload`, `--enable_model_cpu_offload`,
   `--enable_group_cpu_offload` or `--fully_shard_degree` above 1, which move the
   weights it reads.
@@ -308,6 +355,34 @@ where Attention A2A serves it. It needs:
 The sequence is padded to a multiple of 128 tokens per rank, as the tiled MX profiles
 need. Shapes or environments that AITER's monokernel refuses stop the run at the first
 self-attention, with AITER's reason.
+
+## Post-attention monokernel
+
+With `--post_attention_monokernel`, the rest of each Wan2.2 T2V block also runs on
+AITER's A6W6 host GEMM:
+
+- AITER's post-attention monokernel quantizes the attention output to MXFP6 once and
+  sends each peer its rows on the SDMA engines. The output projection runs as one
+  persistent GEMM that starts once every peer's rows have landed, with the bias and
+  the gated residual in its epilogue, so the separate output all-to-all collective and
+  the projection's own quantization are gone.
+- Each LayerNorm and modulation writes the next GEMM's MXFP6 input directly: the
+  pre-attention monokernel's, the cross-attention Q projection's and the FFN's.
+- The cross-attention's Q and output projections and the FFN's two projections run
+  on the same GEMM, with their biases, the GELU and the residuals in the epilogues.
+
+```bash
+xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
+    --ulysses_degree 8 --attention_backend aiter_fp8 --gemm_quantization fp6 \
+    --pre_attention_monokernel --post_attention_monokernel --use_torch_compile
+```
+
+It requires `--pre_attention_monokernel` and `--gemm_quantization fp6`. It does not
+combine with `--attention_a2a_output mori`, whose output exchange it replaces, or with
+`--enable_sequential_cpu_offload`. The sequence is padded to a multiple of 256 tokens
+per rank, the GEMM's row blocks. With `--use_torch_compile`, the transformers compile
+block by block. `--text_kv_cache` also keeps each block's cross-attention K and V of
+the text across the denoising steps of a generation.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

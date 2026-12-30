@@ -5,6 +5,7 @@ import hashlib
 import importlib
 import inspect
 import socket
+from dataclasses import replace
 
 import torch
 import torch.distributed as dist
@@ -13,7 +14,7 @@ from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
     fake_packed_raw_outputs,
     packed_output_views,
 )
-from xfuser.logger import init_logger
+from xfuser.logger import init_logger, warn_once
 
 try:
     from torch._higher_order_ops.effects import (
@@ -31,7 +32,7 @@ try:
 except (AttributeError, ImportError):
     has_side_effect = None
 
-from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch
+from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch, sol_input_recipe
 from xfuser.config.attention_a2a_codecs import (
     E4M3_EXTERNAL_SCALE,
     MXFP4,
@@ -463,8 +464,14 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
 def configure_attention_a2a(
     config: AttentionA2AConfig,
     attention_backend=None,
+    *,
+    hybrid_schedule: bool = False,
 ) -> None:
-    """Install the process policy and select its initial backend recipe."""
+    """Install the process policy and select its initial backend recipe.
+
+    With ``hybrid_schedule``, ``attention_backend`` only stands in until the schedule's first step, so
+    ``auto`` accepts one that no hop serves. Otherwise it is the run's backend and has to be served.
+    """
     global _ATTENTION_A2A_POLICY
     global _ATTENTION_A2A_TIER2_ENABLED
     global _ATTENTION_A2A_TIER2_REASON
@@ -522,16 +529,39 @@ def configure_attention_a2a(
         _activate_attention_a2a_config(AttentionA2AConfig() if config.enabled else config)
         return
     try:
-        resolved = config.resolve_for_backend(attention_backend)
+        resolved = resolve_attention_a2a_backend(config, attention_backend)
     except ValueError:
         # A hybrid schedule installs its first concrete backend immediately
         # before the first denoising step. The initialization backend itself is
-        # not part of that schedule.
-        if not config.is_auto:
+        # not part of that schedule, whose backends set_attention_schedule checks.
+        if not (config.is_auto and hybrid_schedule):
             raise
         _activate_attention_a2a_config(AttentionA2AConfig())
         return
     _activate_attention_a2a_config(resolved)
+
+
+def resolve_attention_a2a_backend(policy, attention_backend):
+    """The hops ``policy`` runs for ``attention_backend`` with this AITER.
+
+    ``policy.resolve_for_backend``, or its output hop alone where the backend's Sol-Attn row cannot
+    consume the input hop's operands (a row with an MXFP4 or MXFP6 operand needs an
+    mha_v4_sol_prequantized that serves it). That holds under ``auto`` with the output hop; any
+    other policy has no hop left and raises ValueError."""
+    resolved = policy.resolve_for_backend(attention_backend)
+    recipe = sol_input_recipe(attention_backend) if resolved.enabled else None
+    if recipe is None:
+        return resolved
+    from xfuser.core.attention.sparsity.sol import sol_attn_prequantized_unavailable
+
+    reason = sol_attn_prequantized_unavailable(recipe)
+    if reason is None:
+        return resolved
+    name = attention_backend.name.lower() if hasattr(attention_backend, "name") else str(attention_backend)
+    if policy.is_auto and resolved.output_enabled:
+        warn_once(logger, "[ATTENTION_A2A] %s keeps the output hop alone: %s", name, reason)
+        return replace(resolved, profile="none", hadamard="auto")
+    raise ValueError(f"Attention A2A input hop for {name}: {reason}")
 
 
 def _clear_hip_error_left_by(what: str) -> None:
@@ -607,8 +637,7 @@ def activate_attention_a2a_backend(attention_backend) -> None:
         return
     if _INPUT_PENDING:
         raise RuntimeError("cannot switch Attention A2A recipe while Q/K/V roles are pending")
-    resolved = _ATTENTION_A2A_POLICY.resolve_for_backend(attention_backend)
-    _activate_attention_a2a_config(resolved)
+    _activate_attention_a2a_config(resolve_attention_a2a_backend(_ATTENTION_A2A_POLICY, attention_backend))
 
 
 def _activate_attention_a2a_config(config: AttentionA2AConfig) -> None:
@@ -764,7 +793,7 @@ def launch_attention_a2a_sol(
     *,
     recipe,
 ):
-    """Call the Sol-Attn launcher resolved during A2A preflight, on ``recipe``'s per-tensor row."""
+    """Call the Sol-Attn launcher resolved during A2A preflight, on ``recipe``'s row."""
     launcher = _ATTENTION_A2A_SOL_LAUNCHER
     if launcher is None:
         raise RuntimeError("Attention A2A Sol-Attn launcher was not initialized")

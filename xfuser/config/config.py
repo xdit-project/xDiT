@@ -87,6 +87,8 @@ class RuntimeConfig:
     attention_a2a: AttentionA2AConfig = field(default_factory=AttentionA2AConfig)
     pre_attention_monokernel: bool = False
     post_attention_monokernel: bool = False
+    # The host GEMM the post-attention stack runs on: "a6w6" for MXFP6 GEMMs, "int8" for INT8.
+    post_attention_gemm: str = "a6w6"
     text_kv_cache: bool = False
     ulysses_a2a: UlyssesA2AConfig = field(default_factory=UlyssesA2AConfig)
 

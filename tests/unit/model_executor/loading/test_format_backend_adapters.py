@@ -827,14 +827,21 @@ def test_aiter_int8_and_mxfp6_adapters_fuse_qkv_only_when_asked(modules, monkeyp
     assert calls == [False, True]
 
 
-def test_aiter_mxfp6_adapter_packs_the_post_attention_projections_only_when_asked(modules, monkeypatch):
+@pytest.mark.parametrize(
+    ("adapter_name", "conversion"),
+    [
+        ("AiterInt8BackendAdapter", "quantize_linear_layers_to_aiter_int8"),
+        ("AiterMxfp6BackendAdapter", "quantize_linear_layers_to_fp6"),
+    ],
+)
+def test_aiter_int8_and_mxfp6_adapters_prepare_the_post_attention_projections_only_when_asked(
+    modules, monkeypatch, adapter_name, conversion
+):
     """The runner asks for them with --post_attention_monokernel."""
     calls = []
-    convert = lambda module, **kwargs: calls.append(kwargs["post_attention"]) or 1  # noqa: E731
-    monkeypatch.setitem(
-        sys.modules, "xfuser.core.utils.runner_utils", SimpleNamespace(quantize_linear_layers_to_fp6=convert)
-    )
-    adapter = modules.backends.AiterMxfp6BackendAdapter(backend=None, format_=None)
+    runner_utils = SimpleNamespace(**{conversion: lambda module, **kwargs: calls.append(kwargs["post_attention"]) or 1})
+    monkeypatch.setitem(sys.modules, "xfuser.core.utils.runner_utils", runner_utils)
+    adapter = getattr(modules.backends, adapter_name)(backend=None, format_=None)
 
     adapter.convert_module(object(), device="cuda:0")
     adapter.post_attention = True

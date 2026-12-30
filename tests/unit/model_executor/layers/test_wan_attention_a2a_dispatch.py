@@ -158,6 +158,7 @@ class _Int8Projection(_Projection):
         super().__init__()
         self.weight_int8 = torch.zeros(1, dtype=torch.int8)
         self.weight_scale = torch.ones(self.out_features)
+        self.columns_host = torch.cat([self.weight_scale, self.bias])
 
 
 class _HostProjection(_Projection):
@@ -295,6 +296,36 @@ def test_wan_post_attention_stack_raises_where_the_monokernel_refuses(monkeypatc
 
     with pytest.raises(RuntimeError, match="rows per rank"):
         processor._call_attention_a2a(attn, torch.zeros(1, 4, 16), None, _ROTARY, prequantized=(None, None))
+
+
+@pytest.mark.parametrize(("projection", "gemm"), [(_Int8Projection, "int8"), (_HostProjection, "a6w6")])
+def test_wan_post_attention_stack_runs_on_the_projections_host(monkeypatch, projection, gemm):
+    """The quantized input and the output projection's operands reach the op as that host takes them."""
+    attn = _monokernel_layer(monkeypatch, projection(), pre_attention=True, post_attention=True)
+    out = projection()
+    attn.to_out = [out, lambda hidden: hidden]
+    processor = transformer_wan.xFuserWanAttnProcessor()
+    calls = []
+
+    def monokernel_attention_projected(*args):
+        calls.append(args)
+        return torch.zeros(1, 4, 256)
+
+    monkeypatch.setattr(torch.ops.xfuser, "monokernel_attention_projected", monokernel_attention_projected)
+    packed, residual, gate = (torch.zeros(4, 16), torch.zeros(4)), torch.zeros(1, 4, 256), torch.zeros(256)
+
+    processor._call_attention_a2a(
+        attn, torch.zeros(1, 4, 16), None, _ROTARY, prequantized=packed, residual_gate=(residual, gate)
+    )
+
+    (args,) = calls
+    operands = (
+        (out.weight_int8, out.columns_host, None)
+        if gemm == "int8"
+        else (out.weight_packed_host, out.weight_scale_host, out.bias_host)
+    )
+    assert args[13] == gemm and args[-1] == gemm
+    assert all(got is want for got, want in zip(args[14:-1], (*operands, *packed, residual, gate), strict=True))
 
 
 def test_wan_self_attention_raises_without_a_monokernel_host_gemm(monkeypatch):

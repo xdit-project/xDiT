@@ -12,8 +12,8 @@ norm weights), and the spec's per-token tables side by side (``rope_tables``).
 
 With ``--post_attention_monokernel``, ``monokernel_attention_projected`` also runs AITER's
 post-attention monokernel (``PostAttentionMonokernel``): the attention output quantized to
-MXFP6 and sent to its rows' owners on the copy engines, and the output projection as one
-persistent A6W6 GEMM that starts once all of it has landed.
+MXFP6 or INT8 and sent to its rows' owners on the copy engines, and the output projection as
+one persistent A6W6 or INT8 GEMM that starts once all of it has landed.
 """
 
 import functools
@@ -76,25 +76,36 @@ def require_pre_attention_monokernel() -> None:
         )
 
 
-# What --post_attention_monokernel calls in AITER, by module.
-_POST_ATTENTION_AITER = (
-    (
-        "aiter.ops.flydsl.a6w6_host_ops",
-        ("a6w6_host_ops_unsupported", "a6w6_host_linear", "a6w6_host_linear_to_a", "norm_quant"),
-    ),
-    (
-        "aiter.ops.flydsl.post_attention_monokernel",
-        ("PostAttentionMonokernel", "post_attention_monokernel_unsupported"),
-    ),
-    ("aiter.ops.flydsl.pre_attention_monokernel", ("host_weight_order",)),
+_POST_ATTENTION_SESSION = (
+    "aiter.ops.flydsl.post_attention_monokernel",
+    ("PostAttentionMonokernel", "post_attention_monokernel_unsupported"),
 )
+# What --post_attention_monokernel calls in AITER on each host GEMM, by module.
+_POST_ATTENTION_AITER = {
+    "a6w6": (
+        (
+            "aiter.ops.flydsl.a6w6_host_ops",
+            ("a6w6_host_ops_unsupported", "a6w6_host_linear", "a6w6_host_linear_to_a", "norm_quant"),
+        ),
+        _POST_ATTENTION_SESSION,
+        ("aiter.ops.flydsl.pre_attention_monokernel", ("host_weight_order",)),
+    ),
+    "int8": (
+        (
+            "aiter.ops.flydsl.int8_host_ops",
+            ("int8_host_ops_unsupported", "int8_host_linear", "int8_host_linear_to_a", "norm_quant"),
+        ),
+        _POST_ATTENTION_SESSION,
+    ),
+}
 
 
-def _post_attention_aiter_missing() -> Optional[str]:
-    """What this rank's AITER lacks of the post-attention stack, or why its host ops cannot run here; None if nothing."""
+def _post_attention_aiter_missing(gemm: str) -> Optional[str]:
+    """What this rank's AITER lacks of the post-attention stack on the ``gemm`` host, or why its host ops cannot
+    run here; None if nothing."""
     import importlib
 
-    for name, functions in _POST_ATTENTION_AITER:
+    for name, functions in _POST_ATTENTION_AITER[gemm]:
         try:
             module = importlib.import_module(name)
         except ImportError as error:
@@ -102,16 +113,21 @@ def _post_attention_aiter_missing() -> Optional[str]:
         missing = [function for function in functions if not hasattr(module, function)]
         if missing:
             return f"{name} lacks {', '.join(missing)}"
-    return importlib.import_module("aiter.ops.flydsl.a6w6_host_ops").a6w6_host_ops_unsupported()
+    # An AITER whose session has no GEMMS runs the A6W6 host only.
+    gemms = getattr(importlib.import_module(_POST_ATTENTION_SESSION[0]), "GEMMS", ("a6w6",))
+    if gemm not in gemms:
+        return f"{_POST_ATTENTION_SESSION[0]} runs {', '.join(gemms)}, not {gemm}"
+    host_ops = importlib.import_module(f"aiter.ops.flydsl.{gemm}_host_ops")
+    return getattr(host_ops, f"{gemm}_host_ops_unsupported")()
 
 
-def require_post_attention_monokernel() -> None:
-    """Collective: raise on every rank where any rank lacks AITER's post-attention stack."""
-    failures = _gather_failures(_post_attention_aiter_missing())
+def require_post_attention_monokernel(gemm: str = "a6w6") -> None:
+    """Collective: raise on every rank where any rank lacks AITER's post-attention stack on the ``gemm`` host."""
+    failures = _gather_failures(_post_attention_aiter_missing(gemm))
     if failures:
         raise RuntimeError(
-            "--post_attention_monokernel needs AITER's post-attention monokernel and A6W6 host ops "
-            f"(aiter.ops.flydsl.post_attention_monokernel, aiter.ops.flydsl.a6w6_host_ops): {failures}"
+            f"--post_attention_monokernel needs AITER's post-attention monokernel and {gemm.upper()} host ops "
+            f"(aiter.ops.flydsl.post_attention_monokernel, aiter.ops.flydsl.{gemm}_host_ops): {failures}"
         )
 
 
@@ -242,7 +258,7 @@ def _session(rows, in_features, heads, prep, profile, valid_kv_len, gemm):
     return session
 
 
-def _post_session(rows, heads_local, out_features):
+def _post_session(rows, heads_local, out_features, gemm):
     from xfuser.core.distributed import (
         get_ulysses_parallel_group,
         get_ulysses_parallel_rank,
@@ -250,7 +266,7 @@ def _post_session(rows, heads_local, out_features):
     )
 
     group = get_ulysses_parallel_group()
-    key = (id(group), rows, heads_local, out_features)
+    key = (id(group), rows, heads_local, out_features, gemm)
     session = _POST_SESSIONS.get(key)
     if session is None:
         from aiter.ops.flydsl.post_attention_monokernel import (
@@ -259,26 +275,22 @@ def _post_session(rows, heads_local, out_features):
         )
 
         world = get_ulysses_parallel_world_size()
-        reason = post_attention_monokernel_unsupported(
-            world_size=world, rows=rows, heads_local=heads_local, out_features=out_features
-        )
+        shape = dict(world_size=world, rows=rows, heads_local=heads_local, out_features=out_features)
+        if gemm != "a6w6":
+            # A session that runs the A6W6 host only takes no gemm.
+            shape["gemm"] = gemm
+        reason = post_attention_monokernel_unsupported(**shape)
         failures = _gather_failures(reason, group)
         if failures:
             raise RuntimeError(
                 f"AITER's post-attention monokernel refuses {rows} rows per rank, {heads_local} heads per rank "
-                f"and {out_features} output features: {failures}"
+                f"and {out_features} output features on the {gemm} host: {failures}"
             )
-        session = PostAttentionMonokernel(
-            rank=get_ulysses_parallel_rank(),
-            world_size=world,
-            rows=rows,
-            heads_local=heads_local,
-            out_features=out_features,
-            group=group,
-        )
+        session = PostAttentionMonokernel(rank=get_ulysses_parallel_rank(), group=group, **shape)
         _POST_SESSIONS[key] = session
         logger.info(
-            "post-attention monokernel session: %d rows per rank, %d heads per rank, %d output features",
+            "post-attention monokernel session: %s host, %d rows per rank, %d heads per rank, %d output features",
+            gemm,
             rows,
             heads_local,
             out_features,
@@ -355,8 +367,8 @@ def _attention_inputs(
 ):
     """The monokernel launch and the packed MHA's views of what it sent: (query, key, value, scales, world).
 
-    ``x_packed``/``x_packed_scale``: the input already packed as the host GEMM takes it (MXFP6, as
-    ``quant_mxfp6_gemm`` packs it); ``x_2d`` then gives only the shape."""
+    ``x_packed``/``x_packed_scale``: the input already as the host GEMM takes it (``_quantize``);
+    ``x_2d`` then gives only the shape."""
     from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
         packed_output_views,
         trim_aiter_mha_v4_a2a_padding,
@@ -422,8 +434,8 @@ def monokernel_attention(
     the spec's tables side by side, FP32 [rows, table width]. ``gemm``: "int8" takes the
     INT8 weight with its row scales (``xFuserAiterInt8Linear``); "a6w6" takes the weight
     packed in the A6W6 host's row order (``xFuserMXFP6Linear.weight_packed_host``,
-    ``weight_scale_host``). ``x_packed``/``x_packed_scale``: ``x_2d`` already packed for the
-    A6W6 host (``_attention_inputs``).
+    ``weight_scale_host``). ``x_packed``/``x_packed_scale``: ``x_2d`` already quantized for
+    the host (``_attention_inputs``).
     """
     from xfuser.core.distributed.attention_a2a import launch_attention_a2a_packed
 
@@ -473,6 +485,19 @@ def _(
     return x_2d.new_empty((1, world * x_2d.shape[0], heads // world, HEAD_DIM), dtype=torch.bfloat16)
 
 
+def output_projection_operands(linear, gemm: str):
+    """``(weight, weight_scale, bias)`` of an output projection as the post-attention monokernel takes them on
+    the ``gemm`` host: MXFP6 in the host's row order with its bias in FP32, or INT8 with its scales and then its
+    bias in one operand and None for the bias."""
+    if gemm == "int8":
+        return linear.weight_int8, linear.columns_host, None
+    return linear.weight_packed_host, linear.weight_scale_host, linear.bias_host
+
+
+def _out_features(out_weight_scale, out_bias) -> int:
+    return out_weight_scale.numel() // 2 if out_bias is None else out_bias.numel()
+
+
 @torch.library.custom_op("xfuser::monokernel_attention_projected", mutates_args=(), tags=_HOST_STATE)
 def monokernel_attention_projected(
     x_2d: torch.Tensor,
@@ -491,14 +516,15 @@ def monokernel_attention_projected(
     gemm: str,
     out_weight: torch.Tensor,
     out_weight_scale: torch.Tensor,
-    out_bias: torch.Tensor,
+    out_bias: Optional[torch.Tensor],
     x_packed: Optional[torch.Tensor] = None,
     x_packed_scale: Optional[torch.Tensor] = None,
     out_residual: Optional[torch.Tensor] = None,
     out_gate: Optional[torch.Tensor] = None,
+    out_gemm: str = "a6w6",
 ) -> torch.Tensor:
     """``monokernel_attention``, then the post-attention monokernel: the output exchange and
-    the output projection (``xFuserMXFP6Linear.weight_packed_host``, ``weight_scale_host``, ``bias_host``):
+    the output projection on the ``out_gemm`` host, its operands as ``output_projection_operands`` gives them:
     [1, rows, out_features] BF16; with ``out_residual`` and ``out_gate``, ``bf16(out_residual + out_gate * out)``."""
     from xfuser.core.distributed.attention_a2a import launch_attention_a2a_packed
 
@@ -522,12 +548,12 @@ def monokernel_attention_projected(
     )
 
     attention = launch_attention_a2a_packed(query, key, value, *scales, profile, HEAD_DIM**-0.5).contiguous()
-    rows, n = x_2d.shape[0], out_bias.numel()
+    rows, n = x_2d.shape[0], _out_features(out_weight_scale, out_bias)
     residual = gate = None
     if out_residual is not None:
         residual = out_residual.reshape(rows, n).contiguous()
         gate = None if out_gate is None else out_gate.float().reshape(-1).contiguous()
-    session = _post_session(rows, heads // world, n)
+    session = _post_session(rows, heads // world, n, out_gemm)
     out = session(attention, out_weight, out_weight_scale, out_bias, residual, gate)
     return out.view(1, rows, n)
 
@@ -555,5 +581,6 @@ def _(
     x_packed_scale=None,
     out_residual=None,
     out_gate=None,
+    out_gemm="a6w6",
 ):
-    return x_2d.new_empty((1, x_2d.shape[0], out_bias.numel()), dtype=torch.bfloat16)
+    return x_2d.new_empty((1, x_2d.shape[0], _out_features(out_weight_scale, out_bias)), dtype=torch.bfloat16)

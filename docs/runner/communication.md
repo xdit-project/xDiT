@@ -13,7 +13,7 @@ path and measure your workload before changing the transport.
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V, and a quantized output-projection GEMM profile (`fp8` only on `gfx942`) |
 | `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
-| `--post_attention_monokernel` | Also runs the output exchange and the rest of each block on AITER's A6W6 GEMM, with the norms and residuals fused into it | `--pre_attention_monokernel` and MXFP6 GEMMs |
+| `--post_attention_monokernel` | Also runs the output exchange and the rest of each block on AITER's A6W6 or INT8 GEMM, with the norms and residuals fused into it | `--pre_attention_monokernel` and MXFP6 or INT8 GEMMs |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
 use the default HCCL all-to-all. The AITER transport options above stay unavailable
@@ -323,14 +323,14 @@ self-attention, with AITER's reason.
 ## Post-attention monokernel
 
 With `--post_attention_monokernel`, the rest of each Wan2.2 T2V block also runs on
-AITER's A6W6 host GEMM:
+AITER's A6W6 host GEMM, or its INT8 one with `--gemm_quantization int8`:
 
-- AITER's post-attention monokernel quantizes the attention output to MXFP6 once and
+- AITER's post-attention monokernel quantizes the attention output to MXFP6 or INT8 once and
   sends each peer its rows on the SDMA engines. The output projection runs as one
   persistent GEMM that starts once every peer's rows have landed, with the bias and
   the gated residual in its epilogue, so the separate output all-to-all collective and
   the projection's own quantization are gone.
-- Each LayerNorm and modulation writes the next GEMM's MXFP6 input directly: the
+- Each LayerNorm and modulation writes the next GEMM's quantized input directly: the
   pre-attention monokernel's, the cross-attention Q projection's and the FFN's.
 - The cross-attention's Q and output projections and the FFN's two projections run
   on the same GEMM, with their biases, the GELU and the residuals in the epilogues.
@@ -341,7 +341,11 @@ xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
     --pre_attention_monokernel --post_attention_monokernel --use_torch_compile
 ```
 
-It requires `--pre_attention_monokernel` and `--gemm_quantization fp6`. It does not
+INT8 has one scale per token over all heads, so its ranks first exchange each token's
+largest magnitude, also on the SDMA engines, and the FFN's hidden state is quantized by a
+kernel of its own.
+
+It requires `--pre_attention_monokernel` and `--gemm_quantization fp6` or `int8`. It does not
 combine with `--attention_a2a_output mori`, whose output exchange it replaces, or with
 `--enable_sequential_cpu_offload`. The sequence is padded to a multiple of 256 tokens
 per rank, the GEMM's row blocks. With `--use_torch_compile`, the transformers compile

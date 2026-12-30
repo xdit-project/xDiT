@@ -1,5 +1,3 @@
-from unittest import mock
-
 import pytest
 import torch
 from torch import nn
@@ -26,16 +24,14 @@ def _encoder():
     return vae.encoder.eval()
 
 
-def test_resident_group_norms_move_to_the_given_class_with_their_parameters():
+def test_every_group_norm_moves_to_the_given_class_with_its_parameters():
     encoder = _encoder()
     before = {name: (m.weight, m.bias) for name, m in encoder.named_modules() if isinstance(m, nn.GroupNorm)}
     x = torch.randn(1, 3, 32, 32)
     with torch.no_grad():
         ref = encoder(x)
 
-    # Only the residency check sees a CUDA device. The math still uses CPU tensors.
-    with mock.patch.object(nn.Parameter, "device", new_callable=mock.PropertyMock, return_value=torch.device("cuda")):
-        assert _swap_group_norms(encoder, _OtherGroupNorm) == len(before)
+    assert _swap_group_norms(encoder, _OtherGroupNorm) == len(before)
 
     after = {name: m for name, m in encoder.named_modules() if isinstance(m, nn.GroupNorm)}
     assert after.keys() == before.keys()

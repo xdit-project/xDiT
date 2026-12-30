@@ -664,6 +664,75 @@ def test_fp8_q_k_v_groups_take_their_rows_and_scales_in_the_plain_layout(monkeyp
         )
 
 
+def test_fp8_projections_take_an_input_already_quantized(monkeypatch):
+    """Each head group's projection, and one ordered after a send, gives from an input's codes and row scales what it
+    gives from the input, without quantizing it again."""
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    from xfuser.model_executor.layers import fp8_per_token_linear
+
+    quantized = []
+
+    def quantize(x, quant_dtype):
+        quantized.append(x)
+        scale = x.float().abs().amax(dim=-1, keepdim=True) / 448.0
+        return (x.float() / scale).to(quant_dtype), scale
+
+    def hipb_mm(x_fp8, weight_t, *, solution_index, out_dtype, scaleA, scaleB):
+        return ((x_fp8.float() * scaleA) @ (weight_t.float() * scaleB)).to(out_dtype)
+
+    monkeypatch.setattr(fp8_per_token_linear, "_quantize_rows", lambda: quantize)
+    monkeypatch.setattr(fp8_per_token_linear, "_hipblaslt", lambda: SimpleNamespace(hipb_mm=hipb_mm))
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    torch.manual_seed(0)
+    attn = torch.nn.Module()
+    attn.heads = 16
+    for name in ("to_q", "to_k", "to_v"):
+        setattr(attn, name, _fp8_linear(32, 32, torch.randn(32, 32), torch.rand(32)))
+    assert usp_sdma._prepare_grouped_qkv(attn, 8)
+    gate_up = _fp8_linear(32, 48, torch.randn(48, 32), torch.rand(48))
+    usp_sdma.order(gate_up)
+
+    x = torch.randn(1, 5, 32, dtype=torch.bfloat16)
+    codes, scales = quantize(x[0], torch.float8_e4m3fn)
+    token = torch.empty(0)
+    calls = [lambda x, s: usp_sdma.after(token, gate_up, x, s)]
+    for g in range(2):
+        anchor, out_features = getattr(attn, f"_xfuser_sdma_qkv_w{g}"), 3 * 8 * 2
+        calls.append(lambda x, s, g=g: usp_sdma._group_projection(attn, x, g, s))
+        calls.append(lambda x, s, a=anchor: torch.ops.xfuser.sdma_ulysses_after(token, x, a, out_features, s))
+    for call in calls:
+        expected = call(x, None)
+        quantized.clear()
+        actual = call(codes[None], scales)
+        assert quantized == []
+        assert actual.dtype == torch.bfloat16 and torch.equal(actual, expected)
+        with FakeTensorMode(allow_non_fake_inputs=True):
+            traced = call(codes[None], scales)
+        assert (traced.dtype, traced.shape) == (actual.dtype, actual.shape)
+    with FakeTensorMode(allow_non_fake_inputs=True):
+        traced = torch.ops.xfuser.fp8_per_token_gemm(codes, gate_up.weight_fp8, gate_up.weight_scale, scales)
+    assert (traced.dtype, traced.shape) == (torch.bfloat16, (5, 48))
+
+    # The grouped attention hands them to each group's projection, and returns bf16 as from the input: FP8
+    # communication dequantizes the output to the dtype it names.
+    seen = []
+
+    def staged(stages, spec, *, dtype, **kwargs):
+        seen.append(dtype)
+        return [produce(None if g == 0 else token) for g, _, produce in stages]
+
+    monkeypatch.setattr(usp_sdma, "staged", staged)
+    monkeypatch.setattr(usp_sdma, "_overlap_backend", lambda backend, attention_kwargs, attn: ("SDPA", None))
+    monkeypatch.setattr(usp_sdma.dist, "get_world_size", lambda group: 8)
+    given = dict(backend=None, attention_kwargs=None, group=None, pack=lambda qkv, world, head_dim: qkv)
+    expected = usp_sdma.grouped_qkv_attention(attn, x, None, **given)
+    quantized.clear()
+    actual = usp_sdma.grouped_qkv_attention(attn, codes[None], None, x_scale=scales, **given)
+    assert quantized == [] and seen == [torch.bfloat16] * 2
+    assert len(actual) == 2 and all(torch.equal(a, e) for a, e in zip(actual, expected))
+
+
 @pytest.mark.parametrize(
     ("mode", "transport", "world", "expected"),
     [

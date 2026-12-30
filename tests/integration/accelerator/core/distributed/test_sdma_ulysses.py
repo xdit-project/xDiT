@@ -999,10 +999,17 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, quan
         q, k, v = make(attn, rotary)[0](q, k, v)
         return USP(*(t.transpose(1, 2) for t in (q, k, v)))
 
-    def grouped(attn, x, rotary):
+    def grouped(attn, x, rotary, x_scale=None):
         norm_rope, pack = make(attn, rotary)
         return usp_sdma.grouped_qkv_attention(
-            attn, x, norm_rope, backend=None, attention_kwargs={}, group=get_ulysses_parallel_group(), pack=pack
+            attn,
+            x,
+            norm_rope,
+            backend=None,
+            attention_kwargs={},
+            group=get_ulysses_parallel_group(),
+            pack=pack,
+            x_scale=x_scale,
         )
 
     # The FlyDSL pack serves inference only; the grad mode is restored for the pool rank's next test.
@@ -1017,7 +1024,7 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, quan
         if fused:
             attn.keep_norms_in_fp32()
         if quantized is not None:
-            from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
+            from xfuser.model_executor.layers.fp8_per_token_linear import _quantize_rows, xFuserFP8PerTokenLinear
             from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
             linear_type = {"mxfp6": xFuserMXFP6Linear, "fp8": xFuserFP8PerTokenLinear}[quantized]
@@ -1062,6 +1069,10 @@ def _grouped_qkv_worker(rank, world_size, init_method, kernel_issue, fused, quan
                                 f"{groups} groups, transposed {transposed}, compiled {compiled}, call {call}: {m}"
                             ),
                         )
+                        if quantized == "fp8":
+                            # The input quantized once, for every group's GEMM: the same bits.
+                            codes, scales = _quantize_rows()(x[0], quant_dtype=torch.float8_e4m3fn)
+                            assert torch.equal(fn(attn, codes[None], rotary, scales), actual)
         dist.barrier()
 
 

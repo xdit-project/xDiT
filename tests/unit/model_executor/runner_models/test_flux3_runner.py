@@ -319,3 +319,18 @@ def test_a_guided_base_step_counts_both_branches(build_flux3, guidance_scale, cf
 
 def test_the_distilled_model_runs_one_forward_per_step(build_flux3):
     assert build_flux3()._calculate_hybrid_attention_step_multiplier({"guidance_scale": None}) == 1
+
+
+def test_the_blocks_take_the_fp8_input_kernel_after_cpu_offload_is_set_up(build_flux3, monkeypatch):
+    """A block with an offload hook keeps its forward, so the hooks come first."""
+    from xfuser.model_executor.models.runner_models import base_model
+
+    transformer_flux3 = pytest.importorskip("xfuser.model_executor.models.transformers.transformer_flux3")
+    model, steps = build_flux3(), []
+    model.pipe = SimpleNamespace(transformer="transformer")
+    monkeypatch.setattr(base_model.xFuserModel, "_enable_options", lambda self: steps.append("offload"))
+    monkeypatch.setattr(transformer_flux3, "use_fp8_input_kernel", lambda transformer: steps.append(transformer) or 3)
+
+    model._enable_options()
+
+    assert steps == ["offload", "transformer"]

@@ -72,9 +72,7 @@ class xFuserMagi2BaseModel(xFuserModel):
             AttentionBackendType.AITER_MXFP4_SOL,
         }
     )
-    unsupported_attn_backend_reason = (
-        "MAGI-2's attention sinks need the log-sum-exp; the backends above return it and were checked with this model."
-    )
+    unsupported_attn_backend_reason = "MAGI-2's attention sinks need the log-sum-exp; the supported backends return it and were checked with this model."
     frame_rates = (25.0, 12.5)
 
     capabilities = ModelCapabilities(

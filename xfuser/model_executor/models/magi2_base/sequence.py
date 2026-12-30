@@ -113,9 +113,9 @@ class Sequence:
     def local_order(self) -> torch.Tensor:
         """The rows [L] with the video along a 3D space-filling curve: neighbours in the clip are neighbours in the
         sequence, so a block of keys that a sparse backend averages is a compact patch and not a strip of a frame."""
-        from xfuser.core.sparge_attention.gilbert import curve
+        from xfuser.core.sparge_attention.sparge import get_gilbert_perm
 
-        _, video = curve(*self.grid, self.device)
+        video, _ = get_gilbert_perm(self.grid, torch.device(self.device))
         return torch.cat([video, torch.arange(self.V, self.total, device=self.device)])
 
     def forward(

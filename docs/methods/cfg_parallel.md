@@ -44,7 +44,7 @@ There is no option to set. Each branch runs its own image-only blocks when the r
 - Ring, or a number of ranks that does not divide FLUX.3's 24 attention heads
 - one GPU per branch (`--ulysses_degree 1`), where the added exchanges cost at least as
   much time as sharing saves
-- a node for each branch
+- ranks on more than one node
 - reference images
 - a prompt or negative prompt of more than 512 tokens
 - an image whose tokens do not divide over all ranks

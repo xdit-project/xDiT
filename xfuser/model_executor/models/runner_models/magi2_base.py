@@ -82,6 +82,7 @@ class xFuserMagi2BaseModel(xFuserModel):
         use_vae_channels_last_format=False,
         use_hybrid_attn_schedule=True,
         use_parallel_vae=True,
+        supports_sol_attention_backends=True,
     )
     default_input_values = DefaultInputValues(height=720, width=1280, num_frames=250, num_inference_steps=16)
     settings = ModelSettings(

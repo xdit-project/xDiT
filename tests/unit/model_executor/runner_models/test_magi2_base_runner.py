@@ -173,6 +173,15 @@ def test_sdma_is_refused_on_cuda(monkeypatch):
         _build(ulysses_a2a="sdma")
 
 
+@pytest.mark.parametrize(
+    "backend", ["aiter_bf16_sol", "aiter_mxfp8_sol", "aiter_mxfp6_sol", "aiter_f6f6_sol", "aiter_mxfp4_sol"]
+)
+def test_accepts_sol_attention_after_dense_steps(backend):
+    model = _hybrid(hybrid_attn_schedule=",".join(["aiter_bf16"] * 4 + [backend] * 12))
+    model._validate_args(_inputs())
+    _build(attention_backend=backend)
+
+
 def test_schedule_must_cover_the_steps():
     model = _hybrid(hybrid_attn_schedule=",".join(["aiter_bf16"] * 4))
     model._validate_args(_inputs(num_inference_steps=4))

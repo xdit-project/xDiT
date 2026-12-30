@@ -1,5 +1,7 @@
 """bf16 Ulysses exchanges on AITER's FlyDSL attention all-to-all, against the RCCL path."""
 
+import contextlib
+
 import pytest
 
 pytestmark = [pytest.mark.multi_gpu, pytest.mark.rocm]
@@ -48,6 +50,36 @@ def _output(seed, device, seq, world_size, heads=HEADS):
     return _bhsd(1000 * seed + 10 * dist.get_rank(), device, seq * world_size, heads // world_size)
 
 
+@contextlib.contextmanager
+def _only_flydsl(flydsl_ulysses, calls):
+    """Fail unless the body runs *calls* FlyDSL exchanges of each kind and the custom ops never fall back."""
+    from collections import Counter
+    from unittest import mock
+
+    submit, used, fallbacks = flydsl_ulysses._submit, Counter(), []
+
+    def counted(op, inputs, device):
+        (kind,) = {key[0] for key, cached in flydsl_ulysses._OPS.items() if cached is op}
+        used[kind] += 1
+        return submit(op, inputs, device)
+
+    def recorded(kind, rccl):
+        def fallback(*args):
+            fallbacks.append(kind)
+            return rccl(*args)
+
+        return fallback
+
+    with (
+        mock.patch.object(flydsl_ulysses, "_submit", counted),
+        mock.patch.object(flydsl_ulysses, "_qkv_rccl", recorded("qkv", flydsl_ulysses._qkv_rccl)),
+        mock.patch.object(flydsl_ulysses, "_out_rccl", recorded("out", flydsl_ulysses._out_rccl)),
+    ):
+        yield
+    assert not fallbacks, f"fell back to RCCL: {fallbacks}"
+    assert used == {"qkv": calls, "out": calls}, f"FlyDSL exchanges {dict(used)}, expected {calls} of each kind"
+
+
 def _worker(rank, world_size, init_method):
     import torch
 
@@ -60,32 +92,36 @@ def _worker(rank, world_size, init_method):
         assert flydsl_ulysses.selected()
         # Per destination, the output exchange cuts 256 and 200 tokens into three padded chunks
         # and 255 into three equal ones.
-        for seq in (256, 255, 200):
-            q, k, v = _trio(seq, device, seq)
-            got = flydsl_ulysses.exchange(q, k, v, group)
-            for role, (g, w) in enumerate(zip(got, _combined_qkv_all_to_all(q, k, v))):
-                assert g.shape == w.shape, (role, g.shape, w.shape)
-                assert torch.equal(g, w), f"seq={seq} role={'QKV'[role]} differs from RCCL"
+        with _only_flydsl(flydsl_ulysses, calls=3):
+            for seq in (256, 255, 200):
+                q, k, v = _trio(seq, device, seq)
+                got = flydsl_ulysses.exchange(q, k, v, group)
+                for role, (g, w) in enumerate(zip(got, _combined_qkv_all_to_all(q, k, v))):
+                    assert g.shape == w.shape, (role, g.shape, w.shape)
+                    assert torch.equal(g, w), f"seq={seq} role={'QKV'[role]} differs from RCCL"
 
-            o = _output(seq, device, seq, world_size)
-            got = flydsl_ulysses.output_exchange(o, group)
-            want = _ft_c_output_all_to_all(o)
-            assert got.shape == want.shape, (got.shape, want.shape)
-            assert torch.equal(got, want), f"output exchange seq={seq} differs from RCCL"
+                o = _output(seq, device, seq, world_size)
+                got = flydsl_ulysses.output_exchange(o, group)
+                want = _ft_c_output_all_to_all(o)
+                assert got.shape == want.shape, (got.shape, want.shape)
+                assert torch.equal(got, want), f"output exchange seq={seq} differs from RCCL"
 
         # Results are owned: later calls, which reuse both of the op's buffer parities, leave them intact,
         # also with one head per rank.
-        for heads in (HEADS, world_size):
-            kept = []
-            for seed in range(2, 8):
-                q, k, v = _trio(seed, device, 256, heads)
-                o = _output(seed, device, 256, world_size, heads)
-                got = (*flydsl_ulysses.exchange(q, k, v, group), flydsl_ulysses.output_exchange(o, group))
-                want = (*(x.clone() for x in _combined_qkv_all_to_all(q, k, v)), _ft_c_output_all_to_all(o).clone())
-                kept.append((got, want))
-            torch.cuda.synchronize()
-            for seed, (got, want) in enumerate(kept, start=2):
-                assert all(torch.equal(g, w) for g, w in zip(got, want)), f"heads={heads}: call {seed} was overwritten"
+        with _only_flydsl(flydsl_ulysses, calls=12):
+            for heads in (HEADS, world_size):
+                kept = []
+                for seed in range(2, 8):
+                    q, k, v = _trio(seed, device, 256, heads)
+                    o = _output(seed, device, 256, world_size, heads)
+                    got = (*flydsl_ulysses.exchange(q, k, v, group), flydsl_ulysses.output_exchange(o, group))
+                    want = (*(x.clone() for x in _combined_qkv_all_to_all(q, k, v)), _ft_c_output_all_to_all(o).clone())
+                    kept.append((got, want))
+                torch.cuda.synchronize()
+                for seed, (got, want) in enumerate(kept, start=2):
+                    assert all(torch.equal(g, w) for g, w in zip(got, want)), (
+                        f"heads={heads}: call {seed} was overwritten"
+                    )
 
         # Compiled as MiniMax-H3 runs it (fullgraph), with and without CUDA graphs. Inductor fuses
         # the pointwise stand-in for attention in fp32, unlike eager, so both sides are compiled.
@@ -101,11 +137,14 @@ def _worker(rank, world_size, init_method):
         for mode in ("default", "reduce-overhead"):
             torch._dynamo.reset()
             compiled = torch.compile(block, fullgraph=True, mode=mode)
-            for seed in range(10, 20):
-                torch.compiler.cudagraph_mark_step_begin()
-                q, k, v = _trio(seed, device, 256)
-                got = compiled(q, k, v).clone()
-                assert torch.equal(got, compiled_rccl(q, k, v)), f"compiled mode={mode} seed={seed} differs from RCCL"
+            with _only_flydsl(flydsl_ulysses, calls=10):
+                for seed in range(10, 20):
+                    torch.compiler.cudagraph_mark_step_begin()
+                    q, k, v = _trio(seed, device, 256)
+                    got = compiled(q, k, v).clone()
+                    assert torch.equal(got, compiled_rccl(q, k, v)), (
+                        f"compiled mode={mode} seed={seed} differs from RCCL"
+                    )
     finally:
         torch.cuda.synchronize()
         get_runtime_state().destroy_distributed_env()

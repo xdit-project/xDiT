@@ -25,6 +25,7 @@ from xfuser.envs import (
     get_device,
     get_timing_module,
 )
+from xfuser.core.utils.dtype_policy import is_transformers_model
 from xfuser.core.utils.outputs_equal import outputs_equal
 from xfuser.core.utils.video_utils import encode_video
 from xfuser.logger import warn_once
@@ -1541,8 +1542,14 @@ class xFuserModel(abc.ABC):
                 continue
             block_lists = self._declared_blocks(name, module)
             for block_list in block_lists:
-                for index in range(len(block_list)):
-                    block_list[index] = torch.compile(block_list[index], **kwargs)
+                for index, block in enumerate(block_list):
+                    if is_transformers_model(module):
+                        # The forward alone. transformers collects hidden states in a hook on each layer, and before
+                        # 5.23.0 the graph of a whole layer took in the hook with a guard on how many it had collected:
+                        # each layer compiled anew, and those past torch's limit of 8 ran eagerly.
+                        block.forward = torch.compile(block.forward, **kwargs)
+                    else:
+                        block_list[index] = torch.compile(block, **kwargs)
             if name in stages and not any(len(block_list) for block_list in block_lists):
                 module.forward = torch.compile(module.forward, **kwargs)
                 continue

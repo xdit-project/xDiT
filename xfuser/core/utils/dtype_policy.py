@@ -21,12 +21,11 @@ tables are the case that matters.
 import torch
 
 
-def _is_transformers_model(model) -> bool:
+def is_transformers_model(model) -> bool:
     """Whether ``model`` is a transformers PreTrainedModel, without importing transformers."""
 
     return any(
-        cls.__name__ == "PreTrainedModel" and cls.__module__.startswith("transformers.")
-        for cls in type(model).__mro__
+        cls.__name__ == "PreTrainedModel" and cls.__module__.startswith("transformers.") for cls in type(model).__mro__
     )
 
 
@@ -34,7 +33,7 @@ def fp32_modules_for(model, dtype) -> tuple:
     """The sub-modules whose fp32 precision ``model``'s own loader would keep at ``dtype``."""
 
     pinned = tuple(getattr(model, "_keep_in_fp32_modules", None) or ())
-    if not _is_transformers_model(model):
+    if not is_transformers_model(model):
         return pinned
     strict = tuple(getattr(model, "_keep_in_fp32_modules_strict", None) or ())
     applicable = pinned if dtype is torch.float16 else ()
@@ -83,9 +82,7 @@ def pinned_fp32_parameters(module, fp32_modules) -> set:
         return set()
     return {
         parameter
-        for name, parameter in module.named_parameters(
-            recurse=True, remove_duplicate=False
-        )
+        for name, parameter in module.named_parameters(recurse=True, remove_duplicate=False)
         if torch.is_floating_point(parameter) and keeps_fp32(name, fp32_modules)
     }
 

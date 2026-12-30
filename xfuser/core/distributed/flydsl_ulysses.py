@@ -297,7 +297,11 @@ def _flydsl_ulysses_qkv(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, group
     world = group.size()
     b, s, h, d = q.shape
     received = _submit(op, [t.contiguous() for t in (q, k, v)], q.device)
-    return [buf.view(b, h // world, s * world, d).transpose(1, 2).contiguous() for buf in received]
+    # Not contiguous(): with one head per rank it returns the op's buffer, rewritten two calls later.
+    return [
+        buf.view(b, h // world, s * world, d).transpose(1, 2).clone(memory_format=torch.contiguous_format)
+        for buf in received
+    ]
 
 
 @_flydsl_ulysses_qkv.register_fake

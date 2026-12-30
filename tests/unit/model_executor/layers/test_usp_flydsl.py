@@ -343,6 +343,21 @@ def _two_ranks(monkeypatch):
     monkeypatch.setattr(flydsl_ulysses, "_group", lambda name: SimpleNamespace(size=lambda: 2))
 
 
+@pytest.mark.parametrize("heads", [2, 4], ids=["one-head-per-rank", "two-heads-per-rank"])
+def test_the_received_qkv_owns_its_storage(monkeypatch, heads):
+    """The op rewrites its receive buffers two calls later. With one head per rank the received
+    layout is already contiguous, and the results must still be copies."""
+    _two_ranks(monkeypatch)
+    seq = 4
+    received = [torch.zeros(seq * heads * 128, dtype=torch.bfloat16) for _ in range(3)]
+    monkeypatch.setattr(flydsl_ulysses, "_op", lambda *args: object())
+    monkeypatch.setattr(flydsl_ulysses, "_submit", lambda op, inputs, device: received)
+    x = torch.zeros(1, seq, heads, 128, dtype=torch.bfloat16)
+    results = flydsl_ulysses._flydsl_ulysses_qkv(x, x, x, "g")
+    buffers = {buf.untyped_storage().data_ptr() for buf in received}
+    assert not buffers & {r.untyped_storage().data_ptr() for r in results}
+
+
 def test_the_qkv_op_falls_back_to_rccl(monkeypatch):
     """Through the custom op, which rejects outputs that share storage."""
     _two_ranks(monkeypatch)

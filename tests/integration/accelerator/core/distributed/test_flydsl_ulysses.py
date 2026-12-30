@@ -35,17 +35,17 @@ def _bhsd(seed, device, seq, heads=HEADS):
     return x.transpose(1, 2)
 
 
-def _trio(seed, device, seq):
+def _trio(seed, device, seq, heads=HEADS):
     import torch.distributed as dist
 
     base = 1000 * seed + 10 * dist.get_rank()
-    return [_bhsd(base + role, device, seq) for role in range(3)]
+    return [_bhsd(base + role, device, seq, heads) for role in range(3)]
 
 
-def _output(seed, device, seq, world_size):
+def _output(seed, device, seq, world_size, heads=HEADS):
     import torch.distributed as dist
 
-    return _bhsd(1000 * seed + 10 * dist.get_rank(), device, seq * world_size, HEADS // world_size)
+    return _bhsd(1000 * seed + 10 * dist.get_rank(), device, seq * world_size, heads // world_size)
 
 
 def _worker(rank, world_size, init_method):
@@ -73,17 +73,19 @@ def _worker(rank, world_size, init_method):
             assert got.shape == want.shape, (got.shape, want.shape)
             assert torch.equal(got, want), f"output exchange seq={seq} differs from RCCL"
 
-        # Results are owned: later calls, which reuse both of the op's buffer parities, leave them intact.
-        kept = []
-        for seed in range(2, 8):
-            q, k, v = _trio(seed, device, 256)
-            o = _output(seed, device, 256, world_size)
-            got = (*flydsl_ulysses.exchange(q, k, v, group), flydsl_ulysses.output_exchange(o, group))
-            want = (*(x.clone() for x in _combined_qkv_all_to_all(q, k, v)), _ft_c_output_all_to_all(o).clone())
-            kept.append((got, want))
-        torch.cuda.synchronize()
-        for seed, (got, want) in enumerate(kept, start=2):
-            assert all(torch.equal(g, w) for g, w in zip(got, want)), f"call {seed} was overwritten"
+        # Results are owned: later calls, which reuse both of the op's buffer parities, leave them intact,
+        # also with one head per rank.
+        for heads in (HEADS, world_size):
+            kept = []
+            for seed in range(2, 8):
+                q, k, v = _trio(seed, device, 256, heads)
+                o = _output(seed, device, 256, world_size, heads)
+                got = (*flydsl_ulysses.exchange(q, k, v, group), flydsl_ulysses.output_exchange(o, group))
+                want = (*(x.clone() for x in _combined_qkv_all_to_all(q, k, v)), _ft_c_output_all_to_all(o).clone())
+                kept.append((got, want))
+            torch.cuda.synchronize()
+            for seed, (got, want) in enumerate(kept, start=2):
+                assert all(torch.equal(g, w) for g, w in zip(got, want)), f"heads={heads}: call {seed} was overwritten"
 
         # Compiled as MiniMax-H3 runs it (fullgraph), with and without CUDA graphs. Inductor fuses
         # the pointwise stand-in for attention in fp32, unlike eager, so both sides are compiled.

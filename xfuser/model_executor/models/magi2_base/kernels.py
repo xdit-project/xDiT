@@ -4,10 +4,11 @@
 # license of the xDiT repository.
 # Modified for xDiT: MAGI-2's pointwise chains and its router as Triton kernels.
 
-"""The transformer's small operations, each one Triton kernel that reads its input once.
+"""The transformer's small operations as Triton kernels that do several steps in one pass over their input.
 
-All compute in FP32 and round once. Where an FP32 weight meets a BF16 input, the weight is split into three BF16 terms
-(8 mantissa bits each, so FP32's 24) whose products the matrix cores accumulate in FP32.
+They accumulate in FP32 and round to BF16 where the PyTorch code they replace did. Where an FP32 weight meets a BF16
+input, the weight is split into three BF16 terms (8 mantissa bits each, so FP32's 24) whose products the matrix cores
+accumulate in FP32.
 
 Arguments that follow the prompt or clip length are not specialized: Triton would compile a kernel again when one
 becomes a multiple of 16.

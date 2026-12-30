@@ -40,7 +40,7 @@ xdit --model MAGI-2 --ulysses_degree 8 --use_torch_compile \
 - `--enable_model_cpu_offload` keeps the text encoder in host memory while the transformer runs.
 - `--batch_size` is necessary only with `--dataset_path`. The model generates one clip at a time.
 - `--use_torch_compile` compiles some of the small operations between the attention, MoE, and matrix kernels.
-- `--use_parallel_vae` decodes the video on every process. The frames are the same as without it.
+- `--use_parallel_vae` divides the decoding of the video over the processes. The frames are the same as without it.
 - `--ulysses_a2a sdma` moves the all-to-all data with the SDMA copy engines (ROCm only). The model uses one head group,
   so it refuses `--ulysses_sdma_overlap_qkv` and a larger `--ulysses_sdma_head_groups`.
 - The model samples in 16 steps without guidance. It refuses `--negative_prompt`, `--guidance_scale`,
@@ -53,7 +53,7 @@ Reference images, videos, and audio are not supported.
 On AMD Instinct MI350X and MI355X, the default attention backend is `AITER_BF16`. The quantized backends
 `AITER_BF16FP8`, `AITER_MXFP8`, `AITER_F8F6`, `AITER_F6F6`, `AITER_F6F4`, and `AITER_MXFP4` are faster and less accurate.
 
-A quantized backend changes the result least when the first steps, which set the composition, stay in BF16. Give the
+With BF16 in the first steps, the result is closer to a BF16 clip than with a quantized backend in every step. Give the
 backend of each of the 16 steps with `--hybrid_attn_schedule`, for example four steps in BF16 and twelve in MXFP4:
 
 ```bash

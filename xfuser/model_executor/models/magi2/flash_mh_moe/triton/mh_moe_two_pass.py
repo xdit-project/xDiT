@@ -175,8 +175,7 @@ def _expert_ranks_pass1_kernel(
 ):
     """Zero-atomic block-local monotonic expert ranking (Pass 1 of 3).
 
-    Eliminates hot-expert global atomic contention on CDNA4 (12-14.5x faster
-    than raw global atomic_add at 30x+ skew) and preserves monotonic token
+    Eliminates hot-expert global atomic contention on CDNA4 and preserves monotonic token
     order inside each expert for L2 locality in subsequent UP/DN GEMMs.
     Handles arbitrary expert IDs including duplicates within a row.
     """
@@ -377,8 +376,7 @@ def _bf16_up_sacc_kernel(
     """Single-accumulator 256x256 BF16 up GEMM + SwiGLU7 for gfx950 (CDNA4).
 
     Passing ``n_k`` as a non-specialized runtime scalar prevents LLVM from
-    fully unrolling the 8-step K-loop (D=512, BK=64), dropping VGPR spills from
-    45-81 to 0 and unlocking 256x256 W8 S2 with direct global-to-LDS DMA.
+    fully unrolling the 8-step K-loop (D=512, BK=64), which avoids VGPR spills and unlocks 256x256 W8 S2 with direct global-to-LDS DMA.
     """
     total_tiles = tl.load(n_tiles_ptr)
     num_pn: tl.constexpr = INTER // BNH

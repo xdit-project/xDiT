@@ -53,7 +53,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | Step | Type | Title | Prerequisites | Gate | Status |
 |---|---|---|---|---|---|
 | [32](step_32.md) | gate | Specification gate: contract of B | 04 | - | done |
-| [33](step_33.md) | code | Layer-3 forced settings of B (pytest side) | 01, 05, 08, 32 | 01, 32 | pending |
+| [33](step_33.md) | code | Layer-3 forced settings of B (pytest side) | 01, 05, 08, 32 | 01, 32 | done |
 | [34](step_34.md) | code | `InstanceB` process setup (rank side) | 01, 14, 17, 23, 24, 28, 32, 33 | 01, 17, 23, 32 | pending |
 | [35](step_35.md) | code | `InstanceB` weight cast ([requirements_IB.md](../requirements_IB.md): IB20) | 01, 23, 32, 34 | 01, 23, 32 | pending |
 | [36](step_36.md) | gate | Specification gate: contract of the rank-log reader | 13, 23 (E36.6, Q41.1), 32 (E36.6) | - | pending |

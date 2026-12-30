@@ -24,6 +24,77 @@ from harness.ci_shared import EXPERIMENT_FIELDS, build_flags, read_entries, sele
 # the spelling with `_` of its option. Read-only, so that no caller can change the forced values of all callers.
 _FORCED_ARGS = types.MappingProxyType({"warmup_calls": 0, "num_iterations": 1, "use_torch_compile": False})
 
+# The `args` keys that layer 3 removes in B, so that each of them gets the default of the xDiT parser. The groups and
+# their order are those of instance_b_new.md: 1.3, which gives the reason for each group. The keys are also the parser
+# `dest` names (instance_b_new.md: 1.5).
+_REMOVED_ARGS_B = (
+    # No quantization.
+    "gemm_config",
+    "use_fp8_text_encoder",
+    "fp8_precision_override_prefix_patterns",
+    "fp8_precision_override_suffix_patterns",
+    "use_fp8_gemms",
+    "use_fp4_gemms",
+    "use_int8_gemms",
+    # No step cache.
+    "cache_method",
+    "cache_config",
+    "use_teacache",
+    "use_fbcache",
+    # No FP8 communication.
+    "use_fp8_comms",
+    "fp8_comms_scale",
+    "fp8_comms_safety_factor",
+    # No hybrid schedules.
+    "use_hybrid_attn_schedule",
+    "hybrid_attn_schedule",
+    "hybrid_attn_low_precision_backend",
+    "hybrid_attn_high_precision_backend",
+    "num_hybrid_attn_high_precision_steps",
+    "use_hybrid_gemm_schedule",
+    "num_hybrid_gemm_high_precision_steps",
+    # No custom all-to-all transport.
+    "attention_a2a",
+    "attention_a2a_hadamard",
+    "attention_a2a_output",
+    "ulysses_a2a",
+    "ulysses_sdma_head_groups",
+    "ulysses_sdma_group_streams",
+    "ulysses_sdma_overlap_qkv",
+    # No backend-specific attention options.
+    "solattn_beta",
+    "solattn_beta_schedule",
+    "solattn_tilt_rank",
+    "sparseattn_block_size",
+    "mha_v4_kv_splits",
+    "use_sparseattn_head_balance",
+    "use_spargeattn_head_balance",
+    # No options of the sparse backends.
+    "spargeattn_simthreshold",
+    "spargeattn_cdfthreshold",
+    "spargeattn_reorder_sequence",
+    "use_spargeattn_static_block_mask",
+    "sol_attn_tau",
+    "sol_attn_thresh_type",
+    "sol_attn_kv_splits",
+    "sol_attn_sink_tokens",
+    "sol_attn_sink_start",
+    "vsa_block_size",
+    "vsa_top_k",
+    "vsa_top_k_ratio",
+    "vsa_drop_rates",
+    "vsa_prob_threshold",
+    "vsa_reorder_sequence",
+    "use_vsa_static_block_mask",
+    "use_vsa_first_frame_mask",
+    "vsa_collect_density",
+    "bsa_sparsity",
+    "bsa_cdf_threshold",
+    "use_ssta_sparse_text_to_image",
+    # No separate window backend.
+    "vdn_window_backend",
+)
+
 
 def read_entry(yaml_path: str | os.PathLike[str] | None, entry: str | None) -> Mapping[Any, Any]:
     """Return the entry of `yaml_path` whose `name` is `entry` (TD20; test_definition_3_1.md: 3.1.1).
@@ -97,6 +168,27 @@ class InstanceSettings:
 def instance_settings_a(merged: Mapping[str, Any]) -> InstanceSettings:
     """Return the xDiT settings of A: `merged`, the result of `merge_settings()`, with layer 2 (TD90)."""
     return _apply_layers(merged, _FORCED_ARGS, ())
+
+
+def instance_settings_b(
+    merged: Mapping[str, Any], *, self_attention_backend: str, cross_attention_backend: str | None
+) -> InstanceSettings:
+    """Return the xDiT settings of B: `merged`, the result of `merge_settings()`, with layers 2 and 3.
+
+    Layer 3 follows instance_b_new.md: 1. With `None` for `cross_attention_backend`, xDiT uses the self-attention
+    backend of B also for cross-attention, also if `merged` sets the key `cross_attention_backend` (IB80). The names of
+    the backends are not checked. An `args` key with another spelling of an option, for example with `-`, stays; the
+    rank finds its effect after the parse (test_definition_3_2.md: 3.2.4).
+    """
+    set_args = {**_FORCED_ARGS, "attention_backend": self_attention_backend}
+    removed_args = _REMOVED_ARGS_B
+    if cross_attention_backend is None:
+        removed_args += ("cross_attention_backend",)
+    else:
+        set_args["cross_attention_backend"] = cross_attention_backend
+    # Set and not removed, for the reason in instance_b_new.md: 1.2.
+    set_args["gemm_quantization"] = "none"
+    return _apply_layers(merged, set_args, removed_args)
 
 
 def _apply_layers(

@@ -20,13 +20,19 @@ from xfuser.core.distributed.parallel_state import destroy_model_parallel, destr
 pytestmark = pytest.mark.accelerator
 
 
-def _init_environment():
-    rendezvous = tempfile.NamedTemporaryFile(prefix="xdit-usp-", delete=True)
+def _init_environment(test):
+    # The rendezvous file is the group's store, so it stays until the group is destroyed. PyTorch's heartbeat
+    # thread reads it about once a second, waits for a missing file until the store's timeout, and is joined when
+    # the group is destroyed.
+    rendezvous = tempfile.TemporaryDirectory(prefix="xdit-usp-")
+    test.addCleanup(rendezvous.cleanup)
+    # Runs before the directory's. A failure in setUp skips tearDown, and initialize_model_parallel refuses a second call.
+    test.addCleanup(_shutdown_distributed)
     init_distributed_environment(
         rank=0,
         world_size=1,
         local_rank=0,
-        distributed_init_method=f"file://{rendezvous.name}",
+        distributed_init_method=f"file://{rendezvous.name}/init",
     )
     initialize_runtime_state()
     initialize_model_parallel(ring_degree=1, ulysses_degree=1)
@@ -48,9 +54,7 @@ class TestUSP(unittest.TestCase):
     def setUp(self):
         if not torch.cuda.is_available():
             self.skipTest("requires an accelerator")
-        _init_environment()
-        # setUp failures skip tearDown, and initialize_model_parallel refuses a second call.
-        self.addCleanup(_shutdown_distributed)
+        _init_environment(self)
         self.env_info = PACKAGES_CHECKER.get_packages_info()
         self.runtime_state = get_runtime_state()
         self.default_comparison_backend = "sdpa_flash"

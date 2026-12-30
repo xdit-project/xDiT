@@ -110,12 +110,6 @@ class xFuserWanModel(xFuserModel):
             return None
         return super()._compile_warmup_steps(input_args)
 
-    def _use_post_attention_monokernel(self, *transformers: torch.nn.Module) -> None:
-        """With --post_attention_monokernel, run every block of the loaded ``transformers`` on its stack."""
-        if getattr(self.config, "post_attention_monokernel", False):
-            for transformer in transformers:
-                transformer.use_post_attention_monokernel(text_kv_cache=self.config.text_kv_cache)
-
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
         if getattr(self.config, "pre_attention_monokernel", False):
@@ -125,7 +119,9 @@ class xFuserWanModel(xFuserModel):
                 require_monokernel_qkv(getattr(self.pipe, name), name)
         if getattr(self.config, "post_attention_monokernel", False):
             for name in self.settings.transformer_attr_names:
-                getattr(self.pipe, name).keep_fp32_norm_weights()
+                transformer = getattr(self.pipe, name)
+                transformer.use_post_attention_monokernel(text_kv_cache=self.config.text_kv_cache)
+                transformer.keep_fp32_norm_weights()
 
     def _prefer_blockwise_compile(self) -> bool:
         # The post-attention stack compiles block by block: torch 2.14's Inductor makes the whole
@@ -333,7 +329,6 @@ class xFuserWan21I2VModel(xFuserWanModel):
             xFuserWanTransformer3DWrapper,
             init_kwargs={"attention_kwargs": _build_attention_kwargs(self.config)},
         )
-        self._use_post_attention_monokernel(transformer)
         te_kwargs, te_quant = self.loader.plan_text_encoders()
         pipe = xFuserWanImageToVideoPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
@@ -511,7 +506,6 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
         transformer_2 = self.loader.load_transformer(
             xFuserWanTransformer3DWrapper, subfolder="transformer_2", init_kwargs=attn_kwargs
         )
-        self._use_post_attention_monokernel(transformer, transformer_2)
         te_kwargs, te_quant = self.loader.plan_text_encoders()
         pipe = xFuserWanImageToVideoPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
@@ -961,7 +955,6 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         transformer_2 = self.loader.load_transformer(
             xFuserWanTransformer3DWrapper, subfolder="transformer_2", init_kwargs=attn_kwargs
         )
-        self._use_post_attention_monokernel(transformer, transformer_2)
         te_kwargs, te_quant = self.loader.plan_text_encoders()
         pipe = WanPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,

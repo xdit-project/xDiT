@@ -137,8 +137,9 @@ def supervise_processes(
         # The parent never writes. Closing its copy lets the reader reach EOF
         # after workers exit or are stopped, even with an incomplete message.
         result_queue._writer.close()
-        reader = threading.Thread(target=_read_results, args=(result_queue, received), daemon=True)
-        reader.start()
+        candidate_reader = threading.Thread(target=_read_results, args=(result_queue, received), daemon=True)
+        candidate_reader.start()
+        reader = candidate_reader
 
         while any(process.is_alive() for process in processes):
             if has_failed() and not failure_seen:
@@ -155,11 +156,15 @@ def supervise_processes(
                 pass
 
         drain_local()
-        if not failure_seen and has_failed():
-            failure_seen = True
-        hung_ranks = [rank for rank, process in enumerate(processes) if process.is_alive()]
         pids = [process.pid for process in processes]
         pre_stop_exitcodes = [process.exitcode for process in processes]
+        if not failure_seen and (
+            bool(reader_errors)
+            or any(is_error_message(message) for message in messages)
+            or any(code not in (None, 0) for code in pre_stop_exitcodes)
+        ):
+            failure_seen = True
+        hung_ranks = [rank for rank, code in enumerate(pre_stop_exitcodes) if code is None]
         loop_completed = True
     finally:
         # Also close on partial startup failure, before any reader was started.

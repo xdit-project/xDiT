@@ -333,4 +333,223 @@ def test_accelerator_adapter_reports_rank_stopped_during_startup(tmp_path):
     message = str(failure.value)
     assert "stopped ranks [0]" in message
     assert "ranks [0] were starting or shutting down and wrote no stacks" in message
-    assert "exit codes: [-10]" in message
+    assert f"exit codes: [{-int(signal.SIGUSR1)}]" in message
+
+
+def _accelerator_succeed_then_exit_zero_on_sigterm(rank, world_size, init_method):
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    # Keep the process alive after the worker returns normally so it hits the timeout.
+    threading.Thread(target=time.sleep, args=(600,)).start()
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGTERM"), reason="requires SIGTERM")
+def test_accelerator_adapter_fails_reported_rank_that_exits_zero_on_sigterm(tmp_path):
+    from tests.integration.accelerator._spawn import run_fresh_accelerator_ranks
+
+    with pytest.raises(pytest.fail.Exception) as failure:
+        run_fresh_accelerator_ranks(
+            _accelerator_succeed_then_exit_zero_on_sigterm,
+            str(tmp_path),
+            world_size=1,
+            timeout=2,
+        )
+    message = str(failure.value)
+    assert "ranks [0]" in message
+    assert "did not exit at the timeout" in message
+    assert "stopped ranks" not in message
+
+
+def test_supervise_processes_derives_hung_ranks_from_exitcode_snapshot():
+    from tests.integration._process_supervision import supervise_processes
+
+    class _FakePipe:
+        def close(self):
+            pass
+
+    class _FakeQueue:
+        def __init__(self):
+            self._writer = _FakePipe()
+            self._reader = _FakePipe()
+
+        def get(self):
+            raise EOFError
+
+        def close(self):
+            pass
+
+        def join_thread(self):
+            pass
+
+    events = []
+
+    class _FakeProcess:
+        def __init__(self, *, exit_on_snapshot):
+            self.pid = 424242
+            self._exit_on_snapshot = exit_on_snapshot
+            self.terminated = False
+            self.closed = False
+            self._snapshot_seen = False
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            events.append("is_alive")
+            return not self.terminated
+
+        @property
+        def exitcode(self):
+            events.append("exitcode")
+            if self.terminated:
+                return 0
+            # Simulate a process exiting right before the post-loop snapshot.
+            if self._exit_on_snapshot and events.count("exitcode") >= 2:
+                self._snapshot_seen = True
+                return 0
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def join(self, timeout=None):
+            pass
+
+        def kill(self):
+            self.terminated = True
+
+        def close(self):
+            self.closed = True
+
+    def run_case(*, exit_on_snapshot):
+        events.clear()
+        proc = _FakeProcess(exit_on_snapshot=exit_on_snapshot)
+
+        class _FakeContext:
+            def Queue(self):
+                return _FakeQueue()
+
+            def Process(self, target, args):
+                return proc
+
+        seen = {}
+
+        def before_terminate(processes, hung_ranks, messages):
+            events.append("before_terminate")
+            seen["hung_ranks"] = list(hung_ranks)
+            seen["events_before_hook"] = list(events)
+
+        outcome = supervise_processes(
+            world_size=1,
+            timeout=0.05,
+            target=lambda *args: None,
+            build_args=lambda rank, result_queue: (rank, result_queue),
+            is_error_message=lambda msg: False,
+            context=_FakeContext(),
+            poll_interval=0.05,
+            before_terminate=before_terminate,
+        )
+        # Wait: ensure the last call before before_terminate is the single snapshot
+        # exitcode read (no extra is_alive()/exitcode reap after building hung_ranks).
+        assert proc.closed
+        return outcome, seen
+
+    live_outcome, live_seen = run_case(exit_on_snapshot=False)
+    assert live_seen["hung_ranks"] == [0]
+    assert live_outcome.hung_ranks == [0]
+    assert live_outcome.pre_stop_exitcodes == [None]
+    # After the final poll's is_alive(), no further is_alive() happens before before_terminate.
+    last_alive = max(i for i, e in enumerate(live_seen["events_before_hook"]) if e == "is_alive")
+    tail_after_last_alive = live_seen["events_before_hook"][last_alive + 1 :]
+    assert tail_after_last_alive[-1] == "before_terminate"
+    assert "is_alive" not in tail_after_last_alive
+
+    # A worker that exits at the snapshot must not be reported as hung.
+    exited_outcome, exited_seen = run_case(exit_on_snapshot=True)
+    assert exited_seen["hung_ranks"] == []
+    assert exited_outcome.hung_ranks == []
+    assert exited_outcome.pre_stop_exitcodes == [0]
+
+
+def test_supervise_processes_cleans_up_when_reader_start_raises(monkeypatch):
+    from tests.integration import _process_supervision as mod
+
+    class _FakePipe:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    fake_queue = None
+
+    class _FakeQueue:
+        def __init__(self):
+            nonlocal fake_queue
+            self._writer = _FakePipe()
+            self._reader = _FakePipe()
+            self.closed = False
+            self.joined = False
+            fake_queue = self
+
+        def close(self):
+            self.closed = True
+
+        def join_thread(self):
+            self.joined = True
+
+    class _FakeProcess:
+        def __init__(self):
+            self.pid = 434343
+            self.terminated = False
+            self.closed = False
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return not self.terminated
+
+        @property
+        def exitcode(self):
+            return -15 if self.terminated else None
+
+        def terminate(self):
+            self.terminated = True
+
+        def join(self, timeout=None):
+            pass
+
+        def kill(self):
+            self.terminated = True
+
+        def close(self):
+            self.closed = True
+
+    proc = _FakeProcess()
+
+    class _FakeContext:
+        def Queue(self):
+            return _FakeQueue()
+
+        def Process(self, target, args):
+            return proc
+
+    def boom(self):
+        raise RuntimeError("reader thread start boom")
+
+    monkeypatch.setattr(mod.threading.Thread, "start", boom)
+    with pytest.raises(RuntimeError, match="reader thread start boom"):
+        mod.supervise_processes(
+            world_size=1,
+            timeout=1,
+            target=lambda *args: None,
+            build_args=lambda rank, result_queue: (rank, result_queue),
+            is_error_message=lambda msg: False,
+            context=_FakeContext(),
+        )
+    assert proc.terminated
+    assert proc.closed
+    assert fake_queue._writer.closed
+    assert fake_queue._reader.closed
+    assert fake_queue.closed
+    assert fake_queue.joined

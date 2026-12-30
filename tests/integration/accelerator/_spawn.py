@@ -116,6 +116,10 @@ def run_fresh_accelerator_ranks(worker, init_method, *, world_size, timeout=600,
     if outcome.reader_error is not None:
         errors.append(outcome.reader_error)
     extra_problems = []
+    hung_after_report = [rank for rank in outcome.hung_ranks if rank not in stopped]
+    if hung_after_report:
+        hung_pids = [outcome.pids[rank] for rank in hung_after_report]
+        extra_problems.append(f"ranks {hung_after_report} (pids {hung_pids}) did not exit {reason}")
     if outcome.reader_hung:
         extra_problems.append("result reader did not stop after worker cleanup")
     if outcome.survivors:
@@ -123,7 +127,7 @@ def run_fresh_accelerator_ranks(worker, init_method, *, world_size, timeout=600,
     if not stopped and sorted(reported_ranks) != list(range(world_size)):
         extra_problems.append(f"expected one result per rank, received ranks {reported_ranks}")
 
-    if stopped or errors or outcome.exitcodes != [0] * world_size or extra_problems:
+    if outcome.hung_ranks or errors or outcome.exitcodes != [0] * world_size or extra_problems:
         pids = [outcome.pids[rank] for rank in stopped]
         # SIGUSR1 stopped these ranks before or after the stack handler was set up.
         no_stacks = [rank for rank in stopped if _SIGUSR1 is not None and outcome.exitcodes[rank] == -_SIGUSR1]

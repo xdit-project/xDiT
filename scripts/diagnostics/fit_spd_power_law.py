@@ -43,14 +43,25 @@ def fit(profiles):
     """Least-squares line through log power over log frequency; every capture and octave weighs the same."""
     xs, ys, weights = [], [], []
     for frequency, power in profiles:
+        if frequency.numel() == 0:
+            raise ValueError("capture has no frequency shells in the fitting range")
+        if not (torch.isfinite(frequency).all() and (frequency > 0).all()):
+            raise ValueError("capture has non-finite or non-positive shell frequencies")
+        if not (torch.isfinite(power).all() and (power > 0).all()):
+            raise ValueError("capture has non-finite or non-positive shell power")
         x, y = frequency.log(), power.log()
         weight = (-x).exp()  # shells are evenly spaced in frequency
         xs.append(x)
         ys.append(y)
         weights.append(weight / weight.sum())
+    if not xs:
+        raise ValueError("at least one capture profile is required to fit a power law")
     x, y, weight = torch.cat(xs), torch.cat(ys), torch.cat(weights)
     mean_x, mean_y = ((weight * v).sum() / weight.sum() for v in (x, y))
-    slope = (weight * (x - mean_x) * (y - mean_y)).sum() / (weight * (x - mean_x).square()).sum()
+    denom = float((weight * (x - mean_x).square()).sum())
+    if not math.isfinite(denom) or denom <= 0.0:
+        raise ValueError("at least two distinct frequency shells are required to fit a power law")
+    slope = (weight * (x - mean_x) * (y - mean_y)).sum() / denom
     error = y - mean_y - slope * (x - mean_x)
     return {
         "amplitude": math.exp(mean_y - slope * mean_x),

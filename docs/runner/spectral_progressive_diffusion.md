@@ -59,11 +59,12 @@ Select `flux-3-image-klein-base`. The runner plans the stages as in
 [Coarse-to-Sparse Diffusion](https://arxiv.org/abs/2612.10446), from a power law
 of the clean latents: a stage ends when the noise no longer covers its highest
 frequency. After each change of grid, the runner spaces the remaining steps
-evenly again. Use up to three reduced stages, from scale `0.25`:
+evenly again. Scales start from `0.25` (tested with up to three reduced stages):
 
 ```bash
 xdit --model FLUX.3-image-klein-base --prompt "A lighthouse on a cliff at dawn" \
-    --height 4096 --width 4096 --use_cfg_parallel --ulysses_degree 4 \
+    --height 4096 --width 4096 --num_inference_steps 50 \
+    --use_cfg_parallel --ulysses_degree 4 \
     --attention_backend aiter_bf16 --use_parallel_vae --use_torch_compile \
     --use_spd --spd_scales 0.25 0.5 0.75 1
 ```

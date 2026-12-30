@@ -20,7 +20,7 @@ from xfuser.core.spectral_progressive_diffusion import (
 diffusers = pytest.importorskip("diffusers")
 
 SHIFT = 6.93
-FLUX3 = PowerLawPlanner(PowerLaw(amplitude=698.33, beta=1.48))
+FLUX3 = PowerLawPlanner(PowerLaw(amplitude=0.064, beta=1.48))
 
 
 def pipeline(steps, shift=SHIFT, **kwargs):
@@ -62,8 +62,14 @@ def test_dropping_a_grid_gives_its_own_noisy_state_at_the_aligned_time(full_hw, 
     torch.testing.assert_close(dct_2d(state), expected, rtol=1e-4, atol=1e-5)
 
 
-@pytest.mark.parametrize("full_steps", [0, 5])
-def test_loop_follows_the_planned_grids_and_times(full_steps):
+@pytest.mark.parametrize(
+    ("full_steps", "expected_changes", "expected_grids"),
+    [
+        (0, [14, 27], [(128, 128), (256, 256), (512, 512)]),
+        (5, [5, 20], [(512, 512), (256, 256), (512, 512)]),
+    ],
+)
+def test_loop_follows_the_planned_grids_and_times(full_steps, expected_changes, expected_grids):
     steps, pipe = 50, pipeline(50)
     timesteps = pipe.scheduler.timesteps  # the native loop iterates over this tensor
     request = make(pipe, (512, 512), (0.25, 0.5, 1.0), full_steps=full_steps)
@@ -83,8 +89,8 @@ def test_loop_follows_the_planned_grids_and_times(full_steps):
 
     assert request.finished and state.shape == noise.shape
     changes = [index for index in range(1, steps) if seen[index] != seen[index - 1]]
-    assert changes == [transition.index for transition in request.transitions]
-    assert seen[0] == ((512, 512) if full_steps else (128, 128)) and seen[-1] == (512, 512)
+    assert changes == expected_changes == [transition.index for transition in request.transitions]
+    assert [seen[0], *(seen[index] for index in changes)] == expected_grids
     assert pipe.scheduler.sigmas[:-1].tolist() == pytest.approx(expected, rel=1e-6)
     # The same float32 mapping as the scheduler's own set_timesteps.
     assert torch.equal(timesteps, pipe.scheduler.sigmas[:-1] * 1000)

@@ -57,3 +57,14 @@ def test_fit_recovers_the_law_from_square_wide_and_video_latents(fit_script, tmp
 def test_fit_refuses_latents_that_still_hold_noise(fit_script, tmp_path):
     with pytest.raises(ValueError, match="needs clean latents"):
         fit_script.main([capture(tmp_path / "noisy.pt", (32, 32), 1.0, 1.0, terminal_sigma=0.1)])
+
+
+def test_fit_refuses_degenerate_shell_profiles(fit_script):
+    with pytest.raises(ValueError, match="non-finite or non-positive shell power"):
+        fit_script.fit([(torch.tensor([0.1, 0.2]), torch.tensor([0.0, 1.0]))])
+    with pytest.raises(ValueError, match="non-finite or non-positive shell power"):
+        fit_script.fit([(torch.tensor([0.1, 0.2]), torch.tensor([float("nan"), 1.0]))])
+    with pytest.raises(ValueError, match="at least two distinct frequency shells"):
+        fit_script.fit([(torch.tensor([0.2]), torch.tensor([1.0]))])
+    with pytest.raises(ValueError, match="no frequency shells"):
+        fit_script.fit([(torch.tensor([]), torch.tensor([]))])

@@ -68,6 +68,9 @@ def test_the_four_wave_kernel_gives_hipblaslts_product(per_token_fp8, monkeypatc
     assert not swiglu.takes(x[:, :64], layer, activation) and not swiglu.takes(x.float(), layer, activation)
 
     four_wave, fused = layer(x), swiglu(x)
+    codes, scale = fp8_per_token_linear._quantize_rows()(x[0], quant_dtype=layer.weight_fp8.dtype)
+    assert swiglu.takes(codes[None], layer, activation, scale)
+    assert torch.equal(layer(codes[None], scale), four_wave) and torch.equal(swiglu(codes[None], scale), fused)
     monkeypatch.setattr(fp8_per_token_linear, "takes_four_waves", lambda rows, weight: False)
     hipblaslt = layer(x)
 

@@ -93,16 +93,20 @@ def quantize_weight(weight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 @torch.library.custom_op("xfuser::fp8_per_token_gemm", mutates_args=())
-def _fp8_per_token_gemm(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
-    """x [M, K] bf16, weight [N, K] FP8, weight_scale [1, N] float32 -> [M, N] bf16."""
+def _fp8_per_token_gemm(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
+    """x [M, K] bf16, or with x_scale [M, 1] float32 its FP8 codes and row scales; weight [N, K] FP8,
+    weight_scale [1, N] float32 -> [M, N] bf16."""
     if x.shape[0] == 0:
-        return x.new_empty((0, weight.shape[0]))
+        return x.new_empty((0, weight.shape[0]), dtype=torch.bfloat16)
     aiter = _hipblaslt()
-    x_fp8, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
+    if x_scale is None:
+        x, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
     if takes_four_waves(x.shape[0], weight):
-        return _four_wave_gemm()(x_fp8, weight, x_scale, weight_scale)
+        return _four_wave_gemm()(x, weight, x_scale, weight_scale)
     return aiter.hipb_mm(
-        x_fp8,
+        x,
         weight.t(),
         solution_index=-1,
         out_dtype=torch.bfloat16,
@@ -112,34 +116,47 @@ def _fp8_per_token_gemm(x: torch.Tensor, weight: torch.Tensor, weight_scale: tor
 
 
 @_fp8_per_token_gemm.register_fake
-def _(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
+def _(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
     return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.bfloat16)
 
 
 @torch.library.custom_op("xfuser::fp8_per_token_gemm_swiglu", mutates_args=())
-def _fp8_per_token_gemm_swiglu(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
+def _fp8_per_token_gemm_swiglu(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
     """silu(gate) * up, [M, N / 2] bf16, of what fp8_per_token_gemm gives, gate and up being its halves."""
-    x_fp8, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
-    return _four_wave_gemm()(x_fp8, weight, x_scale, weight_scale, swiglu=True)
+    if x_scale is None:
+        x, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
+    return _four_wave_gemm()(x, weight, x_scale, weight_scale, swiglu=True)
 
 
 @_fp8_per_token_gemm_swiglu.register_fake
-def _(x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor) -> torch.Tensor:
+def _(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
     return x.new_empty((x.shape[0], weight.shape[0] // 2), dtype=torch.bfloat16)
 
 
 def fp8_per_token_linear(
-    input: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, bias: Optional[torch.Tensor] = None
+    input: torch.Tensor,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    bias: Optional[torch.Tensor] = None,
+    input_scale: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """F.linear of ``input`` with an FP8 [N, K] weight and its [1, N] scales; the result in ``input``'s dtype."""
-    original_shape = input.shape
-    x = input.reshape(-1, original_shape[-1])
-    if x.dtype != torch.bfloat16:
+    """F.linear of ``input`` with an FP8 [N, K] weight and its [1, N] scales; the result in ``input``'s dtype.
+    With ``input_scale``, ``input`` is the FP8 codes [..., K] of a bf16 tensor, its rows already quantized as this
+    function quantizes them, and ``input_scale`` their float32 scales [M, 1]; the result is bf16."""
+    x = input.reshape(-1, input.shape[-1])
+    if input_scale is None and x.dtype != torch.bfloat16:
         x = x.to(torch.bfloat16)
-    output = torch.ops.xfuser.fp8_per_token_gemm(x.contiguous(), weight, weight_scale)
+    output = torch.ops.xfuser.fp8_per_token_gemm(x.contiguous(), weight, weight_scale, input_scale)
     if bias is not None:
         output = output + bias
-    return output.to(input.dtype).view(*original_shape[:-1], weight.shape[0])
+    dtype = input.dtype if input_scale is None else torch.bfloat16
+    return output.to(dtype).view(*input.shape[:-1], weight.shape[0])
 
 
 def gather_rows(linears, rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -189,8 +206,8 @@ class xFuserFP8PerTokenLinear(nn.Module):
         self._parameters.pop("weight", None)
         self.__dict__["weight"] = torch.empty(0, dtype=self._compute_dtype, device=target)
 
-    def forward(self, input: torch.Tensor) -> torch.Tensor:
-        return fp8_per_token_linear(input, self.weight_fp8, self.weight_scale, self.bias)
+    def forward(self, input: torch.Tensor, input_scale: Optional[torch.Tensor] = None) -> torch.Tensor:
+        return fp8_per_token_linear(input, self.weight_fp8, self.weight_scale, self.bias, input_scale)
 
     def _apply(self, fn, *args, **kwargs):
         """Carry the ``weight`` sentinel along with module moves (see xFuserFP8BlockScaleLinear._apply)."""
@@ -212,18 +229,27 @@ class FP8PerTokenSwiGLU(nn.Module):
         super().__init__()
         self.linear, self.activation, self.out_features = linear, activation, linear.out_features // 2
 
-    def takes(self, input: torch.Tensor, linear: nn.Module, activation: nn.Module) -> bool:
-        """Whether this launch computes `activation(linear(input))`. It would run no hook, no wrapped forward and
-        no module put in the place of the two it was made for."""
+    def takes(
+        self,
+        input: torch.Tensor,
+        linear: nn.Module,
+        activation: nn.Module,
+        input_scale: Optional[torch.Tensor] = None,
+    ) -> bool:
+        """Whether this launch computes `activation(linear(input, input_scale))`. It would run no hook, no wrapped
+        forward and no module put in the place of the two it was made for."""
         if linear is not self.linear or activation is not self.activation:
             return False
         for module in (linear, *activation.modules()):
             if module._forward_hooks or module._forward_pre_hooks or "forward" in vars(module):
                 return False
-        rows = input.shape[:-1].numel()
-        return input.dtype == torch.bfloat16 and takes_four_waves(rows, self.linear.weight_fp8)
+        if input_scale is None and input.dtype != torch.bfloat16:
+            return False
+        return takes_four_waves(input.shape[:-1].numel(), self.linear.weight_fp8)
 
-    def forward(self, input: torch.Tensor) -> torch.Tensor:
+    def forward(self, input: torch.Tensor, input_scale: Optional[torch.Tensor] = None) -> torch.Tensor:
         x = input.reshape(-1, input.shape[-1]).contiguous()
-        output = torch.ops.xfuser.fp8_per_token_gemm_swiglu(x, self.linear.weight_fp8, self.linear.weight_scale)
+        output = torch.ops.xfuser.fp8_per_token_gemm_swiglu(
+            x, self.linear.weight_fp8, self.linear.weight_scale, input_scale
+        )
         return output.view(*input.shape[:-1], self.out_features)

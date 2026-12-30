@@ -76,3 +76,38 @@ def test_a_compiled_region_takes_the_choice_as_a_constant(monkeypatch):
         warnings.simplefilter("error")
         assert region(torch.zeros(4096)).sum() == (4096 if fp8_per_token_linear._has_four_wave_gemm() else 0)
     torch._dynamo.reset()
+
+
+@pytest.mark.parametrize("ready", [False, True], ids=["bf16", "codes"])
+def test_the_four_wave_kernel_gets_codes_that_are_ready_as_they_are(monkeypatch, ready):
+    """A FLUX.3 block may hand its Q/K/V and gate-up linears one input that is already quantized."""
+    launches, quantized = [], []
+
+    def quantize(x, quant_dtype):
+        quantized.append(x)
+        return x.to(quant_dtype), torch.ones(x.shape[0], 1)
+
+    def gemm(x, weight, x_scale, weight_scale, swiglu=False):
+        launches.append((x, x_scale))
+        return torch.zeros(x.shape[0], weight.shape[0] // (2 if swiglu else 1), dtype=torch.bfloat16)
+
+    monkeypatch.setattr(fp8_per_token_linear, "_hipblaslt", lambda: None)
+    monkeypatch.setattr(fp8_per_token_linear, "_quantize_rows", lambda: quantize)
+    monkeypatch.setattr(fp8_per_token_linear, "_four_wave_gemm", lambda: gemm)
+    monkeypatch.setattr(fp8_per_token_linear, "takes_four_waves", lambda rows, weight: True)
+    layer = fp8_per_token_linear.xFuserFP8PerTokenLinear(32, 64, bias=False)
+    layer.weight_fp8 = torch.nn.Parameter(torch.ones(64, 32).to(torch.float8_e4m3fn), requires_grad=False)
+    layer.register_buffer("weight_scale", torch.ones(1, 64))
+    activation = torch.nn.Identity()
+    swiglu = fp8_per_token_linear.FP8PerTokenSwiGLU(layer, activation)
+    x, scale = torch.ones(1, 3, 32, dtype=torch.bfloat16), None
+    if ready:
+        x, scale = x.to(torch.float8_e4m3fn), torch.full((3, 1), 0.5)
+
+    assert swiglu.takes(x, layer, activation, scale)
+    assert layer(x, scale).shape == (1, 3, 64) and swiglu(x, scale).shape == (1, 3, 32)
+
+    assert len(launches) == 2 and len(quantized) == (0 if ready else 2)
+    assert all(codes.dtype == torch.float8_e4m3fn for codes, _ in launches)
+    if ready:
+        assert all(x_scale is scale for _, x_scale in launches)

@@ -56,6 +56,8 @@ def test_render_models_preserves_support_and_escapes_names():
             "use_parallel_vae_encoder": True,
             "supports_bsa_attention_backends": True,
             "use_fp8_comms": True,
+            "pre_attention_monokernel": True,
+            "post_attention_monokernel": True,
         },
         cache_methods=("dbcache",),
         inputs="Text + image",
@@ -65,7 +67,7 @@ def test_render_models_preserves_support_and_escapes_names():
 
     assert "[Image \\[base\\]](#model-image-base) | ✓ | — | —" in reference
     assert "| D+E |" in reference
-    assert "| ✓ | — | ✓ | `dbcache` | — |" in reference
+    assert "| ✓ | — | pre+post | — | ✓ | `dbcache` | — |" in reference
     assert "`org/image\\|base`" in reference
     assert '<a id="model-image-base"></a>' in reference
     assert "| image | Not declared |" in reference

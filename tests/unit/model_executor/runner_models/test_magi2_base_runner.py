@@ -43,6 +43,11 @@ def test_refuses_degrees_that_do_not_divide_the_kv_heads(degree):
         ({"ulysses_a2a": "sdma", "ulysses_sdma_overlap_qkv": True}, "--ulysses_sdma_overlap_qkv"),
         ({"ulysses_a2a": "sdma", "ulysses_sdma_head_groups": 2}, "--ulysses_sdma_head_groups"),
         ({"use_parallel_vae": True, "parallel_vae_impl": "sharded"}, "--parallel_vae_impl"),
+        ({"attention_backend": "aiter_mxfp6_sol", "solattn_tilt_rank": 2}, "--solattn_tilt_rank"),
+        (
+            {"attention_backend": "aiter_mxfp6_sol", "use_sparseattn_head_balance": True},
+            "--use_sparseattn_head_balance",
+        ),
         ({"enable_sequential_cpu_offload": True}, "--enable_sequential_cpu_offload"),
     ],
 )
@@ -180,6 +185,18 @@ def test_accepts_sol_attention_after_dense_steps(backend):
     model = _hybrid(hybrid_attn_schedule=",".join(["aiter_bf16"] * 4 + [backend] * 12))
     model._validate_args(_inputs())
     _build(attention_backend=backend)
+
+
+def test_backends_with_per_step_state_get_the_step_plan(monkeypatch):
+    """--solattn_beta_schedule is installed there; without it every step would silently take --solattn_beta."""
+    from xfuser.model_executor.models.runner_models import magi2_base
+
+    plans = []
+    state = type("State", (), {"configure_attention_backends": lambda self, *plan: plans.append(plan)})()
+    monkeypatch.setattr(magi2_base, "get_runtime_state", lambda: state)
+    model = _build(attention_backend="aiter_mxfp6_sol", solattn_beta_schedule="0.0:0.5")
+    model._post_load_and_state_initialization({"num_inference_steps": 16})
+    assert plans == [(16, 1)]
 
 
 def test_schedule_must_cover_the_steps():

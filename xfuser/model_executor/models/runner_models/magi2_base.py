@@ -52,8 +52,8 @@ class xFuserMagi2BaseModel(xFuserModel):
     attention_heads = 64
     attention_kv_heads = 8
     attention_head_dims = frozenset({128})
-    # The attention sinks need a dense backend that returns the log-sum-exp and takes grouped K/V heads. BF16 is as
-    # accurate as the released code; the quantized MHA v4 formats trade accuracy for speed.
+    # The attention sinks need a backend that returns the log-sum-exp and takes grouped K/V heads. Dense BF16 is as
+    # accurate as the released code; the quantized MHA v4 formats and the Sol backends trade accuracy for speed.
     supported_attn_backends = frozenset(
         {
             AttentionBackendType.FLASH,
@@ -72,7 +72,9 @@ class xFuserMagi2BaseModel(xFuserModel):
             AttentionBackendType.AITER_MXFP4_SOL,
         }
     )
-    unsupported_attn_backend_reason = "MAGI-2's attention sinks need a backend that returns the log-sum-exp."
+    unsupported_attn_backend_reason = (
+        "MAGI-2's attention sinks need the log-sum-exp; the backends above return it and were checked with this model."
+    )
     frame_rates = (25.0, 12.5)
 
     capabilities = ModelCapabilities(
@@ -113,7 +115,9 @@ class xFuserMagi2BaseModel(xFuserModel):
                 "MAGI-2 has one key/value head per rank at --ulysses_degree 8, so it does not support "
                 "--ulysses_sdma_overlap_qkv or more than one of --ulysses_sdma_head_groups."
             )
-        for flag in ("enable_sequential_cpu_offload", "enable_group_cpu_offload"):
+        if config.solattn_tilt_rank:
+            raise ValueError("--solattn_tilt_rank needs as many key/value heads as query heads: MAGI-2 has 8 and 64.")
+        for flag in ("enable_sequential_cpu_offload", "enable_group_cpu_offload", "use_sparseattn_head_balance"):
             if getattr(config, flag, False):
                 raise ValueError(f"MAGI-2 does not support --{flag}.")
 
@@ -212,6 +216,8 @@ class xFuserMagi2BaseModel(xFuserModel):
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         if self.config.use_hybrid_attn_schedule:
             self._setup_hybrid_attn_schedule(input_args)
+        # Backends with per-step state, such as the Sol backends' --solattn_beta_schedule: one forward per step.
+        get_runtime_state().configure_attention_backends(input_args["num_inference_steps"], 1)
 
     def _set_eval_mode(self) -> None:
         pass  # the loaders do

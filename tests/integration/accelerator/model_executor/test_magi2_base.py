@@ -92,14 +92,18 @@ def test_grouped_query_attention_with_sinks(monkeypatch, name, valid):
 
 @pytest.mark.parametrize("name", ["AITER_BF16_SOL", "AITER_MXFP8_SOL", "AITER_MXFP6_SOL", "AITER_MXFP4_SOL"])
 def test_sparse_attention_keeps_the_exact_rows(monkeypatch, name):
-    """Audio and text rows attend to every key as dense attention does, while video rows approximate some of them."""
+    """Audio and text rows attend to every key as dense attention does, video rows to every audio and text key, and to
+    the video keys approximately."""
     if (reason := registry.available(AttentionBackendType[name])) is not None:
         pytest.skip(reason)
     select = transformer._get_attention_function
-    valid, video, heads, dim = 5120, 4608, 8, 128  # whole query tiles and key blocks
+    valid, video, heads, dim = 5003, 4608, 8, 128  # the last query tile and key block are partial
     generator = torch.Generator("cuda").manual_seed(0)
     q, k, v = (_bf16(generator, valid + 3, h, dim) for h in (heads, 1, 1))
     q, k = q * 2, k * 2  # attention that is not uniform, which pooled blocks would give as well
+    # One key of the text draws every video row, and hides in its block's mean.
+    k[4900, 0], q[:video] = q[0, 0] * 2, q[:video] * 0.1 + q[0, 0]
+    k[4864:4900], k[4901:4992] = -k[4900], -k[4900]
     sinks = torch.linspace(2.0, 12.0, heads, device="cuda")
     exact = torch.arange(valid + 3, device="cuda") >= video
 
@@ -110,7 +114,7 @@ def test_sparse_attention_keeps_the_exact_rows(monkeypatch, name):
 
     dense, out = attend(name.removesuffix("_SOL")), attend(name)
     kept, routed = _rel(out[video:valid], dense[video:valid]), _rel(out[:video], dense[:video])
-    assert kept < 0.05 and routed > 3 * kept, f"exact rows {kept}, routed rows {routed}"
+    assert kept < 0.05 and routed < 0.05, f"audio and text rows {kept}, video rows {routed}"
     assert not out[valid:].any()
 
 
@@ -315,6 +319,20 @@ def _single_rank_state():
         return _model(_CONFIG).state_dict()
 
 
+def _check_sol(model, patch, expected):
+    """The model on a Sol backend: with every block exact it is the dense model, and every rank marks the audio and text
+    of the whole sequence, not of its own rows."""
+    masks, attend = [], transformer.attention_with_sinks
+    patch.setattr(transformer, "attention_with_sinks", lambda *args: masks.append((args[0], args[5])) or attend(*args))
+    patch.setattr(get_runtime_state().runtime_config, "solattn_beta", -10.0)
+    _use_backend("AITER_BF16_SOL")
+    out, pad = _forward(model, 7)
+    assert _rel(out, expected) < 1.5e-2
+    for q, exact in masks:
+        assert len(exact) == len(q) == 30 + 4 + 7 + pad
+        assert exact.tolist() == [False] * 30 + [True] * (4 + 7 + pad)
+
+
 def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
     torch.cuda.set_device(rank)
     init_distributed_environment(world_size, rank, init_method, rank)
@@ -341,6 +359,8 @@ def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
                 pads.add(pad)
                 error = _rel(out, expected)
                 assert error < 1.5e-2, f"{name}, {text_len} text rows, {pad} padded: {error}"
+        if registry.available(AttentionBackendType.AITER_BF16_SOL) is None:
+            _check_sol(model, patch, reference["AITER_BF16"][0])
     assert max(pads) > 0
     assert bool(used) == (ulysses_a2a == "sdma")
 

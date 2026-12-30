@@ -63,8 +63,8 @@ xdit --model MAGI-2 --ulysses_degree 8 --use_torch_compile --use_parallel_vae --
     --prompt "$(cat caption.txt)" --output_directory ./output
 ```
 
-The Sol backends `AITER_BF16_SOL`, `AITER_MXFP8_SOL`, `AITER_MXFP6_SOL`, and `AITER_MXFP4_SOL` are faster again. They
-compute only a part of the attention between video tokens exactly and approximate the rest (see
+The Sol backends `AITER_BF16_SOL`, `AITER_MXFP8_SOL`, `AITER_MXFP6_SOL`, and `AITER_MXFP4_SOL` take less time than the
+dense ones. They compute only a part of the attention between video tokens exactly and approximate the rest (see
 [Attention](attention.md)). The attention to and from audio and text tokens stays exact. Use them after some dense steps:
 replace `aiter_mxfp4` in the command with `aiter_mxfp6_sol`. `--solattn_beta` (default 0.5) sets how much is exact: a lower
 value is more accurate and slower.

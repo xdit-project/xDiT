@@ -85,7 +85,8 @@ On MiniMax-H3 the text and audio blocks are always computed exactly, and the
 video tokens are ordered along a space-filling curve over their frame grid. A KV
 block then holds a compact patch of the video instead of a few frame rows.
 Ideogram 4 and Ideogram 4.6 (head dimension 256) compute the prompt's KV blocks and
-its own query rows exactly, and route the image and reference tokens.
+its own query rows exactly, and route the image and reference tokens. MAGI-2 computes
+the audio and text exactly, as keys and as queries, and routes the video tokens.
 
 - `--solattn_beta` sets the routing threshold (default `0.5`). A larger value
   computes fewer blocks exactly.
@@ -96,7 +97,8 @@ its own query rows exactly, and route the image and reference tokens.
   of the key-value covariance (default `0`, off). It also adds a second-order
   term to the block's score. Every Sol backend except `aiter_f6f8_sol` serves
   it on `gfx950`. `gfx942` refuses it at startup, since AITER's tilt takes
-  `float8_e4m3fn` K. Start with `2`.
+  `float8_e4m3fn` K. It needs as many key/value heads as query heads, so MAGI-2
+  refuses it. Start with `2`.
 - `--sparseattn_block_size` selects another tile that the recipe's row serves.
 - `--use_sparseattn_head_balance` balances the selected-block cost across
   Ulysses ranks.

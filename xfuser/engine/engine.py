@@ -163,10 +163,12 @@ class InferenceEngine:
         self._profiler = profiler
 
     def destroy(self) -> None:
-        """Release the model and process groups of this rank, after ``shutdown`` or ``worker_loop`` has returned."""
+        """Release open sessions, the model and process groups of this rank, after ``shutdown`` or ``worker_loop`` has returned."""
         from xfuser.core.distributed import get_runtime_state, runtime_state_is_initialized
 
-        # CUDA graphs can hold collectives, and destroying a communicator they still use hangs.
+        # Sessions and CUDA graphs can hold collectives, and destroying a communicator they still use hangs.
+        for session_id in list(self.sessions):
+            self._discard_session(session_id)
         torch.compiler.reset()
         self.model = None
         gc.collect()
@@ -250,10 +252,11 @@ class InferenceEngine:
         session = self.sessions.pop(session_id, None)
         if session is None:
             return False
-        try:
-            self.model.close_session(session.state)
-        except Exception:
-            logger.error(f"Closing session {session_id} failed on rank {self.rank}:\n{traceback.format_exc()}")
+        if self.model is not None:
+            try:
+                self.model.close_session(session.state)
+            except Exception:
+                logger.error(f"Closing session {session_id} failed on rank {self.rank}:\n{traceback.format_exc()}")
         return True
 
     @torch.inference_mode()

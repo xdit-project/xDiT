@@ -5,6 +5,7 @@ import importlib
 
 import pytest
 import torch
+import torch.distributed as dist
 import torch.nn.functional as F
 
 from xfuser.config.ulysses_a2a import UlyssesA2AConfig
@@ -331,8 +332,10 @@ def _check_sol(model, patch, expected):
         out, pad = _forward(model, 7)
     hook.remove()
     assert _rel(out, expected) < 1.5e-2
-    # The video runs in another order there, and comes back in its own.
-    assert not torch.equal(*coords)
+    # The video runs in another order there, and comes back in its own. One rank's rows of this small clip can stay.
+    moved = [None] * dist.get_world_size()
+    dist.all_gather_object(moved, not torch.equal(*coords))
+    assert any(moved)
     masks = masks[len(masks) // 2 :]
     for q, exact in masks:
         assert len(exact) == len(q) == 30 + 4 + 7 + pad

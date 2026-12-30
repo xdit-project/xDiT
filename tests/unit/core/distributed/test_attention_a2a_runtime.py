@@ -1,4 +1,5 @@
 import builtins
+import contextlib
 import sys
 from collections import namedtuple
 from types import SimpleNamespace
@@ -470,13 +471,13 @@ def test_output_only_preflight_checks_the_output_hop_but_not_the_input_transport
         fake_preflight(AttentionA2AConfig(output="mori"), "gfx90a")
 
 
-def _configure_on_tier1(config, backend):
+def _configure_on_tier1(config, backend, **kwargs):
     with (
         mock.patch.object(fused_a2a_integration, "_tier2_support_status", return_value=(False, "unavailable")),
         mock.patch.object(fused_a2a_integration, "_tier1_support_status", return_value=(True, None)),
         mock.patch.object(fused_a2a_integration, "preflight_attention_a2a") as preflight,
     ):
-        fused_a2a_integration.configure_attention_a2a(config, backend)
+        fused_a2a_integration.configure_attention_a2a(config, backend, **kwargs)
     return preflight
 
 
@@ -495,13 +496,108 @@ def test_auto_alternates_between_both_hops_and_the_output_hop_alone():
     _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_f6f8")
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
 
-    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sol")
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sparge")
     assert fused_a2a_integration.get_fused_a2a_profile() == "none"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
 
     fused_a2a_integration.activate_attention_a2a_backend("aiter_f6f8")
     assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+def _sol_prequantized(reason):
+    """Make this AITER serve Sol-Attn rows over pre-quantized operands (reason None) or not."""
+    return mock.patch("xfuser.core.attention.sparsity.sol.sol_attn_prequantized_unavailable", return_value=reason)
+
+
+# The Sol-Attn rows with an MXFP4 or MXFP6 operand, which need AITER to route and pool on their
+# codes, and their profiles.
+_SOL_MX_ROWS = pytest.mark.parametrize(
+    ("backend", "profile"),
+    [
+        ("aiter_f8f6_sol", "e4m3-mxfp6"),
+        ("aiter_f6f8_sol", "mxfp6-e4m3"),
+        ("aiter_mxfp6_sol", "mxfp6-mxfp6"),
+        ("aiter_f6f6_sol", "mxfp6-mxfp6"),
+        ("aiter_f6f4_sol", "mxfp6-mxfp4"),
+        ("aiter_mxfp4_sol", "mxfp4-mxfp4"),
+    ],
+)
+
+
+@_SOL_MX_ROWS
+def test_auto_gives_an_mx_sol_row_both_hops_where_aiter_serves_it(backend, profile):
+    with _sol_prequantized(None):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), backend)
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == profile
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+@_SOL_MX_ROWS
+def test_auto_keeps_an_mx_sol_rows_steps_on_the_output_hop_with_an_aiter_that_cannot_serve_them(backend, profile):
+    with _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+        fused_a2a_integration.activate_attention_a2a_backend(backend)
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == "none"
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
+
+
+@_SOL_MX_ROWS
+def test_an_explicit_profile_refuses_the_mx_sol_row_aiter_cannot_serve(backend, profile):
+    with (
+        _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"),
+        pytest.raises(ValueError, match=f"input hop for {backend}: needs an AITER whose mha_v4_sol_prequantized"),
+    ):
+        _configure_on_tier1(AttentionA2AConfig(profile=profile, output="mori"), backend)
+
+
+@_SOL_MX_ROWS
+def test_auto_without_the_output_hop_refuses_the_mx_sol_row_aiter_cannot_serve(backend, profile):
+    """A single backend is the one the run uses, so Attention A2A is refused rather than dropped."""
+    with (
+        _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"),
+        pytest.raises(ValueError, match=f"input hop for {backend}: needs an AITER whose mha_v4_sol_prequantized"),
+    ):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="none"), backend)
+
+
+def test_a_hybrid_schedule_starts_from_a_backend_the_input_hop_does_not_serve():
+    """The initialization backend is not part of the schedule: the first step's backend is."""
+    policy = AttentionA2AConfig(profile="auto", output="none")
+    with _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"):
+        for placeholder in ("aiter_mxfp4_sol", "sdpa"):
+            _configure_on_tier1(policy, placeholder, hybrid_schedule=True)
+            assert fused_a2a_integration.get_fused_a2a_mode() == 0
+
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_i8fp8")
+    assert fused_a2a_integration.get_fused_a2a_profile() == "int8-e4m3"
+    with pytest.raises(ValueError, match="'sdpa' has no packed Attention A2A recipe"):
+        _configure_on_tier1(policy, "sdpa")
+
+
+@pytest.mark.parametrize("output", ["none", "mori"])
+def test_a_schedule_with_a_row_aiter_cannot_serve_is_refused_when_set_without_the_output_hop(output):
+    """Not at the row's first step, midway through the run."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed.attention_schedule import AttentionSchedule
+    from xfuser.core.distributed.runtime_state import DiTRuntimeState
+
+    state = object.__new__(DiTRuntimeState)
+    state.runtime_config = SimpleNamespace(attention_a2a=AttentionA2AConfig(profile="auto", output=output))
+    schedule = AttentionSchedule([AttentionBackendType.AITER_I8FP8, AttentionBackendType.AITER_MXFP4_SOL])
+    refusal = (
+        pytest.raises(ValueError, match="input hop for aiter_mxfp4_sol: needs an AITER")
+        if output == "none"
+        else contextlib.nullcontext()
+    )
+    with (
+        _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"),
+        mock.patch.object(DiTRuntimeState, "_check_if_backend_compatible_with_current_configuration"),
+        refusal,
+    ):
+        state.set_attention_schedule(schedule, total_steps=2)
 
 
 def test_output_hop_follows_the_active_recipe():

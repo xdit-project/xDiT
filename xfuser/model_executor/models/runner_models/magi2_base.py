@@ -99,6 +99,8 @@ class xFuserMagi2BaseModel(xFuserModel):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
+        if config.ulysses_a2a not in ("default", "sdma"):
+            raise ValueError(f"MAGI-2 does not support --ulysses_a2a {config.ulysses_a2a}.")
         if config.ulysses_a2a == "sdma" and _is_cuda():
             raise ValueError("--ulysses_a2a sdma needs the SDMA copy engines of an AMD GPU.")
         if config.use_parallel_vae and config.parallel_vae_impl != "distvae":

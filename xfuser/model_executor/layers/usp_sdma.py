@@ -39,7 +39,8 @@ grouped-query K/V, with a dense backend. Ring attention, the PipeFusion KV cache
 balancing, sparse backends, a trailing SP pad behind rear joint tensors and attention_kwargs
 it does not forward stay on the default all-to-all. A call made while a CUDA graph is being
 captured anyway (by torch.cuda.graph, or a torch without graph partitioning) exchanges the
-packed tensors over the default all-to-all.
+packed tensors over the default all-to-all; one whose head groups travel as their attention's
+operands (`ulysses.GroupFormat`) has no such way and raises.
 
 Under FP8 communication Q/K/V are quantized with the layer's scales before they are packed
 (xfuser/core/distributed/fp8_comms.py), the output before it is sent back, so the exchange
@@ -136,6 +137,18 @@ def kernel_issued() -> bool:
     return uses_sdma() and _kernel_issues(_config())
 
 
+def on_every_rank(reason: Optional[str]) -> List[Optional[str]]:
+    """Each rank's `reason`, in rank order. Collective over all ranks."""
+    if not dist.is_initialized():
+        return [reason]
+    # Over the world's gloo group: a first collective on the default group would set up a
+    # device communicator of its own, which holds device memory for the rest of the run.
+    world = get_world_group()
+    reasons = [None] * world.world_size
+    dist.all_gather_object(reasons, reason, group=world.cpu_group)
+    return reasons
+
+
 def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
     """Decide --ulysses_sdma_kernel_issue auto for this process, once. The runner calls this before
     its loader asks `issues_from_host` (xFuserModel.initialize); the runtime state, when it is
@@ -152,13 +165,7 @@ def resolve_kernel_issue(config: UlyssesA2AConfig, ulysses_degree: int) -> None:
         return
     if _kernel_issue_available is not None:
         return
-    reasons = [transport.kernel_issue_unavailable()]
-    if dist.is_initialized():
-        # Over the world's gloo group: a first collective on the default group would set up a
-        # device communicator of its own, which holds device memory for the rest of the run.
-        world = get_world_group()
-        mine, reasons = reasons[0], [None] * world.world_size
-        dist.all_gather_object(reasons, mine, group=world.cpu_group)
+    reasons = on_every_rank(transport.kernel_issue_unavailable())
     _kernel_issue_available = all(why is None for why in reasons)
     if _kernel_issue_available:
         log("--ulysses_sdma_kernel_issue auto: a kernel issues the SDMA sends.")
@@ -765,7 +772,8 @@ def sdma_processor(base: type):
 
     `prepare` turns `base` instances into the subclass in place (models may share one
     processor instance across blocks and set its state per stage), so the subclass may add
-    behaviour but no state of its own: no __init__."""
+    behaviour but no state of its own: no __init__. `prepare` also runs its `sdma_resolve`, if it
+    has one, on every rank: for what the ranks must agree on."""
 
     def register(cls):
         if not issubclass(cls, base) or "__init__" in vars(cls):
@@ -817,6 +825,9 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
             sdma = _PROCESSORS.get(type(processor))
             if sdma is not None:
                 processor.__class__ = sdma
+            resolve = getattr(processor, "sdma_resolve", None)
+            if resolve is not None:
+                resolve()
             if getattr(processor, "sdma_grouped_qkv", False):
                 if cpu_offload:
                     offloaded += 1
@@ -1076,7 +1087,7 @@ def grouped_qkv_attention(
     the FP8 quantization and the packing of a group, for a backend whose Q/K rotation is
     hadamard.rotate_qk (`scales`: Q's, K's and V's; `dtype`: the FP8 one); a group it returns None
     for is quantized after `norm_rope`.
-    `operands(batch, rows, backend, attention_kwargs, scales)`, if given, may take the call from the
+    `operands(batch, rows, attention_kwargs)`, if given, may take the call from the
     projection to the attention: it returns None, or the group format the call travels in
     (`ulysses.PackedWire`) and `image(qkv, spec, g, group_name)`, which makes head group g's image
     from its projection.
@@ -1103,7 +1114,7 @@ def grouped_qkv_attention(
     groups = _head_groups(per_rank)
     if sizes != ulysses.head_split((per_rank,), groups):
         return None
-    taken = None if operands is None else operands(batch, rows, backend, attention_kwargs, scales)
+    taken = None if operands is None else operands(batch, rows, attention_kwargs)
     wire, image = (None, None) if taken is None else taken
     spec = ulysses.encode(world, batch, head_dim, [rows] * 3, [per_rank] * 3, [(0, 0)] * 3, groups, wire)
 

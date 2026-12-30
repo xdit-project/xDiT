@@ -511,13 +511,13 @@ def test_packed_wire_carries_a_format_buffers(accelerator_ranks, kernel_issue):
     accelerator_ranks(_packed_wire_worker, world_size=4, timeout=600, args=(kernel_issue,))
 
 
-def _ring_wrap_worker(rank, world_size, init_method):
+def _ring_wrap_worker(rank, world_size, init_method, batch):
     import torch.distributed as dist
     from xfuser.core.distributed import get_ulysses_parallel_group
     from xfuser.core.distributed.sdma import transport
 
     # Many head groups: many small sends per call, so the commands fill a queue quickly.
-    case = (1, 32, 32, 16, 16, 0, 0, True, 16)
+    case = (batch, 32, 32, 16, 16, 0, 0, True, 16)
     with _ranks(rank, world_size, init_method):
         group = get_ulysses_parallel_group()
         call = 0
@@ -530,9 +530,11 @@ def _ring_wrap_worker(rank, world_size, init_method):
         dist.barrier()
 
 
-def test_kernel_issued_sends_wrap_their_queue(accelerator_ranks, kernel_issued):
-    """The kernel writes its commands into a ring it starts over in; every call stays right."""
-    accelerator_ranks(_ring_wrap_worker, world_size=2, timeout=900)
+@pytest.mark.parametrize("batch", [1, 4], ids=["3 copies a send", "12 copies a send"])
+def test_kernel_issued_sends_wrap_their_queue(accelerator_ranks, kernel_issued, batch):
+    """The kernel writes its commands into a ring it starts over in; every call stays right, whether
+    one thread or a wave writes a peer's."""
+    accelerator_ranks(_ring_wrap_worker, world_size=2, timeout=900, args=(batch,))
 
 
 def _qk_first_compiled_worker(rank, world_size, init_method):
@@ -1272,9 +1274,9 @@ def _mxfp6_operands_worker(rank, world_size, init_method, compiled):
     head_dim, backend = 128, AttentionBackendType.AITER_F6F6
     Attention, make = _grouped_model(fused=True, head_dim=head_dim)
 
-    def attend(attn, x, rotary, packed):
+    def attend(attn, x, rotary, pairs=None):
         def operands(*call):
-            taken = flux3_mxfp6_wire.operands(attn, rotary, *call)
+            taken = flux3_mxfp6_wire.operands(attn, pairs, *call)
             assert taken is not None, "the call left the packed path"
             return taken
 
@@ -1284,10 +1286,11 @@ def _mxfp6_operands_worker(rank, world_size, init_method, compiled):
             x,
             norm_rope,
             backend=backend,
-            attention_kwargs={"valid_kv_len": None},
+            # As FLUX.3's joint blocks: the tokens that a sparse attention would compute exactly.
+            attention_kwargs={"valid_kv_len": None, "exact_kv_tokens": torch.ones(1, device=x.device)},
             group=get_ulysses_parallel_group(),
             pack=pack,
-            operands=operands if packed else None,
+            operands=None if pairs is None else operands,
         )
 
     def exact(attn, x, rotary):
@@ -1313,8 +1316,8 @@ def _mxfp6_operands_worker(rank, world_size, init_method, compiled):
             for step, rows in enumerate([192, 256] * (4 if compiled else 1)):
                 x = torch.randn(1, rows, 256, generator=generator, device=device, dtype=torch.bfloat16)
                 rotary = _rotary(generator, device, rows, head_dim)
-                packed = fn(attn, x, rotary, True).clone()
-                converted = attend(attn, x, rotary, False)
+                packed = fn(attn, x, rotary, flux3_mxfp6_wire.rope_pairs(rotary)).clone()
+                converted = attend(attn, x, rotary)
                 _configure("default", 1)
                 expected = exact(attn, x, rotary)
                 _configure("sdma", 2, overlap_qkv=True)

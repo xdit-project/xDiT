@@ -123,6 +123,41 @@ def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypa
     assert output.shape == (1, 3, 8)
 
 
+@pytest.mark.parametrize("serves", [True, False])
+def test_the_image_and_the_joint_blocks_send_operands(monkeypatch, serves):
+    """Both get the RoPE tables' pairs and may take the packed path; the text blocks run whole on every rank."""
+    from xfuser.model_executor.layers import flux3_mxfp6_wire
+
+    config = {**TINY, "num_single_layers": 1, "attention_head_dim": 128, "axes_dims_rope": (32, 32, 32, 32)}
+    wrapper = transformer_flux3.xFuserFlux3Transformer2DWrapper(**config).eval()
+    for module in wrapper.modules():
+        if type(getattr(module, "processor", None)) is transformer_flux3.xFuserFlux3AttnProcessor:
+            module.processor.__class__ = transformer_flux3.xFuserFlux3SdmaAttnProcessor
+    calls = []
+
+    def grouped(attn, hidden_states, norm_rope, *, attention_kwargs, operands, **kwargs):
+        batch, rows = hidden_states.shape[:2]
+        calls.append((attn, operands(batch, rows, attention_kwargs) is not None))
+        return torch.zeros(batch, attn.heads, rows, 128)
+
+    monkeypatch.setattr(flux3_mxfp6_wire, "serves", lambda backend: serves)
+    monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", grouped)
+    monkeypatch.setattr(transformer_flux3, "attention", lambda query, key, value, **kwargs: query)
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
+    monkeypatch.setattr(transformer_flux3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_flux3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_flux3, "gather_and_unpad", lambda x, pad, dim: x)
+    runtime = SimpleNamespace(get_cross_attention_backend=lambda: None, increment_step_counter=lambda: None)
+    monkeypatch.setattr(transformer_flux3, "get_runtime_state", lambda: runtime)
+    monkeypatch.setitem(globals(), "IMAGE_GRID", (8, 16))
+    with torch.no_grad():
+        wrapper(**_inputs())
+
+    blocks = (*wrapper.mode_blocks["image"], *wrapper.single_transformer_blocks)
+    sent = {id(attn): taken for attn, taken in calls}
+    assert [sent[id(block.attn)] for block in blocks] == [serves] * len(blocks)
+
+
 def _sdma_blocks():
     """A mode block and a joint block whose attention `prepare` set up to project Q/K/V per head
     group: the SDMA processor, and the layout mark it leaves (a stand-in, nothing reads it here)."""

@@ -8,58 +8,72 @@ from xfuser.model_executor.layers.flux3_mxfp6_wire import layout as wire
 SHAPES = [(4116, 3, 4), (4096, 3, 4), (2048, 2, 8), (1044, 1, 4), (128, 1, 2), (255, 2, 3)]
 
 
-def _own(at, rank):
-    """[(first byte, bytes)] of what `rank` writes straight into its own inbox: its part of every piece."""
-    r, h, spans = at.records, at.heads, []
-    whole = {
-        "q": at.rows * h * wire.Q_ROW,
-        "qs": at.rows * h * wire.SCALE_ROW,
-        "ks": r * wire.TILE * h * wire.SCALE_ROW,
-    }
-    whole["tail"] = h * 2 * at.tail * wire.D * 2
-    for piece, nbytes in whole.items():
-        spans.append((at.inbox[piece] + rank * at.steps[piece][0], nbytes))
-    for piece, nbytes in (("k", r * wire.K_REC), ("v", r * wire.V_REC), ("vs", r * wire.V_SREC)):
-        early = int(piece == "k" and rank > 0)
-        late = int(piece == "k" and rank < at.world - 1)
-        for head in range(h):
-            first = at.inbox[piece] + rank * at.steps[piece][0] + head * at.steps[piece][1]
-            spans.append((first - early, nbytes + early - late))
-    return [span for span in spans if span[1]]
+def _written(at, rank, peer):
+    """[(byte in the image or inbox, a value that says whose and which it is)] of the part that the packing kernel
+    writes for `peer`: from `steps`, as the kernel addresses it."""
+    own, sizes = rank == peer, {"q": at.rows * at.heads * wire.Q_ROW, "qs": at.rows * at.heads * wire.SCALE_ROW}
+    sizes["tail"] = at.heads * 2 * at.tail * wire.D * 2
+    sizes.update(k=at.records * wire.K_REC, v=at.records * wire.V_REC, vs=at.records * wire.V_SREC)
+    for number, piece in enumerate(wire.PIECES):
+        by_rank, by_head, here = at.steps[piece]
+        # The first exponent of a K record goes into the byte before it, its last byte being the next record's. The
+        # first rank's first record has none before it.
+        early = int(piece == "k")
+        unread = int(piece == "k" and rank == 0)
+        for head in range(at.heads if piece in ("k", "v", "vs") else 1):
+            first = at.inbox[piece] + rank * by_rank + head * by_head if own else at.stage[piece] + head * here
+            values = torch.arange(sizes[piece]) + 1 + (((rank * 8 + number) * 8 + head) << 32)
+            yield first - early + unread, values[unread:]
 
 
 @pytest.mark.parametrize(("rows", "heads", "world"), SHAPES)
-def test_every_rank_fills_its_own_bytes_of_an_inbox(rows, heads, world):
-    """No byte comes from two ranks, and together they fill every whole record and every tail row."""
+def test_a_peers_part_lands_where_the_receiver_would_write_it(rows, heads, world):
+    """Every byte of the inbox has one writer, and holds what that rank wrote for this receiver."""
     at = wire.Layout(rows, heads, world)
     for receiver in (0, world - 1):
-        filled = torch.zeros(at.inbox_bytes, dtype=torch.uint8)
+        filled, inbox = torch.zeros(at.inbox_bytes, dtype=torch.int8), torch.zeros(at.inbox_bytes, dtype=torch.int64)
         for sender in range(world):
             if sender == receiver:
-                spans = _own(at, sender)
+                spans = list(_written(at, sender, receiver))
             else:
-                copies = at.copies(sender, receiver)
-                assert all(
-                    receiver * at.stage_bytes <= s and s + n <= (receiver + 1) * at.stage_bytes for s, _, n in copies
-                )
-                spans = [(dst, n) for _, dst, n in copies]
-            for first, nbytes in spans:
-                filled[first : first + nbytes] += 1
+                image = torch.zeros(world * at.stage_bytes, dtype=torch.int64)
+                for first, values in _written(at, sender, receiver):
+                    first += receiver * at.stage_bytes
+                    image[first : first + len(values)] = values
+                spans = [(dst, image[src : src + n]) for src, dst, n in at.copies(sender, receiver)]
+            for first, values in spans:
+                inbox[first : first + len(values)] = values
+                filled[first : first + len(values)] += 1
+        for sender in range(world):
+            for (first, values), piece in _placed(at, sender):
+                held = inbox[first : first + len(values)]
+                assert torch.equal(held, values), (piece, sender)
         assert filled.max() == 1
-        tokens, records = world * at.records * wire.TILE, world * at.records
 
-        def full(piece, nbytes, offset=0):
-            first = at.inbox[piece] + offset
-            assert bool(filled[first : first + nbytes].all()), piece
 
-        full("q", at.sequence * heads * wire.Q_ROW)
-        full("qs", at.sequence * heads * wire.SCALE_ROW)
-        full("ks", tokens * heads * wire.SCALE_ROW)
-        full("tail", world * heads * 2 * at.tail * wire.D * 2)
-        for head in range(heads):
-            full("k", records * wire.K_REC, head * at.all_records * wire.K_REC)
-            full("v", records * wire.V_REC, head * at.all_records * wire.V_REC)
-            full("vs", records * wire.V_SREC, head * at.all_records * wire.V_SREC)
+def _placed(at, sender):
+    """`sender`'s parts at their places in an inbox."""
+    pieces = [p for p in wire.PIECES for _ in range(at.heads if p in ("k", "v", "vs") else 1)]
+    return zip(_written(at, sender, sender), pieces)
+
+
+@pytest.mark.parametrize(("rows", "heads", "world"), SHAPES)
+def test_the_pieces_of_an_inbox_have_room_for_every_rank_and_for_what_the_attention_reads(rows, heads, world):
+    """K and V hold a record for every 128 tokens of the sequence, those of the ranks' last rows included."""
+    at = wire.Layout(rows, heads, world)
+    records = heads * -(-world * rows // wire.TILE)
+    tail = world * heads * 2 * (rows % wire.TILE) * wire.D * 2
+    needs = [
+        ("q", world * rows * heads * wire.Q_ROW),
+        ("qs", -(-world * rows // 256) * 256 * heads * wire.SCALE_ROW),
+        ("k", records * wire.K_REC + 256),
+        ("v", records * wire.V_REC),
+        ("vs", records * wire.V_SREC),
+        ("tail", tail),
+    ]
+    ends = [at.inbox[piece] - (piece == "k") for piece, _ in needs[1:]] + [at.inbox_bytes]
+    for (piece, nbytes), end in zip(needs, ends):
+        assert at.inbox[piece] + nbytes <= end, piece
 
 
 def test_the_regions_of_equal_head_groups_follow_one_another():

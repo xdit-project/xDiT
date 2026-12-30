@@ -151,6 +151,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
     """
 
     sdma_grouped_qkv = True
+    sdma_resolve = staticmethod(flux3_mxfp6_wire.resolve)
 
     def __call__(
         self,
@@ -407,7 +408,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         their `flux3_mxfp6_wire.rope_pairs`, made once per call."""
         tables = self._block_inputs(f"{name}.cos", rotary_emb[0]), self._block_inputs(f"{name}.sin", rotary_emb[1])
         sends = isinstance(processor, xFuserFlux3SdmaAttnProcessor) and not processor.local
-        if not sends or not flux3_mxfp6_wire.serves(rotary_emb[0]):
+        if not sends or not flux3_mxfp6_wire.serves(processor._backend()):
             return tables
         pairs = self._step_constants(f"{name}.rope_pairs", tuple(rotary_emb), flux3_mxfp6_wire.rope_pairs)
         return *tables, self._block_inputs(f"{name}.pairs", pairs)

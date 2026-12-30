@@ -12,12 +12,12 @@ EPS = 1e-6
 
 @pytest.fixture(scope="module")
 def device():
-    from xfuser.model_executor.layers import flux3_mxfp6_wire
+    from xfuser.core.utils.aiter_imports import load_module
 
     if not torch.cuda.is_available():
         pytest.skip("requires a GPU")
     arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
-    if arch != "gfx950" or not flux3_mxfp6_wire.has_kernels():
+    if arch != "gfx950" or load_module("xfuser.model_executor.layers.flux3_mxfp6_wire.kernels") is None:
         pytest.skip(f"requires FlyDSL and AITER's MXFP6 attention on gfx950, found {arch}")
     return torch.device("cuda", 0)
 

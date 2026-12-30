@@ -84,7 +84,7 @@ def _encode(first, second):
 
 
 def _k_record(base, at, token, group, values, ok=None):
-    """32 channels of a token of K: its codes in two bands, its exponent in two images, one of them a place earlier."""
+    """32 channels of a token of K: its codes in two bands, its exponent in two tables, in one of them a place earlier."""
     exponent, words = _encode(values[:16], values[16:])
     t = token & 127
     record = at + (token >> 7) * K_REC
@@ -98,7 +98,6 @@ def _k_record(base, at, token, group, values, ok=None):
     earlier = record + 16384 + 512 + (before & 31) * 16 + (before >> 5) * 4 + 3
     earlier = (t == 0).select(record - 1, earlier)
     _store_byte(base, (group == 0).select(earlier, place + 512 - 1), exponent, ok)
-    return exponent
 
 
 def _v_record(base, at, scales_at, frame, tid, load):
@@ -187,8 +186,7 @@ def _pack_launcher(rows: int, heads: int, world: int, eps: float, waves: int = 3
         _store_byte(base, at("qs") + row * (heads * 4) + group, exponent, ok)
 
         def keys(values):
-            exponent = _k_record(base, at("k"), row, group, _rotate(values, lane, 1.0))
-            _store_byte(base, at("ks") + row * (heads * 4) + group, exponent)
+            _k_record(base, at("k"), row, group, _rotate(values, lane, 1.0))
 
         def values():
             def load(token):
@@ -267,8 +265,7 @@ def _tail_launcher(rows: int, heads: int, world: int, groups: int, waves: int = 
         first = source(0, token) + group * 32
         k = [Vec(buf_copy_load(wide, first + 8 * i, BF16, 8)) for i in range(4)]
         at = L.inbox["k"] + h * L.steps["k"][1] + (FIRST // 128) * K_REC
-        exponent = _k_record(base, at, token, group, _rotate(_f32(k), lane, 1.0), ok)
-        _store_byte(base, L.inbox["ks"] + ((FIRST + token) * heads + h) * 4 + group, exponent, ok)
+        _k_record(base, at, token, group, _rotate(_f32(k), lane, 1.0), ok)
         _v_record(
             base,
             L.inbox["v"] + h * L.steps["v"][1] + (FIRST // 128) * V_REC,

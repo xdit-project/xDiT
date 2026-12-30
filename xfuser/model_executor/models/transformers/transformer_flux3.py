@@ -19,6 +19,7 @@ from diffusers.models.transformers.transformer_flux3 import (
 from xfuser.core.attention import registry as attention_registry
 from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
 from xfuser.core.distributed import (
+    flydsl_ulysses,
     get_cfg_group,
     get_classifier_free_guidance_world_size,
     get_runtime_state,
@@ -491,6 +492,10 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             return False
         for block in self.mode_blocks["image"]:
             block.attn.shared_ulysses_degree = world_size
+        if flydsl_ulysses.selected() and world_size in flydsl_ulysses.WORLD_SIZES:
+            # Start-up checked the ranks of each branch. Now those of all branches exchange, and must set the same limit.
+            with shared_sequence_parallel():
+                flydsl_ulysses.preflight(get_ulysses_parallel_group())
         self._shares_image_blocks = True
         return True
 
@@ -498,16 +503,19 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         self, prompt_embeds: torch.Tensor, image_seq_len: int, references: bool
     ) -> Optional[Tuple[int, ...]]:
         """The text length of every guidance branch, where this call's image blocks run on the ranks of all of them and
-        its image rows are dealt over those (``dealt_chunk``); else None. The branches differ in the prompt alone, and
-        all their ranks must decide alike, so the prompts of all of them count here."""
+        its image rows are dealt over those (``dealt_chunk``); else None. All their ranks must decide alike, so what
+        may differ between the branches, the prompt and whether there are references, counts from all of them."""
         if not self._shares_image_blocks:
             return None
-        txt_lens = self._step_constants("branch_txt_lens", prompt_embeds, self._branch_txt_lens)
+        # Gathered on every step. A rank can compare only its own prompt with the last step's: one that kept the answer
+        # while another branch's prompt changed would leave that branch waiting here. Over the CPU, so that the host does
+        # not wait for the GPU.
+        txt_lens, with_references = zip(*get_cfg_group().all_gather_object((prompt_embeds.shape[1], references)))
         sp_world_size = get_sequence_parallel_world_size()
         world_size = get_classifier_free_guidance_world_size() * sp_world_size
         backend = attention_registry.get(get_runtime_state().attention_backend)
         reason = None
-        if references:
+        if any(with_references):
             reason = "reference images follow the image in the joint sequence"
         elif max(txt_lens) > self.replicate_text_max_tokens:
             reason = f"a branch shards its text of more than {self.replicate_text_max_tokens} tokens over its SP ranks"
@@ -611,12 +619,6 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             # call ran the blocks.
             return "a Diffusers hook, such as group offloading's, wraps the text blocks"
         return None
-
-    @staticmethod
-    def _branch_txt_lens(prompt_embeds: torch.Tensor) -> Tuple[int, ...]:
-        """The text length of every CFG-parallel branch: a prompt and its negative prompt may differ."""
-        length = torch.tensor([prompt_embeds.shape[1]], device=prompt_embeds.device)
-        return tuple(get_cfg_group().all_gather(length).tolist())
 
     def _joint_exact_tokens(self, txt_seq_len: int, padded_len: int, device: torch.device) -> torch.Tensor:
         # The prompt is a few percent of the joint sequence. A backend that selects KV blocks keeps

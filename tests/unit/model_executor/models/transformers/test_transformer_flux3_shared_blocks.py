@@ -1,6 +1,7 @@
 """When FLUX.3's image blocks run once for all guidance branches, as decided before a call. The calls themselves:
 tests/integration/cpu/model_executor/models/test_flux3_shared_image_blocks.py."""
 
+import contextlib
 from types import SimpleNamespace
 
 import pytest
@@ -36,6 +37,30 @@ def test_the_image_blocks_are_shared_where_heads_and_groups_allow(monkeypatch, b
 
     assert model._shares_image_blocks is shares
     assert vars(block.attn) == ({"shared_ulysses_degree": branches * sp} if shares else {})
+
+
+@pytest.mark.parametrize(("sp", "selected", "checked"), [(2, True, ["group of 4"]), (4, True, []), (2, False, [])])
+def test_the_flydsl_exchange_is_checked_over_the_shared_group(monkeypatch, sp, selected, checked):
+    """Its start-up check compares the ranks of one branch. It has no exchange over 8 ranks."""
+    seen, sizes = [], [sp]
+    monkeypatch.setattr(transformer_flux3, "get_classifier_free_guidance_world_size", lambda: 2)
+    monkeypatch.setattr(transformer_flux3, "get_sequence_parallel_world_size", lambda: sp)
+    monkeypatch.setattr(transformer_flux3, "init_shared_sp_group", lambda: True)
+
+    @contextlib.contextmanager
+    def shared():
+        sizes.append(2 * sp)
+        yield
+        sizes.pop()
+
+    monkeypatch.setattr(transformer_flux3, "shared_sequence_parallel", shared)
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: f"group of {sizes[-1]}")
+    monkeypatch.setattr(transformer_flux3.flydsl_ulysses, "selected", lambda: selected)
+    monkeypatch.setattr(transformer_flux3.flydsl_ulysses, "preflight", seen.append)
+    model = SimpleNamespace(config=SimpleNamespace(num_attention_heads=24), mode_blocks={"image": []})
+
+    assert transformer_flux3.xFuserFlux3Transformer2DWrapper.share_image_blocks(model)
+    assert seen == checked
 
 
 @pytest.mark.parametrize(

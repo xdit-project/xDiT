@@ -31,18 +31,24 @@ TINY = {
     "axes_dims_rope": (4, 4, 4, 4),
 }
 LOCAL = "an attention that takes blocks of neighbouring tokens"
-# (text tokens of each branch, image grid, reference grid, whether the image blocks are shared)
+# (text tokens of each branch, image grid, reference grid of each branch, whether the image blocks are shared)
 CASES = {
     "even": ((4, 4), (2, 4), None, True),
     "SP pad and other text lengths": ((5, 3), (4, 4), None, True),
     "an image of 6 tokens": ((4, 4), (2, 3), None, False),
-    "references": ((4, 4), (2, 4), (1, 4), False),
+    "references": ((4, 4), (2, 4), ((1, 4), (1, 4)), False),
+    "references in one branch": ((4, 4), (2, 4), ((1, 4), None), False),
     "one branch's text sharded": ((6, 4), (2, 4), None, False),
     LOCAL: ((4, 4), (2, 4), None, False),
 }
 
 
-def _inputs(branch, text_lens, image_grid, reference_grid):
+# Text tokens of each branch on the steps of one model. Before its next step, a branch whose number stays keeps its
+# prompt tensor and the other gets a new one: a prompt of another length, one sharded over the SP ranks, and back.
+STEPS = [(4, 4), (4, 3), (6, 3), (6, 4), (4, 4)]
+
+
+def _inputs(branch, text_lens, image_grid, reference_grids):
     import torch
 
     def ids(height, width, layer=0):
@@ -61,6 +67,7 @@ def _inputs(branch, text_lens, image_grid, reference_grid):
         "img_ids": ids(*image_grid),
         "txt_ids": torch.stack([torch.zeros(text_len)] * 3 + [torch.arange(text_len).float()], dim=-1),
     }
+    reference_grid = reference_grids and reference_grids[branch]
     if reference_grid is not None:
         inputs["image_cond_hidden_states"] = torch.randn(
             1, reference_grid[0] * reference_grid[1], 8, generator=generator
@@ -95,7 +102,7 @@ def _grouped(worlds):
     return attention
 
 
-def _worker(rank, world_size, init_method, result_queue, a2a):
+def _worker(rank, world_size, init_method, result_queue, a2a, steps=False):
     try:
         import torch
         import torch.nn.functional as F
@@ -145,8 +152,26 @@ def _worker(rank, world_size, init_method, result_queue, a2a):
             patch.object(torch.version, "hip", "7.0"),
             torch.inference_mode(),
         ):
-            for case, (text_lens, image_grid, reference_grid, _) in CASES.items():
-                inputs = _inputs(branch, text_lens, image_grid, reference_grid)
+            if steps:
+                torch.manual_seed(0)
+                stock = Flux3Transformer2DModel(**TINY, flow_map=False).eval()
+                wrapper = transformer_flux3.xFuserFlux3Transformer2DWrapper(**TINY, flow_map=False).eval()
+                wrapper.load_state_dict(stock.state_dict())
+                wrapper.replicate_text_max_tokens = WHOLE_TEXT
+                assert wrapper.share_image_blocks()
+                usp_sdma.prepare(SimpleNamespace(transformer=wrapper), ["transformer"], cpu_offload=False)
+                prompt = {}
+                for step, text_lens in enumerate(STEPS):
+                    inputs = _inputs(branch, text_lens, (2, 4), None)
+                    if step and text_lens[branch] == STEPS[step - 1][branch]:
+                        inputs.update(prompt)
+                    prompt = {name: inputs[name] for name in ("encoder_hidden_states", "txt_ids")}
+                    worlds.clear()
+                    with patch.object(transformer_flux3, "attention_registry", registry(False)):
+                        actual = wrapper(**inputs).sample
+                    facts[step] = (float((actual - stock(**inputs).sample).abs().max()), tuple(worlds))
+            for case, (text_lens, image_grid, reference_grids, _) in ({} if steps else CASES).items():
+                inputs = _inputs(branch, text_lens, image_grid, reference_grids)
                 torch.manual_seed(0)
                 stock = Flux3Transformer2DModel(**TINY, flow_map=False).eval()
                 expected = stock(**inputs).sample
@@ -184,3 +209,17 @@ def test_both_branches_get_their_one_process_output(tmp_path, run_spawned, a2a):
                 worlds = worlds[TINY["num_layers"] :]
             assert worlds[: TINY["num_layers"]] == image_blocks, (rank, case, share, worlds)
             assert set(worlds[TINY["num_layers"] :]) == {SP}, (rank, case, share, worlds)
+
+
+def test_a_new_prompt_in_one_branch_alone_reaches_both(tmp_path, run_spawned):
+    """All ranks take the same exchanges on every step, whichever branch passes the prompt tensor of the step before."""
+    init_method = f"file://{tmp_path / 'flux3-steps-gloo-init'}"
+    results = run_spawned(_worker, init_method, world_size=BRANCHES * SP, args=("default", True))
+
+    assert all(result[0] == "returned" for result in results), results
+    for _, rank, facts in results:
+        assert list(facts) == list(range(len(STEPS)))
+        for step, (error, worlds) in facts.items():
+            assert error < 1e-5, (rank, step)
+            shared = max(STEPS[step]) <= WHOLE_TEXT
+            assert (BRANCHES * SP in worlds) is shared, (rank, step, worlds)

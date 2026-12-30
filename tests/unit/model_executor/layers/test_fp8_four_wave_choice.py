@@ -1,5 +1,6 @@
 """Which per-token FP8 GEMMs run on AITER's 4-wave kernel."""
 
+import warnings
 from types import SimpleNamespace
 
 import pytest
@@ -41,3 +42,17 @@ def test_the_four_wave_kernel_needs_aiters_kernel_and_an_inner_size_it_reads(
     weight = SimpleNamespace(shape=(4096, in_features), is_cuda=is_cuda, device="cuda:0")
 
     assert fp8_per_token_linear.takes_four_waves(4096, weight) is takes
+
+
+def test_a_compiled_region_takes_the_choice_as_a_constant(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(multi_processor_count=256))
+    weight = SimpleNamespace(shape=(4096, 4096), is_cuda=True, device="cuda:0")
+
+    @torch.compile(backend="eager", fullgraph=True)
+    def region(x):
+        return x + 1 if fp8_per_token_linear.takes_four_waves(x.shape[0], weight) else x
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert region(torch.zeros(4096)).sum() == (4096 if fp8_per_token_linear._has_four_wave_gemm() else 0)
+    torch._dynamo.reset()

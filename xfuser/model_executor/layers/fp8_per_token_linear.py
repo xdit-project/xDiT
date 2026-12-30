@@ -60,6 +60,12 @@ def _four_wave_gemm() -> Optional[Callable]:
     return getattr(module, "gemm_a8w8_4wave", None)
 
 
+@torch.compiler.assume_constant_result
+def _has_four_wave_gemm() -> bool:
+    """A constant for Dynamo, which would trace into `_four_wave_gemm`'s import and warn about its cache."""
+    return _four_wave_gemm() is not None
+
+
 def fills_the_gpu(rows: int, out_features: int, cus: int) -> bool:
     """Whether [rows, out_features] is at least `_LEAST_FILL` of the blocks that `cus` CUs compute in the
     rounds it takes."""
@@ -70,7 +76,7 @@ def fills_the_gpu(rows: int, out_features: int, cus: int) -> bool:
 def takes_four_waves(rows: int, weight: torch.Tensor) -> bool:
     """Whether the GEMM of `rows` rows and an FP8 [N, K] weight runs on AITER's 4-wave kernel."""
     out_features, in_features = weight.shape
-    if in_features % 128 or in_features < 256 or not weight.is_cuda or _four_wave_gemm() is None:
+    if in_features % 128 or in_features < 256 or not weight.is_cuda or not _has_four_wave_gemm():
         return False
     return fills_the_gpu(rows, out_features, torch.cuda.get_device_properties(weight.device).multi_processor_count)
 

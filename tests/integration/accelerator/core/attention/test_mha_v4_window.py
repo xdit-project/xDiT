@@ -91,3 +91,11 @@ def test_pre_quantized_operands_attend_within_the_window():
         quantized.append(x)
     output = kernel(*quantized, AttnCall(attention_kwargs=kwargs))[0]
     assert error(output, reference(q, k, v, tile, 256, TEXT)) < 0.12
+
+
+def test_window_rejects_device_half_tensor():
+    kernel, _ = kernel_and_tile(AttentionBackendType.AITER_BF16, "BF16")
+    q, k, v = operands()
+    call = AttnCall(attention_kwargs={ATTENTION_WINDOW_KEY: AttentionWindow(torch.tensor(256, device="cuda"), TEXT)})
+    with pytest.raises(ValueError, match="must stay on CPU"):
+        kernel(q, k, v, call)

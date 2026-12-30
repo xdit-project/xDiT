@@ -76,13 +76,17 @@ def mha_v4_window(
     """BSHD attention within the window. ``descales`` come with pre-quantized FP8 operands."""
     from .kernel import kv_splits_kwargs
 
+    if half.device.type != "cpu":
+        raise ValueError(f"AttentionWindow.half must stay on CPU to avoid GPU sync, got {half.device}")
     tile = window_tile(fmt)
     window = (query.shape[1], key.shape[1], tile, text, int(half))
     sparse = _selected(*window) > 0
     where = (query.device, query.shape[0], query.shape[2])
     number = AttentionFormat.BF16 if fmt == "BF16" else native_fp8_format()
     if not descales and not (sparse and fmt == "BF16"):
-        # AITER quantizes raw FP8 operands itself, and takes only a mask with them.
+        # Raw FP8 (AITER_FP8 without --use_fp8_comms): AITER rotates and quantizes inside mha_v4,
+        # which takes only block_mask and rebuilds the ragged LUT per call; BF16 and pre-quantized
+        # FP8 below reuse cached ragged LUTs via mha_v4_packed.
         options = {"block_mask": _mask(*where, *window), "block_tile": tile} if sparse else kv_splits_kwargs()
         return mha_v4(query, key, value, number, number, number, **options)
     scale = AttentionScaleMode.F32_PER_TENSOR if descales else AttentionScaleMode.NONE

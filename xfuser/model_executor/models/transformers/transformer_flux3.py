@@ -769,7 +769,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         sp_world_size = get_sequence_parallel_world_size()
         pad = (sp_world_size - joint_seq_len % sp_world_size) % sp_world_size
         self._joint_processor.valid_kv_len = joint_seq_len if pad else None
-        self._joint_processor.window = None if window is None else window._replace(text=txt_seq_len)
+        self._joint_processor.window = None if window is None else AttentionWindow(window.half, text=txt_seq_len)
         self._joint_processor.exact_tokens = self._joint_exact_tokens(
             txt_seq_len, joint_seq_len + pad, encoder_hidden_states.device
         )

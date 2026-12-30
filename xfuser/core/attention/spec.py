@@ -9,7 +9,7 @@ import functools
 import importlib
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, NamedTuple, Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 import torch
 
@@ -171,10 +171,13 @@ EXACT_Q_TOKENS_KEY = "exact_q_tokens"
 ATTENTION_WINDOW_KEY = "attention_window"
 
 
-class AttentionWindow(NamedTuple):
+@dataclass(frozen=True)
+class AttentionWindow:
     """Attend to the tokens at most ``half`` positions away, and to and from the first ``text`` tokens.
 
     ``half`` is a 0-d CPU tensor: it changes between steps, and a compiled block must not guard on it.
+    A frozen dataclass (not a tuple/NamedTuple) so FSDP1's recursive forward-kwarg device transfer
+    leaves ``half`` on the CPU instead of moving it to the GPU and synchronizing on every call.
     A kernel may widen the window to its tiles.
     """
 

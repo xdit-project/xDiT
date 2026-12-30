@@ -899,14 +899,27 @@ def _window_worker(rank, world_size, init_method, backend):
         get_runtime_state().set_attention_backend(backend)
         generator = torch.Generator(device=device).manual_seed(rank)
         q, k, v = (_bhsd(generator, device, 1, 1536, 2 * world_size, head_dim=128) for _ in range(3))
-        dense = _usp(q, k, v, "packed", 2)
-        for half in (256, 1024):
-            kwargs = {"attention_kwargs": {ATTENTION_WINDOW_KEY: AttentionWindow(torch.tensor(half), 80)}}
-            packed = _usp(q, k, v, "packed", 2, **kwargs)
-            actual = _usp(q, k, v, "sdma", 2, **kwargs)
-            assert not usp_sdma._warned, f"the call left the path: {usp_sdma._warned}"
-            torch.testing.assert_close(actual, packed, rtol=0, atol=0)
-            assert (actual.float() - dense.float()).norm() > 0.1 * dense.float().norm()
+        cases = {
+            "plain": {},
+            "trailing pad": {"valid_kv_len": world_size * 1536 - 7},
+        }
+        for name, extra in cases.items():
+            dense = _usp(q, k, v, "default", 1, **({"attention_kwargs": dict(extra)} if extra else {}))
+            for half in (256, 1024):
+                kwargs = {"attention_kwargs": {**extra, ATTENTION_WINDOW_KEY: AttentionWindow(torch.tensor(half), 80)}}
+                default = _usp(q, k, v, "default", 1, **kwargs)
+                packed = _usp(q, k, v, "packed", 2, **kwargs)
+                actual = _usp(q, k, v, "sdma", 2, **kwargs)
+                actual_g1 = _usp(q, k, v, "sdma", 1, **kwargs)
+                assert not usp_sdma._warned, f"{name}: the call left the path: {usp_sdma._warned}"
+                torch.testing.assert_close(actual, packed, rtol=0, atol=0)
+                torch.testing.assert_close(actual_g1, default, rtol=0, atol=0)
+                if backend == "AITER_BF16":
+                    torch.testing.assert_close(actual, default, rtol=0, atol=0)
+                else:
+                    # Raw FP8 quantizes per head group; 2 groups vs 1 differs only by FP8 scale rounding.
+                    assert (actual.float() - default.float()).norm() < 0.12 * default.float().norm()
+                assert (actual.float() - dense.float()).norm() > 0.1 * dense.float().norm()
         dist.barrier()
 
 

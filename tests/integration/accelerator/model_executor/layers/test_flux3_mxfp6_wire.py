@@ -52,7 +52,7 @@ def _exact_operands(projection, weights, rotary, heads):
 @pytest.mark.parametrize(("rows", "heads", "world"), [(4116, 3, 4), (1044, 3, 4), (256, 2, 8), (192, 1, 8)])
 @torch.no_grad()
 def test_the_operands_are_those_of_aiters_quantizers(device, rows, heads, world):
-    from aiter.ops import mha_v4_quant
+    from aiter.ops import mha_v4, mha_v4_quant
 
     from xfuser.model_executor.layers import flux3_mxfp6_wire
     from xfuser.model_executor.layers.flux3_mxfp6_wire import kernels
@@ -89,9 +89,10 @@ def test_the_operands_are_those_of_aiters_quantizers(device, rows, heads, world)
         want = want.as_strided((want.untyped_storage().nbytes(),), (1,), 0).view(torch.uint8)[:nbytes]
         assert torch.equal(region[at.inbox[piece] : at.inbox[piece] + nbytes], want), piece
 
-    # Q and K are not rounded to bf16 on their way, so the attention on them is the test: within the format's error.
-    out = flux3_mxfp6_wire._Operands().attend(rows, region, heads, world)[0].float()
-    q, k, v = (x.transpose(0, 1) for x in (q, k, v))
-    expected = torch.nn.functional.scaled_dot_product_attention(q, k, v)
-    assert out.shape == expected.shape
-    assert ((out - expected).norm() / expected.norm()).item() < 0.01
+    # Q and K are not rounded to bf16 on their way, so some of their codes are a step from those AITER makes of the bf16
+    # values. The attention on them has to be as near to exact attention as AITER's own (0.997 to 1.004 of its error).
+    stock = mha_v4.mha_v4(*(x[None].bfloat16().contiguous() for x in (q, k, v)), *[mha_v4.AttentionFormat.MXFP6] * 3)
+    out = flux3_mxfp6_wire._Operands().attend(rows, region, heads, world)
+    exact = torch.nn.functional.scaled_dot_product_attention(*(x.transpose(0, 1) for x in (q, k, v)))
+    ours, aiters = ((x[0].float() - exact).norm().item() for x in (out, stock.transpose(1, 2)))
+    assert ours < 1.02 * aiters

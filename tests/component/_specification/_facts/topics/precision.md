@@ -83,3 +83,18 @@ torch starts with full fp32 matmul precision and with TF32 permitted only for cu
 3. The matmul flag alone resets only CUDA matmul; oneDNN keeps an earlier lower precision.
 4. The oneDNN precision shows whether `set_float32_matmul_precision()` ran.
 5. `get_float32_matmul_precision()` can raise after a lower precision and then the flag.
+
+## inference-mode-off-grad.md
+
+`torch.inference_mode(False)` enables gradients also inside `inference_mode()` or `no_grad()`, and normal weights cast inside inference mode still run there.
+
+1. A cast in the inference state of each tensor can record an autograd graph for normal tensors.
+2. Only an inference tensor cast outside inference mode breaks later forwards that run without gradients.
+3. A test of a normal weight cast in inference mode must check `is_inference()`, because its forward works.
+
+## dtensor-param-marker.md
+
+A distributed weight counts as a `Parameter` only through `_is_param` in its `__dict__`, so copying its attributes hides a missing `Parameter` wrap.
+
+1. An `isinstance()` check cannot show that a cast copy was not wrapped.
+2. A test needs weights with `requires_grad` true and false to show wrap defects.

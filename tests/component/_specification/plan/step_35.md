@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: IB18, IB20, [requirements_HL.md](../requirements_HL.md): HL40.
    2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.4, [instance_a_4.md](../instance_a_4.md): 4.2-4.4;
-      [test_definition_4.md](../test_definition_4.md): 4.1.
+      [test_definition_4.md](../test_definition_4.md): 4.1, instance_b_new.md: 3-5.
    3. Handover notes: none.
    4. Gate locations: E32.3, E32.4, E32.7 ([step_32.md](step_32.md): 6); E23.1 (Step 23); E01.1, E01.2 (Step 01).
    5. Design basis: none.

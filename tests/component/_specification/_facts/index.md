@@ -108,6 +108,8 @@ To add facts, first read and follow `_rules.md`.
 - dtensor-data-cast.md — DTensor weight reports float32 after .data cast but local data and metadata stay bfloat16, Linear forward fails
 - dtensor-swap-cast.md — convert a DTensor weight in place and keep its identity, `Cannot swap t1 because it has weakref`, lost attributes of a weight
 - tf32-defaults-env-override.md — default TF32 and matmul precision settings of torch, test of full fp32 precision passes without the code, inherited `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE` lowers precision, `allow_tf32` or `set_float32_matmul_precision` alone, oneDNN precision, `RuntimeError` of `get_float32_matmul_precision()`
+- inference-mode-off-grad.md — `inference_mode(False)` enables gradients inside `no_grad()`, autograd graph from a weight cast, normal weight cast in inference mode, test that must check `is_inference()`
+- dtensor-param-marker.md — `isinstance(weight, Parameter)` passes for an unwrapped DTensor copy, `_is_param`, test of a split weight cast, wrong `requires_grad`
 
 ## [interception](topics/interception.md) — Capture, count, copy and pickle objects
 

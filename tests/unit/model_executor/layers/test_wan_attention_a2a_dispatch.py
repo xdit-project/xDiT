@@ -307,7 +307,8 @@ def test_wan_self_attention_raises_without_a_monokernel_host_gemm(monkeypatch):
 
     assert str(error.value) == (
         "--pre_attention_monokernel needs a fused AITER INT8 or MXFP6 Q/K/V projection in every self-attention, "
-        "and this self-attention has a fused _Projection: use --gemm_quantization int8 or fp6. "
+        "and this self-attention has a fused _Projection: use --gemm_quantization fp6, or int8 where the model "
+        "supports it. "
         "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
     )
     assert attn.refusals == []

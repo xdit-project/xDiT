@@ -238,13 +238,13 @@ def _add_attention_a2a_args(parser) -> None:
         "--pre_attention_monokernel",
         action="store_true",
         help=(
-            "Run Wan2.2 T2V's self-attention input through AITER's pre-attention "
+            "Run each self-attention's input through AITER's pre-attention "
             "monokernel: one kernel for the fused Q/K/V projection, the Q/K prep, the "
             "quantization into the Attention A2A profile and the Ulysses all-to-all. "
             "Implies --attention_a2a auto unless a profile is given. It needs "
-            "--gemm_quantization int8 or fp6 and a dense MHA v4 backend with an Attention "
-            "A2A input recipe; a configuration it cannot serve in every self-attention "
-            "is refused."
+            "--gemm_quantization fp6, or int8 where the model supports it, and a dense MHA v4 "
+            "backend with an Attention A2A input recipe; a configuration it cannot serve in "
+            "every self-attention is refused. docs/runner/models.md lists the models that take it."
         ),
     )
     parser.add_argument(
@@ -252,7 +252,7 @@ def _add_attention_a2a_args(parser) -> None:
         action="store_true",
         help=(
             "With --pre_attention_monokernel and --gemm_quantization fp6, also run the rest of each "
-            "Wan2.2 T2V block on AITER's A6W6 host GEMM: the attention output's exchange "
+            "transformer block on AITER's A6W6 host GEMM: the attention output's exchange "
             "and the output projection as one GEMM that starts once every peer's part has landed, "
             "the FFN as two GEMMs with the GELU in the first one's epilogue, and each "
             "LayerNorm and modulation straight into the next GEMM's MXFP6 input, with "
@@ -264,7 +264,8 @@ def _add_attention_a2a_args(parser) -> None:
         action="store_true",
         help=(
             "With --post_attention_monokernel, keep each block's cross-attention K and V "
-            "of the text across the denoising steps of a generation."
+            "of the text across the denoising steps of a generation, on the models that "
+            "docs/runner/models.md lists for it."
         ),
     )
 
@@ -649,8 +650,8 @@ class xFuserArgs:
             )
 
     def _validate_ulysses_a2a(self) -> None:
-        if self.ulysses_a2a not in ("default", "sdma"):
-            raise ValueError(f"--ulysses_a2a must be default or sdma; got {self.ulysses_a2a!r}")
+        if self.ulysses_a2a not in ("default", "sdma", "flydsl"):
+            raise ValueError(f"--ulysses_a2a must be default, sdma or flydsl; got {self.ulysses_a2a!r}")
         # SDMA copy engines are ROCm-only; the NPU default is the hccl A2A collective.
         from xfuser.envs import _is_npu
 
@@ -661,6 +662,11 @@ class xFuserArgs:
             )
         self.ulysses_sdma_kernel_issue = kernel_issue_setting(self.ulysses_sdma_kernel_issue)
         # auto, the default, asks for nothing: it applies only where SDMA runs.
+        if self.ulysses_a2a == "flydsl":
+            if self.ulysses_degree not in (2, 4):
+                raise ValueError("--ulysses_a2a flydsl requires --ulysses_degree 2 or 4")
+            if self.use_fp8_comms:
+                raise ValueError("--ulysses_a2a flydsl and --use_fp8_comms are mutually exclusive")
         tuning = (
             self.ulysses_sdma_head_groups is not None
             or self.ulysses_sdma_overlap_qkv
@@ -671,8 +677,8 @@ class xFuserArgs:
         if self.ulysses_sdma_head_groups is not None and self.ulysses_sdma_head_groups < 1:
             raise ValueError("--ulysses_sdma_head_groups must be at least 1")
         if self.attn2d_row_degree * self.attn2d_col_degree > 1:
-            if self.ulysses_a2a == "sdma":
-                raise ValueError("--ulysses_a2a sdma does not support Attention2D")
+            if self.ulysses_a2a != "default":
+                raise ValueError(f"--ulysses_a2a {self.ulysses_a2a} does not support Attention2D")
             if self.use_fp8_comms:
                 raise ValueError("--use_fp8_comms does not support Attention2D")
 
@@ -714,8 +720,8 @@ class xFuserArgs:
             self._validate_attention_a2a_backends(config)
         if self.use_fp8_comms:
             raise ValueError(f"{option} and --use_fp8_comms are mutually exclusive")
-        if self.ulysses_a2a == "sdma":
-            raise ValueError(f"{option} and --ulysses_a2a sdma are mutually exclusive")
+        if self.ulysses_a2a != "default":
+            raise ValueError(f"{option} and --ulysses_a2a {self.ulysses_a2a} are mutually exclusive")
         if self.ulysses_degree not in (2, 4, 8):
             raise ValueError(f"{option} requires --ulysses_degree 2, 4, or 8")
         effective_batch = (
@@ -811,9 +817,9 @@ class xFuserArgs:
         gemm = self.gemm_quantization_spec
         if not (gemm.is_pure("int8") or gemm.is_pure("fp6")):
             raise ValueError(
-                "--pre_attention_monokernel runs on AITER's INT8 or MXFP6 GEMM in every self-attention: use "
-                f"--gemm_quantization int8 or fp6, got {gemm}. Attention A2A runs other GEMMs: drop "
-                "--pre_attention_monokernel and keep --attention_a2a auto"
+                "--pre_attention_monokernel runs on AITER's MXFP6 or INT8 GEMM in every self-attention: use "
+                f"--gemm_quantization fp6, or int8 where the model supports it, got {gemm}. Attention A2A runs "
+                "other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
             )
         if self.enable_sequential_cpu_offload:
             raise ValueError(
@@ -1262,10 +1268,11 @@ class xFuserArgs:
         )
         runtime_group.add_argument(
             "--ulysses_a2a",
-            choices=["default", "sdma"],
+            choices=["default", "sdma", "flydsl"],
             default="default",
-            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL) "
-            "or sdma (the GPUs' SDMA copy engines; ROCm, one node).",
+            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL), "
+            "sdma (the GPUs' SDMA copy engines; ROCm, one node) or flydsl (AITER's FlyDSL attention "
+            "all-to-all in bf16; ROCm, one node, Ulysses degree 2 or 4).",
         )
         runtime_group.add_argument(
             "--ulysses_sdma_head_groups",
@@ -1732,10 +1739,11 @@ class xFuserArgs:
         )
         parser.add_argument(
             "--ulysses_a2a",
-            choices=["default", "sdma"],
+            choices=["default", "sdma", "flydsl"],
             default="default",
-            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL) "
-            "or sdma (the GPUs' SDMA copy engines; ROCm, one node).",
+            help="Ulysses all-to-all transport: default (the process group's collective, NCCL or RCCL), "
+            "sdma (the GPUs' SDMA copy engines; ROCm, one node) or flydsl (AITER's FlyDSL attention "
+            "all-to-all in bf16; ROCm, one node, Ulysses degree 2 or 4).",
         )
         parser.add_argument(
             "--ulysses_sdma_head_groups",

@@ -811,6 +811,19 @@ class xFuserModel(abc.ABC):
 
     def _enable_cpu_offload(self) -> None:
         """Apply the CPU offload mode the config selects, if any."""
+        if (
+            (self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload)
+            and getattr(self.config, "use_torch_compile", False)
+            and self._compiles_vae_decoder()
+        ):
+            options = self._vae_decoder_compile_options()
+            if options.get("nhwc_convs"):
+                self._vae_manager.prepare_nhwc_decoder_weights(
+                    self._vae_manager.decoding_vaes([self.pipe]),
+                    distvae=options.get("distvae", False),
+                    tile_parallel=options.get("tile_parallel", False),
+                )
+
         if self.config.enable_group_cpu_offload:
             # block_level groups only top-level ModuleLists, which also avoids the
             # per-block-compile recompile storm that leaf-level hooks trigger. Components
@@ -819,17 +832,42 @@ class xFuserModel(abc.ABC):
             # recurses. _block_level_offload_components names the ones it fits.
             from diffusers.hooks import apply_group_offloading
 
-            log("Enabling group CPU offload (declared components block-level, others leaf-level, streamed)...")
+            log("Enabling group CPU offload (declared components block-level, others leaf-level)...")
             block_level_names = set(self._block_level_offload_components())
             for name, component in self.pipe.components.items():
                 if not isinstance(component, torch.nn.Module):
                     continue
                 offload_type = "block_level" if name in block_level_names else "leaf_level"
                 kwargs = self._group_offload_kwargs(offload_type)
+                untraced = False
+                if offload_type == "leaf_level" and (name == "vae" or name.endswith("_vae")):
+                    from diffusers.models.autoencoders.vae import Decoder, Encoder
+
+                    # encode/decode bypass the VAE's forward, where Diffusers finalizes prefetch tracing.
+                    # Trace the standard 2D encoder/decoder separately. Temporal decoders can skip leaves
+                    # on their first call, leaving Diffusers' trackers attached to those leaves.
+                    if (
+                        isinstance(getattr(component, "encoder", None), Encoder)
+                        and isinstance(getattr(component, "decoder", None), Decoder)
+                        and getattr(component, "_supports_group_offloading", True)
+                        and next(component.parameters(recurse=False), None) is None
+                        and next(component.buffers(recurse=False), None) is None
+                    ):
+                        leaf_kwargs = dict(kwargs, use_stream=False, record_stream=False)
+                        for child_name, child in component.named_children():
+                            # Keep quant convolutions and FLUX.2's BatchNorm covered without tracing them.
+                            child_kwargs = kwargs if child_name in ("encoder", "decoder") else leaf_kwargs
+                            apply_group_offloading(module=child, **child_kwargs)
+                        continue
+                    untraced = True
                 if hasattr(component, "enable_group_offload"):
                     component.enable_group_offload(**kwargs)
                 else:
                     apply_group_offloading(module=component, **kwargs)
+                if untraced and hasattr(component, "_diffusers_hook"):
+                    # No forward() of this VAE ends the trace: each leaf loads itself, still from pinned memory.
+                    component._diffusers_hook.remove_hook("lazy_prefetch_group_offloading", recurse=False)
+                    component._diffusers_hook.remove_hook("layer_execution_tracker", recurse=True)
         elif self.config.enable_sequential_cpu_offload:
             log("Enabling sequential CPU offload...")
             # Diffusers defaults the onload device to cuda:0, which every rank would
@@ -1077,6 +1115,15 @@ class xFuserModel(abc.ABC):
                 raise ValueError(
                     f"Model {self.settings.model_name} does not support --cache_method {config.cache_method}. "
                     f"Supported: {', '.join(supported_methods)}"
+                )
+            if (
+                config.cache_method == "teacache"
+                and config.enable_group_cpu_offload
+                and "transformer" in self._block_level_offload_components()
+            ):
+                raise ValueError(
+                    "TeaCache cannot be combined with block-level group CPU offload on the transformer. "
+                    "Disable --cache_method teacache or --enable_group_cpu_offload."
                 )
 
         self._validate_supported_attn_backends(config)

@@ -64,6 +64,14 @@ def _build_inputs(hidden, heads, head_dim, *, radius, text_len, num_frames, gh, 
     attn = _ToyAttn(hidden, heads, head_dim).to(device).float()
     attach_vdn_modules(attn, hybrid, hidden_size=hidden, num_attention_heads=heads, attention_head_dim=head_dim)
     attn.to(device).float()
+    # These parameters use torch.empty and normally come from a checkpoint.
+    # Give both ranks the same seeded values before scaling the toy weights.
+    branch = attn.linear_attention
+    for p in branch.short_conv.parameters():
+        p.uniform_(-1.0, 1.0)
+    branch.alpha.A_log.uniform_(-1.0, 1.0)
+    branch.alpha.dt_bias.uniform_(-1.0, 1.0)
+
     # Shrink random weights hard so the delta scan is strongly contractive and
     # stays well away from the fp divergence that untrained weights hit over
     # frames; parity (the property under test) holds at any magnitude.

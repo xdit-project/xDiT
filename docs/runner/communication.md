@@ -13,6 +13,7 @@ path and measure your workload before changing the transport.
 | `--attention_a2a` | Replaces the input exchange with AITER's intranode transport | Supported Wan models, ROCm/AITER, and MORI SHMEM. Not enabled on an Ascend NPU (rejected at startup: the transport is the AITER CUDA/ROCm quantized-sidestream path) |
 | `--attention_a2a_output mori` | Replaces the output exchange, sending the attention output already quantized for the output projection; with or without `--attention_a2a` | Wan2.2 T2V or Wan2.1/2.2 I2V, and a quantized output-projection GEMM profile (`fp8` only on `gfx942`) |
 | `--pre_attention_monokernel` | Runs the Q/K/V projection, Q/K preparation, quantization and input exchange of each self-attention as one kernel | Wan2.2 T2V, INT8 or MXFP6 GEMMs, and the Attention A2A requirements |
+| `--post_attention_monokernel` | Also runs the output exchange and the rest of each block on AITER's A6W6 GEMM, with the norms and residuals fused into it | `--pre_attention_monokernel` and MXFP6 GEMMs |
 
 On Ascend NPU, `--ulysses_a2a sdma` is rejected (SDMA copy engines are ROCm-only);
 use the default HCCL all-to-all. The AITER transport options above stay unavailable
@@ -30,12 +31,15 @@ validated upstream on `gfx942` and `gfx950`; measure latency on your workload.
 
 SDMA pays where each rank's share of the sequence is large. With a small share, its
 cost per exchange outweighs the overlap, and every head group adds exchanges.
-`--ulysses_sdma_kernel_issue` lowers that cost: a GPU kernel issues the copies instead
-of the host, so CUDA graphs replay the exchange and the transformer keeps its graphs.
+Kernel-issued sends lower that cost: a GPU kernel issues the copies instead of the host,
+so CUDA graphs replay the exchange and the transformer keeps its graphs.
+`--ulysses_sdma_kernel_issue` selects who issues the sends. Its default, `auto`, selects
+the kernel where the kernel can issue them (see the options below).
 FLUX.3-klein-base on eight MI355X (`gfx950`), CFG parallel with `--ulysses_degree 4`,
-latency against the default all-to-all:
+latency against the default all-to-all, with host-issued sends
+(`--ulysses_sdma_kernel_issue off`) and kernel-issued sends (`on`):
 
-| Size | `--ulysses_a2a sdma` | with `--ulysses_sdma_overlap_qkv` | with `--ulysses_sdma_kernel_issue` | with both |
+| Size | Host-issued | Host-issued, with `--ulysses_sdma_overlap_qkv` | Kernel-issued | Kernel-issued, with `--ulysses_sdma_overlap_qkv` |
 | --- | --- | --- | --- | --- |
 | 1024x1024 | +34% (+7% with `--ulysses_sdma_head_groups 1`) | +34% | -10% | -14% |
 | 1536x1536 | -5% | -10% | -12% | -16% |
@@ -45,16 +49,17 @@ latency against the default all-to-all:
 The other models ran on the same machine with `--ulysses_degree 8` and no CFG parallel.
 MiniMax-H3 at 768x1344 was 7% faster, and 10% with `--ulysses_sdma_overlap_qkv`.
 Z-Image at 1088x1920, FLUX.2-dev at 1024x1024, and Qwen-Image and Qwen-Image-Edit at
-2048x2048 were 4% to 12% slower with `--ulysses_a2a sdma`. With
-`--ulysses_sdma_kernel_issue` as well, FLUX.2-dev was 5% faster than the default
-all-to-all, Z-Image and Qwen-Image 1% to 2% faster, and MiniMax-H3 as fast as without it.
+2048x2048 were 4% to 12% slower with host-issued sends. With kernel-issued sends,
+FLUX.2-dev was 5% faster than the default all-to-all, Z-Image and Qwen-Image 1% to 2%
+faster, and MiniMax-H3 as fast as with host-issued sends.
 On `gfx950` the FLUX.3-klein-base image is not bit-identical to the default
 all-to-all's (42 to 43 dB PSNR at 2048x2048) but repeats from run to run, with either
 option.
 On eight MI325X (`gfx942`), where FLUX.3-klein-base stores its linear weights
 transposed, `--ulysses_sdma_overlap_qkv` took 2048x2048 another 4% below
-`--ulysses_a2a sdma` alone (46 dB PSNR from its image, which repeats from run to run).
-There, with `--ulysses_degree 8` and `--ulysses_sdma_kernel_issue`, FLUX.2-dev at
+`--ulysses_a2a sdma` alone, both with host-issued sends (46 dB PSNR from its image,
+which repeats from run to run).
+There, with `--ulysses_degree 8` and kernel-issued sends, FLUX.2-dev at
 1024x1024 was 5% faster than the default all-to-all and Z-Image at 1088x1920 9% slower
 (1% slower with `--ulysses_sdma_head_groups 1`); FLUX.3-klein-base and MiniMax-H3 were
 as fast as with host-issued copies. The images repeat from run to run, and with one
@@ -72,29 +77,52 @@ xdit --model flux-3-image-klein-base --prompt "A lighthouse on a rocky coast" \
 ```
 
 Use one node with peer-accessible GPUs. The transport builds with `hipcc` on first
-use, or loads a prebuilt library from `XDIT_SDMA_LIB`. See the
+use, or loads a prebuilt library from `XDIT_SDMA_LIB`. With `--ulysses_sdma_kernel_issue
+auto` and more than one Ulysses rank, first use is at startup, where the runtime checks
+the library. See the
 [build script](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/sdma/build.py).
 `--attention_a2a` and SDMA are mutually exclusive.
 
 | Option | Effect |
 | --- | --- |
 | `--ulysses_sdma_head_groups` | Splits each rank's heads into groups; default 2, or 1 with 3 K/V heads per rank. Exchanges overlap other groups' attention. |
-| `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy. Wan sends Q/K before projecting V, without that copy, in one head group; on `gfx942` it keeps the base path, whose head groups overlap more. With CPU offload, only Wan's approach applies. |
-| `--ulysses_sdma_kernel_issue` | Issues the copies from a GPU kernel on the compute stream instead of from the host: CUDA graphs replay the exchange, and a send costs no host work. Validated on `gfx942` and `gfx950`. Needs a ROCm installation that ships the KFD thunk as a static library (`libhsakmt.a` with its headers), which the transport links to open copy-engine queues of its own. |
+| `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy; FLUX.3 also issues each block's feed-forward during the exchange: its first GEMM before the waits for the inputs, its second before the waits for the outputs. Wan sends Q/K before projecting V, without that copy, in one head group; on `gfx942` it keeps the base path, whose head groups overlap more. With CPU offload, only Wan's approach applies. |
+| `--ulysses_sdma_kernel_issue` | Selects who issues the copies: a GPU kernel (`on`), the host (`off`), or the kernel where it can, else the host (`auto`, the default). The flag without a value means `on`. |
 
-These options require `--ulysses_a2a sdma`. Unsupported calls fall back to regular
+A kernel on the compute stream that issues the copies lets CUDA graphs replay the
+exchange, and a send costs no host work. It needs a transport library built with the
+KFD thunk. The library gets the thunk where the ROCm installation ships it as a static
+library (`libhsakmt.a` with its headers), which the transport links to open copy-engine
+queues of its own. Kernel-issued sends are validated on `gfx942` and `gfx950`; on other
+architectures, `on` needs `XDIT_SDMA_ALLOW_UNTESTED=1`. `on` fails where the library
+has no thunk or the architecture is not validated. `auto` selects kernel-issued sends
+where every rank has a library with the thunk and a validated GPU. Elsewhere it selects
+host-issued sends, and each rank logs a warning that gives the reason.
+The transport issues the sends of one set of ranks in one way only. With
+`--ulysses_a2a sdma` at `--ulysses_degree 2`, the pairs of neighboring ranks of the
+sharded VAE decode's halo exchange (`--parallel_vae_impl sharded`) can match the
+Ulysses groups. An SDMA halo then issues the sends of all its pairs the way the Ulysses
+sends are issued, whichever SDMA transport `--parallel_vae_halo` selects, and warns
+when that differs from the transport it names.
+
+These options require `--ulysses_a2a sdma`, except `--ulysses_sdma_kernel_issue auto`
+and `off`. Unsupported calls fall back to regular
 collectives with a warning: Ring, FP8 communication with extra per-head inputs,
 PipeFusion KV caching, head balancing, sparse kernels, attention masks, and certain
-padded joint-text layouts.
+padded joint-text layouts. Qwen-Image-2.1 and Qwen-Image-2.1-Turbo do their own Ulysses
+exchange, so all their calls use the default all-to-all; the runner warns at startup.
 Under FP8 communication the SDMA copies move FP8 tensors once the scales are
 calibrated. Where `--ulysses_sdma_overlap_qkv` projects Q/K/V one head group at a
 time, that needs a kernel that quantizes each group as it packs it (FLUX.3 on
 `gfx950` or `gfx942` with FlyDSL); without one, Q/K/V are projected whole and
 quantized before the exchange. Wan's Q/K-first path quantizes Q/K in its packing
 kernel (`gfx950` with FlyDSL); elsewhere it takes the base path.
-While SDMA is selected without `--ulysses_sdma_kernel_issue`, the runner disables
-transformer CUDA graphs because host-issued copies cannot replay; other components
-can retain their graphs.
+While the host issues the SDMA sends (`--ulysses_sdma_kernel_issue off`, or `auto`
+where a kernel cannot issue them), the copies run outside CUDA graphs, because
+host-issued copies cannot replay. A runner that would compile the transformer with
+CUDA graphs compiles it without them, except LTX-2, LTX-2.3 and LTX-2.5: these
+compile the transformer's blocks with CUDA graphs and keep them, and the copies run
+outside the graphs. Other components can retain their graphs.
 Where `--ulysses_sdma_overlap_qkv` projects Q/K/V one head group at a time, it also
 compiles the transformer in Inductor's deterministic mode and without persistent
 reductions: per-group projections leave a reduction whose block size Inductor would
@@ -169,17 +197,23 @@ Auto selects a recipe from the attention backend:
 | --- | --- |
 | `aiter_fp8`, `aiter_fp8_sol` | `e4m3-e4m3` |
 | `aiter_i8fp8`, `aiter_i8fp8_sol` | `int8-e4m3` |
-| `aiter_mxfp8` | `mxfp8-e4m3` |
-| `aiter_f8f6` | `e4m3-mxfp6` |
-| `aiter_mxfp6` | `mxfp6-e4m3` |
-| `aiter_f6f6` | `mxfp6-mxfp6` |
-| `aiter_f6f4` | `mxfp6-mxfp4` |
-| `aiter_mxfp4`, `aiter_f4f4` | `mxfp4-mxfp4` |
+| `aiter_mxfp8`, `aiter_mxfp8_sol` | `mxfp8-e4m3` |
+| `aiter_f8f6`, `aiter_f8f6_sol` | `e4m3-mxfp6` |
+| `aiter_f6f8`, `aiter_f6f8_sol` | `mxfp6-e4m3` |
+| `aiter_mxfp6`, `aiter_f6f6`, `aiter_mxfp6_sol`, `aiter_f6f6_sol` | `mxfp6-mxfp6` |
+| `aiter_f6f4`, `aiter_f6f4_sol` | `mxfp6-mxfp4` |
+| `aiter_mxfp4`, `aiter_f4f4`, `aiter_mxfp4_sol` | `mxfp4-mxfp4` |
 
-Sol-Attn's per-tensor rows take the dense rows' profiles: they route and pool on
-the quantized codes, so the operands the hop delivers serve them directly. Its MX
-rows route on BF16 block means, which the hop does not carry, so they have no
-input recipe.
+Sol-Attn's rows take the dense rows' profiles. The FP8, INT8 and MXFP8 rows
+route and pool on the quantized codes (MXFP8's under their block scales), so the
+operands the hop delivers serve them directly. The rows with an MXFP4 or MXFP6
+operand route and pool on block means, which AITER's `mha_v4_sol_prequantized`
+takes from the received codes rather than the BF16 input; with an AITER without
+it, their steps keep the output hop alone. The means then carry the codes'
+rounding: a few blocks near the routing threshold land differently, at the same
+accuracy against dense attention. Over the hop, `--solattn_tilt_rank` is served
+by the FP8, INT8 and MXFP8 rows only; with another row on any step, the runner
+refuses it at startup.
 
 An explicit profile requires a matching attention backend from this table.
 For hybrid attention, set `--attention_a2a auto`. Every scheduled backend must
@@ -230,8 +264,9 @@ Wan2.1/2.2 I2V support the output hop.
 
 The output hop serves any attention backend, because it starts from the attention
 output. Without the input hop, Q/K/V take the regular Ulysses exchange and the
-attention backend runs as usual. In this Sol-Attn schedule the INT8 steps take
-both hops and the MXFP4 steps, which have no input recipe, the output hop alone:
+attention backend runs as usual. In this Sol-Attn schedule every step takes both
+hops, and the MXFP4 steps the output hop alone with an AITER that cannot serve
+their input:
 
 ```bash
 xdit --model Wan2.2-I2V --prompt "A cat on a surfboard" --ulysses_degree 8 \
@@ -271,9 +306,12 @@ where Attention A2A serves it. It needs:
 - `--gemm_quantization int8` or `fp6`, whose Q/K/V projections the runner fuses into
   one GEMM; other formats, `low=...,high=...` pairs included, are refused.
 - a dense MHA v4 backend with an Attention A2A input recipe on every step, hybrid
-  schedules included. Sol-Attn backends are refused: `aiter_fp8_sol` and
-  `aiter_i8fp8_sol` run on Attention A2A's input hop, the MX ones on the output hop only.
-- `--attention_a2a_hadamard auto`, since it applies each profile's own Q/K Hadamard.
+  schedules included. Sol-Attn backends are refused: they run on Attention A2A's
+  input hop.
+- `--attention_a2a_hadamard auto` or `preprocess`; the monokernel applies the Q/K
+  Hadamard in its GEMM epilogue. `auto` follows each profile's recipe, so `int8-e4m3`
+  runs without the rotation; `preprocess` rotates Q and K on every profile,
+  `int8-e4m3` included, as on the Attention A2A path.
 - no `--enable_sequential_cpu_offload`, `--enable_model_cpu_offload`,
   `--enable_group_cpu_offload` or `--fully_shard_degree` above 1, which move the
   weights it reads.
@@ -281,6 +319,34 @@ where Attention A2A serves it. It needs:
 The sequence is padded to a multiple of 128 tokens per rank, as the tiled MX profiles
 need. Shapes or environments that AITER's monokernel refuses stop the run at the first
 self-attention, with AITER's reason.
+
+## Post-attention monokernel
+
+With `--post_attention_monokernel`, the rest of each Wan2.2 T2V block also runs on
+AITER's A6W6 host GEMM:
+
+- AITER's post-attention monokernel quantizes the attention output to MXFP6 once and
+  sends each peer its rows on the SDMA engines. The output projection runs as one
+  persistent GEMM that starts once every peer's rows have landed, with the bias and
+  the gated residual in its epilogue, so the separate output all-to-all collective and
+  the projection's own quantization are gone.
+- Each LayerNorm and modulation writes the next GEMM's MXFP6 input directly: the
+  pre-attention monokernel's, the cross-attention Q projection's and the FFN's.
+- The cross-attention's Q and output projections and the FFN's two projections run
+  on the same GEMM, with their biases, the GELU and the residuals in the epilogues.
+
+```bash
+xdit --model Wan2.2-T2V --prompt "A motorcycle on a coastal highway" \
+    --ulysses_degree 8 --attention_backend aiter_fp8 --gemm_quantization fp6 \
+    --pre_attention_monokernel --post_attention_monokernel --use_torch_compile
+```
+
+It requires `--pre_attention_monokernel` and `--gemm_quantization fp6`. It does not
+combine with `--attention_a2a_output mori`, whose output exchange it replaces, or with
+`--enable_sequential_cpu_offload`. The sequence is padded to a multiple of 256 tokens
+per rank, the GEMM's row blocks. With `--use_torch_compile`, the transformers compile
+block by block. `--text_kv_cache` also keeps each block's cross-attention K and V of
+the text across the denoising steps of a generation.
 
 See the [CLI reference](cli.md#attention-backends-and-communication) for syntax,
 [FP8 communication implementation](https://github.com/xdit-project/xDiT/blob/main/xfuser/core/distributed/fp8_comms.py),

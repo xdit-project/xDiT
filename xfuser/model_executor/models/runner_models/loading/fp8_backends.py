@@ -16,11 +16,13 @@ class Fp8BackendCapabilities:
     """Runtime support discovered before transformer allocation."""
 
     aiter_block_scale: bool = False
+    aiter_per_token: bool = False
     aiter_transformers_streaming: bool = False
     torchao_fp8: bool = False
     torchao_diffusers_streaming: bool = False
     torchao_text_encoder_streaming: bool = False
     torchao_fsdp_patches: bool = False
+    aiter_per_token_reason: str | None = None
     aiter_transformers_reason: str | None = None
     torchao_fp8_reason: str | None = None
     torchao_diffusers_reason: str | None = None
@@ -167,6 +169,13 @@ def _probe_torchao_text_encoder_streaming() -> tuple[bool, str | None]:
         )
 
 
+def _probe_aiter_fp8_per_token() -> tuple[bool, str | None]:
+    from xfuser.core.utils.runner_utils import aiter_fp8_per_token_reason
+
+    reason = aiter_fp8_per_token_reason()
+    return reason is None, reason
+
+
 def _probe_aiter_transformers_streaming() -> tuple[bool, str | None]:
     from .text_encoder_adapter import probe_transformers_streaming_loader
 
@@ -236,6 +245,7 @@ def _probe_torchao_fp8_accelerator(
 def probe_fp8_backend_capabilities(
     *,
     aiter_probe: Callable[[], bool] | None = None,
+    aiter_per_token_probe: Callable[[], _ProbeResult] | None = None,
     torchao_accelerator_probe: Callable[[], _ProbeResult] | None = None,
     torchao_probe: Callable[[], _ProbeResult] | None = None,
     torchao_diffusers_probe: Callable[[], _ProbeResult] | None = None,
@@ -249,6 +259,8 @@ def probe_fp8_backend_capabilities(
         from xfuser.core.utils.runner_utils import _use_aiter_fp8_rdna4
 
         aiter_probe = _use_aiter_fp8_rdna4
+    if aiter_per_token_probe is None:
+        aiter_per_token_probe = _probe_aiter_fp8_per_token
     if torchao_accelerator_probe is None:
         torchao_accelerator_probe = _probe_torchao_fp8_accelerator
     if torchao_probe is None:
@@ -262,6 +274,7 @@ def probe_fp8_backend_capabilities(
     if torchao_fsdp_probe is None:
         torchao_fsdp_probe = _probe_torchao_fsdp_patches
     aiter_available = bool(aiter_probe())
+    aiter_per_token, aiter_per_token_reason = _probe_result(aiter_per_token_probe())
     if aiter_available:
         aiter_te_available, aiter_te_reason = _probe_result(aiter_transformers_probe())
     else:
@@ -285,11 +298,13 @@ def probe_fp8_backend_capabilities(
         fsdp_available, fsdp_reason = False, torchao_reason
     return Fp8BackendCapabilities(
         aiter_block_scale=aiter_available,
+        aiter_per_token=aiter_per_token,
         aiter_transformers_streaming=aiter_te_available,
         torchao_fp8=torchao_available,
         torchao_diffusers_streaming=native_available,
         torchao_text_encoder_streaming=te_available,
         torchao_fsdp_patches=fsdp_available,
+        aiter_per_token_reason=aiter_per_token_reason,
         aiter_transformers_reason=aiter_te_reason,
         torchao_fp8_reason=torchao_reason,
         torchao_diffusers_reason=native_reason,
@@ -365,6 +380,10 @@ class Fp8BackendAdapter:
     storage_semantics = ""
     converts_before_device_move = False
     supports_text_encoder_post_load = True
+    # Set by a backend without quantize-on-load, whose transformer would otherwise reach the post-load walk
+    # as a whole BF16 copy in each rank's host memory: its loads fill per block on any rank count, and
+    # where that fill is refused, load the BF16 weights onto the GPU (transformer_load).
+    keeps_bf16_off_host = False
 
     def __init__(
         self,
@@ -418,6 +437,41 @@ class AiterFp8BackendAdapter(Fp8BackendAdapter):
         )
 
         return quantize_linear_layers_to_fp8_blockscale(
+            module,
+            device=device,
+            offload_to_cpu=offload_to_cpu,
+            filter_fn=filter_fn,
+        )
+
+
+AITER_PER_TOKEN_STREAMING_FALLBACK = (
+    "AITER per-token FP8 conversion requires each full-precision weight; no native Diffusers per-weight loader exists"
+)
+
+
+class AiterPerTokenFp8BackendAdapter(Fp8BackendAdapter):
+    """AITER's per-token FP8 GEMM on hipBLASLt: one scale per activation row and weight output channel."""
+
+    storage_semantics = "rowwise_dynamic"
+    converts_before_device_move = True
+    keeps_bf16_off_host = True
+
+    def transformer_stream_config(self, targets, *, model_factory=None):
+        raise TargetMappingUnavailable(AITER_PER_TOKEN_STREAMING_FALLBACK)
+
+    def convert_module(
+        self,
+        module,
+        *,
+        device,
+        offload_to_cpu=False,
+        filter_fn=None,
+    ):
+        from xfuser.core.utils.runner_utils import (
+            quantize_linear_layers_to_fp8_per_token,
+        )
+
+        return quantize_linear_layers_to_fp8_per_token(
             module,
             device=device,
             offload_to_cpu=offload_to_cpu,
@@ -499,15 +553,21 @@ def select_fp8_backend(contract, *, capabilities: Fp8BackendCapabilities, row_sc
 
     error = _unsupported_error(contract)
     if backend_value == "aiter":
-        if not capabilities.aiter_block_scale:
-            raise error("AITER backend for FP8 is unavailable")
-        return AiterFp8BackendAdapter(
-            backend=contract.selected_backend,
-            format_=contract.requested_format,
-            native_transformer_streaming=True,
-            native_text_encoder_streaming=(capabilities.aiter_transformers_streaming),
-            text_encoder_unavailable_reason=(capabilities.aiter_transformers_reason),
-        )
+        if capabilities.aiter_block_scale:
+            return AiterFp8BackendAdapter(
+                backend=contract.selected_backend,
+                format_=contract.requested_format,
+                native_transformer_streaming=True,
+                native_text_encoder_streaming=(capabilities.aiter_transformers_streaming),
+                text_encoder_unavailable_reason=(capabilities.aiter_transformers_reason),
+            )
+        if capabilities.aiter_per_token:
+            return AiterPerTokenFp8BackendAdapter(
+                backend=contract.selected_backend,
+                format_=contract.requested_format,
+                text_encoder_unavailable_reason=AITER_PER_TOKEN_STREAMING_FALLBACK,
+            )
+        raise error("AITER backend for FP8 is unavailable")
     if backend_value == "torchao":
         if not capabilities.torchao_fp8:
             reason = f": {capabilities.torchao_fp8_reason}" if capabilities.torchao_fp8_reason else ""

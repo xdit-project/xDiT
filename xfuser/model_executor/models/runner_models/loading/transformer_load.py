@@ -8,7 +8,8 @@ weights arrive.
 The order of the checks matters. A sharded or replicated meta build wins over native
 quantize-on-load, because those paths quantize per block during the fill and a native
 quantization config would ask ``from_pretrained`` to do it again. Below them sits the local
-blockwise fallback, for a single-rank load whose checkpoint the standard loader cannot stream.
+blockwise fallback, for a load whose checkpoint the standard loader cannot stream: on one rank, or on
+every rank for a backend that keeps BF16 weights out of host memory (``keeps_bf16_off_host``).
 """
 
 from contextlib import ExitStack
@@ -51,7 +52,13 @@ def native_quantization_device_map(model, adapter):
     placement requirements.
     """
 
-    cpu_offload = any(
+    if adapter.format.value == "fp8" and adapter.backend.value == "aiter" and _cpu_offload(model):
+        return {"": "cpu"}
+    return {"": get_world_group().local_rank}
+
+
+def _cpu_offload(model) -> bool:
+    return any(
         getattr(model.config, flag, False)
         for flag in (
             "enable_model_cpu_offload",
@@ -59,9 +66,6 @@ def native_quantization_device_map(model, adapter):
             "enable_group_cpu_offload",
         )
     )
-    if adapter.format.value == "fp8" and adapter.backend.value == "aiter" and cpu_offload:
-        return {"": "cpu"}
-    return {"": get_world_group().local_rank}
 
 
 def _resolve_request(loader, subfolder, checkpoint_request):
@@ -208,7 +212,9 @@ def load_transformer(
             stream_quant,
             lambda: build_transformer_structure(wrapper_cls, request, init_kwargs),
         )
-        local_plan = loader.plan_eager_blockwise_fallback(prepared, targets, wrap_attrs)
+        local_plan = loader.plan_eager_blockwise_fallback(
+            prepared, targets, wrap_attrs, keeps_bf16_off_host=adapter.keeps_bf16_off_host
+        )
         if local_plan is not None and local_plan.enabled:
             record_blockwise_ownership(
                 ledger,
@@ -239,6 +245,11 @@ def load_transformer(
     load_kwargs = request.from_pretrained_kwargs()
     if quantization_config is not None:
         load_kwargs.setdefault("device_map", native_quantization_device_map(model, adapter))
+    elif adapter is not None and adapter.keeps_bf16_off_host and not _cpu_offload(model):
+        # Neither quantize-on-load nor the per-block fill: the BF16 weights land on this rank's device,
+        # as TorchAO's quantize-on-load places them, and the post-load walk converts them there. Loaded
+        # to the host instead, every rank would hold the whole BF16 transformer in host memory.
+        load_kwargs.setdefault("device_map", {"": get_world_group().local_rank})
     return wrapper_cls.from_pretrained(
         request.model_name_or_path,
         torch_dtype=torch_dtype,

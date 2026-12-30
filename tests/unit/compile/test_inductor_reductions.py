@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from xfuser.model_executor.models.runner_models import ltx
 from xfuser.model_executor.models.runner_models.base_model import xFuserModel
 
 
@@ -43,3 +44,29 @@ def test_reductions_take_one_heuristic_config_unless_autotuning_is_asked_for(mon
 
         assert torch._inductor.config.test_configs.force_filter_reduction_configs is not autotune
         assert torch._inductor.config.dynamic_scale_rblock is autotune
+
+
+@pytest.mark.parametrize(
+    "runner", [ltx.xFuserLTX2VideoModel, ltx.xFuserLTX23VideoModel, ltx.xFuserLTX25DistilledVideoModel]
+)
+def test_ltx_compiles_its_blocks_with_one_heuristic_config_per_reduction(runner):
+    model = object.__new__(runner)
+    model.config = SimpleNamespace(inductor_autotune_reductions=False)
+    seen = []
+    transformer = SimpleNamespace(
+        compile_repeated_blocks=lambda **kwargs: seen.append(torch._inductor.config.dynamic_scale_rblock),
+        register_forward_pre_hook=lambda *args, **kwargs: None,
+    )
+    model.pipe = SimpleNamespace(transformer=transformer)
+    model._get_compile_mode = lambda: "default"
+    model._run_compile_warmup = model._run_timed_pipe = lambda input_args: None
+    with (
+        torch._inductor.config.patch(
+            {"test_configs.force_filter_reduction_configs": False, "dynamic_scale_rblock": True}
+        ),
+        pytest.MonkeyPatch.context() as patch,
+    ):
+        patch.setattr(xFuserModel, "_enable_compute_comm_overlap", lambda self: None)
+        model._compile_model({})
+        assert torch._inductor.config.test_configs.force_filter_reduction_configs
+    assert seen == [False]

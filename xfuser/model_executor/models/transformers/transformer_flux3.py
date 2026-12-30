@@ -4,10 +4,14 @@ from typing import Any, Dict, Optional, Tuple, Union
 import torch
 import torch.nn.functional as F
 from torch._dynamo import mark_static_address
+from torch.distributed.fsdp import FSDPModule, FullyShardedDataParallel
 from diffusers.models.embeddings import apply_rotary_emb
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from diffusers.models.transformers.transformer_flux3 import (
     Flux3Attention,
+    Flux3FeedForward,
+    Flux3ModeTransformerBlock,
+    Flux3SingleTransformerBlock,
     Flux3Transformer2DModel,
     _get_qkv_projections,
 )
@@ -20,6 +24,7 @@ from xfuser.core.distributed import (
     get_ulysses_parallel_group,
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
+from xfuser.logger import init_logger, log_once
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
@@ -28,7 +33,13 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
     StaticBlockInputs,
     chunk_and_pad_sequence,
     gather_and_unpad,
+    halo_chunk,
+    halo_chunks,
 )
+
+logger = init_logger(__name__)
+
+_FSDP_MODULES = (FSDPModule, FullyShardedDataParallel)
 
 
 class xFuserFlux3AttnProcessor:
@@ -131,6 +142,12 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
     (usp_sdma.grouped_qkv_attention). With FlyDSL, one kernel per group norms and rotates Q/K
     and writes them, with V, straight into the group's send buffer. Calls that path does not
     cover take the base path.
+
+    The block's feed-forward reads the attention's input, so a block that `prepare` set up
+    (`_feed_forward_beside_attention`) issues it during the exchange
+    (`attention_and_feed_forward`): the gate-up GEMM and the SwiGLU after the last send, before
+    finish waits for the inputs; the down GEMM inside finish, after the last output is sent and
+    before the waits for the peers' outputs.
     """
 
     sdma_grouped_qkv = True
@@ -143,36 +160,145 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
         image_rotary_emb: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
         if not self.local and attention_mask is None:
-            grouped = usp_sdma.grouped_qkv_attention(
-                attn,
-                hidden_states,
-                lambda q, k, v: self._norm_rope(attn, q, k, v, image_rotary_emb),
-                backend=self._backend(),
-                attention_kwargs=self._attention_kwargs(),
-                group=get_ulysses_parallel_group(),
-                pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
-                    qkv, attn.norm_q, attn.norm_k, image_rotary_emb, world=world, head_dim=head_dim
-                ),
-                quant_pack=(
-                    lambda qkv, world, head_dim, scales, dtype: qkv_norm_rope_pack(
-                        qkv,
-                        attn.norm_q,
-                        attn.norm_k,
-                        image_rotary_emb,
-                        world=world,
-                        head_dim=head_dim,
-                        scales=scales,
-                        fp8_dtype=dtype,
-                    )
-                )
-                if serves_fp8(hidden_states)
-                else None,
-            )
+            grouped = self._grouped(attn, hidden_states, image_rotary_emb)
             if grouped is not None:
-                hidden_states = grouped.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype)
-                hidden_states = attn.to_out[0](hidden_states)
-                return attn.to_out[1](hidden_states)
+                return grouped
         return super().__call__(attn, hidden_states, attention_mask, image_rotary_emb)
+
+    def attention_and_feed_forward(
+        self,
+        attn: Flux3Attention,
+        ff: Flux3FeedForward,
+        hidden_states: torch.Tensor,
+        image_rotary_emb: Tuple[torch.Tensor, torch.Tensor],
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The attention's output and `ff(hidden_states)`: with the feed-forward issued after the
+        last send where the call takes the grouped path, else as the block runs them, the attention
+        and then the feed-forward."""
+        if not self.local:
+
+            def beside(token):
+                # Flux3FeedForward.forward: the gate-up GEMM after the last send, the down GEMM in finish.
+                return ff.linear_out, ff.act_fn(usp_sdma.after(token, ff.linear_in, hidden_states))
+
+            grouped = self._grouped(attn, hidden_states, image_rotary_emb, beside)
+            if grouped is not None:
+                return grouped
+        return super().__call__(attn, hidden_states, None, image_rotary_emb), ff(hidden_states)
+
+    def _grouped(self, attn, hidden_states, image_rotary_emb, beside=None):
+        """The attention's output on the grouped path (with `beside`'s as well), or None."""
+        grouped = usp_sdma.grouped_qkv_attention(
+            attn,
+            hidden_states,
+            lambda q, k, v: self._norm_rope(attn, q, k, v, image_rotary_emb),
+            backend=self._backend(),
+            attention_kwargs=self._attention_kwargs(),
+            group=get_ulysses_parallel_group(),
+            pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
+                qkv, attn.norm_q, attn.norm_k, image_rotary_emb, world=world, head_dim=head_dim
+            ),
+            quant_pack=(
+                lambda qkv, world, head_dim, scales, dtype: qkv_norm_rope_pack(
+                    qkv,
+                    attn.norm_q,
+                    attn.norm_k,
+                    image_rotary_emb,
+                    world=world,
+                    head_dim=head_dim,
+                    scales=scales,
+                    fp8_dtype=dtype,
+                )
+            )
+            if serves_fp8(hidden_states)
+            else None,
+            beside=beside,
+        )
+        if grouped is None:
+            return None
+        out, beside_output = grouped if beside is not None else (grouped, None)
+        out = out.transpose(1, 2).flatten(2, 3).to(hidden_states.dtype)
+        out = attn.to_out[1](attn.to_out[0](out))
+        return out if beside is None else (out, beside_output)
+
+
+def _mode_block_forward(
+    self,
+    hidden_states: torch.Tensor,
+    temb_mod: torch.Tensor,
+    image_rotary_emb: Tuple[torch.Tensor, torch.Tensor],
+) -> torch.Tensor:
+    """`Flux3ModeTransformerBlock.forward`, its attention and feed-forward from the SDMA processor."""
+    mod_shift, mod_scale, mod_gate = torch.chunk(temb_mod, 3, dim=-1)
+
+    norm_hidden_states = self.norm(hidden_states)
+    norm_hidden_states = (1 + mod_scale) * norm_hidden_states + mod_shift
+
+    attn_output, ff_output = self.attn.processor.attention_and_feed_forward(
+        self.attn, self.ff, norm_hidden_states, image_rotary_emb
+    )
+
+    return hidden_states + mod_gate * (attn_output + ff_output)
+
+
+def _single_block_forward(
+    self,
+    hidden_states: torch.Tensor,
+    encoder_hidden_states: torch.Tensor,
+    temb_mod: torch.Tensor,
+    temb_mod_context: torch.Tensor,
+    image_rotary_emb: Tuple[torch.Tensor, torch.Tensor],
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """`Flux3SingleTransformerBlock.forward`, its attention and feed-forward from the SDMA processor."""
+    mod_shift, mod_scale, mod_gate = torch.chunk(temb_mod, 3, dim=-1)
+    c_mod_shift, c_mod_scale, c_mod_gate = torch.chunk(temb_mod_context, 3, dim=-1)
+
+    norm_hidden_states = self.norm(hidden_states)
+    norm_hidden_states = (1 + mod_scale) * norm_hidden_states + mod_shift
+
+    norm_encoder_hidden_states = self.norm(encoder_hidden_states)
+    norm_encoder_hidden_states = (1 + c_mod_scale) * norm_encoder_hidden_states + c_mod_shift
+
+    combined = torch.cat([norm_encoder_hidden_states, norm_hidden_states], dim=1)
+
+    attn_output, ff_output = self.attn.processor.attention_and_feed_forward(
+        self.attn, self.ff, combined, image_rotary_emb
+    )
+    output = attn_output + ff_output
+
+    context_output, content_output = torch.split(
+        output, [encoder_hidden_states.shape[1], hidden_states.shape[1]], dim=1
+    )
+    encoder_hidden_states = encoder_hidden_states + c_mod_gate * context_output
+    hidden_states = hidden_states + mod_gate * content_output
+
+    return encoder_hidden_states, hidden_states
+
+
+@usp_sdma.sdma_block(Flux3ModeTransformerBlock)
+@usp_sdma.sdma_block(Flux3SingleTransformerBlock)
+def _feed_forward_beside_attention(block) -> bool:
+    """Set a FLUX.3 block up to issue its feed-forward after its attention's last SDMA send, where
+    `prepare` set the attention up to project Q/K/V per head group. The block's forward then calls
+    the processor and the feed-forward's parts itself, so neither the attention nor the
+    feed-forward may have module hooks, and the feed-forward must be diffusers' own. Nor may a
+    diffusers or accelerate hook wrap a forward of the three, which binding the block's would
+    replace or bypass."""
+    attn, ff = block.attn, block.ff
+    if not isinstance(attn.processor, xFuserFlux3SdmaAttnProcessor) or type(ff) is not Flux3FeedForward:
+        return False
+    if getattr(attn, "_xfuser_sdma_qkv_layout", None) is None:
+        return False
+    if any(m._forward_hooks or m._forward_pre_hooks for m in (attn, ff)):
+        return False
+    if any(hasattr(m, "_diffusers_hook") or hasattr(m, "_hf_hook") for m in (block, attn, ff)):
+        return False
+    usp_sdma.order(ff.linear_in)
+    usp_sdma.order(ff.linear_out)
+    forward = _mode_block_forward if type(block) is Flux3ModeTransformerBlock else _single_block_forward
+    # Bound per instance, as FLUX.1's fused single blocks: Module.__call__ resolves `self.forward` per call.
+    block.forward = forward.__get__(block, type(block))
+    return True
 
 
 def flux3_attn_modules(transformer) -> list[torch.nn.Module]:
@@ -201,7 +327,16 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
       rank's chunk can straddle the text/content boundary, so each block gets
       the chunk's text part (possibly empty) as ``encoder_hidden_states`` and the
       rest as ``hidden_states``. The blocks run unmodified; with one rank this is
-      exactly the upstream call.
+      exactly the upstream call. While the text runs whole on every rank, a rank's
+      chunk of ``[text, image]`` is text it holds, the previous rank's last image
+      rows and its own first ones, so the image stays sharded and only those rows
+      are exchanged (``halo_chunk``).
+
+    The text and the references run at timestep 0, so a call's steps share their
+    conditioning, and the steps share the RoPE tables of the call's ids. Each is
+    computed on the call's first step, once per CFG branch, and reused by its later
+    steps. So is the output of a replicated text stream, unless something makes it
+    differ between steps (``_text_stream_varies``).
     """
 
     # Measured on 8x MI350X at 1024² (u8): replicating 80 or 400 text tokens saves about
@@ -236,8 +371,10 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         self._step_constants = PerCallCache()
 
     def release_step_constants(self) -> None:
-        """Drop the per-call cache, and with it the prompt embeddings and ids it holds."""
+        """Drop the per-call cache, and with it the prompt embeddings and ids it holds, and the
+        tensors the block inputs last copied."""
         self._step_constants.clear()
+        self._block_inputs.forget_sources()
 
     def _modulation(self, name: str, mod_row: torch.Tensor, seq_len: int) -> torch.Tensor:
         """The (batch, seq_len, 3 * dim) modulation of a mode whose tokens share one row."""
@@ -265,6 +402,62 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
     def _rotary(self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
         return self._block_inputs(f"{name}.cos", rotary_emb[0]), self._block_inputs(f"{name}.sin", rotary_emb[1])
 
+    def _rotary_chunk(
+        self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor], sp_rank: int, sp_world_size: int, pad: int
+    ) -> Tuple[torch.Tensor, ...]:
+        """This rank's chunk of a call's RoPE tables, taken once per call: the same tensors on
+        every step, which the static block inputs then copy once."""
+        return self._step_constants(
+            f"{name}.rotary_chunk",
+            tuple(rotary_emb),
+            lambda tables: tuple(chunk_and_pad_sequence(r, sp_rank, sp_world_size, pad, dim=0) for r in tables),
+        )
+
+    def _zero_timestep_conditioning(
+        self,
+        prompt_embeds: torch.Tensor,
+        batch_size: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        target_temb: Optional[torch.Tensor],
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """silu of the timestep-0 embedding, which conditions the text and the references, and
+        the text's two modulations of it. Without a target timestep it is the same on every
+        step, so it is computed once per call and prompt."""
+
+        def compute(_):
+            zero_temb = self.time_proj(torch.zeros(batch_size, device=device, dtype=dtype))
+            zero_temb = self.timestep_embedder(zero_temb.to(dtype))[:, None, :]
+            if target_temb is not None:
+                zero_temb = zero_temb + target_temb
+            zero_temb_act = F.silu(zero_temb)
+            # Every token of a mode has the same timestep, so each modulation is computed on
+            # one row and broadcast instead of on every token of every rank.
+            txt_early_mod = self.early_stream_modulations["txt"](zero_temb_act)
+            txt_single_mod = self.single_stream_modulations["txt"](zero_temb_act)
+            return zero_temb_act, txt_early_mod, txt_single_mod
+
+        if target_temb is not None:
+            return compute(prompt_embeds)
+        return self._step_constants("zero_temb", prompt_embeds, compute)
+
+    def _text_stream_varies(self, target_timestep: Optional[torch.Tensor]) -> Optional[str]:
+        """Why a replicated text stream's blocks must run on every step, or None when every
+        step gives them the same inputs: the call's text projection, RoPE and conditioning."""
+        if target_timestep is not None:
+            return "the target timestep conditions the text"
+        if getattr(get_runtime_state(), "step_counter", None) is not None:
+            return "a per-step schedule or attention backend reads the step"
+        blocks = [getattr(b, "_orig_mod", b) for b in self.txt_mode_blocks]
+        if any(isinstance(b, _FSDP_MODULES) for b in blocks):
+            # FSDP gathers each block's weights as it runs and prefetches the next ones.
+            return "FSDP shards the text blocks"
+        if any(hasattr(b, "_diffusers_hook") for b in blocks):
+            # Group offloading, for one, prefetches each block's weights in the order its first
+            # call ran the blocks.
+            return "a Diffusers hook, such as group offloading's, wraps the text blocks"
+        return None
+
     def _joint_exact_tokens(self, txt_seq_len: int, padded_len: int, device: torch.device) -> torch.Tensor:
         # The prompt is a few percent of the joint sequence. A backend that selects KV blocks keeps
         # its keys exact for every query, and computes its own rows exactly: they become the text
@@ -290,7 +483,9 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         mod_row: torch.Tensor,
         rotary_emb: Tuple[torch.Tensor, torch.Tensor],
         local: bool = False,
+        gather: bool = True,
     ) -> torch.Tensor:
+        """The blocks' output: the whole stream, or with ``gather`` False this rank's shard."""
         processor.local = local
         sp_world_size = get_sequence_parallel_world_size()
         seq_len = hidden_states.shape[1]
@@ -299,13 +494,13 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         if not local:
             sp_rank = get_sequence_parallel_rank()
             hidden_states = chunk_and_pad_sequence(hidden_states, sp_rank, sp_world_size, pad, dim=1)
-            rotary_emb = tuple(chunk_and_pad_sequence(r, sp_rank, sp_world_size, pad, dim=0) for r in rotary_emb)
+            rotary_emb = self._rotary_chunk(name, rotary_emb, sp_rank, sp_world_size, pad)
 
         temb_mod = self._modulation(f"{name}.mod", mod_row, hidden_states.shape[1])
         rotary_emb = self._rotary(name, rotary_emb)
         for block in blocks:
             hidden_states = block(hidden_states, temb_mod, rotary_emb)
-        return hidden_states if local else gather_and_unpad(hidden_states, pad, dim=1)
+        return hidden_states if local or not gather else gather_and_unpad(hidden_states, pad, dim=1)
 
     def forward(
         self,
@@ -329,25 +524,21 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
 
         batch_size, image_seq_len = hidden_states.shape[:2]
         dtype = hidden_states.dtype
+        prompt_embeds = encoder_hidden_states
         # One forward is one entry of the per-step schedules (--solattn_beta_schedule).
         get_runtime_state().increment_step_counter()
 
         # 1-4. Timestep embeddings, modulations, input projections and RoPE, as upstream.
         image_temb = self.time_proj(timestep.to(dtype) * 1000)
         image_temb = self.timestep_embedder(image_temb.to(dtype))[:, None, :]
-        zero_temb = self.time_proj(torch.zeros(batch_size, device=hidden_states.device, dtype=dtype))
-        zero_temb = self.timestep_embedder(zero_temb.to(dtype))[:, None, :]
+        target_temb = None
         if target_timestep is not None:
             target_temb = self.time_proj(target_timestep.to(dtype) * 1000)
             target_temb = self.target_timestep_embedder(target_temb.to(dtype))[:, None, :]
             image_temb = image_temb + target_temb
-            zero_temb = zero_temb + target_temb
-        zero_temb_act = F.silu(zero_temb)
-
-        # Every token of a mode has the same timestep, so each modulation is computed on
-        # one row and broadcast instead of on every token of every rank.
-        txt_early_mod = self.early_stream_modulations["txt"](zero_temb_act)
-        txt_single_mod = self.single_stream_modulations["txt"](zero_temb_act)
+        zero_temb_act, txt_early_mod, txt_single_mod = self._zero_timestep_conditioning(
+            prompt_embeds, batch_size, hidden_states.device, dtype, target_temb
+        )
         encoder_hidden_states = self._step_constants("context", encoder_hidden_states, self.context_embedder)
         txt_rotary_emb = self._step_constants("txt_ids", txt_ids, self.pos_embed)
 
@@ -367,17 +558,74 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         replicate_text = (
             get_sequence_parallel_world_size() > 1 and encoder_hidden_states.shape[1] <= self.replicate_text_max_tokens
         )
-        encoder_hidden_states = self._run_mode_blocks(
-            "txt",
-            self.txt_mode_blocks,
-            self._txt_processor,
-            encoder_hidden_states,
-            txt_early_mod,
-            txt_rotary_emb,
-            local=replicate_text,
-        )
+        text_varies = self._text_stream_varies(target_timestep) if replicate_text else None
+        if replicate_text and text_varies is None:
+            # Replicated, the text blocks run no collective, so skipping them desynchronises no rank.
+            log_once(
+                logger,
+                "txt_stream_first_step",
+                "FLUX.3 runs its text blocks on a call's first step; its later steps reuse their output.",
+            )
+            encoder_hidden_states = self._step_constants(
+                "txt_stream",
+                (prompt_embeds, txt_ids),
+                # A copy: CUDA graphs reuse the blocks' output memory on later replays.
+                lambda _: self._run_mode_blocks(
+                    "txt",
+                    self.txt_mode_blocks,
+                    self._txt_processor,
+                    encoder_hidden_states,
+                    txt_early_mod,
+                    txt_rotary_emb,
+                    local=True,
+                ).clone(),
+            )
+        else:
+            if text_varies is not None:
+                log_once(
+                    logger, ("txt_stream", text_varies), f"FLUX.3 runs its text blocks on every step: {text_varies}."
+                )
+            encoder_hidden_states = self._run_mode_blocks(
+                "txt",
+                self.txt_mode_blocks,
+                self._txt_processor,
+                encoder_hidden_states,
+                txt_early_mod,
+                txt_rotary_emb,
+                local=replicate_text,
+            )
+        # With the text whole on every rank, a rank's chunk of the joint sequence is text it holds,
+        # the last image rows of the previous rank's shard and the first of its own: it needs
+        # those rows, not the whole image (halo_chunks).
+        halo = None
+        if replicate_text and image_cond_hidden_states is None:
+            halo = halo_chunks(encoder_hidden_states.shape[1], image_seq_len, get_sequence_parallel_world_size())
+            if halo is None:
+                log_once(
+                    logger,
+                    ("joint_halo", encoder_hidden_states.shape[1], image_seq_len),
+                    f"FLUX.3 gathers the whole image for its joint blocks: {encoder_hidden_states.shape[1]} text "
+                    f"and {image_seq_len} image tokens need an SP pad or more than the neighbouring shard's rows.",
+                )
+            else:
+                received = ", ".join(str(rows.received) for rows in halo)
+                log_once(
+                    logger,
+                    ("joint_halo_rows", encoder_hidden_states.shape[1], image_seq_len),
+                    f"FLUX.3 builds each SP rank's joint chunk for {encoder_hidden_states.shape[1]} text and "
+                    f"{image_seq_len} image tokens from its image shard and the previous rank's last image rows, "
+                    f"without gathering the image: {received} rows on SP ranks 0 to {len(halo) - 1}.",
+                )
+        elif replicate_text:
+            log_once(logger, "joint_halo_references", "FLUX.3 gathers the image and references for its joint blocks.")
         hidden_states = self._run_mode_blocks(
-            "image", self.mode_blocks["image"], self._image_processor, hidden_states, image_early_mod, image_rotary_emb
+            "image",
+            self.mode_blocks["image"],
+            self._image_processor,
+            hidden_states,
+            image_early_mod,
+            image_rotary_emb,
+            gather=halo is None,
         )
         streams = [
             (encoder_hidden_states, txt_single_mod, txt_rotary_emb),
@@ -396,23 +644,36 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
 
         # 6. Joint blocks over [text, image, reference], sharded as one sequence.
         txt_seq_len = encoder_hidden_states.shape[1]
-        joint_states = torch.cat([s[0] for s in streams], dim=1)
-        joint_rotary_emb = (
-            torch.cat([s[2][0] for s in streams], dim=0),
-            torch.cat([s[2][1] for s in streams], dim=0),
+        joint_rotary_emb = self._step_constants(
+            "joint.rotary",
+            tuple(table for s in streams for table in s[2]),
+            lambda _: (
+                torch.cat([s[2][0] for s in streams], dim=0),
+                torch.cat([s[2][1] for s in streams], dim=0),
+            ),
         )
-        joint_seq_len = joint_states.shape[1]
+        # Lengths from the RoPE tables, a row per token: the image stream may be this rank's shard.
+        joint_seq_len = joint_rotary_emb[0].shape[0]
+        content_mods = [s[1] for s in streams[1:]]
+        content_lens = [s[2][0].shape[0] for s in streams[1:]]
 
         sp_rank = get_sequence_parallel_rank()
         sp_world_size = get_sequence_parallel_world_size()
         pad = (sp_world_size - joint_seq_len % sp_world_size) % sp_world_size
         self._joint_processor.valid_kv_len = joint_seq_len if pad else None
         self._joint_processor.exact_tokens = self._joint_exact_tokens(
-            txt_seq_len, joint_seq_len + pad, joint_states.device
+            txt_seq_len, joint_seq_len + pad, encoder_hidden_states.device
         )
-        joint_states = chunk_and_pad_sequence(joint_states, sp_rank, sp_world_size, pad, dim=1)
+        if halo is None:
+            joint_states = torch.cat([s[0] for s in streams], dim=1)
+            joint_states = chunk_and_pad_sequence(joint_states, sp_rank, sp_world_size, pad, dim=1)
+        else:
+            joint_states = halo_chunk(encoder_hidden_states, hidden_states, halo, sp_rank)
+            # Nothing refers to the image blocks' output any more, as after a gather: CUDA graph
+            # trees track which outputs of a recorded graph stay alive.
+            hidden_states = streams = None
         joint_rotary_emb = self._rotary(
-            "joint", tuple(chunk_and_pad_sequence(r, sp_rank, sp_world_size, pad, dim=0) for r in joint_rotary_emb)
+            "joint", self._rotary_chunk("joint", joint_rotary_emb, sp_rank, sp_world_size, pad)
         )
 
         # Text tokens of this rank's chunk: the leading part, possibly none.
@@ -422,8 +683,8 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         content_states = joint_states[:, local_txt_len:]
         context_mod = self._modulation("joint.txt_mod", txt_single_mod, local_txt_len)
         content_mod = self._content_modulation(
-            [s[1] for s in streams[1:]],
-            [s[0].shape[1] for s in streams[1:]],
+            content_mods,
+            content_lens,
             start=max(sp_rank * chunk_len - txt_seq_len, 0),
             length=chunk_len - local_txt_len,
         )

@@ -80,6 +80,18 @@ def test_sequence_pads_text_rows_to_the_world_size(monkeypatch, world_size):
     assert seq.coords[:39, 0].tolist() == [0] * 30 + [1] * 4 + [2, 3, 4, 5, 6]
 
 
+def test_local_order_keeps_blocks_of_video_compact(monkeypatch):
+    """Every video row once, the other rows in place, and 128 rows in a row spread over few latent pixels."""
+    _ranks(monkeypatch, 4)
+    seq = Sequence(grid=(8, 16, 32), fps=25.0, audio_len=4, text=torch.ones(5, 32), device="cpu")
+    order, V = seq.local_order, seq.V
+    assert torch.equal(order[:V].sort().values, torch.arange(V))
+    assert torch.equal(order[V:], torch.arange(V, seq.total))
+    positions = torch.stack(torch.unravel_index(order[:V], seq.grid), dim=1).float().view(-1, 128, 3)
+    in_rows = torch.stack(torch.unravel_index(torch.arange(V), seq.grid), dim=1).float().view(-1, 128, 3)
+    assert positions.std(1).norm(dim=-1).mean() < 0.6 * in_rows.std(1).norm(dim=-1).mean()
+
+
 def test_video_and_audio_share_the_time_axis(monkeypatch):
     _ranks(monkeypatch, 1)
     seq = Sequence(grid=(3, 1, 1), fps=12.5, audio_len=31, text=torch.ones(1, 32), device="cpu")

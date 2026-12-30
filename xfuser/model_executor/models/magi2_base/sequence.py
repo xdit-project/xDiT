@@ -12,6 +12,7 @@ Rows:   [video] [audio] [text] [pad]
 Every latent has patch size 1: a [C, T, H, W] latent becomes T * H * W rows of C channels in (t, h, w) order.
 """
 
+import functools
 import math
 from typing import Optional
 
@@ -108,6 +109,15 @@ class Sequence:
         self.coords = torch.cat(_coords(grid, fps, audio_len, L, device) + [pad_coords])
         self.text = torch.cat([text, text.new_zeros(pad, text.shape[1])])
 
+    @functools.cached_property
+    def local_order(self) -> torch.Tensor:
+        """The rows [L] with the video along a 3D space-filling curve: neighbours in the clip are neighbours in the
+        sequence, so a block of keys that a sparse backend averages is a compact patch and not a strip of a frame."""
+        from xfuser.core.sparge_attention.gilbert import curve
+
+        _, video = curve(*self.grid, self.device)
+        return torch.cat([video, torch.arange(self.V, self.total, device=self.device)])
+
     def forward(
         self, model: Magi2Transformer, video: torch.Tensor, video_t: torch.Tensor, audio: torch.Tensor, audio_t: float
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -122,7 +132,9 @@ class Sequence:
         time_features = sinusoidal_embedding_1d(C.TIME_CHANNELS, raw_t)
         time_features[self.valid :] = 0
 
-        out = model(x, self.text, self.coords, self.modality, time_features, self.valid)
+        out = model(
+            x, self.text, self.coords, self.modality, time_features, self.valid, local_order=lambda: self.local_order
+        )
         T, H, W = self.grid
         video_v = out[: self.V, : video.shape[0]].reshape(T, H, W, -1).permute(3, 0, 1, 2)
         return video_v, out[self.V : self.V + self.A]

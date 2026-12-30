@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import functools
 import math
-from typing import Optional
+from typing import Callable, Optional
 
 import torch
 import torch.nn.functional as F
 from torch import nn
 
+from xfuser.core.attention import registry
 from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
 from xfuser.model_executor.layers.usp import _get_attention_function
@@ -490,14 +491,24 @@ class Magi2Transformer(nn.Module):
         modality: torch.Tensor,
         time_features: torch.Tensor,
         valid: int,
+        local_order: Optional[Callable[[], torch.Tensor]] = None,
     ) -> torch.Tensor:
         """One denoising forward on the whole sequence (the same on every rank): x [L, 64] fp32 video / audio latent
         rows (zeros elsewhere), text [n, text_in_channels] the features of the n TEXT rows in row order (zeros for
         padding), coords [L, 10], modality [L], time_features [L, time_channel_dim] written over the first
         channels of the embedding; the first ``valid`` rows are tokens, the rest padding. Returns [L, 64] fp32 (video
-        rows use the first ``video_in_channels``)."""
+        rows use the first ``video_in_channels``).
+
+        ``local_order`` gives an order of the rows [L] that keeps neighbours together and only moves the video. The layers
+        run in it when the step's attention backend approximates blocks of rows; the output is in the input's order."""
+        order = None
         if runtime_state_is_initialized():
-            get_runtime_state().increment_step_counter()  # selects the attention backend of a hybrid schedule
+            state = get_runtime_state()
+            state.increment_step_counter()  # selects the attention backend of a hybrid schedule
+            spec = registry.find(state.attention_backend)
+            if local_order is not None and spec is not None and spec.prefers_local_token_order:
+                order = local_order()
+                x, coords, time_features = x[order], coords[order], time_features[order]
         start, end = parallel.row_range(x.shape[0])
         first_text = x.shape[0] - text.shape[0]
         text = text[max(0, start - first_text) : max(0, end - first_text)]
@@ -510,7 +521,8 @@ class Magi2Transformer(nn.Module):
 
         for layer in self.block.layers:
             hidden = layer(hidden, rope, ctx)
-        return parallel.gather_rows(self.post_adapter(hidden, ctx.sizes))
+        out = parallel.gather_rows(self.post_adapter(hidden, ctx.sizes))
+        return out if order is None else torch.empty_like(out).index_copy_(0, order, out)
 
     def reset_buffers(self) -> None:
         """Recompute the non-persistent buffers (after building on the meta device)."""

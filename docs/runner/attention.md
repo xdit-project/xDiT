@@ -86,7 +86,8 @@ video tokens are ordered along a space-filling curve over their frame grid. A KV
 block then holds a compact patch of the video instead of a few frame rows.
 Ideogram 4 and Ideogram 4.6 (head dimension 256) compute the prompt's KV blocks and
 its own query rows exactly, and route the image and reference tokens. MAGI-2 computes
-the audio and text exactly, as keys and as queries, and routes the video tokens.
+the audio and text exactly, as keys and as queries, and routes the video tokens. It
+orders them along a space-filling curve through the clip.
 
 - `--solattn_beta` sets the routing threshold (default `0.5`). A larger value
   computes fewer blocks exactly.

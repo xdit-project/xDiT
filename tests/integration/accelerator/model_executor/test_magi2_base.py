@@ -325,9 +325,15 @@ def _check_sol(model, patch, expected):
     masks, attend = [], transformer.attention_with_sinks
     patch.setattr(transformer, "attention_with_sinks", lambda *args: masks.append((args[0], args[5])) or attend(*args))
     patch.setattr(get_runtime_state().runtime_config, "solattn_beta", -10.0)
-    _use_backend("AITER_BF16_SOL")
-    out, pad = _forward(model, 7)
+    coords, hook = [], model.pre_adapter.rope.register_forward_pre_hook(lambda _, args: coords.append(args[0]))
+    for backend in ("AITER_BF16", "AITER_BF16_SOL"):
+        _use_backend(backend)
+        out, pad = _forward(model, 7)
+    hook.remove()
     assert _rel(out, expected) < 1.5e-2
+    # The video runs in another order there, and comes back in its own.
+    assert not torch.equal(*coords)
+    masks = masks[len(masks) // 2 :]
     for q, exact in masks:
         assert len(exact) == len(q) == 30 + 4 + 7 + pad
         assert exact.tolist() == [False] * 30 + [True] * (4 + 7 + pad)

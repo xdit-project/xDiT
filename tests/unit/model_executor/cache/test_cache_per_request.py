@@ -6,6 +6,8 @@ from unittest.mock import patch
 import pytest
 import torch
 from diffusers import FlowMatchEulerDiscreteScheduler
+from diffusers.hooks import apply_group_offloading
+from diffusers.models.normalization import AdaLayerNormZero
 
 from xfuser.model_executor.cache import utils
 from xfuser.model_executor.cache.adapters import apply_cache
@@ -95,6 +97,37 @@ def test_teacache_forces_first_and_last_step_of_each_request(cache_on_cpu):
     assert _request(pipe, cached_blocks, last_block, 6) == [0, 5]
     assert _request(pipe, cached_blocks, last_block, 3) == [0, 2]
     assert _request(pipe, cached_blocks, last_block, 6) == [0, 5]
+
+
+@pytest.mark.parametrize("compile_block", [False, True], ids=["eager", "compiled"])
+def test_teacache_rejects_block_level_group_offload(cache_on_cpu, compile_block):
+    transformer = _Transformer()
+    first_block = transformer.transformer_blocks[0]
+    first_block.norm1 = AdaLayerNormZero(4)
+    apply_group_offloading(
+        transformer, onload_device=torch.device("cpu"), offload_type="block_level", num_blocks_per_group=1
+    )
+    if compile_block:
+        transformer.transformer_blocks[0] = torch.compile(first_block, backend="eager")
+    original_blocks = transformer.transformer_blocks
+    pipe = SimpleNamespace(scheduler=FlowMatchEulerDiscreteScheduler(), transformer=transformer)
+
+    with pytest.raises(ValueError, match=r"TeaCache.*block-level group CPU offload.*norm1"):
+        apply_cache(cache_method="teacache", num_steps=4, pipe=pipe)
+
+    assert transformer.transformer_blocks is original_blocks
+
+
+def test_teacache_accepts_leaf_level_group_offload(cache_on_cpu):
+    transformer = _Transformer()
+    transformer.transformer_blocks[0].norm1 = AdaLayerNormZero(4)
+    last_block = transformer.transformer_blocks[-1]
+    apply_group_offloading(transformer, onload_device=torch.device("cpu"), offload_type="leaf_level")
+    pipe = SimpleNamespace(scheduler=FlowMatchEulerDiscreteScheduler(), transformer=transformer)
+
+    apply_cache(cache_method="teacache", num_steps=4, pipe=pipe, preset_kwargs={"residual_diff_threshold": 100.0})
+
+    assert _request(pipe, transformer.transformer_blocks[0], last_block, 4) == [0, 3]
 
 
 def test_fbcache_does_not_reuse_the_previous_request(cache_on_cpu):

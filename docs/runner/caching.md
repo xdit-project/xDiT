@@ -9,6 +9,8 @@ For caching across PipeFusion stages, set `--cache_method pipefusion` and
 `--pipefusion_parallel_degree` greater than 1. This mode does not support
 multi-transformer cache adapters. Cache-DiT cache decisions also require
 `--data_parallel_degree 1`. TeaCache requires `--tensor_parallel_degree 1`.
+TeaCache cannot use `--enable_group_cpu_offload` on models that offload the
+transformer at block level, such as FLUX.1-dev.
 See the [PipeFusion composition guide](../methods/pipefusion.md#composition-and-validation-boundaries)
 for the supported combinations.
 

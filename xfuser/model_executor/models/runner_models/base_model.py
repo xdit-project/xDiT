@@ -1115,6 +1115,15 @@ class xFuserModel(abc.ABC):
                     f"Model {self.settings.model_name} does not support --cache_method {config.cache_method}. "
                     f"Supported: {', '.join(supported_methods)}"
                 )
+            if (
+                config.cache_method == "teacache"
+                and config.enable_group_cpu_offload
+                and "transformer" in self._block_level_offload_components()
+            ):
+                raise ValueError(
+                    "TeaCache cannot be combined with block-level group CPU offload on the transformer. "
+                    "Disable --cache_method teacache or --enable_group_cpu_offload."
+                )
 
         self._validate_supported_attn_backends(config)
         attention_registry.refuse_unread_options(config, _selected_attention_backends(config))

@@ -1081,10 +1081,21 @@ def test_nhwc_decoder_weight_layout_during_offload_forward(monkeypatch, conv_typ
 
     if offload.startswith("group"):
         empty = torch.empty
+        transfer = group_offloading.ModuleGroup._transfer_tensor_to_device
         monkeypatch.setattr(hooks, "apply_group_offloading", apply_cpu_group_offloading)
         monkeypatch.setattr(torch.Tensor, "pin_memory", torch.Tensor.clone)
         monkeypatch.setattr(
             torch, "empty", lambda *args, pin_memory=False, **kwargs: empty(*args, pin_memory=False, **kwargs)
+        )
+        # On a real accelerator .to(onload_device) copies out of Diffusers' per-stream
+        # staging buffer; on CPU it is a no-op, so prefetching the next leaf overwrites
+        # the active leaf's weights in place unless the mock clones the transfer.
+        monkeypatch.setattr(
+            group_offloading.ModuleGroup,
+            "_transfer_tensor_to_device",
+            lambda self, tensor, source_tensor, default_stream: transfer(
+                self, tensor, source_tensor.clone(), default_stream
+            ),
         )
         monkeypatch.setattr(torch.cpu.Stream, "synchronize", lambda stream: torch.cpu.synchronize(), raising=False)
     elif offload == "sequential":

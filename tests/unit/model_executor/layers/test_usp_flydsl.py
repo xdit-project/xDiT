@@ -293,6 +293,23 @@ def test_an_exchange_under_graph_capture_warns_and_uses_rccl(monkeypatch, kind):
     assert warnings == [flydsl_ulysses._CAPTURED]
 
 
+def _two_ranks(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+    monkeypatch.setattr(flydsl_ulysses, "_group", lambda name: SimpleNamespace(size=lambda: 2))
+
+
+def test_the_qkv_op_falls_back_to_rccl(monkeypatch):
+    """Through the custom op, which rejects outputs that share storage."""
+    _two_ranks(monkeypatch)
+    monkeypatch.setattr(flydsl_ulysses, "_op", lambda *args: None)
+    # Keeps every block on this rank, so the head groups come back one after another.
+    monkeypatch.setattr(flydsl_ulysses.dist, "all_to_all_single", lambda recv, send, group: recv.copy_(send))
+    q, k, v = (torch.randn(1, 4, 4, 128).to(torch.bfloat16) for _ in range(3))
+    results = flydsl_ulysses._flydsl_ulysses_qkv(q, k, v, "g")
+    for result, x in zip(results, (q, k, v)):
+        assert torch.equal(result, torch.cat(x.chunk(2, dim=2), dim=1))
+
+
 def _single_rank_preflight(monkeypatch, link):
     """Run preflight alone with *link* as the link probe; returns the warnings it logged."""
     warnings = []

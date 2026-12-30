@@ -253,8 +253,11 @@ def _qkv_rccl(q, k, v, group):
     send = torch.stack([q, k, v]).view(3, b, s, world, h // world, d).permute(3, 0, 1, 2, 4, 5).contiguous()
     recv = torch.empty_like(send)
     dist.all_to_all_single(recv, send, group=group)
-    out = recv.permute(1, 2, 0, 3, 4, 5).reshape(3, b, world * s, h // world, d)
-    return [t.contiguous() for t in out.unbind(0)]
+    # One copy per role: the outputs of a custom op must not share storage.
+    return [
+        recv[:, role].transpose(0, 1).clone(memory_format=torch.contiguous_format).view(b, world * s, h // world, d)
+        for role in range(3)
+    ]
 
 
 def _out_rccl(o, group):

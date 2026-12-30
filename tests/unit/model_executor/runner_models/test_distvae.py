@@ -1054,13 +1054,52 @@ def test_decoder_compilation_moves_the_eager_encoder_to_aiter_group_norm(monkeyp
     runner.pipe = SimpleNamespace(vae=vae)
     monkeypatch.setattr(vae_manager, "aiter_group_norm", lambda: AiterLike)
 
-    with mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m):
+    with (
+        mock.patch.object(torch, "compile", side_effect=lambda m, mode=None: m),
+        mock.patch.object(nn.Parameter, "device", new_callable=mock.PropertyMock, return_value=torch.device("cuda")),
+    ):
         runner._vae_manager.compile_decoders(runner._decoding_vaes())
 
     encoder_norms = [type(m) for m in vae.encoder.modules() if isinstance(m, envs._TORCH_GROUPNORM)]
     decoder_norms = [type(m) for m in vae.decoder.modules() if isinstance(m, envs._TORCH_GROUPNORM)]
     assert encoder_norms and set(encoder_norms) == {AiterLike}
     assert decoder_norms and set(decoder_norms) == {envs._TORCH_GROUPNORM}
+
+
+@pytest.mark.parametrize("offload", ["group", "group-low-mem", "sequential", "model", "cpu", "meta", "pre", "post"])
+def test_decoder_compilation_preserves_offloaded_or_hooked_encoder_group_norm(monkeypatch, offload):
+    from accelerate import cpu_offload, cpu_offload_with_hook
+    from diffusers.hooks import apply_group_offloading
+
+    runner = _runner()
+    cpu = torch.device("cpu")
+    norm = envs._TORCH_GROUPNORM(
+        2, 4, affine=offload not in ("pre", "post"), device="meta" if offload == "meta" else cpu
+    )
+    vae = nn.Module()
+    vae.encoder = nn.Sequential(norm)
+    vae.decoder = nn.Identity()
+    if offload in ("group", "group-low-mem"):
+        apply_group_offloading(
+            vae, onload_device=cpu, offload_type="leaf_level", low_cpu_mem_usage=offload == "group-low-mem"
+        )
+        assert hasattr(norm, "_diffusers_hook") and norm.weight.device == cpu
+    elif offload == "sequential":
+        cpu_offload(vae, execution_device=cpu)
+        assert hasattr(norm, "_hf_hook") and norm.weight.is_meta
+    elif offload == "model":
+        cpu_offload_with_hook(vae, execution_device=cpu)
+        assert hasattr(vae, "_hf_hook") and norm.weight.device == cpu
+    elif offload == "pre":
+        norm.register_forward_pre_hook(lambda *_: None)
+    elif offload == "post":
+        norm.register_forward_hook(lambda *_: None)
+
+    monkeypatch.setattr(vae_manager, "aiter_group_norm", lambda: envs._TORCH_GROUPNORM)
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: module)
+    runner._vae_manager.compile_decoders([vae])
+
+    assert vae.encoder[0] is norm
 
 
 class _AlreadyCompiled(nn.Module):

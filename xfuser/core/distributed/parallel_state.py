@@ -4,6 +4,7 @@
 # Copyright 2023 The vLLM team.
 # Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 import contextlib
+import socket
 import sys
 from typing import List, Optional, Tuple
 
@@ -274,7 +275,8 @@ def init_shared_sp_group() -> bool:
     group: FP8 communication's scales, and the weights that ``--ulysses_sdma_overlap_qkv`` splits.
 
     Returns whether the group exists: not without CFG parallelism, with ring, Attention2D, tensor or pipeline
-    parallelism, or with ranks outside the DiT."""
+    parallelism, with ranks outside the DiT, or with branches on different nodes: work that each repeats on its own node
+    needs no exchange between them, which SDMA's copy engines could not make."""
     global _SHARED_SP
     if _SHARED_SP is not None:
         return True
@@ -286,6 +288,10 @@ def init_shared_sp_group() -> bool:
         return False
     # A replica's ranks follow one another, branch by branch, each in the order of its sequence-parallel group.
     group_ranks = [list(range(start, start + size)) for start in range(0, get_dit_world_size(), size)]
+    hosts = [None] * get_dit_world_size()
+    torch.distributed.all_gather_object(hosts, socket.gethostname(), group=get_world_group().cpu_group)
+    if any(len({hosts[rank] for rank in ranks}) > 1 for ranks in group_ranks):
+        return False
     backend = torch.distributed.get_backend(sp.device_group)
     ulysses_group, ring_group = _new_sequence_parallel_subgroups(group_ranks, size, 1, backend)
     _SHARED_SP = init_model_parallel_group(

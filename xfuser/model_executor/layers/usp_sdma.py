@@ -855,8 +855,8 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
 #
 # Each head group's Q/K/V come out of a GEMM over that group's weight rows, go through the
 # model's per-head norm and RoPE, and are sent before the next group is projected, so the
-# group's exchange overlaps the next projection. The weight rows are copied once per
-# attention module by `prepare`, before compilation.
+# group's exchange overlaps the next projection. The weight rows are copied by `prepare`, before
+# compilation, once per attention module and size of the Ulysses groups it runs on.
 
 _GROUPED = "_xfuser_sdma_qkv"
 

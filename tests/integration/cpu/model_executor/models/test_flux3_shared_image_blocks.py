@@ -1,7 +1,8 @@
 """FLUX.3's image blocks run once for both guidance branches under CFG parallelism.
 
 Over gloo, two branches of two sequence-parallel ranks each: every rank's output must be the one-process output of its
-branch's prompt, with the image blocks shared and without.
+branch's prompt, with the image blocks shared and without, and with Q, K and V projected whole and one head group at a
+time.
 """
 
 import traceback
@@ -24,7 +25,7 @@ TINY = {
     "num_layers": 2,
     "num_single_layers": 2,
     "attention_head_dim": 16,
-    "num_attention_heads": 4,
+    "num_attention_heads": 8,  # Two a rank where all ranks share a block: two head groups.
     "joint_attention_dim": 12,
     "timestep_channels": 32,
     "axes_dims_rope": (4, 4, 4, 4),
@@ -80,15 +81,30 @@ def _usp(worlds):
     return attention
 
 
-def _worker(rank, world_size, init_method, result_queue):
+def _grouped(worlds):
+    """usp_sdma.grouped_qkv_attention, which must take every call, recording in `worlds` as `_usp` does."""
+    from xfuser.core.distributed import get_ulysses_parallel_world_size
+    from xfuser.model_executor.layers.usp_sdma import grouped_qkv_attention
+
+    def attention(*args, **kwargs):
+        output = grouped_qkv_attention(*args, **kwargs)
+        assert output is not None, "the call left the head-group path"
+        worlds.append(get_ulysses_parallel_world_size())
+        return output
+
+    return attention
+
+
+def _worker(rank, world_size, init_method, result_queue, a2a):
     try:
         import torch
         import torch.nn.functional as F
         from diffusers.models.transformers.transformer_flux3 import Flux3Transformer2DModel
 
+        from xfuser.config.ulysses_a2a import UlyssesA2AConfig
         from xfuser.core.attention.spec import AttentionBackendType
         from xfuser.core.distributed import parallel_state
-        from xfuser.model_executor.layers import usp
+        from xfuser.model_executor.layers import usp, usp_sdma
         from xfuser.model_executor.models.transformers import transformer_flux3
 
         with patch.object(parallel_state, "set_device"):
@@ -104,7 +120,9 @@ def _worker(rank, world_size, init_method, result_queue):
             step_counter=None,
             attention_backend=AttentionBackendType.SDPA,
             fp8_comms=None,
-            runtime_config=SimpleNamespace(use_sparseattn_head_balance=False),
+            runtime_config=SimpleNamespace(
+                use_sparseattn_head_balance=False, ulysses_a2a=UlyssesA2AConfig(a2a, 2, overlap_qkv=a2a != "default")
+            ),
             current_step=lambda: None,
         )
         worlds, facts = [], {}
@@ -121,6 +139,10 @@ def _worker(rank, world_size, init_method, result_queue):
         with (
             patch.multiple(transformer_flux3, **names),
             patch.object(usp, "get_runtime_state", lambda: runtime),
+            patch.object(usp_sdma, "get_runtime_state", lambda: runtime),
+            patch.object(usp_sdma, "runtime_state_is_initialized", lambda: True),
+            patch.object(usp_sdma, "grouped_qkv_attention", _grouped(worlds)),
+            patch.object(torch.version, "hip", "7.0"),
             torch.inference_mode(),
         ):
             for case, (text_lens, image_grid, reference_grid, _) in CASES.items():
@@ -134,6 +156,7 @@ def _worker(rank, world_size, init_method, result_queue):
                     wrapper.replicate_text_max_tokens = WHOLE_TEXT
                     if share:
                         assert wrapper.share_image_blocks()
+                    usp_sdma.prepare(SimpleNamespace(transformer=wrapper), ["transformer"], cpu_offload=False)
                     worlds.clear()
                     with patch.object(transformer_flux3, "attention_registry", registry(case == LOCAL)):
                         actual = wrapper(**inputs).sample
@@ -145,8 +168,11 @@ def _worker(rank, world_size, init_method, result_queue):
         result_queue.put(("error", rank, traceback.format_exc()))
 
 
-def test_both_branches_get_their_one_process_output(tmp_path, run_spawned):
-    results = run_spawned(_worker, f"file://{tmp_path / 'flux3-shared-gloo-init'}", world_size=BRANCHES * SP)
+@pytest.mark.parametrize("a2a", ["default", "packed"])
+def test_both_branches_get_their_one_process_output(tmp_path, run_spawned, a2a):
+    """`packed` is SDMA's exchange with --ulysses_sdma_overlap_qkv over the default all-to-all."""
+    init_method = f"file://{tmp_path / 'flux3-shared-gloo-init'}"
+    results = run_spawned(_worker, init_method, world_size=BRANCHES * SP, args=(a2a,))
 
     assert all(result[0] == "returned" for result in results), results
     for _, rank, facts in results:

@@ -46,8 +46,15 @@ def test_the_image_blocks_are_shared_where_heads_and_groups_allow(monkeypatch, b
         (2, 2, 4, 8, 8, 8),
         (2, 2, 2, 8, 8, 8),
         (2, 4, 4, 8, 8, 9),
+        (2, 4, 4, 8, 16, 16),
     ],
-    ids=["no CFG parallelism", "ring", "pipeline or tensor parallelism", "a rank outside the DiT"],
+    ids=[
+        "no CFG parallelism",
+        "ring",
+        "pipeline or tensor parallelism",
+        "a rank outside the DiT",
+        "branches on two nodes",
+    ],
 )
 def test_no_group_of_all_branches_is_made(monkeypatch, branches, ulysses, sp, replica, dit, world):
     monkeypatch.setattr(parallel_state, "get_classifier_free_guidance_world_size", lambda: branches)
@@ -56,7 +63,12 @@ def test_no_group_of_all_branches_is_made(monkeypatch, branches, ulysses, sp, re
     )
     monkeypatch.setattr(parallel_state, "get_model_replica_group", lambda: SimpleNamespace(world_size=replica))
     monkeypatch.setattr(parallel_state, "get_dit_world_size", lambda: dit)
-    monkeypatch.setattr(parallel_state, "get_world_group", lambda: SimpleNamespace(world_size=world))
+    monkeypatch.setattr(parallel_state, "get_world_group", lambda: SimpleNamespace(world_size=world, cpu_group=None))
+
+    def all_gather_object(hosts, mine, group):  # Two replicas: the first on one node, the second's branches on two.
+        hosts[:] = ["node 0"] * 8 + ["node 1"] * 4 + ["node 2"] * 4
+
+    monkeypatch.setattr(parallel_state.torch.distributed, "all_gather_object", all_gather_object)
     monkeypatch.setattr(parallel_state, "_new_sequence_parallel_subgroups", lambda *args: pytest.fail("made a group"))
 
     assert parallel_state.init_shared_sp_group() is False

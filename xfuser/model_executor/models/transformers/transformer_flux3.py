@@ -189,6 +189,11 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
 
     def _grouped(self, attn, hidden_states, image_rotary_emb, beside=None):
         """The attention's output on the grouped path (with `beside`'s as well), or None."""
+        tables, pairs = image_rotary_emb, None
+        if image_rotary_emb is not None and len(image_rotary_emb) == 3:
+            tables, pairs = image_rotary_emb[:2], image_rotary_emb[2]
+        # The operands' kernel reads bf16.
+        packs = pairs is not None and hidden_states.dtype == torch.bfloat16
         grouped = usp_sdma.grouped_qkv_attention(
             attn,
             hidden_states,
@@ -197,14 +202,14 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             attention_kwargs=self._attention_kwargs(),
             group=get_ulysses_parallel_group(),
             pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
-                qkv, attn.norm_q, attn.norm_k, image_rotary_emb[:2], world=world, head_dim=head_dim
+                qkv, attn.norm_q, attn.norm_k, tables, world=world, head_dim=head_dim
             ),
             quant_pack=(
                 lambda qkv, world, head_dim, scales, dtype: qkv_norm_rope_pack(
                     qkv,
                     attn.norm_q,
                     attn.norm_k,
-                    image_rotary_emb[:2],
+                    tables,
                     world=world,
                     head_dim=head_dim,
                     scales=scales,
@@ -213,7 +218,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             )
             if serves_fp8(hidden_states)
             else None,
-            operands=lambda *call: flux3_mxfp6_wire.operands(attn, *(image_rotary_emb[2:] or (None,)), *call),
+            operands=(lambda *call: flux3_mxfp6_wire.operands(attn, pairs, *call)) if packs else None,
             beside=beside,
         )
         if grouped is None:

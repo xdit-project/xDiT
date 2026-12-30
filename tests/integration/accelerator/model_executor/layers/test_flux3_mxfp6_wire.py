@@ -60,8 +60,11 @@ def test_the_operands_are_those_of_aiters_quantizers(device, rows, heads, world)
 
     at, generator = Layout(rows, heads, world), torch.Generator(device=device).manual_seed(rows)
     projections, weights, rotary = _inputs(generator, device, rows, world * heads, world)
-    images = [torch.zeros(world * at.stage_bytes, dtype=torch.uint8, device=device) for _ in range(world)]
-    inboxes = [torch.zeros(at.inbox_bytes, dtype=torch.uint8, device=device) for _ in range(world)]
+    # Not zeros: a byte that is read and that nothing wrote shows.
+    images, inboxes = (
+        [torch.full((nbytes,), 255, dtype=torch.uint8, device=device) for _ in range(world)]
+        for nbytes in (world * at.stage_bytes, at.inbox_bytes)
+    )
     for rank in range(world):
         kernels.pack(
             *(projections[rank], images[rank], inboxes[rank], *weights, flux3_mxfp6_wire.rope_pairs(rotary[rank])),
@@ -73,7 +76,10 @@ def test_the_operands_are_those_of_aiters_quantizers(device, rows, heads, world)
             inboxes[receiver][dst : dst + nbytes] = images[sender][src : src + nbytes]
     region = inboxes[receiver]
     if at.tail:
+        two = region.repeat(2)  # the regions of two head groups
         kernels.convert_tail(region, rows=rows, heads=heads, world=world)
+        kernels.convert_tail(two, rows=rows, heads=heads, world=world, groups=2)
+        assert torch.equal(two, region.repeat(2))
 
     parts = [_exact_operands(p, weights, r, world * heads) for p, r in zip(projections, rotary)]
     mine = slice(receiver * heads, (receiver + 1) * heads)

@@ -123,8 +123,11 @@ def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypa
     assert output.shape == (1, 3, 8)
 
 
-@pytest.mark.parametrize("serves", [True, False])
-def test_the_image_and_the_joint_blocks_send_operands(monkeypatch, serves):
+@pytest.mark.parametrize(
+    ("backend", "dtype", "sent"),
+    [("mxfp6", torch.bfloat16, True), ("bf16", torch.bfloat16, False), ("mxfp6", torch.float16, False)],
+)
+def test_the_image_and_the_joint_blocks_send_operands(monkeypatch, backend, dtype, sent):
     """Both get the RoPE tables' pairs and may take the packed path; the text blocks run whole on every rank."""
     from xfuser.model_executor.layers import flux3_mxfp6_wire
 
@@ -137,10 +140,12 @@ def test_the_image_and_the_joint_blocks_send_operands(monkeypatch, serves):
 
     def grouped(attn, hidden_states, norm_rope, *, attention_kwargs, operands, **kwargs):
         batch, rows = hidden_states.shape[:2]
-        calls.append((attn, operands(batch, rows, attention_kwargs) is not None))
-        return torch.zeros(batch, attn.heads, rows, 128)
+        calls.append((attn, operands is not None and operands(batch, rows, attention_kwargs) is not None))
+        return torch.zeros(batch, attn.heads, rows, 128, dtype=hidden_states.dtype)
 
-    monkeypatch.setattr(flux3_mxfp6_wire, "serves", lambda backend: serves)
+    # The stage's backend and not the runtime's decides.
+    monkeypatch.setattr(transformer_flux3.xFuserFlux3AttnProcessor, "_backend", lambda self: backend)
+    monkeypatch.setattr(flux3_mxfp6_wire, "serves", lambda backend: backend == "mxfp6")
     monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", grouped)
     monkeypatch.setattr(transformer_flux3, "attention", lambda query, key, value, **kwargs: query)
     monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
@@ -150,12 +155,22 @@ def test_the_image_and_the_joint_blocks_send_operands(monkeypatch, serves):
     runtime = SimpleNamespace(get_cross_attention_backend=lambda: None, increment_step_counter=lambda: None)
     monkeypatch.setattr(transformer_flux3, "get_runtime_state", lambda: runtime)
     monkeypatch.setitem(globals(), "IMAGE_GRID", (8, 16))
+    wrapper.to(dtype)
+    for module in wrapper.modules():
+        if isinstance(module, torch.nn.RMSNorm):
+            module.float()
     with torch.no_grad():
-        wrapper(**_inputs())
+        wrapper(**{k: v.to(dtype) if torch.is_tensor(v) and v.is_floating_point() else v for k, v in _inputs().items()})
 
     blocks = (*wrapper.mode_blocks["image"], *wrapper.single_transformer_blocks)
-    sent = {id(attn): taken for attn, taken in calls}
-    assert [sent[id(block.attn)] for block in blocks] == [serves] * len(blocks)
+    taken = dict((id(attn), taken) for attn, taken in calls)
+    assert [taken[id(block.attn)] for block in blocks] == [sent] * len(blocks)
+
+
+def test_the_sdma_processor_has_the_ranks_agree_on_the_operands():
+    from xfuser.model_executor.layers import flux3_mxfp6_wire
+
+    assert transformer_flux3.xFuserFlux3SdmaAttnProcessor.sdma_resolve is flux3_mxfp6_wire.resolve
 
 
 def _sdma_blocks():

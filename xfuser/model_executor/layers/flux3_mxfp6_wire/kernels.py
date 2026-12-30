@@ -36,6 +36,7 @@ from xfuser.model_executor.layers.flux3_mxfp6_wire.layout import K_REC, V_REC, V
 
 F32, BF16, I32, I64, I8, Vec = fx.Float32, fx.BFloat16, fx.Int32, fx.Int64, fx.Int8, fx.Vector
 THREADS, CHUNK = 256, 64  # lanes of a workgroup, rows of a head it takes
+HINTS = {"waves_per_eu": 3}  # the registers of a wave then hold the kernels without a spill
 Q_MULTIPLIER = D**-0.5 * math.log2(math.e)  # the attention's exponent is base 2: the softmax scale goes into Q
 NOWHERE = 0x7FFFFFF0  # a byte offset past every buffer: such a store does nothing
 
@@ -113,13 +114,8 @@ def _v_record(base, at, scales_at, frame, tid, load):
     _store_byte(base, scales_at + (frame >> 1) * V_SREC + odd * 256 + place * 4 + group, exponent)
 
 
-def _launcher(launch, waves):
-    launch.compile_hints = {"waves_per_eu": waves}
-    return launch
-
-
 @functools.lru_cache(maxsize=None)
-def _pack_launcher(rows: int, heads: int, world: int, eps: float, waves: int = 3):
+def _pack_launcher(rows: int, heads: int, world: int, eps: float):
     L = Layout(rows, heads, world)
     G, WHOLE, TAIL = world * heads, L.records * 2, L.tail
 
@@ -232,7 +228,8 @@ def _pack_launcher(rows: int, heads: int, world: int, eps: float, waves: int = 3
             grid=(G * cdiv(rows, CHUNK), 1, 1), block=(THREADS, 1, 1), stream=stream
         )
 
-    return _launcher(launch, waves)
+    launch.compile_hints = HINTS
+    return launch
 
 
 def _halves(values):
@@ -240,7 +237,7 @@ def _halves(values):
 
 
 @functools.lru_cache(maxsize=None)
-def _tail_launcher(rows: int, heads: int, world: int, groups: int, waves: int = 3):
+def _tail_launcher(rows: int, heads: int, world: int, groups: int):
     L = Layout(rows, heads, world)
     TAIL, TOKENS, FIRST = L.tail, world * L.tail, world * L.records * 128
     by_rank, by_head, _ = L.steps["tail"]
@@ -279,7 +276,8 @@ def _tail_launcher(rows: int, heads: int, world: int, groups: int, waves: int = 
     def launch(inbox: fx.Tensor, stream: fx.Stream):
         kernel(inbox).launch(grid=(groups * heads * CHUNKS, 1, 1), block=(THREADS, 1, 1), stream=stream)
 
-    return _launcher(launch, waves)
+    launch.compile_hints = HINTS
+    return launch
 
 
 def pack(qkv, image, inbox, wq, wk, rope, *, heads: int, world: int, rank: int, eps: float) -> None:

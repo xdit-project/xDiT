@@ -34,7 +34,7 @@ class Layout:
         self.sequence = world * rows
         self.all_records = cdiv(self.sequence, TILE)
         r, h = self.records, heads
-        self.stage, self.stage_bytes = self._place(
+        self.part = dict(  # the bytes of a rank's part for a peer
             q=rows * h * Q_ROW,
             qs=rows * h * SCALE_ROW,
             k=h * r * K_REC,
@@ -42,13 +42,14 @@ class Layout:
             vs=h * r * V_SREC,
             tail=h * 2 * self.tail * D * 2,
         )
+        self.stage, self.stage_bytes = self._place(**self.part)
         self.inbox, self.inbox_bytes = self._place(
             q=self.sequence * h * Q_ROW,
             qs=cdiv(self.sequence, 256) * 256 * h * SCALE_ROW,  # the attention reads whole tiles of 256 queries
             k=h * self.all_records * K_REC,
             v=h * self.all_records * V_REC,
             vs=h * self.all_records * V_SREC,
-            tail=world * h * 2 * self.tail * D * 2,
+            tail=world * self.part["tail"],
         )
 
     @staticmethod
@@ -77,24 +78,20 @@ class Layout:
 
     def copies(self, sender: int, receiver: int) -> List[Tuple[int, int, int]]:
         """[(byte in the sender's image, byte in the receiver's inbox, bytes)] of what `sender` sends `receiver`."""
-        r, h, found = self.records, self.heads, []
-        whole = {"q": self.rows * h * Q_ROW, "qs": self.rows * h * SCALE_ROW}
-        whole["tail"] = h * 2 * self.tail * D * 2
-        per_head = {"k": r * K_REC, "v": r * V_REC, "vs": r * V_SREC}
+        found = []
         for piece in PIECES:
             by_rank, by_head, by_head_here = self.steps[piece]
             src, dst = receiver * self.stage_bytes + self.stage[piece], self.inbox[piece] + sender * by_rank
-            if piece in whole:
-                found.append((src, dst, whole[piece]))
+            if piece in ("q", "qs", "tail"):  # all heads of a token side by side
+                found.append((src, dst, self.part[piece]))
                 continue
             # The last byte of a K record is the next token's first exponent: a rank fills the byte before its first
             # record and leaves its last one to the next rank.
             before = int(piece == "k" and sender > 0)
             after = int(piece == "k" and sender < self.world - 1)
-            for i in range(h):
-                found.append(
-                    (src + i * by_head_here - before, dst + i * by_head - before, per_head[piece] + before - after)
-                )
+            for i in range(self.heads):
+                at = src + i * by_head_here - before, dst + i * by_head - before
+                found.append((*at, by_head_here + before - after))
         return [c for c in found if c[2]]
 
 

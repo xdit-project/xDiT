@@ -205,6 +205,20 @@ class _WholeGroups(ulysses.GroupFormat):
         return torch.zeros(1, heads, world * rows, 2, dtype=torch.bfloat16)
 
 
+def test_a_group_format_has_no_own_region_in_a_capture_that_no_call_came_before(fake, monkeypatch):
+    """The buffers are allocated and mapped outside a capture, by a first call."""
+    transport, group = fake(0)
+    ulysses.register_packed_format("test-first-call", _WholeGroups(transport.log, False))
+    wire = ulysses.PackedWire("test-first-call")
+    exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [1, 1, 1], [(0, 0)] * 3, 1, wire)
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+    monkeypatch.setattr(ulysses, "_capturable", lambda group, exchange: "ulysses_inbox" in transport.buffers)
+    with pytest.raises(NotImplementedError):
+        ulysses.own_region(group, exchange, 0)
+    transport.buffer("ulysses_inbox", 4096), transport.buffer("ulysses_outbox", 4096)
+    assert len(ulysses.own_region(group, exchange, 0)) == 100
+
+
 @pytest.mark.parametrize("completes", [False, True])
 def test_a_group_format_sends_each_group_in_one_image(fake, monkeypatch, completes):
     """One send a group, at the format's ranges; its own part is the producer's. A format that completes the operands

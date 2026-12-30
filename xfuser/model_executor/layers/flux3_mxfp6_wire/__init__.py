@@ -7,13 +7,14 @@ MXFP6 attention converts them on the receiver. All of it can happen before the s
     as MXFP6    projection | norm, RoPE, convert, pack | send, 0.9 bytes a value | wait | rest of the rows  | attention
 
 The projection may come from any linear. A head group's operands are those AITER's own quantizers make, up to the order
-of the keys (`layout.py`) and the roundings of today's path to bf16, which the fused kernel leaves out.
+of the keys (`layout.py`) and the roundings of today's path to bf16, which the fused kernel leaves out. AITER's
+attention, where it converts K itself, first takes K's mean over all tokens from K if that mean is large. A sender does
+not have all tokens: K goes as it is, as on Attention A2A.
 """
 
 import torch
 
 from xfuser.config.attention_a2a import AttentionA2AConfig
-from xfuser.core.attention import requirements
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed.runtime_state import get_runtime_state
 from xfuser.core.distributed.sdma import ulysses
@@ -114,11 +115,7 @@ def resolve() -> None:
     global _available
     if _available is not None or not _wanted(None):
         return
-    why = None
-    if requirements.device_arch().split(":")[0] != "gfx950":
-        why = "needs gfx950"
-    elif load_module(_KERNELS) is None:
-        why = import_failure_reason(_KERNELS)
+    why = None if load_module(_KERNELS) is not None else import_failure_reason(_KERNELS)
     reasons = [reason for reason in usp_sdma.on_every_rank(why) if reason is not None]
     _available = not reasons
     if reasons:
@@ -146,8 +143,7 @@ def operands(attn, rope, batch, rows, attention_kwargs):
     `serves` says so: None for a call that sends its values as they are."""
     weights = [_rmsnorm_weight(norm, D) for norm in (attn.norm_q, attn.norm_k)]
     if (
-        rope is None
-        or rope.shape[1] != D // 2
+        rope.shape[1] != D // 2
         or (attention_kwargs or {}).get("valid_kv_len") is not None  # a padded sequence
         or batch != 1
         or rows < TILE

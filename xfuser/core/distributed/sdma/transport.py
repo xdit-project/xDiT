@@ -14,8 +14,8 @@ the per-call host work is one loop in C.
 A group issues its sends in one of two ways, fixed when it is created
 (`group_for`). From the host, the default: ROCr queues the copies, and a kernel
 on the compute stream releases the trigger they wait for. Or by a kernel
-(`kernel_issue`): a kernel on the compute stream, one thread per peer, or one
-wave for a route of many copies, writes the copy commands into SDMA queues of
+(`kernel_issue`): a kernel on the compute stream, one thread per peer, or 64
+for a route of many copies, writes the copy commands into SDMA queues of
 this process's own, one per engine, and starts them. Nothing is queued from the
 host then, so a CUDA graph that captured the call replays it, and a send costs
 no host work. At the end of such a call the stream waits until the engines have
@@ -91,7 +91,7 @@ KERNEL_ISSUE_ARCHS = ("gfx942", "gfx950")
 _SLOTS = 4
 _INITIAL_COPIES = 256  # signals per slot to start with; a slot grows when a call needs more
 _TRIGGERS = 32  # sends per call (kTriggers in transport.hip)
-_FEW_COPIES = 8  # a peer: up to here one thread issues them faster than a wave (transport.hip's issue_many)
+_FEW_COPIES = 8  # a peer: up to here one thread issues them faster than 64 (transport.hip's issue_many)
 _CHANNELS = 64
 MAX_FLAGS_PER_WAIT = 64
 # The tag of a kernel-issued call's wait for its own sends (Call.end).
@@ -718,8 +718,8 @@ class Plan:
     `copies[i]` lists peer `g.peers[i]`'s copies as (source offset, destination address,
     bytes); `flags[i]` is the address of the flag word set behind them. With `flags=None` the
     plan writes no flags, for copies that a later plan's flag on the same engines covers. A kernel
-    that issues a plan of more than `_FEW_COPIES` a peer writes their commands with a wave's lanes,
-    not one after the other.
+    that issues a plan of more than `_FEW_COPIES` a peer writes their commands side by side, not one
+    after the other.
     """
 
     def __init__(self, g: PeerGroup, copies, flags):

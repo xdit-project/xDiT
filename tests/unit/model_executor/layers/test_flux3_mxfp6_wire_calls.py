@@ -16,10 +16,9 @@ F6F6 = AttentionBackendType.AITER_F6F6
 def run(monkeypatch):
     """A run whose calls may send operands; a test changes one thing in it."""
     runtime = SimpleNamespace(attention_backend=F6F6, fp8_comms=None)
-    state = SimpleNamespace(runtime=runtime, arch="gfx950:sramecc+", kernels=object(), issued=True, others=[None])
+    state = SimpleNamespace(runtime=runtime, kernels=object(), issued=True, others=[None])
     monkeypatch.setattr(wire, "_available", None)
     monkeypatch.setattr(wire, "get_runtime_state", lambda: runtime)
-    monkeypatch.setattr(wire.requirements, "device_arch", lambda: state.arch)
     monkeypatch.setattr(wire, "load_module", lambda name: state.kernels)
     monkeypatch.setattr(wire, "import_failure_reason", lambda name: "not installed")
     monkeypatch.setattr(wire.usp_sdma, "kernel_issued", lambda: state.issued)
@@ -29,7 +28,6 @@ def run(monkeypatch):
 
 CHANGES = {
     "none": (lambda run: None, True),
-    "another GPU": (lambda run: setattr(run, "arch", "gfx942"), False),
     "no kernels": (lambda run: setattr(run, "kernels", None), False),
     "no kernels on another rank": (lambda run: setattr(run, "others", ["not installed"]), False),
     "sends from the host": (lambda run: setattr(run, "issued", False), False),
@@ -60,7 +58,6 @@ CALLS = {
     "a whole sequence": ({}, True),
     "tokens a sparse attention would compute exactly": ({"attention_kwargs": {"exact_kv_tokens": torch.ones(3)}}, True),
     "a padded sequence": ({"attention_kwargs": {"valid_kv_len": 1000}}, False),
-    "no table of pairs": ({"rope": None}, False),
     "other heads": ({"rope": torch.zeros(256, 32, 2)}, False),
     "a batch": ({"batch": 2}, False),
     "too few rows": ({"rows": 127}, False),
@@ -74,7 +71,19 @@ CALLS = {
 def test_a_call_that_the_operands_cannot_hold_sends_its_values(call):
     changed, taken = CALLS[call]
     arguments = {"attn": _attention(), "rope": torch.zeros(256, wire.D // 2, 2), "batch": 1, "rows": 256}
-    assert (wire.operands(**{**arguments, "attention_kwargs": None, **changed}) is not None) is taken
+    call = {**arguments, "attention_kwargs": None, **changed}
+    assert (wire.operands(**call) is not None) is taken
+    with torch.enable_grad():
+        assert wire.operands(**call) is None, "the kernel has no gradient"
+
+
+def test_head_groups_of_a_size_complete_in_one_launch(monkeypatch):
+    launches = []
+    kernels = SimpleNamespace(convert_tail=lambda region, **kwargs: launches.append((region.tolist(), kwargs)))
+    monkeypatch.setattr(wire, "require_aiter", lambda name: kernels)
+    wire._Operands().complete(4116, (3, 3, 2), 4, torch.arange(3).split(1))
+    shape = {"rows": 4116, "world": 4}
+    assert launches == [([0], {**shape, "heads": 3, "groups": 2}), ([2], {**shape, "heads": 2, "groups": 1})]
 
 
 @torch.no_grad()

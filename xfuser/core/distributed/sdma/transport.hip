@@ -18,7 +18,7 @@
 // completion signal of the call's slot, so the slot always knows how many its call used.
 //
 // That is a plan issued from the host (sx_plan_issue). A kernel can issue it instead
-// (sx_plan_launch): on the compute stream, one thread per peer (one wave for a plan of many
+// (sx_plan_launch): on the compute stream, one thread per peer (64 for a plan of many
 // copies), it writes the copy packets, and a fence packet that sets the flag word, into an SDMA
 // queue of this process's own on the peer's engine (sx_rings_create) and rings its doorbell. The
 // host queues nothing, so a captured graph replays the send. Built only where the KFD thunk is at
@@ -313,6 +313,52 @@ __device__ inline void ring_put(const Ring& r, uint64_t& at, uint32_t word) {
   at += 4;
 }
 
+// A fence packet that writes 1 to `address`.
+__device__ inline void ring_set_fence(const Ring& r, uint64_t at, uint64_t address) {
+  ring_set(r, at, kOpFence);
+  ring_set(r, at + 4, (uint32_t)address);
+  ring_set(r, at + 8, (uint32_t)(address >> 32));
+  ring_set(r, at + 12, 1);
+}
+
+// Reserves `need` bytes of a ring for a block and returns where its reservation begins. Packets never
+// straddle the ring's end: zero words, which the engine skips, pad up to it (`pad` bytes, before the packets).
+__device__ inline uint64_t ring_reserve(const Ring& r, uint64_t need, uint64_t& pad) {
+  uint64_t base = __hip_atomic_load(r.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  // An older read index is safe: it only grows.
+  const uint64_t bound = __hip_atomic_load(r.state + 2, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  uint64_t end;
+  do {
+    uint64_t offset = base & (kRingBytes - 1);
+    pad = offset + need > kRingBytes ? kRingBytes - offset : 0;
+    end = base + pad + need;
+  } while (!__hip_atomic_compare_exchange_strong(r.state, &base, end, __ATOMIC_RELAXED, __ATOMIC_RELAXED,
+                                                 __HIP_MEMORY_SCOPE_SYSTEM));
+  // The engine must have read what this overwrites, and has unless it is a ring behind.
+  if (end - bound >= kRingBytes) {
+    uint64_t read;
+    while (end - (read = __hip_atomic_load(r.rptr, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) >= kRingBytes)
+      __builtin_amdgcn_s_sleep(2);
+    __hip_atomic_store(r.state + 2, read, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  }
+  return base;
+}
+
+// How far the reservations of a ring are handed to the engine.
+__device__ inline uint64_t ring_handed_over(const Ring& r) {
+  return __hip_atomic_load(r.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+}
+
+// Hands [base, end) to the engine once every earlier reservation on the ring has been. `handed` is a
+// value of `ring_handed_over` read at any time after the reservation: it is `base` once every earlier
+// block is through, and stays so until this one is.
+__device__ inline void ring_hand_over(const Ring& r, uint64_t base, uint64_t end, uint64_t handed) {
+  for (; handed != base; handed = ring_handed_over(r)) __builtin_amdgcn_s_sleep(1);
+  __hip_atomic_store(r.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+  __hip_atomic_store(r.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+  __hip_atomic_store(r.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+}
+
 // Issues a plan from the compute stream, a block of one thread per peer, so the peers are
 // issued side by side and no wave holds two threads that wait on different rings. A block
 // reserves room in its peer's ring, writes the copy packets and the fence that sets the
@@ -331,23 +377,8 @@ __global__ void issue_plan(const IssuePeer* peers, const IssueCopy* copies, uint
   const uint64_t own_flag = own ? own + 4ull * i : 0;
   const uint64_t need = 28ull * p.packets + (flag ? 16 : 0) + (own_flag ? 16 : 0);
   if (need == 0) return;
-  // Packets never straddle the ring's end: zero words, which the engine skips, pad up to it.
-  uint64_t base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-  uint64_t pad, end;
-  do {
-    uint64_t offset = base & (kRingBytes - 1);
-    pad = offset + need > kRingBytes ? kRingBytes - offset : 0;
-    end = base + pad + need;
-  } while (!__hip_atomic_compare_exchange_strong(p.ring.state, &base, end, __ATOMIC_RELAXED, __ATOMIC_RELAXED,
-                                                 __HIP_MEMORY_SCOPE_SYSTEM));
-  // The engine must have read what this overwrites, and has unless it is a ring behind.
-  if (end - __hip_atomic_load(p.ring.state + 2, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) >= kRingBytes) {
-    uint64_t read;
-    while (end - (read = __hip_atomic_load(p.ring.rptr, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) >= kRingBytes)
-      __builtin_amdgcn_s_sleep(2);
-    __hip_atomic_store(p.ring.state + 2, read, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-  }
-  uint64_t at = base;
+  uint64_t pad, at = ring_reserve(p.ring, need, pad);
+  const uint64_t base = at;
   for (uint64_t b = 0; b < pad; b += 4) ring_put(p.ring, at, 0);
   for (uint32_t c = 0; c < p.count; ++c) {
     const IssueCopy copy = copies[p.first + c];
@@ -363,89 +394,41 @@ __global__ void issue_plan(const IssuePeer* peers, const IssueCopy* copies, uint
       ring_put(p.ring, at, (uint32_t)(dst >> 32));
     }
   }
-  if (flag) {
-    ring_put(p.ring, at, kOpFence);
-    ring_put(p.ring, at, (uint32_t)flag);
-    ring_put(p.ring, at, (uint32_t)(flag >> 32));
-    ring_put(p.ring, at, 1);
-  }
-  if (own_flag) {
-    ring_put(p.ring, at, kOpFence);
-    ring_put(p.ring, at, (uint32_t)own_flag);
-    ring_put(p.ring, at, (uint32_t)(own_flag >> 32));
-    ring_put(p.ring, at, 1);
-  }
-  while (__hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM) != base)
-    __builtin_amdgcn_s_sleep(1);
-  __hip_atomic_store(p.ring.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
-  __hip_atomic_store(p.ring.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
-  __hip_atomic_store(p.ring.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
+  if (flag) ring_set_fence(p.ring, at, flag);
+  if (own_flag) ring_set_fence(p.ring, at + (flag ? 16 : 0), own_flag);
+  ring_hand_over(p.ring, base, base + pad + need, ring_handed_over(p.ring));
 }
 
-// A fence packet that writes 1 to `address`.
-__device__ inline void ring_set_fence(const Ring& r, uint64_t at, uint64_t address) {
-  ring_set(r, at, kOpFence);
-  ring_set(r, at + 4, (uint32_t)address);
-  ring_set(r, at + 8, (uint32_t)(address >> 32));
-  ring_set(r, at + 12, 1);
-}
+// issue_plan for a plan of many copies, whose reads of the plan, uncached memory, one after the other
+// would be most of its time. A block has a thread for each packet of its peer, up to kThreads: thread c
+// reads packet c and writes its command, all at once. The first thread reserves the room, writes the
+// fences and hands the commands over, as issue_plan does. For a few copies issue_plan is the faster one.
+constexpr int kThreads = 64;
 
-// The first lane's `v`, for every lane of the wave.
-__device__ inline uint64_t from_first_lane(uint64_t v) {
-  return (uint64_t)(uint32_t)__builtin_amdgcn_readfirstlane((int)(v >> 32)) << 32 |
-         (uint32_t)__builtin_amdgcn_readfirstlane((int)v);
-}
-
-// issue_plan for a plan of many copies, whose reads of the plan, uncached memory, one after the
-// other would be most of its time. A block is one wave (64 lanes on every GPU this is built for):
-// lane c reads packet c of its peer and writes its command, all lanes at once. What does not depend
-// on each other is read together: the peer and its packets, and the three words of the ring's
-// state. The first lane reserves the room, writes the fences and hands the commands over, as
-// issue_plan does; the release waits for the wave's stores, so also for the other lanes' commands.
-// For a few copies issue_plan is the faster one.
-constexpr int kLanes = 64;
-
-__launch_bounds__(kLanes) __global__ void issue_many(const IssuePeer* peers, const IssueCopy* packets,
-                                                     uint32_t stride, uint64_t src_base, int drop, uint64_t scratch,
-                                                     uint64_t own) {
+__launch_bounds__(kThreads) __global__ void issue_many(const IssuePeer* peers, const IssueCopy* packets,
+                                                       uint32_t stride, uint64_t src_base, int drop, uint64_t scratch,
+                                                       uint64_t own) {
   const int i = blockIdx.x;
-  const uint32_t lane = threadIdx.x;
+  const uint32_t thread = threadIdx.x;
   const IssueCopy* mine = packets + (uint64_t)stride * i;
   IssueCopy copy = {0, 0, 0};
-  if (lane < stride) copy = mine[lane];
+  if (thread < stride) copy = mine[thread];
   const IssuePeer p = peers[i];
   const uint64_t flag = i == drop ? scratch : p.flag;
   const uint64_t own_flag = own ? own + 4ull * i : 0;
   const uint64_t need = 28ull * p.packets + (flag ? 16 : 0) + (own_flag ? 16 : 0);
   if (need == 0) return;
-  uint64_t base = 0, pad = 0, handed = 0;
-  if (lane == 0) {
-    base = __hip_atomic_load(p.ring.state, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-    // An older value of either is safe: the read index only grows, and the index handed over
-    // is this block's base once every earlier block is through, and stays so until this one is.
-    handed = __hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-    const uint64_t bound = __hip_atomic_load(p.ring.state + 2, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-    uint64_t end;
-    do {
-      uint64_t offset = base & (kRingBytes - 1);
-      pad = offset + need > kRingBytes ? kRingBytes - offset : 0;
-      end = base + pad + need;
-    } while (!__hip_atomic_compare_exchange_strong(p.ring.state, &base, end, __ATOMIC_RELAXED, __ATOMIC_RELAXED,
-                                                   __HIP_MEMORY_SCOPE_SYSTEM));
-    // The engine must have read what this overwrites, and has unless it is a ring behind.
-    if (end - bound >= kRingBytes) {
-      uint64_t read;
-      while (end - (read = __hip_atomic_load(p.ring.rptr, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM)) >= kRingBytes)
-        __builtin_amdgcn_s_sleep(2);
-      __hip_atomic_store(p.ring.state + 2, read, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-    }
+  __shared__ uint64_t reserved[2];  // where the room begins, and its padding
+  uint64_t handed = 0;
+  if (thread == 0) {
+    reserved[0] = ring_reserve(p.ring, need, reserved[1]);
+    handed = ring_handed_over(p.ring);
   }
-  base = from_first_lane(base);
-  pad = from_first_lane(pad);
-  for (uint64_t b = 4ull * lane; b < pad; b += 4ull * kLanes) ring_set(p.ring, base + b, 0);
-  const uint64_t start = base + pad;
-  for (uint64_t c = lane; c < p.packets; c += kLanes) {
-    if (c >= kLanes) copy = mine[c];
+  __syncthreads();
+  const uint64_t base = reserved[0], pad = reserved[1], start = base + pad;
+  for (uint64_t b = 4ull * thread; b < pad; b += 4ull * kThreads) ring_set(p.ring, base + b, 0);
+  for (uint64_t c = thread; c < p.packets; c += kThreads) {
+    if (c >= kThreads) copy = mine[c];
     const uint64_t src = src_base + copy.src_offset, at = start + 28ull * c;
     ring_set(p.ring, at, kOpCopy);  // sub-op 0: linear
     ring_set(p.ring, at + 4, (uint32_t)(copy.bytes - 1));
@@ -456,21 +439,12 @@ __launch_bounds__(kLanes) __global__ void issue_many(const IssuePeer* peers, con
     ring_set(p.ring, at + 24, (uint32_t)(copy.dst >> 32));
   }
   const uint64_t fences = start + 28ull * p.packets;
-  if (lane == 0) {
+  if (thread == 0) {
     if (flag) ring_set_fence(p.ring, fences, flag);
     if (own_flag) ring_set_fence(p.ring, fences + (flag ? 16 : 0), own_flag);
   }
   __syncthreads();
-  if (lane == 0) {
-    const uint64_t end = start + need;
-    while (handed != base) {
-      __builtin_amdgcn_s_sleep(1);
-      handed = __hip_atomic_load(p.ring.state + 1, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-    }
-    __hip_atomic_store(p.ring.wptr, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
-    __hip_atomic_store(p.ring.doorbell, end, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
-    __hip_atomic_store(p.ring.state + 1, end, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-  }
+  if (thread == 0) ring_hand_over(p.ring, base, start + need, handed);
 }
 
 // Opens the KFD thunk linked into this library and finds the local GPU's node in it.
@@ -893,7 +867,7 @@ int sx_plan_launch(int id, uint64_t src_base, hipStream_t stream, uint64_t own) 
   const IssuePeer* peers = (const IssuePeer*)plan.issue;
   const IssueCopy* copies = (const IssueCopy*)(peers + n);
   if (plan.many)
-    hipLaunchKernelGGL(issue_many, dim3(n), dim3(kLanes), 0, stream, peers, copies, plan.stride, src_base, drop,
+    hipLaunchKernelGGL(issue_many, dim3(n), dim3(kThreads), 0, stream, peers, copies, plan.stride, src_base, drop,
                        (uint64_t)g_scratch, own);
   else
     hipLaunchKernelGGL(issue_plan, dim3(n), dim3(1), 0, stream, peers, copies, src_base, drop, (uint64_t)g_scratch,

@@ -113,7 +113,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       2. an abbreviation of the flag of a forced setting: a reason;
       3. for B: `gemm_quantization` `none` in both lists: no reason, although the parser converts the value to an
          object (instance_a_3_4.md: 3.4.3.1.1); `cross_attention_backend` in
-         `expected_fields` and in no flag list: no reason; an `args` key `cross-attention-backend`: a reason.
+         `expected_fields` and in no flag list: no reason; an `args` key `cross-attention-backend` with another backend than the cross-attention backend of B: a reason.
    3. `pre_build_support_facts()` and `support_facts()` with the registry of xDiT: a dense backend without a
       fallback (`sdpa_efficient`,
       [spec.py:30-37](../../../../xfuser/core/attention/backends/sdpa/spec.py#L30-L37)); a backend that declares a

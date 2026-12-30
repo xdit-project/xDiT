@@ -311,6 +311,7 @@ These files contain binding statements and other up-to-date information.
 11. files_new.md: the JSON text that the harness writes and reads, the records of the rank logs (keys,
     JSON types and absent fields), and the data files of a call: names, content, and the permitted types of the inputs.
 12. processes_new.md: up-to-date statements related to the scope of [processes.md](processes.md): the command that starts the ranks, its print, and the time limits on top of torchrun.
+13. [instance_b_new.md](instance_b_new.md): up-to-date statements related to the scope of [instance_b.md](instance_b.md): the xDiT settings that only B gets, the blocked vendor packages and the matrix precision, the field `reference` of the rank input, the mantissa rule in the code, the weight cast, and how A and B get the same ranks and the same cases.
 
 ### 6.3. Outdated files
 
@@ -318,7 +319,7 @@ These files contains no binding statements and serves as a hint and design direc
 
 Exception: the files of item: 6.3.4-6.3.5, 6.3.9 are the design basis of the implementation plan. They apply unless they contradict an authoritative document of plan.md: 1.1. For a contradiction, plan.md: 1.2 applies.
 
-1. [instance_b.md](instance_b.md): what B does differently from A: the changes of the settings, attention backends,
+1. instance_b.md: what B does differently from A: the changes of the settings, attention backends,
    the casts, the dtype audit, the cast of the inputs of A, the deletion of the dumps of B.
 2. [checks.md](checks.md): the checks of the test function and the metric definitions.
 3. [statuses.md](statuses.md): the statuses, their classes and transitions, and how the statuses of all ranks give

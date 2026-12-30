@@ -158,3 +158,11 @@ These limitations have no future work item. Follow a title for the full descript
 ## 67 [A tensor subclass that rejects property reads (`__torch_function__`) can end the rank during fidelity comparison](known_limitations/67.md)
 
 ## 68 [A failed `torch.save()` can keep tensor storages in memory until garbage collection (mixed dtypes, unpicklable objects)](known_limitations/68.md)
+
+## 69 [Chroma, Krea2 and MiniMax-H3 models reject the default backend `sdpa_efficient`, so B crashes after A ran](known_limitations/69.md)
+
+## 70 [With the reference dtype `float16`, `bfloat16` values above 65504 become `inf` in B, and NaN can follow](known_limitations/70.md)
+
+## 71 [The weight cast of B separates weights that share a storage, so B needs more memory (fused Q, K and V projections)](known_limitations/71.md)
+
+## 72 [The weight cast of B misses tensors in closures, sets, `__slots__` and module globals (B can compute with less precision)](known_limitations/72.md)

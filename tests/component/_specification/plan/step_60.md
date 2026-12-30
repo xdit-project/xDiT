@@ -37,7 +37,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    5. **Size.** A rank input above `MAX_ARG_STRLEN`: a nonzero exit, and no rank log
       (su_processes.md: 18).
    6. **UNSUPPORTED instance.** A forced setting spelled with `-` in place of `_`, an abbreviation of the flag of a
-      forced setting, `profile: true`, and in B the `args` key `cross-attention-backend`
+      forced setting, `profile: true`, and in B the `args` key `cross-attention-backend` with another backend than the cross-attention backend of B
       (su_harness_tests_new_file.md: 12, 19;
       test_definition_3_2.md: 3.2.4). Each gives: the instance-level UNSUPPORTED in at least one rank log,
       `started=false world_size=<N>` in each rank log without `started=true` (RL10), `status=UNSUPPORTED case=<case_id>` for each case in each of the N rank logs, with the reason of the lowest rank that wrote the instance-level UNSUPPORTED, no other

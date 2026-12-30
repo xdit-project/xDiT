@@ -116,3 +116,18 @@ Two different Python strings can have identical default JSON encodings.
 
 1. A mapping can have duplicate keys after encoding.
 2. A flat dictionary indexed by JSON-escaped paths can silently lose a leaf.
+
+## quant-off-breaks-ci-settings.md
+
+Turning quantization off and selecting a dense backend makes 38 of 146 CI entries raise in xDiT before the load.
+
+1. Remove `use_fp8_text_encoder` and the other options that need a quantization profile.
+2. MiniMax-H3 rejects `sdpa_efficient`, but accepts `sdpa`.
+3. Sparge, Sol-Attn, VSA and BSA options stay without an effect and without a message.
+
+## list-option-changes-ranks.md
+
+A list value of an attention option can supply a parallel degree that disappears when the attention option is replaced.
+
+1. Equal parallel keys do not establish equal rank counts.
+2. Check which flags the values emit, not only the keys.

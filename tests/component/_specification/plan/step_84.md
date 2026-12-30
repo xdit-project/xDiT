@@ -1,10 +1,10 @@
-# Step 84: Limitations document (HL70) and documentation of the content identifiers (TD75.4)
+# Step 84: Limitations document ([requirements_HL.md](../requirements_HL.md): HL70) and documentation of the content identifiers ([requirements_TD.md](../requirements_TD.md): TD75.4)
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md](stage_8_wan22_and_closure.md).
 
 1. **Type and goal.** `doc`. The step writes the document of the limitations of version 1 and of the accepted
-   deviations ([requirements_HL.md](../requirements_HL.md): HL70), and it makes sure that the content identifiers of the data files are documented ([requirements_TD.md](../requirements_TD.md): TD75.4).
-2. **Prerequisites.** Step 83. Gates: Step 17 (E17.1), Step 32 (only E32.4.2.4), Step 42 (E42.6),
+   deviations (HL70), and it makes sure that the content identifiers of the data files are documented (TD75.4).
+2. **Prerequisites.** Step 83. Gates: Step 17 (E17.1), Step 32 (only E32.4.2.4 and E32.5), Step 42 (E42.6),
    Step 52 (only E52.8.1.2) and Step 80 (Q84.1-Q84.4). The step reads the answers of Q34.1, Q51.1, Q56.2
    and Q74.1 in the steps that hold them (Steps 34, 51, 56 and 74).
 3. **Target files.** The files of the answers of Q84.1, Q84.3 and Q84.4. Each modification of a document needs
@@ -12,12 +12,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
 4. **Authoritative references.**
    1. Requirements: HL70, TD75.4.
    2. Up-to-date specification: [index.md](../index.md): 2.1.3, 2.3; [files_new.md](../files_new.md): 3.1; [instance_a_2_3.md](../instance_a_2_3.md): 2.3, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4, [instance_a_6_5.md](../instance_a_6_5.md): 6.5, [instance_a_7_8.md](../instance_a_7_8.md): 7.8; [component_paths_5.md](../component_paths_5.md): 5.2.6;
-      [known_limitations.md](../known_limitations.md), the limitations and deviations that are already documented.
-   3. Handover notes: [su_index.md](../../su_index.md): 2-3; [su_instance_b.md](../../su_instance_b.md): 6, 15;
+      [known_limitations.md](../known_limitations.md) and [future_work/index_new.md](../future_work/index_new.md), the limitations and deviations that are already documented.
+   3. Handover notes: [su_index.md](../../su_index.md): 2-3; [su_instance_b.md](../../su_instance_b.md): 6;
       [su_processes.md](../../su_processes.md): 20-21; [su_unsupported.md](../../su_unsupported.md): 11; [su_future_work_index.md](../../su_future_work_index.md): 7;
       [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 1.
    4. Design basis: [prototype_changes.md](../prototype_changes.md): 3.
-   5. Entities: E17.1 (Step 17), E32.4 (Step 32), E42.6 (Step 42), E52.8 (Step 52).
+   5. Entities: E17.1 (Step 17), E32.4 and E32.5 (Step 32), E42.6 (Step 42), E52.8 (Step 52).
    6. Rules for documents: AGENTS.md, [_specification/AGENTS.md](../AGENTS.md).
 5. **Answers to single-step questions.**
    1. Q84.1: not answered (asked in Step 80).
@@ -48,9 +48,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       7. each wrong report and each deviation from a requirement that a step, a spike or a milestone found and that
          the user accepted: the facts that Steps 03, 04, 31, 41, 61 and 83 recorded; each candidate of Step 51 that
          the user closed as a limitation (Q51.1); and each answer of the user to a gate step that accepts a
-         limitation. The step texts name these points: Q34.1 (`allow_tf32` during a forward pass of one component;
-         su_instance_b.md: 15), E32.4.2.4 (IB18 with the reference
-         dtype `float16`), Q56.2 (if its answer makes a point a responsibility of the user) and Q74.1 (if its answer
+         limitation. The step texts name these points: E32.4.2.4 (IB18 with the reference
+         dtype `float16`; known_limitations.md: 70), Q34.1 (IB10.1 for the model VDN-H3; future_work/index_new.md: 4), E32.5 (IB10, IB40 and HL120 for an option inside a value; future_work/index_new.md: 7), Q56.2 (if its answer makes a point a responsibility of the user) and Q74.1 (if its answer
          gives the pytest version only documentation);
       8. the responsibilities of the user, if the answer of Q84.2 includes them.
    2. An entry states the limitation and refers to the requirement or the section that defines it. It holds no

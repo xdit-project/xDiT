@@ -48,7 +48,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. **Expected settings of B** (su_harness_tests_new_file.md: 19;
       test_definition_3_2.md: 3.2.4): with the settings of layer 3 (Step 33),
       `gemm_quantization` `none` and a removed `cross_attention_backend` give no UNSUPPORTED; an `args` key
-      `cross-attention-backend` gives the instance-level UNSUPPORTED.
+      `cross-attention-backend` with another backend than the cross-attention backend of B gives the instance-level UNSUPPORTED.
    3. **Dtype audit** (su_harness_tests_new_file.md: 12; su_instance_b.md: 17):
       in a full run of B, the output of the ranks has the warning of E42.6 for the operation of the fake component that
       E46.4 defines, and no warning for an operation of the harness: the saves, the reads, the casts, the comparisons,

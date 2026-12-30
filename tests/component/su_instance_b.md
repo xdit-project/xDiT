@@ -8,12 +8,7 @@ Coverage: [requirements_IB.md](_specification/requirements_IB.md): IB10-IB80, [r
 RL100 (a reference to [instance_a_7.md](_specification/instance_a_7.md): 7, which describes the replays of the inputs of A; [instance_b.md](_specification/instance_b.md) describes
 the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD.md): FD30.1 and FD30.4 (the cast of the inputs of A).
 
-1. Default backends: IB80 makes `sdpa_efficient` the default self-attention backend of B. If
-   the user sets the cross-attention backend of B, B passes it to xDiT. Otherwise B removes `cross_attention_backend`
-   from its xDiT settings, also when the entry of A sets it, so xDiT uses the self-attention backend of B also for
-   cross-attention. instance_b.md: 3.2 (open question) and instance_b.md: 3.3 (`sdpa_math` for cross-attention) change. The memory
-   estimate in [bugs.md](bugs.md): 20 is for `SDPA_MATH`, so it does not apply to
-   this default.
+1. (Empty.)
 2. instance_b.md: 3.1.4: a validation failure ends B with ERROR_B. IB80: a backend that declares a fallback or a sparsity, or that
    xDiT reports as unavailable in B, makes B UNSUPPORTED (RL40). For a model without a separate cross-attention backend, xDiT
    rejects a cross-attention backend that passes this check
@@ -24,32 +19,15 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
    each call, with PRE_REPLAY, REPLAYED and the failure statuses REPLAY_READ_FAILED, REPLAY_CAST_FAILED,
    REPLAY_EXCEPTION and REPLAY_WRITE_FAILED. [instance_a_7_1.md](_specification/instance_a_7_1.md): 7.1, [instance_a_7_2.md](_specification/instance_a_7_2.md): 7.2, [instance_a_7_3.md](_specification/instance_a_7_3.md): 7.3 describe this replay. instance_b.md refers
    to them and describes only the cast of RL100.2 (item: 13.8, 19).
-5. instance_b.md: 4.2, 4.5: the conversion follows IB18 (the mantissa rule) and IB20.
+5. (Empty.)
 6. instance_b.md: 2.4.4: the case state records the warnings of the dtype audit. IB30: B only prints them. That they
    are not recorded is a limitation of version 1.
 7. instance_b.md: 5 (NOT_REACHED_IN_B): IB10.6, [requirements_PM.md](_specification/requirements_PM.md): PM40.4 and item: 12.
 8. Add RL120 (B deletes the data files of a DUMPED call after a settled status) and [requirements_TD.md](_specification/requirements_TD.md): TD150 (the launcher deletes the
    remaining ones).
-9. instance_b.md: 2.2: bugs.md: 5 (B keeps `gemm_config` and the advanced
-   precision targets while it sets `gemm_quantization` to `none`).
+9. (Empty.)
 10. Verify every code link again at xDiT commit `cfaab4d`. Use the statuses of [requirements_HLS.md](_specification/requirements_HLS.md): HLS17 and the terms of [index.md](_specification/index.md): 3.
-11. The parameters of B are the fields of `harness.Reference`
-    ([test_definition_4.md](_specification/test_definition_4.md): 4): `dtype`,
-    `self_attention_backend`, `cross_attention_backend`, `fidelity_check_override` and `deadlines`. The configuration
-    fixture applies the settings of B as the layer of [test_definition_3_2.md](_specification/test_definition_3_2.md): 3.2.3. The check after the parse
-    (test_definition_3_2.md: 3.2.4.3) covers all settings of this layer: list each setting of B (IB10), and
-    whether the layer of test_definition_3_2.md: 3.2.3 sets it or removes it. The configuration fixture gives these settings to the rank in the fields
-    `expected_flags` and `expected_fields` of the rank input ([instance_a_2_2.md](_specification/instance_a_2_2.md): 2.2, [instance_a_3_4.md](_specification/instance_a_3_4.md): 3.4.3). The layer of test_definition_3_2.md: 3.2.3 also
-    resets backend-specific attention options (`solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`,
-    `sparseattn_block_size`, `mha_v4_kv_splits`, `use_sparseattn_head_balance`, `use_spargeattn_head_balance`),
-    `attention_a2a`/`attention_a2a_hadamard`/`attention_a2a_output`, and `ulysses_a2a`/`ulysses_sdma_*` so B does not
-    crash in `refuse_unread_options()` or `_resolve_attention_a2a()` or run SDMA transport (IB10.5; User's decision).
-    The rank compares two parses with the same parser, so a setting whose parser converts its value needs no rule of its
-    own, for example `gemm_quantization` `none`, which the parser converts to a `GemmQuantizationSpec`
-    ([args.py:175](../../../xDiT/xfuser/config/args.py#L175-L175),
-    [gemm.py:187-190](../../../xDiT/xfuser/config/gemm.py#L187-L190)). The rank input of B also has the field
-    `reference` (`dict[str, object] | None`, validated inside `InstanceB.__init__()`; instance_a_2_2.md: 2.2): define
-    its fields, which are only the parameters of B that the rank uses. They include the reference dtype.
+11. (Empty.)
 12. RL80, RL90 and RL100 in B.
     1. B runs the comparison of [instance_a_6_2.md](_specification/instance_a_6_2.md): 6.2 on its own replay lists. Its fidelity checks use its final
        replay list. instance_b.md refers to instance_a_6.md: 6 for phase=after_run of B.
@@ -68,11 +46,11 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
     6. Calls that any rank of A marked with CASE_CALLS_MISMATCH are excluded from the list of A's calls (instance_a_6_4.md: 6.4.5; User's decision), so B does not replay potentially divergent A inputs through collectives.
 13. B shares the rank program of A ([instance_a_2_4.md](_specification/instance_a_2_4.md): 2.4). Its steps are at the extension points of instance_a_2_4.md: 2.4, in `InstanceB(ExtensionPoints)` of `harness/instance_b.py`, which imports no torch and no xfuser at
     module level ([instance_a_2_3.md](_specification/instance_a_2_3.md): 2.3.3):
-    1. `process_setup()`: the blocked vendor packages (IB10.4) and the matmul precision of IB10.1;
+    1. (Empty.)
     2. `pre_build_support_reasons(actual, facts)` and `support_reasons(config, facts)`: the reasons of IB80 using
        `SupportFacts` from `xdit_runner.py` (pre-build before `build_runner()` for explicitly named backends, and
        post-build for model-applied defaults; User's decision);
-    3. `after_load(runner)`: the cast of IB20;
+    3. (Empty.)
     4. `model_execution_context()` and `pause_audit()`: the dtype audit of IB30, entered only around
        `runner.run(input_args)` (paused inside `Capture` via `pause_audit()`) and around `target(*args, **kwargs)` in
        RL100.4 (User's decision);
@@ -93,11 +71,8 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
     instance_a_6_4.md: 6.4 describes item: 13.6-13.7 in full (instance_a_2_4.md: 2.4), so instance_b.md only
     refers to it.
 14. (Empty.)
-15. Open question for the user: xDiT sets the global `torch.backends.cuda.matmul.allow_tf32 = True` during a forward
-    pass and restores it afterwards
-    ([linear_branch.py:173-178](../../../xDiT/xfuser/model_executor/models/transformers/vdn_minimax_h3/linear_branch.py#L173-L178)).
-    In B, this breaks the full fp32 matrix precision of IB10.1 for that component.
-16. The checks of IB80 run in two stages (instance_a_3_4.md: 3.4; User's decision): pre-build via
+15. (Empty.)
+16. The checks of IB80 run in two stages ([instance_a_3_4.md](_specification/instance_a_3_4.md): 3.4; User's decision): pre-build via
     `pre_build_support_reasons(actual, pre_facts)` right after `parse_flags()` (preventing `_validate_config()` from
     crashing on blocked vendor packages such as `aiter` on MiniMax-H3 `AITER_FP8`), and post-build via
     `support_reasons(runner.config, facts)` after `build_runner()` for model-applied defaults. Both read `SupportFacts`

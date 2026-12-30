@@ -251,10 +251,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    2. Step 67:
       1. **Q67.1.** What do PM20 and PM40.4 use as the ranks when the logs of rank 0 of A and of B give different
          values of N? Evidence: HL120 requires the same N for A and B and gives the pytest part N for each instance,
-         with no rule for a difference; [su_processes.md](../../su_processes.md): 19 only recommends a
-         check in the launcher of B ("Ask the user"). [step_32.md](step_32.md): E32.5.2.2 asks where the equality of N is
-         checked; this question does not ask that point again. If the definition at the location of E32.5 also
-         answers this question, record that location as the answer.
+         with no rule for a difference. No code checks the equality of N. The only known mechanism that makes N
+         different is an xDiT option inside the value of another setting ([instance_b_new.md](../instance_b_new.md): 6.1-6.2; [future_work/index_new.md](../future_work/index_new.md): 7).
       2. **Q67.2.** In a fresh run, what is the result for a case with `pass=true` records, on all ranks or on some
          ranks? Evidence: PM30.2 skips only in rerun mode; PM40.3 fails a case with such a record and says that PM30
          skips when all rank logs have it; PI30 gives the failure text only for the partial case. A fresh run deletes

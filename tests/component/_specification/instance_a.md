@@ -2,7 +2,7 @@
 
 The rank program is the program that each rank of A and of B runs. This document describes the rank program and
 instance A. B runs the same program, with its own steps at the extension points of [instance_a_2_4.md](instance_a_2_4.md): 2.4.
-[instance_b.md](instance_b.md) describes these steps.
+[instance_b_new.md](instance_b_new.md) describes the settings of B and the steps that only B needs.
 
 ## 1. Profile of A
 

@@ -94,7 +94,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
     value are not (su_processes.md: 24).
 19. The check of the expected settings (instance_a_3_4.md: 3.4.3): an `args` key with `-` in place of `_`,
     and an abbreviation of the flag of a forced setting, give UNSUPPORTED. In B, `gemm_quantization` `none` and a
-    removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives UNSUPPORTED.
+    removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` with another backend than the cross-attention backend of B gives UNSUPPORTED.
 20. The warnings of PM85: one warning for each instance with an instance-level CRASHED or HANGED, also when the cases
     fail, and also in a rerun.
 21. Tests of [requirements_FD.md](_specification/requirements_FD.md): FD30 (the module of the data files; [instance_a_5_3.md](_specification/instance_a_5_3.md): 5.3, [instance_a_7_5.md](_specification/instance_a_7_5.md): 7.5; [su_instance_b.md](su_instance_b.md): 19):

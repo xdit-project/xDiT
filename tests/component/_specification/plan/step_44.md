@@ -1,9 +1,9 @@
-# Step 44: Overlapping and multi-dtype storages (FD30.5) and alignment warnings (FD30.4)
+# Step 44: Overlapping and multi-dtype storages ([requirements_FD.md](../requirements_FD.md): FD30.5) and alignment warnings (FD30.4)
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
 
 1. **Type and goal.** `code`. Complete `save_inputs()` of `harness/data_files.py` with the memory sharing that the
-   data files cannot keep ([requirements_FD.md](../requirements_FD.md): FD30.5): the detection of storages that overlap, and the clones for views of one storage
+   data files cannot keep (FD30.5): the detection of storages that overlap, and the clones for views of one storage
    with different dtypes. Implement `alignment_warnings()`
    (FD30.4). After this step, such inputs give a DUMPED call with warnings. Before it, they give an UNSUPPORTED call or no warning ([step_19.md](step_19.md): 6.5).
 2. **Prerequisites.** Step 16 (`device.alignment()`). Step 18 (`input_tensors()` and `rebuild_inputs()`). Step 19 (`save_inputs()`, which writes the data pointers). Step 20 (`read_inputs()`, `ReadInputs`, and
@@ -109,7 +109,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    9. No alignment check for the tensors that the cast makes (su_harness_tests_new_file.md: 21.5; instance_a_7_5.md: 7.5.2.2): the test reads an inputs
       file, calls `InstanceB.cast_inputs_of_a()` (Step 39) on the arguments of the read, and changes `data_ptrs` of the
       read so that each remainder differs. `alignment_warnings()` gives a warning for each tensor that the cast did not
-      make, and none for a tensor that the cast made.
+      make, and none for a tensor that the cast made. The test does this for a cast that changes the element size (`bfloat16` to `float32`) and for a cast that does not (`bfloat16` to `float16`).
    10. Inputs with views of one storage with two dtypes and with two storages that overlap: one call of `save_inputs()`
        returns both warnings (su_harness_tests_new_file.md: 21.6). The test of
        the records is in Step 48.

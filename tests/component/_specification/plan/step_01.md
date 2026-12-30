@@ -228,7 +228,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_0_foundation_and_disco
       2. **Q04.2.** Which xDiT settings does the spike use for B? Evidence: the sources fix the self-attention
          backend `sdpa_efficient` and the removal of `cross_attention_backend`
          (test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2, 4.3.2; IB80) and the list of the
-         settings that B resets ([su_instance_b.md](../../su_instance_b.md): 11). IB10.2, IB10.3 and
+         settings that B resets ([instance_b_new.md](../instance_b_new.md): 1.3). IB10.2, IB10.3 and
          IB10.5 name the other changes without setting names. The complete list is the shared entity E32.1
          (Step 32).
       3. **Q04.3.** How does the spike get the fp32 weights? Evidence: IB20 fixes the rule (B loads in the

@@ -44,7 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       6. su_harness_tests_new_file.md: 17: in a separate interpreter, `import harness.support` and `import harness.rank_input` load no `pytest`
          module;
       7. su_harness_tests_new_file.md: 19: an abbreviation of the flag of a forced setting gives UNSUPPORTED; in B, `gemm_quantization` `none`
-         and a removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` gives
+         and a removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` with another backend than the cross-attention backend of B gives
          UNSUPPORTED;
       8. su_harness_tests_new_file.md: 21.2: two storages that start at the same address with different dtypes;
       9. su_harness_tests_new_file.md: 21.4: each kind of value that [requirements_FD.md](../requirements_FD.md): FD30.3 does not permit gives UNSUPPORTED;

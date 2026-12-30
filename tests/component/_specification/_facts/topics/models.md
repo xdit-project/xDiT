@@ -54,3 +54,11 @@ Pipelines pass NumPy arrays and `torch.device` to `scheduler.set_timesteps()`, a
 1. A harness without `torch.device` inputs rejects the tested `set_timesteps()` arguments and those of Wan I2V.
 2. A walk restricted to plain leaves rejects the distribution in `AutoencoderKL.encode()` and `AutoencoderKLWan.encode()`.
 3. The tested Qwen3 and Mistral models returned a cache by default, unlike the tested UMT5 encoder.
+
+## legacy-wrapper-hides-modules.md
+
+The eval-mode walk of xDiT finds no module of a legacy pipeline wrapper, which SD3.5 and Lumina2 always use.
+
+1. A component search two attribute levels deep misses every weight of SD3.5 and Lumina2.
+2. A search needs three levels, or the `module` attribute of the wrapper.
+3. xDiT does not switch modules of these pipelines to eval mode.

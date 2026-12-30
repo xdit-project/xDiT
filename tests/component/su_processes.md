@@ -99,10 +99,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL120, HL130 
 18. The launcher checks the size of the `$`-escaped rank input (processes_new.md: 1.2): encoded as UTF-8, with its terminating NUL
     byte, it must not be longer than `MAX_ARG_STRLEN` (instance_a_2_2.md: 2.2.2; User's decision). A longer rank
     input is a launcher failure (TD140), because the start of the rank would fail with `E2BIG`.
-19. N of A and of B. [requirements_IB.md](_specification/requirements_IB.md): IB10 and HL120 require the same N for A and B. Each launcher computes N from the flags of its own
-    instance, and B changes only the settings of the layer of [test_definition_3_2.md](_specification/test_definition_3_2.md): 3.2.3. Recommendation: the
-    launcher of B compares its N with the `world_size` of rank 0 of A, and a difference is a launcher failure
-    (TD140). Ask the user.
+19. (Empty.)
 20. xDiT initializes the default NCCL process group without a `timeout`
     ([parallel_state.py:278-283](../../../xDiT/xfuser/core/distributed/parallel_state.py#L278-L283)), so PyTorch's
     `default_pg_nccl_timeout` (10 minutes in torch 2.13) applies, and `ProcessGroupNCCL::barrier()` ignores

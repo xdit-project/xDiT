@@ -6,8 +6,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    environment, the check for rank logs that exist, the environment of [requirements_TD.md](../requirements_TD.md): TD130, the steps of [requirements_HL.md](../requirements_HL.md): HL120 that give the
    torchrun options, N and the runner flags, and the size check of the rank input.
 2. **Prerequisites.** Steps 05 (`ci_shared.py`), 13 (E13.6), 14 (`RankInput`, `weights_only_env.py`), 23 (E23.6),
-   29 (command builder, `torchrun_grace_period()`), 32 (E32.5), 52 (E52.1, E52.5, E52.7, Q55.1, Q55.2). Step 37 (reader), if the location of
-   E32.5 gives the launcher of B the check of N against A.
+   29 (command builder, `torchrun_grace_period()`), 32 (E32.5), 52 (E52.1, E52.5, E52.7, Q55.1, Q55.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/launcher_preflight.py` (suggested).
    2. `<harness tests>/test_launcher_preflight.py` (suggested; location from Step 01).
@@ -16,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    2. Up-to-date specification: [index.md](../index.md): 4.4.1;
       [test_definition_1.md](../test_definition_1.md): 1.9.6 and [test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.5, 3.1.5.5, 3.1.6-3.1.7;
       [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1-2.2.3, 2.2.6, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.3.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.5.
-   3. Handover notes: [su_processes.md](../../su_processes.md): 1-2, 8-9, 11-12, 16-19, 21, 24;
+   3. Handover notes: [su_processes.md](../../su_processes.md): 1-2, 8-9, 11-12, 16-18, 21, 24;
       [su_xdit_changes.md](../../su_xdit_changes.md): 4, 6; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 12-13, 18.
    4. Facts and notes: [torchrun-macros-substitute.md](../_facts/torchrun-macros-substitute.md);
       [future_work/ci_refactoring.md](../future_work/ci_refactoring.md): 2.5.
@@ -88,10 +87,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    13. **Size check.** The launcher fails when the UTF-8 encoding of the `$`-escaped rank input, the last argument of the returned command, has
        `os.sysconf("SC_PAGE_SIZE") * 32` bytes or more (instance_a_2_2.md: 2.2.2;
        su_processes.md: 18).
-   14. **N of A and B.** [requirements_IB.md](../requirements_IB.md): IB10 and HL120 require the same N for A and B. The location of E32.5 says where the check
-       is. If it gives the check to the launcher of B, this step compares N with the `world_size` of rank 0 of A,
-       read with the reader of Step 37, and a difference is a launcher failure
-       (su_processes.md: 19).
+   14. **N of A and B.** [requirements_IB.md](../requirements_IB.md): IB10 and HL120 require the same N for A and B. The launcher does not
+       compare N of B with N of A ([instance_b_new.md](../instance_b_new.md): 6.2; [future_work/index_new.md](../future_work/index_new.md): 7).
    15. Implementation need: the functions of this step get the instance, `config_dir`, the xDiT settings and the
        environment mapping as arguments. Rationale: the unit tests then need no launcher process and no transport
        of E52.1.
@@ -116,7 +113,6 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    5. The torchrun options with their defaults, and `master_port` from `args`.
    6. The size check: a rank input one byte below the limit passes, and one at the limit fails; an input whose `$`
       characters cross the limit only after the escape fails.
-   7. If item: 6.14 applies: equal N passes, and a different N fails.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_launcher_preflight.py`, from the directory and with the import
       mechanism of E01.1.

@@ -1,15 +1,5 @@
 0. instances have pretty complex rules ensuring correct cross-rank behaviour. The implementation must have a test set ensuring that however a component behaves (fails non-determinism or fidelity checks, hangs or crashes) - the instance and the launcher handle this correctly (as specification required). The specification should have an explicit list of test needed to verify that.
 
-
-
-5. **Medium — B disables GEMM quantization but retains settings that require it.**
-
-   The reference overrides in [instance_b.md:30](/app/xDiT/tests/component/_specification/instance_b.md:30) set `gemm_quantization` to `none`, but do not remove `gemm_config` or reset advanced precision-target settings.
-
-   xDiT loads those settings afterward in [args.py:549](/app/xDiT/xfuser/config/args.py:549). Its validation rejects advanced targets without a tiered quantization profile in [args.py:1600](/app/xDiT/xfuser/config/args.py:1600). For example, a valid production configuration with `gemm_high_precision_targets: none` becomes invalid under B’s prescribed overrides.
-
-   The first configuration does not use this option, but the configuration API permits it and the unsupported list does not exclude it. B’s profile needs to normalize the dependent quantization settings together.
-
 7. **Medium — Reuse has no rule for `DATA_COMPLETE`.**
 
    [statuses.md:20](/app/xDiT/tests/component/_specification/statuses.md:20) defines `DATA_COMPLETE`, but the reuse table at [statuses.md:27](/app/xDiT/tests/component/_specification/statuses.md:27) omits it.

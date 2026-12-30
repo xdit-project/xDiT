@@ -1,11 +1,11 @@
-# Step 51: xDiT changes (conditional, HL90)
+# Step 51: xDiT changes (conditional, [requirements_HL.md](../requirements_HL.md): HL90)
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](stage_3_rank_hardening.md).
 
 1. **Type and goal.** `code`. Make the changes of the xDiT source code that a spike, a milestone or a step showed
-   to be necessary for the configurations of [index.md](../index.md): 2.2.3 (HL90 ([requirements_HL.md](../requirements_HL.md))). If no need exists, the
+   to be necessary for the configurations of [index.md](../index.md): 2.2.3 (HL90). If no need exists, the
    step is closed with the result "not needed".
-2. **Prerequisites.** Step 46 (gate: only the answer to Q51.1). Step 32 (gate: the answer to Q34.1 in Step 34).
+2. **Prerequisites.** Step 46 (gate: only the answer to Q51.1).
    The records of Steps 03, 04, 31 and 41 in the facts database. For each change, the approval of the user (item: 6.3).
 3. **Target files.**
    1. The files of `xDiT/xfuser/` that an approved change names. No file is known before the user decides.
@@ -15,9 +15,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       [xdit_changes.md](../xdit_changes.md), which plan.md: 1.3 lists as outdated. The agent
       asks the user where the change is documented, and each edit of a document needs the approval of the user.
 4. **Authoritative references.**
-   1. Requirements: HL90, HL70, IB10.1 ([requirements_IB.md](../requirements_IB.md)).
+   1. Requirements: HL90, HL70.
    2. Up-to-date specification: index.md: 2.1, 2.2.3-2.2.5.
-   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 9, 15; [su_xdit_changes.md](../../su_xdit_changes.md): 6.
+   3. Handover notes: [su_xdit_changes.md](../../su_xdit_changes.md): 6.
    4. Repository guidance: [AGENTS.md](../../../../AGENTS.md) of xDiT, with
       `.github/skills/documentation/SKILL.md` for a change of documentation. The testing skill does not apply
       (index.md: 1.4).
@@ -30,13 +30,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       them (index.md: 2.2.5). Where possible, a change is a refactor that makes a component
       testable, not a hack around hidden coupling (HL90).
    2. Candidates. The list decides nothing; the user decides each candidate (Q51.1):
-      1. xDiT sets the global `torch.backends.cuda.matmul.allow_tf32 = True` during a forward pass of one component
-         and restores it afterwards. In B, this breaks the full fp32 matrix precision of IB10.1 for that component
-         (su_instance_b.md: 15, an open question for the user). Q34.1
-         (Step 32) asks the user what B does. This step holds the change only if that answer needs a change of
-         xDiT;
-      2. B keeps `gemm_config` and the advanced precision targets while it sets `gemm_quantization` to `none`
-         (su_instance_b.md: 9);
+      1. (Empty.)
+      2. (Empty.)
       3. a fact of Step 03 or of Step 31: the interception, the dump or the replay of a component of the
          configurations needs a change of xDiT;
       4. a fact of Step 04 or of Step 41: B does not build or does not run with the vendor packages blocked and the

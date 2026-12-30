@@ -18,7 +18,7 @@ A.
 2. It checks only a tensor `t` that has at least one element and that is an object of the read: the walk of
    `read.args` and `read.kwargs` reaches the same object. Thus it skips:
    1. a tensor with 0 elements, because a kernel reads no memory through it;
-   2. a tensor that the cast of B made, because the cast changes the element size (FD30.4). The contract of
+   2. a tensor that the cast of B made, because the cast makes a new storage (FD30.4). The contract of
       `cast_inputs_of_a()` ([instance_a_2_4.md](instance_a_2_4.md): 2.4) keeps each tensor that the method does not cast as the same object, so the
       test of the identity finds exactly the tensors of the cast, without a second copy of the mantissa rule of [requirements_IB.md](requirements_IB.md): IB18.
 3. For a checked tensor, `a` is `device.alignment(t.device)` ([instance_a_2_8.md](instance_a_2_8.md): 2.8.3.7), `r_run` is `read.data_ptrs[name] % a`,

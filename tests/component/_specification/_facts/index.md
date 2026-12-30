@@ -67,6 +67,8 @@ To add facts, first read and follow `_rules.md`.
 - override-copy-errors.md — deepcopy before validating overrides leaks RuntimeError or a generator pickle error without the field
 - deepcopy-other-value.md — copy after validation returns invalid settings, stays shared with the caller, or loses a key
 - json-key-collision.md — surrogate pair and single character give identical JSON, duplicate keys and colliding input or output names
+- quant-off-breaks-ci-settings.md — CI entry invalid without quantization or with another attention backend, `use_fp8_text_encoder`, MiniMax-H3 rejects `sdpa_efficient`, options of an unused sparse backend ignored silently
+- list-option-changes-ranks.md — list in args emits extra flags, replacing attention_backend changes effective parallel degree and number of ranks
 
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 
@@ -102,6 +104,9 @@ To add facts, first read and follow `_rules.md`.
 - dispatch-mode-thread-local.md — dtype audit misses worker threads
 - dispatch-mode-exception-type.md — tell a defect of a dtype audit from a component error, component errors mislabeled by a wrapper, audit error swallowed by a component
 - dispatch-mode-exit-pops-top.md — audit stays active or sees operations two times after its `with` block, silent failure to stop, `trying to pop from empty mode stack`
+- finfo-low-precision-dtypes.md — mantissa bits of float8, float4 or complex dtypes, `inf` after a bf16 to fp16 cast
+- dtensor-data-cast.md — DTensor weight reports float32 after .data cast but local data and metadata stay bfloat16, Linear forward fails
+- dtensor-swap-cast.md — convert a DTensor weight in place and keep its identity, `Cannot swap t1 because it has weakref`, lost attributes of a weight
 
 ## [interception](topics/interception.md) — Capture, count, copy and pickle objects
 
@@ -147,3 +152,4 @@ To add facts, first read and follow `_rules.md`.
 - ltx2-scheduler-deepcopy.md — LTX-2 audio steps use copies, current Cosmos3 runner unaffected
 - component-argument-types.md — argument types of pipelines, blocks and schedulers, images, generators, dtype and device leaves, input dataclasses, caches, NumPy pipeline outputs, image helpers with PIL or NumPy results, in-place changes
 - set-timesteps-encoder-types.md — `set_timesteps()` with NumPy sigmas or a device, `vae.encode()` distribution objects, text encoders that return or take a `DynamicCache`, rejected component inputs and outputs
+- legacy-wrapper-hides-modules.md — find all weights or components of SD3.5 or Lumina2, module search misses a wrapped pipeline, eval mode not set

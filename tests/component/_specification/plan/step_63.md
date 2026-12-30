@@ -7,7 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    `fidelity_check_override`, `deadlines` and `reference` of the configuration call and copy its mapping parameters
    other than `overrides`. Step 64 calls these functions in the order of
    [test_definition_1.md](../test_definition_1.md): 1.9.1.
-2. **Prerequisites.** Step 02 (the package `harness`). Step 62 (gate; this step needs the answers to Q63.1 and Q63.2
+2. **Prerequisites.** Step 02 (the package `harness`). Step 33 (`REFERENCE_DTYPES` of `harness/reference_dtype.py`). Step 62 (gate; this step needs the answers to Q63.1 and Q63.2
    and no shared entity of Step 62). Step 01 (gate; E01.1 and E01.2 for the tests, and the answer to Q08.2, which
    [step_08.md](step_08.md): 5 holds). Step 32 (gate; only E32.3.2.4, the one place of the permitted dtype names) and Step
    52 (gate; only E52.2, which says who resolves a `None` deadline to the default of A or B and which step holds the
@@ -16,8 +16,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
    1. `xDiT/tests/component/harness/config_types.py` (suggested).
    2. `<harness tests>/test_config_types.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: TD10 ([requirements_TD.md](../requirements_TD.md)), TD100, TM10 ([requirements_TM.md](../requirements_TM.md)), TM50, IA50 ([requirements_IA.md](../requirements_IA.md)), IB10.1 ([requirements_IB.md](../requirements_IB.md)), IB70, IB80, HL150 ([requirements_HL.md](../requirements_HL.md)),
-      UC4 ([requirements_UC.md](../requirements_UC.md)), UC10.
+   1. Requirements: [requirements_TD.md](../requirements_TD.md): TD10, TD100, [requirements_TM.md](../requirements_TM.md): TM10, TM50, [requirements_IA.md](../requirements_IA.md): IA50, [requirements_IB.md](../requirements_IB.md): IB10.1, IB70, IB80, [requirements_HL.md](../requirements_HL.md): HL150,
+      [requirements_UC.md](../requirements_UC.md): UC4, UC10.
    2. Up-to-date specification: test_definition_1.md: 1.3, 1.8, 1.9.1, 1.9.3, [test_definition_2_2.md](../test_definition_2_2.md): 2.2, [test_definition_4.md](../test_definition_4.md): 4, [test_definition_5_1.md](../test_definition_5_1.md): 5.1, [test_definition_6.md](../test_definition_6.md): 6 and [test_definition_8.md](../test_definition_8.md): 8.
    3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 11; [su_processes.md](../../su_processes.md): 8.
    4. Design basis: none.

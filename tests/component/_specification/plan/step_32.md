@@ -8,29 +8,30 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. Step 04. Its facts (B on Wan2.2 with blocked vendor packages and fp32 weights) feed E32.2 and E32.7.
    2. The step depends on no code step, so it can run before the code steps of Stage 1
       ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
-   3. E13.6 (`RankInput` JSON form, Step 13), E17.5 and E17.6 (rebuild of containers, Step 17), E23.1 (load dtype
-      of B, Step 23) and Q08.1 (key order of layer 2, Step 01) belong to their own gate steps. This step refers to
-      them and does not ask them again.
+   3. Other gate steps define these points, and this step does not ask them again: E13.6 (`RankInput` JSON form;
+      [instance_a_2_2.md](../instance_a_2_2.md): 2.2.2-2.2.4), E17.5 and E17.6 (rebuild of containers;
+      [instance_a_5_3.md](../instance_a_5_3.md): 5.3.5.3), E23.1 (load dtype of B; [instance_a_4.md](../instance_a_4.md): 4.2.2) and Q08.1 (key order of
+      the layers; [test_definition_3_2.md](../test_definition_3_2.md): 3.2, introduction).
 3. **Shared entities.**
    1. **E32.1: layer-3 settings of B.**
       1. Fixed by the sources:
          1. Layer 3 applies in B only, after the merged xDiT settings and the forced settings of layer 2
-            ([test_definition_3_2.md](../test_definition_3_2.md): 3.2.3).
+            (test_definition_3_2.md: 3.2.3).
          2. `attention_backend` is the self-attention backend of B. `cross_attention_backend` is the cross-attention
             backend of B if the user set it. Otherwise layer 3 removes the key `cross_attention_backend` from `args`,
-            also when the entry sets it for A ([requirements_IB.md](../requirements_IB.md): IB80; test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2-4.3; [su_instance_b.md](../../su_instance_b.md): 1).
+            also when the entry sets it for A ([requirements_IB.md](../requirements_IB.md): IB80; test_definition_3_2.md: 3.2.3 and [test_definition_4.md](../test_definition_4.md): 4.2-4.3).
          3. Layer 3 resets `solattn_beta`, `solattn_beta_schedule`, `solattn_tilt_rank`, `sparseattn_block_size`,
             `mha_v4_kv_splits`, `use_sparseattn_head_balance`, `use_spargeattn_head_balance`, `attention_a2a`,
             `attention_a2a_hadamard`, `attention_a2a_output`, `ulysses_a2a` and `ulysses_sdma_*` (IB10.5;
-            su_instance_b.md: 11, User's decision).
-         4. `gemm_quantization` is `none` in B (IB10.2; su_instance_b.md: 9, 11; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 19).
+            User's decision: [instance_b_new.md](../instance_b_new.md): 1.3).
+         4. `gemm_quantization` is `none` in B (IB10.2; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 19).
          5. "No compile" of IB10.5 comes from layer 2, which sets `use_torch_compile` to `False`
             (test_definition_3_2.md: 3.2.2).
          6. `expected_flags` holds the flags of only the settings that layers 2 and 3 set, made with the flag
             builder, so its first two items are `--model` and the model. `expected_fields` holds the names of the
             settings that layers 2 and 3 set or remove, as the parser of the xDiT runner names them (the `dest` of
             the option). A setting that a layer removes gives the default of the parser in both parses
-            ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.3; test_definition_3_2.md: 3.2.4).
+            (instance_a_2_2.md: 2.2.3, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.3; test_definition_3_2.md: 3.2.4).
       2. Undefined:
          1. For each option of item: 3.1.1.3: does layer 3 remove the key, or set a value, and which value?
          2. Which option names does `ulysses_sdma_*` stand for? A search of
@@ -40,9 +41,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          3. IB10.2 (quantization off): which keys does layer 3 set or remove besides `gemm_quantization`? The parser
             has, for example, `gemm_config`, `use_fp8_gemms`, `use_fp4_gemms`, `use_int8_gemms`,
             `use_fp8_text_encoder`, `fp8_precision_override_prefix_patterns` and
-            `fp8_precision_override_suffix_patterns`. su_instance_b.md: 9
-            says that B keeps `gemm_config` and the advanced precision targets while `gemm_quantization` is `none`.
-            It does not say what layer 3 does with them.
+            `fp8_precision_override_suffix_patterns`. If `gemm_quantization` is `none` and B keeps a `gemm_config` file
+            with precision targets, xDiT raises `ValueError` ([_facts/quant-off-breaks-ci-settings.md](../_facts/quant-off-breaks-ci-settings.md): fact 4).
          4. IB10.3 (dense attention): which keys does layer 3 set or remove besides the two backend keys?
          5. IB10.5: which keys give "no step cache" (the parser has `cache_method`, `cache_config`, `use_teacache`,
             `use_fbcache`), "no FP8 communication" (`use_fp8_comms`, `fp8_comms_scale`,
@@ -50,23 +50,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             `use_hybrid_gemm_schedule` and their options)? Step caching and hybrid schedules already make an
             instance UNSUPPORTED in the pre-build check ([requirements_TD.md](../requirements_TD.md): TD200; instance_a_3_4.md: 3.4.1.2).
          6. Does layer 3 change `memory_efficient_replicated_load`
-            ([index.md](../index.md): 2.2.3.6) or `memory_efficient_sharding` (IB10.2)? Layer 3 must not change a setting that selects a load dtype, for example `vae_dtype` (IB20; [instance_a_4.md](../instance_a_4.md): 4.2.2).
+            ([index.md](../index.md): 2.2.3.6) or `memory_efficient_sharding` (IB10.2)? Layer 3 must not change a setting that selects a load dtype, for example `vae_dtype` (IB20; instance_a_4.md: 4.2.2).
          7. The `dest` name of each setting of layer 3 for `expected_fields`.
          8. The form in which the layer-3 builder gets the parameters of B. `harness.Reference` exists only from
             Step 63 on, and Steps 40 and 41 use the builder before that step. The interface of the builder must
             stay the same when `harness.Reference` exists (Step 63) and the configuration fixture uses the builder
             (Step 76). Step 08 keeps the interface of its layer code so that Step 33 adds layer 3 without a change
             for the callers that use A.
-         9. The order of the keys of `args` after layer 3: does a key that layer 3 sets keep the position of a key
-            that `args` already has, or does it go to the end? The order of `args` is the order of the flags, and
-            argparse keeps the last of two spellings of one flag
-            ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.3.4). Q08.1 (Step 01) asks the same for
-            layer 2. The two answers must agree.
+         9. Answered by the sources: the order of the keys of `args` after layer 3. A key that `args` already has
+            keeps its position, and a new key goes to the end, as for layer 2 (test_definition_3_2.md: 3.2, introduction).
       3. Candidate owning file (candidate; the user decides): `instance_b.md` (document map,
          index.md: 6.3.1).
       4. Used by: Steps 33, 40, 49, 76. The entity E36.6 (Step 36) builds on this entity.
-      5. User decisions: the reset list of item: 3.1.1.3
-         (su_instance_b.md: 11).
+      5. User decisions: the reset list of item: 3.1.1.3.
    2. **E32.2: blocked vendor packages.**
       1. Fixed by the sources:
          1. B blocks the vendor packages (IB10.4) in `process_setup()`, the first step of phase=initialization
@@ -76,7 +72,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             the group `torch.backends`, so torch can import other packages
             ([instance_a_2_3.md](../instance_a_2_3.md): 2.3.3, 2.3.3.1).
          3. An attention backend that needs a blocked vendor package makes B UNSUPPORTED (IB80).
-            su_instance_b.md: 16 names `aiter` as a blocked vendor
+            [su_instance_b.md](../../su_instance_b.md): 16 names `aiter` as a blocked vendor
             package.
       2. Undefined:
          1. The complete list of the blocked package names. No source of plan.md: 1.1.1-1.1.3 gives it. The list in
@@ -94,8 +90,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. Fixed by the sources:
          1. The field is `dict[str, object] | None`. It exists in B only and holds only the parameters of B that
             the rank uses. They include the reference dtype. `InstanceB.__init__()` validates its inner fields
-            (instance_a_2_2.md: 2.2.3;
-            su_instance_b.md: 11).
+            (instance_a_2_2.md: 2.2.3).
          2. The configuration fixture makes the field (instance_a_2_2.md: 2.2.1;
             [su_pytest_integration.md](../../su_pytest_integration.md): 8).
          3. The reference dtype is one of the strings `"float32"`, `"bfloat16"` and `"float16"`
@@ -122,7 +117,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          3. The rule exists once in the code: the alignment check needs no second copy of it
             ([instance_a_7_5.md](../instance_a_7_5.md): 7.5.2.2).
          4. `torch.complex64` and `torch.complex128` are permitted input dtypes. `torch.complex32` is not, because
-            IB18 defines no complex promotion target ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.3).
+            IB18 defines no complex promotion target (instance_a_5_3.md: 5.3.3).
       2. Undefined:
          1. The module of the helper and its signature. Steps 35, 39 and 45 use it.
          2. The result for `torch.complex64` and `torch.complex128`. Note for the gate session: the parts of
@@ -149,15 +144,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. Answered by the sources: layer 3 changes no setting that changes N or the parallel layout
             (`num_gpus`, an `args` key `nproc_per_node`, the parallel degrees), because B has the configuration, the
             world size and the parallel layout of A with only the changes of IB10.1-IB10.6 (IB10). Step 33 holds
-            this invariant and its test.
-         2. Where is the equality of N checked: in the launcher of B, as
-            [su_processes.md](../../su_processes.md): 19 recommends ("Ask the user"), in the
-            configuration fixture, or nowhere?
+            this invariant and its test. An option inside the value of another setting is the exception (instance_b_new.md: 6.1).
+         2. Where is the equality of N checked: in the launcher of B, in the configuration fixture, or nowhere?
          3. Who gives the equality in Steps 40 and 41, which run without a launcher?
       3. Candidate owning file (candidate; the user decides): `processes.md` for item: 3.5.2.2-3.5.2.3.
       4. Used by: Steps 40, 41, 55, 76. The entity E36.6 (Step 36) builds on this entity.
-      5. User decisions: none. su_processes.md: 19 is a
-         recommendation.
+      5. User decisions: none.
    6. **E32.6: the cases of B are the cases of A.**
       1. Fixed by the sources: the fixture runs B for the same test cases that A used (TD115). B gets the same
          list of component paths as A (IB10.6). `cases` holds the case identifiers of the selected cases in the
@@ -179,8 +171,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          1. How does `after_load()` find all components from `runner`: which attributes of the runner model object,
             and which kinds of objects (`nn.Module` objects, pipelines, tensors that are not parameters or buffers)?
          2. How does it treat a module or a parameter that several components share?
-         3. What must a fake runner hold so that the rule finds its components (Steps 40, 47, 49)? Q22.1
-            (Step 17) gives the components of the fake runner of Step 22. This item asks only what the rule of IB20
+         3. What must a fake runner hold so that the rule finds its components (Steps 40, 47, 49)?
+            [harness_tests.md](../harness_tests.md): 6 gives the components of the fake runner of Step 22. This item asks only what the rule of IB20
             adds to them.
          4. What do the facts of Step 04 show about the places of the weights of the Wan2.2 runner model object?
       3. Candidate owning file (candidate; the user decides): `instance_b.md`.
@@ -191,12 +183,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. Step 34:
       1. **Q34.1.** xDiT sets the global `torch.backends.cuda.matmul.allow_tf32 = True` during a forward pass of one
          component and restores it afterwards, which breaks the full fp32 matrix precision of IB10.1 in B for
-         that component. What does B do? Evidence: su_instance_b.md: 15
-         states this as an open question for the user. An answer that needs an xDiT change goes to Step 51
+         that component. What does B do? Evidence: `frame_statistics()` of the model VDN-H3
+         ([linear_branch.py:173-178](../../../../xfuser/model_executor/models/transformers/vdn_minimax_h3/linear_branch.py#L173-L178)). An answer that needs an xDiT change goes to Step 51
          (HL90). An answer that accepts the effect is a limitation for Step 84.
       2. **Q34.2.** Which exception type does `InstanceB.__init__()` raise for a `reference` that breaks the rules
          of E32.3? Evidence: instance_a_2_2.md: 2.2.3 says only that the method validates
-         the inner fields. E23.3 defines where the rank builds the object and how the rank reports the failure.
+         the inner fields. [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.3 and [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2 define where the rank builds the object and how the rank reports the failure.
    3. Step 35:
       1. **Q35.1.** The mechanism of the cast of a parameter and of a buffer: does the cast keep the `Parameter`
          object and the module objects (a change in place), or can it replace them? Evidence: IB20 and
@@ -218,13 +210,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E32.1 | |
-   | E32.2 | |
-   | E32.3 | |
-   | E32.4 | |
-   | E32.5 | |
-   | E32.6 | |
-   | E32.7 | |
+   | E32.1 Layer-3 settings of B | instance_b_new.md: 1, and test_definition_3_2.md: 3.2, introduction, for the order of the keys |
+   | E32.2 Blocked vendor packages | instance_b_new.md: 2.1 |
+   | E32.3 `RankInput.reference` | instance_b_new.md: 3 |
+   | E32.4 Mantissa helper | instance_b_new.md: 4 |
+   | E32.5 Same N and parallel layout in A and B | instance_b_new.md: 6.1-6.2 |
+   | E32.6 The cases of B are the cases of A | instance_b_new.md: 6.3 |
+   | E32.7 Components that the weight cast converts | instance_b_new.md: 5 |
 
 7. **Pass criteria.**
    1. Each row of the table of item: 6 has a location, and the text at that location answers each question of the

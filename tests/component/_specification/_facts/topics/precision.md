@@ -50,3 +50,26 @@ An exception raised in `__torch_dispatch__()` reaches the caller of the torch op
 1. An end without an exception does not prove that an audit stopped.
 2. The audit then also reports later harness operations, and a second entry reports each operation two times.
 3. An extra pop in the wrapped code makes the end of the audit raise `RuntimeError`.
+
+## finfo-low-precision-dtypes.md
+
+`torch.finfo(dtype).eps` gives the mantissa bits of each floating and complex dtype, but raises for `float4_e2m1fn_x2`.
+
+1. A mantissa comparison needs no table, but it needs a rule for complex dtypes.
+2. A cast from `bfloat16` to `float16` turns values above 65504 into `inf`.
+3. `is_floating_point` is `True` for `float8` and `float4`, `False` for complex and quantized dtypes.
+
+## dtensor-data-cast.md
+
+Assigning converted data to a distributed parameter can change its visible dtype without converting its local tensor or distribution metadata.
+
+1. Check local and metadata dtypes as well as the dtype of the distributed weight.
+2. A forward can fail after an apparently successful cast even in matching inference mode.
+
+## dtensor-swap-cast.md
+
+A cast copy and `torch.utils.swap_tensors()` convert a distributed parameter in place, with its local tensor and its metadata.
+
+1. References to the weight stay valid, and the next forward works.
+2. A weak reference to the weight makes the swap raise.
+3. Attributes that were set on the weight are lost unless the copy gets them first.

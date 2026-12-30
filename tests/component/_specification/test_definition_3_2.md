@@ -16,7 +16,7 @@ already has keeps its position, and a new key goes to the end. The fixture appli
    `use_torch_compile` is `False`. These values replace the values of the merged xDiT settings. If the settings have no
    `args`, this layer adds it. `False` gives no flag (test_definition_3_1.md: 3.1.6), so the parser keeps its default for `use_torch_compile`, which is off
    ([args.py:1100-1104](../../../xfuser/config/args.py#L1100-L1104));
-3. the settings of B, in B only ([requirements_IB.md](requirements_IB.md): IB10, IB70, IB80). [instance_b.md](instance_b.md) lists them. For the attention
+3. the settings of B, in B only ([requirements_IB.md](requirements_IB.md): IB10, IB70, IB80). [instance_b_new.md](instance_b_new.md): 1 lists them. For the attention
    backends, `attention_backend` is the self-attention backend of B, and `cross_attention_backend` is the
    cross-attention backend of B if the user set it ([test_definition_4.md](test_definition_4.md): 4). If the user did not set it, B removes the key
    `cross_attention_backend` from `args` (IB80).
@@ -31,7 +31,7 @@ Then:
    2. in B: `attention_backend` is the self-attention backend of B, and `cross_attention_backend` is the
       cross-attention backend of B, or `None` if the user did not set it. `None` is the default of the parser
       ([args.py:1110-1115](../../../xfuser/config/args.py#L1110-L1115));
-   3. in B: the other settings of the layer of item: 3.2.3 that instance_b.md lists.
+   3. in B: the other settings of the layer of item: 3.2.3 that instance_b_new.md: 1.2-1.3 lists.
 
    If a value differs, the rank writes the instance-level record `status=UNSUPPORTED reason=<the setting>` and exits
    ([requirements_RL.md](requirements_RL.md): RL40). The rank compares the parse of its flags with a parse of the flags of only the settings of the layers of item: 3.2.2-3.2.3,

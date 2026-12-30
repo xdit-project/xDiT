@@ -63,7 +63,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    5. **Fresh run.** The steps, in this order:
       1. It creates `--xdit_data_dir`, if it does not exist, and the directory of its configuration in it (PI60.3;
          `config_dir()` of Appendix A). E62.9 says if it writes a marker file.
-      2. It makes the xDiT settings of A from the merged xDiT settings and layer 2, with the code of Step 08
+      2. It makes the xDiT settings of A with `instance_settings_a()` of Step 08 from the merged xDiT settings
          (test_definition_3_2.md: 3.2; TD90), and the fields `expected_flags` and
          `expected_fields` in the same code (su_pytest_integration.md: 8;
          instance_a_2_2.md: 2.2.3).
@@ -91,13 +91,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
          Step 66. N of A is the `world_size` value in the log of rank 0 of A (HL120). If at least one call on any
          rank of A has the status DUMPED, the fixture runs B. Otherwise it does not. The instance status CLEAN of
          the design basis does not apply (su_prototype_changes.md: 1; su_statuses.md: 5).
-      8. For B, it makes the xDiT settings with layers 2 and 3 (Step 33;
-         test_definition_3_2.md: 3.2), `expected_flags`, `expected_fields` and the field
-         `reference` (E32.3). It gives the fields of `harness.Reference` to the builder of Step 33 in the form that
-         E32.1.2.8 defines. It takes the deadlines of B from `reference.deadlines`
+      8. For B, it makes the xDiT settings, `expected_flags` and `expected_fields` with `instance_settings_b()` of Step 33 (test_definition_3_2.md: 3.2) from
+         the same merged xDiT settings and the two backends of `harness.Reference` ([instance_b_new.md](../instance_b_new.md): 1.6), and the field
+         `reference` with `make_reference()` from `harness.Reference.dtype` (instance_b_new.md: 3.2.2). It takes the deadlines of B from `reference.deadlines`
          (test_definition_6.md: 6.3), writes the header line of B, and runs the
-         launcher of B as item: 6.5.4-6.5.6 say. B gets the same selected cases as A (TD115, IB10.6; E32.6). E32.5 says
-         where the harness checks that N of B is N of A.
+         launcher of B as item: 6.5.4-6.5.6 say. B gets the same selected cases as A (TD115, IB10.6; E32.6). The harness
+         does not check that N of B is N of A (instance_b_new.md: 6.2; [future_work/index_new.md](../future_work/index_new.md): 7; E32.5).
    6. A and B of one configuration run one after another, and the configurations run one after another (TD110;
       pytest_integration.md: 2.3; prototype_changes.md: 1.5).
    7. Not in this step: the deadlines, the kill of the instance and the records that the launcher appends (Steps

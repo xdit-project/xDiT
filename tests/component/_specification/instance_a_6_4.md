@@ -24,7 +24,7 @@ for these places, so its methods return `(None, None)` and an empty `ListsOfA`.
    2. This step relies on the rank-log reader of files.md tolerating and skipping a launcher-terminated
       truncated line left if A was killed mid-write after dumping one or more calls ([requirements_TD.md](requirements_TD.md): TD115, [processes.md](processes.md)),
       while still raising on missing files, I/O errors, or unexpected corrupt records. If the read fails, the method
-      raises, and the rank ends as a crash (instance_a_2_4.md: 2.4.2). A and B have the same N ([requirements_IB.md](requirements_IB.md): IB10, [requirements_HL.md](requirements_HL.md): HL120), and the launcher of
+      raises, and the rank ends as a crash (instance_a_2_4.md: 2.4.2). A and B have the same N ([requirements_IB.md](requirements_IB.md): IB10, [requirements_HL.md](requirements_HL.md): HL120; [instance_b_new.md](instance_b_new.md): 6.1 gives an exception), and the launcher of
       A creates each rank log of A that a rank of A did not create (RL10). Thus the file of rank `rank` of A exists.
 2. **`lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases)`.** B calls two
    pure functions of `replay_lists.py` and returns `ListsOfA(calls, not_appropriate, not_found)`:

@@ -52,9 +52,9 @@ names the gate steps that hold the shared entities and the single-step questions
 
 | Step | Type | Title | Prerequisites | Gate | Status |
 |---|---|---|---|---|---|
-| [32](step_32.md) | gate | Specification gate: contract of B | 04 | - | pending |
+| [32](step_32.md) | gate | Specification gate: contract of B | 04 | - | done |
 | [33](step_33.md) | code | Layer-3 forced settings of B (pytest side) | 01, 05, 08, 32 | 01, 32 | pending |
-| [34](step_34.md) | code | `InstanceB` process setup (rank side) | 01, 14, 17, 23, 24, 28, 32 | 01, 17, 23, 32 | pending |
+| [34](step_34.md) | code | `InstanceB` process setup (rank side) | 01, 14, 17, 23, 24, 28, 32, 33 | 01, 17, 23, 32 | pending |
 | [35](step_35.md) | code | `InstanceB` weight cast ([requirements_IB.md](../requirements_IB.md): IB20) | 01, 23, 32, 34 | 01, 23, 32 | pending |
 | [36](step_36.md) | gate | Specification gate: contract of the rank-log reader | 13, 23 (E36.6, Q41.1), 32 (E36.6) | - | pending |
 | [37](step_37.md) | code | Rank-log reader, record model, tail and append helper | 01, 02, 13, 14, 15, 36 | 01, 13, 36 | pending |
@@ -76,7 +76,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [48](step_48.md) | test | Rank program of A on several ranks: failure paths | 01, 17, 28, 29, 30, 37, 42, 43, 44, 46, 47 | 01, 17, 42, 46 | pending |
 | [49](step_49.md) | test | Rank tests that are specific to B | 01, 17, 32, 33, 36, 40, 42, 43, 45, 46, 47 | 01, 17, 32, 36, 42, 46 | pending |
 | [50](step_50.md) | test | Data-file tests that need a GPU | 01, 17, 19, 20, 44 (if Q50.1), 46 | 01, 17, 46 | pending |
-| [51](step_51.md) | code | xDiT changes (conditional, [requirements_HL.md](../requirements_HL.md): HL90) | 03, 04, 31, 32, 41, 46 | 32, 46 | pending |
+| [51](step_51.md) | code | xDiT changes (conditional, [requirements_HL.md](../requirements_HL.md): HL90) | 03, 04, 31, 41, 46 | 46 | pending |
 
 ## Stage 4: launcher ([stage_4_launcher.md](stage_4_launcher.md))
 
@@ -85,7 +85,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [52](step_52.md) | gate | Specification gate: launcher contract | - | - | pending |
 | [53](step_53.md) | code | `terminal.py`: port of the prototype with its tests | 01, 02 | 01 | done |
 | [54](step_54.md) | code | `terminal.py`: adaptations | 29, 52, 53 | 52 | pending |
-| [55](step_55.md) | code | Launcher pre-flight checks and environment | 05, 13, 14, 23, 29, 32, 37 (if E32.5), 52 | 13, 23, 32, 52 | pending |
+| [55](step_55.md) | code | Launcher pre-flight checks and environment | 05, 13, 14, 23, 29, 32, 52 | 13, 23, 32, 52 | pending |
 | [56](step_56.md) | code | Deadline monitor ([requirements_TD.md](../requirements_TD.md): TD100, RL70) | 02, 36, 37, 52 | 36, 52 | pending |
 | [57](step_57.md) | code | Post-instance log processor (RL10, TD120, TD125, TD150) | 02, 13, 15, 36, 37, 52 | 13, 36, 52 | pending |
 | [58](step_58.md) | code | Launcher entrypoint | 01, 13, 15, 23, 29, 52, 53, 54, 55, 56, 57 | 01, 13, 23, 52 | pending |
@@ -98,7 +98,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | Step | Type | Title | Prerequisites | Gate | Status |
 |---|---|---|---|---|---|
 | [62](step_62.md) | gate | Specification gate: pytest contract | 01, 36 | - | pending |
-| [63](step_63.md) | code | Configuration types and parameter validation | 01, 02, 32, 52, 62 | 01, 32, 52, 62 | pending |
+| [63](step_63.md) | code | Configuration types and parameter validation | 01, 02, 32, 33, 52, 62 | 01, 32, 52, 62 | pending |
 | [64](step_64.md) | code | TD70 registry, `@configuration`, and the lazy exports of `harness/__init__.py` | 01, 02, 06, 08, 62, 63 | 01, 62 | pending |
 
 ## Stage 6: statuses, checks, metrics ([stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md))

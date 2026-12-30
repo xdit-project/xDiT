@@ -46,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       plain `torch.Tensor` and `t.__dict__`. The method never gets a `torch.complex32` tensor or a tensor with the
       neg bit (su_instance_b.md: 19.6, User's decision;
       instance_a_5_3.md: 5.3.2.4, 5.3.3). The answer to Q39.3 says if the method has
-      code for the conj bit. A tensor whose dtype the helper selects but `Tensor.to()` cannot convert (for example
+      code for the conj bit. A tensor whose dtype the helper or `Tensor.to()` rejects (for example
       `float4_e2m1fn_x2`) does not reach the method, because instance_a_5_3.md: 5.3.3 makes
       such an input UNSUPPORTED before the save; if one reached it, item: 6.8 applies. A complex tensor stays complex
       and keeps its imaginary part ([step_35.md](step_35.md): 6.4).

@@ -7,8 +7,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    the status-permutation tests, the content of the fake runner, and the selection of the tests that need a GPU. It
    gets the answers to the single-step questions of Steps 47-51.
 2. **Prerequisites.** Step 01 (E01.1 and E01.2, with E01.2.1.6: E46.2 and E46.5 build on them). Step 17 (E17.3: Q48.1
-   builds on it; E17.8 and Q22.1: E46.1 and E46.4 refer to them). Step 32 (E32.7 and Q34.1: E46.4 and Q51.1 refer to
-   them). Step 36 (Q40.1: E46.4 refers to it). Step 42 (E42.5: Q49.1 builds on it). The facts that Steps 03 and 04
+   builds on it; E17.8 and Q22.1: E46.1 and E46.4 refer to them). Step 32 (E32.7: E46.4 refers to it). Step 36 (Q40.1: E46.4 refers to it). Step 42 (E42.5: Q49.1 builds on it). The facts that Steps 03 and 04
    recorded, and the facts of Steps 31 and 41 when they exist (Q51.1). The step needs no code step, so it can run ahead
    of the code ([plan_step_gate.md](../plan_step_gate.md): 3.3.6).
 3. **Shared entities.**
@@ -230,8 +229,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       1. **Q51.1.** For each candidate of [step_51.md](step_51.md): 6.2 that is known when this gate runs: does version 1 change
          xDiT, or does it accept a limitation? Evidence: HL90 permits a change "only where a few first tested
          configurations needs a change", and index.md: 2.2.4 limits this to the
-         configurations of index.md: 2.2.3. No source decides a candidate. Q34.1 (Step 32) asks the user about the
-         candidate of step_51.md: 6.2.1; this question does not ask it again.
+         configurations of index.md: 2.2.3. No source decides a candidate.
 5. **Procedure** (plan_step_gate.md: 3.3.4).
    1. The agent that runs this step compares each entity of item: 3 with the sources. It does not ask again what the
       sub-items "Fixed by the sources" cite.

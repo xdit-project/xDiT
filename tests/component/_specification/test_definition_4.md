@@ -7,8 +7,8 @@ See [test_definition.md](test_definition.md)
 `harness.Reference` is a frozen dataclass with keyword-only fields. The fields are the parameters of B ([requirements_IB.md](requirements_IB.md): IB70):
 
 1. `dtype`: the reference dtype (IB10.1). One of `"float32"` (the default), `"bfloat16"` and `"float16"`. IB10.1 needs
-   the parameter for models that need a smaller dtype than fp32. The values are strings, because the decorator does not import torch ([test_definition_1.md](test_definition_1.md): 1.8).
-2. `self_attention_backend`: the default is `"sdpa_efficient"` (IB80). B gives it to xDiT as `--attention_backend`.
+   the parameter for models that need a smaller dtype than fp32. The values are strings, because the decorator does not import torch ([test_definition_1.md](test_definition_1.md): 1.8). With `"float16"`, large `bfloat16` values become `inf` ([known_limitations.md](known_limitations.md): 70).
+2. `self_attention_backend`: the default is `"sdpa_efficient"` (IB80). B gives it to xDiT as `--attention_backend`. Some models reject the default and accept `"sdpa"` (known_limitations.md: 69).
    Without `cross_attention_backend` in the xDiT settings of B, xDiT also uses it for cross-attention
    ([runtime_state.py:246-264](../../../xfuser/core/distributed/runtime_state.py#L246-L264)).
 3. `cross_attention_backend`: `None` (the default) or a backend name.

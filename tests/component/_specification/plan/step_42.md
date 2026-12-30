@@ -200,10 +200,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          1. which dtypes of an operation the audit checks: the dtypes of the tensor arguments, of the results, or of
             both. IB30 says "all dtypes used to run the model";
          2. Answered by the sources: "less precision than the reference dtype" (IB30) is "less mantissa bits" than
-            the reference dtype (IB18), so the audit decides it with the mantissa helper of E32.4 (Step 32; item: E42.6.2.3). Open is only what the audit does for a boolean dtype, an integer dtype and a complex dtype:
+            the reference dtype (IB18), so the audit decides it with the mantissa helper of E32.4 (Step 32; item: E42.6.2.3). Open is only what the audit does for a boolean dtype, an integer dtype, a complex dtype and `float4_e2m1fn_x2`:
             IB18 excludes boolean and integer dtypes from the cast and does not say if the audit warns about
-            them, and E32.4 holds the open result of the helper for complex dtypes and for floating-point dtypes
-            outside the permitted input dtypes;
+            them. The helper gives `None` for these dtypes and for complex dtypes, which means only that B does not cast them. It has a result for the
+            floating-point dtypes outside the permitted input dtypes, except for `float4_e2m1fn_x2`, for which it raises an exception ([instance_b_new.md](../instance_b_new.md): 4.1-4.4);
          3. what a "custom call" is: which operations or operator namespaces. Evidence: with `gloo`,
             `torch.distributed.barrier()` and `all_gather_object()` dispatch `c10d` operations that are not `aten`
             operations ([_facts/dispatch-mode-harness-ops.md](../_facts/dispatch-mode-harness-ops.md): fact 2; the fact has

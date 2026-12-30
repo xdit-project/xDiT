@@ -1063,6 +1063,57 @@ def test_decoder_compilation_moves_the_eager_encoder_to_aiter_group_norm(monkeyp
     assert decoder_norms and set(decoder_norms) == {envs._TORCH_GROUPNORM}
 
 
+@pytest.mark.parametrize("offload", ["group", "group-low-mem", "sequential", "pre", "post"])
+def test_decoder_compilation_preserves_offloaded_or_hooked_encoder_group_norm(monkeypatch, offload):
+    from accelerate import cpu_offload
+    from diffusers.hooks import apply_group_offloading
+
+    runner = _runner()
+    cpu = torch.device("cpu")
+    norm = envs._TORCH_GROUPNORM(2, 4)
+    vae = nn.Module()
+    vae.encoder = nn.Sequential(norm)
+    vae.decoder = nn.Identity()
+    if offload in ("group", "group-low-mem"):
+        apply_group_offloading(
+            vae, onload_device=cpu, offload_type="leaf_level", low_cpu_mem_usage=offload == "group-low-mem"
+        )
+        assert hasattr(norm, "_diffusers_hook") and norm.weight.device == cpu
+    elif offload == "sequential":
+        cpu_offload(vae, execution_device=cpu)
+        assert hasattr(norm, "_hf_hook") and norm.weight.is_meta
+    elif offload == "pre":
+        norm.register_forward_pre_hook(lambda *_: None)
+    elif offload == "post":
+        norm.register_forward_hook(lambda *_: None)
+
+    monkeypatch.setattr(vae_manager, "aiter_group_norm", lambda: envs._TORCH_GROUPNORM)
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: module)
+    runner._vae_manager.compile_decoders([vae])
+
+    assert vae.encoder[0] is norm
+
+
+def test_decoder_compilation_swaps_encoder_group_norm_under_model_offload(monkeypatch):
+    from accelerate import cpu_offload_with_hook
+
+    class AiterLike(envs._TORCH_GROUPNORM):
+        pass
+
+    vae = nn.Module()
+    vae.encoder = nn.Sequential(envs._TORCH_GROUPNORM(2, 4))
+    vae.decoder = nn.Identity()
+    cpu_offload_with_hook(vae, execution_device=torch.device("cpu"))
+    hook = vae._hf_hook
+
+    monkeypatch.setattr(vae_manager, "aiter_group_norm", lambda: AiterLike)
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: module)
+    _runner()._vae_manager.compile_decoders([vae])
+
+    assert type(vae.encoder[0]) is AiterLike
+    assert vae._hf_hook is hook
+
+
 class _AlreadyCompiled(nn.Module):
     """Stands in for ``torch._dynamo.OptimizedModule``, which is patched to it.
 

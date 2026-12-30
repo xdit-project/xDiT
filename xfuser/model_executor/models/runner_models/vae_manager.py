@@ -206,16 +206,21 @@ def _patch_compile_config_while_running(module: torch.nn.Module, dynamo: dict, i
 
 
 def _swap_group_norms(model: torch.nn.Module, group_norm_cls) -> int:
-    """Replace every torch GroupNorm in `model` by `group_norm_cls` (torch's constructor) holding the same parameters.
-
-    Returns the number replaced: none without a class (AITER missing) or without a GroupNorm.
-    """
+    """Replace unhooked torch GroupNorms with group_norm_cls and return the number swapped."""
     if group_norm_cls is None:
         return 0
     swapped = 0
     for parent in list(model.modules()):
         for name, child in parent.named_children():
             if type(child) is not _TORCH_GROUPNORM:
+                continue
+            # Replacing a GroupNorm would discard hooks attached to it.
+            if (
+                hasattr(child, "_diffusers_hook")
+                or hasattr(child, "_hf_hook")
+                or child._forward_pre_hooks
+                or child._forward_hooks
+            ):
                 continue
             norm = group_norm_cls(child.num_groups, child.num_channels, child.eps, child.affine)
             norm.weight, norm.bias = child.weight, child.bias

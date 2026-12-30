@@ -60,7 +60,7 @@ Text-encoder TP is separate; see the **Text TP** column.
 | [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | ✓ | — | — | — | D |
 | [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | — |
 | [Lumina2](#model-lumina2) | ✓ | — | ✓ | — | ✓ | — | — | — | — |
-| [MAGI-2](#model-magi-2) | ✓ | — | — | — | — | — | — | — | — |
+| [MAGI-2](#model-magi-2) | ✓ | — | — | — | — | — | — | — | D |
 | [MAGI-2-preview](#model-magi-2-preview) | ✓ | ✓ | — | — | — | — | — | — | — |
 | [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | ✓ | — | — | — | — | — | — | — | — |
 | [MiniMax-H3](#model-minimax-h3) | ✓ | — | — | — | — | — | ✓ | ✓ | D |

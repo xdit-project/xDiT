@@ -178,8 +178,7 @@ For an explicit sequence, use `--hybrid_attn_schedule` with one comma-separated
 backend name per transformer forward. Wan with sequential CFG uses two forwards
 per denoising step, so its list must be twice as long. CFG parallelism removes
 that multiplier. Set `--use_hybrid_attn_schedule` and omit the low/high pair.
-The current loader also requires a resolved endpoint count for explicit lists;
-set `--num_hybrid_attn_high_precision_steps 0` if the model has no default.
+An explicit list needs no `--num_hybrid_attn_high_precision_steps`.
 Neither schedule can also set `--attention_backend`.
 All selected kernels must support the model and parallel layout. An explicit
 cross-attention backend remains fixed; otherwise cross-attention follows the

@@ -39,7 +39,10 @@ xdit --model MAGI-2 --ulysses_degree 8 --use_torch_compile \
 - `--frame_rate` is 25 (default) or 12.5. The clip has at least `--num_frames` frames.
 - `--enable_model_cpu_offload` keeps the text encoder in host memory while the transformer runs.
 - `--batch_size` is necessary only with `--dataset_path`. The model generates one clip at a time.
-- `--use_torch_compile` compiles the operations between the attention, MoE, and matrix kernels.
+- `--use_torch_compile` compiles some of the small operations between the attention, MoE, and matrix kernels.
+- `--use_parallel_vae` decodes the video on every process. The frames are the same as without it.
+- `--ulysses_a2a sdma` moves the all-to-all data with the SDMA copy engines (ROCm only). The model uses one head group,
+  so it refuses `--ulysses_sdma_overlap_qkv` and a larger `--ulysses_sdma_head_groups`.
 - The model samples in 16 steps without guidance. It refuses `--negative_prompt`, `--guidance_scale`,
   `--flow_shift`, and `--audio_prompt`. Describe the sound in `--prompt`.
 
@@ -49,6 +52,18 @@ Reference images, videos, and audio are not supported.
 
 On AMD Instinct MI350X and MI355X, the default attention backend is `AITER_BF16`. The quantized backends
 `AITER_BF16FP8`, `AITER_MXFP8`, `AITER_F8F6`, `AITER_F6F6`, `AITER_F6F4`, and `AITER_MXFP4` are faster and less accurate.
+
+A quantized backend changes the result least when the first steps, which set the composition, stay in BF16. Give the
+backend of each of the 16 steps with `--hybrid_attn_schedule`, for example four steps in BF16 and twelve in MXFP4:
+
+```bash
+xdit --model MAGI-2 --ulysses_degree 8 --use_torch_compile --use_parallel_vae --ulysses_a2a sdma \
+    --use_hybrid_attn_schedule \
+    --hybrid_attn_schedule "$(printf 'aiter_bf16,%.0s' {1..4})$(printf 'aiter_mxfp4,%.0s' {1..11})aiter_mxfp4" \
+    --prompt "$(cat caption.txt)" --output_directory ./output
+```
+
+Compare the video and the sound with a BF16 clip before you use a quantized backend.
 
 ## MAGI-2 Preview text or image to video with audio
 

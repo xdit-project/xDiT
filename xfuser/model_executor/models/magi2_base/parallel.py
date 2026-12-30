@@ -35,7 +35,7 @@ def rank() -> int:
 
 
 def is_main() -> bool:
-    """Whether this rank holds the encoders and decoders: the last one, whose output and timing xDiT reports."""
+    """Whether this rank encodes the request and returns the clip: the last one, whose output and timing xDiT reports."""
     return rank() == world_size() - 1
 
 
@@ -92,11 +92,12 @@ def round_trip(
             [(0, 0)] * len(heads),
             1,  # a rank can hold a single key / value head, which head groups cannot split
         )
-        ulysses.begin(group, exchange, kernel_issue=usp_sdma.kernel_issued())
         # The layout of ulysses.pack_group: per rank, one tensor after another.
         packed = torch.empty(ws * rows * sum(local) * width, dtype=torch.bfloat16, device=device)
         parts = packed.view(ws, -1).split([rows * h * width for h in local], dim=1)
         fill(*(part.view(ws, rows, h, width) for part, h in zip(parts, local)))
+        # Opened only now: an error before the first send would leave the call open for the next request.
+        ulysses.begin(group, exchange, kernel_issue=usp_sdma.kernel_issued())
         ulysses.send(group, 0, packed)
         sent, returned = run(during_send), []
 

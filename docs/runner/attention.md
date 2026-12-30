@@ -127,13 +127,11 @@ route only the later steps. Ideogram 4.6 samples 12 steps:
 ```bash
 xdit --model Ideogram-4.6 --prompt "A travel poster that reads 'VISIT SALTWICK'" \
     --height 4096 --width 4096 --ulysses_degree 8 --use_torch_compile \
-    --use_hybrid_attn_schedule --num_hybrid_attn_high_precision_steps 6 \
+    --use_hybrid_attn_schedule \
     --hybrid_attn_schedule aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol
 ```
 
-The runner requires `--num_hybrid_attn_high_precision_steps` with an explicit
-schedule, but the schedule sets the backends. Ideogram 4 takes the same kind of
-schedule. Without CFG parallelism it runs two transformer forwards per step, so
+Ideogram 4 takes the same kind of schedule. Without CFG parallelism it runs two transformer forwards per step, so
 its list needs two entries per step.
 
 ### FlyDSL FP8 behavior

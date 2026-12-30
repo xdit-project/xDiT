@@ -8,6 +8,9 @@
 
 All compute in FP32 and round once. Where an FP32 weight meets a BF16 input, the weight is split into three BF16 terms
 (8 mantissa bits each, so FP32's 24) whose products the matrix cores accumulate in FP32.
+
+Arguments that follow the prompt or clip length are not specialized: Triton would compile a kernel again when one
+becomes a multiple of 16.
 """
 
 from typing import Optional
@@ -36,7 +39,7 @@ def _dot_fp32(x, w, acc):
     return tl.dot(x, tl.trans(w2), acc=acc)
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["T"])
 def _stream_logits(
     s_ptr, w_ptr, part_ptr, sq_ptr, T, K, PER: tl.constexpr, OUT: tl.constexpr, PARTS: tl.constexpr,
     ROWS: tl.constexpr, COLS: tl.constexpr, STEP: tl.constexpr,
@@ -72,7 +75,7 @@ def stream_logits(s: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Te
 
 
 @triton.jit
-def _mix_in(s_ptr, pre_ptr, w_ptr, x_ptr, T, eps, N: tl.constexpr, C: tl.constexpr, COLS: tl.constexpr):
+def _mix_in(s_ptr, pre_ptr, w_ptr, x_ptr, eps, N: tl.constexpr, C: tl.constexpr, COLS: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)
     cols = tl.arange(0, COLS)
     x = tl.zeros((COLS,), dtype=tl.float32)
@@ -91,13 +94,13 @@ def mix_in(s: torch.Tensor, pre: torch.Tensor, weight: torch.Tensor, eps: float)
     x = s.new_empty(T, c)
     if T:
         _mix_in[(T,)](
-            s.contiguous(), pre.contiguous(), weight.contiguous(), x, T, eps,
+            s.contiguous(), pre.contiguous(), weight.contiguous(), x, eps,
             N=n, C=c, COLS=triton.next_power_of_2(c), num_warps=8 if c > 2048 else 4,
         )  # fmt: skip
     return x
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["T"])
 def _mix_out(s_ptr, out_ptr, post_ptr, res_ptr, mixed_ptr, T, C, ROWS: tl.constexpr, STEP: tl.constexpr):
     rows = (tl.program_id(0) * ROWS + tl.arange(0, ROWS)).to(tl.int64)[:, None]
     for start in range(0, C, STEP):
@@ -136,7 +139,7 @@ def mix_out(s: torch.Tensor, out: torch.Tensor, post: torch.Tensor, res: torch.T
 # ---------------------------------------------------------------------------
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["out_rank"])
 def _place_heads(
     x_ptr, w_ptr, rope_ptr, out_ptr, x_row, out_row, out_rank, eps,
     P: tl.constexpr, H: tl.constexpr, HEADS: tl.constexpr, D: tl.constexpr, HALF: tl.constexpr,
@@ -184,7 +187,7 @@ def place_heads(
         )  # fmt: skip
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["src_rank"])
 def _merge_heads(
     src_ptr, g_ptr, out_ptr, src_rank, src_row, P: tl.constexpr, H: tl.constexpr, HEADS: tl.constexpr,
     D: tl.constexpr, GATE: tl.constexpr,
@@ -215,7 +218,7 @@ def merge_heads(x: torch.Tensor, g: Optional[torch.Tensor] = None) -> torch.Tens
     return out
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["valid", "S"])
 def _scale_by_sinks(x_ptr, lse_ptr, sink_ptr, out_ptr, valid, S, H: tl.constexpr, D: tl.constexpr, ROWS: tl.constexpr):
     rows = tl.program_id(0).to(tl.int64) * ROWS + tl.arange(0, ROWS)[:, None]
     d = tl.arange(0, D)[None, :]
@@ -241,7 +244,7 @@ def scale_by_sinks(x: torch.Tensor, lse: torch.Tensor, sinks: torch.Tensor, rows
 # ---------------------------------------------------------------------------
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["S"])
 def _route(
     x_ptr, w_ptr, bias_ptr, probs_ptr, ids_ptr, S, x_row, scale, H: tl.constexpr, D: tl.constexpr, E: tl.constexpr,
     TOP_K: tl.constexpr, ROWS: tl.constexpr, EXPERTS: tl.constexpr, STEP: tl.constexpr, SLOTS: tl.constexpr,

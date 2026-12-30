@@ -3,7 +3,7 @@
 # Licensed under the MAGI Model Community License Agreement v1.0 (LICENSE in this directory), not under the
 # license of the xDiT repository.
 # Modified for xDiT: attention on xDiT's backends, the routed experts on a fused grouped-GEMM kernel with their weights
-# in its layout, the exchanges on xDiT's Ulysses group, and the FP32 pointwise chains in functions that can be compiled.
+# in its layout, the exchanges on xDiT's Ulysses group, and the FP32 pointwise chains in fused kernels (kernels.py).
 
 """The MAGI-2 diffusion transformer.
 

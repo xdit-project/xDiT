@@ -56,7 +56,7 @@ def _swiglu7_f32_fast(g, u, neg_alpha_log2e, g_floor, limit):
     return g * inv * (u + 1.0)
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["n_slots"])
 def _slot_order_kernel(
     ids_ptr,
     rank_ptr,
@@ -513,10 +513,12 @@ def _head(x, ids, weights, gate_up, down, out) -> None:
     f, slots, average = rows // 2, n * k, n * k / experts
     ranks, counts = _expert_ranks(ids, experts)
 
-    wide_up = f % 128 == 0 and average > 128 and slots * (f // 128) >= 65536
+    # The 256-row tiles fill gfx950's local memory and need more than gfx942 has.
+    roomy = torch.cuda.get_device_properties(device).gcnArchName.startswith("gfx950")
+    wide_up = roomy and f % 128 == 0 and average > 128 and slots * (f // 128) >= 65536
     small = slots < 4096 or average <= 64
     up_bm, up_bn, up_group = (256, 128, 10) if wide_up else (64, 64, 4) if small else (128, 64, 16)
-    wide_down = d % 256 == 0 and average > 128 and slots * (d // 256) >= 65536
+    wide_down = roomy and d % 256 == 0 and average > 128 and slots * (d // 256) >= 65536
     down_bm, down_bn, down_group = (
         (256, 256, 1) if wide_down else (64 if small else 128, 128 if d % 128 == 0 else 64, 4)
     )

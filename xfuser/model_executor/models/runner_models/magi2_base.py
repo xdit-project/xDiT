@@ -96,6 +96,12 @@ class xFuserMagi2BaseModel(xFuserModel):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
+        if config.ulysses_a2a == "sdma" and _is_cuda():
+            raise ValueError("--ulysses_a2a sdma needs the SDMA copy engines of an AMD GPU.")
+        if config.use_parallel_vae and config.parallel_vae_impl != "distvae":
+            raise ValueError(
+                "MAGI-2 spreads its video decoder over the ranks itself: --parallel_vae_impl does not apply."
+            )
         if config.ulysses_sdma_overlap_qkv or (config.ulysses_sdma_head_groups or 1) != 1:
             raise ValueError(
                 "MAGI-2 has one key/value head per rank at --ulysses_degree 8, so it does not support "
@@ -129,6 +135,9 @@ class xFuserMagi2BaseModel(xFuserModel):
     def _validate_args(self, input_args: dict) -> None:
         super()._validate_args(input_args)
         self._check_inputs(input_args)
+        schedule, steps = self.config.hybrid_attn_schedule, input_args["num_inference_steps"]
+        if schedule and len(schedule.split(",")) != steps:
+            raise ValueError(f"--hybrid_attn_schedule names {len(schedule.split(','))} backends for {steps} steps.")
 
     def _load_model(self):
         world, degree = dist.get_world_size(), self.config.ulysses_degree or 1
@@ -211,9 +220,6 @@ class xFuserMagi2BaseModel(xFuserModel):
         """Compile the transformer's pointwise chains in a one-step run. The GEMMs, attention and MoE kernels between
         them stay as they are."""
         self._run_timed_pipe({**input_args, "num_inference_steps": 1})
-
-    def _decoding_vaes(self):
-        return []
 
     def prepare_run(self, input_args: dict) -> None:
         get_runtime_state().reset_step_counter()  # each run starts the attention schedule at its first step

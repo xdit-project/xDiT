@@ -1,6 +1,7 @@
 """MAGI-2's kernels against fp32 torch, and its sequence and expert parallelism against one device."""
 
 import functools
+import importlib
 
 import pytest
 import torch
@@ -89,38 +90,77 @@ def test_grouped_query_attention_with_sinks(monkeypatch, name, valid):
     assert not out[valid:].any()
 
 
-@pytest.mark.parametrize("rows", [1, 301, 20000])
-@pytest.mark.parametrize("d_head", [128, 256, 512])
-def test_routed_experts(monkeypatch, d_head, rows):
-    """The MoE kernel against one dense GEMM per expert, at the head widths of MAGI-2 (512), MAGI-2-preview (256) and
-    the parallel test."""
+def _routed_experts(monkeypatch, d_head, rows):
+    """A MoE of 2 heads, an input, and its output from one dense FP32 GEMM per expert."""
     monkeypatch.setattr(parallel, "world_size", lambda: 1)
     monkeypatch.setattr(parallel, "rank", lambda: 0)
-    heads, experts, inner = 2, 6, 128  # 20000 rows reach the wide tiles
+    heads, experts, inner = 2, 6, 128
     config = MoEConfig(num_experts=experts, top_k=3, num_heads=heads, expert_intermediate_size=inner)
     generator = torch.Generator("cuda").manual_seed(0)
-    moe = transformer.MultiHeadMoE(heads * d_head, config).cuda()
+    moe = transformer.MultiHeadMoE(heads * d_head, config).cuda().requires_grad_(False)
     for parameter in moe.parameters():
         parameter.data.normal_(0, parameter.shape[-1] ** -0.5, generator=generator)
     moe.router.expert_bias.normal_(0, 0.1, generator=generator)
     x = torch.randn(rows, heads * d_head, generator=generator, device="cuda").bfloat16()
 
-    with torch.no_grad():
-        out, _, _ = moe(x)
+    expected = torch.zeros(rows, heads, d_head, device="cuda")
+    for h in range(heads):
+        own = slice(h * experts, (h + 1) * experts)
+        tokens = x.view(rows, heads, d_head)[:, h].float()
+        scores = torch.sigmoid(tokens @ moe.router.weight[own].T)
+        chosen = (scores + moe.router.expert_bias[own]).topk(3, dim=-1).indices
+        mask = torch.zeros_like(scores).scatter_(1, chosen, 1.0)
+        weights = F.normalize(scores * mask, p=1, dim=-1) * config.route_scale
+        for e in range(experts):
+            gate_up, down = (w[h * experts + e].float() for w in (moe.W_gate_up, moe.W_down))
+            gate, up = (tokens @ gate_up[0::2].T).clamp(max=7), (tokens @ gate_up[1::2].T).clamp(-7, 7)
+            expected[:, h] += weights[:, e, None] * ((gate * torch.sigmoid(1.702 * gate) * (up + 1)) @ down.T)
+    return moe, x, expected.flatten(1)
 
-        expected = torch.zeros(rows, heads, d_head, device="cuda")
-        for h in range(heads):
-            own = slice(h * experts, (h + 1) * experts)
-            tokens = x.view(rows, heads, d_head)[:, h].float()
-            scores = torch.sigmoid(tokens @ moe.router.weight[own].T)
-            chosen = (scores + moe.router.expert_bias[own]).topk(3, dim=-1).indices
-            mask = torch.zeros_like(scores).scatter_(1, chosen, 1.0)
-            weights = F.normalize(scores * mask, p=1, dim=-1) * config.route_scale
-            for e in range(experts):
-                gate_up, down = (w[h * experts + e].float() for w in (moe.W_gate_up, moe.W_down))
-                gate, up = (tokens @ gate_up[0::2].T).clamp(max=7), (tokens @ gate_up[1::2].T).clamp(-7, 7)
-                expected[:, h] += weights[:, e, None] * ((gate * torch.sigmoid(1.702 * gate) * (up + 1)) @ down.T)
-    assert _rel(out.view_as(expected), expected) < 2e-2
+
+@pytest.mark.parametrize("rows", [1, 301, 30000])
+@pytest.mark.parametrize("d_head", [128, 256, 512])
+def test_routed_experts(monkeypatch, d_head, rows):
+    """The platform's MoE kernel, at the head widths of MAGI-2 (512) and the parallel test (128)."""
+    moe, x, expected = _routed_experts(monkeypatch, d_head, rows)
+    assert _rel(moe(x)[0], expected) < 2e-2
+
+
+@pytest.mark.rocm
+@pytest.mark.parametrize("rows", [301, 30000])
+def test_routed_experts_tiles_and_chunks(monkeypatch, rows):
+    """The tiles that full-size clips use, and inputs whose scratch memory does not fit in one piece."""
+    module = importlib.import_module("xfuser.model_executor.models.magi2.flash_mh_moe.triton.mh_moe_two_pass")
+    moe, x, expected = _routed_experts(monkeypatch, 512, rows)
+    wide, kernel = [], module._bf16_up_sacc_kernel
+
+    class Counted:
+        def __getitem__(self, grid):
+            wide.append(grid)
+            return kernel[grid]
+
+    monkeypatch.setattr(module, "_bf16_up_sacc_kernel", Counted())
+    whole = moe(x)[0]
+    gfx950 = torch.cuda.get_device_properties(0).gcnArchName.startswith("gfx950")
+    assert bool(wide) == (gfx950 and rows == 30000)
+    monkeypatch.setattr(module, "_MAX_SCRATCH_BYTES", 100 * 3 * (128 + 512) * 2)  # 100 tokens
+    if rows == 301:
+        assert _rel(moe(x)[0], expected) < 2e-2
+    assert _rel(whole, expected) < 2e-2
+
+
+@pytest.mark.parametrize("d_head", [128, 256])
+def test_one_pass_experts(monkeypatch, d_head):
+    """The kernel of MAGI-2-preview (256) and of MAGI-2 on CUDA."""
+    from xfuser.model_executor.models.magi2.flash_mh_moe.route import flash_mh_moe_global_sort
+    from xfuser.model_executor.models.magi2.flash_mh_moe.triton import mh_moe_fwd_func
+
+    moe, x, expected = _routed_experts(monkeypatch, d_head, 301)
+    heads = x.view(len(x), moe.num_heads, d_head).contiguous()
+    tokens, weights, offsets = flash_mh_moe_global_sort(*moe._route(heads), moe.num_experts)
+    gate, up = (moe.W_gate_up[:, i::2].transpose(1, 2) for i in range(2))
+    out = mh_moe_fwd_func(heads, tokens, weights, offsets, gate, up, moe.W_down.transpose(1, 2))
+    assert _rel(out.flatten(1), expected) < 2e-2
 
 
 def _bf16(generator, *shape):
@@ -257,10 +297,6 @@ def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
     initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
     initialize_runtime_state()
     get_runtime_state().runtime_config.ulysses_a2a = UlyssesA2AConfig(mode=ulysses_a2a)
-    used = []
-    if ulysses_a2a == "sdma":
-        finish = parallel.ulysses.finish
-        parallel.ulysses.finish = lambda *args, **kwargs: used.append(1) or finish(*args, **kwargs)
     names = [name for name in _available() if name != "FLASH" or torch.version.hip is None]
     assert names, "no attention backend with a log-sum-exp is available"
     with pytest.MonkeyPatch.context() as patch:
@@ -271,14 +307,16 @@ def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
         for name in names:
             _use_backend(name)
             reference[name] = [_forward(single, text_len)[0] for text_len in (7, 10)]
-    model, pads = _model(_CONFIG, single.state_dict()), set()
-    for name in names:
-        _use_backend(name)
-        for text_len, expected in zip((7, 10), reference[name]):
-            out, pad = _forward(model, text_len)
-            pads.add(pad)
-            error = _rel(out, expected)
-            assert error < 1.5e-2, f"{name}, {text_len} text rows, {pad} padded: {error}"
+    model, pads, used, finish = _model(_CONFIG, single.state_dict()), set(), [], parallel.ulysses.finish
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(parallel.ulysses, "finish", lambda *args, **kwargs: used.append(1) or finish(*args, **kwargs))
+        for name in names:
+            _use_backend(name)
+            for text_len, expected in zip((7, 10), reference[name]):
+                out, pad = _forward(model, text_len)
+                pads.add(pad)
+                error = _rel(out, expected)
+                assert error < 1.5e-2, f"{name}, {text_len} text rows, {pad} padded: {error}"
     assert max(pads) > 0
     assert bool(used) == (ulysses_a2a == "sdma")
 
@@ -322,6 +360,53 @@ def test_decode_on_every_rank_matches_one_rank(accelerator_ranks):
     accelerator_ranks(_decode_worker, world_size=4)
 
 
+def _schedule_worker(rank, world_size, init_method):
+    from types import SimpleNamespace
+
+    from xfuser import xFuserArgs
+    from xfuser.core.distributed.attention_schedule import AttentionSchedule
+
+    torch.cuda.set_device(rank)
+    init_distributed_environment(world_size, rank, init_method, rank)
+    initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
+    names = [AttentionBackendType[name] for name in _available() if name != "FLASH"]
+    if len(names) < 2:
+        pytest.skip("needs two attention backends")
+    first, second = names[:2]
+    config = SimpleNamespace(num_attention_heads=8, attention_head_dim=128, patch_size=1, in_channels=48)
+    engine_config, _ = xFuserArgs(ulysses_degree=world_size, attention_backend=first.name).create_config()
+    # Not a diffusers pipeline: what the runner hands to the runtime state.
+    initialize_runtime_state(
+        SimpleNamespace(transformer=SimpleNamespace(config=config), vae_scale_factor=16), engine_config
+    )
+    state, used, attend = get_runtime_state(), [], transformer.attention_with_sinks
+    state.set_attention_schedule(AttentionSchedule([first, second, second]), total_steps=3)
+    state.reset_step_counter()
+    model = _model(_CONFIG, _single_rank_state())
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            transformer, "attention_with_sinks", lambda *args: used.append(state.attention_backend) or attend(*args)
+        )
+        for _ in range(3):
+            _forward(model, 7)
+    layers = _CONFIG.num_layers
+    assert used == [first] * layers + [second] * 2 * layers
+
+
+@pytest.mark.multi_gpu
+@pytest.mark.rocm
+def test_every_forward_takes_the_next_backend_of_the_schedule(accelerator_ranks):
+    accelerator_ranks(_schedule_worker, world_size=2)
+
+
+def _compiled_kernels():
+    """Compiled variants of the Triton kernels whose arguments follow the row count."""
+    from triton.runtime.jit import JITFunction
+
+    functions = [f for f in vars(kernels).values() if isinstance(f, JITFunction)]
+    return sum(len(caches[0]) for f in functions for caches in f.device_caches.values())
+
+
 def _recompile_worker(rank, world_size, init_method):
     from torch._dynamo.utils import counters
 
@@ -339,6 +424,11 @@ def _recompile_worker(rank, world_size, init_method):
         for text_len in (7, 10, 33, 91):  # and here video rows too
             _forward(model, text_len)
             assert counters["stats"]["unique_graphs"] == compiled, f"{text_len} text rows compiled a new graph"
+        variants = _compiled_kernels()  # every modality has been on every rank that it can be on
+        assert variants > 0
+        for text_len in range(11, 43):  # row counts that are and are not multiples of 16
+            _forward(model, text_len)
+            assert _compiled_kernels() == variants, f"{text_len} text rows compiled a new Triton kernel"
     finally:
         transformer.compile_pointwise(False)
 

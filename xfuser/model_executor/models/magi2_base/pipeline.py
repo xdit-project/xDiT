@@ -7,8 +7,9 @@
 
 """MAGI-2 end to end: prompt (+ first frame) -> video and audio latents -> frames and waveform.
 
-Every rank holds its share of the transformer and runs every denoising step. The last rank alone holds the text
-encoder and the VAEs: it encodes the request, broadcasts the conditions, and decodes the result.
+Every rank holds its share of the transformer and runs every denoising step. The last rank also holds the text encoder,
+the VAE and the decoders: it encodes the request, broadcasts the conditions, and decodes the result. With
+--use_parallel_vae every rank holds the video decoder and decodes some of the clip's time windows.
 """
 
 import hashlib
@@ -148,10 +149,7 @@ def decode_video(decoder, latent: torch.Tensor, tail: int, distributed: bool) ->
         frames = {i: blocks[i % ws][i // ws, :n] for i, n in enumerate(lengths)}
     length = 1 + C.VAE_STRIDE[0] * (latent.shape[1] - 1)
     video = torch.cat([frames[i] for i in sorted(frames)])[:length]
-    clip = torch.empty(length + tail, *video.shape[1:], dtype=torch.uint8, pin_memory=video.is_cuda)
-    clip[:length].copy_(video)
-    clip[length:] = clip[length - 1]
-    return clip.numpy()
+    return torch.cat([video] + [video[-1:]] * tail).cpu().numpy()
 
 
 class Magi2BasePipeline:

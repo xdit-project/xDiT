@@ -220,12 +220,9 @@ def _scatter_back(
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def _select_block_config(d_head: int) -> tuple[int, int, int, int, int]:
-    """(BLOCK_T, BLOCK_DH, BLOCK_DE, NUM_STAGES, NUM_WARPS)."""
+def _select_block_config() -> tuple[int, int, int, int, int]:
+    """(BLOCK_T, BLOCK_DH, BLOCK_DE, NUM_STAGES, NUM_WARPS) for d_head=256."""
     if torch.version.hip is not None:
-        if d_head > 256:
-            # MAGI-2 (d_head 512, d_expert 2048) on gfx950: larger tiles or a second stage exceed the LDS.
-            return (128, 128, 32, 1, 4)
         # gfx950 tile sweep (EP 4 MoE call, 174k rows, 768 experts): 4 warps and 256-token tiles,
         # 3.8 ms against 6.5 ms for the Hopper tiles below.
         return (256, 128, 32, 2, 4)
@@ -267,7 +264,7 @@ def mh_moe_fwd_func(
     num_heads = x.size(1)
     d_head, d_expert = x.size(2), W_down.size(1)
 
-    BLOCK_T, BLOCK_DH, BLOCK_DE, NUM_STAGES, NUM_WARPS = _select_block_config(d_head)
+    BLOCK_T, BLOCK_DH, BLOCK_DE, NUM_STAGES, NUM_WARPS = _select_block_config()
     assert d_head % BLOCK_DH == 0, f"d_head={d_head} must be divisible by {BLOCK_DH}"
     assert d_expert % BLOCK_DE == 0, f"d_expert={d_expert} must be divisible by {BLOCK_DE}"
 

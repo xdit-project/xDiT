@@ -42,6 +42,7 @@ def test_refuses_degrees_that_do_not_divide_the_kv_heads(degree):
         ({"gemm_quantization": "fp8"}, "does not support use_fp8_gemms"),
         ({"ulysses_a2a": "sdma", "ulysses_sdma_overlap_qkv": True}, "--ulysses_sdma_overlap_qkv"),
         ({"ulysses_a2a": "sdma", "ulysses_sdma_head_groups": 2}, "--ulysses_sdma_head_groups"),
+        ({"use_parallel_vae": True, "parallel_vae_impl": "sharded"}, "--parallel_vae_impl"),
         ({"enable_sequential_cpu_offload": True}, "--enable_sequential_cpu_offload"),
     ],
 )
@@ -136,30 +137,47 @@ def test_hybrid_schedule_starts_over_with_every_run(monkeypatch):
 
 
 @pytest.mark.parametrize("use_parallel_vae", [False, True])
-def test_parallel_vae_creates_its_group_and_keeps_the_generic_vae_code_out(monkeypatch, use_parallel_vae):
-    """The base runner reads the VAE group with --use_parallel_vae, and would wrap ``pipe.vae``, the encoder."""
+def test_parallel_vae_gives_every_rank_a_video_decoder(monkeypatch, use_parallel_vae):
+    """A rank other than the last; also the VAE group, which the base runner reads with --use_parallel_vae, and no
+    generic decoder wrapping of ``pipe.vae``, which is the encoder here."""
     import torch
     import torch.distributed as dist
 
     from xfuser.core.distributed import parallel_state
+    from xfuser.model_executor.models.magi2_base import loading, parallel
     from xfuser.model_executor.models.runner_models import magi2_base
 
-    class Stop(Exception):
-        pass
-
-    def initialize(**kwargs):
-        raise Stop(kwargs["use_parallel_vae"])
-
-    monkeypatch.setattr(dist, "get_world_size", lambda: 1)
+    groups = {}
+    monkeypatch.setattr(dist, "get_world_size", lambda: 8)
     monkeypatch.setattr(torch.cuda, "set_device", lambda device: None)
     monkeypatch.setattr(magi2_base, "get_world_group", lambda: type("Group", (), {"local_rank": 0}))
     monkeypatch.setattr(parallel_state, "model_parallel_is_initialized", lambda: False)
-    monkeypatch.setattr(parallel_state, "initialize_model_parallel", initialize)
-    model = _build(use_parallel_vae=use_parallel_vae)
-    with pytest.raises(Stop, match=str(use_parallel_vae)):
-        model._load_model()
+    monkeypatch.setattr(parallel_state, "initialize_model_parallel", lambda **kwargs: groups.update(kwargs))
+    monkeypatch.setattr(parallel, "is_main", lambda: False)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda repo: repo)
+    monkeypatch.setattr(loading, "load_model", lambda *args: "transformer")
+    monkeypatch.setattr(loading, "load_video_decoder", lambda *args: "decoder")
+    model = _build(ulysses_degree=8, use_parallel_vae=use_parallel_vae)
+    pipe = model._load_model()
+    assert groups["use_parallel_vae"] is use_parallel_vae
+    assert (pipe.video_decoder, pipe.parallel_decode) == (("decoder", True) if use_parallel_vae else (None, False))
     model.pipe = type("Pipe", (), {"vae": object()})()
     assert model._decoding_vaes() == []
+
+
+def test_sdma_is_refused_on_cuda(monkeypatch):
+    from xfuser.model_executor.models.runner_models import magi2_base
+
+    monkeypatch.setattr(magi2_base, "_is_cuda", lambda: True)
+    with pytest.raises(ValueError, match="AMD"):
+        _build(ulysses_a2a="sdma")
+
+
+def test_schedule_must_cover_the_steps():
+    model = _hybrid(hybrid_attn_schedule=",".join(["aiter_bf16"] * 4))
+    model._validate_args(_inputs(num_inference_steps=4))
+    with pytest.raises(ValueError, match="4 backends for 16 steps"):
+        model._validate_args(_inputs())
 
 
 def test_hybrid_schedule_refuses_a_backend_without_a_log_sum_exp():

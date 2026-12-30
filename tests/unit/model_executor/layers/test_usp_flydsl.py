@@ -161,8 +161,9 @@ def test_preflight_rejects_a_build_without_rocm(monkeypatch):
         flydsl_ulysses.preflight(None)
 
 
-def _gathered_preflight(monkeypatch, ranks, group_rank=0, link="pcie"):
-    """Run preflight as rank 0 of a world whose ranks report ``(error, host, ulysses_ranks)``."""
+def _gathered_preflight(monkeypatch, ranks, group_rank=0, link="pcie", sent=None):
+    """Run preflight as rank 0 of a world whose ranks report ``(error, host, ulysses_ranks, shape_limit)``.
+    Appends what this rank reports to *sent*."""
     monkeypatch.setattr(torch.version, "hip", "7.0")
     module = SimpleNamespace(AttentionA2AIntraNodeOp=object)
     monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.attention_a2a_intranode", module)
@@ -179,6 +180,8 @@ def _gathered_preflight(monkeypatch, ranks, group_rank=0, link="pcie"):
 
     def gather(out, local):
         assert local[0] is None, local
+        if sent is not None:
+            sent.append(local)
         out[:] = ranks
 
     monkeypatch.setattr(dist, "all_gather_object", gather)
@@ -186,7 +189,7 @@ def _gathered_preflight(monkeypatch, ranks, group_rank=0, link="pcie"):
 
 
 def test_preflight_passes_ulysses_groups_on_one_host_each(monkeypatch):
-    ranks = [(None, "a", (0, 1)), (None, "a", (0, 1)), (None, "b", (2, 3)), (None, "b", (2, 3))]
+    ranks = [(None, "a", (0, 1), 4), (None, "a", (0, 1), 4), (None, "b", (2, 3), 4), (None, "b", (2, 3), 4)]
     _gathered_preflight(monkeypatch, ranks)
 
 
@@ -194,20 +197,33 @@ def test_preflight_passes_ulysses_groups_on_one_host_each(monkeypatch):
 def test_only_the_first_rank_of_a_group_warns_about_the_link(monkeypatch, group_rank, warned):
     warnings = []
     monkeypatch.setattr(flydsl_ulysses.logger, "warning", warnings.append)
-    _gathered_preflight(monkeypatch, [(None, "a", (0, 1)), (None, "a", (0, 1))], group_rank, link="xgmi")
+    _gathered_preflight(monkeypatch, [(None, "a", (0, 1), 4), (None, "a", (0, 1), 4)], group_rank, link="xgmi")
     assert bool(warnings) == warned
 
 
 @pytest.mark.parametrize(
     ("ranks", "match"),
     [
-        ([(None, "a", (0, 1)), (None, "b", (0, 1))], "span several hosts"),
-        ([(None, "a", (0, 1)), ("ImportError: no aiter", "a", (0, 1))], "rank 1: ImportError"),
+        ([(None, "a", (0, 1), 4), (None, "b", (0, 1), 4)], "span several hosts"),
+        ([(None, "a", (0, 1), 4), ("ImportError: no aiter", "a", (0, 1), None)], "rank 1: ImportError"),
     ],
 )
 def test_preflight_fails_on_every_rank_when_any_rank_cannot_run(monkeypatch, ranks, match):
     with pytest.raises(RuntimeError, match=match):
         _gathered_preflight(monkeypatch, ranks)
+
+
+def test_preflight_fails_on_every_rank_when_a_group_sets_different_shape_limits(monkeypatch):
+    """With limits 1 and 2, the second shape would send rank 0 to RCCL and rank 1 into AITER's
+    build, each waiting for the other."""
+    monkeypatch.setenv("XDIT_FLYDSL_ULYSSES_MAX_SHAPES", "1")
+    sent = []
+    ranks = [(None, "a", (0, 1), 1), (None, "a", (0, 1), 2), (None, "a", (2, 3), 2), (None, "a", (2, 3), 2)]
+    with pytest.raises(
+        RuntimeError, match=r"ranks \[0, 1\] set XDIT_FLYDSL_ULYSSES_MAX_SHAPES differently \(rank 0: 1, rank 1: 2\)$"
+    ):
+        _gathered_preflight(monkeypatch, ranks, sent=sent)
+    assert sent[0][3] == 1
 
 
 def _fake_aiter(monkeypatch, error=None):
@@ -225,7 +241,7 @@ def _fake_aiter(monkeypatch, error=None):
     monkeypatch.setattr(flydsl_ulysses, "_OPS", {})
     monkeypatch.setattr(flydsl_ulysses, "_FAILED", set())
     monkeypatch.setattr(flydsl_ulysses, "_cpu_group", lambda ranks: None)
-    monkeypatch.setattr(flydsl_ulysses.dist, "get_process_group_ranks", lambda group: [0, 1])
+    monkeypatch.setattr(flydsl_ulysses.dist, "get_process_group_ranks", lambda group: list(group or (0, 1)))
     monkeypatch.setattr(flydsl_ulysses.dist, "get_rank", lambda group: 0)
     return built
 
@@ -254,6 +270,16 @@ def test_the_op_cap_is_configurable(monkeypatch):
     cpu = torch.device("cpu")
     assert flydsl_ulysses._op("qkv", None, _shape(0), cpu) is not None
     assert flydsl_ulysses._op("qkv", None, _shape(1), cpu) is None
+
+
+def test_each_ulysses_group_has_its_own_op_cap(monkeypatch):
+    _fake_aiter(monkeypatch)
+    monkeypatch.setenv("XDIT_FLYDSL_ULYSSES_MAX_SHAPES", "1")
+    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", lambda reason: None)
+    cpu = torch.device("cpu")
+    assert flydsl_ulysses._op("qkv", (0, 1), _shape(0), cpu) is not None
+    assert flydsl_ulysses._op("qkv", (0, 1, 2, 3), _shape(1), cpu) is not None
+    assert flydsl_ulysses._op("qkv", (0, 1), _shape(1), cpu) is None
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "many"])

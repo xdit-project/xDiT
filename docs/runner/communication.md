@@ -161,12 +161,13 @@ grouped-query K/V, extra Ulysses inputs and head balancing stay on regular colle
 with a warning. `--attention_a2a`, `--use_fp8_comms` and Attention2D are mutually exclusive
 with it.
 At startup every rank checks for ROCm on `gfx942` or `gfx950`, AITER's FlyDSL attention
-all-to-all, and Ulysses groups within one host; the run stops if any check fails. The
-transport is benchmarked on PCIe only. On xGMI links it runs with a warning: the output
-still matches the default path, but it may be slower there, so measure your workload.
+all-to-all, Ulysses groups within one host, and the same `XDIT_FLYDSL_ULYSSES_MAX_SHAPES`
+on all ranks of a group; the run stops if any check fails. The transport is benchmarked on
+PCIe only. On xGMI links it runs with a warning: the output still matches the default
+path, but it may be slower there, so measure your workload.
 
-The transport keeps receive buffers for up to four attention shapes, each with one input
-and one output exchange; `XDIT_FLYDSL_ULYSSES_MAX_SHAPES` changes that limit.
+The transport keeps receive buffers for up to four attention shapes per Ulysses group, each
+with one input and one output exchange; `XDIT_FLYDSL_ULYSSES_MAX_SHAPES` changes that limit.
 Further shapes, and shapes that AITER rejects, use regular collectives with a warning.
 Any other failure to build an exchange, such as a rank running out of memory for its
 receive buffers, stops the run. The exchanges are issued from the host, so each exchange

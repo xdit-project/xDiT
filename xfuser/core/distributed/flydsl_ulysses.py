@@ -25,7 +25,7 @@ _LINKS = ("pcie",)
 
 # Keyed by (kind, ranks, device, shape), kind being "qkv" or "out". Each attention shape takes one
 # op of each kind, and each op holds fine-grained IPC receive buffers until shutdown, so at most
-# XDIT_FLYDSL_ULYSSES_MAX_SHAPES ops of each kind are built.
+# XDIT_FLYDSL_ULYSSES_MAX_SHAPES ops of each kind per Ulysses group are built.
 _OPS = {}
 # Keys whose op AITER failed to build. Not retried: every attempt is a collective.
 _FAILED = set()
@@ -78,8 +78,10 @@ def _link() -> str:
 
 def preflight(group: dist.ProcessGroup) -> None:
     """Collectively check, before the model runs, that every rank of every Ulysses group can run
-    the FlyDSL all-to-all. Raises on all ranks otherwise."""
-    error = None
+    the FlyDSL all-to-all, and that the ranks of each group set the same
+    XDIT_FLYDSL_ULYSSES_MAX_SHAPES: a rank that builds an op for a shape its peers refuse would
+    wait in AITER while they wait in RCCL. Raises on all ranks otherwise."""
+    error = limit = None
     try:
         if torch.version.hip is None:
             raise RuntimeError("needs ROCm")
@@ -88,18 +90,23 @@ def preflight(group: dist.ProcessGroup) -> None:
         arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
         if arch not in _ARCHS:
             raise RuntimeError(f"needs {' or '.join(_ARCHS)}, found {arch}")
-        max_shapes()
+        limit = max_shapes()
     except Exception as exc:  # noqa: BLE001 - reported collectively below
         error = f"{type(exc).__name__}: {exc}"
     if not dist.is_initialized():
-        ranks = [(error, socket.gethostname(), (0,))]
+        ranks = [(error, socket.gethostname(), (0,), limit)]
     else:
         ranks = [None] * dist.get_world_size()
-        dist.all_gather_object(ranks, (error, socket.gethostname(), tuple(dist.get_process_group_ranks(group))))
-    failures = [f"rank {r}: {e}" for r, (e, _, _) in enumerate(ranks) if e is not None]
-    for members in sorted({m for _, _, m in ranks}):
+        group_ranks = tuple(dist.get_process_group_ranks(group))
+        dist.all_gather_object(ranks, (error, socket.gethostname(), group_ranks, limit))
+    failures = [f"rank {r}: {e}" for r, (e, *_) in enumerate(ranks) if e is not None]
+    for members in sorted({m for _, _, m, _ in ranks}):
         if len({ranks[r][1] for r in members}) > 1:
             failures.append(f"Ulysses ranks {list(members)} span several hosts")
+        limits = {r: ranks[r][3] for r in members if ranks[r][0] is None}
+        if len(set(limits.values())) > 1:
+            values = ", ".join(f"rank {r}: {n}" for r, n in limits.items())
+            failures.append(f"Ulysses ranks {list(members)} set XDIT_FLYDSL_ULYSSES_MAX_SHAPES differently ({values})")
     if failures:
         raise RuntimeError("--ulysses_a2a flydsl cannot run: " + "; ".join(failures))
     if not dist.is_initialized() or dist.get_rank(group) == 0:
@@ -194,9 +201,10 @@ def _cpu_group(ranks):
 def _op(kind, group, shape, device):
     """The cached op of *kind* (``"qkv"`` or ``"out"``) for *shape*, or None to use RCCL.
 
-    Every rank of *group* reaches the same answer: they see the same shapes in the same order, and
-    fall back from a failed build only when AITER rejected the arguments (``ValueError``), which
-    every rank checks alike before AITER allocates. Any other failure stops the run.
+    Every rank of *group* reaches the same answer: they see the same shapes in the same order with
+    the same shape limit, which preflight checks, and fall back from a failed build only when
+    AITER rejected the arguments (``ValueError``), which every rank checks alike before AITER
+    allocates. Any other failure stops the run.
     """
     ranks = tuple(dist.get_process_group_ranks(group))
     shape = tuple(shape)
@@ -205,7 +213,7 @@ def _op(kind, group, shape, device):
     if op is not None or key in _FAILED:
         return op
     limit = max_shapes()
-    if sum(k[0] == kind for k in _OPS) >= limit:
+    if sum(k[:2] == (kind, ranks) for k in _OPS) >= limit:
         warn_fallback(
             f"more than {limit} attention shapes; {kind} shape {shape} uses the default all-to-all. "
             "Raise XDIT_FLYDSL_ULYSSES_MAX_SHAPES to allow more"

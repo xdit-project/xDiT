@@ -22,8 +22,8 @@ MAGI-2 has 482B parameters. In BF16 it runs on eight accelerators with 288 GB of
 holds the text encoder and the decoders. For less memory or longer clips, add `--enable_model_cpu_offload`. The release
 gives about 240 GB for each accelerator with that placement.
 
-The model code in `xfuser/model_executor/models/magi2_base/` and the weights are under the
-[MAGI Model Community License Agreement](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/magi2_base/LICENSE),
+The model code in `xfuser/model_executor/models/customized/magi2_base/` and the weights are under the
+[MAGI Model Community License Agreement](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/customized/magi2_base/LICENSE),
 not under the license of xDiT.
 
 ```bash
@@ -207,6 +207,41 @@ xdit --model Kandinsky-6.0-Pro-distill \
     --use_torch_compile \
     --use_parallel_vae --enable_tiling
 ```
+
+## Speech and image to video (Kandinsky S2V 1.0)
+
+Use Diffusers with `KandinskyS2VModularPipeline` and
+`KandinskyS2VDistilledModularPipeline`, Transformers with Qwen2.5-Omni, and
+`librosa`. Supply one reference image and a local speech recording. The runner
+converts the recording to 16 kHz mono and includes it in the MP4. It uses the
+model's prompt unless you set `--prompt`.
+
+Run Lite distill on two GPUs (omit `--ulysses_degree 2` for one GPU).
+
+```bash
+xdit --model Kandinsky-S2V-1.0-Lite-distill \
+    --input_images portrait.png --input_audio speech.wav \
+    --ulysses_degree 2 --seed 42
+```
+
+The runner selects 512x512, 512x768, or 768x512 pixels from the image aspect
+ratio. To override this, set both `--height` and `--width`. The pipeline generates
+five-second chunks and trims to the speech duration at 25 fps. Omit
+`--num_frames`. Each request takes one recording and one prompt.
+
+`Kandinsky-S2V-1.0-Lite-distill` and `Kandinsky-S2V-1.0-Pro-distill` use 16
+PiFlow steps without guidance. For Pro on an 80 GB GPU, add
+`--enable_model_cpu_offload` to move components between CPU and GPU.
+
+`Kandinsky-S2V-1.0-Lite` and `Kandinsky-S2V-1.0-Pro` use 50 schedule points
+(49 Euler updates) and guidance scale 3. Use `--negative_prompt` to change the
+unconditional prompt. Use `--use_cfg_parallel` to split the two predictions
+across two GPU groups.
+
+Ulysses and ring split the visual tokens. Each rank keeps complete latent
+frames and the corresponding speech groups. The product of the two degrees
+must divide 32 and the number of reference and memory tokens. Ulysses must
+also divide the attention head count (28 for Lite, 32 for Pro).
 
 ## Text-to-video with audio (VDN-H3)
 

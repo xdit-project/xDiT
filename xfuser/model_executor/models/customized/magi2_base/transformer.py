@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import functools
 import math
+from dataclasses import dataclass
 from typing import Optional
 
 import torch
@@ -46,14 +47,18 @@ NUM_MODALITY = 3
 # ---------------------------------------------------------------------------
 
 
+@dataclass
 class ForwardContext:
-    """This rank's rows of one forward. The sequence is video, then audio, then text, so a per-modality weight applies to
-    a contiguous slice of the rows; ``sizes`` are the slice lengths. The first ``valid`` rows of the whole sequence are
-    tokens, the rest padding."""
+    """What the denoising steps of a request share, for this rank's rows (see :meth:`Magi2Transformer.context`).
 
-    def __init__(self, modality: torch.Tensor, valid: int) -> None:
-        self.sizes = torch.bincount(modality, minlength=NUM_MODALITY).tolist()
-        self.valid = valid
+    The sequence is video, then audio, then text, so a per-modality weight applies to a contiguous slice of the rows;
+    ``sizes`` are the slice lengths. The first ``valid`` rows of the whole sequence are tokens, the rest padding.
+    ``text`` holds the features of the text rows, ``rope`` the RoPE features of every row."""
+
+    sizes: list[int]
+    valid: int
+    text: torch.Tensor
+    rope: torch.Tensor
 
 
 _compile_pointwise = False
@@ -479,33 +484,32 @@ class Magi2Transformer(nn.Module):
         self.block = _Block(config)
 
     @torch.no_grad()
-    def forward(
-        self,
-        x: torch.Tensor,
-        text: torch.Tensor,
-        coords: torch.Tensor,
-        modality: torch.Tensor,
-        time_features: torch.Tensor,
-        valid: int,
-    ) -> torch.Tensor:
+    def context(self, text: torch.Tensor, coords: torch.Tensor, modality: torch.Tensor, valid: int) -> ForwardContext:
+        """The part of a request that every denoising step shares, for this rank's rows of the whole sequence: text
+        [n, text_in_channels] the features of the n TEXT rows in row order (zeros for padding), coords [L, 10], modality
+        [L]; the first ``valid`` rows are tokens, the rest padding."""
+        start, end = parallel.row_range(len(modality))
+        first_text = len(modality) - len(text)
+        return ForwardContext(
+            sizes=torch.bincount(modality[start:end], minlength=NUM_MODALITY).tolist(),
+            valid=valid,
+            text=text[max(0, start - first_text) : max(0, end - first_text)],
+            rope=self.pre_adapter.rope(coords[start:end]),
+        )
+
+    @torch.no_grad()
+    def forward(self, x: torch.Tensor, time_features: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         """One denoising forward on the whole sequence (the same on every rank): x [L, 64] fp32 video / audio latent
-        rows (zeros elsewhere), text [n, text_in_channels] the features of the n TEXT rows in row order (zeros for
-        padding), coords [L, 10], modality [L], time_features [L, time_channel_dim] written over the first
-        channels of the embedding; the first ``valid`` rows are tokens, the rest padding. Returns [L, 64] fp32 (video
-        rows use the first ``video_in_channels``)."""
+        rows (zeros elsewhere), time_features [L, time_channel_dim] written over the first channels of the embedding.
+        Returns [L, 64] fp32 (video rows use the first ``video_in_channels``)."""
         if runtime_state_is_initialized():
             get_runtime_state().increment_step_counter()  # selects the attention backend of a hybrid schedule
         start, end = parallel.row_range(x.shape[0])
-        first_text = x.shape[0] - text.shape[0]
-        text = text[max(0, start - first_text) : max(0, end - first_text)]
-        x, coords, modality, time_features = (t[start:end] for t in (x, coords, modality, time_features))
-        ctx = ForwardContext(modality, valid)
-        rope = self.pre_adapter.rope(coords)
-        hidden = self.pre_adapter(x, text, ctx.sizes)
-        hidden[:, : time_features.shape[-1]] = time_features.to(hidden.dtype)
+        hidden = self.pre_adapter(x[start:end], ctx.text, ctx.sizes)
+        hidden[:, : time_features.shape[-1]] = time_features[start:end].to(hidden.dtype)
 
         for layer in self.block.layers:
-            hidden = layer(hidden, rope, ctx)
+            hidden = layer(hidden, ctx.rope, ctx)
         return parallel.gather_rows(self.post_adapter(hidden, ctx.sizes))
 
     def reset_buffers(self) -> None:

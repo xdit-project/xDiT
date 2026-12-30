@@ -288,6 +288,17 @@ class TeaCachedTransformerBlocks(CachedTransformerBlocks):
         name="default",
         callbacks: Optional[List[CacheCallback]] = None,
     ):
+        if transformer_blocks:
+            block = transformer_blocks[0]
+            block = getattr(block, "_orig_mod", block)
+            registry = getattr(block, "_diffusers_hook", None)
+            hook = registry.get_hook("group_offloading") if registry is not None else None
+            if hook is not None and block in hook.group.modules:
+                raise ValueError(
+                    "TeaCache cannot be combined with block-level group CPU offload: "
+                    "its norm1 probe bypasses the first block's onload hook. "
+                    "Disable --cache_method teacache or --enable_group_cpu_offload."
+                )
         super().__init__(
             transformer_blocks,
             single_transformer_blocks=single_transformer_blocks,

@@ -343,6 +343,46 @@ def _kandinsky6(device, tokens, image=False):
     return reference, parallel, inputs, inputs
 
 
+def _hunyuan_video(device, tokens):
+    from diffusers.models.transformers.transformer_hunyuan_video import HunyuanVideoTransformer3DModel
+
+    from xfuser.model_executor.models.transformers.transformer_hunyuan_video import (
+        xFuserHunyuanVideoTransformer3DWrapper,
+    )
+
+    (frames, height, width), text_tokens = tokens
+    config = dict(
+        in_channels=4,
+        out_channels=4,
+        num_attention_heads=_HEADS,
+        attention_head_dim=_HEAD_DIM,
+        num_layers=1,
+        num_single_layers=1,
+        num_refiner_layers=1,
+        patch_size=1,
+        patch_size_t=1,
+        text_embed_dim=16,
+        pooled_projection_dim=8,
+        rope_axes_dim=(4, 6, 6),
+    )
+    reference = HunyuanVideoTransformer3DModel(**config)
+    parallel = xFuserHunyuanVideoTransformer3DWrapper.from_config(reference.config)
+    generator = torch.Generator().manual_seed(0)
+    # The last text token is masked for the whole batch, so the wrapper drops it.
+    mask = torch.ones(1, text_tokens + 1, dtype=torch.int64)
+    mask[:, -1] = 0
+    inputs = dict(
+        hidden_states=_randn(generator, device, 1, 4, frames, height, width),
+        timestep=torch.tensor([700], device=device),
+        encoder_hidden_states=_randn(generator, device, 1, text_tokens + 1, 16),
+        encoder_attention_mask=mask.to(device),
+        pooled_projections=_randn(generator, device, 1, 8),
+        guidance=torch.tensor([6000.0], device=device),
+        return_dict=False,
+    )
+    return reference, parallel, inputs, inputs
+
+
 _MODELS = {
     "hunyuan_video15": _hunyuan_video15,
     "ltx2": _ltx2,
@@ -354,6 +394,7 @@ _MODELS = {
     "cosmos3": _cosmos3,
     "kandinsky6": _kandinsky6,
     "kandinsky6_image": functools.partial(_kandinsky6, image=True),
+    "hunyuan_video": _hunyuan_video,
 }
 
 
@@ -437,7 +478,7 @@ def _parity_worker(rank, world_size, init_method, model, ulysses, ring, tokens):
                 ]
             elif model == "cosmos3":
                 tensors = [(output[1], parallel._sp_pad["local_rows"], 0)]
-            elif model.startswith(("ltx2", "kandinsky6")):
+            elif model.startswith(("ltx2", "kandinsky6")) or model == "hunyuan_video":
                 tensors = [(output[0], parallel._sp_pad["local_rows"], 1)]
             else:
                 image = output[1] if isinstance(output, tuple) else output
@@ -455,7 +496,7 @@ def _parity_worker(rank, world_size, init_method, model, ulysses, ring, tokens):
             blocks = parallel.transformer_blocks
         for block in blocks:
             block.register_forward_hook(check_padding)
-        if model == "flux2":
+        if model in ("flux2", "hunyuan_video"):
             for block in parallel.single_transformer_blocks:
                 block.register_forward_hook(check_padding)
         elif model == "z_image":
@@ -523,6 +564,10 @@ _PARITY_CASES = [
     pytest.param("kandinsky6", 2, (3, 3, 3), id="kandinsky6-padded"),
     pytest.param("kandinsky6", 3, (5, 1, 2), id="kandinsky6-padded-u3"),
     pytest.param("kandinsky6_image", 2, (3, 3, 3), id="kandinsky6-image-padded"),
+    # HunyuanVideo: ((frames, height, width), text tokens). A padded video keeps the prompt whole on every rank.
+    pytest.param("hunyuan_video", 2, ((2, 3, 3), 6), id="hunyuan_video-divisible"),
+    pytest.param("hunyuan_video", 2, ((3, 3, 3), 6), id="hunyuan_video-padded"),
+    pytest.param("hunyuan_video", 3, ((2, 2, 2), 6), id="hunyuan_video-padded-u3"),
 ]
 
 
@@ -553,6 +598,8 @@ _RING_CASES = [
     pytest.param("qwen_image", 2, 2, ((7, 9), 7), id="qwen-hybrid-joint-text"),
     pytest.param("cosmos3", 2, 2, ((7, 3, 3), 5), id="cosmos3-hybrid-joint-keys"),
     pytest.param("kandinsky6", 2, 2, (7, 3, 3), id="kandinsky6-hybrid-padded"),
+    pytest.param("hunyuan_video", 1, 2, ((3, 3, 3), 6), id="hunyuan_video-padded"),
+    pytest.param("hunyuan_video", 2, 2, ((3, 3, 3), 6), id="hunyuan_video-hybrid-padded"),
 ]
 
 

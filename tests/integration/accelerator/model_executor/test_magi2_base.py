@@ -16,11 +16,11 @@ from xfuser.core.distributed import (
     initialize_model_parallel,
     initialize_runtime_state,
 )
-from xfuser.model_executor.models.magi2_base import parallel, transformer
-from xfuser.model_executor.models.magi2_base.config import ModelConfig, MoEConfig
-from xfuser.model_executor.models.magi2_base.sequence import Sequence
+from xfuser.model_executor.models.customized.magi2_base import parallel, transformer
+from xfuser.model_executor.models.customized.magi2_base.config import ModelConfig, MoEConfig
+from xfuser.model_executor.models.customized.magi2_base.sequence import Sequence
 
-kernels = pytest.importorskip("xfuser.model_executor.models.magi2_base.kernels")
+kernels = pytest.importorskip("xfuser.model_executor.models.customized.magi2_base.kernels")
 
 _BACKENDS = ("AITER_BF16", "AITER", "FLASH")
 
@@ -49,6 +49,17 @@ _CONFIG = ModelConfig(
 
 def _available():
     return [name for name in _BACKENDS if registry.available(AttentionBackendType[name]) is None]
+
+
+def _parallel_backends():
+    """The backends the multi-rank tests run: FLASH is for CUDA."""
+    return [name for name in _available() if name != "FLASH" or torch.version.hip is None]
+
+
+@pytest.fixture
+def _needs_a_backend():
+    if not _parallel_backends():
+        pytest.skip("no attention backend that returns a log-sum-exp is available")
 
 
 def _use_backend(name):
@@ -149,9 +160,9 @@ def test_routed_experts_tiles_and_chunks(monkeypatch, rows):
     assert _rel(whole, expected) < 2e-2
 
 
-@pytest.mark.parametrize("d_head", [128, 256])
+@pytest.mark.parametrize("d_head", [128, 256, 512])
 def test_one_pass_experts(monkeypatch, d_head):
-    """The kernel of MAGI-2-preview (256) and of MAGI-2 on CUDA."""
+    """The kernel of MAGI-2-preview (256) and of MAGI-2 on CUDA (512)."""
     from xfuser.model_executor.models.magi2.flash_mh_moe.route import flash_mh_moe_global_sort
     from xfuser.model_executor.models.magi2.flash_mh_moe.triton import mh_moe_fwd_func
 
@@ -208,6 +219,35 @@ def test_head_kernels(ranks, heads):
     gated = kernels.merge_heads(send[:, :, : heads // ranks], g)
     expected = (x.float() * torch.sigmoid(g)[..., None]).bfloat16().flatten(1)
     assert _rel(gated, expected) < 5e-4  # the two sigmoids can differ in the last bit
+
+
+def test_kernels_take_or_refuse_strided_inputs():
+    """A view must not be read as if it were contiguous."""
+    generator = torch.Generator("cuda").manual_seed(0)
+    rows, heads, d = 37, 4, 128
+    x = _bf16(generator, rows, heads, d)
+    weight = torch.rand(2, d, generator=generator, device="cuda").repeat_interleave(2, 1)
+    rope = torch.randn(rows, 192, generator=generator, device="cuda")
+    placed = [torch.zeros(1, rows, heads, d, dtype=torch.bfloat16, device="cuda") for _ in range(2)]
+    kernels.place_heads(x, placed[0], weight[0, ::2], rope[:, ::2])
+    kernels.place_heads(x, placed[1], weight[0, ::2].contiguous(), rope[:, ::2].contiguous())
+    assert torch.equal(*placed)
+    with pytest.raises(ValueError, match="not contiguous"):
+        kernels.route(
+            _bf16(generator, rows, heads, 2 * d)[..., ::2], weight.new_ones(heads * 6, d), weight[0, :24], 2, 1.0
+        )
+
+
+@pytest.mark.rocm
+def test_routed_experts_take_a_strided_input(monkeypatch):
+    from xfuser.model_executor.models.magi2.flash_mh_moe.triton import mh_moe_two_pass
+
+    moe, x, _ = _routed_experts(monkeypatch, 128, 301)
+    heads = x.view(301, 2, 128)
+    probs, ids = moe._route(heads)
+    wide = heads.repeat_interleave(2, dim=-1)
+    args = (ids, probs, moe.W_gate_up, moe.W_down)
+    assert torch.equal(mh_moe_two_pass(wide[..., ::2], *args), mh_moe_two_pass(heads, *args))
 
 
 @pytest.mark.parametrize("experts", [6, 256])
@@ -297,8 +337,7 @@ def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
     initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
     initialize_runtime_state()
     get_runtime_state().runtime_config.ulysses_a2a = UlyssesA2AConfig(mode=ulysses_a2a)
-    names = [name for name in _available() if name != "FLASH" or torch.version.hip is None]
-    assert names, "no attention backend with a log-sum-exp is available"
+    names = _parallel_backends()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(parallel, "world_size", lambda: 1)
         patch.setattr(parallel, "rank", lambda: 0)
@@ -324,13 +363,13 @@ def _parallel_worker(rank, world_size, init_method, ulysses_a2a):
 @pytest.mark.multi_gpu
 @pytest.mark.parametrize("world_size", [2, 4])
 @pytest.mark.parametrize("ulysses_a2a", ["default", pytest.param("sdma", marks=pytest.mark.rocm)])
-def test_parallel_model_matches_one_device(accelerator_ranks, world_size, ulysses_a2a):
+def test_parallel_model_matches_one_device(accelerator_ranks, _needs_a_backend, world_size, ulysses_a2a):
     """Row counts the degree does not divide, and 3 MoE heads the degree does not divide."""
     accelerator_ranks(_parallel_worker, world_size=world_size, args=(ulysses_a2a,))
 
 
 def _decode_worker(rank, world_size, init_method):
-    from xfuser.model_executor.models.magi2_base.pipeline import decode_video
+    from xfuser.model_executor.models.customized.magi2_base.pipeline import decode_video
 
     torch.cuda.set_device(rank)
     init_distributed_environment(world_size, rank, init_method, rank)
@@ -414,7 +453,7 @@ def _recompile_worker(rank, world_size, init_method):
     init_distributed_environment(world_size, rank, init_method, rank)
     initialize_model_parallel(sequence_parallel_degree=world_size, ulysses_degree=world_size)
     initialize_runtime_state()
-    _use_backend(next(name for name in _available() if name != "FLASH" or torch.version.hip is None))
+    _use_backend(_parallel_backends()[0])
     model = _model(_CONFIG, _single_rank_state())
     transformer.compile_pointwise(True)
     try:
@@ -434,5 +473,5 @@ def _recompile_worker(rank, world_size, init_method):
 
 
 @pytest.mark.multi_gpu
-def test_new_prompt_lengths_do_not_recompile(accelerator_ranks):
+def test_new_prompt_lengths_do_not_recompile(accelerator_ranks, _needs_a_backend):
     accelerator_ranks(_recompile_worker, world_size=2)

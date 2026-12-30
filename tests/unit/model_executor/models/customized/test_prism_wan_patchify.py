@@ -3,8 +3,7 @@
 torch_npu's ``contiguous`` does not implement ``channels_last_3d`` and raises on it, so
 the video tower keeps its patch-embedding input in the plain contiguous format when the
 input's ``x.device.type`` is an Ascend NPU. CUDA/ROCm/CPU inputs keep the original
-``channels_last_3d`` layout, which matches the Conv3d weights converted by
-``convert_model_convs_to_channels_last``.
+``channels_last_3d`` layout.
 
 The tests run on CPU. An NPU input is a CPU tensor wrapped to report an npu device, so
 the real ``patchify`` runs and the layout it actually hands to the patch embedding is

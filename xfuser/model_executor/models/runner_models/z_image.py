@@ -2,6 +2,8 @@ import functools
 
 import torch
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
+from torch.utils._pytree import tree_map_only
+
 from xfuser.envs import PACKAGES_CHECKER
 from xfuser.model_executor.cache import (
     DBCachePreset,
@@ -131,6 +133,27 @@ class _ZImageCompileMixin:
         """
         return ["transformer", "text_encoder"]
 
+    def _compile_whole(self, module: torch.nn.Module, kwargs: dict) -> torch.nn.Module:
+        """Compile the transformer's caption stream apart, so that its steps can reuse it.
+
+        The caption runs once per call: without CUDA graphs, as a warm-up call would only record
+        them and the first timed one replay them. The transformer itself stays the pipeline's.
+        """
+        if not hasattr(module, "compile_streams"):
+            return super()._compile_whole(module, kwargs)
+        caption_kwargs = {**kwargs}
+        if kwargs.get("options"):
+            caption_kwargs["options"] = {**kwargs["options"], "triton.cudagraphs": False}
+        elif self._compiles_with_cudagraphs(kwargs):
+            caption_kwargs["mode"] = "default"
+        module.compile_streams(caption_kwargs, kwargs)
+        if self._compiles_with_cudagraphs(kwargs):
+            # The next replay overwrites the graph's output.
+            module.register_forward_hook(
+                lambda _module, _args, output: tree_map_only(torch.Tensor, torch.clone, output)
+            )
+        return module
+
     def _fuses_projections(self) -> bool:
         # One GEMM for Q and K. RDNA4 is not measured.
         return not PACKAGES_CHECKER._on_rdna4()
@@ -241,14 +264,17 @@ class xFuserZImageModel(_ZImageCompileMixin, xFuserModel):
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         prompt = _normalize_prompt(input_args["prompt"])
-        output = self.pipe(
-            height=input_args["height"],
-            width=input_args["width"],
-            prompt=prompt,
-            num_inference_steps=input_args["num_inference_steps"],
-            guidance_scale=input_args["guidance_scale"],
-            generator=self._make_generator(input_args["seed"]),
-        )
+        try:
+            output = self.pipe(
+                height=input_args["height"],
+                width=input_args["width"],
+                prompt=prompt,
+                num_inference_steps=input_args["num_inference_steps"],
+                guidance_scale=input_args["guidance_scale"],
+                generator=self._make_generator(input_args["seed"]),
+            )
+        finally:
+            self.pipe.transformer.release_step_constants()
         return DiffusionOutput(images=output.images, pipe_args=input_args)
 
 
@@ -336,12 +362,15 @@ class xFuserZImageTurboModel(_ZImageCompileMixin, xFuserModel):
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         prompt = _normalize_prompt(input_args["prompt"])
-        output = self.pipe(
-            height=input_args["height"],
-            width=input_args["width"],
-            prompt=prompt,
-            num_inference_steps=input_args["num_inference_steps"],
-            guidance_scale=input_args["guidance_scale"],
-            generator=self._make_generator(input_args["seed"]),
-        )
+        try:
+            output = self.pipe(
+                height=input_args["height"],
+                width=input_args["width"],
+                prompt=prompt,
+                num_inference_steps=input_args["num_inference_steps"],
+                guidance_scale=input_args["guidance_scale"],
+                generator=self._make_generator(input_args["seed"]),
+            )
+        finally:
+            self.pipe.transformer.release_step_constants()
         return DiffusionOutput(images=output.images, pipe_args=input_args)

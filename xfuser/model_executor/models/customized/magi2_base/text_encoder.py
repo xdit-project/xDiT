@@ -24,7 +24,7 @@ RULES = (
 USER_PROMPT_LABEL = "User Prompt:"
 USER_PROMPT_MARKER = "User Prompt:\n"
 MAX_PROMPT_TOKENS = 16384
-FEATURE_LAYER = 61  # hidden_states[-3] of the 64 decoder layers
+FEATURE_LAYER = 61  # of the 64 decoder layers, counted from 0: hidden_states[-3] of a full capture
 FEATURE_DIM = 5120
 
 
@@ -94,6 +94,19 @@ class PromptEncoder:
                 inputs[key] = torch.tensor([old[:separator] + fill + old[prompt_end:]], dtype=inputs[key].dtype)
         return inputs, separator + len(delimiter)
 
+    def _feature(self, **inputs) -> torch.Tensor:
+        """The output [1, L, 5120] of decoder layer ``FEATURE_LAYER``, taken from the layer itself: Transformers releases
+        differ in how they index ``output_hidden_states`` and in what the returned tuple holds."""
+        outputs = []
+        layer = self.model.language_model.layers[FEATURE_LAYER]
+        hook = layer.register_forward_hook(lambda module, args, output: outputs.append(output))
+        try:
+            self.model(**inputs)
+        finally:
+            hook.remove()
+        (output,) = outputs
+        return output[0] if isinstance(output, tuple) else output
+
     @torch.inference_mode()
     def encode(self, prompt: str) -> torch.Tensor:
         """[L, 5120] bf16 features of the prompt tokens, on the host."""
@@ -111,14 +124,13 @@ class PromptEncoder:
                 attention_mask=inputs["attention_mask"],
                 mm_token_type_ids=inputs["mm_token_type_ids"],
             )
-            result = self.model(
+            hidden = self._feature(
                 inputs_embeds=embeds,
                 position_ids=positions,
                 attention_mask=inputs["attention_mask"],
                 use_cache=False,
-                output_hidden_states=[FEATURE_LAYER],
             )
-            feature = result.hidden_states[-3][0, prompt_start:].to(device="cpu", dtype=torch.bfloat16)
+            feature = hidden[0, prompt_start:].to(device="cpu", dtype=torch.bfloat16)
         finally:
             if self.offload:
                 self._to_host()

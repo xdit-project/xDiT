@@ -292,6 +292,8 @@ class ModelCapabilities:
     supports_attention_a2a: bool = False
     supports_attention_a2a_output: bool = False
     pre_attention_monokernel: bool = False
+    post_attention_monokernel: bool = False
+    text_kv_cache: bool = False
     use_hybrid_attn_schedule: bool = False
     use_hybrid_gemm_schedule: bool = False
     cross_attention_backend: bool = False
@@ -430,22 +432,17 @@ class DiffusionOutput:
 
     @classmethod
     def from_outputs(cls, outputs: List["DiffusionOutput"], output_type: str) -> "DiffusionOutput":
-        if output_type == "image":
-            args_list = []
-            all_images = []
-            for out in outputs:
-                all_images.extend(out.images or [])  # a rank without output has none
-                args_list.extend(out.pipe_args)
-            return DiffusionOutput(images=all_images, pipe_args=args_list)
-        elif output_type == "video":
-            all_videos = []
-            args_list = []
-            for out in outputs:
-                all_videos.extend(out.videos or [])
-                args_list.extend(out.pipe_args)
-            return DiffusionOutput(videos=all_videos, pipe_args=args_list)
-        else:
+        fields = {"image": "images", "video": "videos"}
+        if output_type not in fields:
             raise NotImplementedError(f"DiffusionOutput does not support output type: {output_type}")
+        items, args_list = [], []
+        for out in outputs:
+            batch = getattr(out, fields[output_type])
+            if batch is None or len(batch) == 0:
+                continue  # a rank or a batch without output: its arguments would go to a later item
+            items.extend(batch)
+            args_list.extend(out.pipe_args)
+        return DiffusionOutput(**{fields[output_type]: items}, pipe_args=args_list)
 
     def to_model_output(self, fps: Optional[float] = None) -> "ModelOutput":
         """The same outputs as typed items, for the v2 interface.
@@ -811,6 +808,19 @@ class xFuserModel(abc.ABC):
 
     def _enable_cpu_offload(self) -> None:
         """Apply the CPU offload mode the config selects, if any."""
+        if (
+            (self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload)
+            and getattr(self.config, "use_torch_compile", False)
+            and self._compiles_vae_decoder()
+        ):
+            options = self._vae_decoder_compile_options()
+            if options.get("nhwc_convs"):
+                self._vae_manager.prepare_nhwc_decoder_weights(
+                    self._vae_manager.decoding_vaes([self.pipe]),
+                    distvae=options.get("distvae", False),
+                    tile_parallel=options.get("tile_parallel", False),
+                )
+
         if self.config.enable_group_cpu_offload:
             # block_level groups only top-level ModuleLists, which also avoids the
             # per-block-compile recompile storm that leaf-level hooks trigger. Components
@@ -819,17 +829,42 @@ class xFuserModel(abc.ABC):
             # recurses. _block_level_offload_components names the ones it fits.
             from diffusers.hooks import apply_group_offloading
 
-            log("Enabling group CPU offload (declared components block-level, others leaf-level, streamed)...")
+            log("Enabling group CPU offload (declared components block-level, others leaf-level)...")
             block_level_names = set(self._block_level_offload_components())
             for name, component in self.pipe.components.items():
                 if not isinstance(component, torch.nn.Module):
                     continue
                 offload_type = "block_level" if name in block_level_names else "leaf_level"
                 kwargs = self._group_offload_kwargs(offload_type)
+                untraced = False
+                if offload_type == "leaf_level" and (name == "vae" or name.endswith("_vae")):
+                    from diffusers.models.autoencoders.vae import Decoder, Encoder
+
+                    # encode/decode bypass the VAE's forward, where Diffusers finalizes prefetch tracing.
+                    # Trace the standard 2D encoder/decoder separately. Temporal decoders can skip leaves
+                    # on their first call, leaving Diffusers' trackers attached to those leaves.
+                    if (
+                        isinstance(getattr(component, "encoder", None), Encoder)
+                        and isinstance(getattr(component, "decoder", None), Decoder)
+                        and getattr(component, "_supports_group_offloading", True)
+                        and next(component.parameters(recurse=False), None) is None
+                        and next(component.buffers(recurse=False), None) is None
+                    ):
+                        leaf_kwargs = dict(kwargs, use_stream=False, record_stream=False)
+                        for child_name, child in component.named_children():
+                            # Keep quant convolutions and FLUX.2's BatchNorm covered without tracing them.
+                            child_kwargs = kwargs if child_name in ("encoder", "decoder") else leaf_kwargs
+                            apply_group_offloading(module=child, **child_kwargs)
+                        continue
+                    untraced = True
                 if hasattr(component, "enable_group_offload"):
                     component.enable_group_offload(**kwargs)
                 else:
                     apply_group_offloading(module=component, **kwargs)
+                if untraced and hasattr(component, "_diffusers_hook"):
+                    # No forward() of this VAE ends the trace: each leaf loads itself, still from pinned memory.
+                    component._diffusers_hook.remove_hook("lazy_prefetch_group_offloading", recurse=False)
+                    component._diffusers_hook.remove_hook("layer_execution_tracker", recurse=True)
         elif self.config.enable_sequential_cpu_offload:
             log("Enabling sequential CPU offload...")
             # Diffusers defaults the onload device to cuda:0, which every rank would
@@ -1078,6 +1113,15 @@ class xFuserModel(abc.ABC):
                     f"Model {self.settings.model_name} does not support --cache_method {config.cache_method}. "
                     f"Supported: {', '.join(supported_methods)}"
                 )
+            if (
+                config.cache_method == "teacache"
+                and config.enable_group_cpu_offload
+                and "transformer" in self._block_level_offload_components()
+            ):
+                raise ValueError(
+                    "TeaCache cannot be combined with block-level group CPU offload on the transformer. "
+                    "Disable --cache_method teacache or --enable_group_cpu_offload."
+                )
 
         self._validate_supported_attn_backends(config)
         attention_registry.refuse_unread_options(config, _selected_attention_backends(config))
@@ -1184,8 +1228,10 @@ class xFuserModel(abc.ABC):
         return None  # torch default (auto)
 
     def _prefer_blockwise_compile(self) -> bool:
-        """Compile per block even without FSDP or caching, for forwards that sync to host outside the block loop."""
-        return False
+        """Compile per block even without FSDP or caching, for forwards that sync to host outside the block loop.
+
+        XDIT_BLOCKWISE_COMPILE=1 (debug) compiles every model per block."""
+        return os.environ.get("XDIT_BLOCKWISE_COMPILE", "0") == "1"
 
     def _mark_cudagraph_steps(self, component: torch.nn.Module) -> None:
         """Tell CUDA Graphs where one inference step ends, so the next may reuse its buffers.
@@ -1429,6 +1475,20 @@ class xFuserModel(abc.ABC):
             if reset is not None:
                 reset()
 
+    def _disable_reduction_autotuning(self) -> None:
+        """Give each Inductor reduction one heuristic config, unless ``--inductor_autotune_reductions`` is set."""
+        if getattr(self.config, "inductor_autotune_reductions", False):
+            return
+        # Inductor benchmarks the RBLOCK candidates of a reduction at its first launch, and does
+        # not cache the choice when dynamic RBLOCK scaling added the candidate. Each process can
+        # then pick a different RBLOCK, so LayerNorms sum in a different order and videos differ
+        # from run to run. One heuristic config per reduction keeps runs bit-identical.
+        test_configs = getattr(torch._inductor.config, "test_configs", None)
+        if test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs"):
+            test_configs.force_filter_reduction_configs = True
+        if hasattr(torch._inductor.config, "dynamic_scale_rblock"):
+            torch._inductor.config.dynamic_scale_rblock = False
+
     def _compile_model(self, input_args: dict) -> None:
         """Apply the runner's ``torch.compile`` policy and warm every graph.
 
@@ -1513,16 +1573,7 @@ class xFuserModel(abc.ABC):
                 log(f"Captured {len(capture.calls)} PipeFusion stage signature(s).", log_from_all_processes=True)
                 self._reset_pipefusion_compile_state(stages)
 
-        if not getattr(self.config, "inductor_autotune_reductions", False):
-            # Inductor benchmarks the RBLOCK candidates of a reduction at its first launch, and does
-            # not cache the choice when dynamic RBLOCK scaling added the candidate. Each process can
-            # then pick a different RBLOCK, so LayerNorms sum in a different order and videos differ
-            # from run to run. One heuristic config per reduction keeps runs bit-identical.
-            test_configs = getattr(torch._inductor.config, "test_configs", None)
-            if test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs"):
-                test_configs.force_filter_reduction_configs = True
-            if hasattr(torch._inductor.config, "dynamic_scale_rblock"):
-                torch._inductor.config.dynamic_scale_rblock = False
+        self._disable_reduction_autotuning()
         for name, module in components.items():
             kwargs = compile_kwargs
             if usp_sdma.uses_sdma() and name in self.settings.transformer_attr_names:
@@ -1642,6 +1693,7 @@ class xFuserModel(abc.ABC):
         the first timed output and sets the failure count at which the failure
         handler starts being called.
         """
+        self._validate_frame_rate(input_args)
         self._validate_args(input_args)
         input_args = self._split_prompts_for_dp(input_args)
         timings = []
@@ -1808,6 +1860,7 @@ class xFuserModel(abc.ABC):
     @torch.inference_mode()
     def profile(self, input_args: dict) -> Tuple[DiffusionOutput, list, torch.profiler.profiler.profile]:
         """Profile the model execution"""
+        self._validate_frame_rate(input_args)
         self._validate_args(input_args)
         input_args = self._split_prompts_for_dp(input_args)
 
@@ -1865,6 +1918,7 @@ class xFuserModel(abc.ABC):
         if negative_prompt and isinstance(negative_prompt, list) and len(negative_prompt) == 1:
             args["negative_prompt"] = negative_prompt[0]
 
+        self._validate_frame_rate(args)
         args = self._preprocess_args_images(args)
         return args
 
@@ -2202,11 +2256,9 @@ class xFuserModel(abc.ABC):
             return DiffusionOutput.from_outputs(real_outputs, self.settings.model_output_type)
         return None
 
-    def _validate_args(self, input_args: dict) -> None:
-        """Validate input arguments. Can be overridden by subclasses."""
-        if input_args["prompt"] is None and input_args["dataset_path"] is None:
-            raise ValueError("Either 'prompt' or 'dataset_path' must be provided in input arguments.")
-
+    def _validate_frame_rate(self, input_args: dict) -> None:
+        """Refuse a --frame_rate the model does not generate at. Not part of `_validate_args`, which a runner can replace:
+        one that ignored the option would save the clip at its own rate."""
         frame_rate = input_args.get("frame_rate")
         if frame_rate is not None and frame_rate not in self.frame_rates:
             rates = " or ".join(f"{rate:g}" for rate in self.frame_rates)
@@ -2214,6 +2266,11 @@ class xFuserModel(abc.ABC):
                 f"Model {self.settings.model_name} does not support --frame_rate {frame_rate:g}"
                 + (f"; it generates at {rates} fps." if rates else ".")
             )
+
+    def _validate_args(self, input_args: dict) -> None:
+        """Validate input arguments. Can be overridden by subclasses."""
+        if input_args["prompt"] is None and input_args["dataset_path"] is None:
+            raise ValueError("Either 'prompt' or 'dataset_path' must be provided in input arguments.")
 
         if self.settings.resolution_divisor:
             if (

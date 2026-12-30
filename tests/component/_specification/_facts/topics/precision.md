@@ -73,3 +73,13 @@ A cast copy and `torch.utils.swap_tensors()` convert a distributed parameter in 
 1. References to the weight stay valid, and the next forward works.
 2. A weak reference to the weight makes the swap raise.
 3. Attributes that were set on the weight are lost unless the copy gets them first.
+
+## tf32-defaults-env-override.md
+
+torch starts with full fp32 matmul precision and with TF32 permitted only for cuDNN, but `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1` also permits TF32 for matmul.
+
+1. A test of code that sets full precision needs this variable, or it passes without the code.
+2. An inherited variable reduces fp32 matmul precision until code resets the settings.
+3. The matmul flag alone resets only CUDA matmul; oneDNN keeps an earlier lower precision.
+4. The oneDNN precision shows whether `set_float32_matmul_precision()` ran.
+5. `get_float32_matmul_precision()` can raise after a lower precision and then the flag.

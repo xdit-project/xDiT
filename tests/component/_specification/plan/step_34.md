@@ -16,9 +16,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. `<harness tests>/test_instance_b_setup.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: [requirements_IB.md](../requirements_IB.md): IB10.1, IB10.4, [requirements_HL.md](../requirements_HL.md): HL40.
-   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.3-2.6.1.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.1-2.7.2, [instance_a_3_1.md](../instance_a_3_1.md): 3.1.
-   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 13;
-      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 17.
+   2. Up-to-date specification: [instance_a_2_2.md](../instance_a_2_2.md): 2.2.3, instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.3-2.6.1.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.1-2.7.2, [instance_a_3_1.md](../instance_a_3_1.md): 3.1, instance_b_new.md: 2-3.
+   3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 17.
    4. Gate locations: E32.2, E32.3 ([step_32.md](step_32.md): 6); E23.3 (Step 23); E17.8 (Step 17); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -27,8 +26,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 6. **Scope and key invariants.**
    1. `harness/instance_b.py` holds `InstanceB(ExtensionPoints)`. The module imports no torch and no xfuser at
       module level, and the modules that it imports at module level do not import them
-      (instance_a_2_3.md: 2.3, 2.3.3;
-      su_instance_b.md: 13).
+      (instance_a_2_3.md: 2.3, 2.3.3).
    2. `InstanceB.__init__(rank_input)` calls `ExtensionPoints.__init__()`, which stores `self._rank_input`
       (instance_a_2_4.md: 2.4.1). Then it validates the inner fields of
       `rank_input.reference` with `read_reference()`, which holds the rules of the location of E32.3

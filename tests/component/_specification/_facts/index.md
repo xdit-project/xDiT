@@ -107,6 +107,7 @@ To add facts, first read and follow `_rules.md`.
 - finfo-low-precision-dtypes.md — mantissa bits of float8, float4 or complex dtypes, `inf` after a bf16 to fp16 cast
 - dtensor-data-cast.md — DTensor weight reports float32 after .data cast but local data and metadata stay bfloat16, Linear forward fails
 - dtensor-swap-cast.md — convert a DTensor weight in place and keep its identity, `Cannot swap t1 because it has weakref`, lost attributes of a weight
+- tf32-defaults-env-override.md — default TF32 and matmul precision settings of torch, test of full fp32 precision passes without the code, inherited `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE` lowers precision, `allow_tf32` or `set_float32_matmul_precision` alone, oneDNN precision, `RuntimeError` of `get_float32_matmul_precision()`
 
 ## [interception](topics/interception.md) — Capture, count, copy and pickle objects
 

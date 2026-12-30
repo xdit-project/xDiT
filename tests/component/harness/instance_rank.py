@@ -13,6 +13,7 @@ import re
 import sys
 
 from harness.extension_points import ExtensionPoints
+from harness.instance_b import InstanceB
 from harness.rank_input import RankInput
 from harness.rank_log import RankLogWriter, end_rank, end_with_exception
 
@@ -68,9 +69,8 @@ def main(holder: RankLogHolder) -> int:
                 f"WARNING: {_FACTORY_VARIABLE}={factory_spec!r} overrides the default runner factory",
                 file=sys.stderr,
             )
-    if rank_input.instance == "B":
-        raise NotImplementedError("the rank program does not support the instance B")
-    points = ExtensionPoints(rank_input)
+    # After the creation of the rank log, so that the log shows an invalid `reference` (instance_a_2_6.md: 2.6.1.3).
+    points = InstanceB(rank_input) if rank_input.instance == "B" else ExtensionPoints(rank_input)
 
     writer.start_phase("initialization")
     points.process_setup()

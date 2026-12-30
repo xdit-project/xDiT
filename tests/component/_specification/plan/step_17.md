@@ -120,7 +120,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2. Fixed by the sources: `instance_b.py` imports no torch and no xfuser at module level
          (instance_a_2_3.md: 2.3, 2.3.3); the contract of `cast_inputs_of_a()`, whose
          result has one object for each object that the inputs contain several times (instance_a_2_4.md: 2.4.1); the rebuild
-         memoizes containers and tensors by `id()` and has one rule for each permitted container (instance_a_5_3.md: 5.3.5.3); the cast keeps the layout and the storage sharing of the tensors. [su_instance_b.md](../../su_instance_b.md): 19.2 recommends `Tensor.set_()` for it, and Q39.2 (Step 36) asks for the algorithm.
+         memoizes containers and tensors by `id()` and has one rule for each permitted container (instance_a_5_3.md: 5.3.5.3); the cast keeps the layout and the storage sharing of the tensors. [instance_b_new.md](../instance_b_new.md): 7.3 gives its algorithm.
       3. Candidate owning file (candidate; the user decides): instance_a_2_3.md: 2.3, instance_a_5_3.md: 5.3.5.3.
       4. Used by: Steps 18, 39 and 44. Steps 39 and 44 refer to this entity and do not decide its points.
       5. User decisions: none.

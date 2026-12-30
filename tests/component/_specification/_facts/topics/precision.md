@@ -98,3 +98,12 @@ A distributed weight counts as a `Parameter` only through `_is_param` in its `__
 
 1. An `isinstance()` check cannot show that a cast copy was not wrapped.
 2. A test needs weights with `requires_grad` true and false to show wrap defects.
+
+## noise-depends-on-dtype.md
+
+From one random-number state, `torch.rand()` and `torch.randn()` on the CPU give other values in another dtype, for some sizes unrelated ones.
+
+1. A comparison of A with B contains noise differences if a component draws in its own dtype.
+2. The largest difference can be far above the rounding error of the dtype.
+3. A fake component draws in one fixed dtype and then casts the noise.
+4. A replay in the same dtype gives the same noise.

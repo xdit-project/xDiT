@@ -18,7 +18,7 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
 4. instance_b.md: 4.9: B replays the inputs of A at least two times and compares the replays. RL100: one replay for
    each call, with PRE_REPLAY, REPLAYED and the failure statuses REPLAY_READ_FAILED, REPLAY_CAST_FAILED,
    REPLAY_EXCEPTION and REPLAY_WRITE_FAILED. [instance_a_7_1.md](_specification/instance_a_7_1.md): 7.1, [instance_a_7_2.md](_specification/instance_a_7_2.md): 7.2, [instance_a_7_3.md](_specification/instance_a_7_3.md): 7.3 describe this replay. instance_b.md refers
-   to them and describes only the cast of RL100.2 (item: 13.8, 19).
+   to them and to [instance_b_new.md](_specification/instance_b_new.md): 7, which describes the cast of RL100.2.
 5. (Empty.)
 6. instance_b.md: 2.4.4: the case state records the warnings of the dtype audit. IB30: B only prints them. That they
    are not recorded is a limitation of version 1.
@@ -54,19 +54,12 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
     4. `model_execution_context()` and `pause_audit()`: the dtype audit of IB30, entered only around
        `runner.run(input_args)` (paused inside `Capture` via `pause_audit()`) and around `target(*args, **kwargs)` in
        RL100.4 (User's decision);
-    5. `dumped_call_settled(call_id: str, paths: tuple[str, ...])`: the deletion of the files of `paths` (RL120),
-       called after RL65.2 synchronization on replay failures (instance_a_7_3.md: 7.3.3). Decide what a failed
-       deletion does: an exception of an extension point ends the rank (instance_a_2_4.md: 2.4.2). The launcher
-       deletes the files that remain after B ends (TD150);
+    5. (Empty.)
     6. `after_run_shared(rank) -> tuple[object, object]`: the read of the rank log of rank r of A returning
        `(shared_value, local_state)` (instance_a_6_4.md: 6.4.1);
     7. `lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases)`: the list of A's
        calls, the calls for CALL_A_NOT_APPROPRIATE, and the calls for CALL_A_NOT_FOUND (instance_a_6_4.md: 6.4.2);
-    8. `cast_inputs_of_a(args, kwargs)`: the cast of RL100.2 (IB18; item: 19). instance_a_2_4.md: 2.4 gives the
-       contract: the method does not mutate the arguments or the objects in them, the result has the structure of the
-       arguments with one object for each object that they contain several times (FD30.1), and each tensor that the
-       method does not cast stays the same object, so the alignment check skips exactly the tensors of the cast
-       ([instance_a_7_5.md](_specification/instance_a_7_5.md): 7.5). An `Exception` of the method gives REPLAY_CAST_FAILED (instance_a_7_3.md: 7.3).
+    8. (Empty.)
 
     instance_a_6_4.md: 6.4 describes item: 13.6-13.7 in full (instance_a_2_4.md: 2.4), so instance_b.md only
     refers to it.
@@ -87,26 +80,4 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
     (instance_a_2_4.md: 2.4, [instance_a_5_1.md](_specification/instance_a_5_1.md): 5.1.4, [instance_a_5_2.md](_specification/instance_a_5_2.md): 5.2, instance_a_7_2.md: 7.2.4; User's decision). Thus harness saves, clones, reads, casts,
     comparisons, `all_gather_object()`, and barriers never trigger false-positive IB30 warnings.
 18. (Empty.)
-19. The cast of RL100.2 (IB18) keeps the sizes, the strides, the storage offsets and the storage sharing of the
-    inputs, counted in elements (FD30.1). Write it in instance_b.md: 4.9.2.
-    1. `Tensor.to()` for each tensor does not keep them. A probe with torch 2.13 on the CPU showed that
-       `.to(torch.float32)` of a slice with the strides (8, 1) at the storage offset 10 gives the strides (4, 1) at the
-       offset 0, and of an expanded tensor with the strides (0, 1) gives the strides (8, 1). Each call also makes its
-       own storage, so the sharing is lost.
-    2. Recommendation: for each storage of the restored inputs whose dtype the mantissa rule casts, cast the whole
-       storage once (a 1-D view of `nbytes // element_size` elements, then `.to(reference_dtype)`), and rebuild each
-       view of that storage on the result with `Tensor.set_()`, with the same storage offset, sizes and strides. A
-       probe with torch 2.13 on the CPU kept the offset 10 and the strides (8, 1) of the slice, the strides (0, 1) of
-       the expanded tensor, and the shared storage. After the read, each storage has one dtype, because the save puts
-       the views of other dtypes on clones ([instance_a_5_3.md](_specification/instance_a_5_3.md): 5.3.5).
-    3. The walk keeps one object for an object that the inputs contain several times (FD30.1), for example with a memo
-       keyed by `id()`.
-    4. The cast of a storage that has only a small view uses the device memory of the whole storage and of its cast
-       copy. An out-of-memory error gives REPLAY_CAST_FAILED (RL100).
-    5. The tensors that the cast makes have no alignment check (FD30.4; instance_a_7_5.md: 7.5). The contract of
-       `cast_inputs_of_a()` (item: 13.8) makes this possible: each tensor that the cast does not make stays the object of
-       the read.
-    6. Complex and neg-bit inputs (User's decision): `torch.complex32` is excluded from the permitted input dtypes
-       (instance_a_5_3.md: 5.3.3), and `t.is_neg()` makes any input tensor UNSUPPORTED (instance_a_5_3.md: 5.3.2.4). Thus `cast_inputs_of_a()` never receives `torch.complex32` or a `neg` view; for views rebuilt with
-       `Tensor.set_()`, preserve `t.is_conj()` with `.conj()` and `torch.nn.Parameter` with `requires_grad` (plain
-       `torch.Tensor.requires_grad` and `t.__dict__` are ignored; User's decision).
+19. (Empty.)

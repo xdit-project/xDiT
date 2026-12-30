@@ -62,7 +62,7 @@ A phase deadline of items 1 and 2 ends at the next `phase=` record or at `finish
 
 **TD125.** *Sanity check* The launcher knows which cases the instance should run, so after completing the above it validates that each case is mentioned at least once in the log of each of the N ranks (HL120). It's a harness bug if the launcher detects cases that are still absent.
 
-**TD130.** At the launcher start, if `HSA_DISABLE_COREDUMP_ON_EXCEPTION` environment variable isn't defined for the launcher process, it must set `HSA_DISABLE_COREDUMP_ON_EXCEPTION=1` for self and all child processes it runs. For instance B only (to reduce memory pressure), if none of `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and `PYTORCH_HIP_ALLOC_CONF` environment variables are defined, the launcher sets `PYTORCH_ALLOC_CONF=expandable_segments:True` for self and all child processes it runs.
+**TD130.** At the launcher start, if `HSA_DISABLE_COREDUMP_ON_EXCEPTION` environment variable isn't defined for the launcher process, it must set `HSA_DISABLE_COREDUMP_ON_EXCEPTION=1` for self and all child processes it runs.
 
 **TD140.** The launcher exits with 0 when it worked; the detailed statuses and other run information go through rank log files. A nonzero launcher exit means that the launcher failed, detected pre-existing rank log files for the instance in the configuration directory before starting torchrun (RL10), or rejected the arguments of the instance (HL120), and not enough data for tests exists, so every case of the configuration fails triggering a pytest error. The launcher prints the reason of a nonzero exit to stderr, and the message of this pytest error includes the reason.
 

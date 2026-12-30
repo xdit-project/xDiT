@@ -13,17 +13,15 @@ Reasons for two extension points: RL80 requires one gather, so B needs one place
 it shares, and one place after it, for the lists that it computes from the gathered data. A has no data of its own
 for these places, so its methods return `(None, None)` and an empty `ListsOfA`.
 
-1. **`after_run_shared(rank) -> tuple[object, object]`.** B reads the rank log of rank `rank` of A with the reader of
-   the rank logs of [files.md](files.md). The path of the file is `config_dir` joined with `rank_log_name("A", rank)`
+1. **`after_run_shared(rank) -> tuple[object, object]`.** B reads the rank log of rank `rank` of A with `read_records()`
+   ([files_new.md](files_new.md): 4.1). The path of the file is `config_dir` joined with `rank_log_name("A", rank)`
    of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases).
    1. B filters the records with `record.get("status") == "DUMPED"` and validates that `"call"` and `"case"` are `str`
-      with no duplicate `call_id`, collecting `(record["call"], record["case"])` pairs in file order as `local_state`
+      with no duplicate `call_id` (otherwise it raises `ValueError`), collecting `(record["call"], record["case"])` pairs in file order as `local_state`
       (so rank `rank`'s log of A is read once and `case_id` stays local instead of going into the gather). It also
-      collects the `record["call"]` values of records with `record.get("status") == "CASE_CALLS_MISMATCH"`. The method
+      collects the call identifiers of the records with `record.get("status") == "CASE_CALLS_MISMATCH"`, and raises `ValueError` if `"call"` of such a record is absent or not a `str`. The method
       returns `((dumped_call_ids, mismatched_call_ids), dumped_pairs)` as `(shared_value, local_state)`.
-   2. This step relies on the rank-log reader of files.md tolerating and skipping a launcher-terminated
-      truncated line left if A was killed mid-write after dumping one or more calls ([requirements_TD.md](requirements_TD.md): TD115, [processes.md](processes.md)),
-      while still raising on missing files, I/O errors, or unexpected corrupt records. If the read fails, the method
+   2. If A was killed while it wrote a record, after it dumped one or more calls ([requirements_TD.md](requirements_TD.md): TD115), its rank log can have a truncated line. `read_records()` skips this line (files_new.md: 4.2). It raises for a missing file, an I/O error and each other line that is not a record. If the read fails, the method
       raises, and the rank ends as a crash (instance_a_2_4.md: 2.4.2). A and B have the same N ([requirements_IB.md](requirements_IB.md): IB10, [requirements_HL.md](requirements_HL.md): HL120; [instance_b_new.md](instance_b_new.md): 6.1 gives an exception), and the launcher of
       A creates each rank log of A that a rank of A did not create (RL10). Thus the file of rank `rank` of A exists.
 2. **`lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases)`.** B calls two

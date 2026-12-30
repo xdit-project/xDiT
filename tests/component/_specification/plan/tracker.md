@@ -56,8 +56,8 @@ names the gate steps that hold the shared entities and the single-step questions
 | [33](step_33.md) | code | Layer-3 forced settings of B (pytest side) | 01, 05, 08, 32 | 01, 32 | done |
 | [34](step_34.md) | code | `InstanceB` process setup (rank side) | 01, 14, 17, 23, 24, 28, 32, 33 | 01, 17, 23, 32 | done |
 | [35](step_35.md) | code | `InstanceB` weight cast ([requirements_IB.md](../requirements_IB.md): IB20) | 01, 23, 32, 34 | 01, 23, 32 | done |
-| [36](step_36.md) | gate | Specification gate: contract of the rank-log reader | 13, 23 (E36.6, Q41.1), 32 (E36.6) | - | pending |
-| [37](step_37.md) | code | Rank-log reader, record model, tail and append helper | 01, 02, 13, 14, 15, 36 | 01, 13, 36 | pending |
+| [36](step_36.md) | gate | Specification gate: contract of the rank-log reader | 13, 23 (E36.6, Q41.1), 32 (E36.6) | - | in_progress |
+| [37](step_37.md) | code | Rank-log reader, record model and append helper | 01, 02, 13, 14, 15, 36 | 01, 13, 36 | pending |
 | [38](step_38.md) | code | `InstanceB` RL80 and RL120 hooks | 01, 02, 07, 34, 36, 37 | 01, 36 | pending |
 | [39](step_39.md) | code | `InstanceB.cast_inputs_of_a()` | 01, 17, 18, 32, 34, 35, 36 | 01, 17, 32, 36 | pending |
 | [40](step_40.md) | test | Test: A, then B, on the fake runner | 01, 17, 22, 23, 28, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39 | 01, 17, 23, 32, 36 | pending |

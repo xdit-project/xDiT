@@ -191,8 +191,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          1. where the harness decides that a case passed: at the end of the test function, from the failures that
             `pytest-check` holds at that time, or in a pytest hook after the call phase of the test;
          2. the order of the two actions (append the records, delete the data files), and what a failed append or a
-            failed deletion gives. A partial append gives the "inconsistent pass record" failure of PI30 in the next
-            rerun;
+            failed deletion gives. A failed append gives the "inconsistent pass record" failure of PI30 in the next
+            rerun only if some, but not all, of the rank logs then have a readable pass record;
          3. which files are "their data files" (PI30): the files that the records of the case name (the two lists of
             `files=` of the DUMPED records of A, and `file=` of the REPLAYED records of B), or each data file of the
             calls of the case in the configuration directory.
@@ -240,8 +240,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          that breaks them give? Evidence: HLS30 calls three field combinations an error and gives no outcome. PM40.1
          names only the sequences that HLS17 permits. A record with `call=` and without `case=` names no case. The
          writer does not check HLS30, and "The tests of the harness check the records"
-         (instance_a_2_5.md: 2.5.5). E36.5 defines what the fold of Step 37 does with such a
-         record; this question is about the outcome.
+         (instance_a_2_5.md: 2.5.5). The fold of Step 37 puts such a record into `invalid_records` (files_new.md: 5.3.1), with each
+         later record with `started` and each record in which a field has a wrong JSON type. The harness never ignores these records (User's decision);
+         this question is about the outcome, also for a record that names no case.
       2. **Q66.2.** Which record sequences are "not permitted" (HLS17, last paragraph) where the "Previous" column
          is silent? The cases: (a) a call record of a case after a case-level status of that case (HLS17.18-HLS17.19, HLS17.21-HLS17.22 state only what comes before them); (b) a second case-level status of one case; (c) a record of a
          case after its `pass=true` record; (d) instance-level records (HLS17.23-HLS17.25 have "-" as "Previous"), for

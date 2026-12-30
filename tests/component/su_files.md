@@ -26,12 +26,7 @@ format), [requirements_UC.md](_specification/requirements_UC.md): UC6.
 13. (Empty.)
 14. (Empty.)
 15. (Empty.)
-16. After a kill, the last line of a rank log can have no `\n`, and the launcher starts its records on a new line ([su_processes.md](su_processes.md): 15). The line of the rank then ends with `\n` but is not a valid record. Define how the
-    shared rank-log reader treats it so the launcher, the pytest part, and `InstanceB.after_run_shared()` (which reads
-    rank r of A in phase=after_run after a killed A under TD115; [instance_a_6_4.md](_specification/instance_a_6_4.md): 6.4.1.2) all skip that
-    launcher-terminated truncated line while still raising on missing files, I/O errors, or unexpected corrupt records.
-    One reader of the rank logs serves the launcher, the pytest part and `InstanceB`. Its module imports no torch at
-    module level, as `harness/json_codec.py` ([instance_a_2_3.md](_specification/instance_a_2_3.md): 2.3), because `harness/instance_b.py` uses it (instance_a_2_3.md: 2.3.3).
+16. (Empty.)
 17. (Empty.)
 18. (Empty.)
 19. (Empty.)

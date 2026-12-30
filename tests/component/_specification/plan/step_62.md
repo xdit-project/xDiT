@@ -176,7 +176,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          3. One mode applies to the whole session (PI60.2; [index.md](../index.md): 3.6.1).
          4. For the pytest part, N of an instance is the `world_size` value in the log of rank 0 (HL120).
          5. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`
-            ([su_files.md](../../su_files.md): 16). E36.3 gives its rule for a file that does not
+            ([files_new.md](../files_new.md): 4). E36.3 gives its rule for a file that does not
             exist, and E36.5 gives the rule for N.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 74, 78.
@@ -231,14 +231,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          1. A fresh run deletes the directories of the configurations that have cases to run, with all their
             content, and PI60.2.3 states no condition for the deletion.
          2. There is no lock: no code prevents parallel sessions (FD10;
-            su_files.md: 1).
+            [su_files.md](../../su_files.md): 1).
          3. The requirements do not mention a marker file: "Ask the user whether it stays"
             (su_files.md: 2). PI60, TD115 and FD10 take the place of the
             lock, the marker file, the state ABOUT_TO_START and the instance status CLEAN of the design basis
             (su_pytest_integration.md: 2; su_prototype_changes.md: 2;
             [pytest_integration.md](../pytest_integration.md) sections 3.4-3.6;
             [prototype_changes.md](../prototype_changes.md) section 2.8).
-      3. Candidate owning file: [files_new.md](../files_new.md) (candidate; the user decides).
+      3. Candidate owning file: files_new.md (candidate; the user decides).
       4. Used by: Steps 74, 76. Q74.2 and Q76.2 (Step 73) build on this entity.
       5. User decisions: none.
    10. **E62.10: the fixture that raises the error of PM10.1, and B after a failed launcher of A.**

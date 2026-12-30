@@ -74,6 +74,7 @@ To add facts, first read and follow `_rules.md`.
 
 - stored-exception-keeps-locals.md — keeping exceptions retains device tensors
 - format-exception-failures.md — broken `__str__`, notes, `__cause__` or `__context__`, `SyntaxError` or `ExceptionGroup` while formatting a traceback, stack lost in the fallback, testing the fallback
+- killed-write-page-boundary.md — truncated last log line after SIGKILL, SIGTERM or abort, atomic write of a line, long lines with tracebacks, rule of a log reader
 - failed-flush-partial-line.md — full disk leaves a truncated log line, close() after a failed write
 - finally-exit-recursion-limit.md — RecursionError near the limit, exit helper in `finally` does not end the process, direct `os._exit()`
 - cuda-rng-set-state-host-only.md — RNG restore cannot confirm device health
@@ -94,6 +95,7 @@ To add facts, first read and follow `_rules.md`.
 - popen-interrupt-leaks-child.md — Ctrl+C or a raising signal handler during `subprocess.Popen()`, child left alive despite `try`, testing the interrupt
 - ignored-sigchld-hides-status.md — `run_in_pty()` or a wait for children hangs after the program ended, SIGCHLD ignored by the parent of the session
 - environ-marker-search.md — find surviving processes of a run by an environment variable, `/proc/<pid>/environ` empty after `Popen()` or `ProcessLookupError` for a live process, seldom failure of a cleanup test with a control process, small container
+- expandable-segments-rocm.md — `PYTORCH_ALLOC_CONF`, memory fragmentation or out-of-memory of an instance, silently wrong outputs or NaN after `empty_cache()`, hang at the first copy to the GPU, TD130
 
 ## [precision](topics/precision.md) — Cast weights and audit dtypes
 
@@ -110,6 +112,7 @@ To add facts, first read and follow `_rules.md`.
 - tf32-defaults-env-override.md — default TF32 and matmul precision settings of torch, test of full fp32 precision passes without the code, inherited `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE` lowers precision, `allow_tf32` or `set_float32_matmul_precision` alone, oneDNN precision, `RuntimeError` of `get_float32_matmul_precision()`
 - inference-mode-off-grad.md — `inference_mode(False)` enables gradients inside `no_grad()`, autograd graph from a weight cast, normal weight cast in inference mode, test that must check `is_inference()`
 - dtensor-param-marker.md — `isinstance(weight, Parameter)` passes for an unwrapped DTensor copy, `_is_param`, test of a split weight cast, wrong `requires_grad`
+- noise-depends-on-dtype.md — `rand` or `randn` with one seed differs between bf16 and fp32, unexpected deviation of B from A after the RNG state is restored, noise in a fake component
 
 ## [interception](topics/interception.md) — Capture, count, copy and pickle objects
 

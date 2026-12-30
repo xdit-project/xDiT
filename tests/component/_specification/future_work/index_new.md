@@ -15,3 +15,7 @@ Follow a title for the limitation and proposed work. For additions, see [plan.md
 ## 6 [LingBot-Video might fail in B with a dtype error (`bfloat16` inputs, `float32` expert weights)](items/6.md)
 
 ## 7 [An xDiT option inside a list value of a setting that B replaces or removes gives A and B different run arguments, for example another seed, number of ranks or parallel layout](items/7.md)
+
+## 8 [The launcher does not set `expandable_segments:True` for B, because the option can silently corrupt tensors on ROCm (memory fragmentation, `PYTORCH_ALLOC_CONF`)](items/8.md)
+
+## 9 [Very large rank logs make each poll of the launcher slow (about 10 s for 1 million records), so it finds a missed deadline later](items/9.md)

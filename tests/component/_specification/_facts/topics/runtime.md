@@ -14,6 +14,14 @@ Keeping a caught exception after its `except` clause keeps the locals of the fun
 2. A test triggers a failing traceback format with a raising `__cause__` property.
 3. A fallback for a failed format keeps the stack with `traceback.format_tb()`.
 
+## killed-write-page-boundary.md
+
+A process that is killed while it writes a line can leave a part of the line, cut at a 4096-byte boundary of the file.
+
+1. `write()` and `flush()` of a line are not atomic when SIGKILL or SIGTERM arrives.
+2. Long lines, for example with tracebacks, are cut more often than short ones.
+3. A reader of such a log needs a rule for an incomplete last line.
+
 ## failed-flush-partial-line.md
 
 A failed `flush()` can leave part of a line in the file, and `close()` then tries to write the rest.
@@ -166,3 +174,13 @@ An exception from a signal handler inside `subprocess.Popen()` leaves the child 
 1. A control process started directly before the search can make a cleanup test fail seldom.
 2. A search for surviving processes reads the environment of each thread, not only of the process.
 3. An empty environment does not show that the variable is absent.
+
+## expandable-segments-rocm.md
+
+On ROCm, `expandable_segments:True` reportedly corrupts live tensors silently if the kernel driver lacks a fix. The condition holds on the development machine; gfx950 is untested.
+
+1. An instance with this option can give wrong outputs without an error.
+2. A test failure or a pass can then have a cause outside xDiT.
+3. An update of torch or ROCm alone does not remove the defect.
+4. The out-of-memory message of torch recommends the option.
+5. With a DRM version below 3.64, the first copy to the GPU can hang.

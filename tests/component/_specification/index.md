@@ -309,9 +309,9 @@ These files contain binding statements and other up-to-date information.
 9. known_limitations.md: known limitations that aren't a future work
 10. future_work/index_new.md and files in `future_work/` directory linked from it are future work items.
 11. files_new.md: the JSON text that the harness writes and reads, the records of the rank logs (keys,
-    JSON types and absent fields), and the data files of a call: names, content, and the permitted types of the inputs.
+    JSON types and absent fields), and the data files of a call: names, content, and the permitted types of the inputs; the read of the rank logs and the append to them, and the record model of a rank log.
 12. processes_new.md: up-to-date statements related to the scope of [processes.md](processes.md): the command that starts the ranks, its print, and the time limits on top of torchrun.
-13. [instance_b_new.md](instance_b_new.md): up-to-date statements related to the scope of [instance_b.md](instance_b.md): the xDiT settings that only B gets, the blocked vendor packages and the matrix precision, the field `reference` of the rank input, the mantissa rule in the code, the weight cast, and how A and B get the same ranks and the same cases.
+13. [instance_b_new.md](instance_b_new.md): up-to-date statements related to the scope of [instance_b.md](instance_b.md): the xDiT settings that only B gets, the blocked vendor packages and the matrix precision, the field `reference` of the rank input, the mantissa rule in the code, the weight cast, how A and B get the same ranks and the same cases, the cast of the inputs of A, and the deletion of the dumped files.
 
 ### 6.3. Outdated files
 

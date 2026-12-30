@@ -83,8 +83,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       rules apply, the earlier rule of PM10 gives the outcome.
    2. A case with the pass record on some ranks only is not skipped: the test function runs and the case fails
       (PM30.2, PI30).
-   3. The warnings of PM80, PM85, PM90 and PM95 come for a case that ends as error, skipped, passed and failed, in a fresh
-      run and in a rerun, with the channel of E62.8. For the error of PM10.1 and for a second start, the test
+   3. The warnings of PM80, PM85, PM90 and PM95 come for a case that ends as error, passed and failed, in a fresh
+      run and in a rerun, and for a skipped case in a rerun (PM30.1 does not occur in version 1), with the channel of E62.8. For the error of PM10.1 and for a second start, the test
       expects what the location of E62.10 defines.
    4. A decorated class runs through the configuration fixture, the case fixture and `test_c` to the outcome passed:
       the metrics file of the case exists, and each rank log has the pass record, unless `--xdit_no_cache_passed` is

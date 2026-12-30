@@ -50,8 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       rule. Glob characters in the path of `config_dir` have no effect on the match. The rank logs of the other
       instance and the data files do not match.
    6. **Environment (TD130).** If `HSA_DISABLE_COREDUMP_ON_EXCEPTION` is not defined, the launcher sets it to `1`
-      for itself and its child processes. For B only, if none of `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and
-      `PYTORCH_HIP_ALLOC_CONF` is defined, the launcher sets `PYTORCH_ALLOC_CONF=expandable_segments:True`.
+      for itself and its child processes, for A and for B.
       `XDITTEST_RUNNER_FACTORY` passes without a change (instance_a_2_2.md: 2.2.6;
       su_processes.md: 16).
    7. **Arguments of `xdit` (HL120, TD50).** The function of `harness/ci_shared.py` (Step 05) gives the arguments:
@@ -101,8 +100,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       `PYTHONOPTIMIZE` unset, empty and `0` pass, and `1` and `abc` fail; `PET_VIRTUAL_LOCAL_RANK` and
       `PET_MAX_RESTARTS` with `0` pass, and `1`, an empty value and `abc` fail; `TORCH_FORCE_WEIGHTS_ONLY_LOAD` with
       `1`, `Y`, `yes` and `TRUE` fails, and `0` and an empty value pass. `PET_SHUTDOWN_TIMEOUT` with `abc` fails, and with `40` passes. Each message names its variable.
-   2. TD130: each variable is set when it is not defined and kept when it is defined, for A and for B; A does not
-      set `PYTORCH_ALLOC_CONF`. The test gives its own environment mapping, because
+   2. TD130: the variable is set when it is not defined and kept when it is defined, for A and for B. The test gives its own environment mapping, because
       [conftest.py](../../harness/conftest.py) sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION` for the pytest process.
    3. Rank logs that exist: `A_rank_0.jsonl`, `A_rank_01.jsonl` and `A_rank_x.jsonl` stop A; the rank logs of B and
       the data files of A do not stop A; a `config_dir` whose path has the characters `[` and `]`.

@@ -1,6 +1,6 @@
 # JSON text, rank-log records and data files of the harness
 
-This document defines the JSON text that the harness writes and reads, the records of the rank logs, and the names and the content of the data files of a call. Where it differs from [files.md](files.md), this document applies.
+This document defines the JSON text that the harness writes and reads, the records of the rank logs, the names and the content of the data files of a call, the read of the rank logs and the append to them, and the record model of a rank log. Where it differs from [files.md](files.md), this document applies.
 
 ## 1. JSON text of the harness
 
@@ -27,7 +27,7 @@ This document defines the JSON text that the harness writes and reads, the recor
 ## 2. Records of the rank logs
 
 1. **Writers.** This section applies to each record of a rank log: the records of the rank ([requirements_RL.md](requirements_RL.md): RL10), the records that the launcher appends (RL10, [requirements_TD.md](requirements_TD.md): TD120), and the pass record that the pytest part appends ([requirements_PI.md](requirements_PI.md): PI30).
-2. **General rule.** Each record is one line: one JSON object in the text form of item: 1.3, and then `\n`. The key of a field is its name in the notation `name=value` ([index.md](index.md): 5.3), and the value has the JSON type of item: 2.5. The order of the keys has no meaning.
+2. **General rule.** Each record is one line: one JSON object in the text form of item: 1.3, and then `\n`. The key of a field is its name in the notation `name=value` ([index.md](index.md): 5.3), and the value has the JSON type of item: 2.5. The order of the keys has no meaning. A rank log can also have lines that are not records, because a process ended while it wrote them: item: 4.2.
 3. **Absent fields.** A field that does not apply to a record is absent. It is never `null`. An empty value that applies stays, for example `runner_factory=""` (instance_a_2_2.md: 2.2.6) and an empty list `flags`. The code that makes the record follows this rule; the writer of the rank does not check it.
 4. **`warnings=`.** Only a status record of a call can have the field, and only if the call has at least one warning that no earlier record has ([requirements_FD.md](requirements_FD.md): FD30.6). Otherwise the key is absent, not an empty list. The records that the launcher and the pytest part append never have it. A reader treats an absent key as a list without items.
 5. **Fields.**
@@ -109,3 +109,100 @@ This document defines the JSON text that the harness writes and reads, the recor
    5. These values always make the call UNSUPPORTED, also without a tensor in them: a `set` or a `frozenset`, a `BaseOutput` of diffusers, an instance of a subclass of `tuple`, `list` or `dict` whose exact type is not in item: 3.4.1 and that is not a named tuple, a mapping with a key that is not a `str`, and a container that contains itself.
    6. Reason for the exact types: the harness must make a copy of each container with other tensors (instance_a_5_3.md: 5.3.5.3), and it has a rule for the copy of these types only.
    7. Reason for the rejected values: a `set` has no fixed order, so its items have no stable names, and a key that is not a `str` has no name in the syntax of TM40. Components return a `BaseOutput`, but no known component gets one as an argument (component-argument-types.md: fact 1).
+
+## 4. Read and append of the rank logs
+
+`harness/rank_log_reader.py` (instance_a_2_3.md: 2.3) is the only code that decodes a line of a rank log and the only code that appends records to a rank log after its rank ended. The launcher, the pytest part and `InstanceB` use it. It has these functions:
+
+```python
+def read_records(path: str | os.PathLike[str]) -> list[dict[str, object]]: ...
+def append_records(path: str | os.PathLike[str], records: Sequence[dict[str, object]]) -> None: ...
+```
+
+1. **Read.** `read_records()` reads a whole rank log. It returns its records in file order, each as the `dict` of its JSON object. It skips the truncated lines (item: 4.2).
+   1. It decodes each line with `decode_json()` (item: 1.5). A record is a JSON object whose `timestamp` has the format of item: 2.5. The function checks no other field: the code that uses a field checks it.
+   2. An I/O error leaves the function as the `OSError` of Python, also the `FileNotFoundError` of a rank log that does not exist. A line that is neither a record nor a truncated line raises `ValueError` with the path, the line number and the reason. Such a line shows a defect or a damaged file.
+   3. **No offset** (User's decision). No function continues a read at the place where an earlier read ended. The launcher reads each rank log completely each time that it polls (TD110). Reason: a poll needs the state of the rank log and not only its new records, so no state between two reads exists that can be wrong, and all callers use one function. A poll of 8 rank logs with 2750 records each needs about 0.2 s (calculated from the measured time of one log). [future_work/index_new.md](future_work/index_new.md): 9 describes the effect of much larger rank logs.
+2. **Truncated lines** (User's decision). If a process ends while it writes a record, for example because of a kill, the last line of the rank log is incomplete.
+   1. The last line of a file can be without `\n`. If `decode_json()` accepts the text of this line, only the `\n` is missing, and the reader handles the line as each other line: it is a record, or it raises `ValueError` (item: 4.1.2), for example for `null`. Otherwise it is a truncated line. This rule is exact, because a record is a JSON object and no incomplete part of a JSON object is valid JSON.
+   2. `append_records()` ends such a last line before it writes its own records. If `decode_json()` accepts the text of the line, it writes only `\n`. Otherwise it writes the mark `[truncated]` and then `\n`. A line that ends with this mark is a truncated line. A record always ends with `}`, so it never ends with the mark.
+   3. The two rules give each reader the same records, before and after an append. Reason why this is necessary: the launcher selects the statuses that it appends from the records that it reads. If the read did not count a DUMPED record without its `\n`, the launcher would append CRASHED to the call, and a later reader would see CRASHED after DUMPED, which HLS17.16 does not permit.
+   4. No code reports a truncated line (User's decision). Reasons:
+      1. While the instance runs, a truncated line at the end of the file is normal: the rank can be writing it, and the next read gives the complete record.
+      2. After the instance ended, a rank log has a truncated line of its rank only if the rank was killed or a write of the rank failed. Such a rank did not write `finished=true`, so the instance did not end normally (TD120), and it is implicit that a record can be lost. The other records of the rank log count as they are.
+      3. If pytest is killed while it appends a pass record, the rank log has no pass record of the case, and PI30 gives the result in the next rerun.
+   5. Alternatives that are not used: a rule that depends on the position of the line, because the reader would need the order of the records of the launcher; a field in the next record, because it changes the format of the records; and a skip of each invalid line, because it hides damaged records.
+3. **A rank log that does not exist.** `read_records()` raises. Only `InstanceB` uses it directly, because each rank log of A exists when B runs ([instance_a_6_4.md](instance_a_6_4.md): 6.4.1.2). The launcher and the pytest part use the functions of item: 5.4, for which such a rank log is a log without records (HL120). For the launcher, this is the normal state before the rank creates its rank log (TD100.4).
+4. **Append.** `append_records()` appends the records to the rank log `path`, in their order (User's decision).
+   1. `record_line()` (instance_a_2_5.md: 2.5.2) makes each line. The function raises `ValueError` for a record with the key `duration_excluded`, because only a rank writes this key (item: 2.5). It makes all lines before it opens the file, so an invalid record does not change the file.
+   2. It ends an incomplete last line as item: 4.2.2 says, for each caller. It changes and deletes nothing in the file.
+   3. If the rank log does not exist, the function creates it. Only the launcher needs this (RL10).
+   4. It writes everything with one write and closes the file. It does not call `os.fsync()`, for the reason of instance_a_2_5.md: 2.5.3. An `OSError` goes to the caller. If a write stops in the middle, the next append ends the incomplete line.
+   5. **Precondition:** no process of the instance writes to the rank log. For the launcher, the code that stops the instance must guarantee this. For the pytest part in a fresh run, `run_in_pty()` guarantees it: the configuration fixture starts each launcher through this function, and its supervisor stops all descendant processes before it returns (HL130). [harness_tests.md](harness_tests.md): 7.2.6 gives the exceptions. In a rerun, no launcher runs (PI10.2), and the user makes sure that no other session uses the data directory (FD10).
+
+## 5. Record model of the rank logs
+
+`harness/rank_log_model.py` (instance_a_2_3.md: 2.3) makes the state of a rank log from its records. The launcher and the pytest part use it. It is the only code with the classes of HLS16 and with the rule for N of the pytest part.
+
+1. **Classes of the call statuses.** `call_class(instance: str, status: str) -> CallClass` returns `CallClass.OPEN`, `CallClass.SETTLED` or `CallClass.PENDING` for the last status of a call in the instance `"A"` or `"B"` (HLS16). Each status that is neither open nor settled in the instance is pending (HLS16.3), also a name that HLS17 does not have. The other columns of HLS17 are not in this module, because only the check of the transitions uses them.
+2. **Types.**
+
+   ```python
+   @dataclass(frozen=True)
+   class StatusRecord:
+       status: str
+       time: datetime
+       position: int                    # index of the record among the records of the rank log
+       reason: str | None
+       files: list[list[str]] | None
+       file: str | None
+       warnings: list[str]              # [] if the key is absent
+
+   @dataclass
+   class CallLog:
+       case_id: str
+       call_id: str
+       call_class: CallClass            # the class of the last status
+       statuses: list[StatusRecord]     # in file order, never empty
+
+   @dataclass
+   class CaseLog:
+       statuses: list[StatusRecord]     # the case-level statuses, in file order
+       calls: dict[str, CallLog]        # by call identifier, in the order of the first record
+       pass_positions: list[int]        # the `position` of each record `pass=true`
+
+       @property
+       def passed(self) -> bool: ...    # `pass_positions` is not empty
+
+   @dataclass
+   class RankLog:
+       path: Path                       # also if the file does not exist
+       started: bool                    # the first valid record with `started` has the value `true`
+       world_size: object               # the value of the same record, None if the key is absent or `null`
+       finished: bool
+       phase: str | None                # the last phase, and the time of its record
+       phase_time: datetime | None
+       duration_excluded: float         # the latest value, 0.0 without a value
+       last_time: datetime | None       # the time of the last record
+       cases: dict[str, CaseLog]        # each case with at least one valid record
+       instance_statuses: list[StatusRecord]
+       audit_issues: str | None
+       invalid_records: list[dict[str, object]]    # item: 5.3.1
+
+       @property
+       def open_calls(self) -> list[CallLog]: ...
+   ```
+
+   1. A call is found by its case and its call identifier, `cases[case_id].calls[call_id]`. Reason: HLS30 says "that call of that case". A record with a wrong case thus gives a separate call. The check of the transitions finds it only if the wrong case breaks a sequence of statuses. No code compares the cases of one call identifier, because each rank takes the case of a call from one map (instance_a_5_2.md: 5.2.3.2).
+   2. `position` and `pass_positions` give the order between the case-level records, the call-level records and the pass records of one case, which HLS17 also restricts.
+   3. The deadline of an open call runs from `statuses[-1].time` (TD100.3).
+3. **Faults in a rank log.** The model reports a fault to its caller and never hides it. It raises only the exceptions of item: 4.1.2, 5.4.2, because the launcher must also process the rank logs of an instance that has a fault.
+   1. `invalid_records` holds these records. Such a record has no effect on the other fields of the model, except that its `timestamp` counts for `last_time`:
+      1. a record that breaks a rule of HLS30;
+      2. a record in which a field that the model uses has another JSON type than item: 2.5 gives, for example `"false"` for `pass`, or in which `pass` or `finished` is `false`. `world_size` is an exception, because its users check it (item: 5.4.1-5.4.2);
+      3. each later record with the key `started`, after the first valid one.
+   2. A sequence of statuses that HLS17 does not permit stays in the lists as it is. Only the check of the transitions examines it.
+4. **Functions.**
+   1. `read_rank_log(config_dir: str | os.PathLike[str], instance: str, rank: int) -> RankLog` reads one rank log. If the file does not exist, it returns a `RankLog` without records. Other exceptions of `read_records()` leave the function. It does not check the value of `world_size`, because the launcher compares it with its own N and must report a difference (RL10).
+   2. `read_rank_logs(config_dir: str | os.PathLike[str], instance: str) -> list[RankLog]` reads the rank logs of an instance for the pytest part, in the order of the ranks. It has the rule for N of HL120: N is the `world_size` of the log of rank 0. Without this value, the result is `[]`, which means that the instance has no records. A value that is not a positive `int`, or that is a `bool`, raises `ValueError`. The function never lists the directory.
+   3. The launcher calls `read_rank_log()` for each rank 0 to N-1, with its own N.

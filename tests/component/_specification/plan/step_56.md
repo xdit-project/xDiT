@@ -4,7 +4,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 
 1. **Type and goal.** `code`. Implement the decision that tells, from the records of the N rank logs and the
    current time, if a rank missed a deadline of TD100, and which one.
-2. **Prerequisites.** Steps 02 (`rank_log_name()`), 36 (E36.1, E36.2, E36.3, E36.5), 37 (tail and record model),
+2. **Prerequisites.** Steps 02 (`rank_log_name()`), 36 (E36.1, E36.2, E36.3, E36.5), 37 (record model),
    52 (E52.2, E52.8, E52.9, Q56.1, Q56.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/deadline_monitor.py` (suggested).
@@ -12,9 +12,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: TD100, TD110, TD120.2.1, RL10, RL20, RL70, RL125, RL130,
       [requirements_HLS.md](../requirements_HLS.md): HLS16, [requirements_HL.md](../requirements_HL.md): HL120.
-   2. Up-to-date specification: [test_definition_6.md](../test_definition_6.md): 6;
+   2. Up-to-date specification: [files_new.md](../files_new.md): 4.1.3, 4.2, 5; [test_definition_6.md](../test_definition_6.md): 6;
       [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2, 2.5.4, [instance_a_5_6.md](../instance_a_5_6.md): 5.6.5, [instance_a_5_7.md](../instance_a_5_7.md): 5.7, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph "Deadlines"), [instance_a_8.md](../instance_a_8.md): 8.1, 8.5.
-   3. Handover notes: [su_processes.md](../../su_processes.md): 3, 14-15, 20, 23, 25.
+   3. Handover notes: [su_processes.md](../../su_processes.md): 3, 14, 20, 23, 25.
    4. The locations of E52.2, E52.8 and E52.9 in the table of Step 52, and of E36.1, E36.2, E36.3 and E36.5 in the
       table of Step 36.
    5. Design basis: [processes.md](../processes.md): 4.1.
@@ -22,12 +22,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    1. Q56.1: not answered (asked in Step 52).
    2. Q56.2: not answered (asked in Step 52).
 6. **Scope and key invariants.**
-   1. **One reader.** The monitor gets the records of each rank log from the tail of Step 37 and the state of a rank
-      log from the record model of Step 37: the last `phase=` record with its timestamp, the latest
+   1. **One reader.** The monitor gets the state of each rank
+      log from `read_rank_log()` of Step 37, which reads the whole rank log at each poll: the last `phase=` record with its timestamp, the latest
       `duration_excluded`, the open calls (HLS16.1) with the timestamp of the record that opened each, the timestamp
       of the last record, and `finished=true`. The step has no parser, no list of statuses and no list of classes of
-      its own (plan.md: 2.5; [index.md](../index.md): 2.1.6). The tail gives only lines
-      that end with `\n` (su_processes.md: 15).
+      its own (plan.md: 2.5; [index.md](../index.md): 2.1.6). A truncated line at the end of a rank log is normal while the rank writes it, and the read skips it (files_new.md: 4.2.4).
    2. **Ranks.** The monitor checks the ranks 0 to N-1, with N from the launcher. It does not infer the ranks from
       the files that exist (HL120).
    3. **Deadlines of a rank.** instance_a_2_1.md: 2.1.2 gives the deadline of each phase:
@@ -77,7 +76,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       before the first `phase=` record, in phase=initialization, between two calls of phase=replay, in the barrier
       at the end of phase=replay, and after `finished=true` (answer of Q56.2).
    5. No phase deadline in phase=replay; a phase deadline that ends at `finished=true`.
-   6. A last line without `\n` is not a record until the rank completes it.
+   6. An incomplete last line does not count until the rank completes it. A complete last record without its `\n` counts.
    7. One rank above a limit while the other ranks are below their limits; the result names the deadline.
    8. The other content of the result, and the result of several missed deadlines in one read, as the location of
       E52.9 defines them.

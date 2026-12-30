@@ -166,3 +166,7 @@ These limitations have no future work item. Follow a title for the full descript
 ## 71 [The weight cast of B separates weights that share a storage, so B needs more memory (fused Q, K and V projections)](known_limitations/71.md)
 
 ## 72 [The weight cast of B misses tensors in closures, sets, `__slots__` and module globals (B can compute with less precision)](known_limitations/72.md)
+
+## 73 [B does not cast `complex64` and `complex128` inputs and weights, and has no code for the conj bit](known_limitations/73.md)
+
+## 74 [The cast of a small view of an input of A converts its whole storage, so B needs more memory (REPLAY_CAST_FAILED when it runs out)](known_limitations/74.md)

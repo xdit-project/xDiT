@@ -10,8 +10,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL120, HL130 
 1. [processes.md](_specification/processes.md): 1.4: N and the torchrun options follow HL120 (item: 9). The xDiT guard handles a mismatch of N with the
    parallel degrees ([instance_a_3_3.md](_specification/instance_a_3_3.md): 3.3.3).
 2. processes.md: 3.1: `conftest.py` sets `HSA_DISABLE_COREDUMP_ON_EXCEPTION`. TD130: the launcher sets it when it is
-   not defined. For B, the launcher also sets `PYTORCH_ALLOC_CONF=expandable_segments:True` when none of
-   `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` and `PYTORCH_HIP_ALLOC_CONF` is defined.
+   not defined.
 3. processes.md: 4: the deadlines follow TD100 (phases, calls, time since the last record) and `duration_excluded` (RL70).
 4. processes.md: 5: progress files. Use the rank logs (RL10, RL20).
 5. processes.md: 6: every exception ends the instance as ERROR. [requirements_IA.md](_specification/requirements_IA.md): IA80, RL60 and RL65: an exception of a call is a status of
@@ -78,8 +77,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL120, HL130 
        `finished=true`, only TD100.4 applies (TD100).
     5. The barrier at the end of phase=replay (RL125, instance_a_8.md: 8.1) comes before the record
        `phase=cleanup`, so TD100.4 applies while a rank waits in it.
-15. After a kill, the last line of a rank log can have no `\n`. The launcher starts its own records on a new line, and
-    it does not read a line without `\n` as a record.
+15. (Empty.)
 16. The variable `XDITTEST_RUNNER_FACTORY` goes through the launcher and torchrun to the ranks without a change
     (instance_a_2_2.md: 2.2.6).
 17. torchrun reads its options also from the environment variables `PET_<option>` (the actions `env` and `check_env`

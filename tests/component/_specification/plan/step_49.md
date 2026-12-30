@@ -5,7 +5,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 1. **Type and goal.** `test`. Test the behavior that only B has in the rank program, with the fake runner, `gloo`
    and 2 ranks that torchrun starts directly, after a run of A in the same configuration directory: the checks of [requirements_IB.md](../requirements_IB.md): IB80, the expected settings of layer 3, the dtype audit, CALL_A_NOT_FOUND, CALL_A_NOT_APPROPRIATE, the replays
    of the inputs of A with their failures, and the deletions of [requirements_RL.md](../requirements_RL.md): RL120 ([requirements_HL.md](../requirements_HL.md): HL140).
-2. **Prerequisites.** Step 40 (the best-case test of A then B, with its helper). Step 33 (the layer-3 settings of
+2. **Prerequisites.** Step 40 (the best-case test of A then B, and `rank_input_b()` and `run_instance()`). Step 33 (the layer-3 settings of
    B). Step 43 (IB80). Step 45 (the audit). Step 47 (the faults). Step 01 (gate: E01.1, and E01.2 with E01.2.1.6).
    Step 17 (gate: E17.8). Step 32 (gate: E32.1, E32.2, E32.3, E32.6, E32.7). Step 36 (gate: E36.6). Step 42 (gate: E42.1.1.7,
    E42.4, E42.5, E42.6). Step 46 (gate: E46.1, E46.2, E46.4, E46.5; Q49.1 answered).
@@ -24,7 +24,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 5. **Answers to single-step questions.**
    1. Q49.1: not answered (asked in Step 46).
 6. **Scope and key invariants.**
-   1. Each test runs A and then B with the helper of Step 40, in one configuration directory, with 2 ranks and
+   1. Each test runs A and then B with `rank_input_b()` and `run_instance()` of Step 40 ([harness_tests.md](../harness_tests.md): 7.1.4-7.1.5), in one configuration directory, with 2 ranks and
       `gloo`. The rules of [step_48.md](step_48.md): 6.2-6.7 apply, and the ranks get the master address, the master port and
       the environment of E17.8. The import of `harness` and of the module of the fake runner in the ranks follows
       the location of E01.1, and the marker of the tests follows the location of E01.2.1.6.

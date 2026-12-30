@@ -24,7 +24,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`config_dir()`).
    2. Up-to-date specification: [index.md](../index.md): 4.3; [test_definition_1.md](../test_definition_1.md): 1.5.2, [test_definition_3_2.md](../test_definition_3_2.md): 3.2, [test_definition_6.md](../test_definition_6.md): 6.3 and [test_definition_7.md](../test_definition_7.md): 7.4.5; [instance_a_2_2.md](../instance_a_2_2.md): 2.2.1, 2.2.3, 2.2.6.3.
    3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 1-2, 5, 8, 10;
-      [su_processes.md](../../su_processes.md): 9.1, 12, 22; [su_prototype_changes.md](../../su_prototype_changes.md): 1, 4-5; [su_statuses.md](../../su_statuses.md): 5; [su_files.md](../../su_files.md): 16.
+      [su_processes.md](../../su_processes.md): 9.1, 12, 22; [su_prototype_changes.md](../../su_prototype_changes.md): 1, 4-5; [su_statuses.md](../../su_statuses.md): 5.
    4. Design basis: [pytest_integration.md](../pytest_integration.md): 2.3-2.4, 3.2-3.3, 3.7, 6.1;
       [prototype_changes.md](../prototype_changes.md): 1.3-1.5, 2.1, 2.3, 2.10;
       [processes.md](../processes.md): 1.1-1.3, 2. These parts do not apply:

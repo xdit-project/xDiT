@@ -49,7 +49,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       location of E52.5 gives the other cases.
    5. **Reason.** For a nonzero exit, the launcher prints the reason to stderr (TD140) and gives it to the channel
       of E52.7.
-   6. **Environment.** The launcher sets the variables of TD130 for itself, so torchrun and the ranks inherit them.
+   6. **Environment.** The launcher sets the variable of TD130 for itself, so torchrun and the ranks inherit it.
    7. **Stop of the instance.** The launcher uses the interface that E52.3 defines (code of Step 54, if E52.3 puts
       it into `terminal.py`). The guarantees for the child processes are not weaker than those of the prototype
       (HL130).
@@ -80,9 +80,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    7. The printed command.
    8. The invariant of E52.3: a mock rank that stays alive after its parent ends does not write after the launcher
       started Step 57.
-   9. TD130 through the process: when the environment of the launcher does not define the variables, the mock ranks
-      of A get `HSA_DISABLE_COREDUMP_ON_EXCEPTION=1` and no `PYTORCH_ALLOC_CONF`, and the mock ranks of B get both
-      variables; a value that the environment of the launcher defines reaches the mock ranks without a change. The
+   9. TD130 through the process: when the environment of the launcher does not define the variable, the mock ranks
+      of A and of B get `HSA_DISABLE_COREDUMP_ON_EXCEPTION=1`; a value that the environment of the launcher defines reaches the mock ranks without a change. The
       test removes `HSA_DISABLE_COREDUMP_ON_EXCEPTION` from the environment that it gives to the launcher, because
       [conftest.py](../../harness/conftest.py) sets the variable for the pytest process.
    10. If item: 6.10 gives this step the table of the defaults: the twelve values of

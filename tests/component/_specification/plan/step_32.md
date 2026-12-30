@@ -133,7 +133,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          with this helper. E42.6 (Step 42) asks what the audit does with the boolean, integer and complex dtypes,
          and it does not ask the rule of the helper again.
       5. User decisions: `torch.complex32` is not a permitted input dtype
-         (su_instance_b.md: 19.6).
+         (instance_a_5_3.md: 5.3.3).
    5. **E32.5: same N and parallel layout in A and B.**
       1. Fixed by the sources:
          1. B uses the same configuration, the same world size and the same parallel layout as A, with the

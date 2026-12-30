@@ -63,7 +63,7 @@ failure paths, the statuses, the metrics and the pytest integration follow.
       and no `xfuser` at module level.
    3. Rank modules that run before `process_setup()` (`instance_rank.py`, `rank_input.py`, `extension_points.py`,
       `instance_b.py`, `reference_dtype.py`, `rank_log.py`, `support.py`, `replay_lists.py`, `weights_only_env.py`, the strict JSON
-      module and the rank-log reader module) import no `torch` and no `xfuser` at module level.
+      module and `rank_log_reader.py`) import no `torch` and no `xfuser` at module level.
    4. Benchmark-reusable modules (`component_paths.py`, `call_tracking.py`, `xdit_runner.py`, `support.py`,
       `data_files.py`, `device.py`, `weights_only_env.py`) use neither rank logs nor `pytest` ([requirements_HL.md](requirements_HL.md): HL100).
 2. **Strict JSON (HL160).** All JSON that the harness owns is written with `allow_nan=False`. The string form of

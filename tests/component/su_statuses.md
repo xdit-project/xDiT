@@ -4,7 +4,7 @@ See [spec_update.md](spec_update.md)
 
 ## statuses.md
 
-Coverage: [requirements_HLS.md](_specification/requirements_HLS.md): HLS10-HLS40, [requirements_PM.md](_specification/requirements_PM.md): PM10-PM50, PM70, PM80, PM85, PM90, [requirements_IA.md](_specification/requirements_IA.md): IA60, [requirements_HL.md](_specification/requirements_HL.md): HL50, HL60, [requirements_UC.md](_specification/requirements_UC.md): UC2.
+Coverage: [requirements_HLS.md](_specification/requirements_HLS.md): HLS10-HLS40, [requirements_PM.md](_specification/requirements_PM.md): PM10-PM50, PM70, PM80, PM85, PM90, PM95, [requirements_IA.md](_specification/requirements_IA.md): IA60, [requirements_HL.md](_specification/requirements_HL.md): HL50, HL60, [requirements_UC.md](_specification/requirements_UC.md): UC2.
 
 1. [statuses.md](_specification/statuses.md): 1: replace the statuses with those of HLS15-HLS17. The name is HANGED, not HUNG. ERROR,
    NON_DETERMINISTIC, REPLAY_MISMATCH, NOT_REACHED_IN_B, DATA_COMPLETE, PASSED, FAILED and CLEAN do not exist.
@@ -40,3 +40,5 @@ Coverage: [requirements_HLS.md](_specification/requirements_HLS.md): HLS10-HLS40
 12. [instance_a_10.md](_specification/instance_a_10.md): 10 lists the statuses that a
     rank writes, with the sections that write them. The launcher writes HLS17 rows 16, 17, 21, 22, 24 and 25. Refer to
     that section in place of a second list of the statuses of the ranks.
+13. Add the warnings of PM95: one warning for each instance whose rank logs have the record of audit issues outside of the
+    captured calls, whatever the pytest outcome is, also in a rerun. The record gives no status and no outcome.

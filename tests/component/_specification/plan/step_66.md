@@ -13,8 +13,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HLS15, HLS16, HLS17, HLS20, HLS30, HLS40, RL10 ([requirements_RL.md](../requirements_RL.md)),
       TD120 ([requirements_TD.md](../requirements_TD.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM40.1 ([requirements_PM.md](../requirements_PM.md)), PM40.2, PM85, PM90, PM95, FD30.6 ([requirements_FD.md](../requirements_FD.md)).
    2. Up-to-date specification: [instance_a_2_5.md](../instance_a_2_5.md): 2.5.5, [instance_a_9.md](../instance_a_9.md): 9, [instance_a_10.md](../instance_a_10.md): 10;
-      [index.md](../index.md): 3.5.
-   3. Handover notes: [su_statuses.md](../../su_statuses.md): 1, 7-12; [su_files.md](../../su_files.md): 16.
+      [files_new.md](../files_new.md): 4-5; [index.md](../index.md): 3.5.
+   3. Handover notes: [su_statuses.md](../../su_statuses.md): 1, 7-12.
    4. Entities: E36.1-E36.3 and E36.5 (Step 36), E65.7 (Step 65).
 5. **Answers to single-step questions.**
    1. Q66.1: not answered (asked in Step 65).
@@ -24,14 +24,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       the interface that the location table of Step 36 records. It adds no second parser, no second table of the
       HLS16 classes, no second rule for a truncated line or a missing file, and no second rule for N. Reason: one
       reader of the rank logs serves the launcher, the pytest part and `InstanceB`
-      (su_files.md: 16).
+      (files_new.md: 4).
    2. **Ranks.** For each instance, N and the set of ranks come from the rule of Step 37: N is the `world_size`
       value in the log of rank 0; without that log or that value the instance has no records for the pytest part; a
       rank log of the ranks 0 to N-1 that does not exist is a log without records; the set of ranks never comes from
       the files that exist (HL120).
    3. **Validator** (HLS17, PM40.1). The columns of HLS17 that the validator needs (the scope, the writer and the
-      "Previous" set of each of the rows 1-27) are data in the code. E36.5 says whether they are in the status table
-      of Step 37; then this step uses that table and adds no copy. For each rank log of A and of B and for each case,
+      "Previous" set of each of the rows 1-27) are data in the code of this step. The status table
+      of Step 37 has only the HLS16 classes (files_new.md: 5.1), and this step adds no copy of them. For each rank log of A and of B and for each case,
       the validator checks:
       1. each call-level status record: the last status of the same call before the record is in the "Previous" set
          of its row (rows 1-17, 20, 26 and 27);
@@ -40,14 +40,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       3. each status name is in HLS17, which is the normative list of the statuses;
       4. the case-level records: rows 18, 19 and 22 have no record of the same case before them; row 21 has no record
          of the case or only call records before it; row 26 has no status of the same call before it, and the case
-         has no case-level status in the log;
+         has no case-level status in the log. A pass record is also a record of the case: `pass_positions` and `position` give the order (files_new.md: 5.2.2);
       5. the points of Q66.2, as its answer says.
 
       The content of a violation follows E65.7, so that the failure text of PM40.1 (E65.1) can name its place. A
       sequence that the table does not permit is a harness defect, and the case fails (HLS17, last paragraph;
       PM40.1, PM50). The validator checks the transitions only. The conditions on the last status of
       a call (PM40.4) are in Step 67.
-   4. **HLS30.** The check of the field combinations of HLS30 follows the answer of Q66.1.
+   4. **HLS30.** The fold of Step 37 checks the field combinations of HLS30 and gives the records that break them in `invalid_records`, with the other records of files_new.md: 5.3.1. The step reports each of these records as the answer of Q66.1 says.
    5. **Aggregate.** The step takes the data of each rank log from the fold of Step 37 and does not read them from
       the records a second time. It groups them by case across the ranks of A and of B. For one configuration and
       its list of cases, it returns, for each case, for each instance and for each rank:
@@ -74,17 +74,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       status, each previous status outside its "Previous" set is a violation, also a missing previous status.
    3. A status of rows 10-15, 26 and 27 in a log of A is a violation; a status name that HLS17 does not list is a
       violation.
-   4. The rules of item: 6.3.4 for the case-level records, one accepted and one rejected sequence for each row.
+   4. The rules of item: 6.3.4 for the case-level records, one accepted and one rejected sequence for each row, and for rows 18, 19, 21 and 22 also a pass record before the record, which is not permitted.
    5. The aggregate: the two basenames, the reasons, `pass=true`, the last `phase=` record, the text of the record `audit_issues=`, the instance-level
       statuses, and the warnings: two texts in one record and no text in the next record of the call give two texts
       for the first record only ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, the
       part of the rank log).
-   6. A rank log with a truncated line that the launcher ended gives no violation; the rule is that of Step 37.
+   6. A rank log with a truncated line gives no violation of HLS17 for this line; the rule is that of Step 37.
    7. One test for each case of the answers of Q66.1 and Q66.2.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_statuses_graph.py`, started as the packaging of Step 01
       defines.
    2. Checklist: each of the 27 rows of HLS17 is in the data with its "Previous" set as the requirement gives it,
-      in one place (E36.5); the module has no parser, no HLS16 table, no fold and no rule for N of its own; N never
+      in one place; the module has no parser, no HLS16 table, no fold and no rule for N of its own; N never
       comes from a directory listing; the types follow E65.7; the answers of item: 5 are implemented; the module
       has no import of torch, xfuser or pytest (item: 6.7).

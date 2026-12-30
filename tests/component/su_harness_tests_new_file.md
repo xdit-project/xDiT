@@ -97,7 +97,7 @@ Coverage: [requirements_HL.md](_specification/requirements_HL.md): HL140, and th
     removed `cross_attention_backend` match, and an `args` key `cross-attention-backend` with another backend than the cross-attention backend of B gives UNSUPPORTED.
 20. The warnings of PM85: one warning for each instance with an instance-level CRASHED or HANGED, also when the cases
     fail, and also in a rerun.
-21. Tests of [requirements_FD.md](_specification/requirements_FD.md): FD30 (the module of the data files; [instance_a_5_3.md](_specification/instance_a_5_3.md): 5.3, [instance_a_7_5.md](_specification/instance_a_7_5.md): 7.5; [su_instance_b.md](su_instance_b.md): 19):
+21. Tests of [requirements_FD.md](_specification/requirements_FD.md): FD30 (the module of the data files; [instance_a_5_3.md](_specification/instance_a_5_3.md): 5.3, [instance_a_7_5.md](_specification/instance_a_7_5.md): 7.5; [instance_b_new.md](_specification/instance_b_new.md): 7):
     1. Round trips of inputs with a slice at a storage offset, a transpose, an expanded tensor (stride 0), a flat view
        of the same storage and a conj view: the same dtype, device, sizes, strides, storage offset, storage size and
        storage bytes, one shared storage after the read, and one object for each tensor, container, generator and PIL image that the inputs contain two

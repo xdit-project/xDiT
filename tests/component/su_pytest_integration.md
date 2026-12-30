@@ -51,4 +51,5 @@ appends the pass records), PI40, PI50, PI60, [requirements_CP.md](_specification
 12. The case fixture issues the warnings of PM90 together with those of PM80 and PM85: one warning for each call,
     instance and warning text in the `warnings=` fields (FD30.6) of the records of the call, whatever the pytest
     outcome is, also in a rerun. The message names the call identifier, the instance, the ranks whose records have the
-    text, and the text.
+    text, and the text. It also issues the warnings of PM95: one warning for each instance whose rank logs have the record
+    of audit issues outside of the captured calls.

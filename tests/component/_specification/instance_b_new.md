@@ -1,6 +1,6 @@
 # Instance B
 
-Instance B runs the rank program of A ([instance_a.md](instance_a.md)) with its own xDiT settings and with its own steps at the extension points of [instance_a_2_4.md](instance_a_2_4.md): 2.4. This document defines the xDiT settings that only B gets, the blocked vendor packages, the field `reference` of the rank input, the mantissa rule in the code, the weight cast, and how A and B get the same ranks and the same cases.
+Instance B runs the rank program of A ([instance_a.md](instance_a.md)) with its own xDiT settings and with its own steps at the extension points of [instance_a_2_4.md](instance_a_2_4.md): 2.4. This document defines the xDiT settings that only B gets, the blocked vendor packages, the field `reference` of the rank input, the mantissa rule in the code, the weight cast, how A and B get the same ranks and the same cases, the cast of the inputs of A, and the deletion of the dumped files.
 
 ## 1. xDiT settings of B
 
@@ -121,3 +121,24 @@ xDiT changes `torch.backends.cuda.matmul.allow_tf32` itself during the forward p
 1. **Number of ranks N** (IB10, [requirements_HL.md](requirements_HL.md): HL120). Each instance computes N from its own xDiT settings with the same code. The layer of section: 1 changes no setting that N depends on: `num_gpus`, an `args` key `nproc_per_node` and the parallel degrees stay as in A. Thus N is equal, with one exception: a value of a key that the layer sets or removes can hold another xDiT option, for example `attention_backend: [sdpa, --ulysses_degree, "2"]`. A then gets this option and B does not, so N, the parallel layout or another run argument can differ (future_work/index_new.md: 7). No entry of the CI benchmark files has such a value. Code that starts the ranks without the launcher gives the same N to both instances.
 2. **No check of N at run time** (User's decision). Reason: both instances compute N with the same procedure, and no mechanism except that of item: 6.1 is known that makes it different.
 3. **Cases** (IB10.6, [requirements_TD.md](requirements_TD.md): TD115). The code that makes the rank inputs selects the cases once, and uses this selection, in the same order, for the rank inputs of A and of B. Each rank input can hold a copy of the list. This applies to the configuration fixture and to code that starts the ranks without it. A program that runs only one instance in each start, for example the milestone driver, takes the cases from one constant. No code compares the lists of A and B, because both come from one selection.
+
+## 7. Cast of the inputs of A
+
+`cast_inputs_of_a(args, kwargs)` of B casts the inputs of A to the reference dtype before their replay (IB18, [requirements_RL.md](requirements_RL.md): RL100.2). instance_a_2_4.md: 2.4.1 gives its place and its contract.
+
+1. **Which tensors.** The method casts a tensor if `cast_target()` (item: 4.1) returns a dtype for it. Each other tensor and each leaf that is not a tensor stays the same object. The rule for the containers is in item: 7.3.
+2. **Layout.** The cast keeps the sizes, the strides, the storage offsets and the storage sharing of the inputs, counted in elements ([requirements_FD.md](requirements_FD.md): FD30.1). `Tensor.to()` for each tensor does not do this. For example, for a slice with the strides (8, 1) at the storage offset 10, it gives the strides (4, 1) at the offset 0, and each call makes a storage of its own (probe with torch 2.13 on the CPU).
+3. **Algorithm** (User's decision). `rebuild_inputs()` (instance_a_5_3.md: 5.3.5.3) makes the result: it copies the containers and keeps one object for an object that the inputs contain several times. For each tensor of the cast:
+   1. The method casts the whole storage of the tensor once: it makes a 1-D tensor of all complete elements of the storage and calls `.to(<reference dtype>)`. It keeps the result for the other tensors of the storage. The key of a storage is `storage._cdata`, as in the save (instance_a_5_3.md: 5.3.5.2). Reason: `data_ptr()` is 0 for each empty storage. The key stays unique during the cast, because `args` and `kwargs` keep all storages alive. It needs no dtype, because after the read each storage that the method casts has only tensors of one dtype (instance_a_5_3.md: 5.3.5).
+   2. It makes the new tensor on the result with `Tensor.set_()`, with the storage offset, the sizes and the strides of the old one.
+   3. If the type of the old tensor is `torch.nn.Parameter`, the new one is a `torch.nn.Parameter` with the same `requires_grad`. The method ignores `requires_grad` of a plain `torch.Tensor` and the instance `__dict__` of a tensor.
+4. **Conj bit and neg bit.** The method has no code for them (User's decision). Only a complex tensor can have the conj bit, and the method casts no complex tensor (item: 4.3), so such a tensor keeps its conj bit: known_limitations.md: 73. An input with the neg bit is UNSUPPORTED (instance_a_5_3.md: 5.3.2.4).
+5. **Errors.** The method catches no exception. An `Exception`, also an out-of-memory error, gives REPLAY_CAST_FAILED (RL100.2).
+6. **Memory.** A tensor that uses a small part of a large storage causes a cast of the whole storage: known_limitations.md: 74.
+
+## 8. Deletion of the dumped files
+
+`dumped_call_settled(call_id, paths)` of B deletes the files of `paths` (RL120). instance_a_2_4.md: 2.4.1 gives its places.
+
+1. If a file does not exist, B prints a warning with the call identifier and the path to stderr and continues (User's decision). Reason: the purpose of the deletion is met, but only a defect or a program outside the harness can have removed the file.
+2. Another `OSError` leaves the method and ends the rank (User's decision; instance_a_2_4.md: 2.4.2). The launcher deletes the files that remain after B ends (TD150).

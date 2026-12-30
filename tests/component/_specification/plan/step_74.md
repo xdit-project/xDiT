@@ -22,7 +22,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       PI50, PI60.2, FD10, FD20; [requirements_appendix_a.md](../requirements_appendix_a.md) (`check_roots()`,
       `parse_tstcase_id()`, `config_dir()`).
    2. Up-to-date specification: [test_definition_7.md](../test_definition_7.md): 7.4.1; [index.md](../index.md): 3.6.1, 4.2.
-   3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 2-3, 6; [su_files.md](../../su_files.md): 1-2, 4, 16.
+   3. Handover notes: [su_pytest_integration.md](../../su_pytest_integration.md): 2-3, 6; [su_files.md](../../su_files.md): 1-2, 4.
    4. Design basis: [pytest_integration.md](../pytest_integration.md) sections 1.3-1.5;
       [prototype_changes.md](../prototype_changes.md) sections 2.12 and 2.13. These parts do not apply:
       1. `make_test` and the configuration and case fixtures in `conftest.py`
@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       3. It selects the run mode. Without `--xdit_allow_rerun`, the mode is always the fresh run (PI40, PI60.2.1).
          With the option, the rule of PI60.2.2 applies, with the definitions of E62.6. The fixture reads the rank
          logs only through the reader of Step 37 and the aggregator of Step 66
-         (su_files.md: 16): N of an instance is the `world_size` value in the
+         ([files_new.md](../files_new.md): 4-5): N of an instance is the `world_size` value in the
          log of rank 0, and a rank log that does not exist is a log without records (HL120).
       4. It exposes the run mode as E62.2 defines, so that other test code can use it (PI60.2).
       5. In a fresh run, after it selected the mode and before the first configuration fixture runs, it deletes the

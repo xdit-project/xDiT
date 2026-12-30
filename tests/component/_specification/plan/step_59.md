@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       RL100, RL120, RL125, RL130, [requirements_TD.md](../requirements_TD.md): TD100-TD150.
    2. Up-to-date specification: [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [instance_a_2_8.md](../instance_a_2_8.md): 2.8, [instance_a_5_6.md](../instance_a_5_6.md): 5.6, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph
       "Deadlines"), [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_8.md](../instance_a_8.md): 8, [processes_new.md](../processes_new.md): 3.
-   3. Handover notes: [su_processes.md](../../su_processes.md): 10, 13-15, 20, 23, 25; [su_statuses.md](../../su_statuses.md): 9; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2-3, 14-16, 23, 24.1.
+   3. Handover notes: [su_processes.md](../../su_processes.md): 10, 13-14, 20, 23, 25; [su_statuses.md](../../su_statuses.md): 9; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 2-3, 14-16, 23, 24.1.
    4. The locations of E46.1, E46.2, E46.4 and E46.5 in the table of Step 46, of E52.1-E52.6, E52.8 and E52.9 in
       the table of Step 52, of E17.8 in the table of Step 17, and of E01.2 in the table of Step 01. E46.4 gives the
       number of the cases and the calls of the test configurations (item: 6.2) and the components without a

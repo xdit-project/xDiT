@@ -19,8 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    2. Up-to-date specification: [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3.7, [instance_a_5_3.md](../instance_a_5_3.md): 5.3 (the text before instance_a_5_3.md: 5.3.1, and
       instance_a_5_3.md: 5.3.4-5.3.7), [instance_a_5_5.md](../instance_a_5_5.md): 5.5.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.2.3, [instance_a_7_5.md](../instance_a_7_5.md): 7.5; [files_new.md](../files_new.md): 3.2.1, 3.3-3.4.
    3. Facts: [save-nondivisible-storage.md](../_facts/save-nondivisible-storage.md).
-   4. Handover notes: [su_instance_b.md](../../su_instance_b.md): 19.6;
-      [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.2-21.3, 21.5-21.6, 22.11.
+   4. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.2-21.3, 21.5-21.6, 22.11.
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q44.1: not answered (asked in Step 42).
@@ -45,7 +44,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          The tensors of one dtype keep their storage sharing and their storage sizes (FD30.1);
       4. if `t.is_conj()`, the tensor of the save is `.conj()` of the tensor that `set_()` makes. If `type(t)` is
          `torch.nn.Parameter`, it is `torch.nn.Parameter(tensor, requires_grad=t.requires_grad)`. `requires_grad`
-         of a plain `torch.Tensor` and `t.__dict__` are ignored (su_instance_b.md: 19.6);
+         of a plain `torch.Tensor` and `t.__dict__` are ignored (instance_a_5_3.md: 5.3.5.2);
       5. `save_inputs()` adds a warning that names the inputs of the kept dtype and the inputs of each dtype with a
          clone;
       6. an exception of a clone leaves `save_inputs()`, so the capture makes the call UNSUPPORTED

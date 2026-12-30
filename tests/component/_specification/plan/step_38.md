@@ -10,9 +10,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    1. `xDiT/tests/component/harness/instance_b.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `<harness tests>/test_instance_b_after_run.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: RL80 ([requirements_RL.md](../requirements_RL.md)), RL120, IB10.6 ([requirements_IB.md](../requirements_IB.md)), HLS17 rows 20, 26 and 27 ([requirements_HLS.md](../requirements_HLS.md)).
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.1.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4; [index.md](../index.md): 3.4.2.2.
-   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 8, 12, 13.5-13.7; [su_files.md](../../su_files.md): 16.
+   1. Requirements: [requirements_RL.md](../requirements_RL.md): RL80, RL120; [requirements_IB.md](../requirements_IB.md): IB10.6; [requirements_HLS.md](../requirements_HLS.md): HLS17.20, HLS17.26-HLS17.27.
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.1.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [files_new.md](../files_new.md): 4, [instance_b_new.md](../instance_b_new.md): 8; [index.md](../index.md): 3.4.2.2.
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 8, 12, 13.6-13.7.
    4. Gate locations: E36.1-E36.3 ([step_36.md](step_36.md): 6); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**
@@ -25,12 +25,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       2. From the records with `record.get("status") == "DUMPED"`, it makes the list of the pairs
          `(record["call"], record["case"])` in file order. It validates that `"call"` and `"case"` are `str` and
          that no call identifier comes two times. Q38.2 gives the exception.
-      3. It collects the `record["call"]` values of the records with
-         `record.get("status") == "CASE_CALLS_MISMATCH"`.
+      3. It collects the call identifiers of the records with
+         `record.get("status") == "CASE_CALLS_MISMATCH"`, and raises `ValueError` if `"call"` is absent or not a `str`.
       4. It returns `((dumped_call_ids, mismatched_call_ids), dumped_pairs)`. The first item goes into the gather
          of RL80, so pickle must be able to save it (instance_a_2_4.md: 2.4.1). The second
          item stays on the rank.
-      5. The read skips the line that the launcher terminated and raises for a file that does not exist, for an
+      5. The read skips the truncated lines (files_new.md: 4.2). It raises for a file that does not exist, for an
          I/O error and for an unexpected corrupt record (locations of E36.2 and E36.3). The method does not catch
          the exception, so the rank ends as a crash (instance_a_6_4.md: 6.4.1.2, instance_a_2_4.md: 2.4.2).
    2. `lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases)`
@@ -39,7 +39,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       `ListsOfA(calls, not_appropriate, not_found)`. The method holds no logic of RL80 of its own.
    3. `dumped_call_settled(call_id, paths)` deletes the files of `paths` (RL120;
       instance_a_2_4.md: 2.4.1). `paths` holds absolute path strings
-      (instance_a_5_8.md: 5.8.1.4). The answer to Q38.1 gives the behavior after a failed
+      (instance_a_5_8.md: 5.8.1.4). instance_b_new.md: 8 and the answer to Q38.1 give the behavior for a file that does not exist and after a failed
       deletion.
    4. `instance_b.py` still imports no torch and no xfuser at module level.
    5. The step does not implement: the places that call these methods (Steps 26 and 27), and the deletion of
@@ -51,16 +51,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. DUMPED records of two cases, in file order;
       2. a call with DUMPED and then CASE_CALLS_MISMATCH: the call is in both lists of the first item and in the
          second item (su_instance_b.md: 12.4);
-      3. a log with a line that the launcher terminated and with records of the launcher;
+      3. a log with a truncated line and with records of the launcher after it;
       4. a log that the launcher created, with `started=false` only: three empty lists;
-      5. two DUMPED records with one call identifier, and a `call` that is not a `str`: the exception of Q38.2;
+      5. two DUMPED records with one call identifier, and a `call` that is not a `str`: the exception of Q38.2; a CASE_CALLS_MISMATCH record whose `call` is absent, a list or an `int`: `ValueError`;
       6. a file that does not exist: the read raises;
       7. `pickle.loads(pickle.dumps(shared_value))` is equal to `shared_value`.
    2. `lists_of_a()`: one example with a call that a rank of A did not dump, a call that a rank of A marked with
       CASE_CALLS_MISMATCH, a call that A dumped and B did not make, and a case with a case-level status. The test
       checks the three fields of `ListsOfA`. Step 07 tests the pure functions in full.
    3. `dumped_call_settled()`: it deletes the files of `paths` and no other file of the directory; the behavior of
-      the answer to Q38.1.
+      the answer to Q38.1: for a file that does not exist, a warning on stderr, and the other files of `paths` are deleted; another `OSError` leaves the method.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest <harness tests>/test_instance_b_after_run.py`, with the packaging of Step 01.
    2. Checklist:

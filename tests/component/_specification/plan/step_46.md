@@ -160,7 +160,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
             mechanism of [requirements_CP.md](../requirements_CP.md): CP85.1-CP85.3 runs in a rank process;
          2. how B in the reference dtype gives outputs that differ from the outputs of A by a known amount (the
             metric checks of Steps 71 and 78 need a difference), and which operation of a component gives a
-            warning of IB30 in B (Step 49);
+            warning of IB30 in B (Step 49). Evidence: noise that a component draws in the dtype of its input can
+            differ much between two dtypes, also from one random-number state
+            ([noise-depends-on-dtype.md](../_facts/noise-depends-on-dtype.md): facts 1-2);
          3. which components use a collective of `torch.distributed`. The rule "a failure on one rank in a call without
             collectives keeps the lock step" (su_harness_tests_new_file.md: 24.1) needs a component without one;
          4. how many cases and calls the test configurations have, so that "all cases of the configuration" (HL140)

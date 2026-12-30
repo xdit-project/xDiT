@@ -9,12 +9,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 3. **Target files.**
    1. `<harness tests>/test_rank_a_then_b.py` (suggested; location from Step 01).
    2. The fake runner of Step 22, `xDiT/tests/component/harness/testing/fake_runner.py` (mandated: [harness_tests.md](../harness_tests.md): 2.5.4), only for the additions that E32.7 and the answer to
-      Q40.1 require.
+      Q40.1 require (harness_tests.md: 6), and `<harness tests>/test_fake_runner.py`, whose inputs then need the dtype `bfloat16`.
    3. The permanent modules of E23.6.2.3 (Step 23; harness_tests.md: 4.2), which
       Step 29 creates, and the milestone driver `harness/_temp/milestone_driver.py` (mandated:
       harness_tests.md: 4.1). Step 29 builds the rank input of A only. This step adds
       the rank input of B to these modules, and to the driver only the value `B` of its argument and the settings of the run of B from the answers to Q41.2-Q41.4.
-   4. `xDiT/tests/component/harness/testing/instance_runs.py` (mandated: harness_tests.md: 7), for the helper of item: 6.7.
+   4. `xDiT/tests/component/harness/testing/instance_runs.py` (mandated: harness_tests.md: 7), for the functions of item: 6.7.
 4. **Authoritative references.**
    1. Requirements: [requirements_HL.md](../requirements_HL.md): HL20, HL140, [requirements_IB.md](../requirements_IB.md): IB10, IB18, IB20, IB40, IB50, [requirements_RL.md](../requirements_RL.md): RL80, RL90,
       RL100, RL120, RL130, [requirements_TD.md](../requirements_TD.md): TD115, [requirements_HLS.md](../requirements_HLS.md): HLS17.2, HLS17.5-HLS17.6, HLS17.10, HLS17.15.
@@ -59,7 +59,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       this code kills the processes of torchrun and the ranks, and the test fails. The step adds no second copy of
       this code. Reason: no launcher enforces the deadlines in this test, and a hang of a rank must not block the
       test session.
-   7. The code that runs A and then B in one configuration directory is a helper in `harness/testing/instance_runs.py` (harness_tests.md: 2.5), with the interface of the location of E36.6. Step 49 uses this helper.
+   7. The test runs A and then B with two calls of `run_instance()` of `harness/testing/instance_runs.py` (harness_tests.md: 7.1.5), and makes the rank input of B with `rank_input_b()` (harness_tests.md: 7.1.4). Step 49 uses the same functions.
    8. The test does not cover: failures of a rank (Steps 48 and 49), the launcher and TD150 (Steps 59 and 60), the
       IB80 checks (Step 43), [requirements_FD.md](../requirements_FD.md): FD30.5 (Step 44), and the dtype audit of IB30 (Step 45).
 7. **Estimated production code lines.** About 20 lines for the rank input of B in the permanent modules of E23.6.2.3,

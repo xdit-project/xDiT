@@ -818,13 +818,33 @@ class xFuserModel(abc.ABC):
             # recurses. _block_level_offload_components names the ones it fits.
             from diffusers.hooks import apply_group_offloading
 
-            log("Enabling group CPU offload (declared components block-level, others leaf-level, streamed)...")
+            log("Enabling group CPU offload (declared components block-level, others leaf-level)...")
             block_level_names = set(self._block_level_offload_components())
             for name, component in self.pipe.components.items():
                 if not isinstance(component, torch.nn.Module):
                     continue
                 offload_type = "block_level" if name in block_level_names else "leaf_level"
                 kwargs = self._group_offload_kwargs(offload_type)
+                if offload_type == "leaf_level" and (name == "vae" or name.endswith("_vae")):
+                    from diffusers.models.autoencoders.vae import Decoder, Encoder
+
+                    # encode/decode bypass the VAE's forward, where Diffusers finalizes prefetch tracing.
+                    # Trace the standard 2D encoder/decoder separately. Temporal decoders can skip leaves
+                    # on their first call, leaving Diffusers' trackers attached to those leaves.
+                    leaf_kwargs = dict(kwargs, use_stream=False, record_stream=False)
+                    if (
+                        isinstance(getattr(component, "encoder", None), Encoder)
+                        and isinstance(getattr(component, "decoder", None), Decoder)
+                        and getattr(component, "_supports_group_offloading", True)
+                        and next(component.parameters(recurse=False), None) is None
+                        and next(component.buffers(recurse=False), None) is None
+                    ):
+                        for child_name, child in component.named_children():
+                            # Keep quant convolutions and FLUX.2's BatchNorm covered without tracing them.
+                            child_kwargs = kwargs if child_name in ("encoder", "decoder") else leaf_kwargs
+                            apply_group_offloading(module=child, **child_kwargs)
+                        continue
+                    kwargs = leaf_kwargs
                 if hasattr(component, "enable_group_offload"):
                     component.enable_group_offload(**kwargs)
                 else:

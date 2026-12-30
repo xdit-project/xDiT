@@ -810,6 +810,19 @@ class xFuserModel(abc.ABC):
 
     def _enable_cpu_offload(self) -> None:
         """Apply the CPU offload mode the config selects, if any."""
+        if (
+            (self.config.enable_group_cpu_offload or self.config.enable_sequential_cpu_offload)
+            and getattr(self.config, "use_torch_compile", False)
+            and self._compiles_vae_decoder()
+        ):
+            options = self._vae_decoder_compile_options()
+            if options.get("nhwc_convs"):
+                self._vae_manager.prepare_nhwc_decoder_weights(
+                    self._vae_manager.decoding_vaes([self.pipe]),
+                    distvae=options.get("distvae", False),
+                    tile_parallel=options.get("tile_parallel", False),
+                )
+
         if self.config.enable_group_cpu_offload:
             # block_level groups only top-level ModuleLists, which also avoids the
             # per-block-compile recompile storm that leaf-level hooks trigger. Components

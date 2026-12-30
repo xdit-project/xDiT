@@ -1030,6 +1030,113 @@ def test_nhwc_decoder_compilation(monkeypatch, hip, preset, env_in_call, channel
     assert decoder.conv.weight.is_contiguous(memory_format=torch.channels_last_3d) is channels_last
 
 
+class _OffloadVAE(diffusers.ModelMixin):
+    def __init__(self, conv):
+        super().__init__()
+        self.decoder = nn.Sequential(conv)
+
+    def decode(self, x):
+        return self(x)
+
+    def forward(self, x):
+        return self.decoder(x)
+
+
+class _OffloadPipeline(diffusers.DiffusionPipeline):
+    model_cpu_offload_seq = "vae"
+
+    def __init__(self, vae):
+        super().__init__()
+        self.register_modules(vae=vae)
+
+
+@pytest.mark.parametrize(
+    "conv_type, memory_format, dims", [(nn.Conv2d, torch.channels_last, 2), (nn.Conv3d, torch.channels_last_3d, 3)]
+)
+@pytest.mark.parametrize("offload", ["sequential", "group", "group-low-cpu-mem", "model", "none"])
+@pytest.mark.parametrize("nhwc", [True, False], ids=["nhwc", "nhwc-disabled"])
+def test_nhwc_decoder_weight_layout_during_offload_forward(monkeypatch, conv_type, memory_format, dims, offload, nhwc):
+    import accelerate
+    from diffusers import hooks
+    from diffusers.hooks import group_offloading
+
+    cpu = torch.device("cpu")
+    monkeypatch.setattr(torch.version, "hip", "7.1.0")
+    monkeypatch.setattr(vae_manager, "device_arch", lambda: "cpu")
+    monkeypatch.setenv("PYTORCH_MIOPEN_SUGGEST_NHWC", "1" if nhwc else "0")
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: module)
+
+    def apply_cpu_group_offloading(module, *, use_stream, record_stream, offload_type, offload_device=cpu, **kwargs):
+        # Diffusers' public setup requires an accelerator for streamed offload.
+        # Exercise its actual host snapshots and reload hooks with a CPU stream.
+        assert record_stream == use_stream
+        config = group_offloading.GroupOffloadingConfig(
+            offload_type=group_offloading.GroupOffloadingType(offload_type),
+            offload_device=offload_device,
+            stream=torch.cpu.Stream() if use_stream else None,
+            record_stream=False,
+            **kwargs,
+        )
+        group_offloading._apply_group_offloading(module, config)
+
+    if offload.startswith("group"):
+        monkeypatch.setattr(hooks, "apply_group_offloading", apply_cpu_group_offloading)
+        monkeypatch.setattr(torch.Tensor, "pin_memory", torch.Tensor.clone)
+        monkeypatch.setattr(torch.cpu.Stream, "synchronize", lambda stream: torch.cpu.synchronize(), raising=False)
+    elif offload == "sequential":
+        # The indexed CPU device supplied by Diffusers converts an Accelerate
+        # Parameter into a plain Tensor on reload. Use the unindexed CPU device.
+        cpu_offload = accelerate.cpu_offload
+        monkeypatch.setattr(
+            accelerate, "cpu_offload", lambda module, device, **kwargs: cpu_offload(module, cpu, **kwargs)
+        )
+
+    runner = _runner(
+        use_torch_compile=True,
+        enable_group_cpu_offload=offload.startswith("group"),
+        group_offload_low_cpu_mem=offload == "group-low-cpu-mem",
+        enable_sequential_cpu_offload=offload == "sequential",
+        enable_model_cpu_offload=offload == "model",
+    )
+    runner._compiles_vae_decoder = lambda: True
+    runner._vae_decoder_compile_options = lambda: {"nhwc_convs": True}
+    runner._local_onload_device = lambda: cpu
+    if conv_type is nn.Conv2d:
+        # A real Diffusers encoder/decoder pair keeps streamed leaf offload.
+        vae = diffusers.AutoencoderKL(block_out_channels=(8,), latent_channels=4, norm_num_groups=4).eval()
+        conv = vae.decoder.conv_in
+    else:
+        conv = conv_type(4, 4, 3)
+        vae = _OffloadVAE(conv)
+    runner.pipe = _OffloadPipeline(vae)
+    x = torch.ones(1, 4, *([4] * dims))
+
+    def decode():
+        output = vae.decode(x)
+        return output.sample if conv_type is nn.Conv2d else output
+
+    expected = decode()
+    expected_stride = conv.weight.to(memory_format=memory_format if nhwc else torch.contiguous_format).stride()
+    seen = []
+    conv_forward = conv._conv_forward
+
+    def record_layout(x, weight, bias):
+        seen.append((weight.device, weight.stride()))
+        return conv_forward(x, weight, bias)
+
+    monkeypatch.setattr(conv, "_conv_forward", record_layout)
+    runner._enable_options()
+    if offload.startswith("group") and conv_type is nn.Conv2d:
+        assert conv._diffusers_hook.get_hook("group_offloading").group.stream is not None
+    runner._compile_vae_decoder()
+    for _ in range(2):
+        if offload == "model":
+            runner.pipe.maybe_free_model_hooks()
+        torch.testing.assert_close(decode(), expected)
+
+    assert seen == [(cpu, expected_stride)] * 2
+
+
 def test_nhwc_decoder_clears_the_variable_when_the_call_fails(monkeypatch):
     runner = _runner()
     decoder = _Decoder3d()

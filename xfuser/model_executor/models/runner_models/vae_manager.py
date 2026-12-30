@@ -146,6 +146,10 @@ def pad_attention_heads(model: torch.nn.Module, block_types: Tuple[type, ...]) -
 _MIOPEN_SUGGEST_NHWC = "PYTORCH_MIOPEN_SUGGEST_NHWC"
 
 
+def _decoder_uses_nhwc(vae, user_value) -> bool:
+    return bool(torch.version.hip) and user_value in (None, "1") and not getattr(vae, "_xfuser_distvae_decoder", False)
+
+
 def _suggest_nhwc_while_running(module: torch.nn.Module) -> None:
     """Set ``PYTORCH_MIOPEN_SUGGEST_NHWC=1`` for the duration of each call of `module`.
 
@@ -518,6 +522,13 @@ class VAEManager:
                 continue
             yield vae, decoder
 
+    def prepare_nhwc_decoder_weights(self, vaes, *, distvae: bool = False, tile_parallel: bool = False) -> None:
+        """Convert eligible weights before offload hooks capture their CPU copies."""
+        user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
+        for vae, decoder in self._compilable_decoders(vaes, distvae=distvae, tile_parallel=tile_parallel):
+            if _decoder_uses_nhwc(vae, user_value):
+                convert_model_convs_to_channels_last(decoder)
+
     def compile_decoders(
         self,
         vaes,
@@ -569,7 +580,7 @@ class VAEManager:
         user_value = os.environ.get(_MIOPEN_SUGGEST_NHWC)
         for vae, decoder in self._compilable_decoders(vaes, distvae=distvae, tile_parallel=tile_parallel):
             distvae_decoder = getattr(vae, "_xfuser_distvae_decoder", False)
-            nhwc = nhwc_convs and torch.version.hip and not distvae_decoder and user_value in (None, "1")
+            nhwc = nhwc_convs and _decoder_uses_nhwc(vae, user_value)
             if nhwc:
                 convert_model_convs_to_channels_last(decoder)
             vae.decoder = torch.compile(decoder, mode=mode, **kwargs)

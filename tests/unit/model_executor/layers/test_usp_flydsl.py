@@ -10,6 +10,29 @@ from xfuser.core.distributed import flydsl_ulysses
 from xfuser.model_executor.layers import usp_sdma
 
 
+class _AiterOp:
+    """The API of AITER's AttentionA2AIntraNodeOp that the transport uses."""
+
+    def __init__(self, *, rank, world_size, shape, group, quant=None, return_packed=False, inbox_memory="uncached"):
+        pass
+
+    def submit_role(self, role, input, stream=None):
+        pass
+
+    def close(self):
+        pass
+
+
+class _AiterOpBefore7469:
+    """AITER's op before ROCm/aiter#7469: no inbox_memory argument and no close()."""
+
+    def __init__(self, *, rank, world_size, shape, group, quant=None, return_packed=False):
+        pass
+
+    def submit_role(self, role, input, stream=None):
+        pass
+
+
 def _qkv(heads=8, seq=4, head_dim=128, dtype=torch.bfloat16):
     return [torch.zeros(1, heads, seq, head_dim, dtype=dtype) for _ in range(3)]
 
@@ -165,7 +188,7 @@ def _gathered_preflight(monkeypatch, ranks, group_rank=0, link="pcie", sent=None
     """Run preflight as rank 0 of a world whose ranks report ``(error, host, ulysses_ranks, shape_limit)``.
     Appends what this rank reports to *sent*."""
     monkeypatch.setattr(torch.version, "hip", "7.0")
-    module = SimpleNamespace(AttentionA2AIntraNodeOp=object)
+    module = SimpleNamespace(AttentionA2AIntraNodeOp=_AiterOp)
     monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.attention_a2a_intranode", module)
     monkeypatch.setattr(
         torch.cuda, "get_device_properties", lambda device: SimpleNamespace(gcnArchName="gfx950:sramecc+:xnack-")
@@ -370,12 +393,13 @@ def test_the_qkv_op_falls_back_to_rccl(monkeypatch):
         assert torch.equal(result, torch.cat(x.chunk(2, dim=2), dim=1))
 
 
-def _single_rank_preflight(monkeypatch, link):
-    """Run preflight alone with *link* as the link probe; returns the warnings it logged."""
+def _single_rank_preflight(monkeypatch, link, op_class=_AiterOp):
+    """Run preflight alone with *link* as the link probe and *op_class* as AITER's op; returns the
+    warnings it logged."""
     warnings = []
     monkeypatch.setattr(flydsl_ulysses.logger, "warning", warnings.append)
     monkeypatch.setattr(torch.version, "hip", "7.0")
-    module = SimpleNamespace(AttentionA2AIntraNodeOp=object)
+    module = SimpleNamespace(AttentionA2AIntraNodeOp=op_class)
     monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.attention_a2a_intranode", module)
     monkeypatch.setattr(
         torch.cuda, "get_device_properties", lambda device: SimpleNamespace(gcnArchName="gfx942:sramecc+:xnack-")
@@ -402,6 +426,13 @@ def test_preflight_runs_with_a_warning_when_the_link_is_unknown(monkeypatch):
 
     warnings = _single_rank_preflight(monkeypatch, unreadable)
     assert len(warnings) == 1 and "cannot tell the GPU link type" in warnings[0]
+
+
+def test_preflight_rejects_an_aiter_without_the_transport_api(monkeypatch):
+    with pytest.raises(
+        RuntimeError, match=r"needs AITER with ROCm/aiter#7469; .* lacks argument inbox_memory, method close\(\)$"
+    ):
+        _single_rank_preflight(monkeypatch, lambda: "pcie", op_class=_AiterOpBefore7469)
 
 
 def test_preflight_rejects_a_bad_op_cap(monkeypatch):

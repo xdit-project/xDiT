@@ -4,6 +4,7 @@ Lossless bf16, so the output matches RCCL bit for bit. ``unsupported_reason`` de
 qualify; the rest stay on RCCL with a one-time warning.
 """
 
+import inspect
 import socket
 from typing import Optional
 
@@ -29,6 +30,8 @@ _LINKS = ("pcie",)
 _OPS = {}
 # Keys whose op AITER failed to build. Not retried: every attempt is a collective.
 _FAILED = set()
+_OP_ARGS = ("rank", "world_size", "shape", "group", "quant", "return_packed", "inbox_memory")
+_OP_METHODS = ("submit_role", "close")
 _CPU_GROUPS = {}
 _SIDE_STREAMS = {}
 
@@ -76,6 +79,13 @@ def _link() -> str:
     return detect_link()
 
 
+def _missing_api(op_class) -> list[str]:
+    """What _op uses of AITER's op that *op_class* lacks."""
+    parameters = inspect.signature(op_class).parameters
+    missing = [f"argument {name}" for name in _OP_ARGS if name not in parameters]
+    return missing + [f"method {name}()" for name in _OP_METHODS if not callable(getattr(op_class, name, None))]
+
+
 def preflight(group: dist.ProcessGroup) -> None:
     """Collectively check, before the model runs, that every rank of every Ulysses group can run
     the FlyDSL all-to-all, and that the ranks of each group set the same
@@ -85,8 +95,11 @@ def preflight(group: dist.ProcessGroup) -> None:
     try:
         if torch.version.hip is None:
             raise RuntimeError("needs ROCm")
-        from aiter.ops.flydsl.attention_a2a_intranode import AttentionA2AIntraNodeOp  # noqa: F401
+        from aiter.ops.flydsl.attention_a2a_intranode import AttentionA2AIntraNodeOp
 
+        missing = _missing_api(AttentionA2AIntraNodeOp)
+        if missing:
+            raise RuntimeError(f"needs AITER with ROCm/aiter#7469; AttentionA2AIntraNodeOp lacks {', '.join(missing)}")
         arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName.split(":")[0]
         if arch not in _ARCHS:
             raise RuntimeError(f"needs {' or '.join(_ARCHS)}, found {arch}")

@@ -230,6 +230,7 @@ class xFuserLTX23VideoModel(xFuserModel):
 
     def _compile_model(self, input_args: dict) -> None:
         super()._enable_compute_comm_overlap()
+        self._disable_reduction_autotuning()
         self.pipe.transformer.compile_repeated_blocks(mode=self._get_compile_mode())
 
         # two steps to warmup the torch compiler
@@ -400,6 +401,7 @@ class xFuserLTX2VideoModel(xFuserModel):
 
     def _compile_model(self, input_args: dict) -> None:
         super()._enable_compute_comm_overlap()
+        self._disable_reduction_autotuning()
         self.pipe.transformer.compile_repeated_blocks(mode=self._get_compile_mode())
 
         # two steps to warmup the torch compiler
@@ -724,6 +726,7 @@ class _xFuserLTX25VideoModelBase(xFuserModel):
 
     def _compile_model(self, input_args: dict) -> None:
         super()._enable_compute_comm_overlap()
+        self._disable_reduction_autotuning()
 
         if hasattr(self.pipe.transformer, "compile_repeated_blocks"):
             # xFuser wrapper: compiles each block; the wrapper forward adds

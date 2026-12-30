@@ -20,7 +20,7 @@ import torch
 
 from . import config as C
 from . import parallel
-from .transformer import AUDIO, TEXT, VIDEO, Magi2Transformer
+from .transformer import AUDIO, TEXT, VIDEO, ForwardContext, Magi2Transformer
 
 
 def tokens(latent: torch.Tensor) -> torch.Tensor:
@@ -108,6 +108,7 @@ class Sequence:
         pad_coords = to_4axis(pad_coords, torch.zeros(pad, device=device), zero_thw=True)
         self.coords = torch.cat(_coords(grid, fps, audio_len, L, device) + [pad_coords])
         self.text = torch.cat([text, text.new_zeros(pad, text.shape[1])])
+        self._contexts: dict[bool, ForwardContext] = {}
 
     @functools.cached_property
     def local_order(self) -> torch.Tensor:
@@ -117,6 +118,13 @@ class Sequence:
 
         video, _ = get_gilbert_perm(self.grid, torch.device(self.device))
         return torch.cat([video, torch.arange(self.V, self.total, device=self.device)])
+
+    def _context(self, model: Magi2Transformer, local: bool) -> ForwardContext:
+        """What the steps of this request share, with ``local`` in :attr:`local_order`."""
+        if local not in self._contexts:
+            order = self.local_order if local else None
+            self._contexts[local] = model.context(self.text, self.coords, self.modality, self.valid, order)
+        return self._contexts[local]
 
     def forward(
         self, model: Magi2Transformer, video: torch.Tensor, video_t: torch.Tensor, audio: torch.Tensor, audio_t: float
@@ -132,9 +140,7 @@ class Sequence:
         time_features = sinusoidal_embedding_1d(C.TIME_CHANNELS, raw_t)
         time_features[self.valid :] = 0
 
-        out = model(
-            x, self.text, self.coords, self.modality, time_features, self.valid, local_order=lambda: self.local_order
-        )
+        out = model(x, time_features, lambda local: self._context(model, local))
         T, H, W = self.grid
         video_v = out[: self.V, : video.shape[0]].reshape(T, H, W, -1).permute(3, 0, 1, 2)
         return video_v, out[self.V : self.V + self.A]

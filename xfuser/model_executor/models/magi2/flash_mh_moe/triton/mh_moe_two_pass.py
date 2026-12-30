@@ -635,7 +635,10 @@ def mh_moe_two_pass(
     experts, f = gate_up.shape[0] // heads, down.shape[-1]
     if d % 64 or f % 64 or experts > 512 or k > 16:
         raise ValueError(f"unsupported MoE shape: head width {d}, expert width {f}, {experts} experts, top {k}")
-    out = torch.empty_like(x)
+    if x.stride(-1) != 1:
+        x = x.contiguous()  # the kernels step over rows and heads, not within a head's features
+    gate_up, down = gate_up.contiguous(), down.contiguous()
+    out = x.new_empty(n, heads, d)
     ids, weights = ids.to(torch.int32).contiguous(), weights.float().contiguous()
     chunk = max(1, _MAX_SCRATCH_BYTES // (k * (f + d) * 2))
     chunk = triton.cdiv(n, triton.cdiv(n, chunk)) if n else 1

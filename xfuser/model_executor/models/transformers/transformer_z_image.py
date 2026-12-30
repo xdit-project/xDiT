@@ -1,4 +1,5 @@
 import torch
+from torch.distributed.fsdp import FSDPModule, FullyShardedDataParallel
 from torch.nn.utils.rnn import pad_sequence
 from typing import List, Optional
 
@@ -15,8 +16,11 @@ from diffusers.utils import apply_lora_scale
 from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 from xfuser.model_executor.layers.usp import USP, USP_bshd, plain_ulysses_exchange
 from xfuser.model_executor.models.transformers.transformers_utils import (
+    PerCallCache,
     chunk_and_pad_sequence,
     gather_and_unpad,
+    halo_chunk,
+    halo_chunks,
     local_sp_pad_rows,
     share_fused_weights,
     zero_sp_pad_rows,
@@ -38,10 +42,13 @@ from xfuser.core.distributed import (
     get_classifier_free_guidance_world_size,
     get_classifier_free_guidance_rank,
     get_cfg_group,
+    get_runtime_state,
+    runtime_state_is_initialized,
 )
 
 ADALN_EMBED_DIM = 256
 SEQ_MULTI_OF = 32
+_FSDP_MODULES = (FSDPModule, FullyShardedDataParallel)
 
 # Captured before any patching so the fused block forward can defer to the
 # genuine upstream implementation on shapes it does not handle.
@@ -435,6 +442,27 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
             # resolves ``self.forward`` per call, so the hook above still runs.
             layer.forward = _fused_block_forward.__get__(layer, type(layer))
         register_fp8_comms_eligible_modules(self, z_image_attn_modules(self))
+        self._step_constants = PerCallCache()
+
+    def release_step_constants(self) -> None:
+        """Drop what the steps of a call share. A runner calls it after each pipeline call, so
+        that no prompt's tensors outlive the call."""
+        self._step_constants.clear()
+
+    def compile_streams(self, caption_kwargs: dict, denoise_kwargs: dict) -> None:
+        """Compile the caption stream and the rest of the forward apart, so that ``forward`` can
+        reuse the first between steps."""
+        self._caption_stream = torch.compile(self._caption_stream, **caption_kwargs)
+        self._denoise = torch.compile(self._denoise, **denoise_kwargs)
+
+    def _caption_stream_varies(self) -> bool:
+        """Whether the caption's blocks must run on every step."""
+        # A per-step schedule or attention backend reads the step.
+        if runtime_state_is_initialized() and getattr(get_runtime_state(), "step_counter", None) is not None:
+            return True
+        # FSDP and Diffusers' hooks (group offloading) prefetch weights in the order the blocks run.
+        blocks = [getattr(block, "_orig_mod", block) for block in self.context_refiner]
+        return any(isinstance(block, _FSDP_MODULES) or hasattr(block, "_diffusers_hook") for block in blocks)
 
     def _apply(self, fn, recurse=True):
         """Also move the RoPE tables when ``to``, ``cuda`` or ``to_empty`` moves the parameters.
@@ -491,9 +519,6 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
     ):
         assert patch_size in self.all_patch_size
         assert f_patch_size in self.all_f_patch_size
-        sp_world_rank = get_sequence_parallel_rank()
-        sp_world_size = get_sequence_parallel_world_size()
-
         cfg_world_size = get_classifier_free_guidance_world_size()
         cfg_rank = get_classifier_free_guidance_rank()
         do_cfg_parallel = cfg_world_size > 1
@@ -503,6 +528,91 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
             x = x[cfg_rank * B : (cfg_rank + 1) * B]
             cap_feats = cap_feats[cfg_rank * B : (cfg_rank + 1) * B]
             t = t.chunk(cfg_world_size, dim=0)[cfg_rank]
+
+        def caption_stream(captions):
+            return self._caption_stream(x, list(captions), patch_size, f_patch_size)
+
+        # The caption's embedder and blocks take no timestep: their output is the same on every
+        # step of a call.
+        if self._caption_stream_varies():
+            captions, cap_freqs_cis = caption_stream(cap_feats)
+        else:
+            captions, cap_freqs_cis = self._step_constants("captions", tuple(cap_feats), caption_stream)
+
+        x = self._denoise(x, t, cap_feats, captions, cap_freqs_cis, patch_size, f_patch_size)
+
+        if not return_dict:
+            return (x,)
+
+        return Transformer2DModelOutput(sample=x)
+
+    def _caption_stream(self, x: List[torch.Tensor], cap_feats: List[torch.Tensor], patch_size: int, f_patch_size: int):
+        """The refined captions, zero past each one's length, and their RoPE tables, both whole on
+        every rank. ``x`` only completes the arguments of upstream's patchify."""
+        sp_world_rank = get_sequence_parallel_rank()
+        sp_world_size = get_sequence_parallel_world_size()
+        bsz = len(cap_feats)
+        device = cap_feats[0].device
+        _, cap_feats, _, _, cap_pos_ids, _, cap_inner_pad_mask = self.patchify_and_embed(
+            x, cap_feats, patch_size, f_patch_size
+        )
+
+        cap_item_seqlens = [len(_) for _ in cap_feats]
+        # assert all(_ % SEQ_MULTI_OF == 0 for _ in cap_item_seqlens)
+        cap_max_item_seqlen = max(cap_item_seqlens)
+
+        cap_feats = torch.cat(cap_feats, dim=0)
+        cap_feats = self.cap_embedder(cap_feats)
+        cap_feats = _scatter_pad_token(cap_feats, torch.cat(cap_inner_pad_mask), self.cap_pad_token)
+        cap_feats = list(cap_feats.split(cap_item_seqlens, dim=0))
+        cap_freqs_cis = list(
+            self.rope_embedder(torch.cat(cap_pos_ids, dim=0)).split([len(_) for _ in cap_pos_ids], dim=0)
+        )
+
+        cap_feats = pad_sequence(cap_feats, batch_first=True, padding_value=0.0)
+        cap_freqs_cis = pad_sequence(cap_freqs_cis, batch_first=True, padding_value=0.0)
+        # Clarify the length matches to satisfy Dynamo due to "Symbolic Shape Inference" to avoid compilation errors
+        cap_freqs_cis = cap_freqs_cis[:, : cap_feats.shape[1]]
+
+        cap_attn_mask = torch.zeros((bsz, cap_max_item_seqlen), dtype=torch.bool, device=device)
+        for i, seq_len in enumerate(cap_item_seqlens):
+            cap_attn_mask[i, :seq_len] = 1
+
+        # SP support
+        seq_len = cap_feats.shape[1]
+        pad_amount = (sp_world_size - (seq_len % sp_world_size)) % sp_world_size
+        self._self_attn_kwargs["valid_kv_len"] = seq_len if pad_amount else None
+        cap_feats = chunk_and_pad_sequence(cap_feats, sp_world_rank, sp_world_size, pad_amount, dim=-2)
+        self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, cap_feats.shape[1], sp_world_rank)
+        cap_attn_mask = chunk_and_pad_sequence(cap_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
+        cap_freqs_cis_chunked = chunk_and_pad_sequence(cap_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
+
+        if torch.is_grad_enabled() and self.gradient_checkpointing:
+            for layer in self.context_refiner:
+                cap_feats = self._gradient_checkpointing_func(layer, cap_feats, cap_attn_mask, cap_freqs_cis_chunked)
+        else:
+            for layer in self.context_refiner:
+                cap_feats = layer(cap_feats, cap_attn_mask, cap_freqs_cis_chunked)
+
+        # Gather SP outputs and remove padding
+        cap_feats = gather_and_unpad(cap_feats, pad_amount, dim=-2)
+        # A new tensor, not a compiled block's output, which the next replay of its CUDA graph overwrites.
+        captions = pad_sequence([cap[:n] for cap, n in zip(cap_feats, cap_item_seqlens)], batch_first=True)
+        return captions, cap_freqs_cis
+
+    def _denoise(
+        self,
+        x: List[torch.Tensor],
+        t,
+        cap_feats: List[torch.Tensor],
+        captions: torch.Tensor,
+        cap_freqs_cis: torch.Tensor,
+        patch_size: int,
+        f_patch_size: int,
+    ) -> List[torch.Tensor]:
+        """What depends on the step: the image refiner, the joint blocks and the final layer."""
+        sp_world_rank = get_sequence_parallel_rank()
+        sp_world_size = get_sequence_parallel_world_size()
 
         bsz = len(x)
         device = x[0].device
@@ -574,49 +684,16 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
                 pad_rows=self._sp_pad["local_rows"],
             )
 
-        # Gather SP outputs and remove padding
-        x = gather_and_unpad(x, pad_amount, dim=-2)
-
-        # cap embed & refine
+        # With the captions whole on every rank, a rank's chunk of [image, caption] is the tail of
+        # its image shard, the first rows of the next rank's and caption rows: it needs those rows,
+        # not the whole image (halo_chunks).
         cap_item_seqlens = [len(_) for _ in cap_feats]
-        # assert all(_ % SEQ_MULTI_OF == 0 for _ in cap_item_seqlens)
-        cap_max_item_seqlen = max(cap_item_seqlens)
-
-        cap_feats = torch.cat(cap_feats, dim=0)
-        cap_feats = self.cap_embedder(cap_feats)
-        cap_feats = _scatter_pad_token(cap_feats, torch.cat(cap_inner_pad_mask), self.cap_pad_token)
-        cap_feats = list(cap_feats.split(cap_item_seqlens, dim=0))
-        cap_freqs_cis = list(
-            self.rope_embedder(torch.cat(cap_pos_ids, dim=0)).split([len(_) for _ in cap_pos_ids], dim=0)
-        )
-
-        cap_feats = pad_sequence(cap_feats, batch_first=True, padding_value=0.0)
-        cap_freqs_cis = pad_sequence(cap_freqs_cis, batch_first=True, padding_value=0.0)
-        # Clarify the length matches to satisfy Dynamo due to "Symbolic Shape Inference" to avoid compilation errors
-        cap_freqs_cis = cap_freqs_cis[:, : cap_feats.shape[1]]
-
-        cap_attn_mask = torch.zeros((bsz, cap_max_item_seqlen), dtype=torch.bool, device=device)
-        for i, seq_len in enumerate(cap_item_seqlens):
-            cap_attn_mask[i, :seq_len] = 1
-
-        # SP support
-        seq_len = cap_feats.shape[1]
-        pad_amount = (sp_world_size - (seq_len % sp_world_size)) % sp_world_size
-        self._self_attn_kwargs["valid_kv_len"] = seq_len if pad_amount else None
-        cap_feats = chunk_and_pad_sequence(cap_feats, sp_world_rank, sp_world_size, pad_amount, dim=-2)
-        self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, cap_feats.shape[1], sp_world_rank)
-        cap_attn_mask = chunk_and_pad_sequence(cap_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
-        cap_freqs_cis_chunked = chunk_and_pad_sequence(cap_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
-
-        if torch.is_grad_enabled() and self.gradient_checkpointing:
-            for layer in self.context_refiner:
-                cap_feats = self._gradient_checkpointing_func(layer, cap_feats, cap_attn_mask, cap_freqs_cis_chunked)
-        else:
-            for layer in self.context_refiner:
-                cap_feats = layer(cap_feats, cap_attn_mask, cap_freqs_cis_chunked)
-
-        # Gather SP outputs and remove padding
-        cap_feats = gather_and_unpad(cap_feats, pad_amount, dim=-2)
+        halo = None
+        if len(set(x_item_seqlens)) == 1:
+            halo = halo_chunks(max(cap_item_seqlens), x_max_item_seqlen, sp_world_size, sequence_first=True)
+        if halo is None:
+            # Gather SP outputs and remove padding
+            x = gather_and_unpad(x, pad_amount, dim=-2)
 
         # unified
         unified = []
@@ -624,23 +701,25 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         for i in range(bsz):
             x_len = x_item_seqlens[i]
             cap_len = cap_item_seqlens[i]
-            unified.append(torch.cat([x[i][:x_len], cap_feats[i][:cap_len]]))
+            if halo is None:
+                unified.append(torch.cat([x[i][:x_len], captions[i][:cap_len]]))
             unified_freqs_cis.append(torch.cat([x_freqs_cis[i][:x_len], cap_freqs_cis[i][:cap_len]]))
         unified_item_seqlens = [a + b for a, b in zip(cap_item_seqlens, x_item_seqlens)]
-        assert unified_item_seqlens == [len(_) for _ in unified]
         unified_max_item_seqlen = max(unified_item_seqlens)
-
-        unified = pad_sequence(unified, batch_first=True, padding_value=0.0)
         unified_freqs_cis = pad_sequence(unified_freqs_cis, batch_first=True, padding_value=0.0)
         unified_attn_mask = torch.zeros((bsz, unified_max_item_seqlen), dtype=torch.bool, device=device)
         for i, seq_len in enumerate(unified_item_seqlens):
             unified_attn_mask[i, :seq_len] = 1
 
         # SP support
-        seq_len = unified.shape[1]
+        seq_len = unified_max_item_seqlen
         pad_amount = (sp_world_size - (seq_len % sp_world_size)) % sp_world_size
         self._self_attn_kwargs["valid_kv_len"] = seq_len if pad_amount else None
-        unified = chunk_and_pad_sequence(unified, sp_world_rank, sp_world_size, pad_amount, dim=-2)
+        if halo is None:
+            unified = pad_sequence(unified, batch_first=True, padding_value=0.0)
+            unified = chunk_and_pad_sequence(unified, sp_world_rank, sp_world_size, pad_amount, dim=-2)
+        else:
+            unified = halo_chunk(captions, x, halo, sp_world_rank, sequence_first=True)
         self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, unified.shape[1], sp_world_rank)
         unified_attn_mask = chunk_and_pad_sequence(unified_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
         unified_freqs_cis = chunk_and_pad_sequence(unified_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
@@ -660,19 +739,15 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
                 pad_rows=self._sp_pad["local_rows"],
             )
 
+        # Before the gather: each rank projects its own tokens, and far fewer channels are sent.
+        unified = self.all_final_layer[f"{patch_size}-{f_patch_size}"](unified, adaln_input)
         # Gather SP outputs and remove padding
         unified = gather_and_unpad(unified, pad_amount, dim=-2)
-
-        unified = self.all_final_layer[f"{patch_size}-{f_patch_size}"](unified, adaln_input)
         unified = list(unified.unbind(dim=0))
         x = self.unpatchify(unified, x_size, patch_size, f_patch_size)
 
-        if do_cfg_parallel:
+        if get_classifier_free_guidance_world_size() > 1:
             x_stacked = torch.stack(x, dim=0)
             x_stacked = get_cfg_group().all_gather(x_stacked, dim=0)
             x = list(x_stacked.unbind(dim=0))
-
-        if not return_dict:
-            return (x,)
-
-        return Transformer2DModelOutput(sample=x)
+        return x

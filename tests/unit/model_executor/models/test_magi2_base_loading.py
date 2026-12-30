@@ -6,11 +6,11 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-from xfuser.model_executor.models.magi2_base import loading, parallel
-from xfuser.model_executor.models.magi2_base.config import ModelConfig, MoEConfig
-from xfuser.model_executor.models.magi2_base.pipeline import latent_lengths, sample_noise
-from xfuser.model_executor.models.magi2_base.sequence import Sequence
-from xfuser.model_executor.models.magi2_base.transformer import AUDIO, TEXT, VIDEO, Magi2Transformer
+from xfuser.model_executor.models.customized.magi2_base import loading, parallel
+from xfuser.model_executor.models.customized.magi2_base.config import ModelConfig, MoEConfig
+from xfuser.model_executor.models.customized.magi2_base.pipeline import latent_lengths, sample_noise
+from xfuser.model_executor.models.customized.magi2_base.sequence import Sequence
+from xfuser.model_executor.models.customized.magi2_base.transformer import AUDIO, TEXT, VIDEO, Magi2Transformer
 
 TINY = ModelConfig(
     num_layers=3,
@@ -92,6 +92,26 @@ def test_local_order_keeps_blocks_of_video_compact(monkeypatch):
     assert positions.std(1).norm(dim=-1).mean() < 0.6 * in_rows.std(1).norm(dim=-1).mean()
 
 
+def test_steps_share_the_layout_and_the_rope_of_a_request(monkeypatch):
+    """They follow from the request, and working them out waits for the GPU."""
+    _ranks(monkeypatch, 1)
+    seq = Sequence(grid=(2, 2, 2), fps=25.0, audio_len=3, text=torch.ones(4, 32), device="cpu")
+    made, used = [], []
+
+    class Model:
+        def context(self, *args):
+            made.append(object())
+            return made[-1]
+
+        def __call__(self, x, time_features, context):
+            used.append(context(False))
+            return x
+
+    for _ in range(3):
+        seq.forward(Model(), torch.zeros(48, 2, 2, 2), torch.zeros(2), torch.zeros(3, 64), 0.5)
+    assert len(made) == 1 and used == made * 3
+
+
 def test_video_and_audio_share_the_time_axis(monkeypatch):
     _ranks(monkeypatch, 1)
     seq = Sequence(grid=(3, 1, 1), fps=12.5, audio_len=31, text=torch.ones(1, 32), device="cpu")
@@ -162,6 +182,50 @@ def test_checkpoint_must_match_the_model(monkeypatch, tmp_path, change):
         loading.load_model(TINY, str(tmp_path), torch.device("cpu"))
 
 
+@pytest.mark.parametrize("rows", [-4, 4], ids=["one head short", "one head more"])
+@pytest.mark.parametrize("tensor", ["W_gate_up", "W_down", "router.weight", "router.expert_bias"])
+def test_checkpoint_tensors_must_have_every_head_and_no_more(monkeypatch, tmp_path, tensor, rows):
+    """Rank 0 of 4 reads the first head only, so it would not notice the last one missing or an extra one."""
+    _ranks(monkeypatch, 1)
+    tensors = _checkpoint(tmp_path, TINY)
+    name = "block.layers.1.mlp.moe_mlp." + tensor
+    value = tensors[name]
+    tensors[name] = value[:rows].clone() if rows < 0 else torch.cat([value, value[:rows]])
+    save_file(tensors, tmp_path / "model-00001-of-00001.safetensors")
+    _ranks(monkeypatch, 4, 0)
+    with pytest.raises(ValueError, match=rf"{tensor}: checkpoint \({12 + rows},.*model \(12,"):
+        loading.load_model(TINY, str(tmp_path), torch.device("cpu"))
+
+
+def test_prompt_features_come_from_the_same_layer_as_a_full_capture():
+    """The transformer was trained on hidden_states[-3] of a capture of every layer. Transformers releases differ in how
+    they select and return single hidden states."""
+    from xfuser.model_executor.models.customized.magi2_base import text_encoder
+
+    qwen = pytest.importorskip("transformers.models.qwen3_5")
+    text = dict(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=32,
+        num_hidden_layers=64,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        head_dim=16,
+        layer_types=["full_attention"] * 64,
+    )
+    vision = dict(depth=1, hidden_size=16, intermediate_size=16, num_heads=2, out_hidden_size=32)
+    torch.manual_seed(0)
+    encoder = text_encoder.PromptEncoder.__new__(text_encoder.PromptEncoder)
+    encoder.model = qwen.Qwen3_5Model(qwen.Qwen3_5Config(text_config=text, vision_config=vision)).eval()
+    ids = torch.randint(0, 64, (1, 9))
+    with torch.no_grad():
+        feature = encoder._feature(input_ids=ids, use_cache=False)
+        every = encoder.model(input_ids=ids, use_cache=False, output_hidden_states=True).hidden_states
+    assert len(every) == 65  # the embeddings and every layer
+    assert torch.equal(feature, every[-3])
+    assert not torch.equal(feature, every[-2]) and not torch.equal(feature, every[-4])
+
+
 class _WordTokenizer:
     """One id per whitespace-separated word or newline, so that a prompt's tokens are easy to follow."""
 
@@ -179,7 +243,7 @@ def test_prompt_tokens_follow_the_label_unmerged():
     """The chat template trims the prompt; the encoder puts back the tokens of the prompt as given, after one newline."""
     from types import SimpleNamespace
 
-    from xfuser.model_executor.models.magi2_base.text_encoder import RULES, PromptEncoder
+    from xfuser.model_executor.models.customized.magi2_base.text_encoder import RULES, PromptEncoder
 
     tokenizer = _WordTokenizer()
     trimmed = tokenizer.encode(RULES + "User Prompt:\na fox") + [0, 99]
@@ -224,7 +288,7 @@ def _window_decoder():
 @pytest.mark.parametrize("world_size", [1, 4, 8])
 def test_decode_windows_cover_the_clip_like_the_whole_decode(latents, world_size):
     from xfuser.model_executor.models.magi2.model.turbo_vaed import TurboVAED
-    from xfuser.model_executor.models.magi2_base.pipeline import decode_windows
+    from xfuser.model_executor.models.customized.magi2_base.pipeline import decode_windows
 
     vae, latent = _window_decoder(), torch.rand(48, latents, 2, 3) - 0.5
     expected = TurboVAED._sliding_window_decode(vae, latent[None])[0]

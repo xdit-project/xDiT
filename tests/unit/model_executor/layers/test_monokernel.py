@@ -1,5 +1,5 @@
-"""--pre_attention_monokernel: its resolution against --attention_a2a, the INT8 conversion's Q/K/V fusion, and
-the monokernel op's host-side inputs."""
+"""--pre_attention_monokernel: its resolution against --attention_a2a and --attention_a2a_hadamard, the INT8
+conversion's Q/K/V fusion, and the monokernel op's host-side inputs."""
 
 import sys
 from types import SimpleNamespace
@@ -26,25 +26,32 @@ def test_monokernel_has_the_attention_a2a_requirements():
         xFuserArgs(model="test", attention_backend="aiter_fp8", pre_attention_monokernel=True)
 
 
-@pytest.mark.parametrize(
-    ("backend", "hadamard"), [("aiter_fp8", "none"), ("aiter_i8fp8", "preprocess"), ("aiter_fp8", "transport")]
+_INT8_MONOKERNEL = dict(
+    model="test",
+    ulysses_degree=8,
+    attention_backend="aiter_i8fp8",
+    gemm_quantization="int8",
+    pre_attention_monokernel=True,
 )
-def test_monokernel_takes_each_profiles_own_hadamard(backend, hadamard):
-    """AITER's prep follows the profile's Q/K Hadamard: on for the MX/FP8 profiles, off for int8-e4m3."""
+
+
+@pytest.mark.parametrize(("hadamard", "placement"), [("auto", "none"), ("preprocess", "preprocess")])
+def test_monokernel_takes_the_recipes_hadamard_or_preprocess(hadamard, placement):
     from xfuser.config.args import xFuserArgs
 
-    common = dict(
-        model="test",
-        ulysses_degree=8,
-        attention_backend=backend,
-        gemm_quantization="fp6",
-        pre_attention_monokernel=True,
-    )
-    assert xFuserArgs(**common).attention_a2a_hadamard == "auto"
+    runtime = xFuserArgs(attention_a2a_hadamard=hadamard, **_INT8_MONOKERNEL)._build_runtime_config()
+
+    assert runtime.attention_a2a.resolve_for_backend("aiter_i8fp8").hadamard_placement == placement
+
+
+@pytest.mark.parametrize("hadamard", ["transport", "epilogue", "none"])
+def test_monokernel_refuses_the_other_hadamard_placements(hadamard):
+    from xfuser.config.args import xFuserArgs
+
     with pytest.raises(
-        ValueError, match=r"takes --attention_a2a_hadamard auto \(the recipe's placement\); got " + hadamard
+        ValueError, match=f"--pre_attention_monokernel takes --attention_a2a_hadamard auto .* got {hadamard}"
     ):
-        xFuserArgs(attention_a2a_hadamard=hadamard, **common)
+        xFuserArgs(attention_a2a_hadamard=hadamard, **_INT8_MONOKERNEL)
 
 
 @pytest.mark.parametrize(
@@ -99,11 +106,12 @@ def test_monokernel_refuses_gemms_without_its_host(gemm):
         (dict(attention_backend="aiter_fp8_sol"), "aiter_fp8_sol: Sol-Attn routes on Attention A2A's input hop"),
         (dict(attention_backend="aiter_i8fp8_sol"), "aiter_i8fp8_sol: Sol-Attn routes on Attention A2A's input hop"),
         (
-            dict(attention_backend="aiter_mxfp6_sol", attention_a2a_output="mori"),
-            "aiter_mxfp6_sol: it has no Attention A2A input recipe for the monokernel to write. "
+            dict(attention_backend="aiter_mxfp4_sparge", attention_a2a_output="mori"),
+            "aiter_mxfp4_sparge: it has no Attention A2A input recipe for the monokernel to write. "
             "Attention A2A serves only its output",
         ),
-        (dict(attention_backend="aiter_mxfp6_sol"), "aiter_mxfp6_sol: it has no Attention A2A input recipe"),
+        (dict(attention_backend="aiter_mxfp4_sparge"), "aiter_mxfp4_sparge: it has no Attention A2A input recipe"),
+        (dict(attention_backend="aiter_mxfp6_sol"), "aiter_mxfp6_sol: Sol-Attn routes on Attention A2A's input hop"),
         (
             dict(
                 use_hybrid_attn_schedule=True,
@@ -244,15 +252,127 @@ def test_shutdown_closes_every_session_and_drops_the_columns(monkeypatch):
 
     sessions = {"a": Session("a", ValueError("window")), "b": Session("b")}
     monkeypatch.setattr(monokernel, "_SESSIONS", sessions)
+    monkeypatch.setattr(monokernel, "_POST_SESSIONS", {"post": Session("post")})
     monkeypatch.setattr(monokernel, "_COLUMNS", {"key": torch.zeros(1)})
 
-    with pytest.raises(RuntimeError, match="failed to close a pre-attention monokernel session") as error:
+    with pytest.raises(RuntimeError, match="failed to close a monokernel session") as error:
         monokernel.shutdown_monokernel()
 
-    assert closed == ["a", "b"] and isinstance(error.value.__cause__, ValueError)
-    assert monokernel._SESSIONS == {} and monokernel._COLUMNS == {}
+    assert closed == ["a", "b", "post"] and isinstance(error.value.__cause__, ValueError)
+    assert monokernel._SESSIONS == {} and monokernel._POST_SESSIONS == {}
+    assert monokernel._COLUMNS == {}
     monokernel.shutdown_monokernel()
-    assert closed == ["a", "b"]
+    assert closed == ["a", "b", "post"]
+
+
+_FP6_MONOKERNEL = dict(
+    model="test",
+    ulysses_degree=8,
+    attention_backend="aiter_fp8",
+    gemm_quantization="fp6",
+    pre_attention_monokernel=True,
+)
+
+
+def test_post_attention_monokernel_and_the_text_kv_cache_reach_the_runtime_config():
+    from xfuser.config.args import xFuserArgs
+
+    runtime = xFuserArgs(post_attention_monokernel=True, text_kv_cache=True, **_FP6_MONOKERNEL)._build_runtime_config()
+
+    assert runtime.post_attention_monokernel and runtime.text_kv_cache
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (dict(pre_attention_monokernel=False), "--post_attention_monokernel requires --pre_attention_monokernel"),
+        (dict(gemm_quantization="int8"), "--post_attention_monokernel requires --gemm_quantization fp6"),
+        (dict(attention_a2a_output="mori"), "does not take --attention_a2a_output"),
+        (dict(enable_sequential_cpu_offload=True), "does not support --enable_sequential_cpu_offload"),
+    ],
+)
+def test_post_attention_monokernel_requirements(change, message):
+    from xfuser.config.args import xFuserArgs
+
+    with pytest.raises(ValueError, match=message):
+        xFuserArgs(post_attention_monokernel=True, **{**_FP6_MONOKERNEL, **change})
+
+
+def test_text_kv_cache_requires_the_post_attention_monokernel():
+    from xfuser.config.args import xFuserArgs
+
+    with pytest.raises(ValueError, match="--text_kv_cache requires --post_attention_monokernel"):
+        xFuserArgs(text_kv_cache=True, **_FP6_MONOKERNEL)
+
+
+def test_post_attention_monokernel_fails_fast_without_aiters_monokernel(monkeypatch):
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.post_attention_monokernel", None)
+
+    with pytest.raises(RuntimeError, match="needs AITER's post-attention monokernel"):
+        monokernel.require_post_attention_monokernel()
+
+
+def _post_attention_aiter(monkeypatch, **missing):
+    """AITER's post-attention stack as stubs, without the functions named in ``missing``."""
+    for name, functions in monokernel._POST_ATTENTION_AITER:
+        stubs = {function: lambda **_: None for function in functions if function not in missing}
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace(**stubs))
+
+
+def test_post_attention_monokernel_checks_everything_it_calls_in_aiter(monkeypatch):
+    _post_attention_aiter(monkeypatch)
+    monokernel.require_post_attention_monokernel()
+
+    _post_attention_aiter(monkeypatch, norm_quant=True)
+    with pytest.raises(RuntimeError, match="aiter.ops.flydsl.a6w6_host_ops lacks norm_quant"):
+        monokernel.require_post_attention_monokernel()
+
+    _post_attention_aiter(monkeypatch, host_weight_order=True)
+    with pytest.raises(RuntimeError, match="aiter.ops.flydsl.pre_attention_monokernel lacks host_weight_order"):
+        monokernel.require_post_attention_monokernel()
+
+
+def test_every_rank_raises_where_one_rank_lacks_the_post_attention_stack(monkeypatch):
+    """This rank has the stack and its peer does not: both raise, rather than this one waiting for the peer."""
+    import torch.distributed as dist
+
+    _post_attention_aiter(monkeypatch)
+    monkeypatch.setattr(dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(dist, "get_world_size", lambda group=None: 2)
+
+    def all_gather_object(out, error, group=None):
+        out[:] = [error, "aiter.ops.flydsl.a6w6_host_ops lacks norm_quant"]
+
+    monkeypatch.setattr(dist, "all_gather_object", all_gather_object)
+
+    with pytest.raises(RuntimeError, match="rank 1: aiter.ops.flydsl.a6w6_host_ops lacks norm_quant"):
+        monokernel.require_post_attention_monokernel()
+
+
+def test_post_attention_session_is_refused_before_it_is_built(monkeypatch):
+    from xfuser.core import distributed
+
+    asked = []
+
+    def unsupported(**shape):
+        asked.append(shape)
+        return "rows per rank must be a positive multiple of 256, got 9344"
+
+    def build(**_):
+        raise AssertionError("a refused session is not built")
+
+    aiter = SimpleNamespace(PostAttentionMonokernel=build, post_attention_monokernel_unsupported=unsupported)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.post_attention_monokernel", aiter)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: object())
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_rank", lambda: 0)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: 8)
+    monkeypatch.setattr(monokernel, "_POST_SESSIONS", {})
+
+    with pytest.raises(RuntimeError, match="refuses 9344 rows per rank.*multiple of 256, got 9344"):
+        monokernel._post_session(9344, 5, 5120)
+
+    assert asked == [dict(world_size=8, rows=9344, heads_local=5, out_features=5120)]
+    assert monokernel._POST_SESSIONS == {}
 
 
 class _StubInt8Linear(torch.nn.Module):
@@ -322,6 +442,71 @@ def test_session_runs_on_xdits_ulysses_group(monkeypatch):
     assert monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6") is session
     monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: object())
     assert monokernel._session(256, 5120, 40, "prep", "e4m3-e4m3", 75600, "a6w6") is not session
+
+
+def test_post_attention_session_runs_on_xdits_ulysses_group(monkeypatch):
+    """AITER's session gets xDiT's Ulysses group and this rank's place in it, once per shape, and each call gets
+    the attention output, the projection's packed weight, its bias in FP32, and the residual and gate."""
+    from xfuser.core import distributed
+    from xfuser.core.distributed import attention_a2a
+
+    group, made, calls = object(), [], []
+    rows, heads, world, n = 256, 16, 8, 8
+    attention = torch.rand(1, world * rows, heads // world, monokernel.HEAD_DIM).to(torch.bfloat16)
+
+    class Session:
+        def __init__(self, **kwargs):
+            made.append(kwargs)
+
+        def __call__(self, *args):
+            calls.append(args)
+            return torch.zeros(rows, n, dtype=torch.bfloat16)
+
+    aiter = SimpleNamespace(PostAttentionMonokernel=Session, post_attention_monokernel_unsupported=lambda **_: None)
+    monkeypatch.setitem(sys.modules, "aiter.ops.flydsl.post_attention_monokernel", aiter)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_group", lambda: group)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_rank", lambda: 3)
+    monkeypatch.setattr(distributed, "get_ulysses_parallel_world_size", lambda: world)
+    monkeypatch.setattr(monokernel, "_POST_SESSIONS", {})
+    monkeypatch.setattr(monokernel, "_attention_inputs", lambda *args: (None, None, None, (None,) * 3, world))
+    monkeypatch.setattr(attention_a2a, "launch_attention_a2a_packed", lambda *args: attention)
+    t = torch.zeros(4)
+    out_weight, out_scale, out_bias = torch.zeros(2), torch.zeros(3), torch.rand(n)
+    residual, gate = torch.rand(1, rows, n).to(torch.bfloat16), torch.rand(1, 1, n).to(torch.bfloat16)
+
+    def project(**epilogue):
+        return torch.ops.xfuser.monokernel_attention_projected(
+            torch.zeros(rows, 8),
+            t,
+            t,
+            t,
+            [t],
+            None,
+            heads,
+            "rms_across_heads",
+            "interleaved",
+            False,
+            1e-6,
+            None,
+            "e4m3-e4m3",
+            "a6w6",
+            out_weight,
+            out_scale,
+            out_bias,
+            **epilogue,
+        )
+
+    assert project().shape == (1, rows, n)
+    project(out_residual=residual, out_gate=gate)
+
+    (kwargs,) = made
+    assert kwargs == dict(rank=3, world_size=world, rows=rows, heads_local=heads // world, out_features=n, group=group)
+    (got, weight, weight_scale, bias, no_residual, no_gate), (_, _, _, bias2, got_residual, got_gate) = calls
+    assert torch.equal(got, attention) and weight is out_weight and weight_scale is out_scale
+    assert bias is out_bias and bias2 is out_bias
+    assert no_residual is None and no_gate is None
+    assert torch.equal(got_residual, residual.reshape(rows, n)) and got_gate.dtype == torch.float32
+    assert torch.equal(got_gate, gate.float().reshape(-1))
 
 
 def test_rope_tables_keep_one_value_per_rotation_pair():

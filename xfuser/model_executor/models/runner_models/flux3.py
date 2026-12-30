@@ -161,6 +161,15 @@ class _Flux3Model(xFuserModel):
         super()._post_load_and_state_initialization(input_args)
         self._expose_transformer_signature()
 
+    def _enable_options(self) -> None:
+        super()._enable_options()
+        from xfuser.model_executor.models.transformers.transformer_flux3 import use_fp8_input_kernel
+
+        # After CPU offload: a block with an offload hook keeps its own forward.
+        blocks = use_fp8_input_kernel(self.pipe.transformer)
+        if blocks:
+            log(f"FLUX.3: {blocks} blocks LayerNorm-modulate and FP8-quantize their input in one kernel.")
+
     def _expose_transformer_signature(self) -> None:
         """Show the denoise step the transformer's real forward parameters.
 
@@ -369,11 +378,12 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         step_cache_config={
             "dbcache": DBCacheSettings(
                 adapter=CacheDitAdapterConfig(blocks=(("single_transformer_blocks", "Pattern_1"),)),
+                # "ultra" without TaylorSeer takes about 5 % less time but left visible faults in some images.
                 preset=DBCachePreset(
                     Fn_compute_blocks=2,
                     residual_diff_threshold=0.16,
-                    scm_policy="ultra",
-                    enable_taylorseer=False,
+                    scm_policy="fast",
+                    enable_taylorseer=True,
                 ),
             ),
         },

@@ -49,6 +49,7 @@ def _category(action: argparse.Action) -> str:
         "guidance_scale_2",
         "flow_shift",
         "input_images",
+        "input_audio",
         "resize_input_images",
         "prompt_upsampling",
         "audio_prompt",
@@ -90,6 +91,8 @@ def _category(action: argparse.Action) -> str:
     ) or name in {
         "ulysses_a2a",
         "pre_attention_monokernel",
+        "post_attention_monokernel",
+        "text_kv_cache",
         "use_hybrid_attn_schedule",
         "num_hybrid_attn_high_precision_steps",
         "use_fp8_comms",

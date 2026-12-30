@@ -151,7 +151,12 @@ class HaloChunk:
     """Where one rank's chunk of ``[prefix, sequence]`` comes from, when every rank holds the
     whole prefix and an even shard of the sequence: prefix rows ``[prefix_start, prefix_stop)``,
     then the last ``received`` rows of the previous rank's shard, then the first ``own`` rows of
-    this rank's. The rank sends the last ``sent`` rows of its shard to the next rank."""
+    this rank's. The rank sends the last ``sent`` rows of its shard to the next rank.
+
+    With ``sequence_first`` the joint sequence is ``[sequence, suffix]`` and all of it is mirrored:
+    the last ``own`` rows of this rank's shard, the first ``received`` rows of the next rank's,
+    then suffix rows ``[prefix_start, prefix_stop)``; the rank sends the first ``sent`` rows of its
+    shard to the previous rank."""
 
     prefix_start: int
     prefix_stop: int
@@ -160,8 +165,11 @@ class HaloChunk:
     sent: int
 
 
-def halo_chunks(prefix_len: int, seq_len: int, sp_world_size: int) -> list[HaloChunk] | None:
-    """Each rank's :class:`HaloChunk` of ``[prefix, sequence]`` split evenly over the ranks.
+def halo_chunks(
+    prefix_len: int, seq_len: int, sp_world_size: int, sequence_first: bool = False
+) -> list[HaloChunk] | None:
+    """Each rank's :class:`HaloChunk` of ``[prefix, sequence]`` split evenly over the ranks, or of
+    ``[sequence, suffix]`` with ``sequence_first`` (``prefix_len`` is then the suffix's length).
 
     None where the sequence or ``[prefix, sequence]`` needs an SP pad, or where a chunk takes
     rows other than the tail of the previous rank's shard and the head of its own.
@@ -183,13 +191,23 @@ def halo_chunks(prefix_len: int, seq_len: int, sp_world_size: int) -> list[HaloC
             return None
         rows.append((min(start, prefix_len), min(stop, prefix_len), received, own))
     sent = [row[2] for row in rows[1:]] + [0]
-    return [HaloChunk(*row, sent=rank_sent) for row, rank_sent in zip(rows, sent)]
+    chunks = [HaloChunk(*row, sent=rank_sent) for row, rank_sent in zip(rows, sent)]
+    if sequence_first:
+        # Read backwards, [sequence, suffix] is [prefix, sequence] with the ranks in reverse order.
+        chunks = [
+            HaloChunk(prefix_len - c.prefix_stop, prefix_len - c.prefix_start, c.received, c.own, c.sent)
+            for c in reversed(chunks)
+        ]
+    return chunks
 
 
-def halo_chunk(prefix: torch.Tensor, shard: torch.Tensor, chunks: list[HaloChunk], sp_rank: int) -> torch.Tensor:
+def halo_chunk(
+    prefix: torch.Tensor, shard: torch.Tensor, chunks: list[HaloChunk], sp_rank: int, sequence_first: bool = False
+) -> torch.Tensor:
     """This rank's chunk of ``[prefix, sequence]`` along dim 1, built from the whole ``prefix``
     it holds, its ``shard`` of the sequence, and the rows one all-to-all on the sequence-parallel
-    group brings from the previous rank. Nothing else is exchanged.
+    group brings from the previous rank. Nothing else is exchanged. ``sequence_first``, given to
+    ``halo_chunks`` too, is for ``[sequence, prefix]``: the rows then come from the next rank.
 
     The chunk equals ``chunk_and_pad_sequence(torch.cat([prefix, sequence], dim=1), sp_rank,
     world, 0, dim=1)``, and is the same view of a buffer of the whole length, so compiled
@@ -198,13 +216,15 @@ def halo_chunk(prefix: torch.Tensor, shard: torch.Tensor, chunks: list[HaloChunk
     world, rows = len(chunks), chunks[sp_rank]
     batch, shard_len, channels = shard.shape
     # all_to_all_single splits dim 0, so the rows go first; at batch 1 this is a view of the tail.
-    send = shard[:, shard_len - rows.sent :].transpose(0, 1).contiguous()
+    send = shard[:, : rows.sent] if sequence_first else shard[:, shard_len - rows.sent :]
+    send = send.transpose(0, 1).contiguous()
     received = torch.empty((rows.received, batch, channels), dtype=shard.dtype, device=shard.device)
     input_splits, output_splits = [0] * world, [0] * world
+    step = -1 if sequence_first else 1
     if rows.sent:
-        input_splits[sp_rank + 1] = rows.sent
+        input_splits[sp_rank + step] = rows.sent
     if rows.received:
-        output_splits[sp_rank - 1] = rows.received
+        output_splits[sp_rank - step] = rows.received
     dist.all_to_all_single(
         received,
         send,
@@ -214,8 +234,14 @@ def halo_chunk(prefix: torch.Tensor, shard: torch.Tensor, chunks: list[HaloChunk
     )
     joint = torch.empty((batch, prefix.shape[1] + shard_len * world, channels), dtype=shard.dtype, device=shard.device)
     out = chunk_and_pad_sequence(joint, sp_rank, world, 0, dim=1)
-    parts = (prefix[:, rows.prefix_start : rows.prefix_stop], received.transpose(0, 1), shard[:, : rows.own])
-    torch.cat([part for part in parts if part.shape[1]], dim=1, out=out)
+    parts = [prefix[:, rows.prefix_start : rows.prefix_stop], received.transpose(0, 1), shard[:, : rows.own]]
+    if sequence_first:
+        parts = [shard[:, shard_len - rows.own :], *parts[1::-1]]
+    # Not torch.cat(out=): above batch 1 `out` is not contiguous, and Dynamo breaks the graph there.
+    start = 0
+    for part in parts:
+        out[:, start : start + part.shape[1]].copy_(part)
+        start += part.shape[1]
     return out
 
 

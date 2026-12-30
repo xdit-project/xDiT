@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import functools
 import math
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 import torch
@@ -48,15 +49,24 @@ NUM_MODALITY = 3
 # ---------------------------------------------------------------------------
 
 
+@dataclass
 class ForwardContext:
-    """This rank's rows of one forward. The sequence is video, then audio, then text, so a per-modality weight applies to
-    a contiguous slice of the rows; ``sizes`` are the slice lengths. The first ``valid`` rows of the whole sequence are
-    tokens, the rest padding. ``exact`` [L] marks the rows of the whole sequence that a sparse attention backend must not
-    approximate: the audio and the text, a small part of the rows, whose blocks the video's would outvote."""
+    """What the denoising steps of a request share, for this rank's rows (see :meth:`Magi2Transformer.context`).
 
-    def __init__(self, modality: torch.Tensor, valid: int, exact: torch.Tensor) -> None:
-        self.sizes = torch.bincount(modality, minlength=NUM_MODALITY).tolist()
-        self.valid, self.exact = valid, exact
+    The sequence is video, then audio, then text, so a per-modality weight applies to a contiguous slice of the rows;
+    ``sizes`` are the slice lengths. The first ``valid`` rows of the whole sequence are tokens, the rest padding.
+    ``text`` holds the features of the text rows, ``rope`` the RoPE features of every row.
+
+    ``exact`` [L] marks the rows of the whole sequence that a sparse attention backend must not approximate: the audio and
+    the text, a small part of the rows, whose blocks the video's would outvote. ``order`` [L], if given, is the order the
+    layers run the whole sequence in; it only moves video rows."""
+
+    sizes: list[int]
+    valid: int
+    text: torch.Tensor
+    rope: torch.Tensor
+    exact: torch.Tensor
+    order: Optional[torch.Tensor] = None
 
 
 _compile_pointwise = False
@@ -483,46 +493,55 @@ class Magi2Transformer(nn.Module):
         self.block = _Block(config)
 
     @torch.no_grad()
-    def forward(
+    def context(
         self,
-        x: torch.Tensor,
         text: torch.Tensor,
         coords: torch.Tensor,
         modality: torch.Tensor,
-        time_features: torch.Tensor,
         valid: int,
-        local_order: Optional[Callable[[], torch.Tensor]] = None,
+        order: Optional[torch.Tensor] = None,
+    ) -> ForwardContext:
+        """The part of a request that every denoising step shares, for this rank's rows of the whole sequence: text
+        [n, text_in_channels] the features of the n TEXT rows in row order (zeros for padding), coords [L, 10], modality
+        [L]; the first ``valid`` rows are tokens, the rest padding. ``order``: see :class:`ForwardContext`."""
+        start, end = parallel.row_range(len(modality))
+        first_text = len(modality) - len(text)
+        return ForwardContext(
+            sizes=torch.bincount(modality[start:end], minlength=NUM_MODALITY).tolist(),
+            valid=valid,
+            text=text[max(0, start - first_text) : max(0, end - first_text)],
+            rope=self.pre_adapter.rope((coords if order is None else coords[order])[start:end]),
+            exact=modality != VIDEO,
+            order=order,
+        )
+
+    @torch.no_grad()
+    def forward(
+        self, x: torch.Tensor, time_features: torch.Tensor, context: Callable[[bool], ForwardContext]
     ) -> torch.Tensor:
         """One denoising forward on the whole sequence (the same on every rank): x [L, 64] fp32 video / audio latent
-        rows (zeros elsewhere), text [n, text_in_channels] the features of the n TEXT rows in row order (zeros for
-        padding), coords [L, 10], modality [L], time_features [L, time_channel_dim] written over the first
-        channels of the embedding; the first ``valid`` rows are tokens, the rest padding. Returns [L, 64] fp32 (video
-        rows use the first ``video_in_channels``).
+        rows (zeros elsewhere), time_features [L, time_channel_dim] written over the first channels of the embedding.
+        Returns [L, 64] fp32 (video rows use the first ``video_in_channels``).
 
-        ``local_order`` gives an order of the rows [L] that keeps neighbours together and only moves the video. The layers
-        run in it when the step's attention backend approximates blocks of rows; the output is in the input's order."""
-        order = None
+        ``context(local)`` gives the request's context, with ``local`` in an order that keeps neighbours together: for
+        steps whose attention backend approximates blocks of rows. Input and output are in the sequence's own order."""
+        local = False
         if runtime_state_is_initialized():
             state = get_runtime_state()
             state.increment_step_counter()  # selects the attention backend of a hybrid schedule
             spec = registry.find(state.attention_backend)
-            if local_order is not None and spec is not None and spec.prefers_local_token_order:
-                order = local_order()
-                x, coords, time_features = x[order], coords[order], time_features[order]
+            local = spec is not None and spec.prefers_local_token_order
+        ctx = context(local)
+        if ctx.order is not None:
+            x, time_features = x[ctx.order], time_features[ctx.order]
         start, end = parallel.row_range(x.shape[0])
-        first_text = x.shape[0] - text.shape[0]
-        text = text[max(0, start - first_text) : max(0, end - first_text)]
-        exact = modality != VIDEO
-        x, coords, modality, time_features = (t[start:end] for t in (x, coords, modality, time_features))
-        ctx = ForwardContext(modality, valid, exact)
-        rope = self.pre_adapter.rope(coords)
-        hidden = self.pre_adapter(x, text, ctx.sizes)
-        hidden[:, : time_features.shape[-1]] = time_features.to(hidden.dtype)
+        hidden = self.pre_adapter(x[start:end], ctx.text, ctx.sizes)
+        hidden[:, : time_features.shape[-1]] = time_features[start:end].to(hidden.dtype)
 
         for layer in self.block.layers:
-            hidden = layer(hidden, rope, ctx)
+            hidden = layer(hidden, ctx.rope, ctx)
         out = parallel.gather_rows(self.post_adapter(hidden, ctx.sizes))
-        return out if order is None else torch.empty_like(out).index_copy_(0, order, out)
+        return out if ctx.order is None else torch.empty_like(out).index_copy_(0, ctx.order, out)
 
     def reset_buffers(self) -> None:
         """Recompute the non-persistent buffers (after building on the meta device)."""

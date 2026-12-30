@@ -14,7 +14,7 @@ the VAE and the decoders: it encodes the request, broadcasts the conditions, and
 
 import hashlib
 import math
-from typing import Optional
+from typing import Callable, Iterable, Optional
 
 import numpy as np
 import torch
@@ -131,8 +131,23 @@ def decode_video(decoder, latent: torch.Tensor, tail: int, distributed: bool) ->
     """[C, T, H, W] latent -> [1 + 4 (T - 1) + tail, H', W', 3] uint8, ending in ``tail`` copies of the last frame, on
     the last rank. ``distributed`` spreads the windows over the ranks, which must all call this."""
     ws, rank = (parallel.world_size(), parallel.rank()) if distributed else (1, 0)
-    frames = decode_windows(decoder, latent, rank, ws)
+    frames, failure = None, None
+    try:
+        frames = decode_windows(decoder, latent, rank, ws)
+    except Exception as error:
+        failure = error
+    if ws == 1 and failure is not None:
+        raise failure
     if ws > 1:
+        # Before the gather: a rank that failed would leave the others waiting in it.
+        failures = [None] * ws
+        message = failure and f"{type(failure).__name__}: {failure}"
+        dist.all_gather_object(failures, message, group=get_ulysses_parallel_group())
+        if failure is not None:
+            raise failure
+        for other, message in enumerate(failures):
+            if message is not None:
+                raise RuntimeError(f"MAGI-2 failed to decode on rank {other}: {message}")
         # Equal blocks for the gather: a rank's windows one after another, each as long as the longest.
         first, step, ratio = decoder.first_chunk_size, decoder.step_size, decoder.temporal_compression_ratio
         count = 1 + max(0, math.ceil((latent.shape[1] - first) / step))
@@ -153,14 +168,22 @@ def decode_video(decoder, latent: torch.Tensor, tail: int, distributed: bool) ->
 
 
 class Magi2BasePipeline:
-    """The transformer on every rank; ``text_encoder``, ``vae`` (Wan2.2, encodes the first frame), ``video_decoder``
-    (Turbo-VAED) and ``audio_decoder`` on the last rank, None on the others. With ``parallel_decode`` every rank has
-    the video decoder and decodes a share of the clip."""
+    """The transformer on every rank; ``text_encoder``, ``load_vae``, ``video_decoder`` (Turbo-VAED) and
+    ``audio_decoder`` on the last rank, None on the others. ``load_vae`` returns the Wan2.2 VAE, which only encodes a
+    first frame: it is loaded with the first request that has one. With ``parallel_decode`` every rank has the video
+    decoder and decodes a share of the clip."""
 
     def __init__(
-        self, transformer, text_encoder, vae, video_decoder, audio_decoder, device: torch.device, parallel_decode=False
+        self,
+        transformer,
+        text_encoder,
+        load_vae: Optional[Callable],
+        video_decoder,
+        audio_decoder,
+        device: torch.device,
+        parallel_decode: bool = False,
     ) -> None:
-        self.transformer, self.text_encoder, self.vae = transformer, text_encoder, vae
+        self.transformer, self.text_encoder, self.vae, self._load_vae = transformer, text_encoder, None, load_vae
         self.video_decoder, self.audio_decoder = video_decoder, audio_decoder
         self._execution_device = device
         self.parallel_decode = parallel_decode
@@ -177,6 +200,8 @@ class Magi2BasePipeline:
 
     def _encode_image(self, image: Image.Image, height: int, width: int) -> torch.Tensor:
         """First frame -> [C, 1, h, w] latent: center-cropped to the aspect ratio, then lanczos-resized."""
+        if self.vae is None:
+            self.vae = self._load_vae()
         image = center_crop(image.convert("RGB"), height, width).resize((width, height), Image.Resampling.LANCZOS)
         pixels = torch.from_numpy(np.asarray(image).astype(np.float32) / 255.0).permute(2, 0, 1)
         pixels = (2.0 * pixels - 1.0).to(self._execution_device, torch.bfloat16)
@@ -184,24 +209,66 @@ class Magi2BasePipeline:
         with torch.compiler.set_stance("force_eager"):
             return self.vae.encode(pixels[None, :, None].float())[0]
 
-    def _encode(self, prompt: str, image: Optional[Image.Image], height: int, width: int) -> dict:
-        """The conditions of a request on every rank. An error on the encoding rank is raised on all of them."""
-        box = [None]
+    @staticmethod
+    def _on_main(compute: Callable, share: bool):
+        """``compute()`` on the last rank, and with ``share`` its result on every rank (None there otherwise). Every rank
+        waits for it, and an error in it ends the request on all of them: none is left waiting in a collective."""
+        result, failure, message = None, None, None
         if parallel.is_main():
             try:
-                first_frame = None if image is None else self._encode_image(image, height, width).cpu()
-                box = [{"text": self.text_encoder.encode(prompt), "first_frame": first_frame}]
+                result = compute()
             except Exception as error:
-                if parallel.world_size() == 1:
-                    raise
-                box = [error]
+                failure, message = error, f"{type(error).__name__}: {error}"
         if parallel.world_size() > 1:
             group = get_ulysses_parallel_group()
-            main = dist.get_global_rank(group, parallel.world_size() - 1)
-            dist.broadcast_object_list(box, src=main, group=group)
-        if isinstance(box[0], Exception):
-            raise box[0]
-        return box[0]
+            box = [message, result if share else None]
+            dist.broadcast_object_list(box, src=dist.get_global_rank(group, parallel.world_size() - 1), group=group)
+            message = box[0]
+            result = result if parallel.is_main() else box[1]
+        if failure is not None:
+            raise failure
+        if message is not None:
+            raise RuntimeError(f"MAGI-2 failed on the last rank: {message}")
+        return result
+
+    def _encode(self, prompt: str, image: Optional[Image.Image], height: int, width: int) -> dict:
+        """The conditions of a request."""
+        first_frame = None if image is None else self._encode_image(image, height, width).cpu()
+        return {"text": self.text_encoder.encode(prompt), "first_frame": first_frame}
+
+    def _start(
+        self,
+        prompt: str,
+        image: Optional[Image.Image],
+        *,
+        height: int,
+        width: int,
+        num_frames: int,
+        fps: float,
+        seed: int,
+    ) -> tuple[Sequence, dict]:
+        """The token sequence of a request and :func:`denoise`'s noise and first frame."""
+        device = self._execution_device
+        T, A = latent_lengths(num_frames, fps)
+        grid = (T, height // C.VAE_STRIDE[1], width // C.VAE_STRIDE[2])
+        cond = self._on_main(lambda: self._encode(prompt, image, height, width), share=True)
+        seq = Sequence(grid=grid, fps=fps, audio_len=A, text=cond["text"].to(device), device=device)
+        return seq, {
+            "video": sample_noise((1, C.VIDEO_CHANNELS, *grid), seed=seed, stream="base_video", device=device)[0],
+            "audio": sample_noise((1, A, C.AUDIO_CHANNELS), seed=seed, stream="base_audio", device=device)[0],
+            "first_frame": None if cond["first_frame"] is None else cond["first_frame"].to(device),
+        }
+
+    @torch.no_grad()
+    def warm_up(
+        self, prompt: str, image: Optional[Image.Image] = None, *, before: Iterable[Callable], **request
+    ) -> None:
+        """Run the transformer once on a request for every callable in ``before``, which is called first. Nothing is
+        decoded."""
+        seq, start = self._start(prompt, image, **request)
+        for prepare in before:
+            prepare()
+            denoise(self.transformer, seq, **start, steps=1)
 
     @torch.no_grad()
     def __call__(
@@ -217,25 +284,17 @@ class Magi2BasePipeline:
         image: Optional[Image.Image] = None,
     ) -> Optional[tuple[np.ndarray, torch.Tensor]]:
         """Frames [T, H, W, 3] uint8 and the waveform [2, S] at 44.1 kHz on the last rank, None on the others."""
-        device = self._execution_device
-        T, A = latent_lengths(num_frames, fps)
-        grid = (T, height // C.VAE_STRIDE[1], width // C.VAE_STRIDE[2])
-        cond = self._encode(prompt, image, height, width)
-        seq = Sequence(grid=grid, fps=fps, audio_len=A, text=cond["text"].to(device), device=device)
-        video, audio = denoise(
-            self.transformer,
-            seq,
-            video=sample_noise((1, C.VIDEO_CHANNELS, *grid), seed=seed, stream="base_video", device=device)[0],
-            audio=sample_noise((1, A, C.AUDIO_CHANNELS), seed=seed, stream="base_audio", device=device)[0],
-            first_frame=None if cond["first_frame"] is None else cond["first_frame"].to(device),
-            steps=num_inference_steps,
+        seq, start = self._start(prompt, image, height=height, width=width, num_frames=num_frames, fps=fps, seed=seed)
+        video, audio = denoise(self.transformer, seq, **start, steps=num_inference_steps)
+        del seq, start
+        latent, tail = video.to(torch.bfloat16), tail_frames(fps)
+        if self.parallel_decode:
+            frames = decode_video(self.video_decoder, latent, tail, distributed=True)
+            return self._on_main(lambda: (frames, self.audio_decoder(audio).float().cpu()), share=False)
+        return self._on_main(
+            lambda: (
+                decode_video(self.video_decoder, latent, tail, distributed=False),
+                self.audio_decoder(audio).float().cpu(),
+            ),
+            share=False,
         )
-        del seq
-        frames = None
-        if self.video_decoder is not None:  # on every rank with --use_parallel_vae, else on the last
-            frames = decode_video(
-                self.video_decoder, video.to(torch.bfloat16), tail_frames(fps), distributed=self.parallel_decode
-            )
-        if not parallel.is_main():
-            return None
-        return frames, self.audio_decoder(audio).float().cpu()

@@ -183,7 +183,7 @@ def place_heads(
     if s:
         norm = weight is not None
         _place_heads[(s * P,)](
-            x, weight if norm else x, rope if norm else x, out, x.stride(0), out.stride(1), out.stride(0), eps,
+            x, weight.contiguous() if norm else x, rope.contiguous() if norm else x, out, x.stride(0), out.stride(1), out.stride(0), eps,
             P=P, H=h, HEADS=triton.next_power_of_2(h), D=d, HALF=rope.shape[1] // 2 if norm else 0, NORM=norm,
         )  # fmt: skip
 
@@ -282,6 +282,8 @@ def route(
     experts of the largest sigmoid(logit) + bias: their sigmoids, normalized to sum to ``scale``, and ids, [h, S, top_k].
     """
     S, h, d = x.shape
+    if x.stride()[1:] != (d, 1):
+        raise ValueError(f"the heads of {tuple(x.shape)} are not contiguous: strides {x.stride()}")
     E = weight.shape[0] // h
     probs = x.new_empty(h, S, top_k, dtype=torch.float32)
     ids = x.new_empty(h, S, top_k, dtype=torch.int64)

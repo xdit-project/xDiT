@@ -73,7 +73,6 @@ def test_accepts_every_generated_size(size):
         ({"prompt": []}, "needs a prompt"),
         ({"num_frames": 0}, "--num_frames must be at least 1"),
         ({"num_inference_steps": 0}, "--num_inference_steps must be at least 1"),
-        ({"frame_rate": 30.0}, "--frame_rate 30; it generates at 25 or 12.5 fps"),
     ],
 )
 def test_refuses_inputs_it_would_ignore(overrides, message):
@@ -81,8 +80,45 @@ def test_refuses_inputs_it_would_ignore(overrides, message):
         _build()._validate_args(_inputs(**overrides))
 
 
+def test_refuses_other_frame_rates():
+    with pytest.raises(ValueError, match="--frame_rate 30; it generates at 25 or 12.5 fps"):
+        _build().preprocess_args(_inputs(frame_rate=30.0))
+
+
+@pytest.mark.parametrize(
+    ("chosen", "default", "message"),
+    [
+        (None, "SDPA", "default here is SDPA.*log-sum-exp"),
+        ("AITER_BF16", "SDPA", "AITER_BF16 cannot run here: no kernel"),
+    ],
+)
+def test_attention_backend_is_checked_before_any_download(monkeypatch, chosen, default, message):
+    """A host without AITER and FlashAttention falls back to SDPA, which cannot run the sinks."""
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.attention.spec import AttentionBackendType, Spec
+    from xfuser.core.distributed import parallel_state
+    from xfuser.model_executor.models.runner_models import magi2_base
+
+    def download(*args, **kwargs):
+        raise AssertionError("downloaded")
+
+    monkeypatch.setattr(dist, "get_world_size", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "set_device", lambda device: None)
+    monkeypatch.setattr(magi2_base, "get_world_group", lambda: type("Group", (), {"local_rank": 0}))
+    monkeypatch.setattr(parallel_state, "model_parallel_is_initialized", lambda: True)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", download)
+    monkeypatch.setattr(magi2_base, "select_default_attention_backend", lambda: AttentionBackendType[default])
+    monkeypatch.setattr(Spec, "unavailable", lambda self: "no kernel")
+    model = _build(attention_backend=chosen)
+    model.config.attention_backend = chosen  # the model's own default depends on the platform
+    with pytest.raises(ValueError, match=message):
+        model._load_model()
+
+
 def test_accepts_the_low_frame_rate():
-    _build()._validate_args(_inputs(frame_rate=12.5))
+    _build()._validate_frame_rate(_inputs(frame_rate=12.5))
 
 
 def test_cuda_defaults_to_a_supported_backend(monkeypatch):
@@ -149,7 +185,7 @@ def test_parallel_vae_gives_every_rank_a_video_decoder(monkeypatch, use_parallel
     import torch.distributed as dist
 
     from xfuser.core.distributed import parallel_state
-    from xfuser.model_executor.models.magi2_base import loading, parallel
+    from xfuser.model_executor.models.customized.magi2_base import loading, parallel
     from xfuser.model_executor.models.runner_models import magi2_base
 
     groups = {}
@@ -163,6 +199,7 @@ def test_parallel_vae_gives_every_rank_a_video_decoder(monkeypatch, use_parallel
     monkeypatch.setattr(loading, "load_model", lambda *args: "transformer")
     monkeypatch.setattr(loading, "load_video_decoder", lambda *args: "decoder")
     model = _build(ulysses_degree=8, use_parallel_vae=use_parallel_vae)
+    monkeypatch.setattr(model, "_check_attention_backends", lambda: None)
     pipe = model._load_model()
     assert groups["use_parallel_vae"] is use_parallel_vae
     assert (pipe.video_decoder, pipe.parallel_decode) == (("decoder", True) if use_parallel_vae else (None, False))
@@ -197,6 +234,38 @@ def test_backends_with_per_step_state_get_the_step_plan(monkeypatch):
     model = _build(attention_backend="aiter_mxfp6_sol", solattn_beta_schedule="0.0:0.5")
     model._post_load_and_state_initialization({"num_inference_steps": 16})
     assert plans == [(16, 1)]
+
+
+def test_compile_warmup_runs_every_scheduled_backend_once_on_one_prompt(monkeypatch):
+    """A one-step run would leave the later backends' kernels to the first timed run."""
+    import torch
+
+    from xfuser.core.attention.spec import AttentionBackendType as Backend
+    from xfuser.core.distributed.attention_schedule import AttentionSchedule
+    from xfuser.model_executor.models.runner_models import magi2_base
+
+    names = ["aiter_bf16"] * 2 + ["aiter_mxfp8"] + ["aiter_mxfp4"]
+    schedule = AttentionSchedule.from_comma_delimited_string(",".join(names))
+    counter = torch.zeros((), dtype=torch.int64)
+    state = type("State", (), {"attention_schedule": schedule, "step_counter": counter})()
+    state.reset_step_counter = lambda: counter.zero_()
+    monkeypatch.setattr(magi2_base, "get_runtime_state", lambda: state)
+    calls = []
+
+    class Pipe:
+        def warm_up(self, prompt, image, *, before, **request):
+            for prepare in before:
+                prepare()
+                calls.append((prompt, schedule.backends[int(counter)]))
+
+    model = _hybrid(hybrid_attn_schedule=",".join(names))
+    model.pipe = Pipe()
+    model._compile_model(_inputs(prompt=["first", "second"], seed=0))
+    assert calls == [("first", b) for b in (Backend.AITER_BF16, Backend.AITER_MXFP8, Backend.AITER_MXFP4)]
+
+
+def test_a_schedule_that_is_not_in_use_is_not_checked():
+    _build(hybrid_attn_schedule="aiter_bf16")._validate_args(_inputs())
 
 
 def test_schedule_must_cover_the_steps():

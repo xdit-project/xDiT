@@ -31,5 +31,5 @@ repos:
         additional_dependencies: [pymarkdownlnt==0.9.41]
         types: [markdown]
         # Third-party license notices are kept verbatim.
-        exclude: ^xfuser/model_executor/models/magi2_base/THIRD_PARTY_LICENSES\.md$
+        exclude: ^xfuser/model_executor/models/customized/magi2_base/THIRD_PARTY_LICENSES\.md$
         args: [--config, .pymarkdown.json, --strict-config, scan]

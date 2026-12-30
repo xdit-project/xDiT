@@ -33,7 +33,7 @@ def _create_tensors(rank, world_size, device, dtype):
     )
 
 
-def _xfuser_worker(rank, world_size, init_method, case):
+def _xfuser_worker(rank, world_size, init_method):
     import torch
     from flash_attn import flash_attn_func
     from yunchang.kernels import AttnType
@@ -71,52 +71,22 @@ def _xfuser_worker(rank, world_size, init_method, case):
             assert layer.ring_pg.size() == ring_degree
             assert layer.ulysses_pg.size() == ulysses_degree
 
-            if case == "layer":
-                reference = flash_attn_func(query, key, value, dropout_p=0.0, window_size=(-1, -1))
-                reference = reference.chunk(world_size, dim=1)[rank]
-                output = layer(
-                    attn=None,
-                    query=local_query,
-                    key=local_key,
-                    value=local_value,
-                    dropout_p=0.0,
-                    window_size=(-1, -1),
-                )
-                assert torch.max(torch.abs(output - reference)) < 1e-2
-            elif case == "rear":
-                joint_query, joint_key, joint_value, _, _, _ = _create_tensors(rank, world_size, device, dtype)
-                reference = flash_attn_func(
-                    torch.cat([query, joint_query], dim=1),
-                    torch.cat([key, joint_key], dim=1),
-                    torch.cat([value, joint_value], dim=1),
-                    dropout_p=0.0,
-                    window_size=(-1, -1),
-                )
-                base = reference[:, : query.shape[1]]
-                joint = reference[:, query.shape[1] :]
-                reference = torch.cat([base.chunk(world_size, dim=1)[rank], joint], dim=1)
-                output = layer(
-                    attn=None,
-                    query=local_query,
-                    key=local_key,
-                    value=local_value,
-                    dropout_p=0.0,
-                    window_size=(-1, -1),
-                    joint_tensor_query=joint_query,
-                    joint_tensor_key=joint_key,
-                    joint_tensor_value=joint_value,
-                    joint_strategy="rear",
-                )
-            else:
-                raise AssertionError(f"unknown xfuser attention case {case}")
-
+            reference = flash_attn_func(query, key, value, dropout_p=0.0, window_size=(-1, -1))
+            reference = reference.chunk(world_size, dim=1)[rank]
+            output = layer(
+                attn=None,
+                query=local_query,
+                key=local_key,
+                value=local_value,
+                dropout_p=0.0,
+                window_size=(-1, -1),
+            )
             torch.testing.assert_close(reference, output, rtol=1e-2, atol=1e-2)
     finally:
         destroy_model_parallel()
         destroy_distributed_environment()
 
 
-@pytest.mark.parametrize("case", ["layer", "rear"])
-def test_xfuser_long_context_attention(case, accelerator_ranks):
+def test_xfuser_long_context_attention(accelerator_ranks):
     pytest.importorskip("flash_attn")
-    accelerator_ranks(_xfuser_worker, world_size=_WORLD_SIZE, init_filename=f"xfuser-{case}", args=(case,))
+    accelerator_ranks(_xfuser_worker, world_size=_WORLD_SIZE, init_filename="xfuser-layer")

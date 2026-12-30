@@ -16,6 +16,58 @@ xdit --model Wan2.2-T2V \
     --ulysses_degree 8
 ```
 
+## Chunk-wise video streams (MAGI-1)
+
+[MAGI-1](https://github.com/SandAI-org/MAGI-1) generates video autoregressively in
+chunks of 24 frames and denoises up to four chunks at the same time, at different noise
+levels. It runs only with a [v2 config and a request file](typed_models.md). The runner
+uses MAGI-1's upstream inference code: check it out, install its other dependencies, and
+put it on `PYTHONPATH`.
+
+```bash
+git clone https://github.com/SandAI-org/MAGI-1
+git -C MAGI-1 checkout 0fcefde
+pip install ffmpeg-python==0.2.0 future torchdiffeq==0.2.4
+export PYTHONPATH=$PWD/MAGI-1:$PYTHONPATH
+```
+
+Where flash-attn and FlashInfer are not installed, xDiT supplies PyTorch versions of the
+functions that MAGI-1 imports. FP8 checkpoints are not supported. The weights come from
+`sand-ai/MAGI-1`: the runner reads `ckpt/magi/<variant>`, `ckpt/vae` and
+`ckpt/t5/t5-v1_1-xxl`.
+
+```yaml
+version: 2
+model: sand-ai/MAGI-1
+model_options:
+  variant: 24B_distill    # 4.5B_distill, 4.5B_base, 24B_distill or 24B_base
+parallel:
+  ulysses_degree: 8       # must divide the 8 key/value heads
+runtime:
+  attention_backend: SDPA # or another dense backend, for example AITER or AITER_BF16
+```
+
+`parallel.ulysses_degree` sets MAGI-1's own context parallelism: every process holds the
+full model, the tokens of each chunk are split over the processes, and the heads are
+exchanged with all-to-all around attention. Attention runs on the selected xDiT backend;
+the grouped key/value heads are repeated for backends that need equal head counts.
+
+A request returns the whole video, from text, from a first frame (`image`), or as a
+continuation of a video (`prefix_video`). `num_frames` is a multiple of 24 and
+`num_inference_steps` a multiple of 4. A session streams the video: open it with the
+fields of a request, and each step returns the next 24-frame chunk as soon as it is
+finished; `metadata.last` marks the last chunk. A step can carry a new prompt for the
+chunks that have not been returned. The chunks in progress use it for their remaining
+steps, so the video changes over the next chunks while the scene continues.
+`window_size` (1 to 4) sets how many chunks are denoised at the same time: a smaller
+window makes a new prompt take effect sooner, and generates more slowly.
+
+```json
+{"session": {"prompt": "A red fox walks across a snowy clearing.", "num_frames": 144,
+             "height": 720, "width": 720, "seed": 0, "window_size": 1},
+ "steps": [{}, {}, {"prompt": "The fox sits down in the snow and looks at the camera."}, {}, {}, {}]}
+```
+
 ## MAGI-2 Preview text or image to video with audio
 
 Install xDiT in a Python 3.12

@@ -8,8 +8,8 @@ MXFP6 attention converts them on the receiver. All of it can happen before the s
 
 The projection may come from any linear. A head group's operands are those AITER's own quantizers make, up to the order
 of the keys (`layout.py`) and the roundings of today's path to bf16, which the fused kernel leaves out. AITER's
-attention, where it converts K itself, first takes K's mean over all tokens from K if that mean is large. A sender does
-not have all tokens: K goes as it is, as on Attention A2A.
+attention, where it converts K itself, first takes a mean of K across the whole sequence from it if that mean is large.
+A sender does not have the whole sequence: K goes as it is, as on Attention A2A.
 """
 
 import torch

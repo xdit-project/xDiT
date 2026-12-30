@@ -120,7 +120,7 @@ kernel (`gfx950` with FlyDSL); elsewhere it takes the base path.
 With AITER's MXFP6 attention (`--attention_backend aiter_f6f6`), FLUX.3 converts each
 head group to the attention's MXFP6 operands in the kernel that packs it, so about 0.9
 bytes a value travel and not 2. K is converted as it is: the attention's own conversion
-may take K's mean over all tokens from it first, which no sender has. This needs `--ulysses_sdma_overlap_qkv`, kernel-issued
+may take a mean of K across the whole sequence from it first, which no sender has. This needs `--ulysses_sdma_overlap_qkv`, kernel-issued
 sends, `gfx950` and FlyDSL, and at least 128 tokens per rank. A sequence that needs
 padding, and FP8 communication, send the group as before.
 While the host issues the SDMA sends (`--ulysses_sdma_kernel_issue off`, or `auto`

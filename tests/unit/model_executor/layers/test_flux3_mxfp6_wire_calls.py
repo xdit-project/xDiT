@@ -28,6 +28,10 @@ def run(monkeypatch):
 
 CHANGES = {
     "none": (lambda run: None, True),
+    "the attention's other name": (
+        lambda run: setattr(run.runtime, "attention_backend", AttentionBackendType.AITER_MXFP6),
+        True,
+    ),
     "no kernels": (lambda run: setattr(run, "kernels", None), False),
     "no kernels on another rank": (lambda run: setattr(run, "others", ["not installed"]), False),
     "sends from the host": (lambda run: setattr(run, "issued", False), False),

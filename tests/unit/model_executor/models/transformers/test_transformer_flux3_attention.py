@@ -167,6 +167,26 @@ def test_the_image_and_the_joint_blocks_send_operands(monkeypatch, backend, dtyp
     assert [taken[id(block.attn)] for block in blocks] == [sent] * len(blocks)
 
 
+@pytest.mark.parametrize("tables", [0, 2, 3], ids=["no RoPE", "cos and sin", "and their pairs"])
+def test_a_call_that_sends_its_values_packs_them_with_the_rope_tables(monkeypatch, tables):
+    """`qkv_norm_rope_pack` takes cos and sin, or None; the operands' kernel alone reads the pairs."""
+    rope, packed = tuple(torch.zeros(3, 4) for _ in range(tables)) or None, []
+    monkeypatch.setattr(transformer_flux3, "qkv_norm_rope_pack", lambda qkv, q, k, rope, **kwargs: packed.append(rope))
+    monkeypatch.setattr(transformer_flux3, "serves_fp8", lambda x: True)
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
+
+    def grouped(attn, hidden_states, norm_rope, *, pack, quant_pack, **kwargs):
+        pack(hidden_states, 4, 128), quant_pack(hidden_states, 4, 128, None, None)
+
+    monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", grouped)
+    processor = transformer_flux3.xFuserFlux3SdmaAttnProcessor()
+    monkeypatch.setattr(processor, "_backend", lambda: None)
+    monkeypatch.setattr(processor, "_attention_kwargs", lambda: None)
+    attn = SimpleNamespace(norm_q=None, norm_k=None)
+    assert processor._grouped(attn, torch.zeros(1, 3, 8, dtype=torch.bfloat16), rope) is None
+    assert [None if r is None else len(r) for r in packed] == [None if rope is None else 2] * 2
+
+
 def test_the_sdma_processor_has_the_ranks_agree_on_the_operands():
     from xfuser.model_executor.layers import flux3_mxfp6_wire
 

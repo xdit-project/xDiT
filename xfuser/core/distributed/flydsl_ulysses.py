@@ -27,8 +27,7 @@ _LINKS = ("pcie",)
 # op of each kind, and each op holds fine-grained IPC receive buffers until shutdown, so at most
 # XDIT_FLYDSL_ULYSSES_MAX_SHAPES ops of each kind are built.
 _OPS = {}
-# Keys whose op AITER failed to build. Not retried: a failed build leaks the buffers it had
-# allocated, and every attempt is a collective.
+# Keys whose op AITER failed to build. Not retried: every attempt is a collective.
 _FAILED = set()
 _CPU_GROUPS = {}
 _SIDE_STREAMS = {}
@@ -196,7 +195,8 @@ def _op(kind, group, shape, device):
     """The cached op of *kind* (``"qkv"`` or ``"out"``) for *shape*, or None to use RCCL.
 
     Every rank of *group* reaches the same answer: they see the same shapes in the same order, and
-    AITER raises a failed build on all ranks, including an allocation that fails on one rank only.
+    fall back from a failed build only when AITER rejected the arguments (``ValueError``), which
+    every rank checks alike before AITER allocates. Any other failure stops the run.
     """
     ranks = tuple(dist.get_process_group_ranks(group))
     shape = tuple(shape)
@@ -223,10 +223,12 @@ def _op(kind, group, shape, device):
             return_packed=False,
             inbox_memory="finegrained",
         )
-    except Exception as exc:  # noqa: BLE001 - AITER raises on every rank, so all fall back together
+    except ValueError as exc:
         _FAILED.add(key)
         warn_fallback(f"AITER could not build the {kind} op for shape {shape}: {type(exc).__name__}: {exc}")
         return None
+    except Exception as exc:
+        raise RuntimeError(f"--ulysses_a2a flydsl: AITER failed to build the {kind} op for shape {shape}") from exc
     _OPS[key] = op
     logger.info(f"FlyDSL Ulysses all-to-all: bf16 {kind} op for shape {shape} on {len(ranks)} ranks")
     return op

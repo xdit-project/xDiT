@@ -274,6 +274,25 @@ def test_a_shape_aiter_cannot_build_falls_back_once_and_is_not_retried(monkeypat
     assert not flydsl_ulysses._OPS
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("a peer rank failed to export its buffers"),
+        torch.OutOfMemoryError("HIP out of memory"),
+        TypeError("unexpected keyword argument 'inbox_memory'"),
+    ],
+    ids=["peer-failed", "out-of-memory", "other"],
+)
+def test_any_other_failed_build_stops_the_run(monkeypatch, error):
+    _fake_aiter(monkeypatch, error=error)
+    warnings = []
+    monkeypatch.setattr(flydsl_ulysses, "warn_fallback", warnings.append)
+    with pytest.raises(RuntimeError, match="failed to build the qkv op") as raised:
+        flydsl_ulysses._op("qkv", None, _shape(7), torch.device("cpu"))
+    assert raised.value.__cause__ is error
+    assert not warnings and not flydsl_ulysses._OPS and not flydsl_ulysses._FAILED
+
+
 @pytest.mark.parametrize("kind", ["qkv", "out"])
 def test_an_exchange_under_graph_capture_warns_and_uses_rccl(monkeypatch, kind):
     warnings = []

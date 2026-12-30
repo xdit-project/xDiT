@@ -166,9 +166,11 @@ transport is benchmarked on PCIe only. On xGMI links it runs with a warning: the
 still matches the default path, but it may be slower there, so measure your workload.
 
 The transport keeps receive buffers for up to four attention shapes, each with one input
-and one output exchange; `XDIT_FLYDSL_ULYSSES_MAX_SHAPES` changes that limit. Further
-shapes, and shapes AITER cannot build an exchange for, use regular collectives with a
-warning. The exchanges are issued from the host, so each exchange splits a CUDA graph.
+and one output exchange; `XDIT_FLYDSL_ULYSSES_MAX_SHAPES` changes that limit.
+Further shapes, and shapes that AITER rejects, use regular collectives with a warning.
+Any other failure to build an exchange, such as a rank running out of memory for its
+receive buffers, stops the run. The exchanges are issued from the host, so each exchange
+splits a CUDA graph.
 MiniMax-H3 therefore compiles its transformer without CUDA graphs under this transport.
 Other models that compile with CUDA graphs run the exchanges between graph partitions.
 An exchange that runs during CUDA graph capture uses regular collectives and warns.

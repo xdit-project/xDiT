@@ -44,6 +44,26 @@ def test_the_four_wave_kernel_needs_aiters_kernel_and_an_inner_size_it_reads(
     assert fp8_per_token_linear.takes_four_waves(4096, weight) is takes
 
 
+@pytest.mark.parametrize(
+    ("rows", "out_features", "in_features", "takes"),
+    [
+        (59400, 12288, 3072, True),
+        (118800, 12288, 3072, False),  # the output, 2.9 GB: HunyuanVideo at 720x1280, 129 frames, on one GPU
+        (174848, 4096, 12288, False),  # the input
+        (4096, 174848, 12288, False),  # the weight
+        (0, 4096, 4096, False),
+    ],
+)
+def test_the_four_wave_kernel_takes_no_product_past_its_32_bit_offsets(
+    monkeypatch, rows, out_features, in_features, takes
+):
+    monkeypatch.setattr(fp8_per_token_linear, "_four_wave_gemm", lambda: object())
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(multi_processor_count=256))
+    weight = SimpleNamespace(shape=(out_features, in_features), is_cuda=True, device="cuda:0")
+
+    assert fp8_per_token_linear.takes_four_waves(rows, weight) is takes
+
+
 def test_a_compiled_region_takes_the_choice_as_a_constant(monkeypatch):
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(multi_processor_count=256))
     weight = SimpleNamespace(shape=(4096, 4096), is_cuda=True, device="cuda:0")

@@ -51,11 +51,13 @@ def _hipblaslt():
 # finished one takes the next. It is the faster GEMM where the last round of blocks leaves few CUs idle:
 # measured on MI355X over the shapes of Wan, FLUX and Z-Image, from 0.7 of the CUs' time on.
 _BLOCK, _LEAST_FILL = 256, 0.7
+# It addresses the operands and the bf16 output with signed 32-bit byte offsets, and raises for larger ones.
+_BYTE_LIMIT = 2**31
 
 
 @functools.lru_cache(maxsize=1)
 def _four_wave_gemm() -> Optional[Callable]:
-    """AITER's 4-wave GEMM of FP8 rows and a row-major weight, or None where this AITER or GPU has none."""
+    """AITER's 4-wave GEMM of FP8 rows and a row-major weight, or None where this AITER has none."""
     module = load_aiter("aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave")
     return getattr(module, "gemm_a8w8_4wave", None)
 
@@ -77,6 +79,8 @@ def takes_four_waves(rows: int, weight: torch.Tensor) -> bool:
     """Whether the GEMM of `rows` rows and an FP8 [N, K] weight runs on AITER's 4-wave kernel."""
     out_features, in_features = weight.shape
     if in_features % 128 or in_features < 256 or not weight.is_cuda or not _has_four_wave_gemm():
+        return False
+    if rows == 0 or max(2 * rows * out_features, rows * in_features, out_features * in_features) >= _BYTE_LIMIT:
         return False
     return fills_the_gpu(rows, out_features, torch.cuda.get_device_properties(weight.device).multi_processor_count)
 
@@ -201,19 +205,20 @@ class xFuserFP8PerTokenLinear(nn.Module):
 
 
 class FP8PerTokenSwiGLU(nn.Module):
-    """A gate-up FP8 linear and the SwiGLU after it, `silu(gate) * up`, in one launch of AITER's 4-wave GEMM,
-    on the linear's own weight. For the calls that `takes` accepts."""
+    """A gate-up FP8 linear and the SwiGLU module after it, `silu(gate) * up`, in one launch of AITER's 4-wave
+    GEMM, on the linear's own weight. For the calls that `takes` accepts."""
 
-    def __init__(self, linear: xFuserFP8PerTokenLinear) -> None:
+    def __init__(self, linear: xFuserFP8PerTokenLinear, activation: nn.Module) -> None:
         super().__init__()
-        self.linear, self.out_features = linear, linear.out_features // 2
+        self.linear, self.activation, self.out_features = linear, activation, linear.out_features // 2
 
     def takes(self, input: torch.Tensor) -> bool:
-        """Whether this launch computes the call; the linear's hooks and a wrapped forward would not run in it."""
-        linear = self.linear
-        if linear._forward_hooks or linear._forward_pre_hooks or "forward" in vars(linear):
-            return False
-        return input.dtype == torch.bfloat16 and takes_four_waves(input.shape[:-1].numel(), linear.weight_fp8)
+        """Whether this launch computes the call; a hook or a wrapped forward of the two modules would not run in it."""
+        for module in (self.linear, self.activation):
+            if module._forward_hooks or module._forward_pre_hooks or "forward" in vars(module):
+                return False
+        rows = input.shape[:-1].numel()
+        return input.dtype == torch.bfloat16 and takes_four_waves(rows, self.linear.weight_fp8)
 
     def forward(self, input: torch.Tensor) -> torch.Tensor:
         x = input.reshape(-1, input.shape[-1]).contiguous()

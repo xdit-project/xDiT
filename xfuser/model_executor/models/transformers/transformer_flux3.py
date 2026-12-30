@@ -300,8 +300,8 @@ def _feed_forward_beside_attention(block) -> bool:
     usp_sdma.order(ff.linear_in)
     usp_sdma.order(ff.linear_out)
     if type(ff.linear_in) is xFuserFP8PerTokenLinear and ff.linear_in.bias is None:
-        # Not a submodule: its linear is the feed-forward's own.
-        ff.__dict__["_xfuser_swiglu"] = FP8PerTokenSwiGLU(ff.linear_in)
+        # Not a submodule: its linear and activation are the feed-forward's own.
+        ff.__dict__["_xfuser_swiglu"] = FP8PerTokenSwiGLU(ff.linear_in, ff.act_fn)
         usp_sdma.order(ff._xfuser_swiglu)
     forward = _mode_block_forward if type(block) is Flux3ModeTransformerBlock else _single_block_forward
     # Bound per instance, as FLUX.1's fused single blocks: Module.__call__ resolves `self.forward` per call.

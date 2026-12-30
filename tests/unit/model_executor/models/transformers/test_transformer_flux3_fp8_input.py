@@ -225,7 +225,7 @@ def test_blocks_on_the_kernel_hand_its_codes_to_the_grouped_exchange(flux3, monk
     assert torch.equal(actual.view(torch.int16), expected.view(torch.int16))
 
 
-@pytest.mark.parametrize("case", ["modulation", "batch", "fp32"])
+@pytest.mark.parametrize("case", ["modulation", "batch", "fp32", "broadcast-modulation", "norm-over-rows"])
 @torch.no_grad()
 def test_a_call_the_kernel_cannot_serve_runs_as_without_it(flux3, monkeypatch, case):
     wrapper, calls = flux3
@@ -239,12 +239,49 @@ def test_a_call_the_kernel_cannot_serve_runs_as_without_it(flux3, monkeypatch, c
         mod = torch.cat([mod[:, :2], mod[:, 2:] + 1], dim=1)
     elif case == "batch":
         rows, mod = rows.expand(2, -1, -1), mod.expand(2, -1, -1)
+    elif case == "broadcast-modulation":
+        mod = mod[..., :3]  # one value each of shift, scale and gate, which broadcast over the width
+    elif case == "norm-over-rows":
+        block.norm = stock.norm = nn.LayerNorm((4, 32), elementwise_affine=False)
     else:
         rows, mod = rows.float(), mod.float()
 
     assert torch.equal(block(rows, mod, rotary), stock(rows, mod, rotary))
     assert calls["kernel"] == 0
     assert exchanges == [(True, False)] * 2
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["none", "rows", "modulation", "text-rows", "text-modulation", "norm", "modulation-batch", "device", "text-device"],
+)
+@torch.no_grad()
+def test_the_kernel_gets_only_segments_of_its_width_on_one_device(flux3, change):
+    """It reads K values of every row, shift and scale, so a narrower tensor would be read past its end."""
+    wrapper, calls = flux3
+    assert transformer_flux3.use_fp8_input_kernel(wrapper) == 8
+    block = wrapper.single_transformer_blocks[0]
+    content, text, mod, text_mod, _ = _joint_args(2, 4)
+    if change == "rows":
+        content = content[..., :16]
+    elif change == "modulation":
+        mod = mod[..., :48]
+    elif change == "text-rows":
+        text = text[..., :16]
+    elif change == "text-modulation":
+        text_mod = text_mod[..., :48]
+    elif change == "norm":  # over two dimensions of the width, so the rows have both
+        block.norm = nn.LayerNorm((32, 32), elementwise_affine=False)
+        content, text = (x[..., None].expand(-1, -1, -1, 32) for x in (content, text))
+    elif change == "modulation-batch":
+        mod = mod[:, :1].expand(2, -1, -1)
+    elif change == "device":
+        mod = mod[:, :1].to("meta")
+    elif change == "text-device":
+        text, text_mod = text.to("meta"), text_mod[:, :1].to("meta")
+
+    codes, scales = transformer_flux3._fp8_input(block, (text, text_mod), (content, mod))
+    assert (codes is not None) == (scales is not None) == (calls["kernel"] == 1) == (change == "none")
 
 
 def _hook(block):
@@ -261,12 +298,14 @@ def _e5m2(block):
     [
         lambda block: setattr(block.attn, "to_v", nn.Linear(32, 32, bias=False)),
         _hook,
+        lambda block: block.norm.register_forward_hook(lambda module, args, output: None),
+        lambda block: block.norm.register_forward_pre_hook(lambda module, args: None),
         _e5m2,
         lambda block: setattr(block, "norm", nn.LayerNorm(32)),
         # As FSDP2's fully_shard does.
         lambda block: setattr(block, "__class__", type("Sharded", (type(block),), {})),
     ],
-    ids=["bf16-linear", "hook", "fp8-dtype", "affine-norm", "subclass"],
+    ids=["bf16-linear", "hook", "norm-hook", "norm-pre-hook", "fp8-dtype", "affine-norm", "subclass"],
 )
 def test_a_block_the_kernel_cannot_serve_keeps_its_forward(flux3, change):
     wrapper, _ = flux3

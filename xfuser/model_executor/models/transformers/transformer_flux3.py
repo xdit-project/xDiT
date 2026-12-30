@@ -362,16 +362,20 @@ def flux3_attn_modules(transformer) -> list[torch.nn.Module]:
 
 def _fp8_input(block, *segments):
     """The block's LayerNorm-modulated input as FP8 codes [1, rows, K] and row scales [rows, 1] from one kernel.
-    ``segments``: one or two (rows [1, n, K], modulation), in row order. (None, None), and the block computes it in
-    bf16, where the block is not set up for the kernel, or a segment is a batch, is not bf16 or has more than one
-    modulation row (rows of the image and of a reference)."""
+    ``segments``: one or two (rows [1, n, K], modulation [1, n or 1, 3 K]), in row order. (None, None), and the block
+    computes it in bf16, where the block is not set up for the kernel, its LayerNorm is not over K, or a segment has
+    another shape or device, is not bf16 or has more than one modulation row (rows of the image and of a reference)."""
     # A rank's chunk of the joint sequence may hold no text rows, or only text rows.
     segments = [(x, mod) for x, mod in segments if x.shape[1] > 0]
     if not segments or not getattr(block, "_xfuser_fp8_input", False):
         return None, None
+    width, device = tuple(block.norm.normalized_shape), segments[0][0].device
     for x, mod in segments:
-        one_row = mod.shape[1] == 1 or mod.stride(1) == 0
-        if x.shape[0] != 1 or not one_row or x.dtype != torch.bfloat16:
+        # The kernel reads K values of every row, shift and scale: a narrower tensor would be read past its end.
+        if x.dim() != 3 or tuple(x.shape[2:]) != width or tuple(mod.shape[2:]) != (3 * width[0],):
+            return None, None
+        one_row = mod.shape[0] == 1 and (mod.shape[1] == 1 or mod.stride(1) == 0)
+        if x.shape[0] != 1 or not one_row or x.dtype != torch.bfloat16 or not x.device == mod.device == device:
             return None, None
     *text, content = ((x[0], *torch.chunk(mod[0, 0], 3)[:2]) for x, mod in segments)
     codes, scales = fp8_per_token_ln_modulate.ln_modulate_fp8(*content, block.norm.eps, *text)
@@ -386,6 +390,7 @@ def _takes_fp8_input(block) -> bool:
         and all(m.weight_fp8.dtype == fp8_per_token_ln_modulate.FP8_DTYPE for m in linears)
         and type(block.norm) is torch.nn.LayerNorm
         and not block.norm.elementwise_affine
+        and not (block.norm._forward_hooks or block.norm._forward_pre_hooks)
         and _takes_forward(block)
     )
 

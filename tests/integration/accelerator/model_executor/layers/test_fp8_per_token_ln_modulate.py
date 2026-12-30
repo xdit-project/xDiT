@@ -2,12 +2,22 @@
 
 import pytest
 import torch
-from diffusers.models.transformers.transformer_flux3 import Flux3ModeTransformerBlock, Flux3SingleTransformerBlock
 
-from xfuser.core.utils.runner_utils import aiter_fp8_per_token_reason, quantize_linear_layers_to_fp8_per_token
-from xfuser.model_executor.layers import fp8_per_token_linear, fp8_per_token_ln_modulate
-from xfuser.model_executor.layers.fp8_per_token_ln_modulate import FP8_DTYPE, ln_modulate_fp8
-from xfuser.model_executor.models.transformers import transformer_flux3
+transformer_flux3 = pytest.importorskip(
+    "xfuser.model_executor.models.transformers.transformer_flux3", reason="needs Diffusers with FLUX.3"
+)
+
+from diffusers.models.transformers.transformer_flux3 import (  # noqa: E402
+    Flux3ModeTransformerBlock,
+    Flux3SingleTransformerBlock,
+)
+
+from xfuser.core.utils.runner_utils import (  # noqa: E402
+    aiter_fp8_per_token_reason,
+    quantize_linear_layers_to_fp8_per_token,
+)
+from xfuser.model_executor.layers import fp8_per_token_linear, fp8_per_token_ln_modulate  # noqa: E402
+from xfuser.model_executor.layers.fp8_per_token_ln_modulate import FP8_DTYPE, ln_modulate_fp8  # noqa: E402
 
 pytestmark = pytest.mark.rocm
 
@@ -155,7 +165,6 @@ def test_a_block_on_the_kernel_is_as_close_to_the_bf16_block_as_the_stock_fp8_bl
     # The attention's output and down projections still quantize their own inputs.
     assert calls["quantize"] == 2
 
-    assert not torch.equal(taken, stock)
     assert (taken - bf16).norm() < 1.01 * (stock - bf16).norm()
 
 

@@ -102,6 +102,11 @@ def _int8(entry: ModelEntry) -> str:
     return ", ".join(platforms) or "—"
 
 
+def _monokernels(entry: ModelEntry) -> str:
+    stages = [stage for stage in ("pre", "post") if entry.capabilities.get(f"{stage}_attention_monokernel", False)]
+    return "+".join(stages) or "—"
+
+
 def _model_link(entry: ModelEntry, index: int) -> str:
     return f"[{_prose(entry.name)}](#{_anchor(entry)})"
 
@@ -199,6 +204,9 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
             "## Communication, caching, and adapters",
             "",
             "[FP8 communication and Attention A2A](communication.md) optimize Ulysses exchanges.",
+            "Monokernels are AITER's [pre-attention](communication.md#pre-attention-monokernel) and",
+            "[post-attention](communication.md#post-attention-monokernel) ones; Text K/V is",
+            "`--text_kv_cache`, an option of the post-attention one.",
             "Sparse means at least one sparse attention family is declared; consult",
             "[attention backends](attention.md) for model/kernel restrictions.",
             "[Cache methods](caching.md) come from the model presets; `pipefusion` additionally",
@@ -207,8 +215,8 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
             "See [SPD](spectral_progressive_diffusion.md) for each supported checkpoint's",
             "scales, schedule, and DBCache settings.",
             "",
-            "| Model | FP8 comms | Attention A2A | Sparse | Cache presets | LoRA | SPD |",
-            "| --- | --- | --- | --- | --- | --- | --- |",
+            "| Model | FP8 comms | Attention A2A | Monokernels | Text K/V | Sparse | Cache presets | LoRA | SPD |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
     for index, entry in enumerate(entries):
@@ -226,6 +234,8 @@ def render_models(entries: Sequence[ModelEntry]) -> str:
             _model_link(entry, index),
             _flag(entry, "use_fp8_comms"),
             _flag(entry, "supports_attention_a2a"),
+            _monokernels(entry),
+            _flag(entry, "text_kv_cache"),
             "✓" if sparse else "—",
             methods,
             _flag(entry, "supports_lora"),

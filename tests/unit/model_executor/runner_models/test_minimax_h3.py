@@ -2142,21 +2142,27 @@ def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("runner", "rdna4", "transformer_mode", "vae_mode"),
+    ("runner", "rdna4", "transport", "transformer_mode", "vae_mode"),
     [
-        ("xFuserMiniMaxH3Model", False, "reduce-overhead", "reduce-overhead"),
-        ("xFuserMiniMaxH3Model", True, "default", "default"),
-        ("xFuserFastH3Model", False, "default", "reduce-overhead"),
+        ("xFuserMiniMaxH3Model", False, "default", "reduce-overhead", "reduce-overhead"),
+        ("xFuserMiniMaxH3Model", True, "default", "default", "default"),
+        ("xFuserFastH3Model", False, "default", "default", "reduce-overhead"),
+        # Host-issued FlyDSL exchanges would split the transformer's graphs at every attention.
+        ("xFuserMiniMaxH3Model", False, "flydsl", "default", "reduce-overhead"),
     ],
 )
 def test_minimax_h3_picks_the_transformer_and_vae_decoder_modes_separately(
-    monkeypatch, runner, rdna4, transformer_mode, vae_mode
+    monkeypatch, runner, rdna4, transport, transformer_mode, vae_mode
 ):
     """The video VAE decoder reads graph outputs across calls, so its graphs need a step mark per call."""
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+    from xfuser.core.distributed import runtime_state
     from xfuser.envs import PACKAGES_CHECKER
     from xfuser.model_executor.models.runner_models import minimax_h3
 
     _patch_minimax_runtime_state(monkeypatch)
+    config = SimpleNamespace(ulysses_a2a=UlyssesA2AConfig(transport))
+    monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=config))
     monkeypatch.setattr(PACKAGES_CHECKER, "_on_rdna4", lambda: rdna4)
     modes = []
     monkeypatch.setattr(minimax_h3.torch, "compile", lambda fn, **kwargs: modes.append(kwargs["mode"]) or fn)

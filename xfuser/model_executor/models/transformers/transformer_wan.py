@@ -81,7 +81,7 @@ def _monokernel_qkv_refusal(where: str, attn: WanAttention) -> str:
     found = f"a fused {type(projection).__name__}" if projection is not None else f"{type(attn.to_q).__name__} Q/K/V"
     return (
         f"--pre_attention_monokernel needs a fused AITER INT8 or MXFP6 Q/K/V projection in every "
-        f"self-attention, and {where} has {found}: use --gemm_quantization int8 or fp6. "
+        f"self-attention, and {where} has {found}: use --gemm_quantization fp6, or int8 where the model supports it. "
         "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
     )
 

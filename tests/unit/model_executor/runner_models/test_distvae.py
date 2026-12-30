@@ -1080,8 +1080,12 @@ def test_nhwc_decoder_weight_layout_during_offload_forward(monkeypatch, conv_typ
         group_offloading._apply_group_offloading(module, config)
 
     if offload.startswith("group"):
+        empty = torch.empty
         monkeypatch.setattr(hooks, "apply_group_offloading", apply_cpu_group_offloading)
         monkeypatch.setattr(torch.Tensor, "pin_memory", torch.Tensor.clone)
+        monkeypatch.setattr(
+            torch, "empty", lambda *args, pin_memory=False, **kwargs: empty(*args, pin_memory=False, **kwargs)
+        )
         monkeypatch.setattr(torch.cpu.Stream, "synchronize", lambda stream: torch.cpu.synchronize(), raising=False)
     elif offload == "sequential":
         # The indexed CPU device supplied by Diffusers converts an Accelerate

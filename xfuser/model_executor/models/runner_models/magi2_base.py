@@ -65,6 +65,11 @@ class xFuserMagi2BaseModel(xFuserModel):
             AttentionBackendType.AITER_F6F6,
             AttentionBackendType.AITER_F6F4,
             AttentionBackendType.AITER_MXFP4,
+            AttentionBackendType.AITER_BF16_SOL,
+            AttentionBackendType.AITER_MXFP8_SOL,
+            AttentionBackendType.AITER_MXFP6_SOL,
+            AttentionBackendType.AITER_F6F6_SOL,
+            AttentionBackendType.AITER_MXFP4_SOL,
         }
     )
     unsupported_attn_backend_reason = "MAGI-2's attention sinks need a backend that returns the log-sum-exp."

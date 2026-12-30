@@ -30,6 +30,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from xfuser.core.attention.spec import EXACT_KV_TOKENS_KEY, EXACT_Q_TOKENS_KEY
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
 from xfuser.model_executor.layers.usp import _get_attention_function
 from xfuser.model_executor.models.magi2.flash_mh_moe.route import flash_mh_moe_global_sort
@@ -49,11 +50,12 @@ NUM_MODALITY = 3
 class ForwardContext:
     """This rank's rows of one forward. The sequence is video, then audio, then text, so a per-modality weight applies to
     a contiguous slice of the rows; ``sizes`` are the slice lengths. The first ``valid`` rows of the whole sequence are
-    tokens, the rest padding."""
+    tokens, the rest padding. ``exact`` [L] marks the rows of the whole sequence that a sparse attention backend must not
+    approximate: the audio and the text, a small part of the rows, whose blocks the video's would outvote."""
 
-    def __init__(self, modality: torch.Tensor, valid: int) -> None:
+    def __init__(self, modality: torch.Tensor, valid: int, exact: torch.Tensor) -> None:
         self.sizes = torch.bincount(modality, minlength=NUM_MODALITY).tolist()
-        self.valid = valid
+        self.valid, self.exact = valid, exact
 
 
 _compile_pointwise = False
@@ -119,18 +121,19 @@ def swiglu7(x: torch.Tensor) -> torch.Tensor:
 
 
 def attention_with_sinks(
-    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, sinks: torch.Tensor, valid: int
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, sinks: torch.Tensor, valid: int, exact: torch.Tensor
 ) -> torch.Tensor:
     """Softmax attention of every one of the first ``valid`` rows over the same rows; q [S, H, D], k / v [S, G, D]
     bf16 (G divides H: grouped-query attention), sinks [H] fp32 logits that join every row's softmax but carry no
-    value. Padding rows output zeros.
+    value. Padding rows output zeros. ``exact``: see :class:`ForwardContext`.
 
     A sink only rescales a row's output: by softmax mass ``exp(lse) / (exp(lse) + exp(sink))``, i.e.
     ``sigmoid(lse - sink)``, from the log-sum-exp the attention backend returns."""
     S = q.shape[0]
     attend = _get_attention_function(needs_lse=True)
+    kwargs = {EXACT_KV_TOKENS_KEY: exact, EXACT_Q_TOKENS_KEY: exact}
     out, lse = attend(
-        *(t[None, :valid].transpose(1, 2) for t in (q, k, v)), dropout_p=0.0, is_causal=False, attention_kwargs={}
+        *(t[None, :valid].transpose(1, 2) for t in (q, k, v)), dropout_p=0.0, is_causal=False, attention_kwargs=kwargs
     )
     if lse is None:
         raise NotImplementedError("MAGI-2 needs an attention backend that returns the log-sum-exp of the logits")
@@ -174,7 +177,7 @@ class Attention(nn.Module):
             rows,
             D,
             fill,
-            lambda q, k, v: attention_with_sinks(q, k, v, sinks, ctx.valid),
+            lambda q, k, v: attention_with_sinks(q, k, v, sinks, ctx.valid, ctx.exact),
             x.device,
             during_return=lambda: self.linear_g(x.float(), ctx.sizes),
         )
@@ -498,8 +501,9 @@ class Magi2Transformer(nn.Module):
         start, end = parallel.row_range(x.shape[0])
         first_text = x.shape[0] - text.shape[0]
         text = text[max(0, start - first_text) : max(0, end - first_text)]
+        exact = modality != VIDEO
         x, coords, modality, time_features = (t[start:end] for t in (x, coords, modality, time_features))
-        ctx = ForwardContext(modality, valid)
+        ctx = ForwardContext(modality, valid, exact)
         rope = self.pre_adapter.rope(coords)
         hidden = self.pre_adapter(x, text, ctx.sizes)
         hidden[:, : time_features.shape[-1]] = time_features.to(hidden.dtype)

@@ -79,7 +79,7 @@ def test_grouped_query_attention_with_sinks(monkeypatch, name, valid):
     )
     sinks = torch.linspace(2.0, 12.0, heads, device="cuda")
 
-    out = transformer.attention_with_sinks(q, k, v, sinks, valid)
+    out = transformer.attention_with_sinks(q, k, v, sinks, valid, torch.zeros(rows, dtype=torch.bool, device="cuda"))
 
     keys, values = (t[:valid].float().repeat_interleave(heads // groups, 1) for t in (k, v))
     logits = torch.einsum("shd,khd->hsk", q[:valid].float(), keys) * dim**-0.5
@@ -87,6 +87,30 @@ def test_grouped_query_attention_with_sinks(monkeypatch, name, valid):
     logits = torch.cat([logits, sinks[:, None, None].expand(-1, valid, 1)], dim=-1)
     expected = torch.einsum("hsk,khd->shd", logits.softmax(-1)[..., :-1], values)
     assert _rel(out[:valid], expected) < 1e-2
+    assert not out[valid:].any()
+
+
+@pytest.mark.parametrize("name", ["AITER_BF16_SOL", "AITER_MXFP8_SOL", "AITER_MXFP6_SOL", "AITER_MXFP4_SOL"])
+def test_sparse_attention_keeps_the_exact_rows(monkeypatch, name):
+    """Audio and text rows attend to every key as dense attention does, while video rows approximate some of them."""
+    if (reason := registry.available(AttentionBackendType[name])) is not None:
+        pytest.skip(reason)
+    select = transformer._get_attention_function
+    valid, video, heads, dim = 5120, 4608, 8, 128  # whole query tiles and key blocks
+    generator = torch.Generator("cuda").manual_seed(0)
+    q, k, v = (_bf16(generator, valid + 3, h, dim) for h in (heads, 1, 1))
+    q, k = q * 2, k * 2  # attention that is not uniform, which pooled blocks would give as well
+    sinks = torch.linspace(2.0, 12.0, heads, device="cuda")
+    exact = torch.arange(valid + 3, device="cuda") >= video
+
+    def attend(backend):
+        select_backend = functools.partial(select, backend=AttentionBackendType[backend])
+        monkeypatch.setattr(transformer, "_get_attention_function", select_backend)
+        return transformer.attention_with_sinks(q, k, v, sinks, valid, exact)
+
+    dense, out = attend(name.removesuffix("_SOL")), attend(name)
+    kept, routed = _rel(out[video:valid], dense[video:valid]), _rel(out[:video], dense[:video])
+    assert kept < 0.05 and routed > 3 * kept, f"exact rows {kept}, routed rows {routed}"
     assert not out[valid:].any()
 
 

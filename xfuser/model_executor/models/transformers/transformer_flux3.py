@@ -388,8 +388,9 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         Returns whether they will."""
         sp_world_size = get_sequence_parallel_world_size()
         world_size = get_classifier_free_guidance_world_size() * sp_world_size
-        # At Ulysses degree 1 nothing else sends over SDMA, so nothing has set it up.
-        if sp_world_size == 1 and usp_sdma.selected():
+        # Measured on 2x MI350X, one a branch: a branch on one GPU exchanges nothing, and with the exchanges that shared
+        # blocks bring, an image takes 7 % longer at 1024² and as long as before at 2048².
+        if sp_world_size == 1:
             return False
         if self.config.num_attention_heads % world_size or not init_shared_sp_group():
             return False
@@ -413,7 +414,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
         reason = None
         if references:
             reason = "reference images follow the image in the joint sequence"
-        elif sp_world_size > 1 and max(txt_lens) > self.replicate_text_max_tokens:
+        elif max(txt_lens) > self.replicate_text_max_tokens:
             reason = f"a branch shards its text of more than {self.replicate_text_max_tokens} tokens over its SP ranks"
         elif image_seq_len % world_size:
             reason = f"{image_seq_len} image tokens do not divide over {world_size} ranks"

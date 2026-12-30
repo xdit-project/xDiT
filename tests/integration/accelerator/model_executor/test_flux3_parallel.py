@@ -191,10 +191,10 @@ def _cfg_worker(rank, world_size, init_method, transposed, shared):
         if transposed:
             # As the FLUX.3-klein-base runner does on gfx942 once the weights are placed.
             assert transpose_plain_linears(wrapper) > 0
-        # As the runner does: the image blocks run once, on the ranks of both branches.
+        # As the runner does: the image blocks run once, on the ranks of both branches, unless each has one.
         image_grid = EVEN_SHAPES[1] if shared else IMAGE_GRID
         if shared:
-            assert wrapper.share_image_blocks()
+            assert wrapper.share_image_blocks() is (world_size > 2)
 
         # The branches differ in text length, as a prompt and an empty negative prompt do,
         # so they cannot simply be batched.

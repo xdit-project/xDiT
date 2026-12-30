@@ -42,9 +42,10 @@ Here, the image-only blocks run on eight ranks and the joint blocks on four per 
 There is no option to set. Each branch runs its own image-only blocks when the run uses:
 
 - Ring, or a number of ranks that does not divide FLUX.3's 24 attention heads
-- `--ulysses_degree 1` with `--ulysses_a2a sdma`
+- one GPU per branch (`--ulysses_degree 1`), where the added exchanges cost at least as
+  much time as sharing saves
 - a node for each branch
 - reference images
-- a prompt or negative prompt of more than 512 tokens with sequence parallelism
+- a prompt or negative prompt of more than 512 tokens
 - an image whose tokens do not divide over all ranks
 - a sparse attention backend that selects blocks of neighbouring tokens

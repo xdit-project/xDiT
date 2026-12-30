@@ -295,12 +295,11 @@ def test_halo_chunk_is_the_chunk_of_the_gathered_sequence(monkeypatch, prefix_le
         ((80, 80), 512, 4),
         ((80, 33), 512, 4),
         ((7, 4), 16, 2),
-        ((5, 1), 8, 1),
         ((0, 3), 8, 2),
         ((40, 3), 16, 4),
         ((9, 2, 5), 24, 4),
     ],
-    ids=["even", "two text lengths", "SP pad", "one SP rank", "no prefix", "ranks of prefix alone", "three branches"],
+    ids=["even", "two text lengths", "SP pad", "no prefix", "ranks of prefix alone", "three branches"],
 )
 def test_dealt_chunks_are_the_chunks_of_each_branchs_whole_sequence(monkeypatch, prefix_lens, seq_len, sp_world, batch):
     world = sp_world * len(prefix_lens)

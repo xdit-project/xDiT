@@ -14,20 +14,19 @@ from xfuser.model_executor.models.transformers import transformer_flux3
 
 
 @pytest.mark.parametrize(
-    ("branches", "sp", "sdma", "group", "shares"),
+    ("branches", "sp", "group", "shares"),
     [
-        (2, 4, True, True, True),
-        (2, 1, False, True, True),
-        (2, 1, True, True, False),  # Nothing sets SDMA up at Ulysses degree 1.
-        (2, 8, False, True, False),  # 24 heads do not divide over 16 ranks.
-        (2, 4, False, False, False),
+        (2, 4, True, True),
+        (2, 2, True, True),
+        (2, 1, True, False),  # The exchanges cost more than sharing saves.
+        (2, 8, True, False),  # 24 heads do not divide over 16 ranks.
+        (2, 4, False, False),
     ],
 )
-def test_the_image_blocks_are_shared_where_heads_and_groups_allow(monkeypatch, branches, sp, sdma, group, shares):
+def test_the_image_blocks_are_shared_where_heads_and_groups_allow(monkeypatch, branches, sp, group, shares):
     monkeypatch.setattr(transformer_flux3, "get_classifier_free_guidance_world_size", lambda: branches)
     monkeypatch.setattr(transformer_flux3, "get_sequence_parallel_world_size", lambda: sp)
     monkeypatch.setattr(transformer_flux3, "init_shared_sp_group", lambda: group)
-    monkeypatch.setattr(transformer_flux3.usp_sdma, "selected", lambda: sdma)
     block = SimpleNamespace(attn=SimpleNamespace())
     model = SimpleNamespace(
         config=SimpleNamespace(num_attention_heads=24), mode_blocks={"image": [block]}, _shares_image_blocks=False

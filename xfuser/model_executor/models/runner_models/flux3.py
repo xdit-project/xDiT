@@ -164,6 +164,15 @@ class _Flux3Model(xFuserModel):
             transformer = self.pipe.transformer
             getattr(transformer, "module", transformer).share_image_blocks()
 
+    def _enable_options(self) -> None:
+        super()._enable_options()
+        from xfuser.model_executor.models.transformers.transformer_flux3 import use_fp8_input_kernel
+
+        # After CPU offload: a block with an offload hook keeps its own forward.
+        blocks = use_fp8_input_kernel(self.pipe.transformer)
+        if blocks:
+            log(f"FLUX.3: {blocks} blocks LayerNorm-modulate and FP8-quantize their input in one kernel.")
+
     def _expose_transformer_signature(self) -> None:
         """Show the denoise step the transformer's real forward parameters.
 

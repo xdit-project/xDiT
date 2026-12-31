@@ -142,6 +142,52 @@ class InstanceB(ExtensionPoints):
                 # (instance_b_new.md: 8.1).
                 print(f"warning: a data file of the call {call_id} does not exist: {path}", file=sys.stderr)
 
+    def cast_inputs_of_a(self, args: tuple, kwargs: dict) -> tuple[tuple, dict]:
+        """Return a copy of the inputs with the reference dtype in each tensor that `cast_target()` selects.
+
+        The new tensors keep the sizes, the strides, the storage offsets and the storage sharing, counted in elements.
+        The inputs must come from `read_inputs()`: the save rejects the neg bit and gives each storage that the method
+        casts only one dtype. An exception of the cast leaves the method.
+        """
+        import torch
+
+        from harness.data_files import rebuild_inputs
+
+        reference = getattr(torch, self._reference_dtype)
+        # By `_cdata` and not by `data_ptr()`, which is 0 for each empty storage. The inputs keep their storages alive,
+        # so a key stays unique. It needs no dtype: all tensors of a storage that the method casts have the same one
+        # (instance_a_5_3.md: 5.3.5).
+        cast_storages: dict[int, torch.UntypedStorage] = {}
+
+        def replace(tensor: torch.Tensor) -> torch.Tensor:
+            target = cast_target(tensor.dtype, reference)
+            if target is None:
+                return tensor
+            storage = tensor.untyped_storage()
+            if storage._cdata not in cast_storages:
+                # The whole storage, because Tensor.to() of a view gives it new strides and a storage of its own.
+                elements = _tensor_on(storage, tensor.dtype)
+                cast_storages[storage._cdata] = elements.to(target).untyped_storage()
+            new = _tensor_on(
+                cast_storages[storage._cdata], target, tensor.storage_offset(), tensor.size(), tensor.stride()
+            )
+            if type(tensor) is torch.nn.Parameter:
+                new = torch.nn.Parameter(new, requires_grad=tensor.requires_grad)
+            return new
+
+        return rebuild_inputs(args, kwargs, replace)
+
+
+def _tensor_on(storage: torch.UntypedStorage, dtype: torch.dtype, *layout: Any) -> torch.Tensor:
+    """Return a tensor on `storage` without a copy.
+
+    `layout` is the storage offset, the sizes and the strides. Without it, the tensor is 1-D and has all complete
+    elements of the storage.
+    """
+    import torch
+
+    return torch.empty(0, dtype=dtype, device=storage.device).set_(storage, *layout)
+
 
 def _block_vendor_packages() -> None:
     """Make each import of a package of `_BLOCKED_PACKAGES` fail in this process, as if it were not installed."""

@@ -70,6 +70,7 @@ To add facts, first read and follow `_rules.md`.
 - quant-off-breaks-ci-settings.md — CI entry invalid without quantization or with another attention backend, `use_fp8_text_encoder`, MiniMax-H3 rejects `sdpa_efficient`, options of an unused sparse backend ignored silently
 - list-option-changes-ranks.md — list in args emits extra flags, replacing attention_backend changes effective parallel degree and number of ranks
 - strptime-accepts-other-forms.md — timestamp check accepts missing zeros, lower case or digits outside ASCII, `TypeError` for a value that is not a string
+- nanosecond-time-values.md — duration or uptime loses nanoseconds as a `float`, resolution test passes by chance, `OverflowError` for a damaged number of seconds, parse a timestamp with 9 fraction digits
 
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 

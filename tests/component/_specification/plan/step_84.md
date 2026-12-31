@@ -29,7 +29,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       requirements that a working test needs is permitted with a due documentation" (HL70). The document has an entry
       for each of these:
       1. the limitations of version 1 that index.md: 2.3 names: index.md: 2.3.1-2.3.11, and the
-         requirements of index.md: 2.3.12 (HL15, HL50, TD100.3, [requirements_CP.md](../requirements_CP.md): CP80.5, [requirements_IB.md](../requirements_IB.md): IB15, IB30, [requirements_RL.md](../requirements_RL.md): RL70, RL80, RL100, [requirements_FD.md](../requirements_FD.md): FD30.3, FD30.5 and
+         requirements of index.md: 2.3.12 (HL15, HL50, TD100.3, [requirements_CP.md](../requirements_CP.md): CP80.5, [requirements_IB.md](../requirements_IB.md): IB15, IB30, [requirements_RL.md](../requirements_RL.md): RL10, RL70, RL75, RL80, RL100, [requirements_FD.md](../requirements_FD.md): FD30.3, FD30.5 and
          FD30.7);
       2. the limitations that the requirements state in other places: the paragraph "Limitation of version 1" of
          RL65, and pytest 7.0 or later ([requirements_PI.md](../requirements_PI.md): PI50);

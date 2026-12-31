@@ -11,7 +11,7 @@ See instance_a.md
 1. **Order.** `main()` of `instance_rank.py` does these steps:
    1. It validates `sys.argv`, reads the rank input with `RankInput.from_json()`, validates `LOCAL_RANK` and
       `LOCAL_WORLD_SIZE`, and reads `XDITTEST_RUNNER_FACTORY` as `os.environ.get("XDITTEST_RUNNER_FACTORY")` ([instance_a_2_2.md](instance_a_2_2.md): 2.2).
-   2. It creates its rank log ([instance_a_2_5.md](instance_a_2_5.md): 2.5) and writes `started=true world_size=<W>`, where W is
+   2. It creates its rank log ([instance_a_2_5.md](instance_a_2_5.md): 2.5) and writes `started=true world_size=<W> timestamp=<T> since_start=0.0` with `write_started()` (instance_a_2_5.md: 2.5.2), where W is
       `int(LOCAL_WORLD_SIZE)` ([requirements_RL.md](requirements_RL.md): RL30).
    3. If `XDITTEST_RUNNER_FACTORY` is present in `os.environ`, it writes `runner_factory=<value>`, and rank 0
       (`int(LOCAL_RANK) == 0`) prints a warning to stderr (instance_a_2_2.md: 2.2.6.4). Then, with or without this variable, `main()` makes the object of
@@ -32,7 +32,7 @@ See instance_a.md
 
    | Record | When | Requirement |
    |---|---|---|
-   | `started=true world_size=<W>` | The first record. | RL30 |
+   | `started=true world_size=<W> timestamp=<T> since_start=0.0` | The first record. | RL10, RL30 |
    | `runner_factory=<value>` | After `started=true`, only with `XDITTEST_RUNNER_FACTORY` (instance_a_2_2.md: 2.2.6). | [requirements_HL.md](requirements_HL.md): HL80 |
    | `phase=<name>` | The start of each phase, written by `start_phase()` (instance_a_2_5.md: 2.5). | RL20 |
    | `flags=<list of str>` | Before the parse ([instance_a_3_2.md](instance_a_3_2.md): 3.2). | HL80 |

@@ -87,12 +87,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          2. The launcher appends `started=false world_size=<N>` to each rank log without a `started=true` record,
             and then the records of TD120 (RL10, TD120). The pytest part appends `case=<case_id> pass=true` to
             each rank log (PI30).
-         3. Each record has the UTC timestamp of RL10. The rank and the launcher delete nothing from the file
+         3. Each record has the time fields of RL10. The rank and the launcher delete nothing from the file
             (RL10).
          4. The rank logs use strict JSON (HL160; [files_new_1.md](../files_new_1.md): 1.3).
       2. Undefined:
          1. The name, the signature and the module of the helper.
-         2. Which function makes the line of an appended record (the timestamp, the encoding and the `\n`)? The form
+         2. Which function makes the line of an appended record (the time fields, the encoding and the `\n`)? The form
             of the record and its encoder are fixed (files_new_1.md: 1, [files_new_2.md](../files_new_2.md): 2).
          3. Does each append add `\n` after a last byte that is not `\n`, or only an append of the launcher?
          4. A rank log that does not exist: the launcher creates it (RL10). What does the append of PI30 do?
@@ -122,13 +122,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          4. The code is modular, so that no rule exists two times ([index.md](../index.md): 2.1.6).
          5. The deadline of a call runs from the record of its starting status (ABOUT_TO_START, PRE_FIDELITY or
             PRE_REPLAY) to the record of its ending status (TD100.3). The launcher (Step 56) thus needs the
-            timestamp of the record that opened each open call, and it has no decoder of its own.
+            time of the record that opened each open call, and it has no decoder of its own.
          6. The record `audit_issues=` of B has no `case=`, no `call=` and no `status=` ([instance_a_5_1.md](../instance_a_5_1.md): 5.1.4.1, files_new_2.md: 2.5). The pytest part needs its text for each rank ([requirements_PM.md](../requirements_PM.md): PM95).
       2. Undefined:
          1. The content of the status table: only the HLS16 class of each call status for A and for B, or also
             the columns of HLS17 that Step 66 validates (scope, writer, permitted previous statuses)?
          2. The name and the fields of the result of the fold of one rank log. [step_37.md](step_37.md): 6.6 lists the
-            data that the requirements make the consumers read, with the timestamps of the status records of a
+            data that the requirements make the consumers read, with the times of the status records of a
             call (item: 3.5.1.5). Does the fold accept records in increments? Step 56 polls the rank logs and must not
             keep a second state of the fold, and a fold of the whole file at each poll reads each record again.
          3. The key of a call in the fold: the value of `call=`, or the pair of `case=` and `call=`.
@@ -217,7 +217,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E36.1 API of the reader | files_new_4.md: 4 (introduction), 4.1; instance_a_2_5.md: 2.5.2 for `record_time()`; instance_a_2_3.md: 2.3 for the modules |
+   | E36.1 API of the reader | files_new_4.md: 4 (introduction), 4.1; instance_a_2_5.md: 2.5.2 for `parse_timestamp()` and `record_time()`; instance_a_2_3.md: 2.3 for the modules |
    | E36.2 Truncated-line rule | files_new_4.md: 4.2 |
    | E36.3 Rule for a rank log that does not exist | files_new_4.md: 4.3, [files_new_5.md](../files_new_5.md): 5.4 |
    | E36.4 Append helper | files_new_4.md: 4 (introduction), 4.4 |

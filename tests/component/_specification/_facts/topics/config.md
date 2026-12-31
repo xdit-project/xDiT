@@ -139,3 +139,12 @@ A list value of an attention option can supply a parallel degree that disappears
 1. A parse alone does not validate a fixed timestamp format.
 2. A comparison with the `strftime()` result of the parsed value rejects the other forms.
 3. A value that is not a string raises `TypeError`, not `ValueError`.
+
+## nanosecond-time-values.md
+
+A nanosecond clock value loses 1 ns steps when it becomes a `float` in seconds, and Python parsers of time text keep at most microseconds.
+
+1. Subtract integer clock values, and convert only the difference.
+2. A resolution test compares the exact value, because an inexact difference is also above 0.
+3. Adding a large finite number of seconds to a `datetime` raises `OverflowError`, not `ValueError`.
+4. `strptime()` rejects 9 fraction digits, and `fromisoformat()` accepts many other forms.

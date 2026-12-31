@@ -23,8 +23,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    2. Q56.2: not answered (asked in Step 52).
 6. **Scope and key invariants.**
    1. **One reader.** The monitor gets the state of each rank
-      log from `read_rank_log()` of Step 37, which reads the whole rank log at each poll: the last `phase=` record with its timestamp, the latest
-      `duration_excluded`, the open calls (HLS16.1) with the timestamp of the record that opened each, the timestamp
+      log from `read_rank_log()` of Step 37, which reads the whole rank log at each poll: the last `phase=` record with its time, the latest
+      `duration_excluded`, the open calls (HLS16.1) with the time of the record that opened each, the time
       of the last record, and `finished=true`. The step has no parser, no list of statuses and no list of classes of
       its own (plan.md: 2.5; [index.md](../index.md): 2.1.6). A truncated line at the end of a rank log is normal while the rank writes it, and the read skips it (files_new_4.md: 4.2.4).
    2. **Ranks.** The monitor checks the ranks 0 to N-1, with N from the launcher. It does not infer the ranks from
@@ -36,15 +36,15 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       4. phase=replay: `call` for each open call, and `since_last_record` while the rank has no open call. The
          phase has no phase deadline (instance_a_7.md: 7, paragraph "Deadlines");
       5. after `finished=true`: `since_last_record` only (TD100; su_processes.md: 14.4). Q56.2 can limit this rule.
-   4. **Phase deadline.** It runs from the timestamp of the `phase=` record to the next `phase=` record or to
-      `finished=true` (TD100). In phase=run, the duration is the current time minus the timestamp of the record
+   4. **Phase deadline.** It runs from the time of the `phase=` record to the next `phase=` record or to
+      `finished=true` (TD100). In phase=run, the duration is the current time minus the time of the record
       `phase=run` minus the latest `duration_excluded` (RL70).
-   5. **Call deadline.** It runs from the timestamp of ABOUT_TO_START, PRE_FIDELITY or PRE_REPLAY while the call is
+   5. **Call deadline.** It runs from the time of ABOUT_TO_START, PRE_FIDELITY or PRE_REPLAY while the call is
       open (TD100.3, HLS16.1). Several calls of a rank can be open, because listed components can be nested
       (TD120.2.2); each has its own deadline. The monitor does not subtract `duration_excluded` from it (TD100.3:
       the deadline includes file operations; su_processes.md: 23).
-   6. **`since_last_record`.** It runs from the timestamp of the last record of the rank log. Before the rank
-      creates its log, the instance start moment is that timestamp (TD100.4; Q56.1). It applies to the barrier at
+   6. **`since_last_record`.** It runs from the time of the last record of the rank log. Before the rank
+      creates its log, the instance start moment is that time (TD100.4; Q56.1). It applies to the barrier at
       the end of phase=replay, because that barrier comes before the record `phase=cleanup`
       (instance_a_8.md: 8.1; su_processes.md: 14.5),
       and to the steps of phase=replay outside an open call (su_processes.md: 25).
@@ -53,8 +53,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       instance_a_6.md: 6). The monitor needs no rule for them: the rules of item: 6.3-6.4 give this result.
    8. **Result.** The monitor returns no miss, or a miss that names the missed deadline of TD100 (TD120.2.1). The
       location of E52.9 gives the other content of the result and the rule for several misses in one read.
-   9. **Time.** Record timestamps have a resolution of 1 second (instance_a_2_5.md: 2.5.2.1), so a computed duration can be up to 1 second above the real one. The tests use deadlines that this
-      does not affect.
+   9. **Time.** The times of the records are absolute (files_new_5.md: 5.2.4), so the monitor compares them with the system time. A change of the system clock during the instance shifts the deadlines ([known_limitations.md](../known_limitations.md): 76).
    10. **NCCL.** The monitor has no rule for the 10-minute timeout of the NCCL process group, unless the location of
        E52.8 gives one. Such an end is a crash, not a missed deadline ([instance_a_6_5.md](../instance_a_6_5.md): 6.5.3).
    11. Implementation need: the monitor gets the current time as an argument or from a function that the caller

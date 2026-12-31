@@ -266,7 +266,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          name only "a fidelity status". Until Step 44, a call whose inputs have views of one storage with different
          dtypes is UNSUPPORTED ([step_19.md](step_19.md): 6.5.2 gives this state and an exception), so the answer also decides if M1 succeeds with this state.
       5. **Q31.5.** The results that the agent records as facts. Candidates: the duration of each phase from the
-         timestamps of the `phase=` records, against TD100.1; the number of the calls of each case, against
+         times of the `phase=` records, against TD100.1; the number of the calls of each case, against
          [test_definition_3_3.md](../test_definition_3_3.md): 3.3.4; the size of the data files; the statuses of each rank.
 5. **Procedure** ([plan_step_gate.md](../plan_step_gate.md): 3.3.4-3.3.6).
    1. The agent that runs this step examines each entity of item: 3 against the sources. It shows the user the exact

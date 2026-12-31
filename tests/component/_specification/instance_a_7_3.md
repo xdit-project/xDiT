@@ -19,7 +19,7 @@ See [instance_a_7.md](instance_a_7.md)
 
 2. **Record.** The rank writes `status=<failure> case=<case_id> call=<call_id> reason=<type>: <message>
    traceback=<text>` when the failure occurs (RL100). `exception_texts()` gives the texts of the
-   exception ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2.1), as for CALL_EXCEPTION, with the same reasons ([instance_a_5_5.md](instance_a_5_5.md): 5.5.3).
+   exception ([instance_a_2_7.md](instance_a_2_7.md): 2.7.2.1), as for CALL_EXCEPTION, with the same reasons ([instance_a_5_5.md](instance_a_5_5.md): 5.5.3). REPLAY_WRITE_FAILED also has `duration=<duration>` (instance_a_7_2.md: 7.2.4). The other failure statuses do not have it (RL75).
    If the call of step 4 has audit issues, `AuditIssues.combine()` gives the two texts (instance_a_2_4.md: 2.4.4.3): the text and the traceback of the issues, or, if there is also an exception, `<type>: <message>; <audit text>` with the traceback of the exception.
 3. **Order after a failure.**
    1. The record comes first. In instance_a_7_2.md: 7.2.4, it comes before the restore of the random-number states (instance_a_7_2.md: 7.2.4).

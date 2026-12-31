@@ -42,7 +42,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `RankInput.from_json()` that `main()` handles in this way.
       2. It creates its rank log with the writer of Step 15, with the constructor of the answer to Q15.1, and directly after that sets `holder.writer`. On an
          error of the creation it prints the reason to stderr and returns 1, and it writes nothing into the file
-         (instance_a_2_5.md: 2.5.1). Then it writes `started=true world_size=<W>`, with W equal to `int(LOCAL_WORLD_SIZE)`
+         (instance_a_2_5.md: 2.5.1). Then it calls `write_started(W)` (instance_a_2_5.md: 2.5.2), with W equal to `int(LOCAL_WORLD_SIZE)`
          (instance_a_2_6.md: 2.6.1.2; RL30).
       3. If the variable is present in `os.environ`, also with the value `""`, it writes `runner_factory=<value>`,
          and the rank with `int(LOCAL_RANK) == 0` prints a warning to stderr (instance_a_2_2.md: 2.2.6, instance_a_2_6.md: 2.6.1.3).

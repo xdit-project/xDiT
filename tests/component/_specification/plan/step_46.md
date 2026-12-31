@@ -210,10 +210,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          [weights-only-env-override.md](../_facts/weights-only-env-override.md)). The set of the permitted input
          types contains `torch.Generator` ([files_new_3.md](../files_new_3.md): 3.3), so the capture can write such a file.
       2. **Q48.2.** Does this step test the barrier before `phase=after_run` and the barrier at the end of
-         phase=after_run by the order of the timestamps of the records, or does only Step 59 test them? Evidence: the
+         phase=after_run by the order of the times of the records, or does only Step 59 test them? Evidence: the
          test item uses "the deadlines of the configuration made short" (su_harness_tests_new_file.md: 23), which needs the launcher. Without the launcher, a test can only compare
-         timestamps, which have a resolution of 1 second ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.2.1), so the
-         delay of the slow rank must be several seconds for each test.
+         the absolute times of the records of two ranks (`record_time()`, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2), which have a resolution of 1 microsecond, so a
+         short delay of the slow rank is sufficient.
    3. Step 49:
       1. **Q49.1.** Which backends do the IB80 tests in a rank process use, so that the result does not depend on
          the machine? Evidence: `cudnn` declares a fallback on every machine

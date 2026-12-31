@@ -53,7 +53,7 @@ Imprecise timing of the dumps in progress and nested calls in progress, which mi
 
 **RL75.** **Duration of a call.** The rank times each call of a case that it runs in RL60.3 and RL100.4, together with the device synchronization directly after it (RL65.1), and nothing else. It writes the time in the `duration=` field of the first status record of the call after that: DUMPED or UNSUPPORTED in RL60; FIDELITY_PASSED, FIDELITY_FAILED, REPLAYED or REPLAY_WRITE_FAILED in RL100. No other record has the field. The value is a floating-point number of seconds, measured with a monotonic clock at its native resolution and not rounded. In RL60, the rank subtracts the growth of `duration_excluded` (RL70) during the call, which removes the saves of nested calls. The field is for diagnosis only: the harness does not read it.
 
-*Limitation of version 1:* the duration includes the device synchronizations of nested calls (RL65) and the waits for other ranks inside the call.
+*Limitation:* the duration includes the device synchronizations (RL65) and records of nested calls, the waits for other ranks inside the call, and in B the dtype audit (IB30).
 
 **RL80.** **phase=after_run** Once the model finishes running, only these things could have happened to each of the calls of each of the cases that the rank should have run during the model run phase:
 1. the call have obtained UNSUPPORTED status. It makes the call excluded from replays.

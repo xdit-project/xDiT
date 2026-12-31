@@ -13,8 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             name in the `name=value` notation) and holds one list of all record fields with the key and the JSON
             value type of each. [index.md](../index.md): 5.3 and [instance_a_2_6.md](../instance_a_2_6.md): 2.6.2 point to [files.md](../files.md) for the encoding and the names of the fields, and `files.md` has
             no definition of the rank-log records.
-         2. [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2.1 says that `files.md` names the field of the timestamp,
-            while instance_a_2_5.md: 2.5.2 names the reserved key `timestamp`.
+         2. (Empty.)
          3. The definitions of E13.1-E13.4 must cover each record of a rank log: the records that a rank writes,
             and the records that the append helper of Step 37 writes for the launcher
             (`started=false world_size=<N>`, [requirements_RL.md](../requirements_RL.md): RL10; the status records of [requirements_TD.md](../requirements_TD.md): TD120) and for the pytest part
@@ -23,12 +22,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       2. Fixed by the sources:
          1. A record is one line of strict JSON with its `\n`. The writer makes it from a `dict` of fields
             (`write(fields)`), and a reader gets the fields as `record.get("status")`, `record["call"]` and
-            `record["case"]` (instance_a_2_5.md: 2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.1).
+            `record["case"]` ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.1).
          2. The value types that the writer accepts (instance_a_2_5.md: 2.5.6).
-         3. `timestamp`: UTC, ISO 8601 `YYYY-MM-DDThh:mm:ssZ`, in each record (RL10;
+         3. `timestamp`: UTC, ISO 8601 `YYYY-MM-DDThh:mm:ss.nnnnnnnnnZ`, only in the records with `started`. `since_start`: a finite `float` in seconds, in each record (RL10;
             instance_a_2_5.md: 2.5.2).
-         4. `duration_excluded`: a finite `float`, only in the records of phase=run, `0.0` in the record `phase=run`
-            (RL70; instance_a_2_5.md: 2.5.4).
+         4. `duration_excluded`: a finite `float` in seconds, only in the records of phase=run, `0.0` in the record `phase=run`
+            (RL70; instance_a_2_5.md: 2.5.4). `duration`: a finite `float` in seconds, only in the statuses that RL75 lists.
          5. `started` and `world_size` (RL30; RL10 for the record `started=false world_size=<N>` of the launcher; W
             is `int(LOCAL_WORLD_SIZE)`, instance_a_2_6.md: 2.6.1.2); `runner_factory`
             ([instance_a_2_2.md](../instance_a_2_2.md): 2.2.6.4); `phase` with one of six names (instance_a_2_5.md: 2.5.2); `flags`, a list of `str`, and
@@ -43,13 +42,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          9. `call_rule`, `mechanism`, `element` and `cases` of the interception records
             ([component_paths_5.md](../component_paths_5.md): 5.6.1; [instance_a_5_1.md](../instance_a_5_1.md): 5.1.3).
          10. `pass` in the record `case=<case_id> pass=true` (PI30). E13.4 covers `warnings`.
-      3. Candidate owning file (candidate; the user decides): instance_a_2_5.md: 2.5.2.1 for the
-         key `timestamp`; [files_new.md](../files_new.md) or instance_a_2_6.md: 2.6.2 for the general rule and the list.
+      3. Candidate owning file (candidate; the user decides): instance_a_2_5.md: 2.5.2 for the
+         keys `timestamp` and `since_start`; [files_new.md](../files_new.md) or instance_a_2_6.md: 2.6.2 for the general rule and the list.
       4. Used by: Steps 15, 25, 26, 27 and 28 (records that a rank writes), Step 30 (the form of the records in its
          tests), Step 37 (reader, record model, append helper), and Steps 57 and 72 (the records that they append). The
          entities E36.1, E36.2 and E36.4 (Step 36) build on this entity.
-      5. User decisions: the key of the timestamp is `timestamp`, and instance_a_2_5.md: 2.5.2.1 states it in place of
-         the pointer to `files.md`.
+      5. User decisions: the keys of the time fields are `timestamp` and `since_start`, and instance_a_2_5.md: 2.5.2 states them.
    2. **E13.2: JSON type of `started`, `finished`, `pass` and `world_size`.**
       1. Undefined:
          1. `started`, `finished` and `pass`: the JSON values `true` and `false`, or the strings `"true"` and
@@ -172,7 +170,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E13.1 Record fields: keys and value types | [files_new_2.md](../files_new_2.md): 2, and instance_a_2_5.md: 2.5.2.1 for the key `timestamp` |
+   | E13.1 Record fields: keys and value types | [files_new_2.md](../files_new_2.md): 2, and instance_a_2_5.md: 2.5.2 for the keys `timestamp` and `since_start` |
    | E13.2 JSON type of `started`, `finished`, `pass` and `world_size` | files_new_2.md: 2.5 |
    | E13.3 `ensure_ascii` | [files_new_1.md](../files_new_1.md): 1.3 |
    | E13.4 Form of `warnings=` | files_new_2.md: 2.4 |

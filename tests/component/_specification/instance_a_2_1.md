@@ -20,9 +20,9 @@ See instance_a.md
    | before the first `phase=` record | RL10, RL30 | creates its rank log, writes `started=true` and, with a custom runner factory, `runner_factory=<value>`, and makes the object of the extension points | 2.6 | `since_last_record` |
    | initialization | RL40, [requirements_TD.md](requirements_TD.md): TD50, TD200, [requirements_HL.md](requirements_HL.md): HL120, [requirements_IB.md](requirements_IB.md): IB80 | runs `process_setup()`, parses the runner flags, runs the pre-build support check, builds the xDiT runner, runs the post-build support check | 3 | `since_last_record` |
    | loading | RL50, HL20, IB20 | loads the model, checks rank/world size, decides CPU mode, runs `after_load()` | 4 | `loading` |
-   | run | RL60, RL65, RL70 | runs the pipeline once and captures the calls of the cases; then waits in the barrier of [instance_a_6.md](instance_a_6.md): 6 | 5, 6 | `run`, and `call` for each call |
+   | run | RL60, RL65, RL70, RL75 | runs the pipeline once and captures the calls of the cases; then waits in the barrier of [instance_a_6.md](instance_a_6.md): 6 | 5, 6 | `run`, and `call` for each call |
    | after_run | RL80 | gives NOT_REACHED, compares the replay lists, and waits in the barrier of [instance_a_6_1.md](instance_a_6_1.md): 6.1.8 before phase=replay | 6 | `after_run` |
-   | replay | RL90, RL100 | runs the fidelity checks, and in B the replays of the inputs of A; then waits in the barrier of [instance_a_8.md](instance_a_8.md): 8.1 | 7, 8 | `call` for each call, and `since_last_record` between the calls and in the barrier |
+   | replay | RL75, RL90, RL100 | runs the fidelity checks, and in B the replays of the inputs of A; then waits in the barrier of [instance_a_8.md](instance_a_8.md): 8.1 | 7, 8 | `call` for each call, and `since_last_record` between the calls and in the barrier |
    | cleanup | RL125 | releases the resources of the xDiT runner | 8 | `cleanup` |
    | after `finished=true` | RL130 | exits | 8 | `since_last_record` |
 

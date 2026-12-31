@@ -34,7 +34,7 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
 4. **Step 4: the call.** The rank gets `target = tracker.replay_target(case_id)`
    ([component_paths_5.md](component_paths_5.md): 5.7). Counting is off, so the interceptions only call the
    original and report nothing to the capture (component_paths_5.md: 5.1.3; [requirements_CP.md](requirements_CP.md): CP80.1). Then
-   it does these steps (the comments refer to [instance_a_7_6.md](instance_a_7_6.md): 7.6, [requirements_IB.md](requirements_IB.md): IB30 and [instance_a_5_4.md](instance_a_5_4.md): 5.4):
+   it does these steps (the comments refer to [instance_a_2_5.md](instance_a_2_5.md): 2.5.7, [instance_a_7_6.md](instance_a_7_6.md): 7.6, [requirements_IB.md](requirements_IB.md): IB30 and [instance_a_5_4.md](instance_a_5_4.md): 5.4):
 
    ```python
    saved = device.get_rng_states()                 # instance_a_7_6.md: 7.6
@@ -45,8 +45,10 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
        issues = points.open_audit_issues(<what>)   # IB35, instance_a_2_4.md: 2.4.1
        try:
            with points.model_execution_context():  # IB30 audit wraps component call only
+               elapsed = writer.start_timer()      # RL75, instance_a_2_5.md: 2.5.7
                result = target(*args, **kwargs)
            device.synchronize()                    # RL65.1
+           duration = elapsed()
        except Exception as e:
            problem = <the texts of e>
        finally:
@@ -70,7 +72,7 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
 
    `args` and `kwargs` are the arguments of item: 7.2.2: of the read in a fidelity check, and of the cast in a replay of the
    inputs of A. `rng_states` is `read.rng_states` of item: 7.2.2 (item: 7.2.9). `path` is `config_dir` joined with the basename
-   of item: 7.2.1. `<what>` is the text of instance_a_2_4.md: 2.4.1 for the kind of the replay. The failure record and the RL65.2 synchronization come before the restore of the states (RL100, RL65.2):
+   of item: 7.2.1. `<what>` is the text of instance_a_2_4.md: 2.4.1 for the kind of the replay. `duration` goes into the record of item: 7.2.6 or 7.2.7, or into REPLAY_WRITE_FAILED (instance_a_7_3.md: 7.3.2). The failure record and the RL65.2 synchronization come before the restore of the states (RL100, RL65.2):
    on a healthy device `finally` restores the states and then `dumped_call_settled()` deletes B's DUMPED files, while on
    a broken device `end_with_exception()` ends the rank at once before touching the device again (and [requirements_TD.md](requirements_TD.md): TD150 deletes B's
    remaining DUMPED files after B ends). `<the texts of e>` are the values of `reason=` and `traceback=` of instance_a_7_3.md: 7.3.2: `problem` and `failure` keep these texts and not the exception. Reason: the traceback of the exception refers to the frame
@@ -80,11 +82,11 @@ the inputs of A. It does the steps of [requirements_RL.md](requirements_RL.md): 
 5. **Step 5.** As item: 7.2.3.
 6. **Step 6: the comparison** (fidelity check only). `differences = compare_outputs(expected, result)` ([instance_a_7_7.md](instance_a_7_7.md): 7.7),
    where `expected` is the result of `read_outputs()` of item: 7.2.2. If `differences` is empty, the rank writes
-   `status=FIDELITY_PASSED case=<case_id> call=<call_id>`. Otherwise, it writes
-   `status=FIDELITY_FAILED case=<case_id> call=<call_id> reason=<differences>`, with the items of `differences` joined
+   `status=FIDELITY_PASSED case=<case_id> call=<call_id> duration=<duration>`. Otherwise, it writes
+   `status=FIDELITY_FAILED case=<case_id> call=<call_id> duration=<duration> reason=<differences>`, with the items of `differences` joined
    by `; `.
 7. **Step 7: the end** (replay of the inputs of A only). The rank writes
-   `status=REPLAYED case=<case_id> call=<call_id> file=<basename>`, with the basename of item: 7.2.1, and then calls
+   `status=REPLAYED case=<case_id> call=<call_id> duration=<duration> file=<basename>`, with the basename of item: 7.2.1, and then calls
    `dumped_call_settled()` ([instance_a_7_1.md](instance_a_7_1.md): 7.1.2).
 8. **The record that ends the procedure** is the status of item: 7.2.6 or 7.2.7, or the failure status of instance_a_7_3.md: 7.3. It
    carries the warnings of the call in the field `warnings=`, and then the list of the warnings is empty (FD30.6). The

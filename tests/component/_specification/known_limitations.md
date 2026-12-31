@@ -170,3 +170,7 @@ These limitations have no future work item. Follow a title for the full descript
 ## 73 [B does not cast `complex64` and `complex128` inputs and weights, and has no code for the conj bit](known_limitations/73.md)
 
 ## 74 [The cast of a small view of an input of A converts its whole storage, so B needs more memory (REPLAY_CAST_FAILED when it runs out)](known_limitations/74.md)
+
+## 75 [`duration=` of a call includes the device synchronizations and records of nested calls, the waits for other ranks, and the dtype audit of B](known_limitations/75.md)
+
+## 76 [A change of the system clock while an instance runs shifts its deadlines (possible false HANGED)](known_limitations/76.md)

@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    3. `<harness tests>/test_rank_log_reader.py` and `<harness tests>/test_rank_log_model.py` (suggested; location
       from Step 01).
    4. (Empty.)
-   5. `xDiT/tests/component/harness/rank_log.py` (mandated: instance_a_2_3.md: 2.3), only for `record_time()` (item: 6.4.3), and `<harness tests>/test_rank_log.py` for its test.
+   5. `xDiT/tests/component/harness/rank_log.py` (mandated: instance_a_2_3.md: 2.3), only for `parse_timestamp()` and `record_time()` (item: 6.4.3), and `<harness tests>/test_rank_log.py` for its test.
 4. **Authoritative references.**
    1. Requirements: [requirements_HL.md](../requirements_HL.md): HL120, HL160; HLS15-HLS16, HLS30; [requirements_RL.md](../requirements_RL.md): RL10, RL20, RL30,
       RL70, RL130; [requirements_TD.md](../requirements_TD.md): TD100.3-TD100.4, TD110, TD120, TD150; [requirements_PI.md](../requirements_PI.md): PI30, PI60.2.2; [requirements_PM.md](../requirements_PM.md): PM90, PM95.
@@ -33,14 +33,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    3. The launcher polls with the same read of a whole file (files_new_4.md: 4.1.3). The code keeps no offset and no state between two reads. The launcher polls before a rank creates its log (TD100.4, TD110), so a file that does not exist is
       not an error for the launcher (files_new_5.md: 5.4.1).
    4. The append helper appends records to a rank log, with the API of the location of E36.4:
-      1. Each appended record has the UTC timestamp of RL10 with the key of E13.1, and it is strict JSON (HL160).
+      1. Each appended record has the time fields of RL10 with the keys of E13.1, and it is strict JSON (HL160). The helper calculates them (files_new_4.md: 4.4.1).
          The helper never changes and never deletes a line that exists (RL10).
       2. The form of an appended record and its encoder are those of files_new_1.md: 1, files_new_2.md: 2. The location of E36.4
-         says which function makes the line of a record (the timestamp, the encoding and the `\n`), how the helper
+         says which function makes the line of a record (the time fields, the encoding and the `\n`), how the helper
          ends an incomplete last line, what it does for a file that does not exist, and how it writes. This step
          decides none of these points.
-      3. `record_line()` of `rank_log.py` makes the line. This step adds `record_time()` to `rank_log.py`
-         (instance_a_2_5.md: 2.5.2), so that the format of the timestamp stays in one module. It copies no encoding rule and no timestamp format.
+      3. `record_line()` of `rank_log.py` makes the line. This step adds `parse_timestamp()` and `record_time()` to `rank_log.py`
+         (instance_a_2_5.md: 2.5.2), so that the form of the time fields stays in one module. It copies no encoding rule and no timestamp format.
       4. An appended record never has the key `duration_excluded` (files_new_2.md: 2.5). `record_line()` of `rank_log.py` (instance_a_2_5.md: 2.5.2) does not reject this key, because the writer of the rank passes it in phase=run. Thus, if the location of E36.4 makes the helper use `record_line()`, the code of this step makes sure that no appended record has the key.
    5. The status table holds, for each call status and for each of A and B, the HLS16 class. The location of E36.5
       gives its other content. No other step has a list of open, settled or pending statuses.
@@ -48,12 +48,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       location of E36.5:
       1. the `started` value and the `world_size` value (RL10, RL30, HL120);
       2. `finished` (RL130, TD120.3);
-      3. the current phase, the timestamp of its `phase=` record and the latest `duration_excluded` (RL20, RL70);
-      4. the timestamp of the last record (TD100.4);
-      5. for each call: its case, its statuses in file order with the timestamp of each status record, its HLS16
+      3. the current phase, the time of its `phase=` record and the latest `duration_excluded` (RL20, RL70);
+      4. the time of the last record (TD100.4);
+      5. for each call: its case, its statuses in file order with the time of each status record, its HLS16
          class for the instance, and the fields `files=`, `file=`, `reason=` and `warnings=` of its records
-         (HLS16, TD100.3, TD120.2, TD150, PM90). The deadline of a call runs from the timestamp of the record
-         that opened the call (TD100.3), and Step 56 reads this timestamp from the fold;
+         (HLS16, TD100.3, TD120.2, TD150, PM90). The deadline of a call runs from the time of the record
+         that opened the call (TD100.3), and Step 56 reads this time from the fold;
       6. the case-level statuses of each case, and the positions of its `pass=true` records (HLS15.2, PI30);
       7. the instance-level statuses with their reasons (HLS15.3, TD120.1);
       8. the text of the record `audit_issues=` (PM95);
@@ -73,12 +73,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    one step, because the read, the append helper and the record model share one decoder and one record
    format.
 8. **Required tests.**
-   1. Read: complete records in file order; records with characters outside ASCII; a last line without `\n` that is a complete record, and one that is incomplete; a last line that is valid JSON but no record (`null`, `{}`, an object with a wrong `timestamp`) raises `ValueError`, with and without its `\n`; an object with a duplicate key raises with its `\n` and is a truncated line without it; the same for a line that is not valid UTF-8; a
+   1. Read: complete records in file order; records with characters outside ASCII; a last line without `\n` that is a complete record, and one that is incomplete; a last line that is valid JSON but no record (`null`, `{}`, an object without `since_start` or with a value of it that is not a finite `float` or gives a time outside the range of `datetime`, a first record without `started` or with a wrong `timestamp`) raises `ValueError`, with and without its `\n`; an object with a duplicate key raises with its `\n` and is a truncated line without it; the same for a line that is not valid UTF-8; a
       line with the mark `[truncated]`, followed by records of the launcher; a file that does not exist, for each
       caller rule of the location of E36.3; an unexpected corrupt record raises; an I/O error raises; a line that
       the strict decoder of E13.5 rejects.
    2. Reads during a run: a file that does not exist, and then exists; records that arrive between two reads; an incomplete last line that is a complete record at the next read.
-   3. Append helper: a file whose last byte is `\n`; a file whose last line is a complete record without `\n`, and a file with an incomplete last line, with the results of files_new_4.md: 4.2.2; a second append after each of them; for a rank log that is cut at each position, the reads before and after the append give the same records of the rank, also for a cut inside and directly after a mark `[truncated]`; the timestamp has the format of RL10; the lines before the
+   3. Append helper: a file whose last byte is `\n`; a file whose last line is a complete record without `\n`, and a file with an incomplete last line, with the results of files_new_4.md: 4.2.2; a second append after each of them; for a rank log that is cut at each position, the reads before and after the append give the same records of the rank, also for a cut inside and directly after a mark `[truncated]`; an appended record has `since_start`, the system time minus the `timestamp` of the rank log, after a first record with `started=true` and with `started=false`; an appended `started=false` has `timestamp` and `since_start=0.0`, also as the first record of a new file with other records after it; an append of a record without `started` to a rank log without records raises `ValueError` and does not change the file; a record that already has `timestamp`, `since_start` or `duration_excluded` is rejected; the records of the caller stay unchanged; an append to a rank log with a damaged line raises `ValueError` and does not change the file; the lines before the
       append are byte-equal after it; a record with a non-finite `float` is rejected; the read of item: 8.1 returns
       each appended record; a file that does not exist, as the location of E36.4 says; the form of an appended
       record (key names, booleans, characters outside ASCII), as files_new_1.md: 1, files_new_2.md: 2 says; no appended record has
@@ -87,7 +87,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       test, copied from HLS16.
    5. Fold: logs with nested open calls; a call with DUMPED in A and in B; a call with a status of the fidelity
       check in A and in B; case-level and instance-level statuses; `pass=true`, before and after a case-level status of the same case; `phase=` records with
-      `duration_excluded`; records that the launcher appended; the timestamp of the record that opened each open
+      `duration_excluded`; records that the launcher appended; the time of the record that opened each open
       call; a log with and without the record `audit_issues=`; each kind of record of files_new_5.md: 5.3.1, which changes only `last_time` and `invalid_records` and raises nothing, also `pass="false"`, `pass=false`, `duration_excluded="1"`, `duration_excluded=1` and an integer of 401 digits for this key, `warnings=7`, `files=[[]]`, a DUMPED record without `files`, a REPLAYED record without `file`, and a `world_size` with the value `true`, `1.0`, `0` or `null`.
    6. Rule for N: the log of rank 0 with `started=true`, with `started=false`, absent, and without `world_size`; a `started` record with a wrong `world_size` or with `started="true"` and no valid `started` record after it, and a valid `started` record without `world_size` before a second one that has it, raise `ValueError` with the invalid records; with a valid `started` record after an invalid one, the valid one gives N;
       the log of rank 1 absent; a directory with a file of a rank above N-1, which the code ignores.

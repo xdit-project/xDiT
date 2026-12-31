@@ -16,9 +16,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    3. `xDiT/tests/component/harness/rank_log.py` (mandated: instance_a_2_3.md: 2.3), only for `exception_texts()`, `Problem` and `problem_fields()` of item: 6.13.
    4. `<harness tests>/test_rank_log.py`, the tests of Step 15, for the direct tests of `exception_texts()` of item: 8.15. The tests of the records of the capture are in `test_capture.py`.
 4. **Authoritative references.**
-   1. Requirements: [requirements_CP.md](../requirements_CP.md): CP85.6, CP140, [requirements_IA.md](../requirements_IA.md): IA20, IA30, IA80, RL60, RL65, RL70,
+   1. Requirements: [requirements_CP.md](../requirements_CP.md): CP85.6, CP140, [requirements_IA.md](../requirements_IA.md): IA20, IA30, IA80, RL60, RL65, RL70, RL75,
       [requirements_FD.md](../requirements_FD.md): FD30.6, FD40, [requirements_HL.md](../requirements_HL.md): HL80, HL140, [requirements_HLS.md](../requirements_HLS.md): HLS17.1-HLS17.4, HLS17.18, [requirements_IB.md](../requirements_IB.md): IB35.
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, instance_a_5.md: 5, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.3.1;
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, 2.5.7, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, instance_a_5.md: 5, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.3.1;
       [component_paths_4.md](../component_paths_4.md): 4.1 and [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.6; [files_new_2.md](../files_new_2.md): 2; the locations of E23.4 and E23.5 in
       the table of Step 23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 22.1-22.4, 22.6-22.10.
@@ -50,7 +50,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. **State of `Capture`** ([instance_a_5_2.md](../instance_a_5_2.md): 5.2.1): the unseen cases set, at the start the cases without a path error in the
       order of `cases`; the call-to-case map; the replay list; and the basenames of the data files of each call of the
       map. `Capture` gives this state through the interface of the location of E23.5.
-   3. **`call_started(case_id, call_id, args, kwargs)`** runs its body inside `with points.pause_audit():` and does
+   3. **`call_started(case_id, call_id, args, kwargs)`** runs its body, except the start of the timer (item: 6.3.6), inside `with points.pause_audit():` and does
       these steps (instance_a_5_2.md: 5.2.3):
       1. RL65.3: it calls `device.synchronize()`. If the call raises, the capture adds the note `before the call
          <call_id> of the case <case_id> (RL65.3)` with `add_note()` and calls `end_with_exception(exc, writer)`. The
@@ -75,12 +75,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             (the location of E23.4).
       5. `save_inputs()` returns the warnings of the call. A save that raises returns no warnings (instance_a_5_3.md: 5.3).
       6. It calls `points.open_audit_issues("call <call_id>")`, and returns a token with the case identifier, the call identifier, the basenames, the problem of RL60.2 or
-         `None`, the list of the warnings of the call, and the `AuditIssues` of the call (instance_a_5_2.md: 5.2.3.4). The token agrees with the answer to
+         `None`, the list of the warnings of the call, the `AuditIssues` of the call, and the timer of the call, which it starts with `writer.start_timer()` after the `pause_audit()` block, directly before it returns the token (instance_a_5_2.md: 5.2.3.4). The token agrees with the answer to
          Q09.2 in step_09.md: 5 (can `call_started()` return `None` as its token).
-   4. **`call_ended(token, result, exception)`** runs its body inside `with points.pause_audit():`. First, it calls `points.close_audit_issues()` with the `AuditIssues` of the token. Then it does these
+   4. **`call_ended(token, result, exception)`** runs its body inside `with points.pause_audit():`. It does these
       steps (instance_a_5_2.md: 5.2.4):
       1. If `exception` is `None`, it calls `device.synchronize()` (RL65.1). An exception of this call becomes the
-         exception of the call.
+         exception of the call. Without an exception, it reads the timer directly after the synchronization. The result is `<seconds>` of item: 6.4.3-6.4.4 (RL75). Then, also if the call or the synchronization raised, it calls `points.close_audit_issues()` with the `AuditIssues` of the token.
       2. If the call raised, or the synchronization of item: 6.4.1 raised: it writes `status=CALL_EXCEPTION
          case=<case_id> call=<call_id> reason=<type>: <message> traceback=<text>`. If RL60.2 found a problem, the
          reason also names it, as the answer to Q25.2 says, and no UNSUPPORTED record exists for the call (instance_a_5_5.md: 5.5.3). `combine()` of the `AuditIssues` adds the text of the audit issues at the end of the reason and keeps the traceback of the exception (instance_a_2_4.md: 2.4.4.3). Then it calls `device.synchronize()` (RL65.2); if this call raises, the capture calls
@@ -88,10 +88,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `call_ended()` returns. If the synchronization of item: 6.4.1 raised, `call_ended()` raises that exception at
          the end of this item.
       3. Otherwise, if `combine()` of the `AuditIssues` with the problem of RL60.2 or `None` gives a problem, that is, if RL60.2 found a problem or the call has an audit issue: it writes `status=UNSUPPORTED case=<case_id> call=<call_id>
-         reason=<reason>`, with `traceback=` only if this problem has a traceback text. It saves no outputs.
+         duration=<seconds> reason=<reason>`, with `traceback=` only if this problem has a traceback text. It saves no outputs.
       4. Otherwise, RL60.4, inside `writer.excluded()`: it calls `save_outputs(path, result)`. If the save raises an
-         `Exception`, the capture makes the problem as item: 6.3.4.2 or 6.3.4.3 says and writes UNSUPPORTED with it.
-         Otherwise, RL60.5: it writes `status=DUMPED case=<case_id> call=<call_id> files=<files>`, with the value of
+         `Exception`, the capture makes the problem as item: 6.3.4.2 or 6.3.4.3 says and writes UNSUPPORTED with it and `duration=<seconds>`.
+         Otherwise, RL60.5: it writes `status=DUMPED case=<case_id> call=<call_id> duration=<seconds> files=<files>`, with the value of
          `files=` of the ABOUT_TO_START record, and appends the call identifier to the replay list.
       5. The record of item: 6.4.2-6.4.4 comes after the `excluded()` blocks of the call. It carries the warnings of
          the call, in the form of E13.4, and then the list of the warnings is empty (instance_a_5_2.md: 5.2.4; FD30.6).
@@ -133,7 +133,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       records come in the order of `interception_records()`, without `case=`; only rank 0 prints them, one line for each record in the form of the answer to Q25.1, with the case identifiers in their order; a call that no
       case selects has no record (su_harness_tests_new_file.md: 22.9).
    3. `runner.run()` runs once also when each case has a path error. `model_execution_context()` is entered once,
-      around `runner.run()` only. `pause_audit()` is entered around the bodies of `call_started()` and `call_ended()`.
+      around `runner.run()` only. `pause_audit()` is entered around the body of `call_started()`, except the start of the timer, and around the body of `call_ended()`.
    4. The call-to-case map has the call when the writer gets the ABOUT_TO_START record (item: 6.3.2).
    5. Nested calls with an exception: one CALL_EXCEPTION for each open call, each with its synchronization of RL65.2,
       and the caller of the outer call gets the exception (su_harness_tests_new_file.md: 22.1).
@@ -167,7 +167,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
        3. an issue and an exception of the call, with and without a problem of RL60.2: CALL_EXCEPTION with the reason of instance_a_5_5.md: 5.5.3 and the traceback of the exception;
        4. nested captured calls with an issue in the inner call: the text of the issue is in the records of both calls;
        5. an issue outside of the captured calls: the record `audit_issues=` after the run, without `case=` and `status=`, and each call gets DUMPED. The record also exists when an exception leaves the pipeline run. Without an issue, the record does not exist;
-       6. each opened `AuditIssues` is closed one time, also for a call that raises, and `open_audit_issues()` gets the texts of instance_a_2_4.md: 2.4.1.
+       6. each opened `AuditIssues` is closed one time, also for a call that raises and for a failed synchronization of RL65.1, and `open_audit_issues()` gets the texts of instance_a_2_4.md: 2.4.1.
+   17. `duration=` (RL75), with a controlled clock: DUMPED has it, and so has UNSUPPORTED for a problem of the inputs, of the outputs and of the audit; ABOUT_TO_START and CALL_EXCEPTION do not. It includes the time of the call and of the synchronization of RL65.1, and not the time of the saves of the call, of `open_audit_issues()`, of the end of the `pause_audit()` block of `call_started()` or of `close_audit_issues()`. For nested calls, the value of the outer call does not include the saves of the inner call.
 9. **Verification command and reviewer checklist.**
    1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_capture.py <harness tests>/test_rank_log.py`.
    2. Checklist:

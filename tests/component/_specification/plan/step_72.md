@@ -21,8 +21,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
       the harness appends the record `case=<case_id> pass=true` to each rank log of A and of B and deletes the data
       files of the case. If the option is set, or if the case did not pass, it appends nothing and deletes nothing.
    2. **Records.** The step appends with the helper of Step 37 (E36.4) and not with the writer of the rank, which
-      creates its file with the mode `"x"` (instance_a_2_5.md: 2.5.1). Each record has the
-      timestamp and the field `case=` (RL10) in the record format of gate Step 13. The step only appends (PI30): it
+      creates its file with the mode `"x"` (instance_a_2_5.md: 2.5.1). Each record has
+      `since_start=`, which the helper adds, and the field `case=` (RL10) in the record format of gate Step 13. The step only appends (PI30): it
       never changes or deletes a line of a rank log. This rule is derived; RL10 states it for the rank and the
       launcher only.
    3. **Ranks.** The ranks are 0 to N-1 of each instance, from N of [step_66.md](step_66.md): 6.2 (HL120).
@@ -33,7 +33,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    6. The option value comes as an argument; Step 74 defines the option.
 7. **Estimated production code lines.** About 55.
 8. **Required tests.**
-   1. A passed case without the option: each rank log of A and of B has the record with a timestamp; the data files
+   1. A passed case without the option: each rank log of A and of B has the record with `since_start=`; the data files
       of the case that E65.8 names are deleted; the files of another case and the metrics file stay.
    2. A passed case with the option, and a failed case: no record, and all files stay.
    3. After item: 8.1, the resolver of Step 67 in rerun mode gives the skip `Passed in previous run`; with the record

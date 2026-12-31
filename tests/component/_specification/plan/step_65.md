@@ -198,7 +198,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             basename of the inputs file), or each data file of the
             calls of the case in the configuration directory.
       2. Fixed by the sources: the rule and its two texts (PI30, PM30.2, PM40.3); the harness appends the record to
-         each rank log (PI30), and each record has the timestamp and `case=` ([requirements_RL.md](../requirements_RL.md): RL10). RL10 states "only appends" for
+         each rank log (PI30), and each record has `since_start=` and `case=` ([requirements_RL.md](../requirements_RL.md): RL10). RL10 states "only appends" for
          the rank and the launcher; that the pytest part changes and deletes no line of a rank log is derived from
          PI30, which names only the append. The set of ranks comes from N (HL120); the harness never deletes a
          metrics file (TM60); the outputs file of the replay of the inputs of A is not a file of a DUMPED record, so

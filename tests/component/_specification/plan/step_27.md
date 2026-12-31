@@ -15,9 +15,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/replay.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `<harness tests>/test_replay.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: [requirements_IA.md](../requirements_IA.md): IA20, IA40, IA50, IA80, [requirements_IB.md](../requirements_IB.md): IB35, IB50, RL65, RL90, RL100, RL120,
+   1. Requirements: [requirements_IA.md](../requirements_IA.md): IA20, IA40, IA50, IA80, [requirements_IB.md](../requirements_IB.md): IB35, IB50, RL65, RL75, RL90, RL100, RL120,
       [requirements_FD.md](../requirements_FD.md): FD30.4, FD30.6, [requirements_HL.md](../requirements_HL.md): HL140, [requirements_HLS.md](../requirements_HLS.md): HLS17.5-HLS17.15, HLS17.27.
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_7_5.md](../instance_a_7_5.md): 7.5, [instance_a_7_6.md](../instance_a_7_6.md): 7.6, [instance_a_10.md](../instance_a_10.md): 10;
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.7, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_7_5.md](../instance_a_7_5.md): 7.5, [instance_a_7_6.md](../instance_a_7_6.md): 7.6, [instance_a_10.md](../instance_a_10.md): 10;
       [component_paths_5.md](../component_paths_5.md): 5.7; [files_new_2.md](../files_new_2.md): 2, [files_new_3.md](../files_new_3.md): 3; the locations of E23.4 and E23.5 in the table of Step
       23; the location of E13.4 (`warnings=`).
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 24.2-24.4, 24.6-24.9.
@@ -67,12 +67,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          basename of step 1; after a failure, the failure record and the synchronization of RL65.2; in `finally`:
          `device.set_rng_states(saved)`. After the `finally`, for a failure in a replay of the inputs of A:
          `points.dumped_call_settled(call_id, capture.dumped_paths(call_id))`. `rng_states` is `read.rng_states`.
-         Only `target(*args, **kwargs)` runs inside `model_execution_context()`.
+         Inside `model_execution_context()` run only `elapsed = writer.start_timer()` and then `target(*args, **kwargs)`. `duration = elapsed()` comes directly after the synchronization of RL65.1 (RL75).
       6. RL100.6, fidelity check only. `differences = compare_outputs(expected, result)`. An empty list gives
-         `status=FIDELITY_PASSED case=<case_id> call=<call_id>`. Otherwise the record is `status=FIDELITY_FAILED
-         case=<case_id> call=<call_id> reason=<differences>`, with the items joined by `; ` (instance_a_7_2.md: 7.2.6).
+         `status=FIDELITY_PASSED case=<case_id> call=<call_id> duration=<duration>`. Otherwise the record is `status=FIDELITY_FAILED
+         case=<case_id> call=<call_id> duration=<duration> reason=<differences>`, with the items joined by `; ` (instance_a_7_2.md: 7.2.6).
       7. RL100.7, replay of the inputs of A only. `status=REPLAYED case=<case_id> call=<call_id>
-         file=<basename>`, with the basename of step 1, and then `points.dumped_call_settled(call_id,
+         duration=<duration> file=<basename>`, with the basename of step 1, and then `points.dumped_call_settled(call_id,
          capture.dumped_paths(call_id))` (instance_a_7_2.md: 7.2.7).
    4. **Failure statuses** (instance_a_7_3.md: 7.3.1). Only an `Exception` of these steps, and in B an audit issue (IB35), gives a failure status, in place of the
       status of step 6 or 7:
@@ -82,7 +82,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       4. `save_outputs()`, also `UnsupportedData`: REPLAY_WRITE_FAILED.
    5. **After a failure** (instance_a_7_3.md: 7.3.2-7.3.3):
       1. The record is `status=<failure> case=<case_id> call=<call_id> reason=<type>: <message> traceback=<text>`,
-         with the texts of the location of E23.4, or for audit issues with the texts of `combine()` (instance_a_7_3.md: 7.3.2). The rank writes it when the failure occurs; in step 4, before the
+         with the texts of the location of E23.4, or for audit issues with the texts of `combine()` (instance_a_7_3.md: 7.3.2). Only REPLAY_WRITE_FAILED also has `duration=<duration>`. The rank writes it when the failure occurs; in step 4, before the
          restore of the random-number states.
       2. Directly after the record: `device.synchronize()` (RL65.2). If it raises, the rank calls
          `end_with_exception(err, writer)`, also after a failure of step 2.
@@ -135,7 +135,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       (su_harness_tests_new_file.md: 24.4).
    5. The paths: a fidelity check reads the files of `instance`; a replay of the inputs of A reads the inputs file of
       `"A"` and writes the file of the field `file=`.
-   6. `model_execution_context()` is active only during `target(*args, **kwargs)`.
+   6. `model_execution_context()` is active only during `writer.start_timer()` and `target(*args, **kwargs)`.
    7. Warnings: with a stand-in for `alignment_warnings()` that returns two
       warnings, both are in the record that ends the procedure, and PRE_FIDELITY, PRE_REPLAY and CALL_A_NOT_APPROPRIATE
       have none; the next record of the call has none (su_harness_tests_new_file.md: 21.6, 24.6).
@@ -157,6 +157,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
        2. an issue and an exception of the call: the reason names both, and `traceback=` is the one of the exception;
        3. an exception of the start and of the end of the context manager of `model_execution_context()` gives the same statuses, and the next call runs;
        4. each opened `AuditIssues` is closed one time, and `open_audit_issues()` gets the texts of instance_a_2_4.md: 2.4.1.
+   14. `duration=` (RL75), with a controlled clock: FIDELITY_PASSED, FIDELITY_FAILED, REPLAYED and REPLAY_WRITE_FAILED have it, and no other record of the phase has it. It includes the time of the call and of the synchronization of RL65.1, and not the time of the read, the cast, the barriers, the save and the comparison.
 9. **Verification command and reviewer checklist.**
    1. Command, with the packaging of Step 01: `python -m pytest <harness tests>/test_replay.py`.
    2. Checklist:

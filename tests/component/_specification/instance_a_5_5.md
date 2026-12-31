@@ -24,7 +24,7 @@ See [instance_a_5.md](instance_a_5.md)
    | 4 | An output tensor fails `is_supported_tensor()` or has dtype `torch.float4_e2m1fn_x2` or a `bits` dtype. | instance_a_5_4.md: 5.4.1 |
    | 4 | The open or the write of the outputs file fails. | instance_a_5_4.md: 5.4.2-5.4.3 |
 
-   The rank writes `status=UNSUPPORTED case=<case_id> call=<call_id> reason=<reason>` when the call returns, also for
+   The rank writes `status=UNSUPPORTED case=<case_id> call=<call_id> duration=<seconds> reason=<reason>` (RL75, instance_a_5_2.md: 5.2.4.1) when the call returns, also for
    a problem in RL60.2. The text of a reason is free wording that names the problem, also for each `UnsupportedData` of `data_files.py`. If the problem is in one input or output, the reason starts with `input <name>: ` or `output <name>: `. The name of an input is the name of the walk (instance_a_5_3.md: 5.3.7.3), for example `input kwargs["x"][1]: `. The name of an output is `repr()` of its output name, as in [instance_a_7_7.md](instance_a_7_7.md): 7.7.5, because this name can be empty, for example `output '[0]': `. Reason for the free wording: only a person reads the text, and the name helps to find the value. For an exception that is not a problem of the data, and for an audit issue, the record also has `traceback=` (item: 5.5.2). If the call has a problem in RL60.2 and an audit issue, the reason names both ([instance_a_2_4.md](instance_a_2_4.md): 2.4.4.3). If the call
    raises, CALL_EXCEPTION replaces this record (item: 5.5.3).
 2. **Exceptions of the saves.** `save_inputs()` and `save_outputs()` raise `UnsupportedData` for the problems of the

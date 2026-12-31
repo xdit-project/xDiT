@@ -2,7 +2,7 @@
 
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage_1_instance_a.md).
 
-1. **Type and goal.** `code`. Implement `harness/rank_log.py`: `RankLogWriter`, `record_line()`, `end_rank()` and
+1. **Type and goal.** `code`. Implement `harness/rank_log.py`: `RankLogWriter`, `record_line()`, `format_timestamp()`, `end_rank()` and
    `end_with_exception()`.
 2. **Prerequisites.** Step 01 (gate: E01.1 and E01.2, for the test file and the verification command), Step 02
    (`rank_log_name()` of `names.py`), Step 13 (gate: E13.1, E13.3, Q15.1-Q15.3), Step 14 (strict JSON helper).
@@ -10,7 +10,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. `xDiT/tests/component/harness/rank_log.py` (mandated: [instance_a_2_3.md](../instance_a_2_3.md): 2.3).
    2. `<harness tests>/test_rank_log.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, HLS30 ([requirements_HLS.md](../requirements_HLS.md)), HL80 ([requirements_HL.md](../requirements_HL.md)), HL160;
+   1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL30, RL70, RL75, HLS30 ([requirements_HLS.md](../requirements_HLS.md)), HL80 ([requirements_HL.md](../requirements_HL.md)), HL160;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`rank_log_name()`).
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [files_new_1.md](../files_new_1.md): 1, [files_new_2.md](../files_new_2.md): 2.
    3. Facts: [format-exception-failures.md](../_facts/format-exception-failures.md) (a test for Q15.3), [failed-flush-partial-line.md](../_facts/failed-flush-partial-line.md), [open-errors-not-oserror.md](../_facts/open-errors-not-oserror.md).
@@ -35,23 +35,22 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `after_run`, `replay`, `cleanup`), updates the current phase of the writer before the write, and writes
          the record `phase=<name>` (instance_a_2_5.md: 2.5.2; RL20). An unknown name follows Q15.2.
       3. `write(fields)` copies `fields`, does not change the dictionary of the caller, and rejects the reserved
-         keys `timestamp` and `duration_excluded` through the error path of item: 6.1.8 (instance_a_2_5.md: 2.5.2).
-      4. For each record, the writer adds the timestamp in UTC in the format `YYYY-MM-DDThh:mm:ssZ` under the key
-         `timestamp` (instance_a_2_5.md: 2.5.2; user decision of E13.1), adds `duration_excluded` in phase=run, encodes the
+         keys `timestamp`, `since_start` and `duration_excluded` through the error path of item: 6.1.8 (instance_a_2_5.md: 2.5.2).
+      4. `write_started(world_size)` writes the first record, with `timestamp` in the format of `format_timestamp()` and `since_start=0.0`. For each later record, the writer adds `since_start` (instance_a_2_5.md: 2.5.2; user decision of E13.1). For each record, it adds `duration_excluded` in phase=run, encodes the
          record as one line with the helper of Step 14, writes the line with its `\n`, and calls `flush()`
          (instance_a_2_5.md: 2.5.2.1-2.5.2.3; RL10). It does not call `os.fsync()` (instance_a_2_5.md: 2.5.3). The step makes the line
-         of a record (the timestamp, the encoding and the `\n`) in the public function `record_line()` (instance_a_2_5.md: 2.5.2).
+         of a record (`since_start`, the encoding and the `\n`) in the public function `record_line()` (instance_a_2_5.md: 2.5.2).
          Rationale: if the location of E36.4 (Step 36) says that this function also makes
          the lines of the append helper of Step 37, Step 37 calls it, and this module needs no change
          (plan.md: 3.4.1).
       5. The writer does not read field values to find the phase. The file stays open until the rank ends. The
          writer never reads, changes or deletes a line (instance_a_2_5.md: 2.5.2; RL10).
-      6. `duration_excluded` (RL70; instance_a_2_5.md: 2.5.4): a `float` counter in seconds, measured with
-         `time.monotonic()`. `start_phase("run")` sets it to `0.0`, and its record has `duration_excluded=0.0`.
+      6. `duration_excluded` (RL70; instance_a_2_5.md: 2.5.4): an integer counter, measured with
+         `time.monotonic_ns()` and written in seconds as a `float`. `start_phase("run")` sets it to `0`, and its record has `duration_excluded=0.0`.
          Each later record of phase=run has the current value. The records of the other phases have no such field.
          The context manager `excluded()` checks `current_phase == "run"` on entry and adds the duration of its
          block in a `finally` clause. Only the outermost of nested blocks adds its duration. Outside phase=run,
-         `excluded()` adds nothing.
+         `excluded()` adds nothing. `start_timer()` (RL75; instance_a_2_5.md: 2.5.7) returns a function that gives the seconds since the start, minus the growth of this counter.
       7. The writer does not check the rules of HLS30 (instance_a_2_5.md: 2.5.5).
       8. Errors (instance_a_2_5.md: 2.5.6): if the validation, the encoding (also a circular reference or a reserved key),
          `write()` or `flush()` raises an `Exception`, the writer tries to print the reason and then the call stack to stderr, ignores an
@@ -81,13 +80,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 7. **Estimated production code lines.** About 105.
 8. **Required tests.** The tests of the ends observe the exit code of a child process, or replace `os._exit`.
    1. Writer: the creation fails for a file that exists and leaves its content unchanged; each record is one line
-      with `\n` that the standard JSON decoder reads; the key and the format of the timestamp, in UTC; the six
+      with `\n` that the standard JSON decoder reads; the first record has as `timestamp` the value of `time.time_ns()` in UTC, with all nine digits, and `since_start=0.0`; each later record has `since_start`, the time since the first one, and no `timestamp`; the six
       names of `start_phase()` and the answer to Q15.2; `duration_excluded` is `0.0` in the record `phase=run`,
       grows by an `excluded()` block (nested blocks count one time, a block that raises counts), and is absent in
       the records of the other phases, also in `phase=after_run`; `excluded()` outside phase=run adds nothing;
       `write()` does not change the dictionary of the caller; a second reader of the file sees a record directly
-      after `write()` returns.
-   2. Error path of item: 6.1.8: a reserved key, a non-finite `float`, a key that is not a `str`, a value type
+      after `write_started()` and after `write()` return; the function of `start_timer()` gives the time since the start in a phase other than run, and in phase=run this time without the `excluded()` blocks after the start; with a clock value above 2^53 ns, a difference of 1 ns gives exactly `1e-09` in `since_start`, in `duration_excluded` and in the time of a timer ([nanosecond-time-values.md](../_facts/nanosecond-time-values.md)).
+   2. Error path of item: 6.1.8: a record before `write_started()`, a second `write_started()`, a reserved key, a non-finite `float`, a key that is not a `str`, a value type
       outside the permitted set, a circular reference, and a file object whose `write()` or `flush()` raises. Each
       ends with exit code 1 and without a further record, also when stderr is broken.
    3. `end_rank()`: the writer is closed, the exit code is the given code, and an error of the close or of a flush

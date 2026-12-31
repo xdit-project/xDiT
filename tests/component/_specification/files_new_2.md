@@ -12,8 +12,9 @@ See [files_new.md](files_new.md)
 
    | Key | JSON type and value | Records |
    |---|---|---|
-   | `timestamp` | string, `YYYY-MM-DDThh:mm:ssZ` in UTC | Each record (RL10). |
-   | `duration_excluded` | number, a finite `float` | Each record of the rank in phase=run, also `phase=run` and `exception=` (RL70, [instance_a_2_5.md](instance_a_2_5.md): 2.5.4). Never in a record of the launcher or of the pytest part. |
+   | `timestamp` | string, `YYYY-MM-DDThh:mm:ss.nnnnnnnnnZ` in UTC | The records with `started` (RL10). |
+   | `since_start` | number, a finite `float`, in seconds; `0.0` in the records with `started` | Each record (RL10). |
+   | `duration_excluded` | number, a finite `float`, in seconds | Each record of the rank in phase=run, also `phase=run` and `exception=` (RL70, [instance_a_2_5.md](instance_a_2_5.md): 2.5.4). Never in a record of the launcher or of the pytest part. |
    | `started` | boolean | `true` in the first record of the rank (RL30). `false` in the record that the launcher appends to a rank log without `started=true` (RL10). |
    | `world_size` | number, an integer | The records with `started`. |
    | `runner_factory` | string, can be empty | `runner_factory=<value>` ([instance_a_2_6.md](instance_a_2_6.md): 2.6.2). |
@@ -27,6 +28,7 @@ See [files_new.md](files_new.md)
    | `reason` | string | The status records of item: 2.6. |
    | `case` | string, the case identifier | Each status record of a case or of a call (HLS30), and the pass record. |
    | `call` | string, the call identifier | Each status record of a call (HLS30). |
+   | `duration` | number, a finite `float`, in seconds | DUMPED, UNSUPPORTED of a call, FIDELITY_PASSED, FIDELITY_FAILED, REPLAYED and REPLAY_WRITE_FAILED (RL75). Never in another record. |
    | `files` | array of two arrays of strings: the basenames of the inputs file, and the basenames of the outputs file, with one basename each | ABOUT_TO_START and DUMPED ([instance_a_5_2.md](instance_a_5_2.md): 5.2.3.2, 5.2.4.4). |
    | `file` | string, one basename | PRE_REPLAY and REPLAYED ([instance_a_7_2.md](instance_a_7_2.md): 7.2.1, 7.2.7). |
    | `warnings` | array of strings with at least one item | See item: 2.4. |

@@ -76,7 +76,7 @@ This specification describes version 1 of a test harness for components of xDiT 
 10. The pytest options `--ff` and `--nf`, `pytest-xdist` and plugins that run the tests in random order (TD85).
 11. Markers of the component tests, and CI integration.
 12. The requirements accept more limitations of version 1, for example in HL15, HL50, TD100.3, [requirements_CP.md](requirements_CP.md): CP80.5,
-    [requirements_IB.md](requirements_IB.md): IB15, IB30, [requirements_RL.md](requirements_RL.md): RL70, RL80, RL100, [requirements_FD.md](requirements_FD.md): FD30.3, FD30.5 and FD30.7.
+    [requirements_IB.md](requirements_IB.md): IB15, IB30, [requirements_RL.md](requirements_RL.md): RL10, RL70, RL75, RL80, RL100, [requirements_FD.md](requirements_FD.md): FD30.3, FD30.5 and FD30.7.
 
 ## 3. Terms
 
